@@ -12,11 +12,15 @@ computed value ever contains one. This engine's `getComputedStyle` answers `var(
 for `var(--nope, 3px)` (both read `3px`), and `var(--x)` for a custom property holding a `calc()`
 (both read `21px` at a 10px font). Eleven answers of Phase 806's differential.
 
-**Still open:** Substitution itself, and the questions it drags in: a value that resolves through two
-custom properties, a custom property that is inherited, a `var()` whose fallback contains a comma,
-and a `var()` in a shorthand (where substitution happens before the shorthand is decomposed). The
-differential asks the first two only by accident — its `--x` is declared on the same element — so
-this row's first measurement should be a probe of the rest.
+**Done in Phase 1012** ([phase](docs/phases/1012-a-var-is-substituted-before-a-value-is-computed.md),
+[finding](docs/findings/1012-what-a-custom-property-gives-back.md)): the oracle for the rest is
+`make diff-vars` — 200 pages, 23 questions, 2,981 graded answers from jsdom 31.0.0 and Chromium
+158.0.0 — and it measured 2,068 disagreements on the build before it. Substitution now happens
+where `var()` reaches the read path (`substitute_vars`, `declared_value`), **before a shorthand is
+taken apart**, inside a custom property's own computed value, and inside the `font-size` chain;
+a substitution that cannot be made is unset, per §3.1. The ledger is empty.
+
+**Still open:** nothing from this row.
 
 ## Files
 

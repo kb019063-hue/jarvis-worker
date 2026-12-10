@@ -1,0 +1,113 @@
+# Phase 1012: a `var()` is substituted before a value is computed
+
+A custom property is a declaration whose value is a *token stream*, and `var()` is the
+reference that reads it. CSS Variables 1 §3 makes the substitution part of **value
+computation**: the reference is replaced while the property's value is computed, so no
+computed value ever contains one, and — the clause this phase turns on — the
+substitution happens **before a shorthand is decomposed**. §3.1 gives the failure its own
+name: a substitution that cannot be made (an undefined reference with no fallback, a
+reference into a cycle, a substituted value the grammar will not take) leaves the
+declaration **invalid at computed-value time**, which is `unset` and not the declaration
+being dropped.
+
+Phase 806 measured eleven answers of this on a computed-style differential and this row
+was its first step: the eleven asked a `--x` declared on the same element, and the rest
+had never been measured. This phase built the oracle for the rest and fixed what it
+measured.
+
+## The oracle
+
+`make diff-vars` — the fourteenth differential, and the third that asks what a declaration
+gives **back**. `tools/computed/vars_corpus.py` holds 23 questions, two fields each: a
+custom property read with `getPropertyValue('--name')`, and the longhand it was written
+into read with `getComputedStyle`. Every question builds its own element, so no answer
+depends on another's declaration.
+
+| question | what it asks |
+| :--- | :--- |
+| `same-element` | `--x: 7px` and `margin-top: var(--x)` on one element: `7px`, and the reference reads `7px` |
+| `two-properties` | `--x` on the element and `margin-top: var(--x)` in a rule that matches it |
+| `custom-read`, `custom-computed` | what a custom property holding `calc()` gives back, and what reads it |
+| `fallback`, `fallback-comma`, `fallback-var`, `fallback-empty` | `var(--nope, 3px)`, `var(--nope,)`, a fallback that is itself a reference, an empty fallback |
+| `inherited`, `inherited-chain` | a custom property inherited one and two links down; the chain `--a: var(--b)` |
+| `child-overrides`, `in-a-rule`, `in-an-attribute`, `removed` | the parent's value against the child's, a rule's, the `style` attribute's, and one removed with `removeProperty` |
+| `empty-custom`, `case-sensitive`, `undefined-no-fallback` | `--x: ;`, `--X` against `--x`, a reference to nothing with no fallback |
+| `in-a-shorthand`, `in-a-font`, `in-a-calc`, `invalid-value` | `margin: var(--m)` with a two-component `--m`, `font: var(--f)`, `calc(var(--x) * 2)`, a value the grammar will not take |
+| `cycle`, `unsettled-important` | `--a: var(--b); --b: var(--a)`, and an `!important` on one side of a pair |
+
+200 pages, ten to fourteen questions each, **2,981 graded answers**, graded only where
+jsdom 31.0.0 and Chromium 158.0.0 agree with each other — no expectation is recorded, so
+there is nothing to re-record. The ledger (`tests/computed/vars-ledger.txt`) is **empty**
+and may only fall. `make diff-vars-mutation` rewrites the one length every declaration
+uses (`var V = '7px'` to `9px`) on the page the engine alone reads: all 200 answers that
+hold it must move, and nothing else may.
+
+The first run, against the build before this phase, measured **2,068 of 2,981
+disagreements** — all 20 read questions, worst `in-an-attribute` (117),
+`undefined-no-fallback` (116) and `same-element` (113).
+
+## What was wrong
+
+Three defects behind four causes.
+
+**1. Nothing substituted at all.** `computed_longhand` asked `declared_in`, which answers
+the declaration's text. A `var()` in it was answered as written, which is the row's
+symptom. `substitute_vars` replaces every `var(--name, fallback)` in a token stream as §3
+says: the name is matched against the block's custom properties and its ancestors',
+whitespace is preserved as the reference's own text has it, and the fallback is used only
+where the name resolves to nothing (with a comma — `var(--x,)` is the empty fallback, not
+an absent one). A reference that cannot be substituted fails the whole value.
+
+**2. The substitution happened after the shorthand was taken apart.** The cascade expands
+`margin` into four longhands when the declaration is stored, so `margin: 1px 2px` reaches
+the read path as four tokens — but `margin: var(--m)` cannot be expanded at write time,
+and reached `margin-top` as the single token `var(--m)`. Substituting *there* gives
+`1px 2px` for `margin-top`, which is not a `<length>`, so the answer was `0px`. That was
+102 answers (`in-a-shorthand`) and 108 (`fallback-comma`), both shapes of the same thing:
+`declared_value` now substitutes the **shorthand's own text** and re-expands it, which is
+what §3's ordering asks for, and it does that before the longhand's grammar is asked.
+
+**3. A custom property's computed value kept its references.** `resolved()` answered every
+custom property as its own text, so `--a: var(--b)` with `--b: 7px` read back `var(--b)`
+and inherited as such (108 answers, `inherited-chain`). It now substitutes, and a
+reference that cannot be made gives the empty string — which is what both references
+answer of either half of a cycle.
+
+A fourth followed from the third: `font_size_px` reads a block's `font-size` (and a `font`
+that holds a `var()`) to build the chain of relative sizes, and it read the text too. With
+the substitution in place `font: var(--f)` with `--f: italic 12px/1.5 serif` reads
+`italic|12px|18px`, as both references do (102 answers, `in-a-font`).
+
+## What the fix is
+
+In `src/js/DomStyleBindings.cpp`:
+
+- **`substitute_vars`** — the §3 substitution, one function, bounded (32 references deep,
+  as both references cut a cycle off at the same depth).
+- **`declared_value`** — what a block *gives* a property: `declared_in`'s answer, with the
+  `var()` substituted, the grammar asked (`normalize_value`), and, where the block holds
+  the shorthand instead, the shorthand's own text substituted and expanded. It returns
+  `Found::No` — unset — where a substitution cannot be made.
+- **`resolved()`** — a custom property's computed value is its substituted token stream,
+  not the text that was written.
+- **`font_size_px`** — a `font-size` (or a `font`) holding a `var()` is substituted before
+  the size is read off it.
+
+The build after: **2,981 graded answers, 0 excluded, 0 disagreements, 0 unanswered, 0
+refusals**. Everything the earlier phases recorded about custom properties still holds —
+`margin-top: var(--x)` computed `7px` and read back `var(--x)`, `var(--nope,)` unset,
+`calc(var(--x) * 2)` at `10px`, the cycle's `4px` falling back through `--b` — and the
+doors §3's ordering reaches (a rule, the `style` attribute, `removeProperty`, inheritance
+two links down, a child's override, `!important` on one side of a pair) agree too.
+
+## Files
+
+`tools/computed/vars_corpus.py`, `tools/computed/diff_vars.py`,
+`tests/computed/vars-ledger.txt`, `Makefile` (four targets), `.github/workflows/ci.yml`
+(two steps and the self-test), `src/js/DomStyleBindings.cpp`, `README.md`, `AGENTS.md`,
+`docs/tasks/806-var-is-answered-as-its-text.md`
+
+## Described in
+
+CSS Variables 1 §3 and §3.1,
+`docs/findings/1012-what-a-custom-property-gives-back.md`

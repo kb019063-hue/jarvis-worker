@@ -1,0 +1,236 @@
+"""The custom-properties differential's cases: what a `var()` gives back.
+
+Phase 806 built a computed-style differential, and one of its eight causes was
+`var()`: this engine answered the *text* a `var()` was written as, where the two
+references substitute it. The row that cause opened (row 35,
+`docs/tasks/806-var-is-answered-as-its-text.md`) says what its own next step is:
+
+    The differential asks the first two only by accident — its `--x` is declared
+    on the same element — so this row's first measurement should be a probe of
+    the rest.
+
+This is that probe, at the size of a lane. A `var()` is not a value: CSS
+Variables 1 §3 makes it **substituted during value computation**, so no computed
+value may hold one, and the questions are the places substitution has to happen
+and the places it can go wrong:
+
+- a custom property declared on the element, on a parent (inherited), in a rule,
+  and in a `style` attribute;
+- a value that resolves through two custom properties, a fallback, a fallback
+  that holds a comma, a fallback that holds a `var()`, and an empty fallback;
+- a `var()` in a shorthand (substitution is before the shorthand is decomposed)
+  and inside a `calc()`;
+- the custom property itself, read back both as the declaration has it
+  (`getPropertyValue('--x')`, the token stream) and as the computed value (after
+  substitution);
+- what an invalid substitution does to the property that used it (it becomes
+  `unset` at computed-value time, CSS Variables 1 §3.1), and a name that is
+  undefined with no fallback.
+
+Every question builds its own elements and its own `--` names, so no question
+sees another's declarations, and every question is wrapped so a throw is an
+answer rather than a lost case.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+
+CANARY = (("canary", "cssText", "margin-top: 7px;"),
+          ("canary-off", "cssText", ""),
+          ("canary-off", "length", "0"))
+
+CANARY_HTML = '<div id="canary" style="margin-top: 7px"></div><div id="canary-off"></div>'
+
+CANARY_CODE = (
+    "OUT('canary:cssText | hits=' + document.getElementById('canary').style.cssText);",
+    "OUT('canary-off:cssText | hits=' + document.getElementById('canary-off').style.cssText);",
+    "OUT('canary-off:length | hits=' + document.getElementById('canary-off').style.length);",
+)
+
+#: `V` is the one length the mutation control rewrites; every question that asks
+#: what a substituted value is uses it, and no question mentions `9px`.
+HELPERS = (
+    "var V = '7px';",
+    "var SEQ = 0;",
+    "function mk(tag) { var d = document.createElement(tag || 'div');"
+    " d.id = 'v' + (++SEQ); document.body.appendChild(d); return d; }",
+    "function rule(text) { var s = document.createElement('style');"
+    " s.textContent = text; document.head.appendChild(s); return s; }",
+    "function comp(e, p) { return getComputedStyle(e).getPropertyValue(p); }",
+    "function read(e, p) { return e.style.getPropertyValue(p); }",
+    "function safe(f) { try { var v = f(); return v === undefined ? 'undefined'"
+    " : String(v); } catch (x) { return '!' + x.name; } }",
+)
+
+READS: list[tuple[str, str]] = [
+    # -- substitution on the element that declares it
+    ("same-element", "var e = mk(); e.style.setProperty('--x', V);"
+                     " e.style.setProperty('margin-top', 'var(--x)');"
+                     " return comp(e, 'margin-top') + '|' + read(e, 'margin-top');"),
+    ("two-properties", "var e = mk(); e.style.setProperty('--a', 'var(--b)');"
+                       " e.style.setProperty('--b', V);"
+                       " e.style.setProperty('margin-top', 'var(--a)');"
+                       " return comp(e, 'margin-top') + '|' + comp(e, '--a');"),
+    ("custom-read", "var e = mk(); e.style.setProperty('--x', V);"
+                    " return read(e, '--x') + '|' + e.style.cssText;"),
+    ("custom-computed", "var e = mk(); e.style.setProperty('--x', V);"
+                        " return comp(e, '--x');"),
+    # -- the fallback
+    ("fallback", "var e = mk(); e.style.setProperty('margin-top',"
+                 " 'var(--nope, 3px)'); return comp(e, 'margin-top');"),
+    ("fallback-comma", "var e = mk(); e.style.setProperty('margin',"
+                       " 'var(--nope, 1px 2px)');"
+                       " return comp(e, 'margin-top') + '|' + comp(e, 'margin-right');"),
+    ("fallback-var", "var e = mk(); e.style.setProperty('--b', V);"
+                     " e.style.setProperty('margin-top', 'var(--nope, var(--b))');"
+                     " return comp(e, 'margin-top');"),
+    ("fallback-empty", "var e = mk(); e.style.setProperty('margin-top', 'var(--nope,)');"
+                       " return comp(e, 'margin-top');"),
+    # -- inheritance
+    ("inherited", "var p = mk(), c = mk(); p.style.setProperty('--x', V);"
+                  " p.appendChild(c); c.style.setProperty('margin-top', 'var(--x)');"
+                  " return comp(c, 'margin-top') + '|' + comp(c, '--x');"),
+    ("inherited-chain", "var p = mk(), c = mk(); p.style.setProperty('--a', 'var(--b)');"
+                        " p.style.setProperty('--b', V); p.appendChild(c);"
+                        " c.style.setProperty('margin-top', 'var(--a)');"
+                        " return comp(c, 'margin-top') + '|' + comp(c, '--a');"),
+    ("child-overrides", "var p = mk(), c = mk(); p.style.setProperty('--x', V);"
+                        " p.appendChild(c); c.style.setProperty('--x', '2px');"
+                        " c.style.setProperty('margin-top', 'var(--x)');"
+                        " return comp(c, 'margin-top');"),
+    # -- the doors a custom property can be written at
+    ("in-a-rule", "var e = mk(); rule('#' + e.id + ' { --x: ' + V + ';"
+                  " margin-top: var(--x) }');"
+                  " return comp(e, 'margin-top') + '|' + comp(e, '--x');"),
+    ("in-an-attribute", "var e = mk();"
+                        " e.setAttribute('style', '--x: ' + V + '; margin-top: var(--x)');"
+                        " return comp(e, 'margin-top') + '|' + e.getAttribute('style');"),
+    ("removed", "var e = mk(); e.style.setProperty('--x', V);"
+                " e.style.removeProperty('--x');"
+                " e.style.setProperty('margin-top', 'var(--x, 2px)');"
+                " return comp(e, 'margin-top') + '|' + read(e, '--x');"),
+    ("empty-custom", "var e = mk(); e.style.setProperty('--x', '');"
+                     " return '[' + read(e, '--x') + ']|' + e.style.cssText;"),
+    ("case-sensitive", "var e = mk(); e.style.setProperty('--x', '1px');"
+                       " e.style.setProperty('--X', V);"
+                       " e.style.setProperty('margin-top', 'var(--X)');"
+                       " e.style.setProperty('margin-bottom', 'var(--x)');"
+                       " return comp(e, 'margin-top') + '|' + comp(e, 'margin-bottom');"),
+    # -- substitution before the shorthand is taken apart
+    ("in-a-shorthand", "var e = mk(); e.style.setProperty('--m', '1px 2px');"
+                       " e.style.setProperty('margin', 'var(--m)');"
+                       " return comp(e, 'margin-top') + '|' + comp(e, 'margin-right')"
+                       " + '|' + read(e, 'margin');"),
+    ("in-a-font", "var e = mk(); e.style.setProperty('--f', 'italic 12px/1.5 serif');"
+                  " e.style.setProperty('font', 'var(--f)');"
+                  " return comp(e, 'font-style') + '|' + comp(e, 'font-size')"
+                  " + '|' + comp(e, 'line-height');"),
+    ("in-a-calc", "var e = mk(); e.style.setProperty('--x', '5px');"
+                  " e.style.setProperty('width', 'calc(var(--x) * 2)');"
+                  " return comp(e, 'width');"),
+    # -- what an invalid substitution does to the property that used it
+    ("invalid-value", "var e = mk(); e.style.setProperty('--x', '10');"
+                      " e.style.setProperty('margin-top', 'var(--x)');"
+                      " return comp(e, 'margin-top');"),
+    ("undefined-no-fallback", "var e = mk();"
+                              " e.style.setProperty('margin-top', 'var(--nope)');"
+                              " return comp(e, 'margin-top');"),
+    ("cycle", "var e = mk(); e.style.setProperty('--a', 'var(--b)');"
+              " e.style.setProperty('--b', 'var(--a)');"
+              " e.style.setProperty('margin-top', 'var(--a, 4px)');"
+              " return comp(e, 'margin-top');"),
+    ("unsettled-important", "var e = mk(); e.style.setProperty('--x', V, 'important');"
+                            " e.style.setProperty('margin-top', 'var(--x)', 'important');"
+                            " return comp(e, 'margin-top')"
+                            " + '|' + e.style.getPropertyPriority('margin-top');"),
+]
+
+#: A question about a value a page cannot write is not a question about a `var()`;
+#: these are the two answers that must never be graded as agreement when both
+#: references throw, which the shared grading calls "vacuous".
+ERRORS: list[tuple[str, str]] = []
+
+
+def vocabulary() -> list[dict]:
+    entries: list[dict] = []
+    for name, body in READS:
+        entries.append({"group": "read", "kind": "read", "text": name, "body": body})
+    return entries
+
+
+def make_case(seed: int, index: int, size: int = 0) -> dict:
+    rng = random.Random(f"vars:{seed}:{index}")
+    wanted = size or rng.randint(10, 14)
+    chosen = rng.sample(READS, min(wanted, len(READS)))
+
+    lines = ["function OUT(s) { console.log(s); }", *HELPERS]
+    asks: list[list[str]] = []
+    decl: dict[str, str] = {}
+    for name, body in chosen:
+        lines.append(f"OUT('vr:read:{name} | hits=' + safe(function () {{ {body} }}));")
+        asks.append(["vr", f"read:{name}"])
+        decl[f"vr:read:{name}"] = name
+    for name, body in ERRORS:
+        lines.append(f"OUT('vr:err:{name} | hits=' + safe(function () {{ {body} }}));")
+        asks.append(["vr", f"err:{name}"])
+        decl[f"vr:err:{name}"] = name
+
+    for element, suffix, _ in CANARY:
+        asks.append([element, suffix])
+        decl[f"{element}:{suffix}"] = "the canary"
+    lines.extend(CANARY_CODE)
+
+    html = ("<!DOCTYPE html><html><head><title>vars case</title></head><body>"
+            '<div id="host"></div>' + CANARY_HTML + "</body></html>")
+    code = "\n".join(lines) + "\n"
+
+    # The mutation control's move: the one length every substitution question
+    # hands to a custom property becomes a different length, and only the answers
+    # that read it may move.
+    perturb = None
+    old, new = "var V = '7px';", "var V = '9px';"
+    if code.count(old) == 1:
+        perturb = {"field": "code", "old": old, "new": new,
+                   "asks": [[element, key] for element, key in asks if element == "vr"]}
+
+    return {"name": f"case-{index:04d}", "html": html, "code": code,
+            "asks": asks, "decl": decl, "perturb": perturb}
+
+
+def make_cases(count: int, seed: int = 1, size: int = 0) -> list[dict]:
+    return [make_case(seed, number, size) for number in range(1, count + 1)]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="the custom-properties differential's cases")
+    parser.add_argument("--count", type=int, default=200)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--size", type=int, default=0, help="read questions per case")
+    parser.add_argument("--case", type=int, default=0)
+    parser.add_argument("--vocabulary", action="store_true")
+    args = parser.parse_args(argv)
+    if args.vocabulary:
+        entries = vocabulary()
+        groups: dict[str, int] = {}
+        for entry in entries:
+            groups[entry["group"]] = groups.get(entry["group"], 0) + 1
+        print(f"{len(entries)} entries: " + ", ".join(f"{n} {c}" for n, c in groups.items()))
+        for entry in entries:
+            print(f"  {entry['kind']:8s} {entry['group']:14s} {entry['text']!r}")
+        return 0
+    cases = make_cases(args.count, args.seed, args.size)
+    if args.case:
+        case = cases[args.case - 1]
+        print(case["html"])
+        print(case["code"])
+        print(f"{len(case['asks'])} answers")
+        return 0
+    print(f"{len(cases)} cases, {sum(len(c['asks']) for c in cases)} answers")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

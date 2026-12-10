@@ -5939,6 +5939,18 @@ double root_font_size(Realm& realm, const Element& element) {
     return relative_font_size(lower, 16, 16);
 }
 
+// Where a declaration stands: the block says it (`Yes`), it does not (`No`), or
+// what it says cannot be read without substituting a `var()` first (`Unknown`).
+enum class Found { No, Yes, Unknown };
+
+// The substitution and the declared-value reader, defined below `font_size_px`
+// and used by it: a `var()` in `font-size`, or in a `font` that was never taken
+// apart, is substituted before the size is read.
+bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
+                     const std::string& text, int depth, std::string& out);
+Found declared_value(Realm& realm, const Element& subject, const Block& block,
+                     const std::string& name, int depth, std::string& value);
+
 // The font size of an element, in px. The declared sizes from the element up
 // to the first that does not depend on its parent, and then back down: a
 // loop, because the chain is as long as the tree is deep.
@@ -6009,8 +6021,29 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
                 lower = std::string();
             }
             lower = std::string();
+        } else if (entry) {
+            lower = ascii_lower(entry->value);
+            // A `var()` in `font-size` is substituted before the number is read
+            // (CSS Variables 1 §3), so `font-size: var(--s)` with `--s: 12px` is
+            // a 12px step, not a missing one. A substitution that cannot be made
+            // leaves the property unset, which the chain reads as nothing.
+            if (lower.find("var(") != std::string::npos) {
+                std::string substituted;
+                lower = substitute_vars(realm, at, source, entry->value, 0, substituted)
+                            ? ascii_lower(trim(substituted))
+                            : std::string();
+            }
         } else {
-            lower = entry ? ascii_lower(entry->value) : std::string();
+            lower = std::string();
+            // A `font` shorthand holding a `var()` was never taken apart, so the
+            // size is only known once the reference is substituted.
+            const Entry* font = source.find("font");
+            if (font && ascii_lower(font->value).find("var(") != std::string::npos) {
+                std::string text;
+                if (declared_value(realm, at, source, "font-size", 0, text) == Found::Yes) {
+                    lower = ascii_lower(trim(text));
+                }
+            }
         }
         if (absolute_font_size(lower, size)) return true;
         chain.push_back(lower);
@@ -6125,7 +6158,6 @@ bool is_color_property(const std::string& name) {
            (name.size() > 6 && name.compare(name.size() - 6, 6, "-color") == 0);
 }
 
-enum class Found { No, Yes, Unknown };
 
 const Entry* declared_entry_for(const Block& block, const std::string& name) {
     if (const Entry* entry = block.find(name); entry && !entry->value.empty()) return entry;
@@ -6212,6 +6244,149 @@ std::string margin_padding_partner(const std::string& name, const std::string& w
     if (suffix == inline_start) return prefix + "inline-start";
     if (suffix == inline_end) return prefix + "inline-end";
     return std::string();
+}
+
+// --------------------------------------------------------------------------- #
+// A `var()` is substituted while a value is computed
+// --------------------------------------------------------------------------- #
+//
+// CSS Variables 1 §3: a `var()` reference is replaced by the custom property's
+// value — the *computed* value, so it inherits like any other — or, when the
+// name is not there, by the fallback after its comma: `var(--a, 1px 2px)` is
+// `1px 2px`. The substitution happens **before** a shorthand is taken apart
+// (§3, "substitution happens at computed-value time"), so `margin: var(--m)` with
+// `--m: 1px 2px` sets all four sides. A reference that cannot be substituted — no
+// custom property and no fallback, a cycle, or a value the property's grammar
+// refuses — makes the declaration *invalid at computed-value time* (§3.1), and
+// the property then behaves as `unset`: the parent's value if it inherits, the
+// initial one if it does not.
+//
+// The corpus this lane added (`tools/computed/vars_corpus.py`, `make diff-vars`)
+// measures all of it; Phase 806 had measured only the one property declared on
+// the element itself.
+
+// The three the substitution leans on, defined below it.
+Found declared_in(const Block& block, const std::string& name, std::string& value);
+bool expanded_longhand(const Entry& entry, const std::string& name, std::string& value);
+std::string computed_value(Realm& realm, const Element& element, const Block& block,
+                           const std::string& name, int depth);
+
+/// Substitute every `var()` in `text`, in place. False when a reference cannot be
+/// substituted, which is the invalid-at-computed-value-time case.
+bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
+                     const std::string& text, int depth, std::string& out) {
+    out.clear();
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const std::size_t open = text.find("var(", at);
+        if (open == std::string::npos) {
+            out.append(text, at, std::string::npos);
+            return true;
+        }
+        out.append(text, at, open - at);
+        // The matching `)` of this `var(`, parens and quotes respected.
+        std::size_t close = open + 4;
+        int parens = 1;
+        char quote = '\0';
+        for (; close < text.size(); ++close) {
+            const char c = text[close];
+            if (quote) {
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') {
+                quote = c;
+            } else if (c == '(') {
+                ++parens;
+            } else if (c == ')') {
+                if (--parens == 0) break;
+            }
+        }
+        if (close >= text.size()) return false;          // an unclosed `var(`
+        const std::string inner = text.substr(open + 4, close - open - 4);
+        // The name, and the fallback from the first comma at this depth.
+        std::size_t comma = std::string::npos;
+        int inner_parens = 0;
+        char inner_quote = '\0';
+        for (std::size_t i = 0; i < inner.size(); ++i) {
+            const char c = inner[i];
+            if (inner_quote) {
+                if (c == inner_quote) inner_quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') inner_quote = c;
+            else if (c == '(') ++inner_parens;
+            else if (c == ')') --inner_parens;
+            else if (c == ',' && inner_parens == 0) { comma = i; break; }
+        }
+        const std::string name = trim(inner.substr(0, comma));
+        if (!is_custom_property(name)) return false;      // `var(x)` names no custom property
+        // The custom property's computed value: its own declaration, or the one
+        // it inherits. A custom property's value is a token stream, and may hold
+        // a `var()` of its own, so the substitution is by recursion — with a
+        // bound, which is what stops `--a: var(--b); --b: var(--a)`.
+        std::string replacement;
+        if (depth < 32) {
+            const std::string raw = computed_value(realm, subject, block, name, depth + 1);
+            if (!raw.empty()) {
+                if (!substitute_vars(realm, subject, block, raw, depth + 1, replacement)) {
+                    replacement.clear();
+                }
+            }
+        }
+        if (replacement.empty()) {
+            if (comma == std::string::npos) return false;   // nothing to substitute, no fallback
+            const std::string fallback = inner.substr(comma + 1);
+            if (trim(fallback).empty()) return false;       // `var(--x, )` substitutes nothing
+            if (!substitute_vars(realm, subject, block, fallback, depth + 1, replacement)) return false;
+        }
+        out += replacement;
+        at = close + 1;
+    }
+    return true;
+}
+
+// The declared value of `name` with its `var()` references substituted, or
+// Found::No when the substitution leaves the property invalid at computed-value
+// time — which is `unset`, and `computed_longhand` answers it as one. A shorthand
+// that covers `name` is substituted *before* it is taken apart (§3), so
+// `margin: var(--m)` answers for `margin-top`.
+Found declared_value(Realm& realm, const Element& subject, const Block& block,
+                     const std::string& name, int depth, std::string& value) {
+    const Found found = declared_in(block, name, value);
+    if (found == Found::No) return Found::No;
+    if (found == Found::Yes && ascii_lower(value).find("var(") == std::string::npos) return found;
+    // A `var()` is substituted before the property's grammar is asked, so the
+    // value the cascade handed over — a longhand's own text, or one token the
+    // cascade took out of a shorthand — is not the value the property gets.
+    if (found == Found::Yes) {
+        std::string substituted, normalized;
+        if (substitute_vars(realm, subject, block, value, depth, substituted) &&
+            normalize_value(name, substituted, normalized, true)) {
+            value = normalized;
+            return Found::Yes;
+        }
+    }
+    // The declaration may be a shorthand whose text was taken apart token by
+    // token before the `var()` could be substituted — `margin: var(--m)` with
+    // `--m: 1px 2px` is four sides, not one. Substitute the shorthand's own text
+    // and take it apart again here, which is what §3 asks for: substitution
+    // happens before the shorthand is decomposed.
+    for (const auto& entry : block.entries) {
+        if (entry.value.empty() || entry.name == name) continue;
+        const InlineShorthandDef* def = find_inline_shorthand(entry.name);
+        if (!def || !inline_covers(*def, name)) continue;
+        if (ascii_lower(entry.value).find("var(") == std::string::npos) continue;
+        std::string substituted;
+        if (!substitute_vars(realm, subject, block, entry.value, depth, substituted)) return Found::No;
+        Entry substituted_entry = entry;
+        substituted_entry.value = substituted;
+        if (expanded_longhand(substituted_entry, name, value)) return Found::Yes;
+        return Found::No;
+    }
+    // A `var()` that could not be substituted is invalid at computed-value time
+    // (§3.1), which is `unset`; anything else keeps the answer it had.
+    return found == Found::Yes ? Found::No : Found::Unknown;
 }
 
 // The longhand `name` as the shorthand entry `entry` gives it, when the inline
@@ -6514,7 +6689,17 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         return calc_ctx;
     };
-    if (is_custom_property(name)) return value;
+    if (is_custom_property(name)) {
+        // A custom property's *computed* value has its `var()` references
+        // substituted as any other does (CSS Variables 1 §3): `--a: var(--b)`
+        // reads as `--b`'s value. A reference that cannot be substituted leaves
+        // the property invalid at computed-value time — the empty string, which
+        // is what both references answer of a cycle.
+        if (ascii_lower(value).find("var(") == std::string::npos) return value;
+        std::string substituted;
+        if (!substitute_vars(realm, subject, block, value, depth, substituted)) return std::string();
+        return substituted;
+    }
     const std::string lower = ascii_lower(value);
     if (name == "background-repeat") {
         // CSSOM's computed value for `background-repeat` is not the text that
@@ -6882,7 +7067,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     };
 
     std::string value;
-    Found found = declared_in(block, name, value);
+    Found found = declared_value(realm, element, block, name, depth, value);
     if (one_of(name, {"top", "right", "bottom", "left", "inset-block-start", "inset-block-end",
                       "inset-inline-start", "inset-inline-end"})) {
         // A logical inset and its physical side are two spellings of one

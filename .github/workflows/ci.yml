@@ -1936,6 +1936,29 @@ jobs:
         # engine alone reads: every answer whose value moved must be reported, and
         # nothing else may change its report.
         run: make diff-values-mutation
+      - name: The custom properties' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the substituted length is in the code once, every
+        # page carries its host and that length once, and a page whose three answers
+        # agree is clean.
+        run: python3 tools/computed/diff_vars.py --self-test
+      - name: A var() read back, and the value it was written into, by three implementations
+        # 200 pages, ten to fourteen questions each from 23, every question building
+        # its own element: the reference read on its own and the longhand it was
+        # written into, a two-property page, `setProperty` against a rule and the
+        # `style` attribute, inheritance down a chain and a child overriding it, a
+        # fallback with and without a comma and one naming another reference, an
+        # empty and an undefined reference, the case-sensitive name, a reference in a
+        # shorthand, in `font` and in `calc()`, one removed again, an invalid value, a
+        # cycle and an unsettled `!important`: 2,981 graded answers, and every one
+        # of them agrees with both references. The ledger is empty and stays there.
+        run: make diff-vars
+      - name: The custom properties' perturbed-code control
+        # The one length every question's declaration uses is rewritten on the page
+        # the engine alone reads: every answer whose value moved must be reported,
+        # and nothing else may change its report.
+        run: make diff-vars-mutation
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()

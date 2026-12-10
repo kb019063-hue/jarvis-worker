@@ -32,6 +32,17 @@ Chromium `158.0.8127.0`, reproduces the return exactly:
 | Returned `11e10d57` | 752 | 629 | 275 | 358 | 4 |
 | Repaired `291831f5` | 752 | 629 | 271 | 358 | **0** |
 
+To reproduce the independent page (after building the main and candidate
+binaries named below):
+
+```sh
+mkdir -p build/1037-lander/pm
+(cd build/1037-lander && python3 ../../tests/canvas/gen_1037_lander.py)
+ln -sf "$PWD/build/1037-main" build/1037-lander/pm/litebird
+WATCH_SANDBOX="$PWD" WATCH_STATE="$PWD/build/1037-lander" \
+  TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh build/1037-lander/grad
+```
+
 Logs: `build/1037-return-lander-{red,green}.log`. The 271 remaining differences
 are pre-existing factory-argument and painting gaps, outside this interface
 slice. No asynchronous worker-tail answer is counted in those 752 lines.
@@ -58,9 +69,14 @@ measured regression claim. The method-lookup tradeoff remains real (about
 21 ns per read on this run). These fresh costs supersede the historical
 `248233b5` costs below; do not compare absolute wall times across sandboxes.
 
-Repaired-source sanitizer, broad checks, strict pixels and exclusive fuzz
-are still pending. The original acceptance below is historical, not evidence
-that the returned head was safe.
+Repaired-source canonical `make -j2 asan-suite
+SUITE=tests/suites/1037-canvas-gradients-have-their-interface.cpp` passed after
+the source push, alone, with no ASan/UBSan report
+(`build/1037-return-asan.log`). As with the original canonical run, LSan is
+disabled; the explicit weak-context/heap assertions cover focused lifetime.
+Fresh broad checks, strict pixels and exclusive fuzz are still pending.
+The original acceptance below is historical, not evidence that the returned
+head was safe.
 
 ## What was wrong
 

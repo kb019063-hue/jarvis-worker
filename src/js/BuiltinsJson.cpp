@@ -504,7 +504,8 @@ public:
     JsonWriter(const JsValue& replacer, const JsValue& space) {
         if (replacer.is_function()) {
             m_replacer = replacer;
-        } else if (replacer.is_array()) {
+        } else if (replacer.is_array() &&
+                   (!replacer.object_val || replacer.object_val->klass != ObjectClass::Arguments)) {
             m_has_allow_list = true;
             for (const auto& item : replacer.object_val->array_elements) {
                 // Step 4: a String item names itself, a Number item is
@@ -614,7 +615,8 @@ public:
 
         const std::string outer_indent = m_indent;
         m_indent += m_gap;
-        if (value.is_array()) {
+        if (value.is_array() &&
+            (!value.object_val || value.object_val->klass != ObjectClass::Arguments)) {
             // The array's length, not its storage: a length that names places
             // nothing was written to holds no elements (Phase 288), and JSON
             // writes those places as `null` exactly as it writes a hole.

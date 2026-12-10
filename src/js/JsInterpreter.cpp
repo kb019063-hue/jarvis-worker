@@ -1165,17 +1165,23 @@ void JsInterpreter::init_builtins() {
         // by OffscreenCanvas already has the context's complete Path2D dispatch;
         // without these constructors a worker simply had no objects to pass it.
         m_global_env->define("OffscreenCanvas", dom_realm.ctor("OffscreenCanvas"));
+        m_global_env->define("OffscreenCanvasRenderingContext2D", dom_realm.ctor("OffscreenCanvasRenderingContext2D"));
         m_global_env->define("Path2D", dom_realm.ctor("Path2D"));
         m_global_env->define("ImageData", dom_realm.ctor("ImageData"));
-        // Event and EventTarget. A window realm finds every interface by its
-        // name through the Window exotic's fallback (dom::attach_window), but a
-        // realm with no window has no such fallback: a worker that constructs an
-        // Event, or asks `ws instanceof EventTarget`, had no global to name. The
-        // two constructors are realm-agnostic (an Event carries its own state,
-        // an EventTarget is a plain branded object), so the worker's realm makes
-        // its own, as it does for the constructors above.
-        m_global_env->define("EventTarget", dom_realm.ctor("EventTarget"));
+        m_global_env->define("TextMetrics", dom_realm.ctor("TextMetrics"));
+        // The event family of a DedicatedWorkerGlobalScope: the base pair every
+        // event-target interface inherits (`WebSocket.prototype` reaches
+        // EventTarget.prototype here since Phase 756, but the realm had no
+        // binding for a script to name), and the event classes a worker's
+        // scope exposes. UIEvent and its subclasses carry a `view` window and
+        // stay page-only. Row 87's remainder.
         m_global_env->define("Event", dom_realm.ctor("Event"));
+        m_global_env->define("EventTarget", dom_realm.ctor("EventTarget"));
+        m_global_env->define("CustomEvent", dom_realm.ctor("CustomEvent"));
+        m_global_env->define("MessageEvent", dom_realm.ctor("MessageEvent"));
+        m_global_env->define("ErrorEvent", dom_realm.ctor("ErrorEvent"));
+        m_global_env->define("CloseEvent", dom_realm.ctor("CloseEvent"));
+        m_global_env->define("PromiseRejectionEvent", dom_realm.ctor("PromiseRejectionEvent"));
     }
 
     // Worker built-in

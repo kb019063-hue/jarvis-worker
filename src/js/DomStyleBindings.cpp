@@ -82,7 +82,7 @@ const std::unordered_set<std::string>& known_properties() {
         "left", "letter-spacing", "line-break", "line-height", "list-style", "list-style-image",
         "list-style-position", "list-style-type", "margin", "margin-block", "margin-block-end",
         "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end", "margin-inline-start",
-        "margin-left", "margin-right", "margin-top", "mask", "mask-image", "max-block-size", "max-height",
+        "margin-left", "margin-right", "margin-top", "mask", "mask-image", "mask-repeat", "max-block-size", "max-height",
         "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
         "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "orphans", "outline",
         "outline-color", "outline-offset", "outline-style", "outline-width", "overflow", "overflow-anchor",
@@ -609,6 +609,7 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["resize"] = {ValueKind::Keyword, {}};
         rules["list-style-type"] = {ValueKind::Keyword, {}};
         rules["background-repeat"] = {ValueKind::Keyword, {}};
+        rules["mask-repeat"] = {ValueKind::Keyword, {}};
         rules["background-attachment"] = {ValueKind::Keyword, {}};
         rules["background-clip"] = {ValueKind::Keyword, {}};
         rules["background-origin"] = {ValueKind::Keyword, {}};
@@ -1505,6 +1506,57 @@ bool canonical_content_strings(const std::string& value, std::string& out) {
     return true;
 }
 
+// Resolve the conservative string/attr-only computed-content grammar.  Do not
+// rewrite a partial value: counters, typed attr(), fallback syntax and the
+// alternative-text grammar need their own parsing and keep their former value.
+bool computed_content_text(const Element& element, const std::string& value, std::string& out) {
+    std::string encoded;
+    std::size_t at = 0;
+    bool any = false;
+    while (at < value.size()) {
+        while (at < value.size() && is_ascii_space(value[at])) ++at;
+        if (at == value.size()) break;
+        if (value[at] == '\'' || value[at] == '"') {
+            const std::size_t start = at;
+            const char quote = value[at++];
+            while (at < value.size()) {
+                const char c = value[at++];
+                if (c == quote) break;
+                if (c == '\\' && at < value.size()) ++at;
+            }
+            std::string token;
+            if (!canonical_content_strings(value.substr(start, at - start), token)) return false;
+            encoded += token.substr(1, token.size() - 2);
+        } else if (value.compare(at, 5, "attr(") == 0) {
+            const std::size_t close = value.find(')', at + 5);
+            if (close == std::string::npos) return false;
+            const std::string name = trim(value.substr(at + 5, close - at - 5));
+            // Only plain, lower-case ASCII attribute names. Escaped names,
+            // namespaces and modern attr() types are deliberately left alone.
+            if (name.empty() || !(name[0] == '_' || (name[0] >= 'a' && name[0] <= 'z'))) return false;
+            for (char c : name)
+                if (!(c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
+            const std::string text = element.get_attribute(name);
+            const char* digits = "0123456789abcdef";
+            for (unsigned char c : text) {
+                if (c == 0) encoded += "\xef\xbf\xbd"; // CSSOM serializes NUL as U+FFFD.
+                else if (c == '"' || c == '\\') { encoded += '\\'; encoded += static_cast<char>(c); }
+                else if (c < 0x20 || c == 0x7f) {
+                    encoded += '\\';
+                    if (c >= 16) encoded += digits[c >> 4];
+                    encoded += digits[c & 15];
+                    encoded += ' ';
+                } else encoded += static_cast<char>(c);
+            }
+            at = close + 1;
+        } else return false;
+        any = true;
+    }
+    if (!any) return false;
+    out = '"' + encoded + '"';
+    return true;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
@@ -1598,7 +1650,20 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     if (rule.kind == ValueKind::Keyword) {
         if (!css_keyword_value_is_valid(property, lower)) return false;
-        out = lower;
+        if (property == "mask-repeat") {
+            // A <repeat-style> serializes equal axes as one keyword, and the
+            // two asymmetric repeat/no-repeat pairs as repeat-x or repeat-y.
+            std::vector<std::string> entries;
+            for (const auto& layer : split_top_level_commas(lower)) {
+                const auto words = split_components(layer);
+                if (words.size() == 1) entries.push_back(words[0]);
+                else if (words[0] == words[1]) entries.push_back(words[0]);
+                else if (words[0] == "repeat" && words[1] == "no-repeat") entries.push_back("repeat-x");
+                else if (words[0] == "no-repeat" && words[1] == "repeat") entries.push_back("repeat-y");
+                else entries.push_back(words[0] + " " + words[1]);
+            }
+            out = join_strings(entries, ", ");
+        } else out = lower;
         return true;
     }
     for (const char* keyword : rule.keywords) {
@@ -3535,7 +3600,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
     int depth = 0;
     char quote = 0;
     auto finish = [&]() {
-        const auto colon = current.find(':');
+        const auto colon = css_find_colon(current);
         if (colon != std::string::npos) {
             RawDeclaration declaration;
             // The identifier half, decoded before anything looks the name up:
@@ -3557,7 +3622,9 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             // does a grid property's value: GridGrammar reads the source with
             // its escapes intact, which is how `\31st` (the ident `1st`) and
             // `1st` (a number and an ident, invalid) stay distinguishable.
-            if (!is_grid_property(declaration.name)) {
+            // A custom property's value keeps its source (CSS Variables 1 §2): the
+            // escapes in `--x: r\\65 d` are written back as they were (Phase 957).
+            if (!is_grid_property(declaration.name) && !css_is_custom_name(declaration.name)) {
                 declaration.value = css_decode_escapes(declaration.value);
             }
             // An empty value is invalid for every property but a custom one:
@@ -4520,7 +4587,7 @@ const char* initial_value(const std::string& property) {
         {"list-style-position", "outside"}, {"list-style-type", "disc"}, {"margin-block-end", "0px"},
         {"margin-block-start", "0px"}, {"margin-bottom", "0px"}, {"margin-inline-end", "0px"},
         {"margin-inline-start", "0px"}, {"margin-left", "0px"}, {"margin-right", "0px"},
-        {"margin-top", "0px"}, {"max-height", "none"},
+        {"margin-top", "0px"}, {"mask-repeat", "repeat"}, {"max-height", "none"},
         {"max-width", "none"}, {"min-height", "auto"}, {"min-width", "auto"}, {"mix-blend-mode", "normal"},
         {"object-fit", "fill"}, {"object-position", "50% 50%"}, {"opacity", "1"}, {"order", "0"}, {"orphans", "2"},
         {"outline-color", "currentcolor"}, {"outline-offset", "0px"}, {"outline-style", "none"},
@@ -6516,6 +6583,18 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     };
     if (is_custom_property(name)) return value;
     const std::string lower = ascii_lower(value);
+    if (name == "mask-repeat") {
+        // Match the number of computed mask images, repeating the authored
+        // list cyclically or truncating it. No image declaration means one
+        // initial `none` image, even if mask-image is otherwise unknown here.
+        const auto values = split_top_level_commas(lower);
+        const std::string image = computed_value(realm, subject, block, "mask-image", depth + 1);
+        const auto images = split_top_level_commas(image);
+        const std::size_t count = image.empty() ? 1 : images.size();
+        std::vector<std::string> repeated;
+        for (std::size_t i = 0; i < count; ++i) repeated.push_back(values[i % values.size()]);
+        return join_strings(repeated, ", ");
+    }
     if (name == "background-repeat") {
         // CSSOM's computed value for `background-repeat` is not the text that
         // was written. A pair of axes folds to the four keywords where it can
@@ -7015,7 +7094,20 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // CSS Generated Content 3 §1: `normal` "computes to `none` for ::before
     // and ::after pseudo-elements". A generated box that no rule names has no
     // content of its own, and says so.
-    if (name == "content" && block.generated && ascii_lower(trim(value)) == "normal") return "none";
+    if (name == "content") {
+        const std::string keyword = ascii_lower(trim(value));
+        if (block.generated && keyword == "normal") return "none";
+        if (!block.generated && keyword == "none") return "normal";
+        std::string text;
+        if (computed_content_text(*from, value, text)) return text;
+    }
+    if (name == "mask-repeat") {
+        // Explicit inherit takes the parent's computed list, not its authored
+        // list: that list may already have been trimmed to the parent's images.
+        // It is then matched to the recipient's own mask-image list.
+        if (from != &element) value = computed_value(realm, *from, *from_block, name, depth + 1);
+        return resolved(realm, element, element, block, name, value, depth);
+    }
     // The inherited legacy text and tap colours retain currentcolor, including
     // inside color-mix() and relative colors; it resolves on the recipient.
     const bool subject_color = (name == "-webkit-text-fill-color" || name == "-webkit-tap-highlight-color") &&
@@ -8310,7 +8402,7 @@ struct StyleState : JsExotic {
         // is a value, not the empty one that removes the property. A grid
         // property's value keeps its source for GridGrammar, which reads the
         // escapes itself and needs them to tell `\31st` from `1st`.
-        const std::string text = is_grid_property(name) ? raw : css_decode_escapes(raw);
+        const std::string text = (is_grid_property(name) || css_is_custom_name(name)) ? raw : css_decode_escapes(raw);
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();

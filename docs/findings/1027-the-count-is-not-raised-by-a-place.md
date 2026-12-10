@@ -13,3 +13,10 @@ object takes past it are stored without moving it. A length assignment is an
 ordinary write. The answers match Node v22.22.3 and test262's
 `arguments-object/10.6-6-2.js`, `10.6-7-1.js`, and
 `for-of/arguments-mapped-mutation.js`.
+
+The other writers of an arguments object's `length` (`push`, `unshift`, `splice`,
+`Reflect.set`) keep Node's answers: `push` goes through the standard's
+index-by-index path, which writes the count, because the dense path no longer
+takes arguments objects. A negative `length` reads as zero where it is converted
+to a count (`Array.from`, `for…of`, `apply`), and `delete arguments.length` leaves
+`apply` with no arguments. Suite `tests/suites/1027-the-other-length-writers-keep-their-answers.cpp`.

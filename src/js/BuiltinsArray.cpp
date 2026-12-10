@@ -322,6 +322,12 @@ bool dense_path(const JsValue& object) {
         !cell->extensible) {
         return false;
     }
+    // An arguments object is an Array only in its storage. Its `length` is an
+    // ordinary own property (§10.4.4.1), which a place written past the end
+    // does not move, so the element count is not the length, and every method
+    // here takes the standard's index-by-index path: `push` on it sets the
+    // places and then the length, as Chromium and Node do (Phase 1027).
+    if (cell->klass == ObjectClass::Arguments) return false;
     // Every one of these methods ends by setting `length`, and an array whose
     // length was made read-only has to refuse that write loudly.
     const auto entry = cell->properties.find("length");

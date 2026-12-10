@@ -39,11 +39,46 @@ called) pass, as they do in Node.
   the two `has` checks) answer for an arguments object only while its entry is
   there, so a deleted `length` reads `undefined`.
 
+## The other `length` writers (the mend)
+
+With the count an ordinary property, the array methods and the readers that
+took the count from the element storage stopped raising it, and some reads went
+wrong. The mend, against the branch base `a65a8f5` (not the moving `origin/main`):
+
+- `dense_path` (`src/js/BuiltinsArray.cpp`) is false for an arguments object, so
+  `push`, `unshift`, `splice` and the rest take the standard's index-by-index
+  path and write `length` through `set_length_or_throw`. Sloppy `push` gives 4
+  and walks the pushed value.
+- `ToLength` of `length` (`src/js/JsValue.cpp` argument-list conversion,
+  `src/js/JsOps.cpp` `visit_elements`, `src/js/BuiltinsJson.cpp`) clamps a negative
+  or NaN value to 0, as ToLength does. Before, `arguments.length = -1` made
+  `Array.from` and `for…of` walk a count of about 2^64 and run out of memory; now
+  both give nothing.
+- `descriptor_for` (`src/js/BuiltinsObject.cpp`) describes an arguments `length`
+  with its stored value, not a number, and a deleted one is no own property.
+- `defineProperty(arguments, "length", {value})` takes the ordinary define path,
+  so the attributes it does not name are kept (`configurable` stays true).
+- A read-only `length` does not refuse a place past the end on an arguments object.
+
+Measured on the Lander's pages, against the base build: `len` (4,421 lines)
+differs from Node on 1,977 lines on the base and 336 with the change; `ar`
+(4,533 lines) on 490 and 218. Lines the base gets right and the change gets
+wrong: 0 on both pages. The 336 `len` lines are the `Symbol.iterator` key in
+`Object.getOwnPropertyNames(arguments)` (see "What is still open").
+
 ## What it measures
 
-`tests/suites/1027-an-arguments-length-is-the-count-of-arguments.cpp`, one `TEST`
-with the rows above. It aborts on main and passes with the change. The same
-programs run in `build/litebird` and in Node agree.
+`tests/suites/1027-an-arguments-length-is-the-count-of-arguments.cpp` (the rows
+above) and `tests/suites/1027-the-other-length-writers-keep-their-answers.cpp`
+(the mend). Each aborts without its change and passes with it. The same programs
+run in `build/litebird` and in Node agree.
+
+test262 against the base build (`tools/conformance/run_test262.py`):
+`language/arguments-object` and `language/statements/for-of` gain six passes and
+lose none, including `10.6-6-2.js`, `10.6-7-1.js`, and the two for-of mutation
+tests. The whole tree in one run gains none and loses one, `expressions/object/
+fn-name-class.js`; the same binary (main against main) gave that test both
+results on two runs, so the loss is run-to-run noise, not this change.
 
 ## What is still open
 

@@ -959,7 +959,11 @@ std::vector<JsValue> JsValue::array_snapshot() const {
     // written to holds no elements (Phase 288), and those places are still
     // places the iterator produces -- `[...a]` on five holes is five
     // `undefined`, not an empty array.
-    const size_t length = static_cast<size_t>(js_to_number(get_property("length")));
+    // ToLength of the length: a negative or NaN one (an arguments object's
+    // `length` can be set to -1, and deleted, §10.4.4.1) is no place at all.
+    const double declared_length = js_to_number(get_property("length"));
+    const size_t length = declared_length > 0
+        ? static_cast<size_t>(std::min(declared_length, 9007199254740991.0)) : 0;
     out.reserve(length);
     if (js_array_holes_read_undefined(*this)) {
         for (size_t i = 0; i < length; ++i) out.push_back(array_element(i));
@@ -2249,7 +2253,9 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                             length_now = std::max(length_now, static_cast<size_t>(js_to_number(entry->second)));
                             if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
                         }
-                        if (index >= length_now && !length_writable) return false;
+                        // An arguments object's length is not an array's: a read-only
+                        // one does not refuse a place past it (§10.4.4.1).
+                        if (index >= length_now && !length_writable && obj->klass != ObjectClass::Arguments) return false;
                     }
                     // The places it skips over are holes, and a hole is not
                     // storage (Phase 288). Writing just past the elements
@@ -2442,7 +2448,7 @@ bool JsValue::create_data_property(const std::string& name, JsValue val) {
             length_now = std::max(length_now, static_cast<size_t>(js_to_number(length_entry->second)));
             if (!(length_entry->flags & PropertyMap::Writable)) length_writable = false;
         }
-        if (index >= length_now && !length_writable) return false;
+        if (index >= length_now && !length_writable && cell->klass != ObjectClass::Arguments) return false;
 
         if (cell->exotic && cell->exotic->owns_place(cell, name)) {
             define_property(name, std::move(val), PropertyMap::Default);

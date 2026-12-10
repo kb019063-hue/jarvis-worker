@@ -351,7 +351,9 @@ JsValue internalize(JsValue holder, const std::string& key, const JsValue& reviv
             // A genuine array's length is already an integral uint32, so its
             // LengthOfArrayLike needs no further clamping. Stream the keys:
             // materializing them all would allocate for even unvisited indices.
-            const size_t length = static_cast<size_t>(js_to_number(value.get_property("length")));
+            const double declared_length = js_to_number(value.get_property("length"));
+            const size_t length = declared_length > 0
+                ? static_cast<size_t>(std::min(declared_length, 9007199254740991.0)) : 0;
             for (size_t index = 0; index < length; ++index) visit_child(std::to_string(index));
         } else {
             std::vector<std::string> keys;

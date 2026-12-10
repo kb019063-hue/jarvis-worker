@@ -1817,7 +1817,13 @@ void visit_elements(const JsValue& array, const std::function<bool(const JsValue
     // written to holds no elements (Phase 288) and still yields them. It is
     // asked again each step, because `visit` runs script and the array can
     // grow underneath it -- `for (x of a) a.push(4)` sees the 4.
-    for (size_t i = 0; i < static_cast<size_t>(js_to_number(array.get_property("length"))); ++i) {
+    // ToLength of the length, asked each step (see above): a negative or NaN
+    // length, which an arguments object can hold, is no place at all.
+    const auto length_now = [&array]() -> size_t {
+        const double declared = js_to_number(array.get_property("length"));
+        return declared > 0 ? static_cast<size_t>(std::min(declared, 9007199254740991.0)) : 0;
+    };
+    for (size_t i = 0; i < length_now(); ++i) {
         // The array iterator reads every place, so a hole is yielded too:
         // `[...a]` and `for (x of a)` see a value there. It is what `a[i]`
         // reads, which is `undefined` unless the index has an accessor of

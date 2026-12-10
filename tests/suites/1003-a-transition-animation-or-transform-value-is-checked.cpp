@@ -82,6 +82,26 @@ TEST(a_transition_animation_or_transform_value_is_checked_against_its_grammar) {
         assert(js.eval("w('transition', 'all -1s')").to_string() == "-1s");
     }
 
+    // One token routes to its own slot: an easing keyword is the easing (and
+    // `ease`, being the default, reads `all`), `normal` is the behavior, and
+    // only what none of them takes is the property name.
+    {
+        assert(js.eval("w('transition', 'ease')").to_string() == "all");
+        assert(js.eval("len()").to_string() == "5");
+        assert(js.eval("d.style.cssText").to_string() == "transition: all;");
+        assert(js.eval("w('transition', 'normal')").to_string() == "all");
+        assert(js.eval("w('transition', 'linear')").to_string() == "linear");
+        assert(js.eval("w('transition', 'ease-in')").to_string() == "ease-in");
+        assert(js.eval("w('transition', 'allow-discrete')").to_string() == "allow-discrete");
+        assert(js.eval("w('transition', 'steps(2)')").to_string() == "steps(2)");
+        assert(js.eval("w('transition', 'ease 1s')").to_string() == "1s");
+        assert(js.eval("w('transition', '1s ease')").to_string() == "1s");
+        assert(js.eval("w('transition', 'color')").to_string() == "color");
+        assert(js.eval("w('transition', 'bogus')").to_string() == "bogus");
+        assert(js.eval("w('transition', 'auto')").to_string() == "auto");
+        assert(js.eval("w('transition', 'inherit')").to_string() == "inherit");
+    }
+
     // The five longhands of the transition family.
     {
         assert(js.eval("w('transition-property', 'all')").to_string() == "all");
@@ -90,6 +110,7 @@ TEST(a_transition_animation_or_transform_value_is_checked_against_its_grammar) {
         assert(js.eval("w('transition-property', 'color, opacity')").to_string() == "color, opacity");
         assert(js.eval("w('transition-property', 'bogus')").to_string() == "bogus");
         assert(js.eval("w('transition-property', '--x')").to_string() == "--x");
+        assert(js.eval("w('transition-property', 'auto')").to_string() == "auto");
         assert(js.eval("w('transition-property', '7px')").to_string() == "");
         assert(js.eval("w('transition-duration', '1s')").to_string() == "1s");
         assert(js.eval("w('transition-duration', '0s')").to_string() == "0s");
@@ -116,6 +137,7 @@ TEST(a_transition_animation_or_transform_value_is_checked_against_its_grammar) {
         assert(js.eval("w('transition-timing-function', 'cubic-bezier(0.1, 0.2, 0.3)')").to_string() == "");
         assert(js.eval("w('transition-timing-function', 'bogus')").to_string() == "");
         assert(js.eval("w('transition-timing-function', '7px')").to_string() == "");
+        assert(js.eval("w('transition-timing-function', 'auto')").to_string() == "");
         assert(js.eval("w('transition-behavior', 'normal')").to_string() == "normal");
         assert(js.eval("w('transition-behavior', 'allow-discrete')").to_string() == "allow-discrete");
         assert(js.eval("w('transition-behavior', '7px')").to_string() == "");
@@ -142,15 +164,21 @@ TEST(a_transition_animation_or_transform_value_is_checked_against_its_grammar) {
         assert(js.eval("w('animation-name', 'bogus')").to_string() == "bogus");
         assert(js.eval("w('animation-name', '--x')").to_string() == "--x");
         assert(js.eval("w('animation-name', 'none, spin')").to_string() == "none, spin");
+        assert(js.eval("w('animation-name', 'auto')").to_string() == "auto");
         assert(js.eval("w('animation-name', 'bogus()')").to_string() == "");
         assert(js.eval("w('animation-name', '7px')").to_string() == "");
         assert(js.eval("w('animation-duration', '1s')").to_string() == "1s");
         assert(js.eval("w('animation-duration', '0s')").to_string() == "0s");
+        assert(js.eval("w('animation-duration', 'auto')").to_string() == "auto");
+        assert(js.eval("d.style.cssText").to_string() == "animation-duration: auto;");
+        assert(js.eval("w('animation-duration', 'auto, 1s')").to_string() == "auto, 1s");
+        assert(js.eval("w('animation-duration', '1s auto')").to_string() == "");
         assert(js.eval("w('animation-duration', '7px')").to_string() == "");
         assert(js.eval("w('animation-duration', '-1s')").to_string() == "");
         assert(js.eval("w('animation-duration', '1')").to_string() == "");
         assert(js.eval("w('animation-delay', '1s')").to_string() == "1s");
         assert(js.eval("w('animation-delay', '-1s')").to_string() == "-1s");
+        assert(js.eval("w('animation-delay', 'auto')").to_string() == "");
         assert(js.eval("w('animation-delay', '7px')").to_string() == "");
         assert(js.eval("w('animation-delay', '1')").to_string() == "");
         assert(js.eval("w('animation-timing-function', 'ease')").to_string() == "ease");

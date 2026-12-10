@@ -44,6 +44,12 @@ back in the grammar's canonical text.**
   covered longhands are what `length` and `item()` list: five for a `transition`, each of them
   `''`, while cssText writes the shorthand and `getPropertyValue('transition')` the written
   text. The routed `-webkit-` spellings fail and read exactly as the base names do.
+- **A lone token of a `transition` goes to its own slot first.** An easing keyword is the
+  easing, so `transition: ease` — everything the default — reads `all` and `transition: linear`
+  reads `linear`; `normal` is the behavior and reads `all`; only what neither takes is the
+  property name, so `transition: bogus` reads `bogus`. And `animation-duration` takes `auto`
+  beside its times, alone (`auto`) or in a list (`auto, 1s`), where every other time longhand
+  drops it.
 
 **What the two do not share is named and not held against either side**: the accepted
 `animation` shorthand's text and its `length`; `transition-property: all, none` (jsdom takes

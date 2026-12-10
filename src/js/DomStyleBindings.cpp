@@ -1511,7 +1511,7 @@ bool normalize_transform_value(const std::string& text, std::string& out);
 bool normalize_transition_value(const std::string& text, std::string& out);
 bool normalize_animation_value(const std::string& text, std::string& out);
 bool normalize_ident_list(const std::string& text, std::string& out, bool allow_all, bool preserve_case);
-bool normalize_time_list(const std::string& text, std::string& out, bool non_negative);
+bool normalize_time_list(const std::string& text, std::string& out, bool non_negative, bool allow_auto = false);
 bool normalize_easing_list(const std::string& text, std::string& out);
 bool normalize_count_list(const std::string& text, std::string& out);
 bool normalize_keyword_list(const std::string& text, std::string& out,
@@ -1578,9 +1578,8 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "animation") return normalize_animation_value(value, out);
     if (property == "transition-property") return normalize_ident_list(value, out, true, false);
     if (property == "animation-name") return normalize_ident_list(value, out, false, true);
-    if (property == "transition-duration" || property == "animation-duration") {
-        return normalize_time_list(value, out, true);
-    }
+    if (property == "transition-duration") return normalize_time_list(value, out, true);
+    if (property == "animation-duration") return normalize_time_list(value, out, true, true);
     if (property == "transition-delay" || property == "animation-delay") {
         return normalize_time_list(value, out, false);
     }
@@ -2036,11 +2035,7 @@ bool single_transition_parts(const std::string& text, std::string& prop, std::st
     tim = "ease";
     del = "0s";
     beh = "normal";
-    if (parts.size() == 1 && is_css_ident_token(lower)) {
-        prop = lower;
-        return true;
-    }
-    bool prop_seen = false, beh_seen = false;
+    bool prop_seen = false, dur_seen = false, del_seen = false, tim_seen = false, beh_seen = false;
     for (const auto& part : parts) {
         std::string canon;
         const std::string pl = ascii_lower(trim(part));
@@ -2048,26 +2043,38 @@ bool single_transition_parts(const std::string& text, std::string& prop, std::st
         // caller; it is not a transition property beside other tokens.
         if (is_global_keyword(pl)) return false;
         if (normalize_css_time(pl, false, canon)) {
+            // The first nonnegative time is duration; a negative time can
+            // only be delay. The duration and delay may appear in either
+            // order when one of them is negative.
             std::size_t at = 0;
             double number = 0;
             parse_css_number(canon, at, number);
             if (number < 0) {
-                if (del != "0s") return false;
+                if (del_seen) return false;
                 del = canon;
+                del_seen = true;
+            } else if (!dur_seen) {
+                dur = canon;
+                dur_seen = true;
+            } else if (!del_seen) {
+                del = canon;
+                del_seen = true;
             } else {
-                if (dur == "0s") dur = canon;
-                else if (del == "0s") del = canon;
-                else return false;
+                return false;
             }
+            continue;
+        }
+        if (!tim_seen && canonical_easing_function(pl, canon)) {
+            // An easing keyword takes the easing slot before the property
+            // slot: `transition: ease` is `all`, whose read-back drops every
+            // default, and `transition: linear` is `linear`.
+            tim = canon;
+            tim_seen = true;
             continue;
         }
         if (!beh_seen && (pl == "normal" || pl == "allow-discrete")) {
             beh = pl;
             beh_seen = true;
-            continue;
-        }
-        if (tim == "ease" && canonical_easing_function(pl, canon)) {
-            tim = canon;
             continue;
         }
         if (!prop_seen && is_css_ident_token(pl)) {
@@ -2091,13 +2098,20 @@ bool single_animation_valid(const std::string& text) {
     const auto parts = split_components(trimmed);
     if (parts.empty()) return false;
     bool name_seen = false, fill_seen = false, easing_seen = false, count_seen = false;
-    bool direction_seen = false, play_seen = false;
+    bool direction_seen = false, play_seen = false, auto_taken = false;
     int times = 0;
     for (const auto& part : parts) {
         const std::string pl = ascii_lower(trim(part));
         std::string canon;
         // A CSS-wide keyword can only be the entire shorthand.
         if (is_global_keyword(pl)) return false;
+        if (!auto_taken && pl == "auto" && times == 0) {
+            // `auto` is the duration's scroll-driven form (CSS Animations 2):
+            // `animation: spin auto` is the duration `auto` beside the name.
+            auto_taken = true;
+            times = 1;
+            continue;
+        }
         if (normalize_css_time(pl, false, canon)) {
             if (++times > 2) return false;
             continue;
@@ -2224,8 +2238,9 @@ bool normalize_ident_list(const std::string& text, std::string& out, bool allow_
 
 // `transition-duration`, `animation-duration` and the two delays: a comma
 // list of times, nonnegative for the durations (CSS Transitions 1 §2.2,
-// CSS Animations 1 §3.2).
-bool normalize_time_list(const std::string& text, std::string& out, bool non_negative) {
+// CSS Animations 1 §3.2). `animation-duration` also takes `auto` per item,
+// which both references keep (CSS Animations 2's scroll-driven form).
+bool normalize_time_list(const std::string& text, std::string& out, bool non_negative, bool allow_auto) {
     const std::string trimmed = trim(text);
     if (ascii_lower(trimmed).find("var(") != std::string::npos) {
         out = trimmed;
@@ -2235,8 +2250,14 @@ bool normalize_time_list(const std::string& text, std::string& out, bool non_neg
     if (items.empty()) return false;
     std::string out_text;
     for (const auto& item : items) {
+        const std::string trimmed_item = trim(item);
+        if (allow_auto && ascii_lower(trimmed_item) == "auto") {
+            if (!out_text.empty()) out_text += ", ";
+            out_text += "auto";
+            continue;
+        }
         std::string canon;
-        if (!normalize_css_time(item, non_negative, canon)) return false;
+        if (!normalize_css_time(trimmed_item, non_negative, canon)) return false;
         if (!out_text.empty()) out_text += ", ";
         out_text += canon;
     }

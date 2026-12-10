@@ -23,5 +23,6 @@ TEST(computed_content_plain_attr_string_fallback) {
     assert(js.eval(R"JS(before() === '"afallbackb"')JS").to_string() == "true");
     js.eval("x.setAttribute('title','two')");
     assert(js.eval(R"JS(before() === '"atwob"')JS").to_string() == "true");
-    assert(js.eval(R"JS(value('attr(missing, 12px)') === 'attr(missing, 12px)')JS").to_string() == "true");
+    js.eval(R"JS(x.style.setProperty('content', 'attr(missing, 12px)'))JS");
+    assert(js.eval(R"JS(decl() === 'attr(missing, 12px)')JS").to_string() == "true");
 }

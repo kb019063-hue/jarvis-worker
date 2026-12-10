@@ -23,5 +23,5 @@ TEST(computed_content_strings_and_attributes) {
     js.eval(R"JS(x.setAttribute('title', 'a\u0000b'))JS");
     assert(js.eval(R"JS(computed('attr(title)') === '"a�b"')JS").to_string() == "true");
     assert(js.eval(R"JS(computed('"a" counter(n) "b"') === '"a" counter(n) "b"')JS").to_string() == "true");
-    assert(js.eval(R"JS(computed('attr(title, "fallback")') === 'attr(title, "fallback")')JS").to_string() == "true");
+    assert(js.eval(R"JS(computed('attr(title, "fallback")') === '"a�b"')JS").to_string() == "true");
 }

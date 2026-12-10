@@ -37,26 +37,29 @@ tests' own `info` blocks before it was pinned.
 ## Verification
 
 - **test262, targeted:** `python3 tools/conformance/run_test262.py --binary
-  before=/tmp/litebird-next-base --binary now=build/litebird --jobs 2
+  before=<main> --binary now=build/litebird --jobs 2
   built-ins/Iterator/prototype/chunks built-ins/Iterator/prototype/windows` —
-  **9 → 82 of 82 (100%), 73 gained, 0 lost**. The 9 already passing pass
-  vacuously on both trees (their `TypeError` assertions hold whether the
-  method is missing or validating).
+  **9 → 82 of 82 (100%), 73 gained, 0 lost**, re-verified after every
+  main merge. The 9 already passing pass vacuously on both trees (their
+  `TypeError` assertions hold whether the method is missing or
+  validating).
 - **test262, whole suite:** the paired run over `annexB built-ins
-  language` with frozen binaries reads **38,932 → 39,005 of 47,967
-  (81.3%), 73 gained, 0 lost**: the same 73 (the set diff against the
-  targeted run is empty). Re-measured after merging main to `4e7f0229`:
-  the new main reproduces the 38,932 baseline to the test and the merged
-  tree reads 39,005, the same 73 gained and 0 lost. Recorded in
-  `docs/metrics.json` (`make metrics` republishes `t262.full`).
+  language` with frozen binaries reads **38,989 → 39,062 of 47,967
+  (81.4%), 73 gained, 0 lost**: the same 73 (the set diff against the
+  targeted run is empty). First measured 38,932 → 39,005 against main at
+  `1ebde4db`, confirmed identical against main at `4e7f0229`; re-measured
+  after the lander's re-merge onto main at `879df67` (past Phase 1008's
+  includes/join), where the new main reads 38,989 and the merged tree
+  39,062, the same 73 gained and 0 lost. Recorded in `docs/metrics.json`
+  (`make metrics` republishes `t262.full`).
 - **Unit suites:** new `tests/suites/1013-iterator-windows-and-chunks-
   exist.cpp` pins the shapes, grouping and sliding, both undersized
   modes, the no-coercion validation and effect order, close-on-failure
   with masking, forwarding and completion — and it is mutation-tested (a
   flipped chunk expectation fails the suite on signal 6). It passes alone
   and under `make -j2 asan-suite` with no ASan/UBSan findings. `make -j2
-  test`: all 942 suites pass (939 with this phase's suite, plus main's
-  three — 992, 997, 1001 — all passing with it), with 114/114
-  cross-origin checks.
+  test`: all 955 suites pass (942 with this phase's suite, plus main's
+  thirteen — among them 1008's includes/join — all passing with it),
+  with 114/114 cross-origin checks.
 - **Unmoved:** `make js-conformance` stays 1154/1158; `make
   dom-conformance` stays 678/678.

@@ -682,8 +682,6 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| ~~**An explicitly sized caption widens the table wrapper but not the grid**~~ **Done in Phase 960** ([phase](docs/phases/960-wider-caption-expands-the-automatic-table-grid.md), [finding](docs/findings/960-the-automatic-table-grid-stayed-narrow-beside-its-caption.md)) ([task](docs/tasks/929-an-explicit-caption-widens-the-table-wrapper-but-not-the-grid.md)) | | | |
-| | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
@@ -879,13 +877,11 @@ was when the last watch ended.
 | | | | |
 | **Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser** ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
 | | | | |
-| **`measureText()` with no argument, and with a symbol, answers where the browser throws `TypeError`; and `textBaseline` and `textAlign` do not move what a measured text says of its box and its baselines** ([task](docs/tasks/1026-measuretext-with-no-argument-answers-and-textbaseline-does-not-move-the-metrics.md)) | | | |
+| ~~**`measureText()` with no argument, and with a symbol, answers where the browser throws `TypeError`; and `textBaseline` and `textAlign` do not move what a measured text says of its box and its baselines**~~ **Done in Phase 1034** ([phase](docs/phases/1034-canvas-measuretext-context-metrics.md), [finding](docs/findings/1034-canvas-measuretext-ignored-context-state.md)) ([task](docs/tasks/1026-measuretext-with-no-argument-answers-and-textbaseline-does-not-move-the-metrics.md)) | | | |
 | | | | |
 | **An image given one dimension does not take the other from its picture: `<img width="30">` of a picture 40 by 20 is 30 by 20 where the browser has 30 by 15; `naturalWidth` and `naturalHeight` are 0; its computed `width` and `height` are `auto`; and a block image with `auto` margins is not centred** ([task](docs/tasks/1026-an-image-given-one-dimension-does-not-take-the-other-from-its-picture.md)) | | | |
 | | | | |
 | **Since Phase 993 a declaration with a backslash before a line break, or at its end, shows as it was written in the computed value: `animation-name: n\⏎one` computes to that text where the browser computes `none`; and a custom property's `!im\70 ortant` is written back with the escape** ([task](docs/tasks/1023-a-backslash-before-a-line-break-shows-in-the-computed-value.md)) | | | |
-| | | | |
-| ~~**A mapped `arguments` object is an array to `JSON.stringify`, and `Array.prototype.slice.call(arguments)` and `f.apply(null, arguments)` read the values the call was entered with: `(function (a) { a = 9; return [].slice.call(arguments); })(1)` gives `[1]` where the browser gives `[9]`**~~ **Done in Phase 1028** ([phase](docs/phases/1028-a-mapped-arguments-object-to-json-slice-and-apply.md), [finding](docs/findings/1028-json-slice-and-apply-bypassed-mapped-arguments.md)) ([task](docs/tasks/1023-a-mapped-arguments-object-is-an-array-to-json-stringify.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |

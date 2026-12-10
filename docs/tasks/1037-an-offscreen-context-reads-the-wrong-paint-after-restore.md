@@ -17,9 +17,10 @@ All three gradient factories reproduce it. HTML contexts already install
 `install_canvas_save_restore`, which drops own colour slots when restoring
 native paints; offscreen contexts do not. This is older than the gradient
 interface. Phase 1037 leaves it visibly red in its independent PNG cell19 and
-reports all three script answers, requiring exact main parity. Of its 48
-interpolated-pixel questions, the offscreen half also reflects that stale
-colour; the HTML half measures the existing pixel-centre/interpolation gap.
+reports all three script answers, requiring exact main parity. Its 48 raw
+interpolated-pixel questions stay unchanged: native painting restores the
+gradient despite the stale property read. Both HTML and offscreen pixels
+show the older pixel-centre/interpolation gap, not a new restore-paint loss.
 
 Done is: both style reads preserve the saved object and subsequent fills and
 strokes use that paint, for gradients and patterns, in HTML and offscreen

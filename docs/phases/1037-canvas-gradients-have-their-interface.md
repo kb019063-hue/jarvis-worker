@@ -67,9 +67,10 @@ The real PNG trial improves **9/180→171/180**, 162 mended, zero LOST. The
 remaining nine samples are one visibly red offscreen restored-identity cell.
 The full 800×600 browser/candidate images agree except exactly its 1600
 unchanged red pixels; all three actual opaque-gradient paint controls agree.
-The HTML half of the raw interpolated questions records the existing
-pixel-centre/interpolation gap, and the offscreen half additionally records
-the stale restored style. These are pre-existing, not new gradient changes.
+Both HTML and offscreen raw interpolated questions record the existing
+pixel-centre/interpolation gap. Native offscreen painting does restore the
+gradient despite its stale property read. These are pre-existing, not new
+gradient changes.
 The latter is separately queued in
 [task 1037](../tasks/1037-an-offscreen-context-reads-the-wrong-paint-after-restore.md).
 
@@ -78,5 +79,32 @@ Reference WebIDL: WPT `interfaces/html.idl` blob
 Window/Worker-exposed `CanvasGradient` with `undefined addColorStop(double
  offset, DOMString color)` and no constructor.
 
-Sanitizer, broad, strict regression, exclusive fuzz and final isolated cost
-results are still in progress. Not ready for landing.
+## Isolated costs
+
+Production source `248233b5`, measurement harness `6db5c5e9`. Nine measured
+interleaved rounds after a warmup, alone, with an SHA256-identical copied-main
+control; GC between short allocating batches. Checksums must exactly prove
+80000 gradient creations and 1280000 lookup predicate results respectively.
+Times include process startup and GC (`build/1037-cost-final.log`).
+
+| Workload | Main median | Main-copy median | Candidate median | Candidate vs main |
+| --- | ---: | ---: | ---: | ---: |
+| 80000 gradient creations + two stops + paint identity each | 0.213847 s | 0.207534 s | 0.211069 s | −1.30% |
+| 1920000 method lookups on an existing gradient | 0.392852 s | 0.388952 s | 0.416392 s | +5.99% |
+
+All RSS medians are 34248 KiB. Main-copy drift is −2.95%/−0.99%.
+The creation difference is inside the control's variation, not a speedup.
+The lookup slowdown is the small real cost of an inherited method instead
+of an own closure (about 12 ns per read here). No optimization is claimed.
+An initial shorter calibration is in `1037-cost.log`; the longer final run
+above supersedes it and had the machine to itself.
+
+## Remaining gates
+
+Canonical `make -j2 asan-suite
+SUITE=tests/suites/1037-canvas-gradients-have-their-interface.cpp` passed after
+the push, alone, with no ASan/UBSan report (`build/1037-asan-suite.log`). The
+canonical command disables LSan; explicit weak-context and heap-cell tests
+supply the focused lifetime assertions. Production source remains `248233b5`.
+Broad, strict regression and exclusive fuzz results are still in progress.
+Not ready for landing.

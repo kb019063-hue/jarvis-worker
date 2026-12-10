@@ -1,5 +1,6 @@
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/CssText.hpp"
+#include "litebird/common/Color.hpp"
 #include "litebird/dom/Selector.hpp"
 #include <algorithm>
 #include <cctype>
@@ -216,7 +217,8 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         add("hyphens", {"none", "manual", "auto"});
         add("vertical-align", {"baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom"});
         add("pointer-events", {"auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted",
-                                "fill", "stroke", "all", "bounding-box"});
+                               "fill", "stroke", "all", "bounding-box"});
+        add("mask-repeat", {"repeat", "no-repeat", "repeat-x", "repeat-y", "space", "round"});
         add("user-select", {"auto", "text", "none", "contain", "all"});
         // CSS Flexbox §3.1.1 keeps the legacy `-webkit-box-orient` as a
         // property of its own (Phase 962): the two axis keywords name the
@@ -360,6 +362,189 @@ StyleSheet CssParser::parse(std::string_view css) {
     return parser.parse_stylesheet();
 }
 
+bool CssParser::supports_condition_holds(std::string_view cond) {
+    if (!supports_condition_valid(cond)) return false;
+    // The condition is read against the engine's own feature knowledge, not
+    // against any sheet, so an empty sheet is the parser this asks.
+    const std::string_view no_sheet;
+    CssParser parser(no_sheet);
+    return parser.evaluate_supports_condition(cond, 0);
+}
+
+namespace {
+
+/// The top-level split of a `@supports` condition on the operator word:
+/// `and` or `or` between two units, with parens and quotes keeping their
+/// own insides to themselves. The same split
+/// `CssParser::evaluate_supports_condition` does when it asks whether the
+/// condition holds, kept here so the grammar check and the answer read the
+/// text the same way.
+std::vector<std::string_view> supports_split_op(std::string_view text, std::string_view op_word) {
+    std::vector<std::string_view> parts;
+    int paren_depth = 0;
+    char quote = '\0';
+    std::size_t start = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(') { ++paren_depth; continue; }
+        if (c == ')' && paren_depth > 0) { --paren_depth; continue; }
+        if (paren_depth == 0 && i > start && i + op_word.size() < text.size() &&
+            css_is_space(text[i - 1]) && css_is_space(text[i + op_word.size()])) {
+            bool eq = true;
+            for (std::size_t k = 0; k < op_word.size(); ++k) {
+                if ((text[i + k] | 0x20) != op_word[k]) { eq = false; break; }
+            }
+            if (eq) {
+                parts.push_back(text.substr(start, i - start));
+                start = i + op_word.size();
+                i = start - 1;
+            }
+        }
+    }
+    parts.push_back(text.substr(start));
+    return parts;
+}
+
+/// Whether one parenthesis wraps the whole string: it opens first, closes
+/// last, and every parenthesis between pairs up. An unclosed condition —
+/// `@supports (display: grid { … }` — fails here.
+bool supports_wraps_all(std::string_view s) {
+    if (s.size() < 2 || s.front() != '(' || s.back() != ')') return false;
+    int depth = 0;
+    char quote = '\0';
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < s.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')') {
+            if (--depth == 0) return i == s.size() - 1;
+        }
+    }
+    return false;
+}
+
+/// Whether a `:` at no paren depth divides the string — the shape of a
+/// declaration, `( <property>: <value> )`. The value's grammar is not asked
+/// here: a declaration the value parser refuses is still a supported
+/// *syntax*, and both references keep such a block and answer it false.
+bool supports_has_declaration_colon(std::string_view s) {
+    int depth = 0;
+    char quote = '\0';
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < s.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')' && depth > 0) --depth;
+        else if (c == ':' && depth == 0) return true;
+    }
+    return false;
+}
+
+/// One `<supports-in-parens>`: a parenthesised condition or declaration,
+/// `selector( … )`, or any other function — the general-enclosed form a
+/// feature test like `font-tech( … )` takes. A bare identifier (`garbage`,
+/// `screen`) is not one, and neither is anything unclosed.
+bool supports_unit_valid(std::string_view s, int depth) {
+    if (depth > 64) return false;
+    s = css_trim_view(s);
+    if (s.empty()) return false;
+    // `not` before whitespace: the negation of one unit, which a
+    // parenthesised condition and an `and`/`or` part may each be.
+    if (s.size() >= 4 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') && ((s[2] | 0x20) == 't') &&
+        css_is_space(s[3])) {
+        return supports_unit_valid(s.substr(4), depth + 1);
+    }
+    if (s.front() == '(') {
+        if (!supports_wraps_all(s)) return false;
+        const std::string_view inner = css_trim_view(s.substr(1, s.size() - 2));
+        if (inner.empty()) return false;
+        if (supports_has_declaration_colon(inner)) return true;
+        // A parenthesised condition, which may itself be a chain:
+        // `((display: grid) and (color: red))`.
+        return CssParser::supports_condition_valid(inner);
+    }
+    if (s.front() == '@') return false;
+    // `selector( … )`: the function's shape is the grammar's ask — the
+    // selector inside is parsed when the condition is answered, not when
+    // the block is admitted, so an unknown pseudo-class keeps the block as
+    // both references keep it.
+    if (s.size() >= 10 && ascii_lower(s.substr(0, 9)) == "selector(" && s.back() == ')') {
+        return !css_trim_view(s.substr(9, s.size() - 10)).empty();
+    }
+    // Any other function, wrapping the whole string: general-enclosed —
+    // `not(display: nonsense)` and `font-tech( … )` take this form, and
+    // both references keep the block and answer the condition false.
+    const std::size_t open = s.find('(');
+    if (open == std::string_view::npos || open == 0) return false;
+    for (std::size_t i = 0; i < open; ++i) {
+        const char c = s[i];
+        if (!(std::isalpha(static_cast<unsigned char>(c)) || c == '-' || c == '_')) return false;
+    }
+    int paren_depth = 0;
+    char quote = '\0';
+    for (std::size_t i = open; i < s.size(); ++i) {
+        const char c = s[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < s.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(') ++paren_depth;
+        else if (c == ')') {
+            if (--paren_depth == 0) return i == s.size() - 1 &&
+                                            !css_trim_view(s.substr(open + 1, i - open)).empty();
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+bool CssParser::supports_condition_valid(std::string_view cond) {
+    const std::string cleaned = strip_css_comments(cond);
+    std::string_view s = css_trim_view(cleaned);
+    if (s.empty()) return false;
+    // `not` is a keyword only before whitespace: `not (…)` is the negation,
+    // `not(…)` is a function token, and a function of that name is
+    // general-enclosed — kept, and false, as both references keep and
+    // answer it.
+    if (s.size() >= 4 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') && ((s[2] | 0x20) == 't') &&
+        css_is_space(s[3])) {
+        return supports_unit_valid(s.substr(4), 1);
+    }
+    // A chain is one operator throughout: `(a) and (b) or (c)` mixes the
+    // two without parentheses and is not a condition at all — the split
+    // leaves an `and` chain where a single unit is required, and the check
+    // below fails it.
+    for (const char* op : {"or", "and"}) {
+        const auto parts = supports_split_op(s, op);
+        if (parts.size() > 1) {
+            for (const auto& part : parts) {
+                if (!supports_unit_valid(part, 1)) return false;
+            }
+            return true;
+        }
+    }
+    return supports_unit_valid(s, 1);
+}
+
 void CssParser::skip_at_rule_remainder() {
     char quote = '\0';
     while (m_cursor < m_css.size()) {
@@ -443,13 +628,64 @@ std::string CssParser::read_prelude_before_brace_or_semicolon() {
     return out;
 }
 
+namespace {
+
+// What `width` takes: the resolver's length units (StyleResolver's
+// `parse_length`), a unitless number only as zero, a percentage, the
+// width keywords, or a math/substitution function by shape — a condition
+// cannot substitute either, and both references answer `nonsense` false
+// and `1px` true (measured on the landing session's generated page, 10
+// December 2026).
+bool supports_length_value(std::string_view v) {
+    v = css_trim_view(v);
+    if (v.empty()) return false;
+    const std::string lower = ascii_lower(v);
+    static const std::unordered_set<std::string> keywords = {
+        "auto", "inherit", "initial", "unset", "revert", "revert-layer",
+        "min-content", "max-content", "fit-content"};
+    if (keywords.count(lower)) return true;
+    if (lower.rfind("fit-content(", 0) == 0 || lower.rfind("calc(", 0) == 0 ||
+        lower.rfind("var(", 0) == 0 || lower.rfind("env(", 0) == 0 ||
+        lower.rfind("min(", 0) == 0 || lower.rfind("max(", 0) == 0 ||
+        lower.rfind("clamp(", 0) == 0) {
+        int depth = 0;
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            if (v[i] == '(') ++depth;
+            else if (v[i] == ')' && --depth == 0) return i == v.size() - 1;
+        }
+        return false;
+    }
+    std::size_t i = 0;
+    if (v[i] == '+' || v[i] == '-') ++i;
+    std::size_t digits = 0;
+    while (i < v.size() && (std::isdigit(static_cast<unsigned char>(v[i])) || v[i] == '.')) { ++i; ++digits; }
+    if (digits == 0) return false;
+    const std::string_view unit = v.substr(i);
+    if (unit.empty()) {
+        // A unitless number is a length only as zero.
+        return css_trim_view(v) == "0" || css_trim_view(v) == "-0" ||
+               css_trim_view(v) == "+0" || css_trim_view(v) == "0.0";
+    }
+    if (unit == "%") return true;
+    static const std::unordered_set<std::string> units = {
+        "px", "em", "rem", "ex", "ch", "pt", "pc", "in", "cm", "mm", "q",
+        "vw", "dvw", "svw", "lvw", "vh", "dvh", "svh", "lvh",
+        "vmin", "dvmin", "svmin", "lvmin", "vmax", "dvmax", "svmax", "lvmax"};
+    return units.count(ascii_lower(unit)) > 0;
+}
+
+}  // namespace
+
 bool CssParser::supports_declaration(std::string_view decl) const {
     auto colon = decl.find(':');
     if (colon == std::string_view::npos) return false;
     std::string prop = ascii_lower(css_trim_view(decl.substr(0, colon)));
     std::string val = ascii_lower(css_trim_view(decl.substr(colon + 1)));
-    if (prop.empty() || val.empty()) return false;
+    if (prop.empty()) return false;
+    // A custom property accepts any token stream, an empty one included:
+    // `(--x:)` is a supported declaration, as both references answer.
     if (prop.starts_with("--")) return true;
+    if (val.empty()) return false;
 
     static const std::unordered_set<std::string> supported_props = {
         "display", "position", "float", "clear", "overflow", "overflow-x", "overflow-y",
@@ -479,7 +715,8 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "transform", "transform-origin", "filter", "backdrop-filter", "-webkit-backdrop-filter",
         "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-iteration-count",
         "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
-        "contain", "cursor", "content", "pointer-events", "user-select", "vertical-align", "all"
+        "contain", "cursor", "content", "pointer-events", "user-select", "vertical-align", "all",
+        "mask-repeat"
     };
     if (!supported_props.count(prop)) return false;
     if (!css_keyword_value_is_valid(prop, val)) return false;
@@ -494,6 +731,22 @@ bool CssParser::supports_declaration(std::string_view decl) const {
             "table-footer-group", "none", "list-item", "contents", "inherit", "initial", "unset"
         };
         return disp.count(val) > 0;
+    }
+    // Two properties whose values have grammars the keyword table cannot
+    // hold: a colour and a length. Both references answer `(color:
+    // nonsense)` and `(width: nonsense)` false — and, under `not` and
+    // `and`, the leniency the open row #922 leaves here inverts an answer
+    // the references agree on, which is how the landing session's
+    // generated page lost ten of them.
+    if (prop == "color" || prop == "width") {
+        auto bang = val.find('!');
+        if (bang != std::string::npos) val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
+        static const std::unordered_set<std::string> wide = {
+            "inherit", "initial", "unset", "revert", "revert-layer"};
+        if (wide.count(ascii_lower(val))) return true;
+        if (prop == "width") return supports_length_value(val);
+        CssColor parsed;
+        return CssColor::parse(val, parsed);
     }
     return true;
 }
@@ -603,7 +856,7 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
 
     // Leading "not "
     if (s.size() >= 4 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') &&
-        ((s[2] | 0x20) == 't') && (css_is_space(s[3]) || s[3] == '(')) {
+        ((s[2] | 0x20) == 't') && css_is_space(s[3])) {
         return !evaluate_supports_condition(s.substr(3), depth + 1);
     }
 
@@ -611,6 +864,24 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
     if (s.size() >= 10 && ascii_lower(s.substr(0, 9)) == "selector(" && s.back() == ')') {
         std::string_view inner = css_trim_view(s.substr(9, s.size() - 10));
         if (inner == ":host" || inner.starts_with(":host(")) return true;
+        // `selector()` takes one complex selector: a top-level comma makes
+        // a list, and both references answer such a condition false —
+        // measured `selector(div, span)` and `selector(a, b)` false while
+        // `selector(:is(div, span))` (the comma is inside) is true.
+        int sel_depth = 0;
+        char sel_quote = '\0';
+        for (std::size_t i = 0; i < inner.size(); ++i) {
+            const char c = inner[i];
+            if (sel_quote) {
+                if (c == '\\' && i + 1 < inner.size()) ++i;
+                else if (c == sel_quote) sel_quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { sel_quote = c; continue; }
+            if (c == '(' || c == '[') ++sel_depth;
+            else if (c == ')' || c == ']') --sel_depth;
+            else if (c == ',' && sel_depth == 0) return false;
+        }
         SelectorList tmp;
         return SelectorList::parse(inner, tmp);
     }
@@ -1260,7 +1531,7 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
                 consume_whitespace_and_comments();
                 std::string cond_str = read_prelude_before_brace_or_semicolon();
                 if (match('{')) {
-                    const bool ok = emit_rules && evaluate_supports_condition(cond_str);
+                    const bool ok = emit_rules && supports_condition_holds(cond_str);
                     frames.push_back({current_layer, ok, false, true, active_media.size(), "", active_container.size(), ""});
                 } else if (peek() == ';') {
                     advance();

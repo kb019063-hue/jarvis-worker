@@ -4127,6 +4127,51 @@ void reset_canvas_for_attribute_change(Realm& realm, Element& canvas) {
     context->reset_drawing_state();
 }
 
+// TextMetrics is an independent numeric snapshot, not an owner/context edge.
+// Keep the existing renderer's twelve measurements, including the em-height
+// attributes (specified by HTML but not exposed by every browser).
+using TextMetricValues = CanvasRenderingContext2D::TextMetrics;
+struct TextMetricsState : JsExotic {
+    TextMetricValues values;
+};
+
+void setup_text_metrics(Iface& I) {
+    static constexpr std::pair<const char*, float TextMetricValues::*> fields[] = {
+        {"width", &TextMetricValues::width},
+        {"actualBoundingBoxLeft", &TextMetricValues::actual_bounding_box_left},
+        {"actualBoundingBoxRight", &TextMetricValues::actual_bounding_box_right},
+        {"fontBoundingBoxAscent", &TextMetricValues::font_bounding_box_ascent},
+        {"fontBoundingBoxDescent", &TextMetricValues::font_bounding_box_descent},
+        {"actualBoundingBoxAscent", &TextMetricValues::actual_bounding_box_ascent},
+        {"actualBoundingBoxDescent", &TextMetricValues::actual_bounding_box_descent},
+        {"emHeightAscent", &TextMetricValues::em_height_ascent},
+        {"emHeightDescent", &TextMetricValues::em_height_descent},
+        {"hangingBaseline", &TextMetricValues::hanging_baseline},
+        {"alphabeticBaseline", nullptr},
+        {"ideographicBaseline", &TextMetricValues::ideographic_baseline}
+    };
+    for (const auto& [name, field] : fields) {
+        const std::string getter_name = std::string("get ") + name;
+        define_accessor_value(I.proto, name,
+            make_function(I.realm, getter_name.c_str(), 0, [field](Realm&, Args) {
+                const auto& values = this_state<TextMetricsState>("TextMetrics").values;
+                return num(field ? values.*field : 0.0f);
+            }), JsValue());
+    }
+}
+
+void install_canvas_text_metrics(Realm& realm, JsValue object,
+                                 const std::shared_ptr<CanvasRenderingContext2D>& context) {
+    object.set_property("measureText", make_function(realm, "measureText", 1,
+        [context](Realm& r, Args args) {
+            auto state = std::make_shared<TextMetricsState>();
+            // Preserve the renderer binding's conversion and measurement path;
+            // this change gives the result its WebIDL object, not new numbers.
+            state->values = context->measure_text(args.empty() ? std::string() : args[0].to_string());
+            return r.make("TextMetrics", state);
+        }));
+}
+
 // The owner is a traced JS edge, not a native lambda capture or the renderer's
 // weak direction-inheritance owner. It keeps a detached canvas's wrapper alive
 // while its context is reachable, and lets the collector reclaim the cycle.
@@ -4194,6 +4239,7 @@ void setup_canvas(Iface& I) {
                 backing->set_owner_element(el.shared_from_this());
                 JsValue object = backing->to_js_value(backing);
                 associate_canvas_2d(r, object, wrapper, false);
+                install_canvas_text_metrics(r, object, backing);
                 // ImageData needs a realm, so the three methods that speak it are
                 // added here rather than in Canvas2D.cpp.
                 install_image_data_methods(r, object, backing);
@@ -4405,6 +4451,7 @@ void setup_offscreen_canvas(Iface& I) {
             if (type == "2d") {
                 JsValue object = st.context->to_js_value(st.context);
                 associate_canvas_2d(r, object, JsValue::current_this(), true);
+                install_canvas_text_metrics(r, object, st.context);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
                 st.context_obj = object;
@@ -5112,6 +5159,7 @@ void register_html_interfaces() {
     register_interface({"HTMLAreaElement", "HTMLElement", setup_hyperlink, element_ctor, 0, nullptr});
     register_interface({"HTMLImageElement", "HTMLElement", setup_image, element_ctor, 0, nullptr});
     register_interface({"HTMLScriptElement", "HTMLElement", setup_script, element_ctor, 0, nullptr});
+    register_interface({"TextMetrics", nullptr, setup_text_metrics, nullptr, 0, nullptr});
     register_interface({"CanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});
     register_interface({"OffscreenCanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});
     register_interface({"HTMLCanvasElement", "HTMLElement", setup_canvas, element_ctor, 0, nullptr});

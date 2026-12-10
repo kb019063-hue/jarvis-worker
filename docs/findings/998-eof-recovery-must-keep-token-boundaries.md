@@ -22,5 +22,14 @@ though it were declaration priority. The declaration parser now only extracts
 priority at top level. The original mismatch is fixed, not a general repair of
 all function parsing or property grammars.
 
+The landing comparison also found that the CSSOM parser sliced a style rule at
+its `}` even when that character was inside an open calculation. Treating the
+slice's end as EOF then accepted invalid declarations. The rule parser now
+keeps the brace inside the value and retains comments at true EOF. The initial
+patch also exposed existing computed-style gaps for viewport units and
+percentage heights; EOF recovery excludes those until they can be resolved.
+Against the landing page's original main and Chromium, the revised change
+mends 2,630 lines and loses none of 17,157.
+
 Phase: `docs/phases/998-recovering-length-calculations-at-eof.md`.
 Task: `docs/tasks/973-an-unclosed-calc-is-dropped.md`.

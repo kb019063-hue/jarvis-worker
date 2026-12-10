@@ -37,3 +37,19 @@ in #1019 of 10 December.
 Done is: the table reads as the browser's column, with a suite that holds
 it, and the page above (or a wider one) loses no line that `main` has
 right. `tools/watch/try.sh` runs such a page three ways.
+
+Done in Phase 1034 ([phase](../phases/1034-canvas-measuretext-context-metrics.md),
+[finding](../findings/1034-canvas-measuretext-ignored-context-state.md)):
+HTML, offscreen and native context bindings now require one argument and use
+`ToString`, and `TextMetrics` bounds/baseline distances are relative to the
+context's alignment and baseline. The standalone regression suite covers the
+argument conversions, all baseline modes, alignment, direction and unchanged
+width. Both the widened page and the original 202-question page pass the
+three-way Chromium comparison with no lost lines; the original page mended
+five of its 26 differences (203 output lines, 0 LOST).
+
+**Still open:** none of the failures in this task. The remaining 21
+comparisons on the 202-question page concern pre-existing interface and
+font-metric differences outside this row; absolute vertical measurements
+continue to use the renderer's existing font metrics and baseline
+approximations.

@@ -33,8 +33,14 @@ times painting, it does not grade pixels, and `tools/real_pages/` records that
 the engine's frames are not pixel-identical to the reference's.
 
 `--max-ratio N` turns the report into a check: the run fails when a page is
-slower than N times Chromium cold. Without it nothing is gated, which is what
-`make bench-pages` does unless `BENCH_PAGES_MAX_RATIO` is set.
+slower than N times Chromium cold, and it fails **closed**. A page whose
+Chromium samples did not all run, a page the engine's wall limit stopped, and a
+page with no reference at all are failures too: a gate that passes on one
+sample out of three, or on no data, is not a gate. Without `--max-ratio`
+nothing is gated (which is what `make bench-pages` does unless
+`BENCH_PAGES_MAX_RATIO` is set); an incomplete comparison then exits 0 but is
+printed with a `*` and counted in the JSON, because a report may be partial and
+must not pretend it is not.
 """
 
 from __future__ import annotations
@@ -161,6 +167,31 @@ def chromium_run(node: str, reference: Path, url: str, runs: int, out_dir: Path,
         return None
 
 
+def gate_problems(rows: list[dict], max_ratio: float) -> list[str]:
+    """What a gated run refuses. Every page must have a full comparison and be inside the limit.
+
+    Fail closed: a page the wall limit stopped, a page whose Chromium samples
+    did not all run, and a page with no ratio are each a failure. A gate that
+    passes on one sample of three -- or on no reference at all -- reports a
+    comparison it did not make. Junco found both on 10 December 2026: a real
+    run lost a byte-counter sample to a failed browser launch and still exited
+    0 at a ratio, and a mocked one-of-three run passed `--max-ratio 1.5`.
+    """
+    problems = []
+    for row in rows:
+        page = row["page"]
+        if row["engine_stopped_at_wall_limit"]:
+            problems.append(f"{page}: stopped at the engine's wall limit, so there is no page load to compare")
+        elif row["ratio"] is None:
+            problems.append(f"{page}: no Chromium ratio to gate")
+        elif not row["comparison_complete"]:
+            problems.append(f"{page}: {row['chromium_failed_samples']} of {row['requested_runs']} "
+                            f"Chromium samples failed, so its ratio is over {row['chromium_samples']}")
+        elif row["ratio"] > max_ratio:
+            problems.append(f"{page}: {row['ratio']:.2f}x Chromium, over the {max_ratio}x limit")
+    return problems
+
+
 def self_test() -> int:
     """The arithmetic and the name-to-file mapping, on fixed values; no engine."""
     failures = []
@@ -177,11 +208,25 @@ def self_test() -> int:
     expected = ["--map-origin=http://bench.test=/sites", "--url=http://bench.test/git/git-add.html"]
     if page_args(Path("/sites"), "git", "git-add.html") != expected:
         failures.append("engine arguments")
+    full = {"page": "p", "engine_stopped_at_wall_limit": False, "ratio": 1.0,
+            "comparison_complete": True, "chromium_failed_samples": 0,
+            "requested_runs": 3, "chromium_samples": 3}
+    if gate_problems([dict(full)], 1.5):
+        failures.append("a complete comparison inside the limit passes")
+    if not gate_problems([dict(full, ratio=2.0)], 1.5):
+        failures.append("a ratio over the limit fails")
+    if not gate_problems([dict(full, comparison_complete=False,
+                               chromium_failed_samples=2, chromium_samples=1)], 1.5):
+        failures.append("two missing Chromium samples fail the gate")
+    if not gate_problems([dict(full, ratio=None, comparison_complete=False, chromium_samples=0)], 1.5):
+        failures.append("a page with no ratio fails the gate")
+    if not gate_problems([dict(full, engine_stopped_at_wall_limit=True)], 1.5):
+        failures.append("a page the wall limit stopped fails the gate")
     for line in failures:
         print(f"FAIL: {line}", file=sys.stderr)
     if failures:
         return 1
-    print("self-test: 6 checks pass")
+    print("self-test: 11 checks pass")
     return 0
 
 
@@ -235,6 +280,11 @@ def main() -> int:
         else:
             print("note: node is not installed; ratios are not reported", file=sys.stderr)
 
+    if args.max_ratio is not None and not reference:
+        print("error: --max-ratio asks for a comparison, and the reference engine is not available; "
+              "a gate is not run on no data", file=sys.stderr)
+        return 1
+
     server = port = None
     if reference:
         server, port = serve(args.sites)
@@ -265,6 +315,7 @@ def main() -> int:
                 continue
             html_bytes = page.stat().st_size
             own_runs, ref_runs = [], []
+            ref_failed = 0
             stopped = False
             for _ in range(args.runs):
                 elapsed, status, err = timed([binary, *page_args(args.sites, source, path),
@@ -286,33 +337,52 @@ def main() -> int:
                                        1, args.out, name, False, args.timeout)
                     if got:
                         ref_runs.append(got["median_ms"] / 1000.0)
+                    else:
+                        ref_failed += 1
             if not own_runs:
                 continue
+            if ref_failed:
+                print(f"  note: {name}: {ref_failed} of {args.runs} Chromium samples did not run; "
+                      f"its comparison is incomplete", file=sys.stderr)
             own = median(own_runs)
             cold = median(ref_runs) if ref_runs and not stopped else None
+            complete = (bool(reference) and not stopped and ref_failed == 0
+                        and len(ref_runs) == args.runs)
             warm = None
+            warm_failed = False
             if reference and not stopped:
                 # One browser, a fresh page per run: what a second page costs a
                 # browser that is already up. Reported for context, never used
                 # as the ratio, because the engine has no warm mode to compare.
                 got = chromium_run(node, reference, page_url(port, source, path),
                                    args.runs, args.out, name, True, args.timeout)
-                warm = got["median_ms"] / 1000.0 if got else None
+                if got:
+                    warm = got["median_ms"] / 1000.0
+                else:
+                    warm_failed = True
+                    print(f"  note: {name}: the warm Chromium run failed; it is context and no "
+                          f"ratio uses it", file=sys.stderr)
             png = args.out / f"{name}.png"
             png_bytes = png.stat().st_size if png.is_file() else 0
             ratio = (own / cold) if cold else None
             rows.append({"page": name, "source": source, "path": path, "html_bytes": html_bytes,
                          "engine_seconds": own, "engine_runs": own_runs,
                          "engine_stopped_at_wall_limit": stopped,
+                         "requested_runs": args.runs, "chromium_samples": len(ref_runs),
+                         "chromium_failed_samples": ref_failed, "comparison_complete": complete,
+                         "chromium_warm_failed": warm_failed,
                          "chromium_seconds": cold, "chromium_warm_seconds": warm,
                          "ratio": ratio, "png_bytes": png_bytes})
             printed_cold = f"{cold * 1000:9.1f}ms" if cold else f"{'-':>10}"
-            printed_ratio = "stopped" if stopped else (f"{ratio:7.2f}x" if ratio else f"{'-':>8}")
+            if stopped:
+                printed_ratio = f"{'stopped':>8}"
+            elif ratio is None:
+                printed_ratio = f"{'-':>8}"
+            else:
+                printed_ratio = f"{ratio:7.2f}x" + ("" if complete else "*")
             printed_warm = f"{warm * 1000:9.1f}ms" if warm else f"{'-':>10}"
             print(f"{name:14} {html_bytes:9d} {own * 1000:9.1f}ms "
                   f"{printed_cold} {printed_ratio} {printed_warm} {png_bytes:10d}")
-            if args.max_ratio is not None and ratio is not None and ratio > args.max_ratio:
-                failures.append(f"{name}: {ratio:.2f}x Chromium, over the {args.max_ratio}x limit")
     finally:
         if server:
             server.shutdown()
@@ -328,6 +398,9 @@ def main() -> int:
         stopped = [r["page"] for r in rows if r["engine_stopped_at_wall_limit"]]
         if stopped:
             print(f"not compared (the engine's 10 s wall limit stopped them): {', '.join(stopped)}")
+        partial = [r for r in rows if r["ratio"] and not r["comparison_complete"]]
+        if partial:
+            print(f"* the ratio is over fewer than the {args.runs} Chromium samples asked for")
         warms = [r["chromium_warm_seconds"] for r in rows if r["chromium_warm_seconds"]]
         if warms:
             print(f"Chromium warm (one page in a browser already up): median {median(warms) * 1000:.1f}ms")
@@ -335,6 +408,9 @@ def main() -> int:
                      r["chromium_warm_seconds"] < r["chromium_seconds"]]
         if untouched:
             print("  the difference between cold and warm is the browser's start-up, not the page's work")
+
+    if args.max_ratio is not None:
+        failures.extend(gate_problems(rows, args.max_ratio))
 
     if args.json:
         args.json.write_text(json.dumps({"floor_seconds": floor, "pages": rows}, indent=2) + "\n")

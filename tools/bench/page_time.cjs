@@ -110,6 +110,15 @@ async function main() {
 }
 
 main().catch((error) => {
-  process.stderr.write(String(error && error.stack ? error.stack : error) + '\n');
+  // Puppeteer's failures are not always Error objects: String(them) is
+  // "[object Object]", which is what a caller saw when a launch failed
+  // (Junco, 10 December 2026). Say the message, the stack, or the JSON.
+  let text;
+  if (error && error.message) {
+    text = error.message + (error.stack ? '\n' + error.stack : '');
+  } else {
+    try { text = JSON.stringify(error); } catch { text = String(error); }
+  }
+  process.stderr.write(text + '\n');
   process.exit(1);
 });

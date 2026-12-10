@@ -239,6 +239,8 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
                                  "space round", "round space"}) {
             values["background-repeat"].insert(pair);
         }
+        // CSS Masking uses the same <repeat-style> grammar as backgrounds.
+        values["mask-repeat"] = values["background-repeat"];
         add("background-attachment", {"scroll", "fixed", "local"});
         add("background-clip", {"border-box", "padding-box", "content-box", "text"});
         add("background-origin", {"border-box", "padding-box", "content-box"});
@@ -308,9 +310,12 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     // §3.8): every entry is a keyword of its own, and an empty entry is
     // invalid.
     if (name == "background-clip" || name == "background-origin" ||
-        name == "background-repeat" || name == "background-attachment") {
+        name == "background-repeat" || name == "mask-repeat" || name == "background-attachment") {
         for (const auto item : split_top_level(lower, ',')) {
-            if (found->second.count(ascii_lower(css_trim_view(item))) == 0) return false;
+            // CSS whitespace between the two mask axes is not significant.
+            const std::string entry = name == "mask-repeat" ? collapse_unquoted_space(item)
+                                                            : ascii_lower(css_trim_view(item));
+            if (found->second.count(entry) == 0) return false;
         }
         return true;
     }

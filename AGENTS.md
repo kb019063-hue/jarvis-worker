@@ -868,7 +868,9 @@ was when the last watch ended.
 | | | | |
 | **A ligature is formed across seven default-ignorable code points where the browser forms none, and not across four where it does** ([task](docs/tasks/999-a-ligature-across-a-default-ignorable.md)) | | | |
 | | | | |
-| **`mask-repeat` is not known: its computed value is `undefined`, and the style keeps whatever is written** ([task](docs/tasks/999-mask-repeat-is-not-known.md)) | | | |
+| ~~**`mask-repeat` is not known: its computed value is `undefined`, and the style keeps whatever is written**~~ **Done in Phase 1005** ([phase](docs/phases/1005-mask-repeat-cssom.md), [finding](docs/findings/1005-mask-repeat-was-an-expando.md)) ([task](docs/tasks/999-mask-repeat-is-not-known.md)) | | | |
+| | | | |
+| **A `mask` shorthand does not set its longhands** ([task](docs/tasks/1005-mask-shorthand-does-not-set-its-longhands.md)) | | | |
 | | | | |
 | **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `TextMetrics`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/1009-the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |

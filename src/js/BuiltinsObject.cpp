@@ -2408,7 +2408,21 @@ void install_object_builtins(JsIntrinsics& realm) {
                                     {"hasInstance", "@@hasInstance"},
                                     {"toPrimitive", "@@toPrimitive"},
                                     {"toStringTag", "@@toStringTag"},
-                                    {"unscopables", "@@unscopables"}}) {
+                                    {"unscopables", "@@unscopables"},
+                                    // ES2026 explicit resource management: the
+                                    // names a `using` declaration looks a
+                                    // disposer up by. `using` is not parsed
+                                    // here, so nothing reads them yet, but they
+                                    // are well-known symbols with fixed
+                                    // attributes either way (§6.1.5.1): not
+                                    // writable, not enumerable, not
+                                    // configurable. `0` is exactly those three
+                                    // (Writable, Enumerable and Configurable are
+                                    // the whole of PropertyMap's flags), so the
+                                    // property cannot afterwards be replaced or
+                                    // deleted, as the standard requires.
+                                    {"dispose", "@@dispose"},
+                                    {"asyncDispose", "@@asyncDispose"}}) {
         symbol_ctor.define_property(name, js_symbol_for_key(key, std::string("Symbol.") + name), 0);
     }
     js_define_method(symbol_ctor, "for", 1, [](Args args) {

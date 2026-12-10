@@ -55,5 +55,28 @@ and real opaque linear/radial/conic gradients into actual PNGs, independently
 decoded by Pillow. Existing interpolated-pixel answers must stay unchanged;
 any pre-existing browser differences are reported, not hidden.
 
-Candidate native, sanitizer, independent, broad, strict regression, exclusive
-fuzz and isolated cost results are still in progress. Not ready for landing.
+Native green passes on production source `248233b5`. The independent trial
+against main `ac71d0ad` and Chromium `158.0.8127.0` asks 427 questions:
+129→376 correct, **247 mended, zero LOST**. All 48 raw interpolated-pixel
+answers are unchanged from main (all still differ from Chromium). Of the
+379 interface/argument/identity questions, 376 match; exactly three existing
+offscreen restored-style identity answers remain wrong. The trial pins their
+exact names and main parity rather than allowing arbitrary mismatches.
+
+The real PNG trial improves **9/180→171/180**, 162 mended, zero LOST. The
+remaining nine samples are one visibly red offscreen restored-identity cell.
+The full 800×600 browser/candidate images agree except exactly its 1600
+unchanged red pixels; all three actual opaque-gradient paint controls agree.
+The HTML half of the raw interpolated questions records the existing
+pixel-centre/interpolation gap, and the offscreen half additionally records
+the stale restored style. These are pre-existing, not new gradient changes.
+The latter is separately queued in
+[task 1037](../tasks/1037-an-offscreen-context-reads-the-wrong-paint-after-restore.md).
+
+Reference WebIDL: WPT `interfaces/html.idl` blob
+`fa2daa3b778e321e97e49b1e145a44ab3e13f087` declares an opaque
+Window/Worker-exposed `CanvasGradient` with `undefined addColorStop(double
+ offset, DOMString color)` and no constructor.
+
+Sanitizer, broad, strict regression, exclusive fuzz and final isolated cost
+results are still in progress. Not ready for landing.

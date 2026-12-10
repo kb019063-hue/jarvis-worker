@@ -875,6 +875,8 @@ was when the last watch ended.
 | | | | |
 | **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined** — **TextMetrics done in Phase 1019** ([phase](docs/phases/1019-a-measured-text-has-the-textmetrics-interface.md), [task](docs/tasks/1009-the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |
+| **An offscreen context reads the wrong paint after restore** ([task](docs/tasks/1037-an-offscreen-context-reads-the-wrong-paint-after-restore.md)) | | | |
+| | | | |
 | **Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser** ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
 | | | | |
 | **`measureText()` with no argument, and with a symbol, answers where the browser throws `TypeError`; and `textBaseline` and `textAlign` do not move what a measured text says of its box and its baselines** ([task](docs/tasks/1026-measuretext-with-no-argument-answers-and-textbaseline-does-not-move-the-metrics.md)) | | | |

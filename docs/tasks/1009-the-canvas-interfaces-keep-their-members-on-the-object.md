@@ -98,3 +98,19 @@ migration, `CanvasGradient`/`CanvasPattern`, `Path2D`, the HTML/offscreen canvas
 API gaps, `Worker`, `BroadcastChannel`, `SharedWorker`, and the event-interface
 shape differences. The table and counts above are the historical observation
 before Phase 1019. The canvas-interface task is not closed or struck out.
+
+## Phase 1037: CanvasGradient only (implementation under verification)
+
+[Phase 1037](../phases/1037-canvas-gradients-have-their-interface.md)
+([finding](../findings/1037-gradients-were-plain-objects-with-captured-methods.md))
+adds the nonconstructible, realm-local CanvasGradient interface and shared
+branded `addColorStop`, exposed in Window and workers/self. DOM HTML and
+offscreen linear/radial/conic factories keep their native geometry and paint
+payloads while returning objects on that prototype. Missing arguments,
+non-finite offsets, invalid ranges and invalid colours throw without adding a
+stop. The native red/green and independent browser/main/candidate trial are
+recorded in the phase; full acceptance is still in progress.
+
+Only CanvasGradient is addressed here. CanvasPattern, context members,
+Path2D, canvas-element gaps and all noncanvas interfaces above remain open.
+The historical survey table is not a new measurement of today's prototypes.

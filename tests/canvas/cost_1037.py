@@ -41,6 +41,9 @@ for script in ['1037-cost.js', '1037-cost-read.js']:
             elapsed=time.perf_counter()-start
             output, error = proc.communicate()
             assert proc.returncode == 0, (proc.returncode, error)
+            expected = 'gradient checksum=80000' if script == '1037-cost.js' else 'lookup checksum=1280000'
+            assert output.strip() == expected, (script, output, error)
+            assert not error.strip(), error
             checksums.add(output.strip())
             rss=usage.ru_maxrss
             print(json.dumps({'script':script,'iteration':iteration,'binary':label,'seconds':elapsed,'rss_KiB':rss,'output':output.strip(),'warmup':iteration==0}),flush=True)

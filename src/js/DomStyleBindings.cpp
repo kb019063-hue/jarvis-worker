@@ -3549,7 +3549,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
     int depth = 0;
     char quote = 0;
     auto finish = [&]() {
-        const auto colon = current.find(':');
+        const auto colon = css_find_colon(current);
         if (colon != std::string::npos) {
             RawDeclaration declaration;
             // The identifier half, decoded before anything looks the name up:
@@ -3571,7 +3571,9 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             // does a grid property's value: GridGrammar reads the source with
             // its escapes intact, which is how `\31st` (the ident `1st`) and
             // `1st` (a number and an ident, invalid) stay distinguishable.
-            if (!is_grid_property(declaration.name)) {
+            // A custom property's value keeps its source (CSS Variables 1 §2): the
+            // escapes in `--x: r\\65 d` are written back as they were (Phase 957).
+            if (!is_grid_property(declaration.name) && !css_is_custom_name(declaration.name)) {
                 declaration.value = css_decode_escapes(declaration.value);
             }
             // An empty value is invalid for every property but a custom one:
@@ -8343,7 +8345,7 @@ struct StyleState : JsExotic {
         // is a value, not the empty one that removes the property. A grid
         // property's value keeps its source for GridGrammar, which reads the
         // escapes itself and needs them to tell `\31st` from `1st`.
-        const std::string text = is_grid_property(name) ? raw : css_decode_escapes(raw);
+        const std::string text = (is_grid_property(name) || css_is_custom_name(name)) ? raw : css_decode_escapes(raw);
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();

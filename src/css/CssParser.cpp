@@ -1860,7 +1860,7 @@ Declaration CssParser::parse_declaration() {
     // which is the literal `!`'s to make; a quoted string keeps its source,
     // and so does a grid property's value, which GridGrammar reads from the
     // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
-    if (!is_grid_property(decl.property)) decl.value = css_decode_escapes(decl.value);
+    if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes(decl.value);
 
     if (peek() == ';') advance();
 

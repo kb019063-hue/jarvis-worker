@@ -52,7 +52,27 @@ it, in the computed path, at parse time.
   `:host:host` and `:host(.k):host(.k)` match when their arguments do. With the
   refusal the page answers **mended 1,027, LOST 0** (it had been LOST 70, all of
   the two `:not` shapes); what the page still finds open around the mend is
-  [another row](../tasks/1018-the-rest-of-the-host-cascade.md).
+  [another row](../tasks/1018-the-rest-of-the-host-cascade.md). The page grown to
+  2,860 hosts took the branch back once more: **`*:host` matched, and the browser
+  refuses it** — `*` is a part of the compound like any other, and the host has no
+  feature for it to match. The compound rule is now: a `:host`-family part may
+  stand beside another of the family (`:host:host`, `:host(.k):host(.k)`) and
+  beside nothing else — no type, no universal (`*|*` included), no class, id or
+  attribute, and no other pseudo-class, however well its argument would do on the
+  host's features (`:host:is(.k)` matches nothing) — and without a top-level
+  `:host` the compound can still name the host **through the argument** of an
+  `:is()` or `:where()`: `:is(:host, .inner)`, `:is(:host, .nomatch)` and
+  `:where(:host, .inner)` all match, the argument asked with `:host` matchable so
+  only its `:host` branches can answer, and `:is(.nomatch)` — no `:host` branch —
+  matches nothing, as any plain rule of the tree does. A `:not()` whose argument
+  matches under that rule refuses the compound (`:not(:host, .inner)`), as it
+  would any element. Grown again, the page answers **mended 2,697, LOST 0** of
+  14,797 lines on 3,355 hosts; the 1,974 that stay are the row
+  [the rest of the host cascade](../tasks/1018-the-rest-of-the-host-cascade.md)
+  names — inheritance into the tree, `:host .inner`'s reach, and the one CSS
+  Nesting question the page surfaced (`&:host`: the browser keeps the rule, this
+  engine's stylesheet parser drops every `&` rule — a nesting feature, not a host
+  one; the host's own computed answers agree).
 - **the shadow tree's sheet joins the host's cascade**
   (`src/js/DomStyleBindings.cpp`): `compute_block`, after the document's and the
   adopted sheets, walks the element's own `shadow_root()` for `<style>` elements and

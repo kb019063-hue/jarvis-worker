@@ -94,6 +94,11 @@ struct Compound {
     bool any_type{true};
     std::string type;           // as written
     std::string type_lower;
+    /// `*` and `*|*`: a universal selector was written here. It adds nothing
+    /// to the specificity (Selectors 4 §17), and a compound that holds it
+    /// beside a `:host` matches nothing — the host has no features for it to
+    /// match (CSS Scoping 1 §3.2, the watch's trial of 10 December).
+    bool universal{false};
     /// `|E` and `|*`: only an element in no namespace. (`*|E` is any
     /// namespace, which is what `E` means where no default is declared.)
     bool no_namespace{false};
@@ -168,6 +173,13 @@ public:
     /// of a pseudo-class plus its argument, which the static count below
     /// already packs.
     long matching_specificity_for_host(const Element& element) const;
+
+    /// Whether the list matches `element` with `:host` matchable — the
+    /// matcher the host cascade asks the arguments of `:is()`, `:where()`
+    /// and `:not()` with: the `:host` branches of the argument match the
+    /// host (the sheet is its own tree's) and every other branch asks the
+    /// host's features, of which it has none.
+    bool matches_for_host_context(const Element& element) const;
 
     /// The descendants of `root` that match, in tree order; `root` itself is
     /// never among them. `first_only` stops at the first.

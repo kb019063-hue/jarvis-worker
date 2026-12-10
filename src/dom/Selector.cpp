@@ -266,6 +266,7 @@ struct SelectorParser {
         if (peek() == '*') {
             ++pos;
             any = true;
+            out.universal = true;
         } else if (starts_identifier()) {
             if (!read_identifier(out.type)) return false;
             out.type_lower = ascii_lower(out.type);
@@ -1117,6 +1118,11 @@ long SelectorList::matching_specificity(const Element& element, const Node* scop
     return most;
 }
 
+bool SelectorList::matches_for_host_context(const Element& element) const {
+    SelectorMatcher matcher{nullptr, /*host_context=*/true};
+    return matcher.match_list(*this, element);
+}
+
 long SelectorList::matching_specificity_for_host(const Element& element) const {
     // CSS Scoping 1 §3.2: a `:host` rule of the shadow tree styles the host
     // element. `:host` is the subject of its selector and the grammar gives
@@ -1141,25 +1147,58 @@ long SelectorList::matching_specificity_for_host(const Element& element) const {
         const auto& compound = complex.compounds[0];
         if (!compound.pseudo_element.empty()) continue;
         // The host has no features beside the ones `:host`-family pseudo-
-        // classes ask about: any other part of the compound refuses it.
-        if (!compound.any_type || !compound.ids.empty() || !compound.classes.empty() ||
-            !compound.attributes.empty()) {
+        // classes ask about: any other part of the compound refuses it, a
+        // universal selector included (`*:host` matches nothing — `*` is a
+        // part of the compound like any other, and the host has no feature
+        // for it to match; the watch's second take, 10 December).
+        if (!compound.any_type || compound.universal || !compound.ids.empty() ||
+            !compound.classes.empty() || !compound.attributes.empty()) {
             continue;
         }
         bool names_host = false;
         bool refused = false;
+        bool named_by_argument = false;
         for (const auto& pseudo : compound.pseudos) {
-            if (pseudo.kind != Pseudo::Host) {
-                refused = true;
-                break;
-            }
-            names_host = true;
-            if (pseudo.list && !pseudo.list->matches(element)) {
+            if (pseudo.kind == Pseudo::Host) {
+                // A second `:host`-family part beside the first is fine
+                // (`:host:host`, `:host(.k):host(.k)`, both matches in the
+                // browser) — but anything that is not of the family refuses
+                // the compound, checked after the loop.
+                names_host = true;
+                if (pseudo.list && !pseudo.list->matches(element)) {
+                    refused = true;
+                    break;
+                }
+            } else if (pseudo.kind == Pseudo::Is || pseudo.kind == Pseudo::Not) {
+                if (names_host) {
+                    // Beside a top-level `:host` nothing else may stand,
+                    // a functional list included (`:host:is(.c)` matches
+                    // nothing, however well the argument would do).
+                    refused = true;
+                    break;
+                }
+                // Without a top-level `:host` the compound can still name
+                // the host through the argument: `:is(:host, .inner)` and
+                // `:is(:host, .nomatch)` both match, `:where(:host, .inner)`
+                // too — the argument is asked with `:host` matchable, and
+                // only its `:host` branches can answer (every other branch
+                // asks the host's features, of which it has none). A `:not`
+                // whose argument matches refuses the compound, as it would
+                // any element; one whose argument misses names nothing.
+                if (pseudo.kind == Pseudo::Not) {
+                    if (pseudo.list && pseudo.list->matches_for_host_context(element)) {
+                        refused = true;
+                        break;
+                    }
+                } else if (pseudo.list && pseudo.list->matches_for_host_context(element)) {
+                    named_by_argument = true;
+                }
+            } else {
                 refused = true;
                 break;
             }
         }
-        if (refused || !names_host) continue;
+        if (refused || !(names_host || named_by_argument)) continue;
         if (!matcher.match_compound(compound, element)) continue;
         most = std::max(most, SelectorSpecificity::of_complex(complex));
     }

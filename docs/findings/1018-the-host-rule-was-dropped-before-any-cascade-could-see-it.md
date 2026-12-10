@@ -29,10 +29,15 @@ against the document's normal and `!important` declarations and against the inli
 style, both directions; a plain rule of the tree styling nothing; a closed root; a
 media query; the argument in both orders; and the script matcher unchanged, a query
 walking a tree the host is not in). The landing watch's own page, 1,760 hosts and
-7,779 answers against Chromium 158, took the branch back once — `:host:not(.x)` and
-`:host(.c):not(.z)` matched a host that in its own tree has no features — and with
-the refusal in the host matcher it answers **mended 1,027, LOST 0**. What its page
-still finds around the mend is [another row](../tasks/1018-the-rest-of-the-host-cascade.md).
+7,779 answers against Chromium 158, took the branch back twice — first
+`:host:not(.x)` and `:host(.c):not(.z)` matched a host that in its own tree has no
+features, then `*:host` did (the universal is a part of the compound like any
+other) — and with the refusal shaped as the browser has it (a `:host`-family part
+beside another of the family and beside nothing else; the argument of an
+`:is()`/`:where()` asked with `:host` matchable, so `:is(:host, .nomatch)` matches
+and `:is(.nomatch)` does not) the page, grown to 3,355 hosts and 14,797 answers,
+answers **mended 2,697, LOST 0**. What it still finds around the mend is
+[another row](../tasks/1018-the-rest-of-the-host-cascade.md).
 
 ## What it leaves
 

@@ -29,6 +29,8 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         "<div id=h14></div><div id=h15></div><div id=h16 class=k></div><div id=h17 class=k></div>"
         "<div id=h18 class=k></div><div id=h19 class=k></div><div id=h20 class=k></div>"
         "<div id=h21></div><div id=h22 class=k></div>"
+        "<div id=h23 class=k></div><div id=h24 class=k></div><div id=h25 class=k></div>"
+        "<div id=h26 class=k></div><div id=h27 class=k></div><div id=h28 class=k></div><div id=h29></div>"
         "<div id=hd style=\"color:rgb(7,0,0)\"></div>"
         "<script>"
         "function tree(id, css, mode) {"
@@ -54,6 +56,13 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         "tree('h20', ':host(:not(.nomatch)){color:rgb(1,2,3)}');"
         "tree('h21', ':host:host{color:rgb(1,2,3)}');"
         "tree('h22', ':host(.k):host(.k){color:rgb(1,2,3)}');"
+        "tree('h23', '*:host{color:rgb(1,2,3)}');"
+        "tree('h24', '*|*:host{color:rgb(1,2,3)}');"
+        "tree('h25', ':host:is(.k){color:rgb(1,2,3)}');"
+        "tree('h26', ':is(:host, .nomatch){color:rgb(1,2,3)}');"
+        "tree('h27', ':where(:host, .inner){color:rgb(1,2,3)}');"
+        "tree('h28', ':not(:host, .inner){color:rgb(1,2,3)}');"
+        "tree('h29', ':is(:host){color:rgb(1,2,3)}');"
         "</script></body></html>");
     js.notify_document_loaded();
     js.eval(R"JS(
@@ -123,6 +132,21 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         // Two of the family beside each other match when both do.
         ok('host:host', color('h21'), 'rgb(1, 2, 3)');
         ok('host(.k):host(.k)', color('h22'), 'rgb(1, 2, 3)');
+
+        // ---- the watch's second take: `*` is a part of the compound like
+        // any other, and the host has no feature for it to match ----
+        ok('universal beside host matches nothing', color('h23'), 'rgb(0, 0, 0)');
+        ok('universal of any namespace beside host matches nothing', color('h24'), 'rgb(0, 0, 0)');
+        // A functional list beside the bare :host still refuses, however
+        // well its argument would do on the host's features.
+        ok('host beside :is matches nothing', color('h25'), 'rgb(0, 0, 0)');
+        // Without a top-level :host the compound can still name the host
+        // through the argument: only the :host branches can answer, every
+        // other branch asks the host's features.
+        ok('is with a host branch matches', color('h26'), 'rgb(1, 2, 3)');
+        ok('where with a host branch matches', color('h27'), 'rgb(1, 2, 3)');
+        ok('not with a host branch matches nothing', color('h28'), 'rgb(0, 0, 0)');
+        ok('is of nothing but :host matches', color('h29'), 'rgb(1, 2, 3)');
         // A `:host` rule of the document styles nothing: the host is matched
         // from its own tree, and the document has none of it. The head's
         // `:host` is !important on purpose — had it matched, it would have

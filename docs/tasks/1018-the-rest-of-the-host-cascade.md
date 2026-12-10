@@ -25,7 +25,12 @@ names the host) and lost none; the rest stand on `main` as they stand with
 - `matches()` and `querySelector` throw `SyntaxError` where the browser
   answers: `el.matches(':host')` on the host is `false` from the document and
   `:not(:host)` matches the elements that are not hosts, inside a tree and
-  out.
+  out;
+- `&:host` in the tree's sheet: the browser keeps the rule (CSS Nesting's
+  parent selector, with no nesting context here), this engine's stylesheet
+  parser drops every `&` rule — the host's own computed answers agree either
+  way, and only the `cssRules` count differs. A nesting feature, not a host
+  one.
 
 ## Files
 

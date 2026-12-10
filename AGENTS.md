@@ -941,7 +941,7 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` does not apply a `:host` rule to the host** ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
 | | | | |
-| **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
+| ~~**An image takes no margin, and a percentage in its width is dropped**~~ **Done in Phase 1006** ([phase](docs/phases/1006-an-image-takes-a-margin-a-share-and-its-intrinsic-size.md), [finding](docs/findings/1006-a-replaced-element-was-sized-once-and-never-again.md)) ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |

@@ -1,6 +1,6 @@
 # Phase 1037: canvas gradients have their interface
 
-## Landing return: cloneability regression (repair in progress)
+## Landing return: cloneability regression and repair
 
 Lander returned head `11e10d57`: its wider 752-answer trial found **four
 LOST** answers, despite the original 427-answer page's zero LOST. A gradient
@@ -22,8 +22,45 @@ wide generator from Lander's PR comment for reproducible reruns.
 
 Returned head `11e10d57` genuinely fails the new native assertion requiring
 `structuredClone(other)` to throw `DataCloneError`
-(`build/1037-return-native-red.log`). Repaired native, browser trials,
-sanitizer, broad checks, strict pixels, exclusive fuzz and costs are pending.
+(`build/1037-return-native-red.log`). Repaired source `291831f5` passes the
+expanded native suite. The same Lander page, regenerated without changing its
+questions and run through `tools/watch/try.sh` against main `ac71d0ad` and
+Chromium `158.0.8127.0`, reproduces the return exactly:
+
+| Candidate | Answers | Main differences | Candidate differences | Mended | LOST |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Returned `11e10d57` | 752 | 629 | 275 | 358 | 4 |
+| Repaired `291831f5` | 752 | 629 | 271 | 358 | **0** |
+
+Logs: `build/1037-return-lander-{red,green}.log`. The 271 remaining differences
+are pre-existing factory-argument and painting gaps, outside this interface
+slice. No asynchronous worker-tail answer is counted in those 752 lines.
+
+The expanded own fixture now has **505 answers: 201→454 correct, 253 mended,
+zero LOST**. All 48 interpolated-pixel answers remain exactly as main, and
+454/457 structural/argument/identity/clone answers match; only the same three
+offscreen restored-style reads differ. PNG results remain **9/180→171/180,
+162 mended, zero LOST**, with precisely the same 1600 red pixels in that old
+restore cell and full browser equality elsewhere
+(`build/1037-return-independent.log`).
+
+Fresh isolated costs on `291831f5`, nine interleaved measured rounds after
+warmup and the machine to itself (`build/1037-return-cost.log`):
+
+| Workload | Main | Main copy | Repaired | Repaired vs main |
+| --- | ---: | ---: | ---: | ---: |
+| 80000 creations + two stops + identity | 0.288702 s | 0.296659 s | 0.296724 s | +2.78% |
+| 1920000 method lookups | 0.599371 s | 0.589236 s | 0.639241 s | +6.65% |
+
+All peak-RSS medians are 34260 KiB. Copy drift is +2.76%/−1.69%, so the
+creation delta is within the control's variation, not an optimization or a
+measured regression claim. The method-lookup tradeoff remains real (about
+21 ns per read on this run). These fresh costs supersede the historical
+`248233b5` costs below; do not compare absolute wall times across sandboxes.
+
+Repaired-source sanitizer, broad checks, strict pixels and exclusive fuzz
+are still pending. The original acceptance below is historical, not evidence
+that the returned head was safe.
 
 ## What was wrong
 

@@ -6,9 +6,11 @@
 
 **Excluded, not asked:** `selectionDirection` (jsdom `none`, Blink `forward`) and `input[type=image].willValidate` (jsdom `true`, Blink `false`).
 
-**Still open:** `input[type=file]`, `datalist`, the `formdata` event, and `validationMessage` text (a browser owns its wording).
+**Still open:** `input[type=file]`, the `formdata` event, and `validationMessage` text (a browser owns its wording).
 
 **The date/time/color sanitisers are measured since Phase 992** ([phase](../phases/992-the-value-sanitisers-are-asked.md), [finding](../findings/992-the-sanitisers-were-written-and-never-asked.md)): eleven questions ask the value sanitisers of `date`, `time`, `datetime-local`, `month`, `week` and `color` on controls of their own. 530 graded answers, all three agreeing, none lost; nothing was wrong in the engine, only unasked. The two `color` questions are excluded (122 answers): the references split — jsdom 31.0.0 takes a simple color only, Chromium 158 parses a CSS color (`red` → `#ff0000`, `#abc` → `#aabbcc`) — so the color rule is ungradeable until a third oracle decides it, and the engine keeps jsdom's answer as it stands.
+
+**A `datalist` is measured since Phase 1020** ([phase](../phases/1020-a-datalist-has-its-options-and-an-inputs-list-is-its-datalist.md), [finding](../findings/1020-the-datalist-was-bound-and-never-asked.md)): seven questions ask `HTMLDataListElement.options` and an input's `list` — the collection's liveness, a descendant option under a span, the option fields a suggestion reads, the three nulls of a missing or wrong id, and the readonly write. 368 graded answers, all three agreeing, none excluded; nothing was wrong in the engine, only unasked — the bindings have existed since `ea8d709c` (2026-11-13). Each question owns its own ids now: two questions sharing one made the second read the first one's datalist (`get_element_by_id` answers tree order), which the forced three-way run caught before the lane ran.
 
 ## Files
 

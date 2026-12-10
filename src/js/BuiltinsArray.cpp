@@ -318,8 +318,8 @@ static bool has_index_property(const JsValue& object, size_t index) {
 bool dense_path(const JsValue& object) {
     if (!object.is_array()) return false;
     const JsObject* cell = object.object_val;
-    if (cell == nullptr || cell->has_accessors || cell->frozen || cell->sealed ||
-        !cell->extensible) {
+    if (cell == nullptr || cell->exotic || cell->klass == ObjectClass::Arguments ||
+        cell->has_accessors || cell->frozen || cell->sealed || !cell->extensible) {
         return false;
     }
     // An arguments object is an Array only in its storage. Its `length` is an
@@ -366,7 +366,10 @@ bool dense_path(const JsValue& object) {
 template <typename Visit>
 static bool walk_present_indices(const JsValue& object, size_t limit, bool chain_has_index, Visit visit) {
     if (limit == 0) return true;
-    const bool sparse = object.is_array() && !object.object_val->has_accessors && !chain_has_index;
+    const bool sparse = object.is_array() && object.object_val &&
+                        !object.object_val->exotic &&
+                        object.object_val->klass != ObjectClass::Arguments &&
+                        !object.object_val->has_accessors && !chain_has_index;
     if (!sparse) {
         // Ask each index as it is reached, because a callback can make a place
         // appear or a getter can throw — but only while the length is short
@@ -619,8 +622,11 @@ bool has_place(JsValue object, size_t index) {
 
 /// Get(O, k): `a[k]` for an array, holes included.
 JsValue get_place(JsValue object, size_t index) {
-    return object.is_array() ? js_array_get(object, index)
-                             : object.get_property(std::to_string(index));
+    const bool dense_array = object.is_array() && object.object_val &&
+                             !object.object_val->exotic &&
+                             object.object_val->klass != ObjectClass::Arguments;
+    return dense_array ? js_array_get(object, index)
+                       : object.get_property(std::to_string(index));
 }
 
 /// True when `key` is an own data property with [[Writable]] false. The
@@ -2176,8 +2182,10 @@ void install_array_builtins(JsIntrinsics& realm) {
         if (length == 0) return JsValue::make_boolean(false);
         const size_t start = relative_index(js_arg(args, 1), length, 0);
         if (start >= length) return JsValue::make_boolean(false);
-        const bool sparse = array.is_array() && !array.object_val->has_accessors &&
-                            !prototype_holds_an_index(array);
+        const bool sparse = array.is_array() && array.object_val &&
+                            !array.object_val->exotic &&
+                            array.object_val->klass != ObjectClass::Arguments &&
+                            !array.object_val->has_accessors && !prototype_holds_an_index(array);
         for (size_t i = start; i < length; ++i) {
             if (sparse) {
                 const auto& elements = array.object_val->array_elements;

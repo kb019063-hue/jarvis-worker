@@ -1,4 +1,4 @@
-# The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `TextMetrics`, `BroadcastChannel` and `SharedWorker` are not defined
+# The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined
 
 Found by the landing session on 10 December 2026 on the page that tried
 #1001 (a 2D context answers for its canvas; Virel) and #997 (a worker
@@ -78,3 +78,23 @@ var p = Object.getPrototypeOf(C.prototype); console.log(N + ': parent => ' + (p 
 and with a change. A change that moves the members to the prototypes must
 keep what the object answers: `ctx.fillRect`, `'fillStyle' in ctx`, and
 every line of the canvas lanes (`make render-conformance`).
+
+## Phase 1019: TextMetrics only
+
+[Phase 1019](../phases/1019-a-measured-text-has-the-textmetrics-interface.md)
+([finding](../findings/1019-measured-text-was-a-writable-bag.md)) resolves the
+TextMetrics portion, not the rest of the original interface survey above.
+HTML and offscreen `measureText()` results now have their realm's
+nonconstructible `TextMetrics` interface and readonly, enumerable/configurable
+prototype getters. All twelve existing numeric measurements are preserved;
+the two em-height attributes are retained as HTML specifies them, though the
+pinned Chromium omits them. Snapshots retain no canvas or context and remain
+valid after context changes/collection. Window, non-Window, and real
+classic/module-worker globals expose the interface (including worker `self`).
+The renderer, numeric measurement and shaping are unchanged.
+
+**Still open:** every non-TextMetrics part of this task: context-member
+migration, `CanvasGradient`/`CanvasPattern`, `Path2D`, the HTML/offscreen canvas
+API gaps, `Worker`, `BroadcastChannel`, `SharedWorker`, and the event-interface
+shape differences. The table and counts above are the historical observation
+before Phase 1019. The canvas-interface task is not closed or struck out.

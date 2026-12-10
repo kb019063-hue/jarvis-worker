@@ -30,7 +30,9 @@ JsValue require_object(const JsValue& value, const char* where) {
 
 std::vector<JsValue> array_like_to_vector(const JsValue& value) {
     if (value.is_nullish()) return {};
-    if (value.is_array()) {
+    if (value.is_array() &&
+        (!value.object_val ||
+         (!value.object_val->exotic && value.object_val->klass != ObjectClass::Arguments))) {
         // CreateListFromArrayLike reads every place, holes included, as undefined.
         return value.array_snapshot();
     }

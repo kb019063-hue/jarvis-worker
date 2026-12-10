@@ -527,6 +527,9 @@ void populate_special_element_box(
         bool restyled = false;
 
         if (updated.width < 0.0f && updated.width_percent < 0.0f) {
+            // The attributes are a presentational hint (HTML §15.3.3): they
+            // lose to any `width` in the cascade, which is why this is asked
+            // only when the CSS said nothing.
             if (element->has_attribute("width")) {
                 const std::string& attribute = element->get_attribute("width");
                 const bool share = !attribute.empty() && attribute.back() == '%';
@@ -545,12 +548,12 @@ void populate_special_element_box(
                     restyled = true;
                 }
             }
-            if (!restyled && img_data) {
-                updated.width = static_cast<float>(img_data->width);
-                restyled = true;
-            }
+            // Nothing said anything: the intrinsic size is the size (CSS 2.1
+            // §10.3.2). This was unreachable before the phase: the branch
+            // wrote 0 here, and `layout_image` only asks its own image for a
+            // size when the style is below zero.
             if (!restyled) {
-                updated.width = 0.0f;
+                updated.width = img_data ? static_cast<float>(img_data->width) : 0.0f;
                 restyled = true;
             }
         }
@@ -570,12 +573,8 @@ void populate_special_element_box(
                     restyled = true;
                 }
             }
-            if (!restyled && img_data) {
-                updated.height = static_cast<float>(img_data->height);
-                restyled = true;
-            }
             if (!restyled) {
-                updated.height = 0.0f;
+                updated.height = img_data ? static_cast<float>(img_data->height) : 0.0f;
                 restyled = true;
             }
         }

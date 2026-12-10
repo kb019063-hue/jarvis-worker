@@ -62,6 +62,72 @@ TEST(malformed_media_queries_are_not_negatable) {
     assert(page.js.eval("matchMedia('(min-width: 100px) or (foo)').matches").to_string() == "true");
     assert(page.js.eval("matchMedia('screen and (min-width: 100px').matches").to_string() == "true");
     assert(page.js.eval("matchMedia('((color)').matches").to_string() == "true");
+
+    // These browser-aligned cases regressed in the returned PR. They exercise
+    // exact/range sizes at the page viewport, math/relative lengths, nested
+    // `not`, and media features the default screen can answer.
+    const std::vector<std::string> browser_true = {
+        "(width: 800px)", "(height: 600px)", "(width: calc(800px))",
+        "(width <= 900px)", "(width<=900px)", "(900px >= width)",
+        "(width = 800px)", "(800px = width)", "(100px <= width <= 900px)",
+        "(100px < width < 900px)", "(100px < width <= 900px)",
+        "(min-width: calc(100px))", "(min-width: max(100px, 200px))",
+        "(min-width: 10vw)", "(min-width: 1ex)", "(min-width: 1ch)",
+        "screen and (not (monochrome))", "not (not (color))",
+        "(color) and (not (grid))", "screen and (color) and (not (grid))",
+        "(min-color: 1)", "(resolution: 1dppx)", "(min-resolution: 1dppx)",
+        "(resolution: 96dpi)", "(min-resolution: 1x)", "(grid: 0)",
+        "(update: fast)", "(overflow-block: scroll)", "(overflow-inline: scroll)",
+        "(prefers-contrast: no-preference)", "(forced-colors: none)",
+        "(display-mode: browser)", "(min-device-width: 100px)",
+        "(device-height: 600px)", "(device-aspect-ratio: 4/3)",
+        "(scripting: enabled)", "(dynamic-range: standard)", "(color-gamut: srgb)",
+        "(min-width: 100px) and (color) and (grid: 0)", "(color) or func(x)",
+        "(not (min-width: 9999px))"
+    };
+    for (const auto& query : browser_true) {
+        assert(page.js.eval("matchMedia('" + query + "').matches").to_string() == "true");
+    }
+    assert(page.js.eval("matchMedia('not (bogus), print').matches").to_string() == "false");
+    assert(page.js.eval("matchMedia('not (bogus)').matches").to_string() == "false");
+    TestPage resized_page;
+    resized_page.document().set_viewport_size(400.0f, 300.0f);
+    assert(resized_page.js.eval("matchMedia('(max-width: 50vw)').matches").to_string() == "false");
+    assert(resized_page.js.eval("matchMedia('(min-width: 10vw)').matches").to_string() == "true");
+
+    // The fifteen @media cases the lander called out stay false when read by
+    // getComputedStyle, even though valid adjacent conditions still apply.
+    const std::vector<std::string> browser_false_rules = {
+        "(foo)", "(foo: bar)", "screen and (foo)",
+        "(min-width: 100px) and (foo)", "(min-width)", "(color: red)",
+        "(hover: maybe)", "(prefers-color-scheme: purple)",
+        "(100px < width > 50px)", "(color)and (hover)", "(monochrome)",
+        "(grid)", "(scan: progressive)", "(inverted-colors: none)",
+        "(max-aspect-ratio: 1/1)"
+    };
+    std::string media_html = "<!doctype html><style>";
+    for (std::size_t i = 0; i < browser_false_rules.size(); ++i) {
+        media_html += "@media " + browser_false_rules[i] + " { #false" + std::to_string(i) +
+                      " { color: red } }";
+    }
+    media_html += "</style><style media='(width <= 900px)'>#attr-match{color:green}</style>";
+    media_html += "<style>@media (width <= 900px) { #rule-match{color:green} }</style>";
+    for (std::size_t i = 0; i < browser_false_rules.size(); ++i) {
+        media_html += "<div id='false" + std::to_string(i) + "'>x</div>";
+    }
+    media_html += "<div id='attr-match'>a</div><div id='rule-match'>r</div>";
+    TestPage style_page;
+    style_page.load(media_html);
+    for (std::size_t i = 0; i < browser_false_rules.size(); ++i) {
+        const std::string id = "false" + std::to_string(i);
+        assert(style_page.js.eval("getComputedStyle(document.getElementById('" + id + "')).color")
+                   .to_string() == "rgb(0, 0, 0)");
+    }
+    assert(style_page.js.eval("getComputedStyle(document.getElementById('attr-match')).color")
+               .to_string() == "rgb(0, 128, 0)");
+    assert(style_page.js.eval("getComputedStyle(document.getElementById('rule-match')).color")
+               .to_string() == "rgb(0, 128, 0)");
+
     assert(page.js.eval("matchMedia('screen and ((min-width: 1200px) or (max-width: 500px))').matches")
                .to_string() == "false");
     assert(page.js.eval("matchMedia('screen, print').matches").to_string() == "true");

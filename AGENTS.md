@@ -893,7 +893,7 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| **`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600** ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
+| ~~**`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600**~~ **Done in Phase 924** ([phase](docs/phases/924-malformed-media-query-is-not-all.md)) ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
 | | | | |
 | ~~**A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition**~~ **No longer so: Phase 870 is reverted (#923)** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
 | | | | |

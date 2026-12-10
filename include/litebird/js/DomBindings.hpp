@@ -71,11 +71,10 @@ using Args = const std::vector<JsValue>&;
 struct Realm;
 class Iface;
 
-/// Enough of media queries for the questions scripts ask at start-up: the
-/// window is a 1024x768 screen in light mode with a mouse. One evaluator for
-/// every reader — `window.matchMedia`, a `@media` rule, and a stylesheet's
-/// `media` list — so the three cannot drift apart (Phase 857).
-bool evaluate_media_query(const std::string& query);
+/// Evaluate a media-query list in the document's viewport and default screen
+/// environment. All readers use the same parser/evaluator (Phase 857).
+bool evaluate_media_query(const std::string& query, float viewport_width = 800.0f,
+                          float viewport_height = 600.0f);
 
 
 // ---------------------------------------------------------------------------

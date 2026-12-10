@@ -186,11 +186,15 @@ struct MediaQuery {
     bool max_height_exclusive{false};
     bool negated{false};
     bool always_false{false};
+    /// A feature this engine does not implement is false, and is not made true
+    /// by a query-level `not`. It still composes with valid `or` alternatives.
+    bool unknown_feature{false};
     /// A malformed query is `not all`: unlike a valid false media type, it
     /// cannot be made to match by a leading `not`.
     bool syntax_invalid{false};
     int orientation{0}; // 0 = any, 1 = portrait, 2 = landscape
     std::vector<MediaQuery> alternatives; // comma-separated media-query list
+    std::vector<MediaQuery> condition_and;
     std::vector<std::vector<MediaQuery>> condition_or_groups;
     std::vector<MediaRangeCondition> ranges;
 
@@ -210,12 +214,16 @@ struct MediaQuery {
             if (range.feature == "resolution") actual = 1.0f;
             else if (range.feature == "width" || range.feature == "device-width") actual = viewport_w;
             else if (range.feature == "height" || range.feature == "device-height") actual = viewport_h;
-            else if (range.feature == "aspect-ratio") actual = viewport_h > 0.0f ? viewport_w / viewport_h : 0.0f;
+            else if (range.feature == "aspect-ratio" || range.feature == "device-aspect-ratio")
+                actual = viewport_h > 0.0f ? viewport_w / viewport_h : 0.0f;
             const bool pass = range.op == ">" ? actual > range.value :
                               range.op == ">=" ? actual >= range.value :
                               range.op == "<" ? actual < range.value :
                               range.op == "<=" ? actual <= range.value : actual == range.value;
             if (ok && !pass) ok = false;
+        }
+        for (const auto& condition : condition_and) {
+            if (!condition.matches_single(viewport_w, viewport_h, type)) ok = false;
         }
         for (const auto& group : condition_or_groups) {
             bool any = false;
@@ -224,6 +232,7 @@ struct MediaQuery {
             }
             if (!any) ok = false;
         }
+        if (negated && unknown_feature) return false;
         return negated ? !ok : ok;
     }
 

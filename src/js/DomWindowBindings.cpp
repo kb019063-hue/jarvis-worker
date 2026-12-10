@@ -1795,11 +1795,11 @@ void setup_window(Iface& I) {
     });
     auto viewport_w_getter = [](Realm& r) {
         require_window(r);
-        return num(r.document ? std::round(r.document->viewport_width()) : 1024.0);
+        return num(r.document ? std::round(r.document->viewport_width()) : 800.0);
     };
     auto viewport_h_getter = [](Realm& r) {
         require_window(r);
-        return num(r.document ? std::round(r.document->viewport_height()) : 768.0);
+        return num(r.document ? std::round(r.document->viewport_height()) : 600.0);
     };
     I.getter("innerWidth", viewport_w_getter);
     I.getter("outerWidth", viewport_w_getter);
@@ -1847,7 +1847,9 @@ void setup_window(Iface& I) {
         require_args(args, 1, "matchMedia");
         auto state = std::make_shared<MediaQueryState>();
         state->media = to_str(args[0]);
-        state->matches = evaluate_media_query(state->media);
+        const float viewport_width = r.document ? r.document->viewport_width() : 800.0f;
+        const float viewport_height = r.document ? r.document->viewport_height() : 600.0f;
+        state->matches = evaluate_media_query(state->media, viewport_width, viewport_height);
         return r.make("MediaQueryList", state);
     });
     I.method("getSelection", 0, [](Realm& r, Args) {

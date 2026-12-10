@@ -3585,7 +3585,7 @@ std::string serialize_declarations(const std::vector<RawDeclaration>& declaratio
 std::string rule_block_text(Realm& realm, RuleState& state);
 std::vector<std::string> media_alternatives(const std::string& query);
 std::string serialise_media_query(const std::string& raw);
-bool media_text_matches(const std::string& text);
+bool media_text_matches(const std::string& text, float viewport_width, float viewport_height);
 
 /// Parses `text` as one rule for `insertRule`: a style rule, or an `@media`
 /// rule and the rules in its block. False when it is not one.
@@ -3698,7 +3698,10 @@ bool sheet_is_applied(Element& element) {
             found->second.sheet->media_text = attr;
             found->second.media_attr_seen = attr;
         }
-        return media_text_matches(found->second.sheet->media_text);
+        const auto document = element.owner_document();
+        const float viewport_width = document ? document->viewport_width() : 800.0f;
+        const float viewport_height = document ? document->viewport_height() : 600.0f;
+        return media_text_matches(found->second.sheet->media_text, viewport_width, viewport_height);
     }
     return evaluate_media_query(std::string());
 }
@@ -4586,11 +4589,11 @@ std::string serialise_media_text(const std::string& raw) {
 /// Whether the list's text matches at all: a media query list matches when
 /// ANY of its alternatives matches (both references apply a sheet whose list
 /// is `screen, print` on this engine's screen).
-bool media_text_matches(const std::string& text) {
+bool media_text_matches(const std::string& text, float viewport_width, float viewport_height) {
     const std::vector<std::string> alternatives = media_alternatives(text);
-    if (alternatives.empty()) return evaluate_media_query(text);
+    if (alternatives.empty()) return evaluate_media_query(text, viewport_width, viewport_height);
     for (const std::string& alternative : alternatives) {
-        if (evaluate_media_query(alternative)) return true;
+        if (evaluate_media_query(alternative, viewport_width, viewport_height)) return true;
     }
     return false;
 }
@@ -4633,7 +4636,7 @@ std::vector<std::string> media_alternatives(const std::string& query) {
 /// `(color)`. An unknown feature does not match, as the standard has it, and
 /// an empty query matches everything.
 bool media_query_matches(const std::string& query, float viewport_width, float viewport_height) {
-    const MediaQuery parsed = CssParser::parse_media_query_list(query);
+    const MediaQuery parsed = CssParser::parse_media_query_list(query, viewport_width, viewport_height);
     return parsed.matches(viewport_width, viewport_height);
 }
 
@@ -4893,7 +4896,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     }
                 }
             }
-            if (!media_text_matches(part.style_sheets[i]->media_text)) continue;
+            if (!media_text_matches(part.style_sheets[i]->media_text, viewport_width, viewport_height)) continue;
             collect(*part.style_sheets[i], 1);
         }
     }

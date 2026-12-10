@@ -27,8 +27,13 @@ again on 8 December with Phase 870 reverted (#923):
 layout, and here it answers for a window the page does not have: the rules
 of the sheet say narrow and the script says wide.
 
-**Still open:** every row but the first two and the ninth: one size, the
-viewport's, for the three who ask.
+**Fixed in Phase 924:** the document's default viewport is 800 by 600;
+`matchMedia` and media attributes use that document viewport, and `@media`
+computed-style evaluation uses the same dimensions. The 71-query Chromium
+158 regression trial includes exact width/height, range, media-attribute,
+computed-style, and paint checks: 0 lost cases on the PR tree. The focused
+suite also checks a resized 400 by 300 document so viewport-relative lengths
+are evaluated from the active viewport rather than a hard-coded size.
 
 How it was seen:
 
@@ -41,10 +46,10 @@ build/litebird --dump-paint /tmp/vp.html                # "ee" Color: #000000 (o
 
 ## Files
 
-`src/js/DomBindings.cpp` (`evaluate_media_query`, whose `min-width`,
-`max-width`, `min-height` and `max-height` are held against 1024 and 768),
-`src/js/DomStyleBindings.cpp` (`media_text_matches`, and the
-`viewport_width = 1024.0f` near line 4573), a suite of its own.
+`include/litebird/dom/Document.hpp` (the default viewport),
+`src/js/DomBindings.cpp` and `src/js/DomWindowBindings.cpp` (`matchMedia`),
+and `src/js/DomStyleBindings.cpp` (sheet media and `@media` computed-style
+matching). Regression coverage is in the Phase 924 suite.
 
 ## Described in
 

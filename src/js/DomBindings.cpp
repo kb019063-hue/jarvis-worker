@@ -23,9 +23,9 @@ namespace dom {
 // every reader (Phase 857): `window.matchMedia`, the `@media` rules of a
 // sheet, and the stylesheet's `media` list the cascade asks. Keep all three
 // readers on the parser, including its syntax-invalid and comma-list rules.
-bool evaluate_media_query(const std::string& query) {
-    const MediaQuery parsed = CssParser::parse_media_query_list(query);
-    return parsed.matches(1024.0f, 768.0f);
+bool evaluate_media_query(const std::string& query, float viewport_width, float viewport_height) {
+    const MediaQuery parsed = CssParser::parse_media_query_list(query, viewport_width, viewport_height);
+    return parsed.matches(viewport_width, viewport_height);
 }
 
 

@@ -88,26 +88,56 @@ std::string collapse_unquoted_space(std::string_view text) {
     return out;
 }
 
-float parse_media_length(std::string_view raw) {
+float parse_media_length(std::string_view raw, float viewport_w = 800.0f, float viewport_h = 600.0f) {
     std::string_view sv = css_trim_view(raw);
     const float invalid = std::numeric_limits<float>::quiet_NaN();
     if (sv.empty()) return invalid;
-    if (sv.size() > 6 && sv.substr(0, 5) == "calc(" && sv.back() == ')') {
-        const auto body = css_trim_view(sv.substr(5, sv.size() - 6));
+
+    // CSS math functions are values, not a reason to reject an otherwise valid
+    // media feature. This evaluator only needs the simple length arithmetic
+    // and min/max forms used by media queries; nested terms share the same
+    // viewport-relative unit basis.
+    auto function_body = [&](std::string_view name) -> std::string_view {
+        if (sv.size() <= name.size() + 2 || sv.substr(0, name.size()) != name ||
+            sv[name.size()] != '(' || sv.back() != ')') return {};
+        return css_trim_view(sv.substr(name.size() + 1, sv.size() - name.size() - 2));
+    };
+    if (const auto body = function_body("calc"); !body.empty()) {
         int depth = 0;
         for (std::size_t i = 0; i < body.size(); ++i) {
             if (body[i] == '(') ++depth;
             else if (body[i] == ')') --depth;
             else if (depth == 0 && (body[i] == '+' || body[i] == '-') && i > 0 &&
                      css_is_space(body[i - 1]) && i + 1 < body.size() && css_is_space(body[i + 1])) {
-                const float left = parse_media_length(body.substr(0, i));
-                const float right = parse_media_length(body.substr(i + 1));
+                const float left = parse_media_length(body.substr(0, i), viewport_w, viewport_h);
+                const float right = parse_media_length(body.substr(i + 1), viewport_w, viewport_h);
                 if (!std::isfinite(left) || !std::isfinite(right)) return invalid;
                 return body[i] == '+' ? left + right : left - right;
             }
         }
-        return invalid;
+        return parse_media_length(body, viewport_w, viewport_h);
     }
+    for (const std::string_view name : {"min(", "max("}) {
+        if (sv.size() <= name.size() || sv.substr(0, name.size()) != name || sv.back() != ')') continue;
+        const auto body = sv.substr(name.size(), sv.size() - name.size() - 1);
+        int depth = 0;
+        std::vector<float> values;
+        std::size_t start = 0;
+        for (std::size_t i = 0; i <= body.size(); ++i) {
+            if (i < body.size() && body[i] == '(') ++depth;
+            else if (i < body.size() && body[i] == ')') --depth;
+            if (i == body.size() || (body[i] == ',' && depth == 0)) {
+                const float value = parse_media_length(body.substr(start, i - start), viewport_w, viewport_h);
+                if (!std::isfinite(value)) return invalid;
+                values.push_back(value);
+                start = i + 1;
+            }
+        }
+        if (values.empty()) return invalid;
+        return name == "min(" ? *std::min_element(values.begin(), values.end())
+                              : *std::max_element(values.begin(), values.end());
+    }
+
     std::string s(sv);
     std::size_t consumed = 0;
     float number = 0.0f;
@@ -120,6 +150,11 @@ float parse_media_length(std::string_view raw) {
     std::string unit = ascii_lower(css_trim_view(std::string_view(s).substr(consumed)));
     if (unit.empty() || unit == "px") return number;
     if (unit == "em" || unit == "rem") return number * 16.0f;
+    if (unit == "ex" || unit == "ch") return number * 8.0f;
+    if (unit == "vw") return number * viewport_w / 100.0f;
+    if (unit == "vh") return number * viewport_h / 100.0f;
+    if (unit == "vmin") return number * std::min(viewport_w, viewport_h) / 100.0f;
+    if (unit == "vmax") return number * std::max(viewport_w, viewport_h) / 100.0f;
     if (unit == "pt") return number * (96.0f / 72.0f);
     if (unit == "pc") return number * 16.0f;
     if (unit == "in") return number * 96.0f;
@@ -145,6 +180,20 @@ float parse_media_ratio(std::string_view raw) {
     } catch (...) {
         return std::numeric_limits<float>::quiet_NaN();
     }
+}
+
+float parse_media_resolution(std::string_view raw) {
+    const std::string value = ascii_lower(css_trim_view(raw));
+    std::size_t consumed = 0;
+    try {
+        const float number = std::stof(value, &consumed);
+        if (!std::isfinite(number)) return std::numeric_limits<float>::quiet_NaN();
+        const std::string unit = value.substr(consumed);
+        if (unit == "dppx" || unit == "x") return number;
+        if (unit == "dpi") return number / 96.0f;
+        if (unit == "dpcm") return number * 2.54f / 96.0f;
+    } catch (...) {}
+    return std::numeric_limits<float>::quiet_NaN();
 }
 
 std::vector<std::string_view> split_top_level(std::string_view text, char sep) {
@@ -1925,7 +1974,7 @@ Declaration CssParser::parse_declaration() {
     return decl;
 }
 
-MediaQuery CssParser::parse_single_media_query(std::string_view str) {
+MediaQuery CssParser::parse_single_media_query(std::string_view str, float viewport_width, float viewport_height) {
     MediaQuery mq;
     std::string s = ascii_lower(css_trim_view(str));
     if (s.empty()) return mq;
@@ -2029,12 +2078,24 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
         if (disjuncts.size() > 1) {
             std::vector<MediaQuery> group;
             for (const auto disjunct : disjuncts) {
-                if (!outer_parentheses_wrap(disjunct) ||
+                const auto trimmed = css_trim_view(disjunct);
+                const bool general_enclosed = !trimmed.empty() && trimmed.find('(') != std::string_view::npos &&
+                                              trimmed.back() == ')' &&
+                                              trimmed.find_first_of(" \t\n\r\f") == std::string_view::npos;
+                if ((!outer_parentheses_wrap(disjunct) && !general_enclosed) ||
                     split_top_level_keyword(disjunct, "and").size() > 1) {
                     mq.syntax_invalid = true;
                     return mq;
                 }
-                MediaQuery branch = parse_single_media_query(disjunct);
+                MediaQuery branch;
+                if (general_enclosed && !outer_parentheses_wrap(disjunct)) {
+                    // CSS Conditional's general-enclosed branch is valid but
+                    // unevaluable; it is false without invalidating a sibling
+                    // branch of `or`.
+                    branch.always_false = true;
+                } else {
+                    branch = parse_single_media_query(disjunct, viewport_width, viewport_height);
+                }
                 if (branch.syntax_invalid) {
                     mq.syntax_invalid = true;
                     return mq;
@@ -2130,6 +2191,13 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
         pos = i;
         if (expr.empty()) { mq.syntax_invalid = true; continue; }
 
+        if (expr.rfind("not ", 0) == 0 || expr.rfind("not(", 0) == 0) {
+            MediaQuery condition = parse_single_media_query(expr, viewport_width, viewport_height);
+            if (condition.syntax_invalid) mq.syntax_invalid = true;
+            else mq.condition_and.push_back(std::move(condition));
+            continue;
+        }
+
         const auto disjuncts = split_top_level_keyword(expr, "or");
         if (disjuncts.size() > 1) {
             std::vector<MediaQuery> group;
@@ -2139,7 +2207,7 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
                     mq.syntax_invalid = true;
                     break;
                 }
-                MediaQuery branch = parse_single_media_query(disjunct);
+                MediaQuery branch = parse_single_media_query(disjunct, viewport_width, viewport_height);
                 if (branch.syntax_invalid) {
                     mq.syntax_invalid = true;
                     break;
@@ -2155,7 +2223,7 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
             std::string_view name = css_trim_view(expr.substr(0, colon));
             std::string_view val = css_trim_view(expr.substr(colon + 1));
             auto read_length = [&]() {
-                float px = parse_media_length(val);
+                float px = parse_media_length(val, viewport_width, viewport_height);
                 if (!std::isfinite(px)) mq.syntax_invalid = true;
                 return px;
             };
@@ -2171,6 +2239,57 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
                 float px = read_length();
                 apply_height_bound(true, false, px);
                 apply_height_bound(false, false, px);
+            } else if (name == "max-device-width" || name == "min-device-width" || name == "device-width") {
+                const float px = read_length();
+                if (name == "device-width") {
+                    mq.ranges.push_back({"device-width", ">=", px});
+                    mq.ranges.push_back({"device-width", "<=", px});
+                } else {
+                    mq.ranges.push_back({"device-width", name == "min-device-width" ? ">=" : "<=", px});
+                }
+            } else if (name == "max-device-height" || name == "min-device-height" || name == "device-height") {
+                const float px = read_length();
+                if (name == "device-height") {
+                    mq.ranges.push_back({"device-height", ">=", px});
+                    mq.ranges.push_back({"device-height", "<=", px});
+                } else {
+                    mq.ranges.push_back({"device-height", name == "min-device-height" ? ">=" : "<=", px});
+                }
+            } else if (name == "resolution" || name == "min-resolution" || name == "max-resolution") {
+                const float dppx = parse_media_resolution(val);
+                if (!std::isfinite(dppx)) mq.syntax_invalid = true;
+                else if (name == "resolution") {
+                    mq.ranges.push_back({"resolution", ">=", dppx});
+                    mq.ranges.push_back({"resolution", "<=", dppx});
+                } else {
+                    mq.ranges.push_back({"resolution", name == "min-resolution" ? ">=" : "<=", dppx});
+                }
+            } else if (name == "min-color" || name == "max-color" || name == "color") {
+                try {
+                    std::size_t used = 0;
+                    const int bits = std::stoi(std::string(val), &used);
+                    if (used != val.size() || bits < 0 ||
+                        (name == "min-color" && bits > 8) || (name == "max-color" && bits < 8) ||
+                        (name == "color" && bits != 8)) mq.always_false = true;
+                } catch (...) { mq.always_false = true; }
+            } else if (name == "grid") {
+                if (val != "0") mq.always_false = true;
+            } else if (name == "update") {
+                if (val != "fast") mq.always_false = true;
+            } else if (name == "overflow-block" || name == "overflow-inline") {
+                if (val != "scroll") mq.always_false = true;
+            } else if (name == "prefers-contrast") {
+                if (val != "no-preference") mq.always_false = true;
+            } else if (name == "forced-colors") {
+                if (val != "none") mq.always_false = true;
+            } else if (name == "display-mode") {
+                if (val != "browser") mq.always_false = true;
+            } else if (name == "scripting") {
+                if (val != "enabled") mq.always_false = true;
+            } else if (name == "dynamic-range") {
+                if (val != "standard") mq.always_false = true;
+            } else if (name == "color-gamut") {
+                if (val != "srgb") mq.always_false = true;
             } else if (name == "prefers-color-scheme") {
                 if (val != "light") mq.always_false = true;
             } else if (name == "prefers-reduced-motion") {
@@ -2183,7 +2302,8 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
                 if (val == "portrait") mq.orientation = 1;
                 else if (val == "landscape") mq.orientation = 2;
                 else mq.always_false = true;
-            } else if (name == "aspect-ratio" || name == "min-aspect-ratio" || name == "max-aspect-ratio") {
+            } else if (name == "aspect-ratio" || name == "device-aspect-ratio" ||
+                   name == "min-aspect-ratio" || name == "max-aspect-ratio") {
                 const float ratio = parse_media_ratio(val);
                 if (!std::isfinite(ratio)) mq.always_false = true;
                 else {
@@ -2191,14 +2311,9 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
                                            name == "max-aspect-ratio" ? "<=" : "=";
                     mq.ranges.push_back({"aspect-ratio", op, ratio});
                 }
-            } else if (name == "color") {
-                try {
-                    std::size_t used = 0;
-                    const int bits = std::stoi(std::string(val), &used);
-                    if (used != val.size() || bits != 8) mq.always_false = true;
-                } catch (...) { mq.always_false = true; }
             } else {
                 mq.always_false = true;
+                mq.unknown_feature = true;
             }
             continue;
         }
@@ -2225,19 +2340,9 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
                 return;
             }
             float px = 0.0f;
-            if (dim == "aspect-ratio") px = parse_media_ratio(val_tok);
-            else if (dim == "resolution") {
-                std::string value = ascii_lower(css_trim_view(val_tok));
-                std::size_t consumed = 0;
-                try {
-                    px = std::stof(value, &consumed);
-                    const std::string unit = value.substr(consumed);
-                    if (unit == "dppx" || unit.empty()) {}
-                    else if (unit == "dpi") px /= 96.0f;
-                    else if (unit == "dpcm") px *= (2.54f / 96.0f);
-                    else px = std::numeric_limits<float>::quiet_NaN();
-                } catch (...) { px = std::numeric_limits<float>::quiet_NaN(); }
-            } else px = parse_media_length(val_tok);
+            if (dim == "aspect-ratio" || dim == "device-aspect-ratio") px = parse_media_ratio(val_tok);
+            else if (dim == "resolution") px = parse_media_resolution(val_tok);
+            else px = parse_media_length(val_tok, viewport_width, viewport_height);
             if (!std::isfinite(px)) { mq.syntax_invalid = true; return; }
             const bool is_w = (dim == "width" || dim == "inline-size");
             const bool is_h = (dim == "height");
@@ -2251,7 +2356,8 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
                 else if (op == "=") { set_bound(true, false); set_bound(false, false); }
                 return;
             }
-            if (dim == "device-width" || dim == "device-height" || dim == "resolution" || dim == "aspect-ratio") {
+            if (dim == "device-width" || dim == "device-height" || dim == "resolution" ||
+                dim == "aspect-ratio" || dim == "device-aspect-ratio") {
                 mq.ranges.push_back({dim, op, px});
                 return;
             }
@@ -2267,7 +2373,7 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
         const auto range_feature = [](const std::string& feature) {
             return feature == "width" || feature == "height" || feature == "inline-size" ||
                    feature == "device-width" || feature == "device-height" ||
-                   feature == "resolution" || feature == "aspect-ratio";
+                   feature == "resolution" || feature == "aspect-ratio" || feature == "device-aspect-ratio";
         };
         if (tokens.size() == 1) {
             const auto& feature = tokens[0];
@@ -2277,14 +2383,28 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
             } else if (feature == "color" || feature == "hover" || feature == "any-hover" ||
                        feature == "pointer" || feature == "any-pointer" || feature == "width" ||
                        feature == "height" || feature == "inline-size" || feature == "device-width" ||
-                       feature == "device-height" || feature == "aspect-ratio" || feature == "resolution" ||
+                       feature == "device-height" || feature == "aspect-ratio" ||
+                       feature == "device-aspect-ratio" || feature == "resolution" ||
                        feature == "orientation") {
                 // These boolean features are present in this engine's default
                 // media environment.
-            } else {
-                // An unsupported feature has a valid-looking condition but
-                // its value is false; it must not turn into an always-match.
+            } else if (feature == "monochrome" || feature == "grid" || feature == "inverted-colors" ||
+                       feature == "scan") {
+                // These are recognized features which do not match this
+                // colour, output-device and scan configuration.
                 mq.always_false = true;
+            } else if (feature == "min-width" || feature == "max-width" || feature == "min-height" ||
+                       feature == "max-height" || feature == "min-device-width" || feature == "max-device-width" ||
+                       feature == "min-device-height" || feature == "max-device-height" ||
+                       feature == "min-resolution" || feature == "max-resolution" ||
+                       feature == "min-color" || feature == "max-color" ||
+                       feature == "min-aspect-ratio" || feature == "max-aspect-ratio") {
+                mq.syntax_invalid = true;
+            } else {
+                // An unsupported feature is false, but still composes with a
+                // valid disjunct. Negation does not turn it into a match.
+                mq.always_false = true;
+                mq.unknown_feature = true;
             }
         } else if (tokens.size() == 3) {
             if (range_feature(tokens[0])) apply_range(tokens[0], tokens[1], tokens[2]);
@@ -2309,19 +2429,19 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
     return mq;
 }
 
-MediaQuery CssParser::parse_media_query_list(std::string_view str) {
-    return parse_media_query(str);
+MediaQuery CssParser::parse_media_query_list(std::string_view str, float viewport_width, float viewport_height) {
+    return parse_media_query(str, viewport_width, viewport_height);
 }
 
-MediaQuery CssParser::parse_media_query(std::string_view str) {
+MediaQuery CssParser::parse_media_query(std::string_view str, float viewport_width, float viewport_height) {
     std::string cleaned = strip_css_comments(str);
     auto parts = split_top_level(cleaned, ',');
     if (parts.size() <= 1) {
-        return parse_single_media_query(parts.empty() ? std::string_view{} : parts[0]);
+        return parse_single_media_query(parts.empty() ? std::string_view{} : parts[0], viewport_width, viewport_height);
     }
     MediaQuery list;
     for (auto part : parts) {
-        list.alternatives.push_back(parse_single_media_query(part));
+        list.alternatives.push_back(parse_single_media_query(part, viewport_width, viewport_height));
     }
     return list;
 }

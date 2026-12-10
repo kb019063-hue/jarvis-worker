@@ -42,8 +42,9 @@ what it got — `chromium_samples`, `chromium_failed_samples` and
 `comparison_complete` are in the JSON — prints a `*` and a note when a ratio is
 over fewer samples than `--runs` asked for, and fails **closed**: a gated run
 fails when a sample is missing, when the page was stopped at the wall limit,
-and before it starts when no reference is available. An ungated run may still
-be partial, and says so.
+and before it starts when no reference is available, and when the table is empty because
+`--runs` asked for no samples (`--runs` must now be at least 1). An ungated run
+may still be partial, and says so.
 
 `tools/bench/page_time.cjs` is the Chromium half (`--warm` for the warm run);
 it now prints a failed launch's message rather than `[object Object]`.
@@ -95,15 +96,16 @@ the raw ratio and says what it contains rather than invent a second one.
 
 ```
 make bench-pages BENCH_PAGES_RUNS=3
-python3 tools/bench/bench_pages.py build/litebird --self-test        # 11 checks
+python3 tools/bench/bench_pages.py build/litebird --self-test        # 12 checks
 python3 tools/bench/bench_pages.py build/litebird --runs 3 --json build/bench-pages/pages.json
 ```
 
 The PNGs both engines wrote are left in `build/bench-pages/` (untracked) so a
 reader can see that "faster" does not mean "the same". `--max-ratio` gates a
 run and fails closed; `make bench-pages` leaves it empty unless
-`BENCH_PAGES_MAX_RATIO` is set. The five gate cases (inside the limit, over it,
-two missing samples, no ratio, stopped at the wall limit) are in `--self-test`,
+`BENCH_PAGES_MAX_RATIO` is set. The six gate cases (inside the limit, over it,
+two missing samples, no ratio, stopped at the wall limit, an empty table) are in
+`--self-test`,
 and a mocked run of one Chromium sample out of three with `--max-ratio 1.5`
 exits 1 with `chromium_failed_samples: 2` in its JSON.
 

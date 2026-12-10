@@ -177,6 +177,8 @@ def gate_problems(rows: list[dict], max_ratio: float) -> list[str]:
     run lost a byte-counter sample to a failed browser launch and still exited
     0 at a ratio, and a mocked one-of-three run passed `--max-ratio 1.5`.
     """
+    if not rows:
+        return ["no page was compared, so the gate has nothing to pass"]
     problems = []
     for row in rows:
         page = row["page"]
@@ -222,11 +224,13 @@ def self_test() -> int:
         failures.append("a page with no ratio fails the gate")
     if not gate_problems([dict(full, engine_stopped_at_wall_limit=True)], 1.5):
         failures.append("a page the wall limit stopped fails the gate")
+    if not gate_problems([], 1.5):
+        failures.append("a gate over an empty table fails")
     for line in failures:
         print(f"FAIL: {line}", file=sys.stderr)
     if failures:
         return 1
-    print("self-test: 11 checks pass")
+    print("self-test: 12 checks pass")
     return 0
 
 
@@ -253,6 +257,8 @@ def main() -> int:
 
     if args.self_test:
         return self_test()
+    if args.runs < 1:
+        parser.error("--runs must be at least 1: a run with no samples compares nothing")
     if not args.binary:
         parser.error("a binary is required (or --self-test)")
 

@@ -560,8 +560,8 @@ bench-js-core: $(TARGET)
 ## Git manual, a text tool, 2048, Hextris, Punycode), served to both engines
 ## from one local tree. Medians of interleaved cold runs; Chromium is also
 ## timed warm, for context. `BENCH_PAGES_MAX_RATIO` gates every page and fails
-## closed (a missing sample, a stopped page or no reference is a failure); leave
-## it empty to only report, which may be partial and says so. Captures the pages into build/real-pages the first
+## closed (a missing sample, a stopped page, no reference or an empty table is a
+## failure); leave it empty to only report, which may be partial and says so. Captures the pages into build/real-pages the first
 ## time, from codeload.github.com; installs Chromium into build/reference.
 BENCH_PAGES_MAX_RATIO ?=
 BENCH_PAGES_RUNS ?= 3

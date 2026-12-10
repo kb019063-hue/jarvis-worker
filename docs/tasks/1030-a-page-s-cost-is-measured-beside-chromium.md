@@ -37,7 +37,7 @@ style, layout, paint, PNG) would say which fifth of a page's milliseconds is
 which; today the tool reports the whole and the floor. There is no CI gate:
 `BENCH_PAGES_MAX_RATIO` exists and `make bench-pages` leaves it empty. When it
 is set the gate fails closed — a missing Chromium sample, a page the wall limit
-stopped, or no reference at all is a failure, not a pass — and an ungated run
+stopped, no reference at all, or `--runs 0` is a failure, not a pass — and an ungated run
 that lost samples still reports `chromium_failed_samples` and prints a `*`. Six
 pages from five publishers are a diagnostic sample, not an estimate of the
 web; more pages, and a fresh capture of the same five sources, are open. The

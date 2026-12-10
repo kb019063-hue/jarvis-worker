@@ -53,4 +53,19 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("s.width").to_string() == "calc(1px)");
     page.js.eval(R"JS(s.cssText='width\\: calc(1px')JS");
     assert(page.js.eval("s.width").to_string().empty());
+
+    // A rule's '}' inside calc is not EOF and must not close the function.
+    page.js.eval("e.removeAttribute('style'); var st=document.createElement('style'); document.head.appendChild(st)");
+    page.js.eval("st.textContent='#e { margin-left: calc(1px + 2px } #u { color: red }'");
+    assert(page.js.eval("st.sheet.cssRules.length").to_string() == "1");
+    assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string().empty());
+    assert(page.js.eval("getComputedStyle(e).marginLeft").to_string() == "0px");
+    page.js.eval("st.textContent='#e { width: calc(1px + 2px }'");
+    assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
+    page.js.eval("st.textContent='#e { margin-left: calc(1px + 2px'");
+    assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string() == "calc(3px)");
+    page.js.eval("st.textContent='#e { margin-left: calc(1px +/**/2px'");
+    assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string().empty());
+    page.js.eval("st.textContent=''; st.sheet.insertRule('#e { width: calc(1px + 2px }')");
+    assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
 }

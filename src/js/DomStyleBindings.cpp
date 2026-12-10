@@ -346,7 +346,24 @@ bool eof_length_math_property(const std::string& property) {
            property == "margin-right" || property == "margin-bottom" || property == "margin-left";
 }
 
-EofMath recover_eof_length_math(const std::string& text, std::string& out) {
+// These units need computed-value resolution that this engine does not yet
+// provide for every property. Do not expose those existing closed-value gaps
+// through the EOF recovery path; a rejected write keeps its old value.
+bool eof_calc_has_unresolved_units(const litebird::CalcNode& node, bool height) {
+    if (node.kind == litebird::CalcNode::Dimension) {
+        const std::string& unit = node.unit;
+        if (height && unit == "%") return true;
+        if (unit == "vw" || unit == "vh" || unit == "vmin" || unit == "vmax" ||
+            unit == "dvw" || unit == "dvh" || unit == "svw" || unit == "svh" ||
+            unit == "lvw" || unit == "lvh") return true;
+    }
+    for (const auto& child : node.children) {
+        if (eof_calc_has_unresolved_units(child, height)) return true;
+    }
+    return false;
+}
+
+EofMath recover_eof_length_math(const std::string& text, const std::string& property, std::string& out) {
     const std::string lower = ascii_lower(text);
     if (!unclosed_calc_source(text)) return EofMath::NotApplicable;
     int depth = 0;
@@ -378,6 +395,7 @@ EofMath recover_eof_length_math(const std::string& text, std::string& out) {
     clean.append(static_cast<std::size_t>(depth), ')');
     litebird::CalcNode node;
     if (!litebird::calc_parse(clean, node) || litebird::calc_classify(node) != 1 ||
+        eof_calc_has_unresolved_units(node, property == "height") ||
         !litebird::canonicalize_calc_folded(clean, out)) return EofMath::Rejected;
     return EofMath::Accepted;
 }
@@ -1715,7 +1733,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     // These longhands accept a length-percentage. Other grammars (including
     // length-only and number-valued properties) need their own type checks.
     if (eof_length_math_property(property)) {
-        const EofMath recovered = recover_eof_length_math(value, out);
+        const EofMath recovered = recover_eof_length_math(value, property, out);
         if (recovered != EofMath::NotApplicable) return recovered == EofMath::Accepted;
     }
     switch (rule.kind) {
@@ -4006,8 +4024,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             }
             continue;
         }
+        const std::size_t body_start = at;
         std::string body;
         int depth = 1;
+        int parens = 0;
+        int brackets = 0;
+        bool closed = false;
         char quote = 0;
         while (at < css.size()) {
             const char c = css[at++];
@@ -4026,14 +4048,38 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             } else if (c == '\\' && at < css.size()) {
                 body += c;
                 body += css[at++];
+            } else if (c == '(') {
+                ++parens;
+                body += c;
+            } else if (c == ')' && parens > 0) {
+                --parens;
+                body += c;
+            } else if (c == '[') {
+                ++brackets;
+                body += c;
+            } else if (c == ']' && brackets > 0) {
+                --brackets;
+                body += c;
             } else if (c == '{') {
                 ++depth;
                 body += c;
             } else if (c == '}') {
-                if (--depth == 0) break;
-                body += c;
+                // A close brace inside a function or block is a component of
+                // that value, not the end of the surrounding rule. Only EOF
+                // may recover an open function.
+                if (depth == 1 && (parens > 0 || brackets > 0)) {
+                    body += c;
+                } else if (--depth == 0) {
+                    closed = true;
+                    break;
+                } else {
+                    body += c;
+                }
             } else body += c;
         }
+        // Preserve the original token boundaries when the source ended inside
+        // a rule. In particular a comment is not whitespace for calc's +/−.
+        if (!closed) body = css.substr(body_start, at - body_start);
         auto rule = std::make_shared<SheetRule>();
         if (!SelectorList::parse(prelude, rule->selector)) continue;
         rule->selector_text = prelude;

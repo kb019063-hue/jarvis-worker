@@ -18,7 +18,7 @@ measured.
 ## The oracle
 
 `make diff-vars` — the fourteenth differential, and the third that asks what a declaration
-gives **back**. `tools/computed/vars_corpus.py` holds 23 questions, two fields each: a
+gives **back**. `tools/computed/vars_corpus.py` holds 25 questions, two fields each: a
 custom property read with `getPropertyValue('--name')`, and the longhand it was written
 into read with `getComputedStyle`. Every question builds its own element, so no answer
 depends on another's declaration.
@@ -32,6 +32,7 @@ depends on another's declaration.
 | `inherited`, `inherited-chain` | a custom property inherited one and two links down; the chain `--a: var(--b)` |
 | `child-overrides`, `in-a-rule`, `in-an-attribute`, `removed` | the parent's value against the child's, a rule's, the `style` attribute's, and one removed with `removeProperty` |
 | `empty-custom`, `case-sensitive`, `undefined-no-fallback` | `--x: ;`, `--X` against `--x`, a reference to nothing with no fallback |
+| `empty-inherited`, `empty-unset` | an empty `--x` inherited, and inherited through a child's `--x: unset`: a value, so the fallback is *not* used |
 | `in-a-shorthand`, `in-a-font`, `in-a-calc`, `invalid-value` | `margin: var(--m)` with a two-component `--m`, `font: var(--f)`, `calc(var(--x) * 2)`, a value the grammar will not take |
 | `cycle`, `unsettled-important` | `--a: var(--b); --b: var(--a)`, and an `!important` on one side of a pair |
 
@@ -44,7 +45,9 @@ hold it must move, and nothing else may.
 
 The first run, against the build before this phase, measured **2,068 of 2,981
 disagreements** — all 20 read questions, worst `in-an-attribute` (117),
-`undefined-no-fallback` (116) and `same-element` (113).
+`undefined-no-fallback` (116) and `same-element` (113). (Those counts are the run of the
+23 questions the lane began with; the two below were added afterwards, and the number of
+answers a page asks is drawn before the questions are, so the total is 2,981 either way.)
 
 ## What was wrong
 
@@ -99,6 +102,33 @@ refusals**. Everything the earlier phases recorded about custom properties still
 `calc(var(--x) * 2)` at `10px`, the cycle's `4px` falling back through `--b` — and the
 doors §3's ordering reaches (a rule, the `style` attribute, `removeProperty`, inheritance
 two links down, a child's override, `!important` on one side of a pair) agree too.
+
+## The send-back: an empty custom property is a value
+
+The landing session's trial found two answers **worse** than `main` (2 lost of 1,224, with
+262 mended), both the same thing:
+
+```html
+<div style="font-size:12px; --x:"><div id="a" style="font-size:var(--x,19px)">x</div></div>
+<div style="font-size:12px; --x:"><div id="b" style="--x:unset; font-size:var(--x,19px)">x</div></div>
+```
+
+Chromium and `main` answer `12px` for both; this branch answered `19px`. The fallback of a
+`var()` is for a name **no declaration gives** — the guaranteed-invalid value. An empty
+declaration is not that: CSS Variables 1 §2 makes `--x: ` a value, a token stream with no
+tokens, so `var(--x, 19px)` substitutes *nothing*, the declaration holding it is invalid at
+computed-value time (§3.1), and `font-size` — an inherited property — takes its parent's
+12px rather than the fallback's 19. The second line is the same rule one link further:
+`unset` on a custom property is `inherit`, because custom properties inherit (§2), so the
+empty value comes through and is still not a fallback.
+
+The fix is `custom_declared`, which separates the three answers the corpus now asks: no
+declaration anywhere (`Undefined`, the fallback's case), a declaration with no value
+(`Empty`, which substitutes nothing), and a value (`Value`, substituted in turn — and a
+reference inside it that cannot be made falls back to `Undefined`). It walks the element's
+block and then its ancestors, which is where an inherited custom property lives, and it
+treats `inherit`/`unset`/`revert` as the walk's next link and `initial` as the
+guaranteed-invalid value.
 
 ## Files
 

@@ -6271,6 +6271,47 @@ bool expanded_longhand(const Entry& entry, const std::string& name, std::string&
 std::string computed_value(Realm& realm, const Element& element, const Block& block,
                            const std::string& name, int depth);
 
+// What a `var()` reads from a name, and the three answers are not the same: a
+// name no declaration gives is the guaranteed-invalid value, so the reference
+// uses its fallback; a declaration with **no value** — `--x: ` — is a value all
+// the same (CSS Variables 1 §2), so the reference substitutes nothing and the
+// declaration holding it is invalid at computed-value time (§3.1); and a value
+// is substituted in turn. `initial` restores the guaranteed-invalid value;
+// `unset` and `revert` on a custom property are `inherit`, because custom
+// properties inherit (§2), so the walk goes on to the parent — which is what
+// makes an empty `--x` inherited *through* a child's `--x: unset` still empty.
+enum class Custom { Undefined, Empty, Value };
+
+Custom custom_declared(Realm& realm, const Element& subject, const Block& block,
+                       const std::string& name, int depth, std::string& text) {
+    text.clear();
+    if (depth > 32) return Custom::Undefined;
+    const Node* top = tree_root_of(subject);
+    const Element* at = &subject;
+    const Block* from = &block;
+    Block above;
+    std::shared_ptr<Node> keep;
+    for (int link = 0; at; ++link) {
+        if (const Entry* entry = from->find(name)) {
+            const std::string value = trim(entry->value);
+            if (value.empty()) return Custom::Empty;
+            if (ascii_lower(value) == "initial") return Custom::Undefined;
+            if (!is_global_keyword(ascii_lower(value))) {
+                text = value;
+                return Custom::Value;
+            }
+            // `inherit`, `unset`, `revert`: the parent's, below.
+        }
+        if (from->orphan || link > 64) break;
+        at = parent_element_of(*at, keep);
+        if (!at) break;
+        above = Block{};
+        compute_block(realm, *at, above, top);
+        from = &above;
+    }
+    return Custom::Undefined;   // no declaration anywhere: the guaranteed-invalid value
+}
+
 /// Substitute every `var()` in `text`, in place. False when a reference cannot be
 /// substituted, which is the invalid-at-computed-value-time case.
 bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
@@ -6326,15 +6367,21 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
         // a `var()` of its own, so the substitution is by recursion — with a
         // bound, which is what stops `--a: var(--b); --b: var(--a)`.
         std::string replacement;
+        bool defined = false;   // the name is given a value, empty or not
         if (depth < 32) {
-            const std::string raw = computed_value(realm, subject, block, name, depth + 1);
-            if (!raw.empty()) {
-                if (!substitute_vars(realm, subject, block, raw, depth + 1, replacement)) {
-                    replacement.clear();
-                }
+            std::string raw;
+            const Custom state = custom_declared(realm, subject, block, name, depth + 1, raw);
+            if (state == Custom::Empty) {
+                defined = true;                     // `--x: ` substitutes nothing
+            } else if (state == Custom::Value) {
+                // The value may hold a reference of its own, so it is
+                // substituted in turn; one that cannot be is the
+                // guaranteed-invalid value, which a fallback is for.
+                defined = substitute_vars(realm, subject, block, raw, depth + 1, replacement);
+                if (!defined) replacement.clear();
             }
         }
-        if (replacement.empty()) {
+        if (!defined) {
             if (comma == std::string::npos) return false;   // nothing to substitute, no fallback
             const std::string fallback = inner.substr(comma + 1);
             if (trim(fallback).empty()) return false;       // `var(--x, )` substitutes nothing

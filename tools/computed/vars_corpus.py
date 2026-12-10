@@ -114,6 +114,20 @@ READS: list[tuple[str, str]] = [
                 " return comp(e, 'margin-top') + '|' + read(e, '--x');"),
     ("empty-custom", "var e = mk(); e.style.setProperty('--x', '');"
                      " return '[' + read(e, '--x') + ']|' + e.style.cssText;"),
+    # An empty custom property is a *value* (§2), so a reference to it
+    # substitutes nothing and the property it was written into is invalid at
+    # computed-value time: the fallback is for a name no declaration gives, and
+    # an empty one is not that. Both references answer the parent's 12px. The
+    # declaration comes from the `style` attribute, because CSSOM's `setProperty`
+    # with an empty string *removes* the property instead.
+    ("empty-inherited", "var p = mk(), c = mk(); p.setAttribute('style', 'font-size: 12px; --x:');"
+                        " p.appendChild(c); c.style.setProperty('font-size', 'var(--x, 19px)');"
+                        " return comp(c, 'font-size') + '|' + comp(c, '--x');"),
+    # `unset` on a custom property is `inherit` (§2), so an empty value comes
+    # through a child's `unset` still empty, and still is not a fallback.
+    ("empty-unset", "var p = mk(), c = mk(); p.setAttribute('style', 'font-size: 12px; --x:');"
+                    " p.appendChild(c); c.setAttribute('style', '--x: unset; font-size: var(--x, 19px)');"
+                    " return comp(c, 'font-size') + '|' + comp(c, '--x');"),
     ("case-sensitive", "var e = mk(); e.style.setProperty('--x', '1px');"
                        " e.style.setProperty('--X', V);"
                        " e.style.setProperty('margin-top', 'var(--X)');"

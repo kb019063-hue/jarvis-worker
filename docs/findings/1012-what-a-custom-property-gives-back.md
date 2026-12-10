@@ -2,7 +2,7 @@
 
 ## What was measured
 
-The fourteenth differential, `make diff-vars`: 200 pages, 23 questions, **2,981 graded
+The fourteenth differential, `make diff-vars`: 200 pages, 25 questions, **2,981 graded
 answers**, of which **2,068** disagreed on the build before this phase and **0** after.
 Both references (jsdom 31.0.0 and Chromium 158.0.0) agree with each other on every one of
 them, so there is no expectation to record and nothing to re-record.
@@ -36,6 +36,17 @@ that the declaration was not applied.
 The shorthand clause is the one that cost the most answers, and it is the one an
 implementation gets wrong by taking the tokens apart too early. `error recovery` is not the
 issue here: the expansion is not refused, it is simply done in the wrong order.
+
+## The one the trial found
+
+The landing session's independent page caught two answers this branch had made **worse**
+than `main` (2 lost of 1,224, 262 mended): an **empty** custom property, inherited, with a
+fallback written — `font-size: var(--x, 19px)` under `--x: ` — answered `19px` where
+Chromium and `main` answer the parent's `12px`. A fallback is for a name no declaration
+gives; an empty declaration is a value (§2), substitutes nothing, and leaves the
+declaration invalid at computed-value time (§3.1), so an inherited property inherits. The
+corpus now asks it twice — inherited, and inherited through a child's `--x: unset` — and
+the reader separates the three answers a name can have: undefined, empty, and a value.
 
 ## The lesson
 

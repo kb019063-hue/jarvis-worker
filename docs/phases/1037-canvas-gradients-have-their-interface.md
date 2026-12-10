@@ -74,7 +74,33 @@ SUITE=tests/suites/1037-canvas-gradients-have-their-interface.cpp` passed after
 the source push, alone, with no ASan/UBSan report
 (`build/1037-return-asan.log`). As with the original canonical run, LSan is
 disabled; the explicit weak-context/heap assertions cover focused lifetime.
-Fresh broad checks, strict pixels and exclusive fuzz are still pending.
+The fresh full normal run passes **952 suites plus 114 cross-origin checks**.
+All twelve broad gates pass with the same scores/known exceptions recorded
+in the historical section below; no expectations or floors changed. Strict
+main/repaired PNG comparison passes **119 pages, zero different, zero errors,
+tolerance 0**. The unchanged surrounding-DOM jsdom control is **80/80 on both
+binaries**. Logs use `build/1037-return-`: `test.log`, `broad.log` and its
+per-target logs, `strict{,-body}.log`, `jsdom-{main,candidate}.log`.
+Exclusive `make fuzz` also passed all seven lanes, alone: 400 parser
+mutations, 400 pipeline runs, 1927 XML round trips + 600 mutations, 2400 media
+cases, 5009 colour inputs, Brotli 53 valid/49 capped/6 invalid/2000 mutations,
+and network 57 curated + 150 mutations (4/4 planted controls caught). Zero
+findings/crashes (`build/1037-return-fuzz.log`).
+
+Lander independently confirmed `grad` **752 answers, 358 mended, zero LOST**
+and its new `gclone` **1734 answers, 218 mended, zero LOST** on `f023da91`
+against main `879df67`. The latter asks 13 gradient states across 14 clone
+sinks plus ordinary-object and neighbour controls. An own rerun of the exact
+`gclone` generator on the repaired binary agrees: main 387 differences,
+repaired 169, 218 mended, zero LOST (`build/1037-return-gclone.log`). Those
+169 remaining differences are pre-existing: absent BroadcastChannel, offscreen
+restored stroke-style reads, neighbour serialization, History state cloning
+and forged paint acceptance. No asynchronous browser-worker claim is made;
+real classic/module-worker clone/post assertions passed in the native suite.
+
+Production source remains `291831f5`; subsequent changes are documentation
+only. Repaired local acceptance is complete. Final head CI and the landing
+session's integration/lot are still required; only the landing session merges.
 The original acceptance below is historical, not evidence that the returned
 head was safe.
 
@@ -216,6 +242,7 @@ findings/crashes (`build/1037-fuzz.log`).
 A final run through the landing session's own `tools/watch/try.sh` on the same
 427-question page confirms **247 mended, zero LOST**; 51 existing differences
 are the same 48 interpolated pixels and three offscreen restore reads
-(`build/1037-watch-trial.log`). Source remains frozen at `248233b5`.
-Local acceptance is complete. Final head CI and the landing session's
-independent integration/lot remain before merge; the owner does not self-merge.
+(`build/1037-watch-trial.log`). These initial measurements used `248233b5`.
+That narrower acceptance missed the four clone regressions found by Lander;
+the repair and its fresh acceptance above supersede it. The owner does not
+self-merge.

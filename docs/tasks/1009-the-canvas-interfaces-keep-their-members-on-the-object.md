@@ -109,7 +109,15 @@ offscreen linear/radial/conic factories keep their native geometry and paint
 payloads while returning objects on that prototype. Missing arguments,
 non-finite offsets, invalid ranges and invalid colours throw without adding a
 stop. The native red/green and independent browser/main/candidate trial are
-recorded in the phase; full acceptance is still in progress.
+recorded in the phase. After Lander caught four clone regressions, intrinsic
+host state preserves `DataCloneError` from both structured-clone paths:
+repaired source `291831f5` passes the same 752-answer page (358 mended,
+zero LOST) and a wider 1734-answer clone page (218 mended, zero LOST).
+The expanded own page mends 253 answers and 162 real PNG samples, zero LOST;
+canonical own sanitizer, 952 suites + 114 cross-origin checks, twelve broad
+gates, strict 119-page pixels and seven exclusive fuzz lanes all pass again.
+The older offscreen restored-style read remains explicitly queued in
+[task 1037](1037-an-offscreen-context-reads-the-wrong-paint-after-restore.md).
 
 Only CanvasGradient is addressed here. CanvasPattern, context members,
 Path2D, canvas-element gaps and all noncanvas interfaces above remain open.

@@ -13,11 +13,25 @@ expose the interface too.
 
 See the [phase](../phases/1037-canvas-gradients-have-their-interface.md) for
 commands and acceptance evidence. Main is genuinely red on interface
-exposure. Source `248233b5` mends 247 script answers and 162 actual PNG samples,
-zero LOST; 48 interpolated-pixel differences and three offscreen restored-style
-reads remain unchanged. The latter are visibly red and separately queued.
-Canonical own ASan/UBSan, 952 native suites + 114 cross-origin checks, twelve
-broad gates, strict 119-page pixels and seven exclusive fuzz lanes passed.
-Isolated creation cost is within control noise; repeated method lookup is
-5.99% slower, with equal RSS medians. This is an interface fix, not a speedup.
-Every other part of the wider canvas-interface task stays open.
+exposure. The original narrow trial missed four clone regressions: once the
+own function moved to the prototype, a gradient became an empty cloneable
+object. Lander returned head `11e10d57`. Repaired source `291831f5` gives each
+gradient intrinsic host state, so both existing serializer walks refuse it
+with `DataCloneError`, regardless of own properties or prototype mutation.
+There is no artificial uncloneable expando and no clone-core change.
+
+The exact returned page reproduces four LOST on `11e10d57`, and **358 mended,
+zero LOST across 752 answers** with the repair. Lander's new 1734-answer clone
+page also holds: **218 mended, zero LOST**, independently repeated here.
+The expanded own page has **253 mended, zero LOST across 505 answers**; actual
+PNG samples still mend 162, zero LOST. All 48 interpolated-pixel differences
+and three offscreen restored-style reads stay unchanged; the latter are
+visibly red and separately queued.
+
+Fresh canonical own ASan/UBSan, 952 native suites + 114 cross-origin checks,
+twelve broad gates, strict 119-page pixels and seven exclusive fuzz lanes
+passed. Native regression tests include real classic/module-worker clone/post
+refusals and transfer atomicity. Fresh creation cost is within control noise;
+repeated method lookup is 6.65% slower, with equal RSS medians. This is an
+interface fix, not a speedup. Every other part of the wider canvas-interface
+task stays open.

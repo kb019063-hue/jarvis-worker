@@ -33,9 +33,9 @@ names, not arbitrary ungraded members.
 
 ## Verification
 
-Work in progress; the native red is recorded against main `4e7f0229`:
-`typeof TextMetrics` fails the first assertion. The candidate focused suite
-passes, covering all twelve values against the same renderer/context,
+The native red is recorded against main `4e7f0229`: `typeof TextMetrics`
+fails the first assertion. The candidate focused suite passes on `fd8b7f80`,
+covering all twelve values against the same renderer/context,
 readonly assignment, getter descriptors/names/lengths, illegal receivers,
 snapshots, own-property shadowing, live realms, real classic/module workers,
 collection of discarded snapshots and release of the original context while
@@ -51,7 +51,7 @@ PYTHONPATH=build/1019-python-deps python3 tests/canvas/check_1019.py --main buil
 python3 tests/canvas/cost_1019.py --main build/1019-main --candidate build/litebird
 ```
 
-Initial independent Chromium 158 trial: 610 script answers, main 182 correct,
+Independent Chromium 158 (`158.0.8127.0`) trial on `fd8b7f80`: 610 script answers, main 182 correct,
 candidate 406 correct, 224 mended, zero LOST. All 360 numeric answers remain
 identical to main; 202 still differ from Chromium (platform/font/measurement
 behavior not changed here). All 248 shared interface/snapshot answers match;
@@ -63,9 +63,27 @@ screenshot driver of Phase 1001 is reused without edits.
 
 Logs use `build/1019-`: `red.log`, `green.log`, `independent.log`, `trial/`,
 `cost.log`. Final commit-pinned acceptance and full broad/sanitizer/pixel/fuzz
-results will be recorded before ready. Timing includes a deliberately
-read-heavy upper bound as well as creation plus ordinary reads; getter costs
-are reported rather than hidden by the faster snapshot allocation path.
+results will be recorded before ready.
+
+### Isolated costs
+
+On `fd8b7f80`, nine measured interleaved runs after warmup, with a byte-identical
+copied-main control. Short allocating batches call `gc()` between batches.
+The log records binary SHA256s and all observations; wall time includes process
+startup and collection.
+
+| Workload | Main median | Main-copy median | Candidate median | Candidate vs main |
+| --- | ---: | ---: | ---: | ---: |
+| 8000 measurements + three metric reads each | 0.134551 s | 0.134600 s | 0.116685 s | −13.28% |
+| 480000 reads of one existing snapshot | 0.098200 s | 0.097495 s | 0.135119 s | +37.60% |
+
+Main-copy variation is +0.04%/−0.72%; all peak-RSS medians are 34148 KiB.
+The read-heavy slowdown is real, not noise: branded readonly inherited getters
+cost more than writable own data properties (about 77 ns extra per getter
+read in this small test). Creating snapshots plus ordinary reads is faster
+because twelve own property stores are replaced by one numeric state. This
+is an explicit interface-correctness tradeoff, not a blanket speedup claim;
+no renderer hot path was modified to mask it.
 
 ## Still open
 

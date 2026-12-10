@@ -62,8 +62,41 @@ not inferred from `getImageData` or a paint dump. The existing generic browser
 screenshot driver of Phase 1001 is reused without edits.
 
 Logs use `build/1019-`: `red.log`, `green.log`, `independent.log`, `trial/`,
-`cost.log`. Final commit-pinned acceptance and full broad/sanitizer/pixel/fuzz
-results will be recorded before ready.
+`cost.log`. Production source is frozen at `fd8b7f80`; later changes are
+only documents.
+
+### Native, sanitizer, broad and regression gates
+
+- Canonical `make -j2 asan-suite SUITE=tests/suites/1019-a-measured-text-has-the-textmetrics-interface.cpp`
+  passed after the source push, alone, with no ASan/UBSan report. Its explicit
+  GC/weak-context assertions supply lifetime checks; the canonical command
+  disables LSan. Log: `build/1019-asan-suite.log`.
+- `make -j2 test`: **942 suites and 114 cross-origin checks**, no failures.
+- HTML: 1973/1973; JS: 1154/1158, everyday 90/90; DOM: 678/678,
+  everyday 68/68; URL: 1188/1188; XML: 1718/1718, 261 canonical forms compared.
+- WPT: 9570/9824, 254 listed failures, zero unlisted failures.
+- Four tree differential modes: 1500 pages each, zero corrected-reference
+  differences; XML differential: 4000 documents, zero differences; 3000 round
+  trips all equal.
+- Render conformance: 77/78 pages match with one recorded known failure;
+  body-origin 41/41; data-URL checks 45016/45016.
+- Chromium reference geometry: 34/34 pages, 293 boxes; computed-style ledger
+  exact (13 existing disagreements); selectors: 5542 questions, 18992 answers,
+  zero disagreements/cascade drift.
+- Strict main/candidate PNG comparisons: **78 + 41 = 119 pages, zero differing
+  pixels, zero errors, tolerance 0** (`1019-strict{,-body}.log`).
+- Surrounding canvas DOM controls through `compare_with_jsdom.py`: 80/80 lines
+  identical on both binaries (the existing Phase 1001 control is reused).
+  jsdom has no canvas backend and is not used to grade TextMetrics.
+
+Logs: `build/1019-test.log`, `build/1019-broad.log` and its per-target logs,
+`build/1019-jsdom-{main,candidate}.log`. No expectations, floors or known-failure
+ledgers were relaxed. Exclusive `make fuzz` passed all seven lanes, with no
+other heavy check/build/timing alongside it: 400 parser mutations, 400 pipeline
+runs, 1927 XML round trips and 600 XML mutations, 2400 media cases, 5009 colour
+inputs, Brotli's 53 valid/49 capped/6 invalid/2000 mutation cases, and network's
+57 curated + 150 mutation cases (4/4 planted controls caught). Zero findings
+or crashes (`build/1019-fuzz.log`).
 
 ### Isolated costs
 

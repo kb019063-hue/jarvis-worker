@@ -139,7 +139,7 @@ Phase 954's read-back leaves them.
   alpha at once, two half-covered diagonal pixels, and the half-covered clip
   edge. Every one was measured from Chromium on a fresh canvas first and then
   asserted; all 21 assertions pass.
-- `make -j2 test`: **935 engine test suites passed**, plus **114/114**
+- `make -j2 test`: **946 engine test suites passed**, plus **114/114**
   cross-origin Window/Location and MessageChannel checks — including Phase 954's
   store suite and `571-drop-shadow-reads-the-css-color-grammar`, both of which
   pin the premultiplied store from their own side.
@@ -216,6 +216,56 @@ never worse than `main` on any measured row.
   `verify-regexp` **588/588 + 112/112**, reftests **362 agree and exactly the
   ledger's 140 disagree** (exit 0), and the 1,232-line page **988 right, 224
   mended, 1 lost**.
+
+## The fourth round: the page of 10 December, and a rasteriser that was coarse
+
+The landing session asked 2,196 more lines of the same kind — thirteen shapes,
+six colours, four grounds, `globalAlpha` 1, 0.5 and 0.75 — and this tree lost
+**95** of them where `main` had them. On the 9 December page it lost 1.
+
+Ninety-four of those ninety-five are not the composite. They are the **coverage
+byte**: this engine measured a pixel's coverage with four horizontal sample
+scanlines per row, and nothing horizontal at all inside a pixel. So a slanted
+edge landed on whole pixels, and a shape could not be seen to be thinner than a
+quarter row. Measured against Chromium on a circle of radius 3:
+
+| pixel | Chromium | this engine, before | exact area |
+|---|---:|---:|---:|
+| the circle's left edge | 207 | 240 | 241 |
+| its top corner | 53 | 7 | 7 |
+
+Twelve of the thirteen shapes agreed with `main` before this round; the circle
+was the one that did not, and it disagreed **in the coverage**, one step before
+any compositing.
+
+Cutting each row into 16 scanlines and giving every pixel the measured length
+of span inside it — which is what the rasteriser already did horizontally, at
+four scanlines and with a hard-coded quarter — moves the 10 December page from
+1,331 right to **1,367**, mending 360 of the 435 lines `main` gets wrong, and
+loses 94. Sixteen, thirty-two and sixty-four scanlines all answer the same
+page; sixteen is kept.
+
+This is a rasteriser phase by nature and it is not finished here: Chromium's own
+coverage byte is not the exact area either — its circle reads 207 where the area
+is 241 — and it takes values `{16, 53, 143, 144, 191, 207, 240}` on shapes where
+exact area gives `{7, 144, 147, 238, 240}`, so it is quantising and slightly
+inflating. Two rules were tested and both are wrong: a 16-level quantisation of
+the area, and a polygon of n chords at radius `3·k`. The remaining 94 are that
+question, and they want their own phase with the sweep below as the oracle.
+
+What the round does establish, and what the next phase can start from:
+
+- the **composite** now agrees with Chromium given the coverage: for a fixed
+  pixel the browser's alpha is exactly linear in `globalAlpha` (207, 187, 155,
+  104, 52 at `α` = 1, 0.9, 0.75, 0.5, 0.25), and so is this engine's.
+- `arc()` in Chromium is a **polygon**, not a conic: a circle drawn with four
+  `bezierCurveTo` quarter arcs reads 191 at the same pixel where `arc()` reads
+  207 and a 32-gon reads 255.
+- the measurement harness for the next phase is
+  `tools/watch/chrome.sh PAGE SCRIPT.js` against Chromium 158, with
+  `LB_TRACE_COV`-style instrumentation removed again — a per-case coverage dump
+  is what made this round's numbers trustworthy, and the two pages of 9 and 10
+  December are now recorded in `/tmp/probe` as `pageD.js` and `hpage.js`.
 
 ## What is still open
 

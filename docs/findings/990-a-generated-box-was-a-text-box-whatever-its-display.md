@@ -49,7 +49,7 @@ holds 76 elements to Chromium 158 with 1064 answers, 53 of the boxes over
 their whole row; the first probe page's 30 rows all differed before the
 change and 20 do after it, none for a reason of the generated box. The
 suites 930 (402 answers), 364, 385 and 799 pass unchanged, `make test` is
-935 suites with the cross-origin suite's 114 checks, and on the head this
+944 suites with the cross-origin suite's 114 checks, and on the head this
 pull request ends on `make reference-diff` has 0 of 293 boxes disagreeing,
 `make reftests` 363 of 502 pairs agreeing with the ledger's 139 exact — one
 pair fewer than `main`'s 140, which the change fixed — `make wpt` 9570/9824

@@ -171,7 +171,7 @@ the hosts it asked for are in §2: no case is lost on either, where a case is
 lost when `main` is as Chromium and this branch is not.
 
 The suites of the phases behind the generated box pass unchanged — 930 (402
-answers), 364, 385 and 799 — and `make test` is 935 suites with the
+answers), 364, 385 and 799 — and `make test` is 944 suites with the
 cross-origin suite's 114 checks, on the merge of `main` and on the head this
 pull request ends on. On that head the gates that could see a layout change
 are where `main` has them, one pair of reftests excepted:

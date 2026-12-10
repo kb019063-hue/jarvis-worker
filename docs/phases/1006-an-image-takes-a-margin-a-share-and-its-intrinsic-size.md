@@ -177,12 +177,58 @@ with #1006 (after)     1,890 / 2,100   210     407       0
 What still differs is this branch's pre-existing baseline drift and the
 one-dimension row below.
 
+## The ratio, and the float: Lander's page of 1,060 images
+
+The row above ends by leaving §10.4 open. Lander then wrote a page of 1,060
+images — every size form crossed with every margin, layout and table form,
+12,721 answers — and graded the whole of it. It found a **regression** this
+phase had introduced and two rules the suite never asked:
+
+```
+                       differ   mended   LOST
+main (53da8c9)         8,404      —        —
+#1006, before          7,156    1,348      100
+#1006, after           5,514    2,908       18
+```
+
+- **A floated image with no declared height was 0 high.** Every `<img>` is an
+  atomic inline, so a floated one reaches `layout_float`, which sent any box
+  with a width down `layout_block` — a path that sizes a block from its
+  **children**, and a picture has none. A float never reaches `layout()`, whose
+  dispatch on the box type is why inline, block and inline-block were right.
+  `layout_float` now gives a replaced element to `layout_image`, after
+  `apply_style_edges` (finding 940: a float never had the style's edges copied
+  either).
+- **`width="0"` was 0 by 20** where the browser makes 0 by 0 and its row 20
+  where the browser makes 20. `populate_special_element_box` shared one
+  `restyled` flag between the width and the height, so once the width came from
+  the picture the height branch never asked for the intrinsic height.
+- **§10.4, the ratio**: one declared dimension takes the other from the
+  picture's ratio, of the number the page wrote, before `box-sizing` takes the
+  edges out. All five shapes in the finding are Chromium 158's numbers,
+  measured before they were written — my first two guesses were wrong and the
+  engine was right both times.
+- **A percentage `min-width`/`max-width` against an indefinite basis** (a table
+  cell) computes to `none` (CSS Sizing §5.2).
+- **A replaced element with `width: auto`** does not resolve a percentage
+  padding, so `padding:10%` on a 40 by 20 picture is a 40 by 20 box.
+- **A grid does not stretch a replaced element.** The stretch test was
+  `width < 0`; it skipped images only because the intrinsic width used to be
+  written into the style, and now the style says `auto`.
+
+The check that found the missing source on the last head is now the check made
+before every push: `git clone --depth 1 -b <branch>` and run the suite there,
+because the working tree's numbers being right says nothing about the branch's.
+
 ## Still open
 
-An image's height is not derived from its width when only one is given with an
-aspect ratio to preserve (CSS 2.1 §10.4's "use the intrinsic ratio"): a
-`width: 200px` on a 96x96 image is 200 by 96 here, not 200 by 200. The task
-file does not measure it, so it is a row of its own. `object-fit` and
-`object-position` paint nothing differently yet, and an `<img>` inside a block
-whose width is itself a percentage resolves against the block's used width,
-which the suite above does not measure.
+Eighteen of Lander's 12,721 answers, none of them the float: five are a
+baseline (an inline-block image 0.54 low in its line where Chromium says 0,
+with the box the right size in all three engines), three are a float's
+`max-width` with `border-box` edges, two a `width:300px;max-width:100%` that is
+290 and 190 where the browser says 300 and 200, one a table cell's height, and
+`padding:10%` on an inline image still counts the padding in `offsetWidth`
+where the browser counts the content. A replaced element's baseline is its
+bottom **margin** edge (§10.8.1); trying that mended 241 answers and lost 50,
+so it is a row of its own. `object-fit` and `object-position` still paint
+nothing differently.

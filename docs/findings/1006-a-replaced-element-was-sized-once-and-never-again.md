@@ -78,9 +78,54 @@ among its children, which sends the image to `layout_block`'s child loop — the
 code that already laid out, placed and separated blocks. Two larger designs
 were written and thrown away first; the working one is six lines.
 
-## Still open
+## The ratio, and the float, found by a stranger's page
 
 An image given only `width` does not take the height its intrinsic aspect ratio
-implies (CSS 2.1 §10.4), so `width: 200px` on a 96x96 image is 200x96 here.
-That is a row of its own: it needs the ratio carried through the replaced-box
-sizing, and none of the seventeen lines of row 132 measures it.
+implies (CSS 2.1 §10.4), so `width: 200px` on a 96x96 image is 200x96. The
+seventeen lines of row 132 do not measure it. Lander built a page of 1,060
+images to grade this work, and its 12,721 answers found two things the suite
+had not thought to ask:
+
+- a **floated** image with no declared height was **0** high. A float never
+  reaches `layout()`, and `layout_float` sent every box with a width down
+  `layout_block`, which sizes a block from its children; a picture has none.
+  The same picture inline, block and inline-block kept its height, because
+  those go through `layout()` and it dispatches on the box type.
+- `width="0"` was 0 by **20**, and its row 40 high where the browser makes the
+  row 20. `populate_special_element_box` shared one `restyled` flag between the
+  width and the height, so once the width came from the picture the height
+  branch never asked for the intrinsic height.
+
+The ratio rule that came with them is measured, not reasoned: my first two
+shapes for it were both wrong and the engine was right. For a 40 by 20 picture,
+all five of these are Chromium 158's border-box sizes:
+
+```
+width:30px                                      30x15
+width:30px;padding:3px;border:2px solid;box-sizing:border-box   30x20
+width:30px;padding:3px;border:2px solid         40x25
+height:10px                                     20x10
+width:30px;height:7px                           30x7
+```
+
+The rule is: the ratio is taken of the number the page wrote, before
+`box-sizing` takes the edges out; a content-box picture's ratio-derived height
+**is** its content height and `border-box`'s is not, so only the latter has the
+edges put back.
+
+`margin` and `padding` percentages on a replaced box follow §10.3: they resolve
+against the containing block's width, and only when that width is definite —
+`padding:10%` on a 40 by 20 picture with `width: auto` is a 40 by 20 box.
+
+A grid does not stretch a replaced element. The stretch test was
+`width < 0`, which used to skip images because the intrinsic width was written
+into the style; now that the style says `auto`, the box type has to be asked.
+
+## Still open
+
+Eighteen answers of Lander's 12,721, listed on #1006 with their shapes. None is
+the float. Five are a baseline: an inline-block image sits 0.54 low in its line
+where Chromium puts it at 0, and the box is the right size in all three
+engines. A replaced element's baseline is the bottom of its **margin** box
+(§10.8.1), and trying that mended 241 answers and lost 50, so it is a finding
+of its own and not this one.

@@ -360,6 +360,14 @@ StyleSheet CssParser::parse(std::string_view css) {
     return parser.parse_stylesheet();
 }
 
+bool CssParser::supports_condition_holds(std::string_view cond) {
+    // The condition is read against the engine's own feature knowledge, not
+    // against any sheet, so an empty sheet is the parser this asks.
+    const std::string_view no_sheet;
+    CssParser parser(no_sheet);
+    return parser.evaluate_supports_condition(cond, 0);
+}
+
 void CssParser::skip_at_rule_remainder() {
     char quote = '\0';
     while (m_cursor < m_css.size()) {

@@ -3654,7 +3654,7 @@ struct SheetRule;
 using SheetRulePtr = std::shared_ptr<SheetRule>;
 
 struct SheetRule {
-    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace };
+    enum class Kind { Style, Media, Supports, Container, Keyframes, Keyframe, FontFace };
 
     Kind kind{Kind::Style};
     /// A style rule: what `selectorText` reads, and the rule the cascade
@@ -3666,13 +3666,19 @@ struct SheetRule {
     /// A `CSSMediaRule`: its query, as written, and the rules inside it.
     /// The cascade applies those only when the query matches the window.
     std::string media_text;
+    /// A `CSSSupportsRule`: its condition, as written after `@supports`, and
+    /// the rules inside it. The cascade applies those only when the condition
+    /// holds — the same answer the cascade that paints asked when the sheet
+    /// was parsed, and `CSS.supports` asks.
+    std::string supports_text;
     /// A `CSSContainerRule`: its query, as written (the prelude after `@container`).
     std::string container_text;
     /// A `CSSKeyframesRule`: the name it declares. A `CSSKeyframeRule`: the
     /// selectors it was written with, `0%` or `50%, 100%`.
     std::string keyframes_name;
     std::string key_text;
-    /// A `CSSKeyframesRule`: its frames, as `children`. Nothing else has any.
+    /// The rules inside a grouping block — `@media`, `@supports`,
+    /// `@container` — or the frames of a `@keyframes`, as `children`.
     std::vector<SheetRulePtr> children;
     /// The rule's identity: `cssRules[0] === cssRules.item(0)` holds because
     /// the object is the one made for this number, wherever the rule now is
@@ -3690,9 +3696,14 @@ struct SheetRule {
     mutable int cached_match{-1};
     mutable float cached_width{0.0f};
     mutable float cached_height{0.0f};
+    /// The answer `supports_text` was last given: a condition is a fact of
+    /// the engine, not of the window, so it is asked once per rule and kept.
+    /// -1 is "not asked yet".
+    mutable int cached_supports{-1};
 
     bool is_font_face() const { return kind == Kind::FontFace; }
     bool is_media() const { return kind == Kind::Media; }
+    bool is_supports() const { return kind == Kind::Supports; }
     bool is_container() const { return kind == Kind::Container; }
     bool is_keyframes() const { return kind == Kind::Keyframes; }
     bool is_keyframe() const { return kind == Kind::Keyframe; }
@@ -3808,7 +3819,8 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             const bool is_container = lower.compare(0, 10, "@container") == 0;
             const bool is_keyframes = lower.compare(0, 10, "@keyframes") == 0 ||
                                       lower.compare(0, 18, "@-webkit-keyframes") == 0;
-            const bool applies = lower.compare(0, 9, "@supports") == 0 || lower.compare(0, 6, "@layer") == 0;
+            const bool is_supports = lower.compare(0, 9, "@supports") == 0;
+            const bool applies = is_supports || lower.compare(0, 6, "@layer") == 0;
             if (lower == "@font-face") {
                 // A font-face is a declaration block, not a selector or a
                 // grouping rule. Quoted braces do not close its block.
@@ -3858,9 +3870,9 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             } else if (is_media) {
                 // A `@media` block is a rule of the sheet now, whether its
                 // query matches or not: `cssRules` lists it, and the cascade
-                // asks the query. `@supports` and `@layer` hold rules
-                // unconditionally as far as this sheet is concerned, so their
-                // rules are the sheet's own, as they always were.
+                // asks the query. `@layer` holds rules unconditionally as far
+                // as this sheet is concerned, so its rules are the sheet's
+                // own, as they always were.
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Media;
                 rule->media_text = trim(prelude.substr(6));
@@ -3870,6 +3882,17 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Container;
                 rule->container_text = trim(prelude.substr(10));
+                parse_rules(css, at, rule->children, true);
+                out.push_back(std::move(rule));
+            } else if (is_supports) {
+                // A `@supports` block is a rule of the sheet as it is in the
+                // language: `cssRules` lists it with its `conditionText` and
+                // its children, and the cascade asks the condition — the one
+                // the cascade that paints asked when the sheet was parsed,
+                // so the two cannot disagree about which rules apply.
+                auto rule = std::make_shared<SheetRule>();
+                rule->kind = SheetRule::Kind::Supports;
+                rule->supports_text = trim(prelude.substr(9));
                 parse_rules(css, at, rule->children, true);
                 out.push_back(std::move(rule));
             } else if (applies) {
@@ -5351,6 +5374,17 @@ bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewp
     return rule.cached_match == 1;
 }
 
+/// Whether a `@supports` block's condition holds: the same evaluator the
+/// cascade that paints asked when the sheet was parsed (CssParser) and
+/// `CSS.supports` asks, so what is read and what is painted cannot disagree.
+/// A condition is a fact of the engine rather than of the window, so the
+/// answer is asked once per rule and kept.
+bool supports_rule_matches(const SheetRule& rule) {
+    if (rule.cached_supports < 0)
+        rule.cached_supports = CssParser::supports_condition_holds(rule.supports_text) ? 1 : 0;
+    return rule.cached_supports == 1;
+}
+
 bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element);
 
 // ---------------------------------------------------------------------------
@@ -5497,14 +5531,19 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     }
 
     // The rules of a sheet, and for a `@media` block whose query matches the
-    // window, the rules inside it: the block is not flattened into the sheet,
-    // so the cascade is where the query is asked.
+    // window, or a `@supports` block whose condition holds, the rules inside
+    // it: the block is not flattened into the sheet, so the cascade is where
+    // the query and the condition are asked.
     std::function<void(const std::vector<SheetRulePtr>&, int)> walk =
         [&](const std::vector<SheetRulePtr>& rules, int layer) {
             for (const auto& rule : rules) {
                 if (!rule) continue;
                 if (rule->is_media()) {
                     if (media_rule_matches(*rule, viewport_width, viewport_height)) walk(rule->children, layer);
+                    continue;
+                }
+                if (rule->is_supports()) {
+                    if (supports_rule_matches(*rule)) walk(rule->children, layer);
                     continue;
                 }
                 if (rule->is_container()) {
@@ -8580,8 +8619,8 @@ std::string rule_block_text(Realm& realm, RuleState& state) {
     return style_state->block_text();
 }
 
-/// A rule as `cssText` writes it: a style rule with its block, and a `@media`
-/// rule with its query and the rules inside it.
+/// A rule as `cssText` writes it: a style rule with its block, and a `@media`,
+/// `@supports` or `@container` rule with its prelude and the rules inside it.
 std::string rule_css_text(Realm& realm, RuleState& state) {
     if (!state.rule) return std::string();
     if (state.rule->is_font_face()) {
@@ -8606,7 +8645,7 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
         return state.rule->key_text + " { " + block + " }";
     }
-    if (!state.rule->is_media() && !state.rule->is_container()) {
+    if (!state.rule->is_media() && !state.rule->is_container() && !state.rule->is_supports()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
         return rule_selector_text(state) + (block.empty() ? " { }" : " { " + block + " }");
@@ -8622,8 +8661,9 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         // subsequent lines: nested groups serialize identically on their own.
         inner += "  " + rule_css_text(realm, child_state) + "\n";
     }
-    const std::string prelude = state.rule->is_media() ? "@media " + state.rule->media_text
-                                                        : "@container " + state.rule->container_text;
+    const std::string prelude = state.rule->is_media()      ? "@media " + state.rule->media_text
+                                : state.rule->is_supports() ? "@supports " + state.rule->supports_text
+                                                            : "@container " + state.rule->container_text;
     return prelude + " {\n" + inner + "}";
 }
 
@@ -8735,7 +8775,7 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out) {
             return n == lower.size() || is_ascii_space(lower[n]) || lower[n] == '{' ||
                    (lower[n] == '/' && n + 1 < lower.size() && lower[n + 1] == '*');
         };
-        if (!at_keyword("@media") && !at_keyword("@keyframes") &&
+        if (!at_keyword("@media") && !at_keyword("@supports") && !at_keyword("@keyframes") &&
             !at_keyword("@-webkit-keyframes") && !at_keyword("@font-face")) return false;
     }
 
@@ -8776,7 +8816,7 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out) {
     if (!rule) return false;
     if (rule->is_keyframes()) {
         if (rule->keyframes_name.empty()) return false;
-    } else if (!rule->is_media() && !rule->is_font_face() &&
+    } else if (!rule->is_media() && !rule->is_supports() && !rule->is_font_face() &&
                (rule->selector.empty() || rule->selector_text.empty())) {
         return false;
     }
@@ -8846,6 +8886,7 @@ JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr
     }
     auto shared_state = std::make_shared<RuleState>(state);
     const char* interface_name = rule->is_media()            ? "CSSMediaRule"
+                                 : rule->is_supports()       ? "CSSSupportsRule"
                                  : rule->is_keyframes()      ? "CSSKeyframesRule"
                                  : rule->is_keyframe()       ? "CSSKeyframeRule"
                                  : rule->is_font_face()      ? "CSSFontFaceRule"
@@ -9211,6 +9252,77 @@ void setup_media_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSMediaRule");
+        return str(rule_css_text(realm, state));
+    });
+}
+
+// A `@supports` rule: `type` 12, the condition as written, and the rules of
+// its block as a `CSSRuleList` a script can add to and take from — the block
+// object model `CSSMediaRule` has, with `conditionText` where the media rule
+// has its `media` list (CSS Conditional Rules 3 §3.1, CSSOM's
+// `CSSConditionRule`).
+void setup_supports_rule(Iface& I) {
+    I.getter("type", [](Realm&) {
+        this_state<RuleState>("CSSSupportsRule");
+        return num(12); // CSSRule.SUPPORTS_RULE
+    });
+    I.getter("conditionText", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSSupportsRule");
+        return str(state.rule ? state.rule->supports_text : std::string());
+    });
+    I.getter("cssRules", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSSupportsRule");
+        return make_rule_list(realm, state.sheet, state.rule);
+    });
+    I.alias("rules", "cssRules");
+    I.method("insertRule", 1, [](Realm& realm, Args args) {
+        require_args(args, 1, "CSSSupportsRule.insertRule");
+        RuleState& state = this_state<RuleState>("CSSSupportsRule");
+        if (!state.rule) return num(0);
+        const std::string text = trim(to_str(args[0]));
+        std::vector<SheetRulePtr>& rules = state.rule->children;
+        std::size_t index = 0;
+        if (args.size() > 1 && !args[1].is_undefined()) index = to_ulong(args[1]);
+        if (index > rules.size()) {
+            throw_dom(realm, "IndexSizeError",
+                      "Failed to execute 'insertRule' on 'CSSSupportsRule': the index (" + std::to_string(index) +
+                          ") is larger than the number of rules (" + std::to_string(rules.size()) + ").");
+        }
+        if (recognized_import_rule(text)) {
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule' on 'CSSSupportsRule': an @import rule cannot be nested.");
+        }
+        SheetRulePtr rule;
+        if (!parse_inserted_rule(text, rule)) {
+            throw_dom(realm, "SyntaxError",
+                      "Failed to execute 'insertRule' on 'CSSSupportsRule': the rule '" + text +
+                          "' is not a valid style rule.");
+        }
+        if (state.sheet) {
+            std::vector<SheetRulePtr> one{rule};
+            number_inserted_rules(*state.sheet, one);
+        }
+        rules.insert(rules.begin() + static_cast<std::ptrdiff_t>(index), rule);
+        touch_sheet(state.sheet);
+        return num(static_cast<double>(index));
+    });
+    I.method("deleteRule", 1, [](Realm& realm, Args args) {
+        require_args(args, 1, "CSSSupportsRule.deleteRule");
+        RuleState& state = this_state<RuleState>("CSSSupportsRule");
+        if (!state.rule) return undefined();
+        std::vector<SheetRulePtr>& rules = state.rule->children;
+        const std::size_t index = static_cast<std::size_t>(to_ulong(args[0]));
+        if (index >= rules.size()) {
+            throw_dom(realm, "IndexSizeError",
+                      "Failed to execute 'deleteRule' on 'CSSSupportsRule': the index (" + std::to_string(index) +
+                          ") is larger than the number of rules (" + std::to_string(rules.size()) + ").");
+        }
+        rules.erase(rules.begin() + static_cast<std::ptrdiff_t>(index));
+        touch_sheet(state.sheet);
+        return undefined();
+    });
+    I.getter("cssText", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSSupportsRule");
         return str(rule_css_text(realm, state));
     });
 }
@@ -9690,6 +9802,7 @@ void register_style_interfaces() {
     register_interface({"CSSStyleRule", "CSSRule", setup_style_rule, nullptr, 0, nullptr});
     register_interface({"CSSFontFaceRule", "CSSRule", setup_font_face_rule, nullptr, 0, nullptr});
     register_interface({"CSSMediaRule", "CSSRule", setup_media_rule, nullptr, 0, nullptr});
+    register_interface({"CSSSupportsRule", "CSSRule", setup_supports_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframesRule", "CSSRule", setup_keyframes_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframeRule", "CSSRule", setup_keyframe_rule, nullptr, 0, nullptr});
     register_interface({"CSSRuleList", nullptr, setup_rule_list, nullptr, 0, nullptr});

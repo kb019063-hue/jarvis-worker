@@ -21,5 +21,39 @@ Beside it, and not counted against this engine: a paragraph whose block is
 in the block's colour here and is in Chromium, which has those features.
 That is the right answer for an engine that does not have them.
 
-**Still open:** the cascade `getComputedStyle` reads has to ask the
-condition, as the one that paints does; and `conditionText`.
+**Done in Phase 1007** ([phase](../phases/1007-getcomputedstyle-asks-the-supports-condition.md),
+[finding](../findings/1007-what-the-two-cascades-asked.md)): the cascade
+behind `getComputedStyle` asks the condition through the same evaluator the
+paint cascade asks it, and a `@supports` block is a `CSSSupportsRule` of the
+sheet with its `conditionText`, its children and its `cssText` — all sixteen
+answers of the four-block probe now identical in this engine, Chromium 158
+and jsdom 31, pinned by
+`tests/suites/1007-getcomputedstyle-asks-the-supports-condition.cpp`.
+
+**Still open:**
+
+* `@layer` blocks stay flattened into the sheet — the group-rule object
+  model (`CSSLayerBlockRule`, its `conditionText`-style prelude reads) is
+  row 8's work, and the engine's `cssRules` answers the child style rule's
+  type 1 where Chromium answers the layer rule's type 0.
+* `CSSConditionRule` is not a shared interface: `conditionText` exists on
+  `CSSSupportsRule` only, is read-only (a write leaves the parsed
+  condition, which is what both references answered when probed, though
+  the spec's attribute is writable), and `CSSMediaRule.conditionText` is
+  unmeasured and unclaimed.
+* A condition whose value the engine's `supports_declaration` judges
+  wrongly (row 922's open `CSS.supports` leniency) is judged wrongly in
+  both cascades together — the read and the paint agree, but they agree on
+  the wrong answer until #922 lands.
+* The sheet-level `insertRule` default index (this engine appends, both
+  references insert at 0) predates this row and is not `@supports`-specific.
+
+## Files
+
+`src/js/DomStyleBindings.cpp`, `include/litebird/css/CssParser.hpp`,
+`src/css/CssParser.cpp`
+
+## Described in
+
+CSS Conditional Rules 3 §3.1, CSSOM (`CSSConditionRule`),
+docs/findings/1007-what-the-two-cascades-asked.md

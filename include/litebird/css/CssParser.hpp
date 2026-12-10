@@ -30,6 +30,12 @@ ContainerPrelude parse_container_prelude(std::string_view prelude);
 class CssParser {
 public:
     static StyleSheet parse(std::string_view css);
+    /// Whether a `@supports` condition holds — the answer the cascade that
+    /// paints asks when the sheet is parsed, `CSS.supports` asks directly,
+    /// and (since Phase 1007) the cascade behind `getComputedStyle` asks
+    /// without re-parsing the sheet. The condition is a fact of the engine,
+    /// so every caller gets the same answer.
+    static bool supports_condition_holds(std::string_view cond);
 
 private:
     explicit CssParser(std::string_view css);

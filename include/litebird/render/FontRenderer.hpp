@@ -248,6 +248,22 @@ private:
     /// The default (no operator) is 0.001 with a 1000-upem head: identity.
     float m_cff_matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
 
+    /// One Font DICT of a CID-keyed face's FDArray: the Private DICT state
+    /// that lives per FD rather than in the Top DICT -- local subroutines,
+    /// and a FontMatrix override when the Font DICT carries one, scaled by
+    /// units-per-em like the Top DICT's matrix is.
+    struct CffFd {
+        CffIndex lsubrs;
+        int lsubr_bias{107};
+        bool have_matrix{false};
+        float matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    };
+    /// CID-keyed face (Phase 1042): a Top DICT with ROS has no Private DICT
+    /// of its own; FDSelect maps each glyph to its FD of the FDArray.
+    bool m_cff_cid{false};
+    std::vector<CffFd> m_cff_fds;
+    std::vector<uint8_t> m_cff_fdselect;
+
 
     std::vector<uint16_t> m_advance_widths;
     uint16_t m_ascii_glyphs[128]{};

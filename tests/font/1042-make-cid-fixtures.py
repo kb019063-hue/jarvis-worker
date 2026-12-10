@@ -192,7 +192,9 @@ def build_cff_cid(glyph_names, charstrings, fd_subrs, fd_matrices, fdselect,
     layout = {
         "charset": charset_pos, "fdselect": fdselect_pos,
         "charstrings": charstrings_pos, "fdarray": fdarray_pos,
-        "fdarray_data": fdarray_pos + 5 + n_fds,  # count+offSize+offsets of 1 FD
+        # INDEX data start: count(2) + offSize(1) + (n_fds + 1) one-byte
+        # offsets -- these Font DICTs are ~24 bytes, so offSize is always 1.
+        "fdarray_data": fdarray_pos + 3 + n_fds + 1,
         "privates": priv_offsets,
     }
     return (
@@ -404,10 +406,14 @@ def main():
     write_otf(OUT / "1042-cid-ahem.otf", otf_tables(ahem, cff))
     print(f"1042-cid-ahem.otf: {len(cff)} CFF bytes, {len(ahem_order)} glyphs")
 
-    # --- A local subroutine that calls itself, from FD 1's subrs: the depth
-    # guard stops the recursion, not the container.
+    # --- A local subroutine that calls itself, in FD 1's subrs, called by
+    # glyph O: push -107 resolves through the bias to subr 0, whose own body
+    # does the same. The depth guard stops the recursion, not the container;
+    # I and S still draw through FD 1's honest outlines.
     bomb_subrs = [bytes([32, 10])]  # push -107; callsubr -> itself
-    bomb_cs = list(curve_by_name.values())
+    bomb_cs = []
+    for name in curve_order:
+        bomb_cs.append(bytes([32, 10]) if name == "O" else curve_by_name[name])
     cff, _ = build_cff_cid(curve_order, bomb_cs, [None, bomb_subrs], None,
                            [(0, 0), (3, 1)])
     write_otf(OUT / "1042-cid-subr-bomb.otf", otf_tables(curve, cff))
@@ -442,10 +448,10 @@ def main():
     write_otf(OUT / "1042-refuse-fdarray.otf", otf_tables(curve, bytes(b)))
 
     # 5. FD 0's Private DICT offset pushed past the table's end. The Font
-    # DICT is 1d ssss 1d oooo 12 12, so the offset operand sits 7 bytes into
-    # the INDEX's data.
+    # DICT is 1d ssss 1d oooo ...: the 1d markers sit at +0 and +5, so the
+    # offset operand occupies +6..+9 of the INDEX's data.
     b = bytearray(cff_ref)
-    struct.pack_into(">i", b, lay1["fdarray_data"] + 7, 100000)
+    struct.pack_into(">i", b, lay1["fdarray_data"] + 6, 100000)
     write_otf(OUT / "1042-refuse-fd-private.otf", otf_tables(curve, bytes(b)))
 
     # 6. FD 1's Subrs offset pushed past its Private DICT: widths are 12

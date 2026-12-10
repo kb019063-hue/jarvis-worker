@@ -1,0 +1,54 @@
+# Finding 1042 — CID-keyed CFF sources were never loaded
+
+## What was wrong
+
+Phase 995 refused every CFF whose Top DICT carried `ROS` — the marker of a
+CID-keyed face — with a recorded reason, and the reason was honest: a
+CID-keyed face has no Top DICT Private DICT (the Private DICTs live per
+Font DICT of the FDArray, and an FDSelect maps each glyph to its FD), so the
+name-keyed parse path could not read it. The cost fell on professional CFF
+webfonts: anything a font pipeline keys by CID failed `load_memory` and the
+page painted the fallback glyph, behind CSS source hints the engine's own
+layer admitted. The task row (`docs/tasks/652-woff2-and-cff-webfonts.md`)
+had carried "CID-keyed CFF ... remains open" since 995 landed.
+
+## What changed
+
+Phase 1042 replaces the blanket refusal with a parse of the CID structures
+the specification requires: the FDArray INDEX of Font DICTs, each with its
+own table-relative `Private [size, offset]`, its own Private-relative
+`Subrs`, and an optional FontMatrix override; the FDSelect in format 0
+(`numGlyphs` FD bytes) or format 3 (contiguous `(first, fd)` ranges plus a
+sentinel equal to `numGlyphs`); and refusal-with-reason for anything the
+spec does not allow — an FDSelect format nobody knows, a sentinel that
+disagrees with `numGlyphs`, an FD the FDArray does not have, a Private DICT
+outside the table, a Subrs INDEX outside its Private DICT, a face with ROS
+and neither FDArray nor FDSelect (995's refusal fixture, still refusing).
+The interpreter now executes each glyph with its FD's subroutines, bias and
+matrix — the face's own for a name-keyed CFF, the FD's for a CID-keyed one —
+so rasterization, layout, painting and caching stay the existing machinery,
+and the 995 caps guard every FD alike.
+
+## Verification
+
+Byte-assembled fixtures validated by fontTools 4.69.1's CFF reader (an
+oracle that is not the engine), a browser-level pixel check and a unit
+suite:
+
+```sh
+python3 tests/font/1042-make-cid-fixtures.py          # 16 fixtures + oracle
+python3 tests/font/1042-check-cid-render.py --binary build/litebird
+# CID Ahem == TrueType Ahem page; two-FD/WOFF/WOFF2 CID == name-keyed page
+make suite SUITE=tests/suites/1042-cid-cff-webfonts.cpp
+```
+
+The suite grades the one-FD CID face, the name-keyed 995 face and the
+TrueType twin byte-identical at the graded sizes, the two-FD face identical
+under either FDSelect format, Ahem CID byte-identical to the TrueType Ahem
+across printable ASCII, per-FD subroutines and per-FD FontMatrix by their
+arithmetic, a self-calling FD subroutine against the depth guard, and a
+seven-file refusal corpus against refusal. One tool limitation is recorded
+rather than hidden: fontTools 4.69.1 reads a Font DICT's FontMatrix operand
+but applies only the Top DICT's when drawing, so the matrix fixture is
+graded against the TrueType twin's doubled bounds plus an operand assertion,
+not against a fontTools pixel oracle.

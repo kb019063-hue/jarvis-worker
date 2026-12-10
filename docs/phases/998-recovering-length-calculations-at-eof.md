@@ -38,11 +38,12 @@ setter, priority, existing-value preservation, and margin.
 `make diff-values` passes on the combined tree: 200 cases, 5,626 graded answers
 and zero disagreements. Main had 200 lines after Phase 996 fixed the 402
 `border-radius` disagreements; this phase removes all 200 remaining
-`unclosed-value` lines. Before Phase 996, the same fix took 602 to 402. Five added controls cover sums, nesting, an invalid
-write, a bang inside an unclosed function and a comment before the declaration
-separator. The focused suite passes.
+`unclosed-value` lines. Before Phase 996, the same fix took 602 to 402. Five
+added controls cover sums, nesting, an invalid write, a bang inside an unclosed
+function and a comment before the declaration separator. The focused suite
+passes, including the escape-handling and radius changes from main.
 
-The normal local checks passed: 932 engine suites and 114 cross-origin
+The combined-tree local checks passed: 947 engine suites and 114 cross-origin
 checks; HTML conformance 1,973/1,973, JS 1,154/1,158, DOM 678/678, URL
 1,188/1,188, XML 1,718/1,718, and WPT 9,570/9,824 with the 254 remaining
 failures listed. All four 1,500-case tree differentials passed; computed,

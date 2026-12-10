@@ -742,8 +742,11 @@ static const auto six = [](const TransformMatrix2D& m) {
     return std::array<float, 6>{m.a, m.b, m.c, m.d, m.e, m.f};
 };
 
-// One place where an argument becomes a finite float or throws — the
-// landing session's third send-back of #943 asked for it by name.
+// The places where a number becomes finite or throws — the landing
+// session's third send-back of #943 asked for one, and its fourth drew
+// the line the browser draws between them: arguments and a point's
+// members are floats (`to_finite_float`, below), a matrix's members are
+// doubles (`to_finite_double`).
 // WebIDL's conversion comes first (a numeric string, `null`, `true`, an
 // array and an object with a `valueOf` all convert, a `Symbol` throws
 // its own TypeError), then Chromium 158's finite check: `scale("x")`,
@@ -755,6 +758,21 @@ double to_finite_double(const JsValue& value, const std::string& where) {
     if (!std::isfinite(number))
         js_throw_type_error(where + ": The provided double value is non-finite.");
     return number;
+}
+
+// The same rule one step later, where the browser applies it: an
+// *argument* and a point's member are floats, so the number is narrowed
+// first and the check is made on the float — `1e39` is a finite double
+// that is no finite float, and Chromium 158 throws the TypeError for
+// `scale(1e39)` and `p.x = 1e39` where a double check would let it
+// through to an `Infinity` in the result. A matrix's own members are
+// doubles in the browser and read `1e39` back, so they stay on the
+// double above (their storage here is the recorded float gap).
+float to_finite_float(const JsValue& value, const std::string& where) {
+    const float narrowed = static_cast<float>(to_double(value));
+    if (!std::isfinite(narrowed))
+        js_throw_type_error(where + ": The provided value is not a finite float.");
+    return narrowed;
 }
 
 // The six members `a`…`f`; the interface's name only reaches a page that
@@ -789,9 +807,9 @@ void define_matrix_operations(Iface& I, bool finite_only) {
     // NaN (the split the members have).
     auto arg = [finite_only](const JsValue& value, const char* name) {
         if (finite_only)
-            return to_finite_double(value, std::string("Failed to execute '") + name +
-                                               "' on 'SVGMatrix'");
-        return to_double(value);
+            return to_finite_float(value, std::string("Failed to execute '") + name +
+                                              "' on 'SVGMatrix'");
+        return static_cast<float>(to_double(value));
     };
     I.method("inverse", 0, [](Realm& r, Args) {
         const TransformMatrix2D m = mine();
@@ -898,13 +916,13 @@ void setup_svg_point(Iface& I) {
         [](Realm&) { return num(this_state<SvgPointState>("SVGPoint").x); },
         [](Realm&, const JsValue& value) {
             this_state<SvgPointState>("SVGPoint").x =
-                static_cast<float>(to_finite_double(value, "Failed to set the 'x' property on 'SVGPoint'"));
+                to_finite_float(value, "Failed to set the 'x' property on 'SVGPoint'");
         });
     I.accessor("y",
         [](Realm&) { return num(this_state<SvgPointState>("SVGPoint").y); },
         [](Realm&, const JsValue& value) {
             this_state<SvgPointState>("SVGPoint").y =
-                static_cast<float>(to_finite_double(value, "Failed to set the 'y' property on 'SVGPoint'"));
+                to_finite_float(value, "Failed to set the 'y' property on 'SVGPoint'");
         });
     // The point on the right of the matrix: (x·a + y·c + e, x·b + y·d + f),
     // as a fresh SVGPoint. Chromium 158 takes an SVGMatrix — a plain

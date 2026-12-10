@@ -438,6 +438,39 @@ P('scale numeric string', function () { return m6(freshM().scale('5')); });
 P('scale null', function () { return m6(freshM().scale(null)); });
 P('scale true', function () { return m6(freshM().scale(true)); });
 P('rotate numeric string', function () { return m6(freshM().rotate('90')); });
+
+// The fourth send-back: an argument is a float, and the check is made
+// after the narrowing — 1e39 is a finite double that is no finite float,
+// and Chromium 158 throws for it in every method and in the point's
+// members, while what fits a float still converts.
+P('translate float overflow', function () { return thr(function () { freshM().translate(1e39, 1); }); });
+P('scale float overflow', function () { return thr(function () { freshM().scale(1e39); }); });
+P('scaleNonUniform float overflow', function () { return thr(function () { freshM().scaleNonUniform(1, 1e39); }); });
+P('rotate float overflow', function () { return thr(function () { freshM().rotate(1e39); }); });
+P('rotateFromVector float overflow', function () { return thr(function () { freshM().rotateFromVector(1e39, 1); }); });
+P('skewX float overflow', function () { return thr(function () { freshM().skewX(1e39); }); });
+P('skewY float overflow', function () { return thr(function () { freshM().skewY(1e39); }); });
+P('point x float overflow', function () {
+  var s = document.getElementById('po');
+  return thr(function () { var p = s.createSVGPoint(); p.x = 1e39; });
+});
+P('point y float overflow', function () {
+  var s = document.getElementById('po');
+  return thr(function () { var p = s.createSVGPoint(); p.y = 1e39; });
+});
+P('scale largest float', function () {
+  var m = document.getElementById('po').createSVGMatrix().scale(3e38);
+  return isFinite(m.a);
+});
+P('scale tiny', function () { return m6(freshM().scale(1e-50)); });
+P('point x largest float', function () {
+  var p = document.getElementById('po').createSVGPoint();
+  p.x = 3e38; return p.x;
+});
+P('point x tiny', function () {
+  var p = document.getElementById('po').createSVGPoint();
+  p.x = 1e-50; return p.x;
+});
 '''
 
 def main():

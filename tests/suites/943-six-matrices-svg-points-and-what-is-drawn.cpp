@@ -256,6 +256,27 @@ TEST(a_matrix_has_six_more_methods_svg_points_and_svg_boxes) {
     assert(throws(M + ".translate(" + M + "," + M + ")") == "TypeError");
     assert(throws(M + ".scaleNonUniform(" + M + "," + M + ")") == "TypeError");
     assert(throws(M + ".rotateFromVector(" + M + "," + M + ")") == "TypeError");
+    // The fourth send-back: an argument is a float, and the check is on
+    // the float after the narrowing — 1e39 is a finite double that is no
+    // finite float, and Chromium 158 throws for it in every method and
+    // in the point's members, while what fits still converts.
+    assert(throws(M + ".translate(1e39,1)") == "TypeError");
+    assert(throws(M + ".translate(1,1e39)") == "TypeError");
+    assert(throws(M + ".scale(1e39)") == "TypeError");
+    assert(throws(M + ".scaleNonUniform(1e39,1)") == "TypeError");
+    assert(throws(M + ".rotate(1e39)") == "TypeError");
+    assert(throws(M + ".rotateFromVector(1e39,1)") == "TypeError");
+    assert(throws(M + ".skewX(1e39)") == "TypeError");
+    assert(throws(M + ".skewY(1e39)") == "TypeError");
+    assert(throws("var p=document.getElementById('po').createSVGPoint();p.x=1e39") == "TypeError");
+    assert(throws("var p=document.getElementById('po').createSVGPoint();p.y=1e39") == "TypeError");
+    assert(Se("(function(){var m=" + M + ".scale(3e38);return isFinite(m.a);})()") == "true");
+    assert(Se("(function(){var m=" + M + ".scale(1e-50);return [m.a,m.d].join(',');})()") == "0,0");
+    // A matrix's own members are doubles in the browser and take 1e39
+    // without a throw; the float storage behind that is the gap the
+    // phase records, so only the throw side is pinned here.
+    assert(Se("(function(){var m=" + M + ";m.a=1e39;return 'took';})()") == "took");
+
     // What converts still converts: a numeric string, null and true.
     assert(six(call("scale", "'5'")) == "100,0,0,100,50,50");
     assert(six(call("scale", "null")) == "0,0,0,0,50,50");

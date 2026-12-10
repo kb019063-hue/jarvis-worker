@@ -45,8 +45,10 @@ tests' own `info` blocks before it was pinned.
 - **test262, whole suite:** the paired run over `annexB built-ins
   language` with frozen binaries reads **38,932 → 39,005 of 47,967
   (81.3%), 73 gained, 0 lost**: the same 73 (the set diff against the
-  targeted run is empty). Recorded in `docs/metrics.json` (`make metrics`
-  republishes `t262.full`).
+  targeted run is empty). Re-measured after merging main to `4e7f0229`:
+  the new main reproduces the 38,932 baseline to the test and the merged
+  tree reads 39,005, the same 73 gained and 0 lost. Recorded in
+  `docs/metrics.json` (`make metrics` republishes `t262.full`).
 - **Unit suites:** new `tests/suites/1013-iterator-windows-and-chunks-
   exist.cpp` pins the shapes, grouping and sliding, both undersized
   modes, the no-coercion validation and effect order, close-on-failure

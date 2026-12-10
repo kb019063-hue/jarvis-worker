@@ -32,7 +32,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <deque>
 #include <cstdlib>
 #include <sstream>
 #include <functional>
@@ -5047,35 +5046,7 @@ struct Matched {
     int layer{0};
     long specificity{0};
     const RawDeclaration* declaration{nullptr};
-    /// A `:host` rule of the element's own shadow tree (CSS Scoping 1 §3.3).
-    bool host{false};
 };
-
-// The specificity of a shadow tree's selector on its host, or -1 when it does
-// not match. CSS Shadow 1 §3.1 makes the rule style the host, and the DOM
-// matcher answers "never" for `:host` (src/dom/Selector.cpp), so the host's own
-// answer is made here, for the one shape a host can take: a single compound
-// that is `:host` or `:host(arg)` and nothing else. The layout resolver matches
-// the same shape (StyleResolver's host block). The specificity is the standard's:
-// a pseudo-class plus the argument's (Phase 909).
-long shadow_host_specificity(const Selector& sel, const Element& host) {
-    if (!sel.has_host || sel.parts.size() != 1) return -1;
-    const SimpleSelector& part = sel.parts[0];
-    if (!part.tag_name.empty() && part.tag_name != "*") return -1;
-    if (!part.id.empty() || !part.classes.empty() || !part.attributes.empty() || !part.attribute_matches.empty()) return -1;
-    if (part.pseudo_classes.size() != 1) return -1;
-    const PseudoClass& pc = part.pseudo_classes[0];
-    if (pc.is_pseudo_element || pc.name != "host") return -1;
-    if (!host.shadow_root()) return -1;
-    if (pc.compiled_arg) {
-        if (!pc.compiled_arg->matches(host)) return -1;
-    } else if (!pc.argument.empty()) {
-        SelectorList list;
-        if (pc.argument.size() > 512 || !SelectorList::parse(pc.argument, list) || !list.matches(host)) return -1;
-    }
-    const Specificity spec = sel.specificity();
-    return static_cast<long>(spec.ids) * 1000000L + static_cast<long>(spec.classes) * 1000L + spec.tags;
-}
 
 // ---------------------------------------------------------------------------
 // Media queries, as the cascade asks them
@@ -5644,27 +5615,6 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             }
         }
     }
-    // The host's own style takes the shadow tree's `:host` rules (CSS Shadow 1
-    // §3.1). They are the inner tree's, so for a normal declaration every
-    // declaration of the host's own document beats them whatever the
-    // specificity, and an !important one beats the document's (CSS Scoping 1
-    // §3.3): layer 1 and layer 6, with `host` set so the sort puts them first.
-    // The declarations are kept in a deque, whose elements do not move.
-    std::deque<RawDeclaration> host_declarations;
-    if (pseudo_element.empty() && element.shadow_root()) {
-        for (const StyleSheet& sheet : element.shadow_root()->parsed_stylesheets()) {
-            for (const auto& rule : sheet.rules) {
-                for (const auto& sel : rule.selectors) {
-                    const long specificity = shadow_host_specificity(sel, element);
-                    if (specificity < 0) continue;
-                    for (const auto& declaration : rule.declarations) {
-                        host_declarations.push_back({declaration.property, declaration.value, declaration.important});
-                        matched.push_back({declaration.important ? 6 : 1, specificity, &host_declarations.back(), true});
-                    }
-                }
-            }
-        }
-    }
     std::vector<RawDeclaration> inline_declarations;
     if (pseudo_element.empty()) {
         if (const std::string* inline_text = element.attribute("style")) {
@@ -5675,12 +5625,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
     std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {
-        if (a.layer != b.layer) return a.layer < b.layer;
-        // Within a layer the tree context comes before the specificity: the
-        // shadow tree's `:host` rule loses to the host's own document (CSS
-        // Scoping 1 §3.3), whatever its specificity.
-        if (a.host != b.host) return a.host && !b.host;
-        return a.specificity < b.specificity;
+        return a.layer != b.layer ? a.layer < b.layer : a.specificity < b.specificity;
     });
 
     for (const auto& entry : matched) {

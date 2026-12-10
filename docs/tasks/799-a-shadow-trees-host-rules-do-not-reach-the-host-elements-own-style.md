@@ -9,10 +9,9 @@ are both wrong, measured on 5 December 2026 while Phase 799 was counting `:host(
   jsdom 31.0.0 paint `rgb(2, 2, 2)` in both orders. CSS Shadow 1 §3.1: "The specificity of `:host()` is that of a
   pseudo-class, plus the specificity of its argument", which is what the script's matcher
   (`SelectorSpecificity::of_complex`) and Phase 799's `specificity_of` count.
-- ~~**`getComputedStyle(host)` does not see the shadow tree's rules at all.**~~ **Done in Phase 1022**
-  ([phase](docs/phases/1022-a-shadow-trees-host-rules-reach-the-host-style.md), [finding](docs/findings/1022-the-host-takes-its-shadow-rules.md)):
-  the host's computed style takes the shadow root's `:host` rules, as both references answer. Its shadow children's
-  inherited colour is still wrong, a separate inheritance defect (see the phase).
+- **`getComputedStyle(host)` does not see the shadow tree's rules at all.** It answers `rgb(0, 0, 0)` in both
+  orders, where both references answer `rgb(2, 2, 2)`: `compute_block` reads the document's sheets, and no sheet
+  of the shadow root.
 - **A `:host` rule in the document's own stylesheet is dropped.** The parser leaves such a selector with no parts,
   so `index_sheet` does not index it and `match_selector_impl` refuses it; and `:host` matches any element that
   has a shadow root, wherever the rule is. Both references match `:host` only in a shadow tree's stylesheet.

@@ -66,6 +66,12 @@ enum class Pseudo {
     /// argument. Selectors 4; the language is the nearest `lang` or
     /// `xml:lang` attribute on the element or an ancestor (Phase 735).
     Lang,
+    /// `:host` and `:host(...)`: the shadow host, from its own tree (CSS
+    /// Scoping 1 §3.2). A script query never matches it -- the host is not
+    /// in the tree a query walks, and it matched nothing before -- but the
+    /// computed cascade asks it of the host directly, with the argument
+    /// kept for the specificity §3.1 gives `:host()`.
+    Host,
     Never                       // a pseudo-element, or a state nothing here is ever in
 };
 
@@ -150,6 +156,18 @@ public:
     /// element is matched by everything else the selector says.
     long matching_specificity_for_pseudo(const Element& element, std::string_view pseudo_element,
                                          const Node* scope = nullptr) const;
+
+    /// For the cascade of a shadow host (CSS Scoping 1 §3.2): the
+    /// specificity of the most specific selector of the list that names
+    /// `:host` — or `:host(...)` — as its subject, with no combinators,
+    /// and whose every other part `element` matches, or -1 when there is
+    /// none. The `:host` pseudo-class itself is taken as matching (the
+    /// caller has established that the sheet belongs to `element`'s own
+    /// shadow tree) and its argument, a selector list, is asked of the
+    /// element like any other match; §3.1 gives `:host()` the specificity
+    /// of a pseudo-class plus its argument, which the static count below
+    /// already packs.
+    long matching_specificity_for_host(const Element& element) const;
 
     /// The descendants of `root` that match, in tree order; `root` itself is
     /// never among them. `first_only` stops at the first.

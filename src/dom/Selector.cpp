@@ -400,6 +400,12 @@ struct SelectorParser {
             {"link", Pseudo::Link}, {"any-link", Pseudo::Link}, {"hover", Pseudo::Hover}, {"active", Pseudo::Active},
             {"focus", Pseudo::Focus}, {"focus-visible", Pseudo::Focus}, {"focus-within", Pseudo::FocusWithin},
             {"target", Pseudo::Target}, {"defined", Pseudo::Defined},
+            // `:host`: the shadow host, from its own tree (CSS Scoping 1
+            // §3.2). It matches nothing a script query walks — the host is
+            // not in the shadow tree — and the computed cascade asks it of
+            // the host directly (matching_specificity_for_host, below),
+            // where the matcher is built with `host_context`.
+            {"host", Pseudo::Host},
             // States nothing is in here, and the old one-colon pseudo-elements.
             {"visited", Pseudo::Never}, {"indeterminate", Pseudo::Never}, {"default", Pseudo::Never},
             {"in-range", Pseudo::Never}, {"out-of-range", Pseudo::Never}, {"autofill", Pseudo::Never},
@@ -456,8 +462,19 @@ struct SelectorParser {
             out.kind = Pseudo::Lang;
             return parse_lang_range(out.lang_range);
         }
-        if (name == "dir" || name == "host" || name == "host-context" || name == "state") {
-            // `:host` and `:host-context` need a shadow tree this DOM does not
+        if (name == "host") {
+            // `:host( <compound-selector> )`: the shadow host with a
+            // condition on it (CSS Scoping 1 §3.2). The argument is kept as
+            // a selector list — §3.1 gives `:host()` the specificity of a
+            // pseudo-class plus its argument, which the static count packs
+            // through `PseudoPart::list` — and the matcher is told below
+            // whether the element may answer it.
+            out.kind = Pseudo::Host;
+            out.list = std::make_shared<SelectorList>();
+            return parse_list(*out.list, false, ')', false);
+        }
+        if (name == "dir" || name == "host-context" || name == "state") {
+            // `:host-context` needs a shadow tree this DOM does not
             // build for matching, `:state` needs custom states, and `:dir()`
             // is a direction question no oracle of this repository asks yet.
             // They stay "never matches", honestly.
@@ -789,6 +806,12 @@ bool language_range_matches(std::string_view range_lower, std::string_view lang_
 
 struct SelectorMatcher {
     const Node* scope;
+    /// Whether a `:host` pseudo-class may match: true only for the host
+    /// matcher `matching_specificity_for_host` builds, where the caller has
+    /// established that the sheet belongs to the element's own shadow tree.
+    /// A script query walks a tree the host is not in, so it never matches
+    /// there — and `:host` in a document's sheet styles nothing.
+    bool host_context{false};
 
     bool match_list(const SelectorList& list, const Element& element) const {
         for (const auto& complex : list.m_selectors) {
@@ -1005,6 +1028,7 @@ struct SelectorMatcher {
                 if (!element_language(element, lang)) return false;
                 return language_range_matches(part.lang_range, lang);
             }
+            case Pseudo::Host: return host_context;
             case Pseudo::Never: return false;
         }
         return false;
@@ -1088,6 +1112,40 @@ long SelectorList::matching_specificity(const Element& element, const Node* scop
     long most = -1;
     for (const auto& complex : m_selectors) {
         if (!matcher.match_complex(complex, complex.compounds.size() - 1, element, nullptr)) continue;
+        most = std::max(most, SelectorSpecificity::of_complex(complex));
+    }
+    return most;
+}
+
+long SelectorList::matching_specificity_for_host(const Element& element) const {
+    // CSS Scoping 1 §3.2: a `:host` rule of the shadow tree styles the host
+    // element. `:host` is the subject of its selector and the grammar gives
+    // it no combinators, so the one compound must name it, and every other
+    // part of the compound — a type, an id, a class, an attribute, another
+    // pseudo-class — must match the element. The `:host()` argument, a
+    // selector list, is asked of the element through the ordinary matcher
+    // (built without `host_context`, so `:host` inside it still matches
+    // nothing). §3.1: the specificity of `:host()` is that of a pseudo-class
+    // plus its argument, which is what the static count of the compound
+    // packs — the pseudo-class is one class, the argument is in
+    // `PseudoPart::list`.
+    SelectorMatcher matcher{nullptr, /*host_context=*/true};
+    long most = -1;
+    for (const auto& complex : m_selectors) {
+        if (!complex.combinators.empty() || complex.compounds.size() != 1) continue;
+        const auto& compound = complex.compounds[0];
+        if (!compound.pseudo_element.empty()) continue;
+        bool names_host = false;
+        for (const auto& pseudo : compound.pseudos) {
+            if (pseudo.kind != Pseudo::Host) continue;
+            names_host = true;
+            if (pseudo.list && !pseudo.list->matches(element)) {
+                names_host = false;
+                break;
+            }
+        }
+        if (!names_host) continue;
+        if (!matcher.match_compound(compound, element)) continue;
         most = std::max(most, SelectorSpecificity::of_complex(complex));
     }
     return most;

@@ -1,0 +1,123 @@
+// Phase 1018, finding 1018: the cascade `getComputedStyle` reads applies a
+// `:host` rule to the host element. The shadow tree's sheet — the `<style>` a
+// script puts in the tree the element roots — was collected for every element
+// inside the tree and for none of the host itself, and the script selector
+// parser took `:host` for a state nothing is ever in, so a rule that named the
+// host was dropped before any cascade could see it. The layout resolver
+// matched host rules (Phase 909 gave `:host()` its argument's specificity),
+// and the paint was right where the read-back was black: twelve hosts, and
+// ten of them read `rgb(0, 0, 0)` where Chromium 158 reads the colour of the
+// `:host` rule that wins (the task row, measured 8 December 2026).
+//
+// The oracle is the task row's table, measured against Chromium 158, and CSS
+// Scoping 1 §3.3 for the tree context: at an equal layer a normal declaration
+// of the document beats one of the tree, an `!important` one of the tree beats
+// one of the document, and the specificity settles rules of one tree against
+// each other — §3.1 gives `:host()` a pseudo-class plus its argument.
+TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
+    using namespace litebird;
+    TestPage page(TestPage::WithUrl{});
+    JsInterpreter& js = page.js;
+    js.load_page(
+        "<!doctype html><html><head><style>"
+        "#h4{color:rgb(9,0,0)} #h7{color:rgb(9,0,0)} #h6{color:rgb(3,0,0) !important}"
+        " :host{color:rgb(5,0,0) !important}"
+        "</style></head><body>"
+        "<div id=h1></div><div id=h2 class=k></div><div id=h3 class=k></div>"
+        "<div id=h4></div><div id=h5></div><div id=h6></div><div id=h7></div>"
+        "<div id=h9></div><div id=h10></div><div id=h11></div><div id=h12></div>"
+        "<div id=h14></div><div id=h15></div><div id=h16 class=k></div><div id=h17 class=k></div>"
+        "<div id=hd style=\"color:rgb(7,0,0)\"></div>"
+        "<script>"
+        "function tree(id, css, mode) {"
+        "  document.getElementById(id).attachShadow({mode: mode || 'open'}).innerHTML ="
+        "    '<style>' + css + '</style><span>s</span>';"
+        "}"
+        "tree('h1', ':host(div){color:rgb(1,0,0)} :host{color:rgb(2,0,0)}');"
+        "tree('h2', ':host{color:rgb(2,0,0)} :host(.k){color:rgb(1,0,0)} :host{color:rgb(3,0,0)}');"
+        "tree('h3', ':host(#h3.k){color:rgb(1,0,0)} :host(div){color:rgb(2,0,0)}');"
+        "tree('h4', ':host(#h4.k){color:rgb(1,0,0)}');"
+        "tree('h5', ':host{color:rgb(1,1,1)} :host{color:rgb(2,2,2)}');"
+        "tree('h6', ':host{color:rgb(2,0,0) !important}');"
+        "tree('h7', ':host{color:rgb(1,0,0)} :host{color:rgb(2,0,0) !important}');"
+        "tree('h10', ':host{color:rgb(2,0,0) !important}');"
+        "tree('h11', 'div{color:rgb(6,0,0)}');"
+        "tree('h12', ':host{color:rgb(2,0,0)}', 'closed');"
+        "tree('h14', ':host{color:rgb(8,0,0)}');"
+        "tree('h15', ':host{color:rgb(8,0,0)}');"
+        "tree('h16', ':host(.k){color:rgb(1,1,1)} :host(#h16.k){color:rgb(2,2,2)}');"
+        "tree('h17', ':host(#h17.k){color:rgb(2,2,2)} :host(.k){color:rgb(1,1,1)}');"
+        "</script></body></html>");
+    js.notify_document_loaded();
+    js.eval(R"JS(
+        var failures = [];
+        function ok(label, got, want) {
+            if (String(got) !== String(want)) failures.push(label + ': ' + got + ' != ' + want);
+        }
+        function color(id) { return getComputedStyle(document.getElementById(id)).color; }
+
+        // ---- the task row's table, line by line, the rules inside the tree ----
+        // Line 1: `:host(div)` (0,1,1) beats `:host` (0,1,0) in the tree's own sheet.
+        ok('line 1', color('h1'), 'rgb(1, 0, 0)');
+        // Line 2: `:host(.k)` (0,2,0) beats two bare `:host` rules, whatever the order.
+        ok('line 2', color('h2'), 'rgb(1, 0, 0)');
+        // Line 3: `:host(#h3.k)` (1,2,0) beats `:host(div)` (0,1,1).
+        ok('line 3', color('h3'), 'rgb(1, 0, 0)');
+        // Line 4: a normal rule of the document beats a normal rule of the tree,
+        // whatever the specificity — #h4 (1,0,0) over :host(#h4.k) (1,2,0).
+        ok('line 4', color('h4'), 'rgb(9, 0, 0)');
+
+        // ---- what the lines stand for ----
+        // Source order settles two rules of one tree at the same specificity.
+        ok('tree source order', color('h5'), 'rgb(2, 2, 2)');
+        // An !important declaration of the tree beats an !important one of the
+        // document (§3.3, the inner tree wins the important ones).
+        ok('tree important beats document important', color('h6'), 'rgb(2, 0, 0)');
+        // And it beats everything the document says normally: the tree's own
+        // source order still decides between the tree's two rules.
+        ok('tree important beats document normal', color('h7'), 'rgb(2, 0, 0)');
+        // The element's own inline style is the outer context: it wins a normal
+        // declaration, and loses an !important one to the tree (CSS Cascade 5
+        // §6.1 compares the tree context before what is attached to the element).
+        var h9 = document.getElementById('h9');
+        h9.style.color = 'rgb(4,0,0)';
+        ok('inline beats tree normal', color('h9'), 'rgb(4, 0, 0)');
+        var h10 = document.getElementById('h10');
+        h10.style.color = 'rgb(4,0,0) !important';
+        ok('inline important loses to tree important',
+           getComputedStyle(h10).color, 'rgb(2, 0, 0)');
+        // A rule of the tree that names no host styles the tree's contents, not
+        // the host: the host reads its default colour, not the rule's.
+        ok('a plain rule of the tree does not style the host', color('h11'), 'rgb(0, 0, 0)');
+        // A closed root styles the host exactly as an open one.
+        ok('closed root', color('h12'), 'rgb(2, 0, 0)');
+        // A sheet of the tree under a media query takes part when the query
+        // matches and stays out when it does not, like a document sheet: the
+        // owner element's attribute feeds the sheet's list (Phase 864).
+        document.getElementById('h14').shadowRoot.querySelector('style')
+            .setAttribute('media', '(min-width: 5000px)');
+        ok('tree sheet under a refusing query', color('h14'), 'rgb(0, 0, 0)');
+        document.getElementById('h15').shadowRoot.querySelector('style')
+            .setAttribute('media', '(min-width: 1px)');
+        ok('tree sheet under a matching query', color('h15'), 'rgb(8, 0, 0)');
+        // §3.1: the argument of :host() counts, whatever the order of the rules.
+        ok('argument specificity, first order', color('h16'), 'rgb(2, 2, 2)');
+        ok('argument specificity, second order', color('h17'), 'rgb(2, 2, 2)');
+        // A `:host` rule of the document styles nothing: the host is matched
+        // from its own tree, and the document has none of it. The head's
+        // `:host` is !important on purpose — had it matched, it would have
+        // beaten #hd's inline declaration and read rgb(5, 0, 0).
+        ok('a document :host rule styles nothing', color('hd'), 'rgb(7, 0, 0)');
+
+        // ---- the script matcher is where it was: a query walks a tree the
+        // host is not in, and `:host` matches nothing there ----
+        ok('querySelector :host', JSON.stringify(document.querySelector(':host')), 'null');
+        ok('querySelector div:host', JSON.stringify(document.querySelector('div:host')), 'null');
+        var threw = '';
+        try { document.querySelector(':host(1)'); } catch (e) { threw = e.name; }
+        ok('querySelector :host(1)', threw, 'SyntaxError');
+        ok('shadow querySelector :host',
+           JSON.stringify(document.getElementById('h1').shadowRoot.querySelector(':host')), 'null');
+    )JS");
+        assert(js.eval("failures.join('; ')").to_string().empty());
+}

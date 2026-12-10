@@ -5030,6 +5030,11 @@ struct Matched {
     int layer{0};
     long specificity{0};
     const RawDeclaration* declaration{nullptr};
+    /// True for a `:host` rule of the element's own shadow tree (CSS
+    /// Scoping 1 §3.3): at an equal layer the tree context is compared
+    /// before the specificity, the outer tree winning the normal
+    /// declarations and the inner tree the `!important` ones.
+    bool from_host_tree{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -5599,6 +5604,71 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             }
         }
     }
+
+    // The host element's own shadow tree speaks about it with `:host` rules
+    // (CSS Scoping 1 §3.2): the sheet a script put in the tree the element
+    // roots — a `<style>` in it, a `<link rel=stylesheet>` — is collected
+    // here, and only the selectors that name `:host` are matched, through
+    // `matching_specificity_for_host`. A rule of the shadow tree that names
+    // nothing of the host (`span { ... }`) styles the tree's own contents,
+    // not the host. The tree context the cascade compares before the
+    // specificity (CSS Scoping 1 §3.3) rides on `from_host_tree`: at an
+    // equal layer a normal declaration of the document beats one of the
+    // tree, an `!important` one of the tree beats one of the document, and
+    // the specificity settles rules of one tree against each other — which
+    // is why the host rules are pushed at the document's own layers and not
+    // ones of their own.
+    if (pseudo_element.empty() && !element.is_foreign()) {
+        if (const auto& shadow = element.shadow_root()) {
+            std::function<void(const std::vector<SheetRulePtr>&, int)> walk_host =
+                [&](const std::vector<SheetRulePtr>& rules, int layer) {
+                    for (const auto& rule : rules) {
+                        if (!rule) continue;
+                        if (rule->is_media()) {
+                            if (media_rule_matches(*rule, viewport_width, viewport_height)) walk_host(rule->children, layer);
+                            continue;
+                        }
+                        if (rule->is_container()) {
+                            if (container_rule_matches(realm, *rule, element)) walk_host(rule->children, layer);
+                            continue;
+                        }
+                        if (!rule->is_style_or_media()) continue;
+                        const long specificity = rule->selector.matching_specificity_for_host(element);
+                        if (specificity < 0) continue;
+                        for (const auto& declaration : rule->declarations) {
+                            matched.push_back({declaration.important ? 5 : 1, specificity, &declaration, true});
+                        }
+                    }
+                };
+            for_each_descendant(*shadow, [&](Node& node) {
+                Element* owner = nullptr;
+                if (is_html_element(node, "style")) {
+                    owner = &static_cast<Element&>(node);
+                } else if (is_html_element(node, "link")) {
+                    auto& link = static_cast<Element&>(node);
+                    if (DocumentStyles::is_stylesheet_rel(link.get_attribute("rel"))) owner = &link;
+                }
+                if (!owner) return true;
+                std::shared_ptr<ParsedSheet> sheet = sheet_of(realm, *owner);
+                if (!sheet) return true;
+                if (part.is_disabled(sheet.get())) return true;
+                // The owner's `media` attribute feeds the sheet's list, the
+                // way the document's sheets get it above (Phase 864), so a
+                // sheet under a query the window refuses is out of the
+                // cascade here too.
+                if (auto found = part.sheet_objects.find(owner); found != part.sheet_objects.end() && found->second.sheet) {
+                    const std::string attr = owner->get_attribute("media");
+                    if (attr != found->second.media_attr_seen) {
+                        found->second.sheet->media_text = attr;
+                        found->second.media_attr_seen = attr;
+                    }
+                }
+                if (!media_text_matches(sheet->media_text)) return true;
+                walk_host(sheet->rules, 1);
+                return true;
+            });
+        }
+    }
     std::vector<RawDeclaration> inline_declarations;
     if (pseudo_element.empty()) {
         if (const std::string* inline_text = element.attribute("style")) {
@@ -5609,7 +5679,17 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
     std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {
-        return a.layer != b.layer ? a.layer < b.layer : a.specificity < b.specificity;
+        if (a.layer != b.layer) return a.layer < b.layer;
+        if (a.from_host_tree != b.from_host_tree) {
+            // CSS Scoping 1 §3.3, at an equal layer: for a normal
+            // declaration the outer tree wins, for an `!important` one the
+            // inner tree wins — the host-tree rule sorts first in the one
+            // case and last in the other, and every other comparison is as
+            // it was.
+            const bool important = a.layer >= 3;
+            return important ? b.from_host_tree : a.from_host_tree;
+        }
+        return a.specificity < b.specificity;
     });
 
     for (const auto& entry : matched) {

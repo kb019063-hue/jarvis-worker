@@ -33,8 +33,10 @@ parse, `Proxy` traps the engine does not have).
 
 **Still open:** `Iterator.prototype.includes` and `.join` (26 tests, same
 oracle); `Promise.allKeyed`/`allSettledKeyed` (undefined in Chromium too).
-`windows` and `chunks` moved to their own task ([1013](1013-iterator-windows-and-chunks-exist.md)):
-73 tests, no oracle anywhere yet — Chromium 158 answers `undefined`.
+`windows` and `chunks` moved to their own task ([1013](1013-iterator-windows-and-chunks-exist.md))
+and are done in Phase 1013 ([phase](../phases/1013-iterator-prototype-windows-and-iterator-prototype-chunks-exist.md)):
+73 tests, no oracle anywhere — Chromium 158 answers `undefined` — so the
+Stage 4 proposal text led instead.
 
 ## Files
 

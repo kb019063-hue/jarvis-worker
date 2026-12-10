@@ -1151,8 +1151,18 @@ rehead)
   fi ;;
 
 between)
-  # With no watch on, each agent merges its own pull request when
-  # `check_pr.py merge N` says "ready": main in the head, every job passed on
+  # Since 10 December 2026 nobody merges their own pull request: everything
+  # lands through a watch, and what stands between two watches of this
+  # session is the other landing session's lots and its own pull request.
+  # Each is read here: a member of a lot by the lot's run and, for the last,
+  # by the tree that run passed on; a merge by its agent is `!!` when the
+  # head had the rule (its tools/ci/check_pr.py has NOBODY_MERGES, so its own
+  # `merge N` said "do not merge"), and `ok` with that said when the head was
+  # older than the rule and was still told "ready". What follows is how it
+  # was until then, and still what is asked of such an older head.
+  #
+  # With no watch on, each agent merged its own pull request when
+  # `check_pr.py merge N` said "ready": main in the head, every job passed on
   # that commit. Nothing but that command asks, and GitHub's rule wants the
   # two checks on the head and no more (it cannot want main in the branch: a
   # lot of several pull requests could not land). So the landing session
@@ -1179,6 +1189,30 @@ between)
     p1="$(git rev-parse "$m^1")"; p2="$(git rev-parse -q --verify "$m^2")"
     what="$(git log -1 --format=%s "$m" | grep -o '#[0-9]*' | head -1) $(git log -1 --format=%cd --date=format:'%d %H:%M' "$m")"
     [ -n "$p2" ] || { echo "!! ${m:0:7} $what: a commit straight on main, no merge: $(git log -1 --format=%s "$m" | cut -c1-70)"; bad=1; continue; }
+    text="$(git log -1 --format=%B "$m")"
+    by="$(echo "$text" | grep -o 'Landed by the landing session ([A-Za-z]*)' | head -1 | sed 's/.*(//; s/)//')"
+    if [ -n "$by" ] && echo "$text" | grep -q 'of this lot (' && echo "$text" | grep -q 'in one CI run on [0-9a-f]\{7,40\}'; then
+      # A member of a lot, landed by a landing session as it was: main is not
+      # in its head and its own run is the short one, both by design. What is
+      # asked is the lot's run, on the commit the text names, and of the last
+      # member that main got the tree that run passed on.
+      lot="$(echo "$text" | grep -o 'in one CI run on [0-9a-f]\{7,40\}' | head -1 | sed 's/.* //')"
+      members="$(echo "$text" | grep -o 'of this lot ([^)]*)' | head -1 | sed 's/of this lot //')"
+      full="$(git rev-parse -q --verify "$lot^{commit}" 2>/dev/null)"
+      [ -n "$full" ] || { timeout 60 git fetch -q origin "$lot" 2>/dev/null; full="$(git rev-parse -q --verify "$lot^{commit}" 2>/dev/null)"; }
+      lruns="$(runs_of "${full:-$lot}")"; why=""
+      case "$lruns" in *failure*|*timed_out*|*cancelled*|*in_progress*|*queued*|*skipped*|"") why="the lot's run on ${lot:-a commit the text does not name}: ${lruns:-no check runs}" ;; esac
+      if echo "$text" | grep -q 'the last of this lot'; then
+        if [ -z "$full" ]; then why="${why:+$why; }the lot's commit $lot is not to be had, so the tree is not compared"
+        elif [ "$(git rev-parse "$m^{tree}")" != "$(git rev-parse "$full^{tree}")" ]; then why="${why:+$why; }main's tree after it is not the tree of $lot, which the lot's run passed on"; fi
+        last=", the last: main's tree after it is the tree of $lot"
+      else last=""; fi
+      if [ -n "$why" ]; then echo "!! $what ${p2:0:7}: landed by $by in the lot $members: $why"; bad=1
+      else echo "ok $what ${p2:0:7}: landed by $by in the lot $members, whose run on $lot passed ($lruns)$last"; fi
+      continue
+    fi
+    # A watch's own pull request: its merge says so in the first line of its text.
+    own_watch=""; echo "$text" | sed -n 3p | grep -q -E '^(WATCH:|The watch of )' && own_watch=1
     runs="$(runs_of "$p2")"; why=""; meant=""
     if ! git merge-base --is-ancestor "$p1" "$p2"; then
       behind="$(git rev-list --count "$p2..$p1")"; base="$(git merge-base "$p1" "$p2")"
@@ -1213,12 +1247,22 @@ between)
     fi
     own=""; [ -z "$why$meant" ] || own="$(runs_of "$m")"
     case "$meant:$own" in ?*:*failure*|?*:*timed_out*|?*:*cancelled*) why="$meant, and main's own run, the first on that tree, did not pass" ;; esac
+    # Who merged it. Not a landing session, and not a watch's own: its agent.
+    who=""
+    if [ -n "$own_watch" ]; then who="; a watch's own pull request"
+    elif [ -z "$by" ]; then
+      if git show "$p2:tools/ci/check_pr.py" 2>/dev/null | grep -q '^NOBODY_MERGES = '; then
+        why="${why:+$why; }merged by its agent at $(git log -1 --format=%cd --date=format:'%H:%M:%S' "$m") UTC, and nobody merges their own pull request since 10 December 2026: its head had that rule, and its own \`merge N\` said \"do not merge\" (\`watch.sh rule N FILE\`)"
+      else
+        who="; merged by its agent, on a head older than the rule of 10 December 2026 (its own \`merge N\` still said \"ready\"): it is tried in the browser like one of a lot"
+      fi
+    fi
     if [ -n "$why" ]; then
       echo "!! $what ${p2:0:7}: $why. main's own run on ${m:0:7}: $own"; bad=1
     elif [ -n "$meant" ]; then
-      echo "ok $what ${p2:0:7}: $meant: \`merge N\` asks no new run for that. On the head: $runs; main's own run on ${m:0:7}: ${own:-none yet}"
+      echo "ok $what ${p2:0:7}: $meant: \`merge N\` asks no new run for that. On the head: $runs; main's own run on ${m:0:7}: ${own:-none yet}$who"
     else
-      echo "ok $what ${p2:0:7}: main in the head, the merge's tree is the head's; $runs"
+      echo "ok $what ${p2:0:7}: main in the head, the merge's tree is the head's; $runs$who"
     fi
   done
   exit $bad ;;

@@ -826,15 +826,16 @@ inline std::string canonicalize_calc(const std::string& text) {
 // folded (`min(2px + 1px, 4em)` is `min(3px, 4em)`); on its own it is written
 // without a calc() (`calc(min(10px, 2em))` is `min(10px, 2em)`), and beside
 // units it sorts last (`calc(1px + min(10px, 2em))`). Only one such function
-// is allowed in a sum, with a coefficient of one.
+// is allowed in a sum, with a coefficient of one. An isolated comparison
+// function multiplied or divided by numbers is kept as a product with the
+// folded scalar first (`calc(min(10px, 2em) * 2)` becomes
+// `calc(2 * min(10px, 2em))`); a coefficient of one drops the product.
 //
 // Not rewritten: `out` is left alone and the function returns false, so the
 // caller keeps the text as it was written. That is: a value that uses var(),
 // a product of two lengths, a division by zero, a bare number, a form both
-// references refuse (`10px+2em`, `-(1px + 2em)`), two min()s in one sum, a
-// min() multiplied by a number (`calc(min(10px, 2em) * 2)`, which the
-// references write `calc(2 * min(10px, 2em))`: not measured in this form), and
-// a min() subtracted (`calc(1px - min(10px, 2em))`, kept as written; the
+// references refuse (`10px+2em`, `-(1px + 2em)`), two min()s in one sum,
+// products with comparison functions inside a sum, and a min() subtracted (`calc(1px - min(10px, 2em))`, kept as written; the
 // references also write it as written).
 //
 // Left as written, because the two references disagree there: a number of
@@ -1032,6 +1033,26 @@ inline bool linearize(const CalcNode& node, Linear& out) {
     return false;
 }
 
+// A comparison function multiplied or divided only by numbers. Do not fold
+// a sum of functions into one coefficient: CSSOM keeps those terms separate.
+inline bool comparison_product_only(const CalcNode& node) {
+    switch (node.kind) {
+        case CalcNode::Number: return true;
+        case CalcNode::Invert:
+            return node.children.size() == 1 && node.children.front().kind == CalcNode::Number;
+        case CalcNode::Product:
+            for (const auto& child : node.children) {
+                if (!comparison_product_only(child)) return false;
+            }
+            return true;
+        case CalcNode::Function:
+            if (node.function == "calc" && node.children.size() == 1)
+                return comparison_product_only(node.children.front());
+            return node.function == "min" || node.function == "max" || node.function == "clamp";
+        default: return false;
+    }
+}
+
 // The functions a folded value may contain: calc(), min(), max() and clamp().
 inline bool only_math_functions(const CalcNode& node) {
     if (node.kind == CalcNode::Function && node.function != "calc" && node.function != "min" &&
@@ -1090,6 +1111,13 @@ inline bool canonicalize_calc_folded(const std::string& text, std::string& out) 
     calc_detail::Linear value;
     if (!calc_detail::linearize(root, value)) return false;
     if (calc_detail::is_pure_number(value)) return false;
+    if (is_calc && value.size() == 1 && calc_detail::is_function_term(value.begin()->first) &&
+        value.begin()->second != 1.0 && calc_detail::comparison_product_only(root)) {
+        std::string coefficient;
+        if (!calc_detail::folded_number(value.begin()->second, coefficient)) return false;
+        out = "calc(" + coefficient + " * " + value.begin()->first.substr(1) + ")";
+        return true;
+    }
     std::string body;
     if (!calc_detail::body_text(value, body)) return false;
     // A value that is one min()/max()/clamp() is written without a calc().

@@ -22,4 +22,13 @@ lost. What is left of `content`:
 The last two are kept in a `style` attribute and in a rule alike (the
 rule's `cssText` has them), and computed.
 
-**Still open:** the table.
+Phase 1036 resolves `none` on elements and computes string-only lists and
+plain lowercase ASCII `attr(name)` values (including missing attributes) on
+elements and `::before`/`::after`. The declared value is unchanged. On a
+336-line independent trial Chromium disagreements fell from 150 to 18, with
+none lost; see [phase 1036](docs/phases/1036-computed-content-strings.md).
+
+**Still open:** the other rows of the table, including URL serialization,
+slash spacing and invalid declaration rejection; also mixed counter/URL/string
+lists, alternative text, replacement-element/pseudo inheritance and
+typed/fallback or escaped-name `attr()` values.

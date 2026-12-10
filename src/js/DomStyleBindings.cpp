@@ -1506,6 +1506,57 @@ bool canonical_content_strings(const std::string& value, std::string& out) {
     return true;
 }
 
+// Resolve the conservative string/attr-only computed-content grammar.  Do not
+// rewrite a partial value: counters, typed attr(), fallback syntax and the
+// alternative-text grammar need their own parsing and keep their former value.
+bool computed_content_text(const Element& element, const std::string& value, std::string& out) {
+    std::string encoded;
+    std::size_t at = 0;
+    bool any = false;
+    while (at < value.size()) {
+        while (at < value.size() && is_ascii_space(value[at])) ++at;
+        if (at == value.size()) break;
+        if (value[at] == '\'' || value[at] == '"') {
+            const std::size_t start = at;
+            const char quote = value[at++];
+            while (at < value.size()) {
+                const char c = value[at++];
+                if (c == quote) break;
+                if (c == '\\' && at < value.size()) ++at;
+            }
+            std::string token;
+            if (!canonical_content_strings(value.substr(start, at - start), token)) return false;
+            encoded += token.substr(1, token.size() - 2);
+        } else if (value.compare(at, 5, "attr(") == 0) {
+            const std::size_t close = value.find(')', at + 5);
+            if (close == std::string::npos) return false;
+            const std::string name = trim(value.substr(at + 5, close - at - 5));
+            // Only plain, lower-case ASCII attribute names. Escaped names,
+            // namespaces and modern attr() types are deliberately left alone.
+            if (name.empty() || !(name[0] == '_' || (name[0] >= 'a' && name[0] <= 'z'))) return false;
+            for (char c : name)
+                if (!(c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
+            const std::string text = element.get_attribute(name);
+            const char* digits = "0123456789abcdef";
+            for (unsigned char c : text) {
+                if (c == 0) encoded += "\xef\xbf\xbd"; // CSSOM serializes NUL as U+FFFD.
+                else if (c == '"' || c == '\\') { encoded += '\\'; encoded += static_cast<char>(c); }
+                else if (c < 0x20 || c == 0x7f) {
+                    encoded += '\\';
+                    if (c >= 16) encoded += digits[c >> 4];
+                    encoded += digits[c & 15];
+                    encoded += ' ';
+                } else encoded += static_cast<char>(c);
+            }
+            at = close + 1;
+        } else return false;
+        any = true;
+    }
+    if (!any) return false;
+    out = '"' + encoded + '"';
+    return true;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
@@ -7043,7 +7094,13 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // CSS Generated Content 3 §1: `normal` "computes to `none` for ::before
     // and ::after pseudo-elements". A generated box that no rule names has no
     // content of its own, and says so.
-    if (name == "content" && block.generated && ascii_lower(trim(value)) == "normal") return "none";
+    if (name == "content") {
+        const std::string keyword = ascii_lower(trim(value));
+        if (block.generated && keyword == "normal") return "none";
+        if (!block.generated && keyword == "none") return "normal";
+        std::string text;
+        if (computed_content_text(*from, value, text)) return text;
+    }
     if (name == "mask-repeat") {
         // Explicit inherit takes the parent's computed list, not its authored
         // list: that list may already have been trimmed to the parent's images.

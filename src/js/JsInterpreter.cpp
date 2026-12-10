@@ -1168,6 +1168,7 @@ void JsInterpreter::init_builtins() {
         m_global_env->define("OffscreenCanvasRenderingContext2D", dom_realm.ctor("OffscreenCanvasRenderingContext2D"));
         m_global_env->define("Path2D", dom_realm.ctor("Path2D"));
         m_global_env->define("ImageData", dom_realm.ctor("ImageData"));
+        m_global_env->define("TextMetrics", dom_realm.ctor("TextMetrics"));
         // The event family of a DedicatedWorkerGlobalScope: the base pair every
         // event-target interface inherits (`WebSocket.prototype` reaches
         // EventTarget.prototype here since Phase 756, but the realm had no

@@ -60,7 +60,9 @@ WANTED = {"Build & unit tests", "Documentation shape"}
 # December 2026, a commit status that no run of a pull request gives and that
 # a watch gets for a head right before it lands it. With it GitHub refuses a
 # merge that is not a watch's. It is the person's to add, as the rule was;
-# `--gate` says where, and how it is taken out again.
+# `--gate` says where, and how it is taken out again. The person added it on
+# 10 December 2026 at 03:20 UTC (the ruleset's `updated_at`), with GitHub
+# Actions as its source, and this has said "with the gate" since.
 GATE = "Lands through a watch"
 HOW_GATE = """The gate: so that GitHub merges a head for a watch only (tools/ci/gate.py).
 

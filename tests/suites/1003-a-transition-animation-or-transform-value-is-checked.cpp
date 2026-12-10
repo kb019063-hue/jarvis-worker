@@ -6,7 +6,8 @@
 // the accepted `animation` shorthand's text and its `length` (jsdom writes one
 // entry per longhand with the name first, Chromium eleven characters of fully
 // spelled single-animation and counts ten longhands), `transition-property:
-// all, none` (jsdom takes it, Chromium refuses), `animation-name: "str"`, the
+// all, none` (jsdom takes it, Chromium refuses), a string `animation-name`
+// (jsdom writes the string, Chromium the escaped identifier), the
 // `step-start` keyword (jsdom rewrites it `steps(1, start)`), `linear(0, 1)`
 // (Chromium writes `linear(0 0%, 1 100%)`), and how many entries one comma
 // item of `animation-delay` counts — that one is graded on its value alone.
@@ -262,5 +263,53 @@ TEST(a_transition_animation_or_transform_value_is_checked_against_its_grammar) {
                "1s steps(3)/5 1s steps(3)/5 1s steps(3)/5 1s steps(3)/5");
         assert(js.eval("paths('transform', 'translate(10px 5px)')").to_string() ==
                "/0 /0 /0 /0");
+    }
+
+    // A declaration the grammar accepts is kept -- the priority question a
+    // review of Chromium 158 against main asks at every door, naming four
+    // declarations this grammar used to drop (a bare zero angle, a math
+    // time, a string keyframes name). The bare zero reads `0deg` and a bare
+    // zero length `0px` in a transform; a math time folds the way both
+    // references write it; a string name keeps its content (its text is the
+    // REFSDIFF above, so only its priority and the empty string's refusal
+    // are pinned).
+    {
+        js.eval(R"JS(
+            function pri(prop, value) {
+                d.style.cssText = '';
+                d.style.setProperty(prop, value, 'important');
+                return d.style.getPropertyPriority(prop) + '/' + d.style.getPropertyValue(prop);
+            }
+        )JS");
+        assert(js.eval("pri('transform', 'rotate(0)')").to_string() == "important/rotate(0deg)");
+        assert(js.eval("pri('transform', 'rotate(-0)')").to_string() == "important/rotate(0deg)");
+        assert(js.eval("pri('transform', 'rotate(0.0)')").to_string() == "important/rotate(0deg)");
+        assert(js.eval("pri('transform', 'skew(0)')").to_string() == "important/skew(0deg)");
+        assert(js.eval("pri('transform', 'skewX(0)')").to_string() == "important/skewX(0deg)");
+        assert(js.eval("pri('transform', 'rotate3d(0, 0, 1, 0)')").to_string() ==
+               "important/rotate3d(0, 0, 1, 0deg)");
+        assert(js.eval("pri('transform', 'rotate(0) translate(0)')").to_string() ==
+               "important/rotate(0deg) translate(0px)");
+        assert(js.eval("pri('transform', 'translate(0)')").to_string() == "important/translate(0px)");
+        assert(js.eval("pri('transform', 'rotate(0.5)')").to_string() == "/");
+        assert(js.eval("pri('transition-duration', 'calc(1s + 1s)')").to_string() ==
+               "important/calc(2s)");
+        assert(js.eval("pri('transition-duration', 'min(1s, 2s)')").to_string() ==
+               "important/calc(1s)");
+        assert(js.eval("pri('transition-duration', 'max(1s, 2s)')").to_string() ==
+               "important/calc(2s)");
+        assert(js.eval("pri('transition-duration', 'clamp(1s, 2s, 3s)')").to_string() ==
+               "important/calc(2s)");
+        assert(js.eval("pri('animation-duration', 'calc(2s + 1s)')").to_string() ==
+               "important/calc(3s)");
+        assert(js.eval("pri('animation-delay', 'calc(1s)')").to_string() == "important/calc(1s)");
+        assert(js.eval("pri('transition-delay', 'calc(1s)')").to_string() == "important/calc(1s)");
+        assert(js.eval("pri('transition', 'calc(1s + 1s) all')").to_string() == "important/calc(2s)");
+        assert(js.eval("pri('transition', 'all calc(1s)')").to_string() == "important/calc(1s)");
+        assert(js.eval("pri('transition-duration', 'calc(2px)')").to_string() == "/");
+        assert(js.eval("pri('transition-duration', 'calc(1s + 1px)')").to_string() == "/");
+        assert(js.eval("pri('animation-name', '\"a b\"').split('/')[0]").to_string() == "important");
+        assert(js.eval("pri('animation-name', '\"\"')").to_string() == "/");
+        assert(js.eval("pri('transition-property', '\"x\"')").to_string() == "/");
     }
 }

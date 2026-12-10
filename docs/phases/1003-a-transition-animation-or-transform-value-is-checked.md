@@ -79,7 +79,19 @@ all, none`, `animation-name: "str"`, the `step-start` keyword, `linear(0, 1)`,
 and how many entries one comma item of `animation-delay` counts. The routed
 `-webkit-` spellings fail and read exactly as the base names do.
 
-`make test` passes all 930 engine suites. The measured-answer lanes stay
-exact at their recorded counts — `diff-computed` 13, `diff-style-api` 7,
-`diff-values` 602 — `diff-selectors` finds no disagreement, and `make
-reftests` records exactly its 140 pairs: nothing this changes was painted.
+`make test` passes all 946 engine suites and the 114 cross-origin checks.
+The measured-answer lanes stay exact at their recorded counts --
+`diff-computed` 13, `diff-style-api` 7, `diff-values` 200 --
+`diff-selectors` finds no disagreement, and `make reftests` records exactly
+its 140 pairs: nothing this changes was painted.
+
+A second review (Chromium 158 against main) named four declarations this
+grammar dropped and both references keep, at three doors each -- `transform:
+rotate(0)`, `transition-duration: calc(1s + 1s)`, `animation-name: "a b"`,
+`animation-duration: calc(2s + 1s)` -- and the one line each loss cost,
+`getPropertyPriority`. All four are kept now: a bare zero angle reads `0deg`
+(and a bare zero length `0px` in a transform), a math time reads the folded
+form both references write (the fold Phase 932 measured for lengths, now
+folding times in their own space), and a string keyframes name is the
+nonempty string it spells. Wider again, 37 cases: every answer the two
+references agree on is the answer here.

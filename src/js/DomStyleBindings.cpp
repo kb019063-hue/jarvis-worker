@@ -1511,7 +1511,8 @@ bool canonical_content_strings(const std::string& value, std::string& out) {
 bool normalize_transform_value(const std::string& text, std::string& out);
 bool normalize_transition_value(const std::string& text, std::string& out);
 bool normalize_animation_value(const std::string& text, std::string& out);
-bool normalize_ident_list(const std::string& text, std::string& out, bool allow_all, bool preserve_case);
+bool normalize_ident_list(const std::string& text, std::string& out, bool allow_all, bool preserve_case,
+                          bool allow_string = false);
 bool normalize_time_list(const std::string& text, std::string& out, bool non_negative, bool allow_auto = false);
 bool normalize_easing_list(const std::string& text, std::string& out);
 bool normalize_count_list(const std::string& text, std::string& out);
@@ -1578,7 +1579,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "transition") return normalize_transition_value(value, out);
     if (property == "animation") return normalize_animation_value(value, out);
     if (property == "transition-property") return normalize_ident_list(value, out, true, false);
-    if (property == "animation-name") return normalize_ident_list(value, out, false, true);
+    if (property == "animation-name") return normalize_ident_list(value, out, false, true, true);
     if (property == "transition-duration") return normalize_time_list(value, out, true);
     if (property == "animation-duration") return normalize_time_list(value, out, true, true);
     if (property == "transition-delay" || property == "animation-delay") {
@@ -1848,8 +1849,16 @@ bool normalize_css_angle(const std::string& text, std::string& out) {
     double number = 0;
     if (!parse_css_number(lower, at, number)) return false;
     const std::string unit = lower.substr(at);
+    if (unit.empty()) {
+        // A bare zero is the zero angle and keeps the canonical form both
+        // references write (`rotate(0)` reads `rotate(0deg)`); a bare
+        // nonzero number is not an angle at all.
+        if (number != 0) return false;
+        out = "0deg";
+        return true;
+    }
     if (unit != "deg" && unit != "rad" && unit != "grad" && unit != "turn") return false;
-    out = format_number(number) + unit;
+    out = format_number(number == 0 ? 0.0 : number) + unit;
     return true;
 }
 
@@ -1866,6 +1875,83 @@ bool normalize_number_token(const std::string& text, std::string& out) {
     double number = 0;
     if (!parse_css_number(lower, at, number) || at != lower.size()) return false;
     out = format_number(number);
+    return true;
+}
+
+// A CSS `<string>`: a quoted token whose escapes are read to their content
+// and written back as a double-quoted string. The content must not be empty
+// -- the empty string is no keyframes name, and both references refuse
+// `animation-name: ""`.
+bool is_css_string_token(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    if (trimmed.size() < 2) return false;
+    const char quote = trimmed.front();
+    if ((quote != '"' && quote != '\'') || trimmed.back() != quote) return false;
+    std::string body;
+    for (std::size_t i = 1; i + 1 < trimmed.size(); ++i) {
+        char c = trimmed[i];
+        if (c == '\\' && i + 2 < trimmed.size()) {
+            body += trimmed[i + 1];
+            ++i;
+            continue;
+        }
+        if (c == quote || c == '\n' || c == '\r') return false;
+        body += c;
+    }
+    if (body.empty()) return false;
+    out = "\"";
+    for (const char c : body) {
+        if (c == '"' || c == '\\') out += '\\';
+        out += c;
+    }
+    out += "\"";
+    return true;
+}
+
+// A math function in a `<time>` slot: calc() and its min()/max()/clamp()
+// wrappers over times (`calc(1s + 1s)`, `min(1s, 2s)`). The contents must be
+// times and arithmetic -- `calc(2px)` is not a time -- and the echo is the
+// folded form both references write (Phase 932's calc fold); a form that
+// fold does not cover keeps its text.
+bool normalize_math_time(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    const std::string lower = ascii_lower(trimmed);
+    if (!is_function_value(lower, "calc") && !is_function_value(lower, "min") &&
+        !is_function_value(lower, "max") && !is_function_value(lower, "clamp")) {
+        return false;
+    }
+    if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) {
+        out = trimmed;
+        return true;
+    }
+    const std::size_t open = lower.find('(');
+    const std::size_t close = lower.rfind(')');
+    if (open == std::string::npos || close == std::string::npos || close < open) return false;
+    const std::string body = lower.substr(open + 1, close - open - 1);
+    std::size_t i = 0;
+    while (i < body.size()) {
+        const char c = body[i];
+        if (is_ascii_space(c)) {
+            ++i;
+            continue;
+        }
+        if (c == '+' || c == '-' || c == '*' || c == '/' || c == '(' || c == ')' || c == ',') {
+            ++i;
+            continue;
+        }
+        double number = 0;
+        std::size_t next = i;
+        if (parse_css_number(body, next, number)) {
+            const std::size_t unit_at = next;
+            while (next < body.size() && body[next] >= 'a' && body[next] <= 'z') ++next;
+            const std::string unit = body.substr(unit_at, next - unit_at);
+            if (!unit.empty() && unit != "s" && unit != "ms") return false;
+            i = next;
+            continue;
+        }
+        return false;   // px, em, %, or any word that is not a time unit
+    }
+    if (!litebird::canonicalize_calc_folded(lower, out)) out = trimmed;
     return true;
 }
 
@@ -2022,7 +2108,7 @@ const TransformFnSpec kTransformFns[] = {
     {"perspective", 1, 1, "L"},
 };
 
-bool transform_function_valid(const std::string& text) {
+bool transform_function_valid(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
     const std::string lower = ascii_lower(trimmed);
     const std::size_t open = lower.find('(');
@@ -2035,6 +2121,11 @@ bool transform_function_valid(const std::string& text) {
         if (static_cast<int>(parts.size()) < spec.min_args || static_cast<int>(parts.size()) > spec.max_args) {
             return false;
         }
+        // The read-back is the list with each argument canonical: a bare
+        // zero angle is `0deg`, a bare zero length is `0px`, and numbers
+        // are written the way numbers are written -- the same text both
+        // references give back.
+        std::string arg_text;
         for (std::size_t i = 0; i < parts.size(); ++i) {
             std::string canon;
             switch (spec.kinds[i]) {
@@ -2046,13 +2137,18 @@ bool transform_function_valid(const std::string& text) {
                     if (!arg.empty() && arg.back() == '%') {
                         std::size_t at = 0;
                         double number = 0;
-                        if (!parse_css_number(ascii_lower(arg), at, number) || ascii_lower(arg).substr(at) != "%") return false;
+                        const std::string lower_arg = ascii_lower(arg);
+                        if (!parse_css_number(lower_arg, at, number) || lower_arg.substr(at) != "%") return false;
+                        canon = format_number(number == 0 ? 0.0 : number) + "%";
                     } else if (!normalize_length(arg, canon)) {
                         return false;
                     }
                 }
             }
+            if (!arg_text.empty()) arg_text += ", ";
+            arg_text += canon;
         }
+        out = trimmed.substr(0, open) + "(" + arg_text + ")";
         return true;
     }
     return false;
@@ -2083,6 +2179,20 @@ bool single_transition_parts(const std::string& text, std::string& prop, std::st
         // A CSS-wide keyword can only be the entire shorthand, handled by the
         // caller; it is not a transition property beside other tokens.
         if (is_global_keyword(pl)) return false;
+        if (normalize_math_time(trim(part), canon)) {
+            // A math time (`calc(1s + 1s)`) is never read as negative:
+            // duration first, then delay.
+            if (!dur_seen) {
+                dur = canon;
+                dur_seen = true;
+            } else if (!del_seen) {
+                del = canon;
+                del_seen = true;
+            } else {
+                return false;
+            }
+            continue;
+        }
         if (normalize_css_time(pl, false, canon)) {
             // The first nonnegative time is duration; a negative time can
             // only be delay. The duration and delay may appear in either
@@ -2154,6 +2264,10 @@ bool single_animation_valid(const std::string& text) {
             times = 1;
             continue;
         }
+        if (normalize_math_time(trim(part), canon)) {
+            if (++times > 2) return false;
+            continue;
+        }
         if (normalize_css_time(pl, false, canon)) {
             if (++times > 2) return false;
             continue;
@@ -2184,7 +2298,10 @@ bool single_animation_valid(const std::string& text) {
             play_seen = true;
             continue;
         }
-        if (!name_seen && (pl == "none" || is_css_ident_token(pl))) {
+        if (!name_seen && (pl == "none" || is_css_ident_token(pl) ||
+                           is_css_string_token(trim(part), canon))) {
+            // A keyframes name is an identifier or a nonempty string
+            // (CSS Animations 1 §3: a `<string>` names keyframes too).
             name_seen = true;
             continue;
         }
@@ -2208,10 +2325,14 @@ bool normalize_transform_value(const std::string& text, std::string& out) {
     }
     const auto parts = split_components(trimmed);
     if (parts.empty()) return false;
+    std::string list;
     for (const auto& part : parts) {
-        if (!transform_function_valid(part)) return false;
+        std::string canon;
+        if (!transform_function_valid(part, canon)) return false;
+        if (!list.empty()) list += " ";
+        list += canon;
     }
-    out = canonicalize_css_value("transform", trimmed);
+    out = list;
     return true;
 }
 
@@ -2252,7 +2373,8 @@ bool normalize_animation_value(const std::string& text, std::string& out) {
 // with the keywords each takes. The keyframes name keeps the case it was
 // written with (custom idents are case-sensitive there), a property name does
 // not (CSS Transitions 1 §2.1, CSS Animations 1 §3.1).
-bool normalize_ident_list(const std::string& text, std::string& out, bool allow_all, bool preserve_case) {
+bool normalize_ident_list(const std::string& text, std::string& out, bool allow_all, bool preserve_case,
+                          bool allow_string) {
     const std::string trimmed = trim(text);
     if (ascii_lower(trimmed).find("var(") != std::string::npos) {
         out = trimmed;
@@ -2268,6 +2390,16 @@ bool normalize_ident_list(const std::string& text, std::string& out, bool allow_
             if (items.size() != 1) return false;
             out = trimmed;
             return true;
+        }
+        if (allow_string) {
+            // A keyframes name may be a nonempty string, read to its content
+            // and written back as one (CSS Animations 1 §3).
+            std::string canon;
+            if (is_css_string_token(trimmed_item, canon)) {
+                if (!out_text.empty()) out_text += ", ";
+                out_text += canon;
+                continue;
+            }
         }
         const bool keyword = lower == "none" || (allow_all && lower == "all");
         if (!keyword && !is_css_ident_token(lower)) return false;
@@ -2301,7 +2433,10 @@ bool normalize_time_list(const std::string& text, std::string& out, bool non_neg
             continue;
         }
         std::string canon;
-        if (!normalize_css_time(trimmed_item, non_negative, canon)) return false;
+        if (!normalize_math_time(trimmed_item, canon) &&
+            !normalize_css_time(trimmed_item, non_negative, canon)) {
+            return false;
+        }
         if (!out_text.empty()) out_text += ", ";
         out_text += canon;
     }

@@ -65,3 +65,31 @@ The measurement this row moved:
 before   138 fields, 123 graded answers, 15 excluded, 43 disagreements
 after    138 fields, 123 graded answers, 15 excluded,  0 disagreements
 ```
+
+## The declarations a review named
+
+A second review -- Chromium 158 against main, 558 declaration cases at three
+doors (the style attribute, `setProperty`, and a stylesheet rule) -- named
+four declarations this grammar dropped and both references keep, at every
+door: `transform: rotate(0)`, a bare zero angle; `transition-duration:
+calc(1s + 1s)` and `animation-duration: calc(2s + 1s)`, math times; and
+`animation-name: "a b"`, a string keyframes name. The one line each loss
+cost was `getPropertyPriority`: main answered `important`, and this grammar
+answered the empty string, because it dropped the declaration. (Their value
+text was already different from Chromium on main; the priority answer was
+the previously correct one.)
+
+All four are kept now, kept as themselves. A bare zero angle is the zero
+angle -- `rotate(0)` reads `rotate(0deg)`, the text both references write,
+and a bare zero length in a transform is `0px` -- while a bare nonzero
+number is still not an angle. A math time in a `<time>` slot, `calc()`,
+`min()`, `max()` or `clamp()` over times and never over a length
+(`calc(2px)` is refused), reads its folded form: `calc(1s + 1s)` is
+`calc(2s)` and `min(1s, 2s)` is `calc(1s)`, the fold Phase 932 measured for
+lengths, now folding times in their own space (`1s + 500ms` is `1.5s`). A
+string keyframes name is the nonempty string it spells -- the empty string
+is refused, and a property name stays an identifier only -- and its text is
+the REFSDIFF named above, so what stays graded on it is its priority.
+
+Wider again, 37 cases against both references: every answer the two agree
+on is the answer here, the priority answers with it.

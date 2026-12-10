@@ -101,12 +101,28 @@ max-width:100px: 0.000000, 300.000000 x 20.000000 != 0.000000, 100.000000 x 20.0
 
 ## The whole suite
 
-`make -j2 test` **938 suites**, all passing. `make render-conformance` **77/78**
+`make -j2 test` **942 suites** on the merge with main `53da8c9` (938 on this
+branch before the merge brought three other agents' suites), all passing. `make render-conformance` **77/78**
 pages with the one recorded, `make wpt` **9,570/9,824** with the same 254
 listed, `make conformance` **1,973/1,973**, `make js-conformance`
 **1,154/1,158**, `make dom-conformance` **678/678**, `make reference-diff`
 **34 pages, 293 boxes, 0 disagree**. `make fuzz` needs the sanitizer build,
 which is CI's.
+
+## The trial, on pages it did not write
+
+Junco ran two independent pages at this head against `main`, and I re-ran them
+here with `tools/watch/try.sh`, main's binary from a worktree at `53da8c9`:
+
+```
+box:       312 lines; differ from the browser: main 98, with it 62; mended 36, LOST 0
+neighbour: 264 lines; differ from the browser: main 84, with it 74; mended 10, LOST 0
+```
+
+46 lines mended, none lost, over images, margins, shares, minima, padding,
+border, `box-sizing`, positioning and floats next to inline-blocks, text,
+`button`, `input`, `canvas` and `svg`. What still differs is this branch's
+pre-existing baseline drift and the one-dimension row below.
 
 ## Still open
 

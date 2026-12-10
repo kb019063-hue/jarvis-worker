@@ -8,6 +8,16 @@
 #   tools/watch/chrome.sh --goto URL [URL...]   loads each URL and waits until its requests have
 #                                               ended (a trial that counts requests on a server of
 #                                               its own, as #896's did)
+#   tools/watch/chrome.sh --files SCRIPT.js PAGE.html [PAGE.html...]
+#                                               each page loaded from its file, as the bytes it is
+#                                               (a file: URL; nothing of it passes through a string),
+#                                               the script run in it after its load; prints the
+#                                               lines as `NAME | line`, NAME the file's name
+#                                               without `.html`. For what is decided before a page
+#                                               is text: its encoding, a byte order mark, a `meta`
+#                                               the parser meets late (#1024, 10 December 2026:
+#                                               the first form sets the page as a string, which
+#                                               has no encoding left to decide)
 #
 # SCRIPT.js begins with the line `function OUT(s) { console.log(s); }`, so the
 # same file runs here as `build/litebird --run-script SCRIPT.js PAGE.html`,
@@ -61,7 +71,48 @@ JS
   ( cd "$SB" && timeout 280 node "$STATE/chrome.goto.cjs" "$@" )
   exit $?
 fi
-[ $# -eq 2 ] && [ -f "$1" ] && [ -f "$2" ] || { echo "chrome.sh PAGE.html SCRIPT.js   |   chrome.sh --goto URL [URL...]"; exit 9; }
+if [ "${1:-}" = "--files" ]; then
+  shift
+  [ $# -ge 2 ] && [ -f "$1" ] || { echo "chrome.sh --files SCRIPT.js PAGE.html [PAGE.html...]"; exit 9; }
+  script="$(readlink -f "$1")"; shift
+  head -1 "$script" | grep -qx 'function OUT(s) { console.log(s); }' || { echo "chrome.sh: $script does not begin with the line \`function OUT(s) { console.log(s); }\`"; exit 9; }
+  list="$STATE/chrome.files.txt"; : > "$list"
+  for page in "$@"; do
+    [ -f "$page" ] || { echo "chrome.sh: no file $page"; exit 9; }
+    readlink -f "$page" >> "$list"
+  done
+  cat > "$STATE/chrome.files.cjs" <<'JS'
+// Each page is navigated to as a file: URL, so the browser decides its
+// encoding from the bytes, as it does for a page a server sends without a
+// charset. One browser, a fresh context for each page; the script is the
+// one the engine runs, with OUT collecting instead of printing.
+const fs = require('node:fs'); const path = require('node:path'); const { pathToFileURL } = require('node:url');
+const puppeteer = require('puppeteer-core'); const packaged = require('@sparticuz/chromium').default;
+(async () => {
+  const code = fs.readFileSync(process.argv[2], 'utf8').replace(/^function OUT\(s\) \{ console\.log\(s\); \}\n?/, '');
+  const body = '(() => { const lines = []; const OUT = (s) => lines.push(String(s));\n' + code + '\n return lines.join("\\n"); })()';
+  const pages = fs.readFileSync(process.argv[3], 'utf8').split('\n').filter(Boolean);
+  const browser = await puppeteer.launch({ executablePath: await packaged.executablePath(), args: packaged.args.filter((a) => a !== '--single-process').concat(['--allow-file-access-from-files']), headless: true });
+  for (const file of pages) {
+    const name = path.basename(file).replace(/\.html?$/, '');
+    const ctx = await browser.createBrowserContext(); const page = await ctx.newPage();
+    try {
+      await page.setViewport({ width: 800, height: 600, deviceScaleFactor: 1 });
+      await page.goto(pathToFileURL(file).href, { waitUntil: 'load', timeout: 20000 });
+      const output = await page.evaluate(body);
+      for (const line of output.split('\n')) console.log(name + ' | ' + line);
+    } catch (e) { console.log(name + ' | ERROR => ' + String(e && e.message ? e.message : e).split('\n')[0]); }
+    await ctx.close();
+  }
+  await browser.close();
+})().catch((e) => { console.error(e && e.stack ? e.stack : String(e)); process.exit(1); });
+JS
+  ( cd "$SB" && timeout "${CHROME_SECONDS:-280}" node "$STATE/chrome.files.cjs" "$script" "$list" 2> "$STATE/chrome.err" )
+  rc=$?
+  [ $rc -eq 0 ] || echo "chrome.sh: the browser ended with status $rc: $(tail -2 "$STATE/chrome.err" | tr '\n' ' ')"
+  exit $rc
+fi
+[ $# -eq 2 ] && [ -f "$1" ] && [ -f "$2" ] || { echo "chrome.sh PAGE.html SCRIPT.js   |   chrome.sh --goto URL [URL...]   |   chrome.sh --files SCRIPT.js PAGE.html..."; exit 9; }
 python3 - "$1" "$2" > "$STATE/chrome.cases.json" <<'PY' || exit 9
 import json, re, sys
 code = open(sys.argv[2]).read()

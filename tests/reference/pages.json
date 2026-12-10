@@ -32,6 +32,9 @@
   "rtl-table-column-order": {
     "note": "No slack. The table starts at x=8: with 50px cells and 2px border spacing, both dir=rtl and CSS direction:rtl place source-first/second cells at x=62/10; the LTR control stays at x=10/62. The spanning cell covers both columns."
   },
+  "table-caption-widens-grid": {
+    "note": "No slack. A 200px caption makes the grid 200px wide: two 50px columns with 2px spacing become 97px each, source order remains RTL or LTR, and a spanning cell covers both columns. A 20:60:60 grid grows proportionally to about 27.422:82.281:82.297."
+  },
   "table-cells": {
     "note": "No slack. The reference carries a legacy `td{padding:1px}` hint that the HTML standard does not define; the page pins `padding: 0` on the cells so that what is compared is the grid, and this page agrees with Chromium box for box. The UA border-spacing default is graded by table-ua-spacing."
   },

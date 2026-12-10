@@ -54,3 +54,15 @@ in #1015 of 10 December.
 Done is: the two tables read as the browser's column, with a suite that
 holds them, and the page above (or a wider one) loses no line that `main`
 has right. `tools/watch/try.sh` runs such a page three ways.
+
+Done in Phase 1028
+([phase](../phases/1028-a-mapped-arguments-object-to-json-slice-and-apply.md),
+[finding](../findings/1028-json-slice-and-apply-bypassed-mapped-arguments.md)):
+excluded `exotic` and `ObjectClass::Arguments` from `JsonWriter`'s `replacer`
+and array serialization paths (`src/js/BuiltinsJson.cpp`), from
+`Array.prototype`'s `dense_path`, `walk_present_indices`, `get_place`, and
+`includes` (`src/js/BuiltinsArray.cpp`), and from `array_like_to_vector`'s
+`array_snapshot()` fast path (`src/js/BuiltinsObject.cpp`), mending 151 of 490
+remaining differences on the 4,533-line `ar.js` page against Chromium 158 with
+0 lost (all remaining differences belong to Task 75's `length` behavior).
+

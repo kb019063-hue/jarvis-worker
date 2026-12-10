@@ -37,7 +37,7 @@ TEST(a_computed_background_composes_all_of_its_longhands) {
     const std::string layer = "repeat scroll 0% 0% / auto padding-box border-box";
 
     assert(read("full", "background") ==
-           "rgb(0, 0, 255) url(\"x.png\") no-repeat scroll 10px 20px / 30px 40px padding-box border-box");
+           "rgb(0, 0, 255) url(\"https://example.test/x.png\") no-repeat scroll 10px 20px / 30px 40px padding-box border-box");
     // Chromium's order is colour, image, repeat, attachment, position / size,
     // origin, clip -- one entry per layer, the layers joined by ", ".
     assert(read("gradient", "background") ==
@@ -46,24 +46,24 @@ TEST(a_computed_background_composes_all_of_its_longhands) {
     assert(read("stops", "background-image") ==
            "linear-gradient(to right, rgb(255, 0, 0) 10px, rgb(0, 0, 255) 90%)");
     assert(read("layers", "background") ==
-           "url(\"x.png\") " + layer + ", rgb(0, 0, 255) url(\"y.png\") " + layer);
-    assert(read("layers", "background-image") == "url(\"x.png\"), url(\"y.png\")");
+           "url(\"https://example.test/x.png\") " + layer + ", rgb(0, 0, 255) url(\"https://example.test/y.png\") " + layer);
+    assert(read("layers", "background-image") == "url(\"https://example.test/x.png\"), url(\"https://example.test/y.png\")");
     assert(read("layers", "background-position") == "0% 0%, 0% 0%");
     assert(read("layers", "background-repeat") == "repeat, repeat");
     assert(read("layers", "background-color") == "rgb(0, 0, 255)");
     // Five layers keep five entries; the colour is written once, on the last.
     assert(read("five", "background-image") ==
-           "url(\"a.png\"), url(\"b.png\"), url(\"c.png\"), url(\"d.png\"), url(\"e.png\")");
+           "url(\"https://example.test/a.png\"), url(\"https://example.test/b.png\"), url(\"https://example.test/c.png\"), url(\"https://example.test/d.png\"), url(\"https://example.test/e.png\")");
     const std::string five = read("five", "background");
     assert(five.find("rgb(255, 0, 0)") == five.rfind("rgb(255, 0, 0)"));
-    assert(five.find("rgb(255, 0, 0) url(\"e.png\")") != std::string::npos);
+    assert(five.find("rgb(255, 0, 0) url(\"https://example.test/e.png\")") != std::string::npos);
     // A background that only ever named a colour composes its one layer too.
     const std::string colour_only = "rgb(0, 0, 255) none " + layer;
     assert(read("color", "background") == colour_only);
     assert(read("reset", "background") == colour_only);
     // A keyword position computes to the percentage it stands for (§2.4).
     assert(read("keywords", "background") ==
-           "rgb(0, 0, 255) url(\"x.png\") no-repeat scroll 50% 50% / auto padding-box border-box");
+           "rgb(0, 0, 255) url(\"https://example.test/x.png\") no-repeat scroll 50% 50% / auto padding-box border-box");
     assert(read("keywords", "background-position") == "50% 50%");
     // `right 10px` is the horizontal end and 10px down (`100% 10px`); a lone
     // `bottom` names the vertical axis alone and centres the other.
@@ -71,9 +71,9 @@ TEST(a_computed_background_composes_all_of_its_longhands) {
     assert(read("bottom", "background-position") == "50% 100%");
     // Longhands written one at a time compose the same way a shorthand does.
     assert(read("manual", "background") ==
-           "rgb(0, 0, 255) url(\"x.png\") no-repeat scroll 0% 0% / auto padding-box border-box");
+           "rgb(0, 0, 255) url(\"https://example.test/x.png\") no-repeat scroll 0% 0% / auto padding-box border-box");
     // And a later winning longhand is in the string without any re-parse.
     page.js.eval("document.getElementById('full').style.backgroundColor = 'green'");
     assert(read("full", "background") ==
-           "rgb(0, 128, 0) url(\"x.png\") no-repeat scroll 10px 20px / 30px 40px padding-box border-box");
+           "rgb(0, 128, 0) url(\"https://example.test/x.png\") no-repeat scroll 10px 20px / 30px 40px padding-box border-box");
 }

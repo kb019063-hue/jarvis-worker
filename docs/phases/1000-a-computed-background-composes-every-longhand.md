@@ -81,6 +81,12 @@ Four things in `src/js/DomStyleBindings.cpp`:
   at a time, and a mutation after the read.
 - `tools/computed/background_override_probe.py` — **15 of 15 cases now agree
   with Chromium**; the six that differed before were 5, 6, 8, 10, 12 and 14.
+  The probe gives all three engines the same page address since Phase 963 made
+  a computed `url()` absolute: jsdom and Chromium get `ref.PAGE_URL`, and the
+  engine is served the page over a local socket, with a `<base>` so the
+  reference and the engine resolve the same relative address. Before that the
+  engine read the page at `file:///tmp/...` and the probe read eleven
+  differences that were nothing but the base.
 - `tests/suites/934-computed-background-color-override.cpp` — two assertions
   that pinned the old fallbacks (`#layer`, `#gradient`) and two that pinned the
   colour-only answer are updated to the strings Chromium gives, with the reason

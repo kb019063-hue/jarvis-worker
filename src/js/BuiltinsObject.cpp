@@ -629,16 +629,16 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
         if (should_throw) js_throw_type_error(message);
         return false;
     };
-    if (typed_array_immutable_index(object, key)) {
-        const JsValue current = object.get_property(key);
-        if (wants_accessor ||
-            (enumerable.present && !enumerable.value.is_truthy()) ||
-            (configurable.present && configurable.value.is_truthy()) ||
-            (writable.present && writable.value.is_truthy()) ||
-            (value.present && !js_same_value(value.value, current))) {
-            return refuse("Cannot redefine an immutable typed-array element");
+    if (cell && cell->exotic) {
+        bool exotic_result = false;
+        if (cell->exotic->define_own_property(
+                cell, key, wants_accessor, writable.present, writable.value.is_truthy(),
+                enumerable.present, enumerable.value.is_truthy(),
+                configurable.present, configurable.value.is_truthy(),
+                value.present, value.value, exotic_result)) {
+            if (!exotic_result) return refuse("Cannot define property: " + key);
+            return true;
         }
-        return true;
     }
 
     size_t own_index = 0;
@@ -1160,9 +1160,30 @@ bool ordinary_set_with_receiver(const JsValue& target, const std::string& key,
     // computed-property setter: a writable typed-array index, for example,
     // describes an own data property, and with a distinct receiver it belongs
     // on that receiver rather than in the typed array's backing store.
+    JsObject* receiver_cell = receiver.is_object_like() ? receiver.property_cell() : nullptr;
     JsValue holder = target;
     JsValue descriptor = JsValue::make_undefined();
+    bool found_exotic_slot = false;
     for (int depth = 0; depth < kMaxPrototypeChain; ++depth) {
+        if (JsObject* hcell = holder.property_cell()) {
+            if (hcell->exotic && hcell->exotic->blocks_prototype(hcell, key)) {
+                if (hcell == receiver_cell) {
+                    switch (hcell->exotic->set(hcell, key, value)) {
+                        case JsExotic::SetResult::Handled: return true;
+                        case JsExotic::SetResult::Refused: return false;
+                        case JsExotic::SetResult::NotHandled: break;
+                    }
+                } else {
+                    if (!hcell->exotic->has(hcell, key)) return true;
+                    bool enumerable = true, writable = true;
+                    if (hcell->exotic->computed_property(hcell, key, enumerable, writable) && !writable) {
+                        return false;
+                    }
+                    found_exotic_slot = true;
+                    break;
+                }
+            }
+        }
         descriptor = descriptor_for(holder, key);
         if (!descriptor.is_undefined()) break;
         JsObject* prototype = holder.prototype_object();
@@ -1185,9 +1206,9 @@ bool ordinary_set_with_receiver(const JsValue& target, const std::string& key,
     }
 
     // If no ordinary descriptor answered, retain the host object's special
-    // [[Set]] behavior (e.g. an out-of-bounds typed-array index or a Storage
-    // key). A NotHandled result falls through to ordinary CreateDataProperty.
-    if (descriptor.is_undefined()) {
+    // [[Set]] behavior (e.g. a Storage key). A NotHandled result falls through
+    // to ordinary CreateDataProperty.
+    if (descriptor.is_undefined() && !found_exotic_slot) {
         if (JsObject* cell = target.property_cell()) {
             if (cell->exotic) {
                 switch (cell->exotic->set(cell, key, value)) {
@@ -1206,6 +1227,16 @@ bool ordinary_set_with_receiver(const JsValue& target, const std::string& key,
     if (!receiver.is_object_like()) return false;
 
     JsValue receiver_object = receiver;
+    if (JsObject* rcell = receiver_object.property_cell()) {
+        if (rcell->exotic) {
+            bool exotic_result = false;
+            if (rcell->exotic->define_own_property(
+                    rcell, key, false, false, false, false, false, false, false,
+                    true, value, exotic_result)) {
+                return exotic_result;
+            }
+        }
+    }
     const JsValue receiver_descriptor = descriptor_for(receiver_object, key);
     if (!receiver_descriptor.is_undefined()) {
         if (receiver_descriptor.has_own_property("get") ||

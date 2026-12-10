@@ -49,6 +49,17 @@ vertical keyword; the probe did, on a case added for exactly this reason. The ax
 a keyword belongs to is the rule, and a `center` beside a vertical keyword is the
 other axis, not "the second one".
 
+## The probe had to move with Phase 963
+
+Phase 963 made a computed `url()` the absolute address it resolves to, and the
+probe as it stood read eleven differences that were only the page's address: the
+engine read the page at `file:///tmp/...`, Chromium had the relative `x.png` of a
+`setContent` page. The probe now serves the engine the page from a local socket
+and puts a `<base>` on every case, so all three engines resolve the same relative
+address and the comparison is about the shorthand again. That is a change to the
+instrument, not to the rule, and it is why the count below is 15 of 15 and not
+the six of the original run.
+
 ## What it leaves
 
 Two things the task named are still open, and neither is in this probe's cases:

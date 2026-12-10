@@ -412,11 +412,11 @@ void collect_annex_b_stmt(Stmt* stmt, std::vector<std::string>& blocking,
                 fn_decl->annex_b_hoist = true;
                 add_unique(name);
             }
-            for (const FunctionDeclStmt* cfn : fns) {
-                if (cfn && cfn->fn && !cfn->fn->name.empty()) {
-                    blocking.push_back(cfn->fn->name);
-                }
-            }
+            // An enclosing block's function declaration does not block a
+            // nested one: replacing either with `var F` conflicts with no
+            // lexical, so both are eligible and the inner block's install,
+            // which runs later, is the value the function scope keeps (row
+            // 93: two nested blocks of one name answer 2, not 1).
         }
         for (const auto& lex : lexicals) blocking.push_back(lex.name);
         visit_children();
@@ -517,23 +517,14 @@ void collect_annex_b_for_program(Program& program) {
 void collect_annex_b_for_function(FunctionNode& fn) {
     if (!fn.body) return;
     std::vector<std::string> blocking;
+    // A parameter named `arguments` blocks a block-level `function
+    // arguments` (the parameter binding is the one the replacement `var`
+    // would write); nothing else does — with no such parameter the block's
+    // function installs and replaces the arguments object, which is what
+    // Chromium and Node answer (row 93: `typeof arguments` is
+    // "function", not "object").
     for (const auto& p : fn.params) {
         if (p.target) p.target->collect_names(blocking);
-    }
-    // ECMA-262 §10.2.11 step 22.f + Annex B.3.2.1: when an arguments object is
-    // needed, "arguments" is appended to parameterNames and skips hoisting.
-    if (!fn.is_arrow &&
-        std::find(blocking.begin(), blocking.end(), "arguments") == blocking.end()) {
-        bool shadowed_by_top_fn = false;
-        if (!fn.has_parameter_expressions) {
-            for (const FunctionDeclStmt* cfn : fn.body->functions) {
-                if (cfn && cfn->fn && cfn->fn->name == "arguments") {
-                    shadowed_by_top_fn = true;
-                    break;
-                }
-            }
-        }
-        if (!shadowed_by_top_fn) blocking.push_back("arguments");
     }
     collect_annex_b_stmt(fn.body.get(), blocking, fn.var_names, /*top_level=*/true);
 }

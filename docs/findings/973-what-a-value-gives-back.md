@@ -1,11 +1,14 @@
 # Finding 973 — what a value gives back
 
-Status: **open — three causes, 1,081 answers, and the ledger may only fall.** The
+Status: **open — one cause, 200 answers, and the ledger may only fall.** The
 lane is Phase 973's (`docs/phases/973-one-declaration-every-door.md`): 200 pages,
-**4,626 answers graded, 0 excluded, 602 disagreements, 0 unanswered, 0 refusals**.
+**4,626 answers graded, 0 excluded, 200 disagreements, 0 unanswered, 0 refusals**.
 
-jsdom 31.0.0 and Chromium 158.0.0 agree on every graded answer. This engine agrees
-with neither on 1,081 of them, and all of the disagreements fall in three causes.
+jsdom 31.0.0 and Chromium 158.0.0 agree on every graded answer. This engine agreed
+with neither on 1,081 of them when the lane wrote this, and every disagreement fell
+in three causes; **two of the three have since been closed** — Phase 983 took the
+`columns` shorthand (479 answers) and Phase 996 took the elliptical `border-radius`
+(402) — leaving one cause and 200 answers on the ledger.
 
 ## Cause 1 — CLOSED by Phase 983 — a `columns` shorthand is kept as text, and its longhands stay empty (479)
 
@@ -31,7 +34,7 @@ the shorthand is parsed into its two longhands, refused when it holds two counts
 serialised width first, and assembled only when it was written. `make diff-values`
 falls by exactly these 479.
 
-## Cause 2 — a two-axis `border-radius` is dropped (402) — still open
+## Cause 2 — CLOSED by Phase 996 — a two-axis `border-radius` is dropped (402)
 
 `border-radius: 50% / 25%` gives each corner *two* radii — the horizontal ones before
 the slash and the vertical ones after. Both references keep it and hand it back
@@ -54,6 +57,13 @@ unchanged through every door. This engine drops the declaration entirely:
 
 Row: **an elliptical `border-radius` is dropped, and a rule loses the declaration**
 (`docs/tasks/973-an-elliptical-border-radius-is-dropped.md`).
+
+Closed by **Phase 996**
+(`docs/phases/996-a-two-axis-border-radius-is-kept.md`): a corner's grammar is
+`<length-percentage>{1,2}`, the shorthand is parsed into the two lists across its
+slash and serialised back as `h-list / v-list` with the repeated forms collapsed, and
+both computed values keep the two axes. `make diff-values` falls by exactly these 402
+— 51 + 58 + 64 + 68 + 56 + 60 + 45, the row to the answer — and the ledger holds 200.
 
 ## Cause 3 — an unclosed `calc(` is kept by the references and dropped here (200) — still open
 

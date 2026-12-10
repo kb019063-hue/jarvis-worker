@@ -323,6 +323,23 @@ bool unclosed_calc_source(const std::string& source) {
     return depth > 0;
 }
 
+// Locate the declaration separator in its original source, where a comment
+// can itself contain a colon. The comment-stripped text has different offsets.
+std::size_t raw_declaration_colon(const std::string& text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\') {
+            if (i + 1 < text.size()) ++i;
+        } else if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) return std::string::npos;
+            i = end + 1;
+        } else if (text[i] == ':') {
+            return i;
+        }
+    }
+    return std::string::npos;
+}
+
 bool eof_length_math_property(const std::string& property) {
     return property == "width" || property == "height" || property == "min-width" || property == "max-width" ||
            property == "min-height" || property == "max-height" || property == "margin-top" ||
@@ -3639,7 +3656,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             declaration.name = css_decode_escapes(trim(current.substr(0, colon)));
             declaration.value = trim(current.substr(colon + 1));
             const std::string source = text.substr(segment_start, segment_end - segment_start);
-            const auto source_colon = css_find_colon(source);
+            const auto source_colon = raw_declaration_colon(source);
             const std::string source_value = source_colon == std::string::npos ? std::string() : trim(source.substr(source_colon + 1));
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
             const bool open_calc = eof_length_math_property(declaration.name) && unclosed_calc_source(source_value);

@@ -30,6 +30,10 @@ TEST(unclosed_calc_at_eof) {
     // Do not join tokens across comments or decode an escaped parenthesis
     // into an actual block before deciding whether recovery is valid.
     value("s.cssText='width: calc(1/**/px'", "");
+    // A colon in a comment before the separator is not the separator.
+    value("s.cssText='width/*:*/: calc(1/**/px'", "");
+    value("s.cssText='/*:*/width: calc(1/**/px'", "");
+    value("s.cssText='width/*:*/: calc(1px'", "calc(1px)");
     value("s.setProperty('width','calc(1px + \\\\28 2px')", "");
     value("s.cssText='width: calc(1px + \\\\28 2px'", "");
     value("s.setProperty('width','calc(1px /* unfinished')", "calc(1px)");

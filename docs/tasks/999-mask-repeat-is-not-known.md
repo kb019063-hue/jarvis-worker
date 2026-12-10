@@ -19,3 +19,9 @@ grammar, is known since Phase 952.
 **Still open:** `mask-repeat` as a property with `background-repeat`'s
 grammar, in the style and in the computed style. Whether the other `mask`
 longhands are known was not asked.
+
+Phase 1005 recognizes the longhand, validates and serializes repeat styles,
+and computes lists against mask images, including explicit inheritance.
+[Phase 1005](../phases/1005-mask-repeat-cssom.md) gives the measurements.
+The unrelated existing `mask` shorthand does not expand to its longhands;
+that follow-up is [a separate task](1005-mask-shorthand-does-not-set-its-longhands.md).

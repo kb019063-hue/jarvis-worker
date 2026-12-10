@@ -205,21 +205,21 @@ public:
     /// not against the column width it happens to be laid out with (CSS 2.1
     /// 17.5.2). Negative means "use the containing block".
     float width_basis_override{-1.0f};
-    /// CSS 2.1 §10.6.4 and §10.3.7: where the top of an out-of-flow box's
-    /// *margin* box would have been, had it been `static`, measured down from
-    /// its parent's content origin. `layout_block` skips out-of-flow children,
-    /// so it is the only place that knows the flow cursor while the box is
-    /// still among its siblings; `resolve_out_of_flow_positions` reads it back
-    /// and adds the parent's then-current content origin, which is why it is
-    /// stored relative and not absolute — a box inside an absolutely positioned
-    /// box is placed before that box's own children are laid out, so the
-    /// parent moves after the record is made. Out-of-flow margins do not
-    /// collapse (§8.3.1), so the cursor plus the margin still pending from the
-    /// sibling before it is the whole answer. A negative value means no flow
-    /// position was ever recorded for this box, and the containing block's
-    /// corner is then the answer, as it always was.
+    /// CSS 2.1 §10.6.4 and §10.3.7: the static position of an out-of-flow
+    /// box's *margin* box, relative to its static parent's content origin.
+    /// `layout_block` records y for a block child; the inline formatting pass
+    /// records the point in its line where an inline child would have stood.
+    /// The parent origin is read back later, not saved here: an ancestor may
+    /// move after the position was recorded. A negative y means no flow
+    /// position was recorded and the containing block's corner remains the
+    /// fallback. Out-of-flow boxes never inherit float bands, so their slot for
+    /// the inherited y offset also carries the static x offset; in-flow boxes
+    /// use that same slot only for the float-band offset.
     float static_offset_y{-1.0f};
-    float inherited_bands_offset_y{0.0f};
+    union {
+        float inherited_bands_offset_y{0.0f};
+        float static_offset_x;
+    };
     Color canvas_background{Color::transparent()};
 
     /// Horizontal intrusions at content-relative `y`.

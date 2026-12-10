@@ -112,3 +112,11 @@ On the tree of this phase, before the last push:
 - `make asan-build`, then `make fuzz` alone: 0 findings. `make asan-suite SUITE=tests/suites/1010-var-is-answered-as-substituted.cpp`: PASSED.
 - `check_suites.py`: 0. `check_docs.py --base origin/main`: 0. `make check-numbers`: 0 (the README's
   computed-style row now says 2 disagree, the ledger's count).
+
+## Status of the row
+
+Row 806 stays open. This phase closes the computed longhands and the font walks; the
+shorthand and `font` causes above are its open part. #1012 (Eider) names the same row
+from a later claim, with its own corpus; under the claim rule it gives way to this
+pull request and is not taken into it here. Which tree the row keeps is for the
+user and the landing session to decide (`gh pr view 1010 --comments`).

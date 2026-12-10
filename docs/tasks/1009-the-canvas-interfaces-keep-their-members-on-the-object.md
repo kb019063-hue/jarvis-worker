@@ -3,10 +3,12 @@
 Found by the landing session on 10 December 2026 on the page that tried
 #1001 (a 2D context answers for its canvas; Virel) and #997 (a worker
 realm exposes the event family; Sandpiper), and older than both. The
-numbers are those of `main` with the two, which land with this watch: on
-`main` before them (`1ebde4d`) every line that differs here differs too,
-and the two context prototypes have one own name each, not two (#1001
-gives them `canvas`). In Chromium 158.
+numbers are those of `main` with the two, which landed with that watch. On
+`main` before them (`1ebde4d`) every line that differs here differed too,
+and `CanvasRenderingContext2D` and `OffscreenCanvasRenderingContext2D`
+were not defined at all: #1001 defined the two, each with `canvas` and
+`constructor` on its prototype, which are the 2 of the table. In Chromium
+158.
 
 **What is asked**, of each of nineteen interfaces of the page: `typeof`,
 the name and length of the constructor, the descriptors of the global and

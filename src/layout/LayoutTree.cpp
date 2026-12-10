@@ -554,9 +554,19 @@ void populate_special_element_box(
             // size when the style is below zero.
             if (!restyled) {
                 updated.width = img_data ? static_cast<float>(img_data->width) : 0.0f;
-                restyled = true;
             }
         }
+        // A declared width suppresses the intrinsic height, because one
+        // declared dimension takes the other from the picture's ratio in
+        // `layout_image` (CSS 2.1 §10.4): a height written here would look
+        // like a declaration and defeat it.
+        const bool width_answered = updated.width >= 0.0f || updated.width_percent >= 0.0f;
+        // `restyled` is about the *width* above; the height starts its own
+        // count. Sharing one flag meant that once the width was taken from the
+        // picture, the height branch saw it as already set and never asked for
+        // the intrinsic height — so `width="0"` on a 40 by 20 picture became
+        // 0 by 20 here and a row 40 high, where the browser makes it 0 by 0.
+        bool restyled_height = false;
         if (updated.height < 0.0f && updated.height_percent < 0.0f) {
             if (element->has_attribute("height")) {
                 const std::string& attribute = element->get_attribute("height");
@@ -566,19 +576,19 @@ void populate_special_element_box(
                     if (value >= 0.0f) {
                         updated.height_percent = value;
                         updated.height = -1.0f;
-                        restyled = true;
+                        restyled_height = true;
                     }
                 } else if (value >= 0.0f) {
                     updated.height = value;
-                    restyled = true;
+                    restyled_height = true;
                 }
             }
-            if (!restyled) {
+            if (!restyled_height && !width_answered) {
                 updated.height = img_data ? static_cast<float>(img_data->height) : 0.0f;
-                restyled = true;
+                restyled_height = true;
             }
         }
-        if (restyled) box->style = pool.intern(std::move(updated));
+        if (restyled || restyled_height) box->style = pool.intern(std::move(updated));
         box->image = img_data;
         // The animation belongs to the element (and shares through the
         // document cache); the box reads it through its node at paint time,

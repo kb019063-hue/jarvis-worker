@@ -684,6 +684,39 @@ void LayoutBox::layout_float(float containing_width) {
     const float h_pb = horizontal_spacing(*this);
     const float available = std::max(0.0f, containing_width - dimensions.margin.left - dimensions.margin.right);
 
+    // A floated replaced element is sized by §10.3.2 and §10.4, not by the
+    // block equations: `layout_block` sizes a block from its `width` and its
+    // children, and an image has neither — its height is the picture's. The
+    // float path took every box with a `width` down `layout_block`, which left
+    // `float: left` on an image of 40 by 20 at 40 by **0**: the intrinsic
+    // height was never asked for. Inline, block and inline-block images get
+    // here through `layout()`, which dispatches on the box type; a float never
+    // touches `layout()` at all (finding 940).
+    if (box_type == BoxType::ImageNode) {
+        // `layout_image` reads `dimensions.border` and `dimensions.padding` to
+        // work out a `box-sizing: border-box` width, and `layout_float` is
+        // reached *before* `layout()` copies the style's edges into the
+        // dimensions (finding 940: a float never calls `layout()`), so the
+        // edges are applied here first. Everything else — the ratio, the
+        // constraints, `box-sizing` — is `layout_image`'s, and repeating any of
+        // it here took the edges out twice.
+        apply_style_edges();
+        layout_image(containing_width);
+        // `min-width` and `max-width` are asked of the **outer** box when
+        // `box-sizing: border-box`, and `layout_image` clamps the content
+        // against the border-box number — so `max-width: 20px` with 5px of
+        // padding and a border each side left 10 where Chromium 158 and main
+        // both say 20. Clamped once more, in border-box terms, for the outer
+        // box a float is measured by.
+        if (s.box_sizing == BoxSizing::BorderBox) {
+            float outer = dimensions.content.width + h_pb;
+            if (s.max_width >= 0.0f) outer = std::min(outer, s.max_width);
+            if (s.min_width >= 0.0f) outer = std::max(outer, s.min_width);
+            dimensions.content.width = std::max(0.0f, outer - h_pb);
+        }
+        return;
+    }
+
     if (s.width >= 0.0f) {
         layout_block(containing_width);
         return;

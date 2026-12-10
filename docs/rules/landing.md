@@ -177,7 +177,15 @@ written into a note in #N or on the board before the turn ends.**
 8. What `between` listed is tried the same way against a build of `main`
    as it was before that merge, and gets a note each.
 9. `tools/watch/watch.sh lot` says READY when the lot's run has passed:
-   `land last`, `landed`, `endcheck W`; the text of #W
+   `land last` (`land` for a lot that is not the watch's last), which
+   checks every member, opens the gate and **prints the first merge**;
+   **you run that merge as a command of its own** (`gh pr merge N --merge
+   --match-head-commit … --body-file …`, exactly as printed, nothing
+   after it, its output not redirected), then `tools/watch/watch.sh
+   merged N`, which prints the next, and after the last says that
+   `main` has the lot's tree. The script merges nothing: a merge is a
+   session's own command, for you as for Lander. Then
+   `landed`, `endcheck W`; the text of #W
    (`tools/watch/mkbody.sh`), `gh pr ready W`; the last line on the
    board; **`tools/watch/watch.sh gate W`** (the gate, below: `land` and
    `once` open it by themselves, the watch's own pull request is merged
@@ -236,7 +244,7 @@ finished pull request from then on, until a watch lands it, and
 nothing is wrong. What a landing session does:
 
 - **Nothing more for a lot.** `land` and `once` ask for the gate to open
-  for every head right before they merge: they send the repository an
+  for every head right before they print the merges: they send the repository an
   event with the session's name and the heads, the workflow
   `.github/workflows/landing.yml` as it is on `main` judges it and posts
   the status, and the tool waits for it (seconds; when GitHub is late with
@@ -256,10 +264,18 @@ nothing is wrong. What a landing session does:
   --gate` says where; `rule.py` says whether it is in). Were the status
   ever taken out of the rule, the tools would ask for it all the same and
   go on if it did not come.
-- **Nothing is merged by hand**, not a lot's member either: GitHub
-  refuses it, and it was never the way (on 10 December Junco merged
-  #1005 and #993 with `gh pr merge` and a text of its own, both under
-  `[skip ci]`, so `main` had no run after that lot).
+- **A merge is the session's own command, and it is the one `land`
+  printed.** Until 10 December `land` ran `gh pr merge` inside the
+  script, with its output in a file. Every session's merge is to be a
+  command of its own, the last of its chain, its output and status in
+  the open; Lander ran `land` against that for weeks without seeing
+  it, and Junco, seeing it, merged #1005 and #993 by hand with a text
+  of its own (both under `[skip ci]`, so `main` had no run after that
+  lot) and later refused to run `land` at all and said why, which was
+  right. Now the script checks, opens the gate, writes the text and
+  prints; the session merges; `merged N` asks GitHub what became of
+  it. A merge with another text, or of a head `land` did not print, is
+  still not the way: without the gate's status GitHub refuses it.
 - **Opening the gate for anything that is not being merged that minute is
   the one thing never done with it**: for as long as a head has the
   status, GitHub merges it for anybody.

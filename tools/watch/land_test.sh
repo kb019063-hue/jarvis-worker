@@ -178,9 +178,33 @@ world() {  # a new world: main, #7 and #8 finished and green, and a lot of both 
   LOT="$(cat "$W/state/lot.head")"; checks "$LOT" whole
 }
 failed=0; cases=0
+# A merge is the session's own command, never the script's: `land` checks,
+# opens the gate, writes each merge's text and prints the first merge;
+# `merged N` after each asks what became of it and prints the next. Here the
+# session is this: it runs each printed command as it stands, through the
+# made-up gh, and `merged N` after it, until no command is printed.
+session() {  # session "what land printed": in SESSION_OUT what the commands and `merged` printed, in SESSION_RC the last status
+  local said="$1" cmd n more
+  SESSION_OUT=""; SESSION_RC=0
+  while :; do
+    cmd="$(echo "$said" | sed -n 's/^  \(gh pr merge [0-9][0-9]* .*\)$/\1/p' | tail -1)"
+    [ -n "$cmd" ] || return 0
+    n="$(echo "$cmd" | awk '{print $4}')"
+    more="$(cd "$W/clone" && eval "$cmd" 2>&1)"
+    said="$(cd "$W/clone" && "$script" merged "$n" 2>&1)"; SESSION_RC=$?
+    SESSION_OUT="$SESSION_OUT"$'\n'"$more"$'\n'"$said"
+    [ "$SESSION_RC" -eq 0 ] || return 0
+  done
+}
+land_all() {  # land_all [last]: `land`, then the session's part; all that was printed, and the status of the last step
+  local out rc
+  out="$(cd "$W/clone" && "$script" land "$@" 2>&1)"; rc=$?
+  if [ $rc -eq 0 ]; then session "$out"; out="$out$SESSION_OUT"; rc=$SESSION_RC; fi
+  echo "$out"; return $rc
+}
 try() {  # try "what the case is" STATUS "words in what it printed" "merged, in order" lot|before|another [last]
   local out rc merged tree now
-  out="$(cd "$W/clone" && "$script" land ${6:-} 2>&1)"; rc=$?
+  out="$(land_all ${6:-})"; rc=$?
   merged="$(tr '\n' ' ' < "$W/merged" 2>/dev/null | sed 's/ $//')"
   now="$(git -C "$W/origin.git" rev-parse 'refs/heads/main^{tree}')"
   if [ "$now" = "$(git -C "$W/clone" rev-parse "$(cat "$W/state/lot.asis")^{tree}")" ]; then tree=lot
@@ -301,10 +325,30 @@ try "GitHub refuses the second merge after it said yes: it stops there and says 
 # on main and #634 not: the lot was landed by hand, the second merge with the
 # text `land` had written for it. It asks what became of the pull request.
 world && echo 7 > "$W/garble"
-try "GitHub merges the first and answers an error: it asks, finds it merged at that head, and goes on" 0 \
-    "answered an error" "7 8" lot
+try "GitHub merges the first and answers an error: \`merged 7\` asks, finds it merged at that head, and prints the next" 0 \
+    "502 Bad Gateway" "7 8" lot
 world && echo 8 > "$W/garble"
-try "...the same of the last one: the lot is on main, and it says so" 0 "answered an error" "7 8" lot
+try "...the same of the last one: the lot is on main, and it says so" 0 "its tree is the lot's" "7 8" lot
+
+# The merges are the session's commands (10 December 2026): `land` makes none.
+world && said="$(cd "$W/clone" && "$script" land 2>&1)"
+same "\`land\` merges nothing itself: it prints the first merge, with the whole head and the text's file, and what to run after it" \
+     "$(tr '\n' ' ' < "$W/merged"; echo "$said" | grep -c "^  gh pr merge 7 --merge --match-head-commit $(jq -r .headRefOid "$W/pr7.json") --body-file $W/state/land/body7.txt\$"; echo "$said" | grep -c '^then: tools/watch/watch.sh merged 7')" "$(printf '1\n1')"
+same "...\`merged 7\` before that command has run: it says that #7 is not merged, and prints nothing to run" \
+     "$(cd "$W/clone" && "$script" merged 7 2>&1 | grep -c 'STOP: gh pr merge 7 failed'; cd "$W/clone" && "$script" merged 7 > /dev/null 2>&1; echo $?)" "$(printf '1\n4')"
+same "...\`merged 8\` while #7 is the next: refused" "$(cd "$W/clone" && "$script" merged 8 2>&1 | tail -1; cd "$W/clone" && "$script" merged 8 > /dev/null 2>&1; echo $?)" "$(printf 'merged: #8 is not the next of this lot: #7 is\n9')"
+(cd "$W/clone" && gh pr merge 7 --merge --match-head-commit "$(jq -r .headRefOid "$W/pr7.json")" --body-file "$W/state/land/body7.txt") > /dev/null 2>&1
+said="$(cd "$W/clone" && "$script" merged 7 2>&1)"
+same "...the command run, then \`merged 7\`: it says so and prints the merge of #8, the last" \
+     "$(echo "$said" | grep -c '^merged #7 '; echo "$said" | grep -c "^  gh pr merge 8 --merge --match-head-commit $(jq -r .headRefOid "$W/pr8.json") ")" "$(printf '1\n1')"
+git -C "$W/work" checkout -q main && git -C "$W/work" pull -q "$W/origin.git" main && echo new > "$W/work/src/new.txt" && git -C "$W/work" add -A \
+  && git -C "$W/work" commit -q -m "somebody's change" && git -C "$W/work" push -q "$W/origin.git" main
+world && said="$(cd "$W/clone" && "$script" land 2>&1)" && (cd "$W/clone" && gh pr merge 7 --merge --match-head-commit "$(jq -r .headRefOid "$W/pr7.json")" --body-file "$W/state/land/body7.txt") > /dev/null 2>&1 \
+  && git -C "$W/work" checkout -q main && git -C "$W/work" pull -q "$W/origin.git" main && echo new > "$W/work/src/new.txt" && git -C "$W/work" add -A \
+  && git -C "$W/work" commit -q -m "somebody's change" && git -C "$W/work" push -q "$W/origin.git" main
+said="$(cd "$W/clone" && "$script" merged 7 2>&1)"; rc=$?
+same "main got something else between the two merges: \`merged 7\` prints no merge of the last, and says what main with it would be" \
+     "$(echo "$said" | grep -c 'STOP before #8: main with it gives'; echo "$said" | grep -c '^  gh pr merge'; echo $rc)" "$(printf '1\n0\n7')"
 
 # The end of a watch: `endcheck N` of the watch's own pull request, #9 here.
 endtry() {  # endtry "what the case is" STATUS "words in what it printed"
@@ -320,7 +364,7 @@ endtry() {  # endtry "what the case is" STATUS "words in what it printed"
 }
 own_pr() { printf '{"number":9,"state":"OPEN","headRefOid":"%s","title":"WATCH: a watch","isDraft":true,"mergeStateStatus":"CLEAN"}\n' "$LOT" > "$W/pr9.json"; }
 ended() {  # the lot has landed with `land last`, the branch is pushed, and #9 is a draft that GitHub can merge
-  world && (cd "$W/clone" && "$script" land last > /dev/null 2>&1 && "$script" push > /dev/null 2>&1) && own_pr
+  world && land_all last > /dev/null 2>&1 && (cd "$W/clone" && "$script" push > /dev/null 2>&1) && own_pr
 }
 ended && endtry "the end of a watch: the lot has landed, the branch on GitHub is its head, every job passed on it, GitHub can merge it, nothing waits" 0 \
     "ok  GitHub says it can merge #9"
@@ -332,7 +376,7 @@ endtry "...a job is still going on its head: no" 1 "NO  not every job has passed
 ended && git -C "$W/work" checkout -q main && git -C "$W/work" pull -q "$W/origin.git" main && echo new > "$W/work/src/new.txt" \
   && git -C "$W/work" add -A && git -C "$W/work" commit -q -m "somebody's merge" && git -C "$W/work" push -q "$W/origin.git" main
 endtry "...main has something that the lot has not: no" 1 "has not the tree of main with the lot's pull requests"
-world && (cd "$W/clone" && "$script" land last > /dev/null 2>&1) && own_pr
+world && land_all last > /dev/null 2>&1 && own_pr
 endtry "...the branch was not pushed: no" 1 "NO  the branch on GitHub is at"
 ended && printf '{"number":10,"state":"OPEN","headRefOid":"%s","title":"A finished one","isDraft":false,"mergeStateStatus":"CLEAN"}\n' "$LOT" > "$W/pr10.json"
 endtry "...a pull request is finished and was not taken: no" 1 "NO  finished and not taken: #10"
@@ -460,7 +504,7 @@ landedtry() {  # landedtry "what the case is" STATUS "words in what it printed" 
   fi
 }
 landedworld() {  # the lot of #7 and #8 has landed; GitHub has the run 4242424242 on its head, 17:41 to 17:54
-  world && (cd "$W/clone" && "$script" land > /dev/null 2>&1) || return 1
+  world && land_all > /dev/null 2>&1 || return 1
   printf '17:41\t17:54\t4242424242, 12.7 min\n' > "$W/row.$LOT"
   printf '{"status":"completed","conclusion":"success","head_sha":"%s"}\n' "$LOT" > "$W/run.4242424242"
   M7="$(cat "$W/state/lot.main")"; ROW="| 17:41 | 17:54 | 17:56 | #7 A7, #8 A8 | 4242424242, 12.7 min |"
@@ -596,7 +640,7 @@ rm -f "$W/state/began" "$W/state/end"
 # main has the members as GitHub's merges and the head as the lot's own.
 own_merged() {  # the lot lands, the branch is pushed, #9 is merged as GitHub merges it; SINCE is main before the watch
   world && SINCE="$(git -C "$W/origin.git" rev-parse refs/heads/main)" \
-    && (cd "$W/clone" && "$script" land last > /dev/null 2>&1 && "$script" push > /dev/null 2>&1) && own_pr && pr 9 isDraft false || return 1
+    && land_all last > /dev/null 2>&1 && (cd "$W/clone" && "$script" push > /dev/null 2>&1) && own_pr && pr 9 isDraft false || return 1
   [ -z "${1:-}" ] || { git -C "$W/work" checkout -q main && git -C "$W/work" pull -q "$W/origin.git" main && echo new > "$W/work/src/new.txt" \
     && git -C "$W/work" add -A && git -C "$W/work" commit -q -m "somebody's change" && git -C "$W/work" push -q "$W/origin.git" main; }
   printf "Merge pull request #9 from the watch's branch\n\nWATCH: a watch\n\nThe landing session's own pull request.\n" > "$W/body.txt"

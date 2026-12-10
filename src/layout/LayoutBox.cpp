@@ -892,8 +892,42 @@ void LayoutBox::layout_block(float containing_width) {
         }
     };
 
+    // CSS 2.1 §9.5.1: "The top of a floated box is aligned with the top of the
+    // current line box". A float that follows a run of this box's own inline
+    // content comes on that run's last line box when it fits there, after the
+    // line's content and the floats already on it; the run is laid out around
+    // it. The run was laid out before the float was placed, so it is laid out
+    // again, once, when the floats placed on it are all placed. A float that
+    // does not fit on the line is shifted down to the line box after the run.
+    LayoutBox* inline_run = nullptr;   // the last in-flow child, when it is an anonymous block with lines
+    float inline_run_top = 0.0f;       // its border-box top, from this box's content origin
+    float inline_run_taken = 0.0f;     // width of the floats put on its last line since it was laid out
+    bool inline_run_dirty = false;     // a float was placed on it
+    auto relayout_inline_run = [&]() {
+        if (!inline_run || !inline_run_dirty) return;
+        const ComputedStyle& rs = *inline_run->style;
+        inline_run->inherited_bands = has_floats ? &float_bands : inherited_bands;
+        inline_run->inherited_bands_offset_y =
+            (has_floats ? 0.0f : inherited_bands_offset_y) + inline_run_top +
+            rs.border_width.top + rs.padding.top;
+        inline_run->mark_needs_layout();
+        inline_run->layout(dimensions.content.width, definite_height);
+        const float run_x = dimensions.content.x + inline_run->dimensions.margin.left +
+                            inline_run->dimensions.border.left + inline_run->dimensions.padding.left;
+        const float run_y = dimensions.content.y + inline_run_top +
+                            inline_run->dimensions.border.top + inline_run->dimensions.padding.top;
+        inline_run->shift_position(run_x - inline_run->dimensions.content.x,
+                                   run_y - inline_run->dimensions.content.y);
+        y_cursor = inline_run_top + inline_run->dimensions.border_box().height;
+        pending_margin = inline_run->collapsed_margin_bottom;
+        pending_has_clearance = inline_run->bottom_margin_has_clearance;
+        inline_run_dirty = false;
+        inline_run_taken = 0.0f;
+    };
+
     for (auto& child : children) {
         const ComputedStyle& cs = *child->style;
+        if (!cs.is_floated()) relayout_inline_run();
         if (cs.is_out_of_flow()) {
             // CSS 2.1 §10.6.4: before handing this box to the out-of-flow pass,
             // record where the flow would have put it. This loop is the only
@@ -927,10 +961,39 @@ void LayoutBox::layout_block(float containing_width) {
             // collapsing margins, the float sits at the hypothetical empty
             // block's top border edge.
             if (!placement_index) placement_index.emplace(dimensions.content.width);
-            const float float_y0 = (!has_non_empty_child && can_collapse_top && !top_collapse_broken)
-                                       ? 0.0f
-                                       : (y_cursor + pending_margin.value());
-            const FloatPlacement placement = placement_index->place(float_y0, margin_box_w);
+            float float_y0 = (!has_non_empty_child && can_collapse_top && !top_collapse_broken)
+                                 ? 0.0f
+                                 : (y_cursor + pending_margin.value());
+            FloatPlacement placement;
+            bool on_run_line = false;
+            if (inline_run) {
+                // The line box the float comes on is the run's last one, as
+                // the run was laid out before any float was placed on it. The
+                // float is on that line only if it fits there: after the
+                // line's content, and beside the floats already on it.
+                const LineBox& line = inline_run->line_boxes.back();
+                const float line_top = line.rect.y - dimensions.content.y;
+                const float room = dimensions.content.width - line.left_intrusion -
+                                   line.right_intrusion - line.rect.width;
+                placement = placement_index->place(line_top, margin_box_w);
+                // The widths are sums of measured pieces, so a line that is
+                // filled to the last hundredth of a pixel by what it holds
+                // and the float is not a line the float does not fit on.
+                on_run_line = placement.top == line_top &&
+                              margin_box_w + inline_run_taken <= room + 0.001f;
+                if (on_run_line) {
+                    float_y0 = line_top;
+                } else {
+                    // Shifted down to the line box after the run: the floats
+                    // already on the line are laid out around first, for the
+                    // run's height is what the float is placed under.
+                    relayout_inline_run();
+                    float_y0 = y_cursor + pending_margin.value();
+                    placement = placement_index->place(float_y0, margin_box_w);
+                }
+            } else {
+                placement = placement_index->place(float_y0, margin_box_w);
+            }
             const float float_top = placement.top;
             const float left_intrusion = placement.left_intrusion;
             const float right_intrusion = placement.right_intrusion;
@@ -952,6 +1015,11 @@ void LayoutBox::layout_block(float containing_width) {
                                   child->dimensions.padding.top;
             child->shift_position(float_x - child->dimensions.content.x,
                                   float_y - child->dimensions.content.y);
+            if (on_run_line && margin_box_h > 0.0f) {
+                // A float with no height covers no line: the run stays as it is.
+                inline_run_taken += margin_box_w;
+                inline_run_dirty = true;
+            }
             continue;  // floats never advance the flow cursor
         }
 
@@ -1066,7 +1134,19 @@ void LayoutBox::layout_block(float containing_width) {
             pending_margin = child->collapsed_margin_bottom;
             pending_has_clearance = child->bottom_margin_has_clearance;
         }
+
+        // A float that follows comes on this run's last line box when it fits
+        // there (CSS 2.1 §9.5.1); any other child ends the run.
+        if (child->box_type == BoxType::AnonymousBlock && !child->line_boxes.empty()) {
+            inline_run = child.get();
+            inline_run_top = child_border_top;
+        } else {
+            inline_run = nullptr;
+        }
+        inline_run_dirty = false;
+        inline_run_taken = 0.0f;
     }
+    relayout_inline_run();
 
     // 3. Self-collapsing block check (CSS 2.1 §8.3.1): top and bottom margins
     //    are adjoining when the block establishes no BFC, has no vertical
@@ -2966,15 +3046,31 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         return ascent + leading * 0.5f;
     };
 
-    auto inline_block_baseline = [](const LayoutBox& box) {
-        const auto& d = box.dimensions;
-        if (!box.line_boxes.empty()) {
-            const auto& last_line = box.line_boxes.back();
-            return d.margin.top + d.border.top + d.padding.top +
-                   (last_line.rect.y - d.content.y) + last_line.baseline;
+    // CSS 2.1 §10.8.1: the baseline of an inline-block is the baseline of its
+    // last line box in the normal flow, unless it has no in-flow line box or
+    // its `overflow` is not `visible`, in which case the baseline is the
+    // bottom margin edge. The line boxes are not always its own: inline
+    // content that sits beside a float or a block child is wrapped in an
+    // anonymous block, and the lines are there.
+    auto last_line_in_flow = [](const LayoutBox& box, auto& self) -> const LineBox* {
+        if (!box.line_boxes.empty()) return &box.line_boxes.back();
+        if (stack_is_exhausted()) return nullptr;
+        for (auto it = box.children.rbegin(); it != box.children.rend(); ++it) {
+            const auto& ch = *it;
+            if (!ch || !ch->style) continue;
+            if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+            if (const LineBox* line = self(*ch, self)) return line;
         }
-        // CSS 2.1 §10.8.1: an inline-block without an in-flow line box has
-        // its baseline at the bottom margin edge.
+        return nullptr;
+    };
+    auto inline_block_baseline = [&](const LayoutBox& box) {
+        const auto& d = box.dimensions;
+        if (box.style->overflow == Overflow::Visible) {
+            if (const LineBox* last_line = last_line_in_flow(box, last_line_in_flow)) {
+                return d.margin.top + d.border.top + d.padding.top +
+                       (last_line->rect.y - d.content.y) + last_line->baseline;
+            }
+        }
         return d.margin_box().height;
     };
 

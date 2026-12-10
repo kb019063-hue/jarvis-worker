@@ -1184,8 +1184,19 @@ void LayoutTree::build_boxes(
             // a block-level `::before` a line of its element's height, and an
             // `inline-block` one no taller than its own box.
             auto generated_box = [&](int which) -> std::shared_ptr<LayoutBox> {
+                // CSS Pseudo-Elements 4 §2: a generated box inherits from its
+                // element what inherits, and has the initial value of every
+                // other property. It is not a copy of the element's own box:
+                // the element's padding, border, margin, size, position and
+                // background are the element's, not its. (`inherit` still
+                // takes the element's value.) The three properties
+                // `inherited_only` does not carry are set here.
+                ComputedStyle inherited = *pool.inherited_only(style, Display::Inline);
+                inherited.dark_color_scheme = style->dark_color_scheme;
+                inherited.empty_cells = style->empty_cells;
+                inherited.caption_side = style->caption_side;
                 const ComputedStyle pseudo =
-                    resolver.resolve_pseudo_element(element, which, *style);
+                    resolver.resolve_pseudo_element(element, which, inherited, style.get());
                 if (pseudo.content_raw.empty() && pseudo.content.empty()) return nullptr;
                 if (pseudo.is_none() || pseudo.is_contents()) return nullptr;
                 std::string final_content;

@@ -931,6 +931,12 @@ was when the last watch ended.
 | | | | |
 | ~~**A block-level generated box is not counted in the element's height**~~ **Done in Phase 990** ([phase](docs/phases/990-a-block-level-generated-box-is-in-the-elements-flow.md), [finding](docs/findings/990-a-generated-box-was-a-text-box-whatever-its-display.md)) ([task](docs/tasks/930-a-block-level-generated-box-is-not-counted-in-the-elements-height.md)) | | | |
 | | | | |
+| **A word that does not fit beside a float stays on the float's line** ([task](docs/tasks/990-a-word-that-does-not-fit-beside-a-float-stays-on-its-line.md)) | | | |
+| | | | |
+| **A float inside an inline box is not laid out** ([task](docs/tasks/990-a-float-inside-an-inline-box-is-not-laid-out.md)) | | | |
+| | | | |
+| **The widest word is estimated at 0.55em a character, so a min-content width is narrower than the word** ([task](docs/tasks/990-the-widest-word-is-estimated-at-0-55em-a-character.md)) | | | |
+| | | | |
 | **An inline generated box collapses the text that `white-space: pre` keeps** ([task](docs/tasks/990-an-inline-generated-box-collapses-white-space-pre-text.md)) | | | |
 | | | | |
 | **A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text** ([task](docs/tasks/990-a-generated-boxs-used-size-is-not-answered-for-counter-content.md)) | | | |
@@ -941,9 +947,11 @@ was when the last watch ended.
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
-| **An inline-block that holds a block-level box stands on its bottom margin edge, not on the baseline of its last line** ([task](docs/tasks/990-an-inline-block-that-holds-a-block-stands-on-its-bottom-edge.md)) | | | |
+| **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
 | | | | |
 | **A table wraps a block-level child and its raw text in one anonymous cell** ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |
+| | | | |
+| **A table cell's 1px padding is answered by `getComputedStyle` and not laid out** ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
 | | | | |
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |

@@ -7,7 +7,8 @@
 // and `getBoundingClientRect().height` read.
 //
 // The oracle is Chromium 158.0.8127.0, measured on 9 December 2026 with the
-// install `make diff-selectors` uses (`build/reference`). The page is 61
+// install `make diff-selectors` uses (`build/reference`), and again on 10
+// December for the `v` rows. The page is 76
 // elements in blocks 300px wide with `font: 10px/12px monospace`; a row is
 // `t`, `l`, `w`, `h`, the element's rectangle against its parent's, `wh`, the
 // parent's height, `cs`, the element's computed height, the computed
@@ -23,6 +24,16 @@
 // block is a line-height tall where Chromium has the font's own height
 // (`u5`), and the line box of an inline-block that holds a block is 26.288px
 // where Chromium has 24px (`u8`).
+//
+// The `v` rows are the hosts a landing check asked for on 10 December 2026.
+// Each was wrong before this pull request's second change: a generated box
+// that floats inside an `inline-block` host (`v1`, `v2`), a generated box in
+// a host that has padding and a border of its own (`v5` to `v8`, `v14`), a
+// table cell (`v9` to `v12`, `v17`), a floated host (`v13`) and a grid item
+// (`v15`, `v16`). `w` is `*` on `v1`, `v2` and `v13` for the measure of the
+// text: the float's width is counted in the shrink-to-fit width of the host,
+// and `one` beside the `x` of the float is 24.082px here where Chromium has
+// 24.094px.
 TEST(a_block_level_generated_box_is_in_the_elements_flow) {
     using namespace litebird;
 
@@ -95,6 +106,20 @@ body { margin: 0; font: 10px/12px monospace; }
 #u7::before { content: "x"; display: block }
 #u8::before { content: "x"; display: block }
 #u9::before { content: "x"; display: contents }
+#v1::after { content: ""; display: block; float: left; height: 10px }
+#v2::after { content: "x"; display: block; float: left }
+#v5::before { content: ""; display: inline-block; height: 6px }
+#v6::before { content: "x"; display: block; height: 10px }
+#v7::before { content: "x"; display: inline-block }
+#v8::before { content: "x"; display: block; width: 50% }
+#v9::before { content: ""; display: inline-block; height: 6px }
+#v10::before { content: ""; display: inline-block; padding: 1px; border: 1px solid }
+#v12::before { content: ""; display: block; height: 10px }
+#v13::after { content: "x"; display: block; float: left; height: 10px }
+#v14::before { content: "x"; display: block; position: relative; top: 3px }
+#v15::before { content: ""; display: block; height: 10px }
+#v16::before { content: ""; display: inline-block; height: 6px }
+#v17::before { content: "x"; display: block; position: relative; top: 3px }
 </style>
 <div class="c"><div id="s1">one</div></div>
 <div class="c"><div id="s2">one</div></div>
@@ -157,9 +182,24 @@ body { margin: 0; font: 10px/12px monospace; }
 <div class="c"><div id="u7" style="display:grid">one</div></div>
 <div class="c"><div id="u8" style="display:inline-block">one</div></div>
 <div class="c"><div id="u9">one</div></div>
+<div class="c"><div id="v1" style="display:inline-block">one</div></div>
+<div class="c"><div id="v2" style="display:inline-block">one</div></div>
+<div class="c"><div id="v5" style="padding:3px;border:2px solid">one</div></div>
+<div class="c"><div id="v6" style="padding:3px;border:2px solid">one</div></div>
+<div class="c"><div id="v7" style="padding:3px;border:2px solid">one</div></div>
+<div class="c"><div id="v8" style="padding:3px;border:2px solid">one</div></div>
+<div class="c"><table><tr><td id="v9" style="padding:3px;border:2px solid">one</td></tr></table></div>
+<div class="c"><table><tr><td id="v10" style="padding:3px;border:2px solid">one</td></tr></table></div>
+<div class="c"><table><tr><td id="v11" style="padding:0;border:0">aaa bbb</td></tr></table></div>
+<div class="c"><table><tr><td id="v12" style="padding:0;border:0">one</td></tr></table></div>
+<div class="c"><div id="v13" style="float:left">one</div></div>
+<div class="c"><div id="v14" style="padding:3px;border:2px solid">one</div></div>
+<div class="c"><div style="display:grid"><div id="v15">one</div></div></div>
+<div class="c"><div style="display:grid"><div id="v16">one</div></div></div>
+<div class="c"><table><tr><td id="v17" style="padding:3px;border:2px solid">one</td></tr></table></div>
 )HTML";
     const char* const MEASURE = R"JS((function () {
-  var ids = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12', 's13', 's14', 's15', 's16', 's17', 's18', 's19', 's20', 's21', 's22', 's23', 's24', 's25', 's26', 's28', 's30', 's31', 's32', 't2', 't4', 't5', 't6', 't7', 't8', 't9', 't10', 't11', 't12', 't13', 't15', 't18', 't19', 't23', 't24', 't25', 't26', 't27', 't28', 't30', 'u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 's33'];
+  var ids = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12', 's13', 's14', 's15', 's16', 's17', 's18', 's19', 's20', 's21', 's22', 's23', 's24', 's25', 's26', 's28', 's30', 's31', 's32', 't2', 't4', 't5', 't6', 't7', 't8', 't9', 't10', 't11', 't12', 't13', 't15', 't18', 't19', 't23', 't24', 't25', 't26', 't27', 't28', 't30', 'u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 's33', 'v1', 'v2', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17'];
   var out = [];
   function n(v) { return String(Math.round(v * 1000) / 1000); }
   for (var i = 0; i < ids.length; i++) {
@@ -242,6 +282,21 @@ body { margin: 0; font: 10px/12px monospace; }
         "u8:t=0,l=0,w=*,h=24,wh=*,cs=24px,bd=block,bw=*,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "u9:t=0,l=0,w=300,h=12,wh=12,cs=12px,bd=contents,bw=auto,bh=auto,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "s33:t=0,l=0,w=300,h=24,wh=24,cs=24px,bd=inline,bw=auto,bh=auto,ad=block,aw=300px,ah=12px,text=one,kids=1",
+        "v1:t=0,l=0,w=*,h=12,wh=12,cs=12px,bd=inline,bw=auto,bh=auto,ad=block,aw=0px,ah=10px,text=one,kids=1",
+        "v2:t=0,l=0,w=*,h=12,wh=12,cs=12px,bd=inline,bw=auto,bh=auto,ad=block,aw=*,ah=12px,text=one,kids=1",
+        "v5:t=0,l=0,w=300,h=22,wh=22,cs=12px,bd=inline-block,bw=0px,bh=6px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "v6:t=0,l=0,w=300,h=32,wh=32,cs=22px,bd=block,bw=290px,bh=10px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "v7:t=0,l=0,w=300,h=22,wh=22,cs=12px,bd=inline-block,bw=*,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "v8:t=0,l=0,w=300,h=34,wh=34,cs=24px,bd=block,bw=145px,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "v9:t=0,l=0,w=*,h=22,wh=22,cs=12px,bd=inline-block,bw=0px,bh=6px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "v10:t=0,l=0,w=*,h=22,wh=22,cs=12px,bd=inline-block,bw=0px,bh=0px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "v11:t=0,l=0,w=*,h=12,wh=12,cs=12px,bd=inline,bw=auto,bh=auto,ad=inline,aw=auto,ah=auto,text=aaa bbb,kids=1",
+        "v12:t=0,l=0,w=*,h=22,wh=22,cs=22px,bd=block,bw=*,bh=10px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "v13:t=0,l=0,w=*,h=12,wh=0,cs=12px,bd=inline,bw=auto,bh=auto,ad=block,aw=*,ah=10px,text=one,kids=1",
+        "v14:t=0,l=0,w=300,h=34,wh=34,cs=24px,bd=block,bw=290px,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "v15:t=0,l=0,w=300,h=22,wh=22,cs=22px,bd=block,bw=300px,bh=10px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "v16:t=0,l=0,w=300,h=12,wh=12,cs=12px,bd=inline-block,bw=0px,bh=6px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "v17:t=0,l=0,w=*,h=34,wh=34,cs=24px,bd=block,bw=*,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
     };
 
     // A document that holds this page and nothing else: the page `TestPage`

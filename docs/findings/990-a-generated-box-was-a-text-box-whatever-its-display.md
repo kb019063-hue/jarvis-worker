@@ -28,18 +28,33 @@ the items Phase 364 ignores. The boxes are appended where they were, the
 `::before` box before the element's children and the `::after` box after
 them, and the document is untouched.
 
+**Sent back, and what changed then:** the landing session sent the pull
+request back on 10 December 2026 at 00:28 UTC. On a page of its own of
+2,100 cases `main` was as Chromium in 939 and this branch in 1,629, with 15
+lost. A generated box had its element's whole style, padding and border
+included, where it inherits only what inherits (CSS Pseudo-Elements 4 §2);
+a float that followed inline content was placed below the run, so that an
+`inline-block` host stood on its bottom margin edge; an automatic table
+stopped at its columns' min-content widths, so that a cell's own line did
+not fit in the cell; a float's width was not counted in the width of the
+box that shrinks to fit around it; and an empty float took up to 120px of
+its containing block. The five are mended: the branch is as Chromium in
+1,844 of the 2,100 cases with none lost, and in 730 of 1,530 on a second
+page with the hosts that session asked for, where `main` is in 327.
+
 **Measured:** the four numbers of the row are Chromium's — `24px`, `42px`,
 `29px`, `12px`, against `12px`, `12px`, `12px` and `21.7119px` on the merge
 base `a7a3bcee`. `tests/suites/990-a-block-level-generated-box-is-in-the-elements-flow.cpp`
-holds 61 elements to Chromium 158 with 854 answers, 47 of the boxes over
+holds 76 elements to Chromium 158 with 1064 answers, 53 of the boxes over
 their whole row; the first probe page's 30 rows all differed before the
 change and 20 do after it, none for a reason of the generated box. The
 suites 930 (402 answers), 364, 385 and 799 pass unchanged, `make test` is
-930 suites with the cross-origin suite's 114 checks, and on `89c3dab9b`
-`make reference-diff` has 0 of 293 boxes disagreeing, `make reftests` 362 of
-502 pairs agreeing with the ledger's 140 exact, `make wpt` 9570/9824 with 0
-unlisted, the four computed-style ledgers exact (13, 7, 7 and 0
+935 suites with the cross-origin suite's 114 checks, and on the head this
+pull request ends on `make reference-diff` has 0 of 293 boxes disagreeing,
+`make reftests` 363 of 502 pairs agreeing with the ledger's 139 exact — one
+pair fewer than `main`'s 140, which the change fixed — `make wpt` 9570/9824
+with 0 unlisted, the four computed-style ledgers exact (13, 7, 7 and 0
 disagreements) and `make diff-selectors` 0 of 5542; the suite passes in the
-sanitizer build as well. What the probes found
-beside the task is seven rows under the task's, each wrong on plain elements
-as much as through a generated box.
+sanitizer build as well. What the probes found beside the task is eleven
+rows under the task's, each wrong on plain elements as much as through a
+generated box.

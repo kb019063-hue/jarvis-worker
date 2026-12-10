@@ -28,8 +28,8 @@ box is a box of its own in its originating element's flow, before the
 element's children for `::before` and after them for `::after`, and the
 element's height counts it; an `inline-block` one is an atomic inline with
 its own size; an inline one is the text box of Phase 215, as it was. The
-four numbers above are Chromium's, and the suite of the phase holds 61
-elements to it with 854 answers.
+four numbers above are Chromium's, and the suite of the phase holds 76
+elements to it with 1064 answers.
 
 **Still open:** nothing of it. What the probes of Phase 990 found beside it
 is in the rows under this one, each wrong on plain elements as much as
@@ -39,9 +39,12 @@ through a generated box: an inline generated box collapses the text
 `pre-line` text; a block box that holds inline content takes no
 `min-height`, `max-height` or `box-sizing: border-box` height; a flex or
 grid container lays its raw text out at `line-height: normal`; an inline
-box's rectangle is as tall as its line-height; an inline-block that holds a
-block-level box stands on its bottom margin edge; and a table wraps a
-block-level child and its raw text in one anonymous cell.
+box's rectangle is as tall as its line-height; a word that does not fit
+beside a float stays on the float's line; a float inside an inline box is
+not laid out; the widest word is estimated at 0.55em a character; a line
+box that holds an atomic inline is taller than Chromium's; a table wraps a
+block-level child and its raw text in one anonymous cell; and a table
+cell's 1px padding is answered and not laid out.
 
 ## Files
 

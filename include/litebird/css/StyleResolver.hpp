@@ -1036,10 +1036,13 @@ public:
     /// box, computed against the element's own style: what the standard calls
     /// the pseudo-element's computed values. Only selectors that name that
     /// pseudo-element take part, which is why the ordinary matcher cannot be
-    /// used -- it rejects every `::` selector (Phase 215). `base` is the
-    /// element's style and everything generated inherits through it.
+    /// used -- it rejects every `::` selector (Phase 215). `base` is what the
+    /// box starts from: the element's style, or (CSS Pseudo-Elements 4 §2)
+    /// only what inherits from it. `inherit_from` is the element's style, the
+    /// one an `inherit` keyword takes its value from; without it that is `base`.
     ComputedStyle resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
-                                         const ComputedStyle& base) const;
+                                         const ComputedStyle& base,
+                                         const ComputedStyle* inherit_from = nullptr) const;
     /// Whether `selector` -- which must name pseudo-element `which` -- applies
     /// to `element`. The ordinary matcher refuses every `::` selector.
     bool matches_selector_for_pseudo(const std::shared_ptr<Element>& element,

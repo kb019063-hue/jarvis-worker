@@ -92,9 +92,10 @@ run passed on. With no watch on, a finished one waits for the next.
    The suites that are in that file stay there, and an assertion more for
    one of them is still written there.
 3. **When your pull request is finished, a watch lands it: nobody merges
-   their own since 10 December 2026.** GitHub refuses `gh pr merge` once
-   the rule on `main` asks for the status `Lands through a watch`, which
-   only a watch gets for a head (`tools/ci/gate.py`).
+   their own since 10 December 2026.** GitHub refuses `gh pr merge`
+   ("the base branch policy prohibits the merge"): since 03:20 UTC that
+   day the rule on `main` asks for the status `Lands through a watch`,
+   which only a watch gets for a head (`tools/ci/gate.py`).
    Finished is: the checks of "What "done" means" pass, `WIP:` is off the
    title, the pull request is no draft any more (`gh pr ready N`), and CI is
    green on the head commit (wait for it with `gh pr checks N`, once a

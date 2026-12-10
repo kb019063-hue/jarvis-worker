@@ -165,13 +165,23 @@ board says so.
 
 ## The gate
 
-Since 10 December 2026 GitHub can be made to refuse a merge that is not a
-watch's. The rule on `main` asks for two checks that every pushed head
-gets by itself; the gate is a third thing it can ask for, the commit
-status `Lands through a watch`, which no run of a pull request gives.
-`tools/ci/gate.py` says what it is and what it is not (it is no identity:
-every session is one login; it makes a merge by habit impossible and a
-merge on purpose a written lie). What a landing session does:
+**Since 10 December 2026, 03:20 UTC, GitHub refuses a merge that is not a
+watch's.** The rule on `main` asks for two checks that every pushed head
+gets by itself, and since that minute, when the person added it, for a
+third thing: the commit status `Lands through a watch`, which no run of a
+pull request gives. `tools/ci/gate.py` says what it is and what it is not
+(it is no identity: every session is one login; it makes a merge by habit
+impossible and a merge on purpose a written lie).
+
+Seen at 03:35 that day, on a pull request of Lander's with both checks
+passed and no such status: `gh pr merge` printed "Pull request #1026 is
+not mergeable: the base branch policy prohibits the merge" and offered
+`--auto` and `--admin`, which no session takes; GitHub's own answer to
+the merge was "Repository rule violations found. Required status check
+"Lands through a watch" is expected." GitHub says BLOCKED of every
+finished pull request from then on, until a watch lands it, and
+`check_pr.py merge N` tells its agent that this is the gate and that
+nothing is wrong. What a landing session does:
 
 - **Nothing more for a lot.** `land` and `once` ask for the gate to open
   for every head right before they merge: they send the repository an
@@ -186,15 +196,18 @@ merge on purpose a written lie). What a landing session does:
 - **A session lands no pull request of its own** but its watch's: the gate
   stays shut for it. Junco's are Lander's to land, Lander's are carried by
   Junco's watch or come with Lander's own.
-- **While the rule does not ask for the status** (the person adds it:
-  `python3 tools/watch/rule.py --gate` says where; `rule.py` says whether
-  it is in), the tools ask for it all the same and go on if it does not
-  come, with a line to write for Lander. **Once the rule asks for it**, a
-  gate that stays shut stops the merge (status 6, nothing merged) and the
-  run that refused says why. The same command asks again. If it stays
-  shut for a lot whose run passed, nothing lands: that is for Lander
-  (`for Lander:`) and, in the reply, for the person, who can take the
-  check out of the rule in a minute.
+- **A gate that stays shut stops the merge** (status 6, nothing merged),
+  and the run that refused says why. The same command asks again. If it
+  stays shut for a lot whose run passed, nothing lands: that is for
+  Lander (`for Lander:`) and, in the reply, for the person, who can take
+  the check out of the rule in a minute (`python3 tools/watch/rule.py
+  --gate` says where; `rule.py` says whether it is in). Were the status
+  ever taken out of the rule, the tools would ask for it all the same and
+  go on if it did not come.
+- **Nothing is merged by hand**, not a lot's member either: GitHub
+  refuses it, and it was never the way (on 10 December Junco merged
+  #1005 and #993 with `gh pr merge` and a text of its own, both under
+  `[skip ci]`, so `main` had no run after that lot).
 - **Opening the gate for anything that is not being merged that minute is
   the one thing never done with it**: for as long as a head has the
   status, GitHub merges it for anybody.
@@ -332,3 +345,39 @@ right: one run, every job, on the tree that is on `main`; and it merged
 the two by a command of its own, with a text `land` does not write and
 `[skip ci]` on both, so `main` had no run after the lot: asked on the
 board, and under the gate only `land`, `once` and `gate W` merge.)
+
+**10 December 2026, the first hour of the gate: a picture the engine does
+not read, and cases cut too wide.** Two mistakes about one pull request,
+#1006 (an image takes a margin, a share, and its intrinsic size), one
+Junco's and one Lander's.
+
+Junco tried it on three generated pages, 2,676 answers, none lost, and
+took it into the lot of 03:25. Every image on those pages had one
+picture, a PNG that this engine does not decode; Junco said so ("the
+page's PNG reports intrinsic dimensions zero here"), as a caveat. It was
+a hole: no image on the pages had an intrinsic size, and the intrinsic
+size is in the pull request's title. Lander's page beside that watch used
+a PNG of 40 by 20 that the engine reads (the pull request's own suite
+has one), 1,060 images: 1,348 lines mended and 100 changed that `main`
+had right, 82 of them the height of a floated image, which is 0 with it.
+#1006 was made a draft by Lander's hand eight minutes after the lot's run
+had begun, so that `land` would not take it, with the lines in #1006 and
+on the board for Junco. So, in step 4: **when a page cannot reach what the pull
+request's title names, that part has not been tried**, and saying so does
+not try it. The fixture is made one the engine reads (a picture, a font,
+a file it loads), and the page shows that it did: an answer that is the
+same for every case (`0 0` for every image) is the sign.
+
+Lander's page then said "LOST 0 case(s); 100 line(s) turned in cases
+main has wrong", because it had been cut into one case an image, twelve
+answers each, one of them `naturalWidth`, which this engine never has:
+`main` had 3 of 1,061 cases right, and nothing can be lost by such a
+case. Read by the line the loss was plain, and it was read that way only
+because the first turned line was a height of 0. So: **a case is one
+thing that is asked** (one rectangle, one picture, one computed value),
+never all that a page reads of an element; every `turned` line is read
+before `LOST 0` is believed; and `tools/watch/compare.py` now says when
+`main` has fewer than one case in ten right, counts the turned lines as
+lost then, and answers with status 2. Counting by the case stands where
+the case is one thing: the same hour #995's four pictures, each a
+fallback glyph on `main`, were rightly not counted by the pixel.

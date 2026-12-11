@@ -325,8 +325,15 @@ TEST(css_supports_reads_the_engines_own_answers) {
                supports_condition("(" + std::string(pair.property) + ": " + pair.value + ")"));
     }
     // `counter-set` is a property the cascade reads (`StyleResolver`), and the
-    // style object did not know its name.
-    assert(supports("counter-set", "1"));
+    // style object did not know its name. Its grammar came with the eleventh
+    // declaration the landing session's page of 11 December named: `1` is an
+    // integer and no counter, and `w 1` is a counter and its integer.
+    assert(supports("counter-set", "none"));
+    assert(supports("counter-set", "w"));
+    assert(supports("counter-set", "w 1"));
+    assert(supports("counter-set", "w 1 v 2"));
+    assert(!supports("counter-set", "1"));
+    assert(!supports("counter-set", "0"));
 
     // 7. One answer behind every door, the person's rule of 11 December: the
     //    query in both forms, the `@supports` block in a sheet (asked of the
@@ -394,7 +401,65 @@ TEST(css_supports_reads_the_engines_own_answers) {
                    " return d.style.length; })()")
                .to_string() == "0");
 
-    // 9. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
+    // 9. The eleven declarations the landing session's page of 11 December
+    //    (sup3, comment 7614265987 in #922) found lost: a CSS-wide keyword and a
+    //    `var()` are declarations whatever a property's grammar is (CSS Values 4
+    //    §2.1, §2.2), so `aspect-ratio: inherit`, `aspect-ratio: var(--x)` and
+    //    `content: inherit` are kept by a rule and by `setProperty`, as they are
+    //    in Chromium 158 and on `main`; and the eight values of `counter-set`
+    //    that a rule kept where the browser and `main` refuse them are refused.
+    const Pair kept_eleven[] = {
+        {"aspect-ratio", "inherit"}, {"aspect-ratio", "var(--x)"}, {"content", "inherit"},
+    };
+    for (const Pair& pair : kept_eleven) {
+        assert(supports(pair.property, pair.value));
+        assert(CssParser::supports_condition(std::string("(") + pair.property + ": " + pair.value + ")"));
+    }
+    const char* refused_counters[] = {
+        "0", "1px", "-1px", "1.5", "50%", "calc(1px)", "\"s\"", "1px 1px 1px 1px 1px",
+    };
+    for (const char* value : refused_counters) {
+        assert(!supports("counter-set", value));
+        assert(!CssParser::supports_condition(std::string("(counter-set: ") + value + ")"));
+    }
+    // The same over the page's own doors, for those eleven: a rule keeps what
+    // `setProperty` keeps and the query asks about the same declaration.
+    const std::string eleven_doors = js.eval(R"JS(
+(function () {
+  var kept = [['aspect-ratio', 'inherit'], ['aspect-ratio', 'var(--x)'], ['content', 'inherit']];
+  var refused = ['0', '1px', '-1px', '1.5', '50%', 'calc(1px)', '"s"', '1px 1px 1px 1px 1px'];
+  var style = document.createElement('style');
+  document.head.appendChild(style);
+  var sheet = style.sheet, d = document.createElement('div'), bad = [];
+  document.body.appendChild(d);
+  function doors(p, v) {
+    var rule = false;
+    try {
+      var idx = sheet.insertRule('#q { ' + p + ': ' + v + ' }', 0);
+      rule = sheet.cssRules[idx].style.length > 0;
+      sheet.deleteRule(idx);
+    } catch (e) { rule = false; }
+    d.removeAttribute('style');
+    d.style.setProperty(p, v);
+    var kept = d.style.length > 0;
+    d.removeAttribute('style');
+    var a = CSS.supports(p, v), b = CSS.supports('(' + p + ': ' + v + ')');
+    return [a, b, rule, kept];
+  }
+  function check(p, v, want) {
+    var got = doors(p, v);
+    for (var i = 0; i < got.length; i++) {
+      if (got[i] !== want) bad.push(p + ': ' + v + ' door ' + i + ' is ' + got[i]);
+    }
+  }
+  kept.forEach(function (pv) { check(pv[0], pv[1], true); });
+  refused.forEach(function (v) { check('counter-set', v, false); });
+  return bad.join('; ');
+})()
+)JS").to_string();
+    assert(eleven_doors.empty());
+
+    // 10. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
     assert(js.eval("(function () { try { CSS.supports(); return 'no throw'; } catch (e) { return e.name; } })()")
                .to_string() == "TypeError");
 }

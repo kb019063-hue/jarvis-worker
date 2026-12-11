@@ -143,6 +143,19 @@ disagree, **0** lines where this engine and Chromium both keep the declaration
 and this branch differs, and one split of `setProperty` from the query — the
 empty custom property, which Chromium parts in the same place.
 
+**The fifth review (11 December 2026) measured the head on 741 properties × 16
+values** and found eleven declarations where it parted from `main` and the
+browser: `aspect-ratio: inherit`, `aspect-ratio: var(--x)` and `content:
+inherit`, dropped by their own grammars because those grammars sit before the
+path that reads a CSS-wide keyword and a `var()`; and eight values of
+`counter-set` (`0`, `1px`, `-1px`, `1.5`, `50%`, `calc(1px)`, `"s"`, `1px 1px 1px
+1px 1px`) kept because the name joined the style object's table with no grammar
+behind it. The two guards are above every grammar now — CSS Values 4 §2.1/§2.2
+make `inherit` a declaration for every property — and `counter-set` has CSS
+Lists 3 §5.2's grammar. The page then reads `LOST 0` of 23,713 lines, and the
+three questions agree with what a rule keeps and with what `setProperty` keeps
+in 11,856 of 11,856 pairs.
+
 And one that is the landing session's row, older than this phase:
 `getComputedStyle` reads a stylesheet whose `@supports` blocks are flattened
 into their children (`@supports (display: nonsense) { #s2 { color: rgb(2, 2, 2)

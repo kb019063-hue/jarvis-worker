@@ -405,3 +405,65 @@ diff-declarations` and `make diff-style-api` 0 and their ledgers exact, `make
 diff-selectors` 0 cascade drift in 794 pairs. `make -j2 asan-suite
 SUITE=tests/suites/922-…cpp`: PASSED. `check_numbers`, `check_suites` and
 `check_docs`: 0 failures.
+
+## 8. The fifth review, 11 December 2026 — the sup3 page
+
+The landing session tried the head again on a page of their own (comment
+7614265987 in #922): **every property name Chromium 158 knows (741) and 16
+values** — 11,856 declarations, 23,713 lines — each asked by `CSS.supports(p,
+v)`, by `CSS.supports("(p: v)")`, by `@supports (p: v)` in a sheet (by the
+height its block gives a box, and by `getComputedStyle`), by whether a rule
+keeps `p: v`, and by whether `setProperty` keeps it. The first three are set
+apart by `sup3.standard`; the last two the browser measures.
+
+Their run of the head `542c1ce1`: 22 lines LOST, all of them in what a rule and
+`setProperty` keep, and 60 mended. The eleven declarations, and why each broke
+the rule the decision of 11 December made:
+
+- **`aspect-ratio: inherit`, `aspect-ratio: var(--x)` and `content: inherit`**
+  were dropped by the rule and by `setProperty`, where `main` and Chromium keep
+  them. Each of the two grammars this phase wrote (`normalize_aspect_ratio` for
+  CSS Sizing 4 §4.1's `<ratio>`, `content_value_is_valid` for CSS Generated
+  Content 3 §2's `<content-list>`) sits *before* the path every other property
+  takes, and that path is where a CSS-wide keyword and a `var()` are read: CSS
+  Values 4 §2.1 and §2.2 make `inherit` as much a declaration as `16 / 9`, and
+  CSS Variables 1 §3 makes a `var()` one the grammar may look through later. The
+  two guards are hoisted above every grammar now, which is what the path below
+  them already answered — the grammars had only come first. This is the whole
+  class, not two properties: `(contain: inherit)`, `(font-variant-ligatures:
+  var(--x))` and any later grammar are covered by the same two lines.
+- **Eight values of `counter-set`** were kept by a rule where the browser and
+  `main` refuse them: `0`, `1px`, `-1px`, `1.5`, `50%`, `calc(1px)`, `"s"` and
+  `1px 1px 1px 1px 1px`. `counter-set` joined the names the style object knows
+  in this phase, because `StyleResolver` reads it, and it had no grammar of its
+  own: any value was kept. CSS Lists 3 §5.2 gives it one — `none | [
+  <counter-name> <integer>? ]+`, a `<counter-name>` being a `<custom-ident>` —
+  and `normalize_counter_set` reads it. A counter is a name first, which is why
+  `0` is refused: it is an integer and no counter, and `w 1 v 2` is two counters
+  and their integers.
+
+**Verification on this head.** The same page, run here with `tools/watch/try.sh`
+(Chromium 158 through `tools/watch/chrome.sh`, `main`'s binary from
+`origin/main` at `f5b9dbd3`, the branch's own from `build/litebird`):
+
+```text
+sup3: 23713 lines; differ from the browser: main 5442, with it 5382; mended 60, LOST 0
+sup3: 47424 line(s) set apart by sup3.standard, where the standard leads and not the browser
+```
+
+The eleven declarations are the browser's answer now, in all five lines each:
+`aspect-ratio: inherit`, `aspect-ratio: var(--x)` and `content: inherit` kept by
+the query, the sheet, a rule and `setProperty`; the eight `counter-set` values
+refused by all five. The decision's own measure is better than it was asked for:
+the three questions agree with what a rule keeps *and* with what `setProperty`
+keeps in **11,856 of 11,856** pairs (the review's run had them agreeing with a
+rule in 11,856 of 11,856 and part on `setProperty` nowhere).
+
+`make -j2 test`: 973/973 and 114/114. `make wpt` 9570/9824, 254 listed, 0
+unlisted; `make conformance` 1973/1973; `make js-conformance` 1154/1158;
+`make dom-conformance` 678/678; `make url-conformance` 1188/1188; `make
+xml-conformance` 1718/1718; `make diff-computed` 13 with its ledger exact;
+`make diff-declarations` and `make diff-style-api` 0 with their ledgers exact;
+`make diff-selectors` 0 cascade drift in 794 pairs. Suite 922 pins the eleven
+declarations and their four doors (parts 9), and `counter-set`'s grammar
+(`none`, `w`, `w 1`, `w 1 v 2` kept; `0`, `1` refused) beside it.

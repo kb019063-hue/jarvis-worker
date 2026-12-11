@@ -1464,6 +1464,53 @@ bool normalize_will_change(const std::string& value, std::string& out) {
     return true;
 }
 
+// `counter-set = none | [ <counter-name> <integer>? ]+` (CSS Lists 3 §5.2), a
+// `<counter-name>` being a `<custom-ident>`. The name joined the properties the
+// style object knows without a grammar of its own, so every value was kept:
+// `0`, `1.5`, `1px`, `-1px`, `50%`, `calc(1px)`, `"s"` and `1px 1px 1px 1px
+// 1px` are eight values a rule kept that Chromium 158 and `main` both refuse
+// (the landing session's page of 11 December). `0` is the one worth naming: a
+// counter is a name, and an integer alone starts no counter.
+bool normalize_counter_set(const std::string& value, std::string& out) {
+    const std::string text = trim(value);
+    const std::string lower = ascii_lower(text);
+    if (lower.empty()) return false;
+    if (lower == "none") {
+        out = lower;
+        return true;
+    }
+    std::vector<std::string> words;
+    bool want_name = true;
+    for (const auto& part : split_components(text)) {
+        const std::string word = trim(part);
+        if (word.empty()) continue;
+        const std::string as_lower = ascii_lower(word);
+        std::size_t at = 0;
+        double number = 0;
+        const bool integer = parse_css_number(as_lower, at, number) && at == as_lower.size() &&
+                             number == static_cast<double>(static_cast<long long>(number));
+        if (integer && !want_name) {
+            want_name = true;
+            words.push_back(as_lower);
+            continue;
+        }
+        if (integer && want_name) return false;
+        // `-1px` is a dimension token and not a name, and `is_custom_ident`
+        // alone takes it: an ident may begin with `-`, a number may not.
+        const bool dashed_number = as_lower.size() > 1 && as_lower[0] == '-' &&
+                                   ((as_lower[1] >= '0' && as_lower[1] <= '9') || as_lower[1] == '.');
+        if (dashed_number || !is_custom_ident(as_lower) || is_global_keyword(as_lower) || as_lower == "none") {
+            return false;
+        }
+        want_name = false;
+        words.push_back(word);
+    }
+    // A list may end on an integer (`w 1`), and never on nothing.
+    if (words.empty()) return false;
+    out = join_strings(words, " ");
+    return true;
+}
+
 // `quotes`, CSS 2 §12.2: `none`, or an even number of strings, each one
 // between `"` or `'`. The computed value is those strings written with `"`,
 // a `"` inside one escaped (CSSOM §6.2: a string is serialised the way
@@ -2019,20 +2066,13 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     if (value.empty()) return false;
     const std::string lower = ascii_lower(value);
-    if (is_grid_property(property)) {
-        if (is_global_keyword(lower)) {
-            out = lower;
-            return true;
-        }
-        if (is_function_value(lower, "var")) {
-            out = value;
-            return true;
-        }
-        return grid_property_canonical(property, value, out);
-    }
-    if (property == "content" && canonical_content_strings(value, out)) return true;
-    if (property == "content") return content_value_is_valid(value, out);
-    if (property == "aspect-ratio") return normalize_aspect_ratio(value, out);
+    // A CSS-wide keyword and a `var()` are declarations whatever the property's
+    // grammar is (CSS Values 4 §2.1, §2.2, CSS Variables 1 §3), so they are
+    // read before any grammar: `aspect-ratio: inherit` and `content: inherit`
+    // were dropped by their own grammars, in a rule and in `setProperty`, where
+    // `main` and Chromium 158 both keep them (the landing session's page of 11
+    // December, the sup3 lines LOST). This is what the path below every grammar
+    // already answered -- the grammars simply came first.
     if (is_global_keyword(lower)) {
         out = lower;
         return true;
@@ -2041,6 +2081,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         out = value;
         return true;
     }
+    if (is_grid_property(property)) return grid_property_canonical(property, value, out);
+    if (property == "content" && canonical_content_strings(value, out)) return true;
+    if (property == "content") return content_value_is_valid(value, out);
+    if (property == "aspect-ratio") return normalize_aspect_ratio(value, out);
     // The seven `font-variant-*` longhands take the words of §6.11's grammar
     // that name them, in the order written (Phase 1032; the vocabulary and
     // the conflict rules, Phase 1032's mend). `none` belongs to the
@@ -2117,6 +2161,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "mask") return normalize_mask(value, out);
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
+    if (property == "counter-set") return normalize_counter_set(value, out);
     if (property == "quotes") return normalize_quotes(value, out);
     if (property == "box-shadow") return normalize_box_shadow(value, out);
     if (property == "text-size-adjust") return normalize_text_size_adjust(value, out);

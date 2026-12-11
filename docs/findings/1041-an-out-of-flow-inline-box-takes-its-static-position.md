@@ -9,20 +9,27 @@ children before it could save either coordinate.
 
 ## Cause and fix
 
-`collect_items` now preserves an out-of-flow child as a zero-width inline item.
-The line pass records its source-order pen and resolves it only after the
-resulting line's origin is known. It accounts for alignment, float intrusion,
-trimmed trailing collapsible space, and a preceding line taller than the
-strut. If normalization places inline content in an anonymous block, the
-marker remains in that run so it receives the line's position. The style resolver
-also remembers when an absolute/fixed box was inline-level before blockification:
-if such a marker is the only inline child, the parent still runs an IFC, allowing
-an empty hypothetical line to use any local or inherited float intrusion. A
-block-level out-of-flow child by itself does not make the parent an IFC, so its
-block-flow cursor remains intact. The resolved point is stored relative to the
-static parent's content origin; an inline parent uses
-its owning inline-formatting context's origin because it has no single
-line-fragment origin.
+`collect_items` preserves an originally inline-level out-of-flow child as a
+zero-width inline item. The line pass records its source-order pen and resolves
+it only after the resulting line's origin is known. It accounts for alignment,
+float intrusion, trimmed trailing collapsible space, and a preceding line taller
+than the strut. If normalization places inline content in an anonymous block,
+the inline marker remains in that run so it receives the line's position. The
+style resolver also remembers the original outside level before blockification,
+including `inline-flex`/`inline-grid`, whose inner Flex/Grid type is shared with
+the block-level form. If such a marker is the only inline child, the parent
+still runs an IFC, allowing an empty hypothetical line to use a local or
+inherited float intrusion.
+
+Lander's generated comparison found that applying this line path to every
+out-of-flow box displaced block-level boxes from the block-flow static point.
+Normalization now leaves a block-level marker as a sibling for `layout_block`
+to record its cursor, without breaking the anonymous inline run around it; when
+the parent stays an IFC, the collector skips the block-level marker and preserves
+the existing containing-block fallback. Only an originally inline-level box
+uses the line pen. The resolved point is stored relative to the static parent's
+content origin; an inline parent uses its owning inline-formatting context's
+origin because it has no single line-fragment origin.
 
 The out-of-flow resolver reads the saved x or y only when that axis has no
 stated inset. The block path still records the same y cursor and a zero x
@@ -36,7 +43,8 @@ existing 400-byte guard.
   one focused suite passed. It covers moved parents, both explicit insets,
   nested inline content, wrapped trailing whitespace, a tall line before
   `<br>`, a float-wrapped anonymous run, an inline-only empty IFC with a local
-  float, and DOM geometry.
+  float, block-level boxes with alignment/indent/words/floats, an `inline-flex`
+  control, and DOM geometry.
 - `make -j2 suite SUITE=tests/suites/774-absolutely-positioned-boxes-with-no-offsets-take-their-static-position.cpp`:
   the existing block-flow suite passed.
 - `make -j2 all`: build complete; the size probe reports 392 bytes.
@@ -44,6 +52,11 @@ existing 400-byte guard.
   `WATCH_SANDBOX=$PWD WATCH_STATE=/tmp/auralis-watch TRY_LOT=build/litebird bash tools/watch/try.sh tests/layout/1041-inline-static-position`
   asks six line positions: main differs on five; the change mends all five,
   **LOST 0**. The explicit-inset control is unchanged at `7,9`.
+- The full Lander-generated page (7,604 cases, 30,417 output lines), on
+  `main` `58d2b05` with Chromium 158, now reports 1,452 mended and **LOST 0**.
+  All 1,452 mends are in the 3,516 inline-level cases (712 correct on main,
+  2,164 with the fix). In 4,088 block-level cases, both main and the fix match
+  974; none of the block-level positions are regressed.
 - `tests/layout/1041-empty-inline-static-position` asks five more: main differs
   on three, the change mends the same-block and direct-sibling float cases, and
   **LOST 0**. The one remaining difference is the nested-float propagation

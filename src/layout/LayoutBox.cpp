@@ -2571,6 +2571,13 @@ static void collect_items(
     if (stack_is_exhausted()) return;   // inline boxes nested too deeply to follow
     if (box->style->is_floated()) return;
     if (box->style->is_out_of_flow()) {
+        // Only an originally inline-level box takes its static position from
+        // the inline pen. A block-level out-of-flow box keeps the block-flow
+        // position recorded by layout_block (or the containing-block fallback
+        // when its parent is an IFC); threading it through this line would let
+        // alignment, indent and float intrusion move it as though it were an
+        // inline box.
+        if (!box->style->out_of_flow_was_inline_level) return;
         // It contributes nothing to line breaking, but the line's pen is its
         // static position when neither inset is specified. Keep a zero-width
         // marker in source order; the line pass consumes it without making a

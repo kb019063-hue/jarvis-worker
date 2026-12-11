@@ -536,9 +536,10 @@ inline constexpr float kNoPercent = -std::numeric_limits<float>::infinity();
 
 struct ComputedStyle {
     Display display{Display::Inline};
-    /// `display` before absolute/fixed-position blockification. The box lays
-    /// out as a block, but an inline-level original still takes its static
-    /// position from the line formatting context.
+    /// The display's outside level was inline. For out-of-flow boxes this
+    /// survives blockification so their static point comes from the line; it
+    /// also preserves `inline-flex`/`inline-grid`, whose inner box shares the
+    /// same Display enum value as the block-level form.
     bool out_of_flow_was_inline_level{false};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
     /// empty means `normal`/`none` (no box is generated), which is what the

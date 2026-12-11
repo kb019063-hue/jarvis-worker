@@ -4451,12 +4451,14 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // the two resolvers disagreeing about one element (finding 817).
         if (val_lower == "initial" || val_lower == "unset") {
             style.display = Display::Inline;
+            style.out_of_flow_was_inline_level = true;
         } else if (is_revert_value(val_lower)) {
             // `revert` is answered before this point, from the user-agent
             // sheet (a `div` is a block there); this is the fall-through for
             // a caller that reached here anyway, and `initial` is the safe
             // answer.
             style.display = Display::Inline;
+            style.out_of_flow_was_inline_level = true;
         } else if (val_lower == "inherit") {
             // Nothing to do: the inherited copy is already in `style`.
         }
@@ -4481,23 +4483,54 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             // answered above
         } else if (val_lower == "flow-root" || val_lower == "block ruby" || val_lower == "block list-item") {
             style.display = Display::Block;
+            style.out_of_flow_was_inline_level = false;
         } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
             style.display = Display::Inline;
-        } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
-        else if (val_lower == "inline") style.display = Display::Inline;
-        else if (val_lower == "flex" || val_lower == "inline-flex") style.display = Display::Flex;
-        else if (val_lower == "grid" || val_lower == "inline-grid") style.display = Display::Grid;
-        else if (val_lower == "none") style.display = Display::None;
-        else if (val_lower == "inline-block") style.display = Display::InlineBlock;
-        else if (val_lower == "table") style.display = Display::Table;
-        else if (val_lower == "table-row") style.display = Display::TableRow;
-        else if (val_lower == "table-cell") style.display = Display::TableCell;
-        else if (val_lower == "table-row-group" || val_lower == "table-header-group" ||
-                 val_lower == "table-footer-group") style.display = Display::TableRowGroup;
-        else if (val_lower == "table-caption") style.display = Display::TableCaption;
-        else if (val_lower == "contents") style.display = Display::Contents;
-        else if (val_lower == "table-column") style.display = Display::TableColumn;
-        else if (val_lower == "table-column-group") style.display = Display::TableColumnGroup;
+            style.out_of_flow_was_inline_level = true;
+        } else if (val_lower == "block" || val_lower == "list-item") {
+            style.display = Display::Block;
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "inline") {
+            style.display = Display::Inline;
+            style.out_of_flow_was_inline_level = true;
+        } else if (val_lower == "flex" || val_lower == "inline-flex") {
+            style.display = Display::Flex;
+            style.out_of_flow_was_inline_level = val_lower == "inline-flex";
+        } else if (val_lower == "grid" || val_lower == "inline-grid") {
+            style.display = Display::Grid;
+            style.out_of_flow_was_inline_level = val_lower == "inline-grid";
+        } else if (val_lower == "none") {
+            style.display = Display::None;
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "inline-block") {
+            style.display = Display::InlineBlock;
+            style.out_of_flow_was_inline_level = true;
+        } else if (val_lower == "table" || val_lower == "inline-table") {
+            style.display = Display::Table;
+            style.out_of_flow_was_inline_level = val_lower == "inline-table";
+        } else if (val_lower == "table-row") {
+            style.display = Display::TableRow;
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "table-cell") {
+            style.display = Display::TableCell;
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "table-row-group" || val_lower == "table-header-group" ||
+                   val_lower == "table-footer-group") {
+            style.display = Display::TableRowGroup;
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "table-caption") {
+            style.display = Display::TableCaption;
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "contents") {
+            style.display = Display::Contents;
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "table-column") {
+            style.display = Display::TableColumn;
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "table-column-group") {
+            style.display = Display::TableColumnGroup;
+            style.out_of_flow_was_inline_level = false;
+        }
     } else if (prop == "visibility") {
         if (val_lower == "initial") {
             style.visibility = Visibility::Visible;
@@ -7336,14 +7369,17 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // to `block`. It runs after the whole cascade, when `display` and
     // `position` are both final, because the two declarations may come in
     // any order. The engine's `Display` enum has no separate `inline-flex`
-    // or `inline-grid` (both parse to the block-level keyword), so the two
-    // inline forms of box are the ones that change here: without it a
-    // `position: absolute` span stayed `Display::Inline`, `build_boxes`
-    // made it an `InlineNode`, and a block child split the span out of the
-    // tree -- Chromium 158 reports `display: block` and a real box for the
-    // same element (finding 940). Preserve whether an out-of-flow box was
-    // inline-level so an otherwise-empty parent can still find its static
-    // position in the inline formatting context.
+    // or `inline-grid`, so their inner Flex/Grid type stays unchanged while
+    // the outside-inline bit records the declared level. The inline and
+    // inline-block forms also change here: without this, a `position:absolute`
+    // span stayed `Display::Inline`, `build_boxes` made it an `InlineNode`, and
+    // a block child split the span out of the tree -- Chromium 158 reports
+    // `display:block` and a real box for the same element (finding 940).
+    // Preserve the original level so line-position handling can distinguish
+    // these boxes from ones declared block-level. The flag is only meaningful
+    // on an out-of-flow box; clear the cascade's temporary display hint for
+    // normal-flow boxes and floats.
+    if (!style.is_out_of_flow()) style.out_of_flow_was_inline_level = false;
     if ((style.is_out_of_flow() || style.is_floated()) &&
         (style.display == Display::Inline || style.display == Display::InlineBlock)) {
         if (style.is_out_of_flow()) style.out_of_flow_was_inline_level = true;

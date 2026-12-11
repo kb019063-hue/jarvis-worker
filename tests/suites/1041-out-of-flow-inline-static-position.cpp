@@ -178,4 +178,83 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
     assert(element && element->has_layout_box());
     assert(near(element->bounding_box().x, static_x));
     assert(near(element->bounding_box().y, line_box.rect.y));
+
+    // A block-level out-of-flow box is not the inline marker for this feature.
+    // With only inline siblings it keeps the containing block's start edge,
+    // unaffected by centering, an indent, or the words on either side.
+    Page block_level_controls = build(R"html(
+        <body style="margin:0">
+          <div id="centered-block-parent" style="position:relative;margin:0;width:200px;height:60px;text-align:center;font-size:0;line-height:20px">
+            <div id="centered-block" style="position:absolute;display:block;width:10px;height:10px"></div>
+            <span style="display:inline-block;width:40px;height:10px"></span>
+          </div>
+          <div id="indented-block-parent" style="position:relative;margin:0;width:200px;height:60px;text-align:center;text-indent:15px;font-size:0;line-height:20px">
+            <div id="indented-block" style="position:absolute;display:block;width:10px;height:10px"></div>
+            <span style="display:inline-block;width:40px;height:10px"></span>
+          </div>
+          <div id="word-block-parent" style="position:relative;margin:0;width:200px;height:60px;text-align:right;font-size:0;line-height:20px">
+            <span style="display:inline-block;width:40px;height:10px"></span>
+            <div id="word-block" style="position:absolute;display:block;width:10px;height:10px"></div>
+            <span style="display:inline-block;width:40px;height:10px"></span>
+          </div>
+          <div id="float-block-parent" style="position:relative;margin:0;width:200px;height:60px;font-size:0;line-height:20px">
+            <span style="float:left;width:50px;height:30px"></span>
+            <div id="float-block" style="position:absolute;display:block;width:10px;height:10px"></div>
+            <span style="display:inline-block;width:40px;height:10px"></span>
+          </div>
+          <div id="float-word-block-parent" style="position:relative;margin:0;width:200px;height:60px;font-size:0;line-height:20px">
+            <span style="float:left;width:50px;height:30px"></span>
+            <span style="display:inline-block;width:40px;height:10px"></span>
+            <div id="float-word-block" style="position:absolute;display:block;width:10px;height:10px"></div>
+            <span style="display:inline-block;width:40px;height:10px"></span>
+          </div>
+          <div id="inline-flex-parent" style="position:relative;margin:0;width:200px;height:60px;text-align:center;font-size:0;line-height:20px">
+            <span id="inline-flex-static" style="position:absolute;display:inline-flex;width:10px;height:10px"></span>
+            <span style="display:inline-block;width:40px;height:10px"></span>
+          </div>
+          <div id="explicit-block-parent" style="position:relative;margin:0;width:200px;height:60px;text-align:center;font-size:0;line-height:20px">
+            <div id="explicit-block" style="position:absolute;display:block;left:7px;top:9px;width:10px;height:10px"></div>
+            <span style="display:inline-block;width:40px;height:10px"></span>
+          </div>
+        </body>
+    )html");
+    auto check_block_at_parent_start = [&](const std::string& box_id,
+                                           const std::string& parent_id,
+                                           float y_offset) {
+        const auto parent = find_by_id(find_by_id, block_level_controls.root, parent_id);
+        const auto box = find_by_id(find_by_id, block_level_controls.root, box_id);
+        assert(parent && box);
+        const Rect parent_content = parent->dimensions.content;
+        const Rect box_rect = box->dimensions.border_box();
+        assert(near(box_rect.x, parent_content.x));
+        assert(near(box_rect.y, parent_content.y + y_offset));
+    };
+    check_block_at_parent_start("centered-block", "centered-block-parent", 0.0f);
+    check_block_at_parent_start("indented-block", "indented-block-parent", 0.0f);
+    check_block_at_parent_start("word-block", "word-block-parent", 0.0f);
+    check_block_at_parent_start("float-block", "float-block-parent", 0.0f);
+    // The block-level marker is kept beside the anonymous inline run, not in
+    // it. The run still lays both words on one line, then the saved block
+    // cursor places the absolute box below that line at the container's start.
+    check_block_at_parent_start("float-word-block", "float-word-block-parent", 20.0f);
+
+    // `inline-flex` shares Display::Flex with its block-level form, but its
+    // original inline outside level must still use the line's aligned origin.
+    const auto inline_flex_parent = find_by_id(find_by_id, block_level_controls.root,
+                                               "inline-flex-parent");
+    const auto inline_flex_static = find_by_id(find_by_id, block_level_controls.root,
+                                               "inline-flex-static");
+    assert(inline_flex_parent && inline_flex_static && inline_flex_parent->line_boxes.size() == 1);
+    assert(near(inline_flex_static->dimensions.border_box().x,
+                inline_flex_parent->line_boxes.front().rect.x));
+
+    const auto explicit_parent = find_by_id(find_by_id, block_level_controls.root,
+                                            "explicit-block-parent");
+    const auto explicit_block = find_by_id(find_by_id, block_level_controls.root,
+                                           "explicit-block");
+    assert(explicit_parent && explicit_block);
+    assert(near(explicit_block->dimensions.border_box().x,
+                explicit_parent->dimensions.content.x + 7.0f));
+    assert(near(explicit_block->dimensions.border_box().y,
+                explicit_parent->dimensions.content.y + 9.0f));
 }

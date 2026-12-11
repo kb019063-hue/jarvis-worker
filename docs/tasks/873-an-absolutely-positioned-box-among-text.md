@@ -7,16 +7,24 @@ at `966c74d`.
 [Phase 940](../phases/940-an-out-of-flow-inline-box-is-blockified.md) fixed the
 first two: it kept an out-of-flow inline box in the paint walk and stopped it
 from splitting the line. [Phase 1041](../phases/1041-an-out-of-flow-inline-box-takes-its-static-position.md)
-records the remaining fix: the inline pass now retains a zero-width marker at
-its insertion point and the out-of-flow pass uses that line position when an
-inset on that axis is `auto`.
+records the remaining fix: the inline pass retains a zero-width marker for an
+originally inline-level box at its insertion point, and the out-of-flow pass
+uses that line position when an inset on that axis is `auto`.
 
-**Scoped status: done in Phase 1041.** The inline pass now keeps the source-
-order marker and resolves its static point after the line's alignment, bidi
-placement and float intrusion are known. It also handles an inline-level
-out-of-flow child that is the only inline child when a local or inherited float
-band reaches its empty line. Explicit insets and the existing block-flow
+**Scoped status: done in Phase 1041.** The inline pass resolves an inline-level
+marker after the line's alignment, bidi placement and float intrusion are known.
+It also handles an inline-level out-of-flow child that is the only inline child
+when a local or inherited float band reaches its empty line. A block-level
+out-of-flow box keeps the existing block-flow static point (or containing-block
+fallback in an IFC), instead of being displaced by `text-align`, preceding
+inline content, `text-indent` or a float. Explicit insets and the block-flow
 static-position path are preserved.
+
+The full Lander-generated page (7,604 cases, 30,417 output lines) now reports
+1,452 mended and **LOST 0** against Chromium 158. All 1,452 mends are among
+3,516 inline-level cases; in 4,088 block-level cases the candidate matches
+main's 974 correct results with no regressions. The nested-float propagation
+boundary below remains unchanged.
 
 **Boundary, not claimed fixed:** the earlier `alone` probe follows a float
 inside a preceding nested block. Chromium keeps that float's exclusion active
@@ -48,24 +56,30 @@ shape.
 anonymous blocks, one before the box and one after it, where the box is out
 of the flow and `text more` is one line.
 
-Phase 1041 takes the line's insertion point through both the ordinary inline
-run and an anonymous inline run created around floats or block children. Its
-write-up and suite are linked below.
+Phase 1041 takes an originally inline-level box's insertion point through the
+ordinary inline run and an anonymous run created around floats or block
+children. A block-level out-of-flow box stays outside the inline marker stream
+and uses the existing block cursor or containing-block fallback, without
+splitting the in-flow line. Its write-up and suite are linked below.
 
 ## Files
 
 - `include/litebird/css/StyleResolver.hpp` and `src/css/StyleResolver.cpp`:
   preserve whether an absolute/fixed box was inline-level before blockification,
-  so an empty inline parent still uses the line-position path.
+  including the `inline-flex`/`inline-grid` forms, so empty inline parents still
+  use the line-position path.
 - `include/litebird/layout/LayoutBox.hpp`: the out-of-flow static-position
   offsets share the field used for inherited float-band offsets by in-flow boxes.
-- `src/layout/LayoutBox.cpp`: the inline pass records the out-of-flow child's
-  line position and the later out-of-flow pass resolves from it.
-- `src/layout/LayoutTree.cpp`: block-child normalization keeps the marker in
-  the adjacent anonymous inline run without splitting that run.
+- `src/layout/LayoutBox.cpp`: the inline pass records inline-level markers,
+  skips block-level boxes, and the later out-of-flow pass resolves the saved
+  point.
+- `src/layout/LayoutTree.cpp`: block-child normalization keeps inline-level
+  markers in their anonymous run and block-level boxes as siblings for the
+  existing block cursor, without splitting the in-flow line.
 - `tests/suites/1041-out-of-flow-inline-static-position.cpp`: inline and nested
-  inline cases, wrapping, a tall line ended by `<br>`, float intrusion, explicit
-  insets, moved ancestors and DOM geometry.
+  inline cases, wrapping, a tall line ended by `<br>`, float intrusion,
+  block-level alignment/indent/float controls, `inline-flex`, explicit insets,
+  moved ancestors and DOM geometry.
 - `tests/layout/1041-inline-static-position.html` and `.js`: the six-question
   Chromium comparison page, including an explicit-inset control.
 - `tests/layout/1041-empty-inline-static-position.html` and `.js`: an empty

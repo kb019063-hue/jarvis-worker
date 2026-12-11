@@ -395,13 +395,12 @@ void normalize_block_children(
         box->box_type != BoxType::TableCellNode) return;
     if (box->children.empty()) return;
 
-    // An out-of-flow box is not part of the flow and never splits an inline
-    // run (finding 940). Keep it in the adjacent anonymous inline run as a
-    // zero-width marker, though, so layout can record the line's static
-    // position before skipping it. An inline-level marker can make an IFC
-    // necessary even when it is the only inline child, but it does not
-    // contribute to line breaking or create a fragment; a positioned span
-    // among text therefore leaves `abcd efgh` on one line, as Chromium 158 does.
+    // Out-of-flow boxes never split an inline run (finding 940). Keep an
+    // originally inline-level box in the adjacent anonymous run as a zero-
+    // width marker so its line can record the static point. A box originally
+    // block-level stays a sibling for layout_block's block-flow cursor, while
+    // current_anon remains intact so inline content on both sides still shares
+    // one line. Neither kind contributes to line breaking or creates a fragment.
     auto in_flow = [](const std::shared_ptr<LayoutBox>& ch) {
         return !(ch && ch->style && ch->style->is_out_of_flow());
     };
@@ -437,11 +436,19 @@ void normalize_block_children(
     for (size_t i = 0; i < box->children.size(); ++i) {
         const auto& ch = box->children[i];
         if (!in_flow(ch)) {
-            // Keep the marker in the adjacent anonymous inline run when there
-            // is one. That lets its line record the insertion point without
-            // putting the box into flow. If a block precedes it, look ahead
-            // past out-of-flow and collapsible whitespace children so a marker
-            // before the next inline run joins that run instead.
+            // A block-level positioned box keeps the block-flow static point:
+            // layout_block records its cursor when it sees this as a sibling.
+            // Do not reset current_anon here; following inline content still
+            // joins the same run, so the out-of-flow box never splits the line.
+            // Inline-level markers instead join the adjacent run so its line
+            // can record the insertion point after alignment and float layout.
+            if (!ch->style->out_of_flow_was_inline_level) {
+                normalized.push_back(ch);
+                continue;
+            }
+            // If a block precedes an inline-level marker, look ahead past
+            // out-of-flow and collapsible whitespace children so it joins the
+            // next inline run rather than sitting between block children.
             bool belongs_to_inline_run = static_cast<bool>(current_anon);
             if (!belongs_to_inline_run) {
                 for (size_t j = i + 1; j < box->children.size(); ++j) {

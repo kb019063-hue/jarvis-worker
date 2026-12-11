@@ -61,9 +61,8 @@ TEST(a_not_or_a_name_in_a_container_query_is_read) {
         {"a true operand beside a value that is not a length", WIDE, "", "@container (min-width: 400px) or (min-width: 50%)", false},
         {"a negative length", WIDE, "", "@container (min-width: -5px)", false},
         // A feature of the block size. An `inline-size` container is not a
-        // valid query container for it, so none is selected. On a `size`
-        // container the standard evaluates it against the block size; this
-        // engine does not yet, and answers the same "unknown".
+        // valid query container for it, so none is selected. (A `size`
+        // container does answer one, since Phase 951: suite 951 asks it.)
         {"a feature of the block size, an inline-size container", WIDE, "", "@container (min-height: 100px)", false},
         {"a true operand beside a feature of the block size", WIDE, "", "@container (min-width: 400px) or (min-height: 100px)", false},
         // What does not parse makes the at-rule invalid, and it is dropped.

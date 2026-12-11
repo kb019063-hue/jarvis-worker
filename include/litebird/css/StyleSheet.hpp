@@ -282,6 +282,27 @@ inline ContainerResult container_or(ContainerResult a, ContainerResult b) {
 /// condition whose query has an unknown or unsupported feature, so such a
 /// condition is unknown as a whole: an `or` beside an operand that is true
 /// and a `not` around it do not make it true.
+/// True when any feature of `condition` is about the block axis, which is
+/// what decides whether the query container must be a `size` container and
+/// its block size asked for.
+inline bool container_condition_block_axis(const ContainerCondition& condition) {
+    switch (condition.kind) {
+    case ContainerCondition::Kind::Feature:
+        return condition.block_axis;
+    case ContainerCondition::Kind::Not:
+        return container_condition_block_axis(condition.children.front());
+    case ContainerCondition::Kind::And:
+    case ContainerCondition::Kind::Or:
+        for (const auto& child : condition.children) {
+            if (container_condition_block_axis(child)) return true;
+        }
+        return false;
+    case ContainerCondition::Kind::Unknown:
+        break;
+    }
+    return false;
+}
+
 inline bool container_condition_known(const ContainerCondition& condition, bool block_known = false) {
     switch (condition.kind) {
     case ContainerCondition::Kind::Feature:

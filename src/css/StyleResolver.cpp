@@ -6603,6 +6603,38 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
     return ContainerType::Normal;
 }
 
+float StyleResolver::fast_height_px(const Element& el) const {
+    // The block size, read exactly as `fast_width_px` reads the inline size:
+    // the element's own `height` first, then the last author rule that sets
+    // it. A query container's block size is what a block-axis feature is
+    // evaluated against (Phase 951), and this engine has no layout height to
+    // offer a cascade, so the declared one is what it can honestly answer.
+    std::string inline_val;
+    if (get_inline_property(el, "height", inline_val)) {
+        float h = parse_length(inline_val, -1.0f);
+        if (h >= 0) return h;
+        try { std::string low = inline_val; for (char& c : low) c = std::tolower((unsigned char)c);
+              size_t pos = low.find("px"); if (pos != std::string::npos) return std::stof(low.substr(0, pos)); } catch (...) {}
+    }
+    float found = -1;
+    for (const auto& sheet : m_author_sheets) {
+        for (const auto& rule : sheet.rules) {
+            if (!rule.container_queries.empty()) continue;
+            if (!rule.media_queries.empty()) {
+                bool ok = true; for (auto& mq : rule.media_queries) if (!mq.matches(m_viewport_width, m_viewport_height)) { ok = false; break; } if (!ok) continue;
+            }
+            bool has_h = false; for (auto& d : rule.declarations) if (d.property == "height") has_h = true; if (!has_h) continue;
+            for (const auto& sel : rule.selectors) {
+                for (const auto& part : sel.parts) if (!part.id.empty() && part.id == el.get_attribute("id")) {
+                    for (auto& d : rule.declarations) if (d.property == "height") { float h = parse_length(d.value, -1); if (h >= 0) found = h; }
+                }
+            }
+        }
+    }
+    if (found >= 0) return found;
+    return -1;
+}
+
 float StyleResolver::fast_width_px(const Element& el) const {
     std::string inline_val;
     if (get_inline_property(el, "width", inline_val)) {
@@ -6690,23 +6722,43 @@ std::vector<std::string> StyleResolver::fast_container_names(const Element& el) 
 }
 
 float StyleResolver::query_container_inline_size(const std::shared_ptr<Element>& element, const std::string& name) const {
-    if (!element) return -1.0f;
+    return query_container_size(element, name, false).first;
+}
+
+/// The inline and block sizes of the nearest ancestor of `element` that is a
+/// query container for the axis a feature is about, or `(-1, -1)` when there
+/// is none. `block` false asks for the inline axis, where an `inline-size` and
+/// a `size` container both qualify; `block` true asks for the block axis,
+/// where only a `size` container does -- CSS Conditional 5 §6.1 makes a size
+/// feature of the block axis unknown in an `inline-size` container, and a
+/// container whose block size nothing declares has no definite size to test,
+/// which is unknown too. A condition is only ever handed a pair whose sizes
+/// exist: `container_condition_known` is asked with this axis first.
+///
+/// The sizes are the declared ones. This engine has no layout height to hand
+/// a cascade -- it reads styles before there is a box tree, and the reading
+/// that follows a box tree is the script-facing one in DomStyleBindings --
+/// so a `height` from the element's own declarations or the author sheets is
+/// what a block-axis condition is evaluated against, exactly as `width` is
+/// for the inline axis.
+StyleResolver::ContainerSize StyleResolver::query_container_size(const std::shared_ptr<Element>& element,
+                                                                 const std::string& name, bool block) const {
+    if (!element) return {-1.0f, -1.0f};
     const Element* key = element.get();
-    std::unordered_map<std::string, float>* named = nullptr;
-    if (name.empty()) {
-        auto it = m_container_inline_cache.find(key);
-        if (it != m_container_inline_cache.end()) return it->second;
-    } else {
-        named = &m_named_container_inline_cache[key];
-        auto it = named->find(name);
-        if (it != named->end()) return it->second;
-    }
+    auto& cache = m_container_size_cache[key];
+    const std::string cache_key = block ? ("\x01" + name) : name;
+    auto hit = cache.find(cache_key);
+    if (hit != cache.end()) return hit->second;
+    ContainerSize answer{-1.0f, -1.0f};
+    const ContainerSize none{-1.0f, -1.0f};
     auto parent = element->parent();
-    while (parent) {
+    while (parent && answer.first < 0.0f) {
         if (parent->is_element()) {
             auto* raw = static_cast<Element*>(parent.get());
-            ContainerType ct = fast_container_type(*raw);
-            if (ct == ContainerType::InlineSize || ct == ContainerType::Size) {
+            const ContainerType ct = fast_container_type(*raw);
+            const bool qualifies = block ? ct == ContainerType::Size
+                                         : (ct == ContainerType::InlineSize || ct == ContainerType::Size);
+            if (qualifies) {
                 // A name filters the query containers to those of that name
                 // (CSS Containment 3 §4.4); an unnamed query takes the nearest.
                 bool named_ok = name.empty();
@@ -6716,19 +6768,24 @@ float StyleResolver::query_container_inline_size(const std::shared_ptr<Element>&
                     }
                 }
                 if (named_ok) {
-                    float w = fast_width_px(*raw);
-                    float res = (w >= 0 ? w : -1.0f);
-                    if (named) (*named)[name] = res;
-                    else m_container_inline_cache[key] = res;
-                    return res;
+                    const float w = fast_width_px(*raw);
+                    const float h = fast_height_px(*raw);
+                    // A container that declares no size on the axis asked for
+                    // has no definite size on it, and a size feature against
+                    // an indefinite axis is unknown, so the pair stays -1 and
+                    // the caller reads it as "no query container selected".
+                    if (w >= 0.0f && (!block || h >= 0.0f)) answer = {w, block ? h : 0.0f};
+                    // The nearest container of this axis decides: a farther
+                    // one is never tried, even when this one has no size.
+                    cache[cache_key] = answer.first >= 0.0f ? answer : none;
+                    return cache[cache_key];
                 }
             }
         }
         parent = parent->parent();
     }
-    if (named) (*named)[name] = -1.0f;
-    else m_container_inline_cache[key] = -1.0f;
-    return -1.0f;
+    cache[cache_key] = none;
+    return none;
 }
 
 bool StyleResolver::has_named_container_ancestor(const std::shared_ptr<Element>& element, const std::string& name) const {
@@ -6765,12 +6822,16 @@ bool StyleResolver::container_queries_match(const std::shared_ptr<Element>& elem
                 }
                 continue;
             }
-            if (!container_condition_known(q.condition)) continue;
-            // The nearest query container of that name decides the condition;
-            // no such container makes it unknown.
-            const float container_inline = query_container_inline_size(element, q.name);
-            if (container_inline < 0.0f) continue;
-            if (container_condition_result(q.condition, container_inline) == ContainerResult::True) {
+            // A condition is asked about the axis its features are on: a
+            // block-axis feature needs a `size` container and its block size,
+            // an inline one needs either container and its inline size. A
+            // condition with features of both axes is asked for the block
+            // axis, which is the narrower one, and answered with both sizes.
+            const bool block_axis = container_condition_block_axis(q.condition);
+            if (!container_condition_known(q.condition, true)) continue;
+            const ContainerSize sizes = query_container_size(element, q.name, block_axis);
+            if (sizes.first < 0.0f) continue;
+            if (container_condition_result(q.condition, sizes.first, true, sizes.second) == ContainerResult::True) {
                 any = true;
                 break;
             }

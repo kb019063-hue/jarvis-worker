@@ -154,6 +154,15 @@ struct Complex {
 
 } // namespace selector_detail
 
+/// The shadow host of the tree `element` belongs to: the host of the shadow
+/// root at the top of its parent chain, or null when the chain ends at a
+/// document. This is the tree context `:host` is judged in (CSS Scoping 1
+/// §4) — the subject's own tree for `matches()`, the queried root's tree for
+/// a query, the tree a cascade rule is matched against. A walk that climbs
+/// itself derives it once and passes it on, or asking about an element two
+/// hundred thousand levels down would take the square of that.
+const Element* tree_host_of(const Element& element);
+
 class SelectorList {
 public:
     /// Parses a selector list. False when it is not a valid one; `out` is
@@ -166,14 +175,22 @@ public:
 
     /// Whether `element` matches any selector of the list. `scope` is what
     /// `:scope` matches: the element a query was started on. With none,
-    /// `:scope` matches the root element, like `:root`.
-    bool matches(const Element& element, const Node* scope = nullptr) const;
+    /// `:scope` matches the root element, like `:root`. `tree_host` is the
+    /// shadow host of the tree `element` belongs to when the caller knows
+    /// it already (a cascade deriving it once for its whole walk); with
+    /// none it is derived here. `tree_host_known` says the caller did that
+    /// deriving — `tree_host` is then the answer even when it is null,
+    /// which is what a document-tree element's is, and a null `tree_host`
+    /// without the flag means "not derived yet".
+    bool matches(const Element& element, const Node* scope = nullptr,
+                 const Element* tree_host = nullptr, bool tree_host_known = false) const;
 
     /// For the cascade: the specificity of the most specific selector of the
     /// list that `element` matches, as ids * 1,000,000 + classes * 1,000 +
     /// types (attribute selectors and pseudo-classes count as classes), or -1
     /// when it matches none.
-    long matching_specificity(const Element& element, const Node* scope = nullptr) const;
+    long matching_specificity(const Element& element, const Node* scope = nullptr,
+                              const Element* tree_host = nullptr, bool tree_host_known = false) const;
 
     /// The specificity of the most specific selector of the list, whatever it
     /// matches, packed as `matching_specificity` packs it: Selectors 4 §17 for
@@ -188,7 +205,8 @@ public:
     /// pseudo-element itself is left out of the match, so the originating
     /// element is matched by everything else the selector says.
     long matching_specificity_for_pseudo(const Element& element, std::string_view pseudo_element,
-                                         const Node* scope = nullptr) const;
+                                         const Node* scope = nullptr, const Element* tree_host = nullptr,
+                                         bool tree_host_known = false) const;
 
     /// For the cascade of a shadow host (CSS Scoping 1 §3.2): the
     /// specificity of the most specific selector of the list that names

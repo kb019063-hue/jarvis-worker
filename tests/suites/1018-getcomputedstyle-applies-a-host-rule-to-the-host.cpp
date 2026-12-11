@@ -100,6 +100,7 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         "treex('h55', '@namespace url(http://www.w3.org/1999/xhtml); :is(:host(.a), .b){color:rgb(1,2,3)}');"
         "treex('h56', '@namespace url(http://www.w3.org/1999/xhtml); :where(:host(.a)){color:rgb(1,2,3)}');"
         "treex('h57', '@namespace s url(http://www.w3.org/2000/svg); :is(:host){color:rgb(1,2,3)}');"
+        "treex('h58', ':host(.c){color:rgb(1,2,3)}');"
         "treex('h59', '@namespace url(http://www.w3.org/1999/xhtml); :host(.c){color:rgb(1,2,3)}');"
         "treex('h60', '@namespace url(http://www.w3.org/2000/svg); :host(:has(i)){color:rgb(1,2,3)}');"
         "treex('h61', '@namespace s url(http://www.w3.org/2000/svg); :host(s|x-a){color:rgb(1,2,3)}');"

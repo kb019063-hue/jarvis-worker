@@ -63,5 +63,14 @@ The 15,661-line and 8,142-line return pages and expanded controls are zero-loss
 against main `10e357f3` and Chromium 158. The old deferred-variable behavior,
 and unrelated CSSOM and layout differences, remain outside this fix.
 
+A later main began validating the result of `var()` substitution with the
+same value validator. The original EOF recovery was called there too, although
+substituted text is not a fresh CSS input: `margin-left: calc(var(--u)
+!important` became 8px instead of the initial value. EOF recovery is now an
+explicit declaration-input operation, not the validator's default. On main
+`c28f7f49` the variable sheets and a separate 4,753-answer substitution and
+layout probe lose no lines; the 19 variable-sheet losses found during the
+first integration check are gone.
+
 Phase: `docs/phases/998-recovering-length-calculations-at-eof.md`.
 Task: `docs/tasks/973-an-unclosed-calc-is-dropped.md`.

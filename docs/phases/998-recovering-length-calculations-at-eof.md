@@ -39,6 +39,11 @@ An escaped function name is recognized before the rest of its source can be
 decoded: the bounded recovery rejects escapes in its arguments rather than
 turning `\\2b ` into an operator. The old deferred-variable path remains in
 place for values it already accepted; it is not new support for EOF `var()`.
+EOF recovery is enabled explicitly when reading a declaration's input, not
+for arbitrary text passed to the shared value validator. That distinction
+matters after variable substitution: the substituted text is not a new CSS
+input ending at EOF, and recovering it there can turn an invalid value into a
+length that main had correctly rejected.
 
 Unclosed stylesheet rules retain their raw source for the bounded calculation
 check, but ordinary declarations still receive the same comment separators as
@@ -104,9 +109,15 @@ reports **zero lost** on both (243 mended on the former). Their `--closed` and
 zero lost; `tools/computed/calc_eof_adopted_probe.py` checks 492 serialization,
 computed-style and layout answers through three adopted-sheet doors, also
 zero lost. The prior `eof`, `eof2`, delimiter, 1,800-answer and sign pages
-still hold on this combined baseline. Existing limitations include deferred
-variable serialization and computed layout differences; these checks do not
-claim to fix them.
+still hold on this combined baseline. On the later main `c28f7f49`, whose
+variable substitution adds a second use of value validation, the prior pages
+still lose zero lines: in particular 14,365 deferred-variable sheet answers,
+2,341 variable answers, and 1,009 nested-token answers. The separate
+`tools/computed/calc_eof_substitution_probe.py` asks 264 values through six
+declaration doors, reading specified and computed values and rectangles:
+4,753 answers, 72 mended, zero lost against Chromium 158. Existing limitations
+include deferred variable serialization and computed layout differences;
+these checks do not claim to fix them.
 
 `make diff-values` passes on the combined tree: 200 cases, 5,626 graded answers
 and zero disagreements. Main had 200 lines after Phase 996 fixed the 402

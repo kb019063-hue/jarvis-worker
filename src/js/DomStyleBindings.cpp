@@ -2004,11 +2004,12 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     // value invalidates every other property, so the custom branch comes
     // first and the empty check below applies to the rest.
     if (is_custom_property(property)) {
-        // The stream as the substitution left it: what a substitution puts
-        // between two tokens stays (`--a: ; --x: 1 var(--a)` is `1 `, and
-        // `--x: var(--a) var(--a)` one space), while the declaration's own
-        // leading and trailing whitespace was trimmed where it was parsed.
-        out = text;
+        // A declaration's own leading and trailing whitespace is not part of
+        // what it holds: both references read `--main-gap` back as `12px` after
+        // `setProperty('--main-gap', ' 12px ')`. What a *substitution* leaves
+        // between two tokens stays, and that is `declared_value`'s to keep --
+        // the computed value, not the declaration.
+        out = value;
         return true;
     }
     if (value.empty()) return false;
@@ -8229,9 +8230,19 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
     const bool custom = is_custom_property(name);
     if (found == Found::Yes) {
         std::string substituted, normalized;
-        if (substitute_vars(realm, subject, block, value, depth, substituted, !custom) &&
-            (custom || math_syntax_ok(substituted)) &&
-            normalize_value(name, substituted, normalized, true)) {
+        if (custom) {
+            // A custom property's computed value is the token stream the
+            // substitution left, whitespace included: `--a: ; --x: 1 var(--a)`
+            // is `1 ` and `--x: var(--a) var(--a)` one space, as Chromium 158
+            // has them. The declaration's own edges were trimmed where it was
+            // stored; nothing after a substitution is.
+            if (substitute_vars(realm, subject, block, value, depth, substituted, false)) {
+                value = substituted;
+                return Found::Yes;
+            }
+        } else if (substitute_vars(realm, subject, block, value, depth, substituted, true) &&
+                   math_syntax_ok(substituted) &&
+                   normalize_value(name, substituted, normalized, true)) {
             value = normalized;
             return Found::Yes;
         }

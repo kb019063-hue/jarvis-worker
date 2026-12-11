@@ -3380,10 +3380,29 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         // word `host` after it wraps to a second line, and the block is 60px
         // high), where the widest line made the box 250.45px and `host` fitted
         // beside it.
-        const float min_content = std::max(
-            0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+        //
+        // Neither intrinsic width is measured the way the lines are. The
+        // ceiling, `max_content_width`, measures a word as one string, where
+        // `collect_items` measures the runs a word is split into: `A` + U+200F
+        // + `B` is 32px as one string and 44px as two bidi runs, which is what
+        // the line holds. The widest line is the max-content width when nothing
+        // wrapped, and never more than it when the content did, so it is a
+        // floor for the ceiling. The floor, `min_content_width`, is for text an
+        // estimate: the widest word at 0.55em a byte (`longest_word_width`),
+        // which is wider than the measured width for a word of narrow letters
+        // or of more than one byte a letter. A min-content width is never more
+        // than a max-content width, so it is held under the ceiling. An
+        // `inline-block` of `A` + U+200D + `B` in a font that ligates them is
+        // then 32px wide, as Chromium 158 and `main` have it, and not the 55px
+        // of five bytes at 0.55em (suite 1035).
+        float widest_line = 0.0f;
+        for (const auto& line : line_boxes) {
+            widest_line = std::max(widest_line, line.rect.width);
+        }
         const float max_content = std::max(
-            min_content, max_content_width(*this, 0.0f) - h_padding_border);
+            widest_line, std::max(0.0f, max_content_width(*this, 0.0f) - h_padding_border));
+        const float min_content = std::min(
+            max_content, std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border));
         dimensions.content.width =
             std::min(max_content, std::max(min_content, available_width));
         if (s.min_width >= 0.0f) {

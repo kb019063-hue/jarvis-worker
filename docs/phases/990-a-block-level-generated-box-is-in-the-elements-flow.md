@@ -290,6 +290,21 @@ page 329 lines are, of the 5,395 that both get wrong, and each is a line
 | 3 | the same host with `justify-content: flex-end`, whose items are justified in the container's width (§4) |
 | 38 | a block-level generated box in a `display: inline` host, where the inline box is not split around it (§4) |
 
+CI found one thing more on the merge with `main` `c28f7f4`, which carries
+Phase 1035. An `inline-block`'s shrink-to-fit width is
+`min(max-content, max(min-content, available))`, and neither intrinsic width
+is measured the way the lines are: `max_content_width` measures a word as one
+string, where `collect_items` measures the runs a word is split into, and
+`min_content_width` is for text the estimate of the widest word at 0.55em a
+byte. A min-content width is never more than a max-content width, so the
+floor is held under the ceiling, and the widest line — the max-content width
+when nothing wrapped, never more than it when the content did — is a floor
+for the ceiling. An `inline-block` of `A` + U+200D + `B` in a font that
+ligates them is then 32px wide, as Chromium 158 and `main` have it, and not
+the 55px of five bytes at 0.55em; one of `A` + U+200F + `B` is 44px, its two
+bidi runs. Suite 1035 passes, `make test` is 980 suites, and the four pages
+above answer as they did.
+
 ## 3. Verification
 
 `tests/suites/990-a-block-level-generated-box-is-in-the-elements-flow.cpp`

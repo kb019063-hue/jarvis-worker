@@ -2,6 +2,7 @@
 
 #include "litebird/dom/Comment.hpp"
 #include "litebird/dom/Text.hpp"
+#include "litebird/html/HtmlParser.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -201,6 +202,12 @@ void HtmlTreeBuilder::process_in_head(const HtmlToken& token) {
             if (name == "base" || name == "basefont" || name == "bgsound" || name == "link" || name == "meta") {
                 insert_html_element(token);
                 if (name == "meta") {
+                    // HTML §13.2.6.5: a meta the prescan window never reached
+                    // still names the document's encoding. The restart itself
+                    // belongs to whoever holds the raw bytes (see
+                    // HtmlParser::parse_into's pending_encoding_change out
+                    // argument); this is where the request is made.
+                    process_meta_encoding(token.attributes);
                     // HTML §6.5: a <meta name="referrer" content="…"> updates
                     // the document's referrer policy. Every meta is read in
                     // the document order it is inserted in, each one's list
@@ -301,6 +308,33 @@ void HtmlTreeBuilder::process_in_head(const HtmlToken& token) {
     pop_current_node();  // head
     m_mode = Mode::AfterHead;
     process_token(token);
+}
+
+/// HTML §13.2.6.5, the change-the-encoding request: the attributes are asked
+/// for an encoding (a `charset` attribute, else an `http-equiv="Content-Type"`
+/// `content`), mapped the way §13.2.3.2 maps UTF-16 labels to UTF-8 and
+/// `x-user-defined` to windows-1252. A meta that names the encoding the
+/// document already uses only sets the confidence; one that names another
+/// asks for the change, once per parse and never in a fragment. Whether the
+/// change is honored is the caller's: the restart re-decodes the raw bytes,
+/// which this layer never sees, and is refused when a script element has
+/// been reached, since a fresh parse cannot keep a script's effects.
+void HtmlTreeBuilder::process_meta_encoding(const std::vector<std::pair<std::string, std::string>>& attributes) {
+    if (m_fragment_case || m_cannot_change_encoding || !m_pending_encoding_change.empty()) return;
+    const std::string named = HtmlParser::encoding_from_meta_attributes(attributes);
+    if (named.empty()) return;
+    if (named == m_document->character_set()) {
+        // §13.2.6.5: a meta that names the encoding already in use sets the
+        // confidence to certain and asks for nothing.
+        m_document->set_encoding_confidence_certain(true);
+        return;
+    }
+    // §13.2.6.5: a certain confidence is the document's own — the transport
+    // label, the byte order mark, the prescan or an earlier change named the
+    // encoding, and a later meta cannot change it.
+    if (m_document->encoding_confidence_certain()) return;
+    m_cannot_change_encoding = true;
+    m_pending_encoding_change = named;
 }
 
 void HtmlTreeBuilder::process_in_head_noscript(const HtmlToken& token) {

@@ -119,6 +119,12 @@ case "${a[0]:-} ${a[1]:-}" in
         else echo '{"workflow_runs":[]}'; fi | say ;;
       */actions/runs/77/jobs) echo '{"jobs":[{"id":5}]}' | say ;;
       */check-runs/5/annotations) echo '[{"annotation_level":"warning","message":"Node.js 20 is deprecated."},{"annotation_level":"failure","title":"The gate stays shut","message":"#8 is a draft"}]' | say ;;
+      */issues/*/comments\?since=*)
+        # What was written in #N ($W/comments.N, a list as the API gives it; 1 is the board) since an hour;
+        # with $W/unreadable GitHub does not answer.
+        [ ! -f "$W/unreadable" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+        n="$(echo "${a[1]}" | sed -E 's#.*/issues/([0-9]+)/comments.*#\1#')"
+        if [ -f "$W/comments.$n" ]; then cat "$W/comments.$n"; else echo '[]'; fi | say ;;
       */commits/*/check-runs*)
         sha="$(echo "${a[1]}" | sed -E 's#.*/commits/([0-9a-f]+)/check-runs.*#\1#')"
         if [ -f "$W/checks.$sha" ]; then cat "$W/checks.$sha"; else echo '{"check_runs":[]}'; fi | say ;;
@@ -272,6 +278,40 @@ same "the lot's head was pushed 200 seconds ago and has no run: \`lot\` says tha
      "$(cd "$W/clone" && "$script" lot 2>&1 | grep -c 'no run 3 min [0-9]* s after the push: GitHub is late with it. Wait for it')" "1"
 echo $(( $(date +%s) - 20 )) > "$W/state/lot.pushed"
 same "...and nothing of the kind 20 seconds after the push" "$(cd "$W/clone" && "$script" lot 2>&1 | grep -c 'GitHub is late')" "0"
+
+# What another wrote of a member while the lot was in test. On 11 December
+# 2026 two of three landed sixteen and seven minutes after the other landing
+# session had written on the board that each loses lines main has right:
+# `land` asked the gate and GitHub and not the board.
+wrote() {  # wrote WHERE "text" [SECONDS]: a comment in #WHERE (1 is the board), SECONDS from now (10)
+  local f="$W/comments.$1"
+  [ -f "$f" ] || echo '[]' > "$f"
+  jq --arg b "$2" --arg at "$(date -u -d "+${3:-10} seconds" '+%Y-%m-%dT%H:%M:%SZ')" '. + [{id: (length + 100), created_at: $at, body: $b}]' "$f" > "$f.new" && mv "$f.new" "$f"
+}
+world && wrote 1 "Junco: URGENT for Lander, please stop the lot before landing #8: 56 lines lost of 13,825"
+try "another session wrote of #8 on the board after the lot was pushed, and it has no answer: nothing merged, and the line is shown" 8 "56 lines lost of 13,825" "" before
+world && wrote 1 "Junco: URGENT for Lander, please stop the lot before landing #8: 56 lines lost of 13,825" \
+  && wrote 1 "Lander: #8: I read comment 100 and ran its page: the 56 are lines main has wrong too. It stays in the lot" 20
+try "...the landing session wrote after it, on the board, a line that names #8: the lot lands" 0 "its tree is the lot's" "7 8" lot
+world && wrote 1 "Junco: stop #7 please" && wrote 7 "Lander: I read the line on the board and ran the page; it stays" 20
+try "...or in the pull request itself, where every line is about it" 0 "its tree is the lot's" "7 8" lot
+world && wrote 8 "A8: read the note; nothing in it for me to do" && (cd "$W/clone" && "$script" answer 8 "A8's line is an acknowledgment; #8 stays" > /dev/null 2>&1) \
+  && wrote 8 "$(cat "$W/state/land/answer8.md")" 20
+try "...\`answer N\` writes that line: \"Lander: #8: read. why it stays\"" 0 "its tree is the lot's" "7 8" lot
+same "...in these words" "$(cat "$W/state/land/answer8.md")" "Lander: #8: read. A8's line is an acknowledgment; #8 stays"
+world && wrote 8 "A8: I found a fault in this after all. Please wait with it"
+try "a comment in #8 itself, by its agent: nothing merged" 8 "I found a fault in this after all" "" before
+world && wrote 1 "Junco: #9 loses 3 lines; #80 and #18 hold, and #78 too"
+try "a line that names other pull requests (#9, #80, #18, #78) is about neither #7 nor #8: the lot lands" 0 "its tree is the lot's" "7 8" lot
+world && wrote 1 "Junco: stop #7 please" && wrote 1 "Lander: lot of 12:00 UTC: #7 (\`abc1234\`), #8 (\`def5678\`) with \`main\` \`1234567\`, one CI run." 20 \
+  && wrote 7 "Lander: #7 is taken, as it is at head \`abc1234\`. Push nothing more to it" 20
+try "what \`taken\` wrote by itself, on the board and in #7, is no answer" 8 "stop #7 please" "" before
+world && wrote 1 "Lander: #7 stays, I have read everything" 5 && wrote 1 "Junco: stop #7 please" 10
+try "an answer that is older than the line is none" 8 "stop #7 please" "" before
+world && wrote 1 "Lander: #7 and #8 hold, both tried again on main as it is now" 10
+try "the landing session's own lines stop nothing" 0 "its tree is the lot's" "7 8" lot
+world && touch "$W/unreadable"
+try "what was written cannot be read: nothing merged, and it says to ask again" 8 "could not be read" "" before
 
 # A member that is not what the lot holds any more.
 world && pr 8 isDraft true

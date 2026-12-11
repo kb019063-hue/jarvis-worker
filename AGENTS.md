@@ -773,7 +773,9 @@ was when the last watch ended.
 | | | | |
 | **An array's far place is lost by the readers that ask `js_array_get`** ([task](docs/tasks/1051-an-array-s-far-place-is-lost.md)) | | | |
 | | | | |
-| **A sealed array takes a write to a hole** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
+| ~~**A sealed array takes a write to a hole**~~ **Done in Phase 1069** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
+| | | | |
+| **A sealed array cannot shrink across an absent tail index** ([task](docs/tasks/1069-a-sealed-array-cannot-shrink-across-a-hole.md)) | | | |
 | | | | |
 | **`splice` on a dense array loses a place, a hole or its length** ([task](docs/tasks/1051-splice-on-a-dense-array-loses-a-place.md)) | | | |
 | | | | |

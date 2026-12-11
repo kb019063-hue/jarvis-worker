@@ -1,5 +1,72 @@
 # Phase 1043: an offscreen context reads its restored paint
 
+## Landing return: a borrowed method restored the captured context
+
+Junco returned `4d31ee1`: a second independent receiver/property page found
+**five LOST answers out of 169**, despite the earlier 385-line page's zero
+LOST. After x and y save different paints, `x.restore.call(y)` must restore y.
+The old bound native closure restored x, but main's stale x mirror happened
+to keep the browser-correct read. Synchronizing that bound x mirror lost it.
+Invalid undefined/null/plain/number receivers exposed four more such losses.
+
+Repair `f540cbd8e` resolves and validates the actual receiver for both save
+and restore, using that offscreen context's own native and mirror stacks.
+Neither function captures its construction context. Invalid, HTML-context and
+prototype-only receivers throw before touching either stack. A detached
+method therefore does not retain its construction context; explicit weak
+lifetime tests cover that change. The new native borrowed-restore assertion
+genuinely fails returned source (`build/1043-receiver-native-red.log`) and
+passes the repair (`build/1043-receiver-native-green.log`). Chromium separately
+confirms the HTML receiver refusals.
+
+The exact two independent Junco pages are preserved in
+`tests/canvas/1043-{restore-controls,receiver-edges}.{html,js}`. Repaired reruns:
+**385 lines /24 mended /zero LOST**, and **169 lines /17 mended /zero LOST**.
+The own fixture remains **369 lines /16 mended /zero LOST**, and its one
+whole 800×600 screenshot still matches Chromium exactly (8192 changed/mended
+pixels are pixels, not independent cases). The independent pages reach their
+end markers. Remaining 76/15 lines are pre-existing descriptor/property-shape,
+colour, pattern-tag and interpolation gaps, not silently accepted new losses.
+Logs: `build/1043-repaired-{restore-controls,receiver-edges,independent}.log`.
+
+Fresh source-`f540cbd8e` acceptance is complete. Canonical own-suite sanitizer
+passes with no ASan/UBSan report; full normal passes 960 suites +114
+cross-origin checks. All eight broad conformance/differential targets pass
+with the same scores below. Strict 78+41 page PNG comparison is unchanged,
+zero errors/tolerance; old 752/505 gradient controls each mend three answers
+with zero LOST, and the surrounding jsdom control is still 80/80. Exclusive
+seven-lane fuzz passes again with zero findings. Logs:
+`build/1043-repaired-{asan,test,conformance,js-conformance,dom-conformance,
+url-conformance,xml-conformance,wpt,diff-trees,diff-xml,strict,strict-body,
+grad,old-interface,jsdom,fuzz}.log`. Nothing else ran beside final fuzz/costs.
+
+Fresh nine-round interleaved costs, after warmup (`build/1043-repaired-cost.log`):
+
+| Workload | Main | Main copy | Receiver repair | Repair vs main |
+| --- | ---: | ---: | ---: | ---: |
+| 8000 offscreen context creations | 0.500488 s | 0.497635 s | 0.515878 s | +3.08% |
+| 40000 save/change/restore cycles | 0.105403 s | 0.103476 s | 0.115425 s | +9.51% |
+
+All peak-RSS medians are 34352 KiB. Copy drift is −0.57%/−1.83%; this run
+shows creation and receiver/synchronization overhead, not a speedup. The
+restore-cycle cost is about 251 ns/cycle above main in this fixture. These
+costs supersede the historical pre-return table below.
+
+To reproduce the exact independent pages after the main/candidate build:
+
+```sh
+mkdir -p build/1043-junco/pm
+ln -sf "$PWD/build/1043-main" build/1043-junco/pm/litebird
+for stem in restore-controls receiver-edges; do
+  cp tests/canvas/1043-$stem.html build/1043-junco/$stem.html
+  cp tests/canvas/1043-$stem.js build/1043-junco/$stem.js
+  WATCH_SANDBOX="$PWD" WATCH_STATE="$PWD/build/1043-junco" \
+    TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh build/1043-junco/$stem
+done
+```
+
+The older acceptance below is historical, not a substitute for these reruns.
+
 ## What was wrong
 
 Wave 1's Canvas 2D completion includes the values scripts read back, not
@@ -21,9 +88,9 @@ directly, never reparses a colour or mutates restored native paint. Deleted
 slots stay deleted. Explicit author property definitions are tracked and
 left alone, including accessors and nonconfigurable data properties.
 
-The saved mirror frames are traced through the context's host state. Both
-closures capture the context object through the function payload's traced
-capture mechanism, not an opaque JS ownership edge. Resizing clears the
+The saved mirror frames are traced through the context's host state. The
+methods resolve their actual offscreen receiver; neither carries an opaque
+JS/native ownership edge to its construction context. Resizing clears the
 native and mirror stacks together. No rasterizer, gradient/pattern interface,
 factory conversion, compositor, general JS property operation or HTML
 context synchronization implementation changes.
@@ -46,7 +113,7 @@ be rewritten. The final strategy is therefore bounded to the task's restored
 object paints. A new [ordinary mirror task](../tasks/1043-offscreen-colour-mirrors-remain-stale.md)
 records that separate work and keeps all three controls in the fixture.
 
-Final source `e94afe9` passes its focused normal and canonical sanitizer
+Pre-return source `e94afe9` passed its focused normal and canonical sanitizer
 suite (`build/1043-bounded-{native,asan}.log`, ASan/UBSan clean; canonical
 LSan disabled). The genuine unchanged-source native red remains recorded in
 `build/1043-red.log`. Against unchanged main `d71ee55d` and Chromium
@@ -73,7 +140,7 @@ only the offscreen restored identities change. Logs:
 coverage is in the native suite; no asynchronous tail is counted as a
 browser worker result.
 
-Final-source broad checks pass **960 native suites plus 114 cross-origin
+Pre-return broad checks passed **960 native suites plus 114 cross-origin
 checks**, HTML 1973/1973, JS 1154/1158 (fixed everyday 90/90), DOM 678/678
 (fixed everyday 68/68), URL 1188/1188, XML 1718/1718, WPT 9570/9824 with
 254 listed failures and zero unlisted, four 1500-page tree differentials,
@@ -89,7 +156,7 @@ mutations, 400 pipeline runs, XML round trips/mutations, 2400 media cases,
 5009 colour inputs, Brotli 53 valid/49 capped/6 invalid/2000 mutation inputs,
 and network 57 curated +150 mutations with 4/4 planted controls caught.
 Zero findings/crashes (`build/1043-bounded-fuzz.log`). Nothing else ran beside
-this final fuzz run, or beside the following costs.
+that fuzz run, or beside the following historical costs.
 
 Isolated costs on source `e94afe9`, nine interleaved measured rounds after
 warmup, with an identical main-copy control (`build/1043-cost.log`):
@@ -119,7 +186,7 @@ The native suite covers gradients from all three factories, patterns made by
 an HTML context and used by either context type, fill and stroke identity
 and pixels, nested/empty/capped stacks, same-value resize, translucent colour
 state, explicit property shadows/deletions, GC-only saved object retention,
-retained restore lifetime, clone-brand controls and documentless/classic/module
+unbound method lifetime, clone-brand controls and documentless/classic/module
 worker contexts. Offscreen `createPattern()`/`reset()` exposure is not added
 in passing.
 

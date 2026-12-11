@@ -19,18 +19,31 @@ HTML helper stays unchanged: naively reusing it caused seven independently
 observed regressions in alpha paints and author shadows, now recorded as a
 [separate task](../tasks/1043-html-restore-rewrites-colours-and-own-shadows.md).
 
+## Landing receiver return
+
+A second independent Junco page found five LOST readbacks: borrowed restore
+and four invalid receivers updated the captured context, not the receiver.
+Main's stale mirror had been coincidentally correct. Repair `f540cbd8e` checks
+and uses the actual offscreen receiver for both methods, carries no captured
+construction context, and throws on invalid receivers before touching state.
+The new native assertion genuinely fails returned source and passes repaired
+source. Exact independent reruns give 385/24 mended/zero LOST and 169/17
+mended/zero LOST. The own 369-answer/whole-PNG trial still has zero LOST.
+
 ## Verification
 
-See [Phase 1043](../phases/1043-offscreen-restores-its-paint.md) for the current
-verification status and commands. Wider synchronization was rejected after
-three right-by-coincidence regressions. Final bounded source passes native
-and focused sanitizer suites; the independent trial mends 16/369 script
-answers and 8192/480000 PNG pixels with zero LOST. All candidate PNG pixels
-match Chromium. Broad checks and strict 119-page regression pixels pass;
-exclusive seven-lane fuzz passes. Isolated main/copy/candidate costs show
-+2.20% context creation (within copy variation) and +10.21% per restore-cycle
-workload, with equal 34312 KiB peak-RSS medians; no speedup is claimed.
-No expectation, floor or rendering tolerance is lowered.
+See [Phase 1043](../phases/1043-offscreen-restores-its-paint.md) for commands,
+rejected cuts, the landing return and exact logs. Repaired `f540cbd8e` passes
+its native and canonical focused sanitizer suites, all 960 native suites and
+114 cross-origin checks, required broad gates, strict 119-page regression
+pixels, surrounding jsdom controls and exclusive seven-lane fuzz.
+
+Independent Junco pages: 385 lines /24 mended/zero LOST and 169 lines /17
+mended/zero LOST. Own fixture: 369 lines /16 mended/zero LOST, one whole
+800×600 screenshot exact Chromium (8192 mended pixels, not cases). Existing
+ordinary mirror/descriptor/painting differences stay visible. Fresh isolated
+costs: creation +3.08%, restore cycles +9.51%; main-copy drift −0.57%/−1.83%,
+all RSS medians 34352 KiB. No speedup, floor change or tolerance is claimed.
 
 ## Still open
 

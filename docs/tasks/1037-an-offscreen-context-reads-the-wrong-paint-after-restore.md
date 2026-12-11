@@ -49,3 +49,9 @@ alpha and author-shadow defects also remain
 synchronizer was rejected after three LOST answers, rather than changing
 general setters inside this object-identity repair. Canvas 2D completion,
 factory conversions and interpolated-pixel differences remain open.
+
+The landing receiver return was repaired before acceptance: both offscreen
+methods check/use their actual receiver, not a captured construction context.
+Borrowing across offscreen contexts works; invalid receivers throw without
+changing either stack. Exact 385/169-line independent pages and the original
+369-line/whole-PNG trial all have zero LOST on receiver-repair source.

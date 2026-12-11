@@ -495,10 +495,18 @@ void normalize_block_children(
     SharedComputedStyle anon_style;
 
     for (const auto& ch : box->children) {
-        if (!in_flow(ch)) {
+        if (!in_flow(ch) || (ch && ch->style && ch->style->is_floated())) {
             // Kept where it is, between the runs: the box is out of the flow
             // and the inline formatting context skips it when it lays the
-            // runs out (finding 940).
+            // runs out (finding 940). A float is out of the flow as well
+            // (CSS 2.1 §9.5): it is shifted to the left or right of the
+            // current line box, and the line is laid out around it, so it
+            // does not end the run either. Chromium 158 keeps an
+            // `inline-block`, a float and a word on one line of 20px in a
+            // 300px block, where a run split at the float put the word on a
+            // second line and the block stood 40px tall. `layout_block`
+            // places a float that follows a run on the run's last line when
+            // it fits there and lays the run out again around it.
             normalized.push_back(ch);
             continue;
         }
@@ -520,6 +528,50 @@ void normalize_block_children(
         }
     }
 
+    box->children = std::move(normalized);
+    for (auto& ch : box->children) {
+        ch->parent = box;
+    }
+}
+
+// CSS Flexbox 1 §4: each in-flow child of a flex container becomes a flex
+// item, and each contiguous sequence of child text runs is wrapped in an
+// anonymous block container flex item. Without the wrapper a text run was an
+// item of its own, laid out as a bare text box: its height was the font's
+// 1.25em whatever `line-height` said (Chromium 158 gives `display: flex;
+// line-height: 40px` with `content: 'x'` a 40px box in a 60px cell, where
+// the bare run made it 20px), and it had no line box for an ancestor
+// inline-block to take its baseline from (CSS 2.1 §10.8.1: 24.46px for a
+// line where the browser has 20px). The wrapper is a block container, so the
+// run is laid out as the line boxes it is. An inline element child is left
+// as the item it was; only text runs are wrapped here.
+void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
+    if (!box || box->box_type != BoxType::FlexNode || box->children.empty()) return;
+
+    std::vector<std::shared_ptr<LayoutBox>> normalized;
+    normalized.reserve(box->children.size());
+    std::shared_ptr<LayoutBox> current_anon = nullptr;
+    SharedComputedStyle anon_style;
+    bool changed = false;
+
+    for (const auto& ch : box->children) {
+        const bool is_text = ch && ch->style && ch->box_type == BoxType::TextNode &&
+                             !ch->style->is_out_of_flow();
+        if (!is_text) {
+            current_anon = nullptr;
+            normalized.push_back(ch);
+            continue;
+        }
+        if (!current_anon) {
+            if (!anon_style) anon_style = pool.inherited_only(box->style, Display::Block);
+            current_anon = LayoutBox::create_anonymous(anon_style);
+            normalized.push_back(current_anon);
+        }
+        current_anon->append_child(ch);
+        changed = true;
+    }
+
+    if (!changed) return;
     box->children = std::move(normalized);
     for (auto& ch : box->children) {
         ch->parent = box;
@@ -1242,6 +1294,7 @@ void LayoutTree::build_boxes(
                 }
                 drop_collapsible_whitespace(own);
                 normalize_table_children(own, pool);
+                normalize_flex_children(own, pool);
                 return own;
             };
             if (auto before = generated_box(1)) box->append_child(std::move(before));
@@ -1289,6 +1342,7 @@ void LayoutTree::build_boxes(
         drop_collapsible_whitespace(box);
         normalize_table_children(box, pool);
         normalize_block_children(box, box->style, pool);
+        normalize_flex_children(box, pool);
 
         if (tag == "img" || tag == "canvas" || tag == "svg" || (!element->is_foreign() && tag == "iframe")) {
             populate_special_element_box(element, box, pool);
@@ -1602,9 +1656,17 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
 
     // Union lifted block rects into any split inline elements (e.g. `<a><div>Card</div></a>`)
     // in reverse order so nested split inlines (`<span><a><div>...</div></a></span>`) propagate bottom-up.
+    // The block's own `position: relative` offset is left out: it is a
+    // paint-time shift of that block (CSS 2.1 §9.4.3), and Chromium 158 gives
+    // `<span><div style="position:relative;top:5px">x</div>host</span>` in a
+    // padded block the same rect as without the offset -- the inline box's
+    // own fragments decide where its border box starts.
     for (auto it = split_inline_blocks.rbegin(); it != split_inline_blocks.rend(); ++it) {
         if (it->first && it->second) {
-            it->first->union_layout_box(it->second->dimensions.border_box());
+            Rect lifted = it->second->dimensions.border_box();
+            lifted.x -= it->second->relative_offset_x;
+            lifted.y -= it->second->relative_offset_y;
+            it->first->union_layout_box(lifted);
         }
     }
 

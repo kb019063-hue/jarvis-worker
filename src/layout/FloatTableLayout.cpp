@@ -37,6 +37,19 @@ float scaled_border(float value, float scale) {
     return (scale == 1.0f) ? value : std::ceil(value * scale);
 }
 
+/// A width the intrinsic sizes can read as a length. A percentage is not one:
+/// CSS Intrinsic and Extrinsic Sizing 3 §4.1 has a percentage width treated as
+/// `auto` while a min-content or max-content size is computed, because the
+/// containing block it is a share of is not known yet. `resolve_percentages`
+/// has already turned the percentage into pixels against the width the box
+/// was last laid out in, so `width_percent` is what still says where the
+/// number came from. Chromium 158 gives a flex item holding `<div style="
+/// width:100%">x</div>host` a max-content width of 38.53px (the word), where
+/// the resolved 300px made the item 300px wide.
+bool definite_width(const ComputedStyle& style) {
+    return style.width >= 0.0f && style.width_percent == kNoPercent;
+}
+
 /// Reads the *style* rather than the laid-out dimensions: the table algorithm
 /// needs cell spacing before the cells have been laid out, and in a collapsed
 /// table each cell only owns half of a shared border.
@@ -418,7 +431,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         if (bs.min_width >= 0) outer = std::max(outer, bs.min_width + adjustment);
         return std::max(edges, outer);
     };
-    if (bs.width >= 0.0f) {
+    if (definite_width(bs)) {
         return constrained_outer_width(bs.width + adjustment) +
                box.dimensions.margin.left + box.dimensions.margin.right;
     }
@@ -438,8 +451,8 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         std::size_t count = 0;
         for (const auto& child : box.children) {
             if (!child || child->style->is_out_of_flow()) continue;
-            const float base = child->style->width >= 0.0f ? max_content_width(*child, 0.0f)
-                                                           : min_content_width(*child, 0.0f);
+            const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
+                                                             : min_content_width(*child, 0.0f);
             const float item = base + child->style->margin.left + child->style->margin.right;
             total += item;
             largest = std::max(largest, item);
@@ -464,8 +477,8 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
             widest = std::max(widest, longest_word_width(child->text, *child->style));
         } else if (child->style->is_inline_block() || child->box_type == BoxType::ImageNode) {
             has_inline_text = true;
-            const float base = child->style->width >= 0.0f ? max_content_width(*child, 0.0f)
-                                                           : min_content_width(*child, 0.0f);
+            const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
+                                                             : min_content_width(*child, 0.0f);
             widest = std::max(widest, base + child->style->margin.left + child->style->margin.right);
         } else if (!child->style->is_block_level()) {
             has_inline_text = true;
@@ -486,7 +499,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         auto float_floor = [](const LayoutBox& floated) {
             const ComputedStyle& fs = *floated.style;
             const float margins = fs.margin.left + fs.margin.right;
-            if (fs.width < 0.0f) return min_content_width(floated, 0.0f) + margins;
+            if (!definite_width(fs)) return min_content_width(floated, 0.0f) + margins;
             const float edges = horizontal_spacing(floated);
             const float adjustment = fs.box_sizing == BoxSizing::BorderBox ? 0.0f : edges;
             float outer = fs.width + adjustment;
@@ -632,7 +645,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
     if (box.box_type == BoxType::ImageNode) {
         float content = box.image ? static_cast<float>(box.image->width)
                                   : box.dimensions.content.width;
-        if (bs.width >= 0.0f) {
+        if (definite_width(bs)) {
             content = (bs.box_sizing == BoxSizing::BorderBox)
                           ? std::max(0.0f, bs.width - edges)
                           : bs.width;
@@ -640,7 +653,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
         return constrained_outer_width(content + edges);
     }
 
-    if (bs.width >= 0.0f) {
+    if (definite_width(bs)) {
         return constrained_outer_width(bs.width + adjustment);
     }
 

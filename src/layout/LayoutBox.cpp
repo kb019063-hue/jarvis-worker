@@ -1104,12 +1104,14 @@ void LayoutBox::layout_block(float containing_width) {
 
         // Relative positioning offset
         const ComputedStyle& post_cs = *child->style;
+        child->relative_offset_x = 0.0f;
+        child->relative_offset_y = 0.0f;
         if (post_cs.position == Position::Relative) {
             const auto inset = post_cs.used_insets(dimensions.content.width, std::max(0.0f, definite_height));
-            if (post_cs.has_left) new_x += inset.left;
-            else if (post_cs.has_right) new_x -= inset.right;
-            if (post_cs.has_top) new_y += inset.top;
-            else if (post_cs.has_bottom) new_y -= inset.bottom;
+            if (post_cs.has_left) { new_x += inset.left; child->relative_offset_x = inset.left; }
+            else if (post_cs.has_right) { new_x -= inset.right; child->relative_offset_x = -inset.right; }
+            if (post_cs.has_top) { new_y += inset.top; child->relative_offset_y = inset.top; }
+            else if (post_cs.has_bottom) { new_y -= inset.bottom; child->relative_offset_y = -inset.bottom; }
         }
 
         float dx = new_x - child->dimensions.content.x;
@@ -1766,12 +1768,14 @@ void LayoutBox::layout_flex(float containing_width) {
                 float new_y = dimensions.content.y + y_line_cursor + y_offset +
                               child->dimensions.margin.top + child->dimensions.border.top + child->dimensions.padding.top;
 
+                child->relative_offset_x = 0.0f;
+                child->relative_offset_y = 0.0f;
                 if (cs.position == Position::Relative) {
                     const auto inset = cs.used_insets(dimensions.content.width, std::max(0.0f, s.height));
-                    if (cs.has_left) new_x += inset.left;
-                    else if (cs.has_right) new_x -= inset.right;
-                    if (cs.has_top) new_y += inset.top;
-                    else if (cs.has_bottom) new_y -= inset.bottom;
+                    if (cs.has_left) { new_x += inset.left; child->relative_offset_x = inset.left; }
+                    else if (cs.has_right) { new_x -= inset.right; child->relative_offset_x = -inset.right; }
+                    if (cs.has_top) { new_y += inset.top; child->relative_offset_y = inset.top; }
+                    else if (cs.has_bottom) { new_y -= inset.bottom; child->relative_offset_y = -inset.bottom; }
                 }
 
                 float dx = new_x - child->dimensions.content.x;
@@ -1944,12 +1948,14 @@ void LayoutBox::layout_flex(float containing_width) {
                 float new_y = dimensions.content.y + y_cursor +
                               child->dimensions.margin.top + child->dimensions.border.top + child->dimensions.padding.top;
 
+                child->relative_offset_x = 0.0f;
+                child->relative_offset_y = 0.0f;
                 if (cs.position == Position::Relative) {
                     const auto inset = cs.used_insets(dimensions.content.width, std::max(0.0f, s.height));
-                    if (cs.has_left) new_x += inset.left;
-                    else if (cs.has_right) new_x -= inset.right;
-                    if (cs.has_top) new_y += inset.top;
-                    else if (cs.has_bottom) new_y -= inset.bottom;
+                    if (cs.has_left) { new_x += inset.left; child->relative_offset_x = inset.left; }
+                    else if (cs.has_right) { new_x -= inset.right; child->relative_offset_x = -inset.right; }
+                    if (cs.has_top) { new_y += inset.top; child->relative_offset_y = inset.top; }
+                    else if (cs.has_bottom) { new_y -= inset.bottom; child->relative_offset_y = -inset.bottom; }
                 }
 
                 float dx = new_x - child->dimensions.content.x;
@@ -2526,12 +2532,14 @@ void LayoutBox::layout_grid(float containing_width) {
                       child->dimensions.margin.top + child->dimensions.border.top + child->dimensions.padding.top;
 
         const ComputedStyle& post_cs = *child->style;
+        child->relative_offset_x = 0.0f;
+        child->relative_offset_y = 0.0f;
         if (post_cs.position == Position::Relative) {
             const auto inset = post_cs.used_insets(area_w, area_h);
-            if (post_cs.has_left) new_x += inset.left;
-            else if (post_cs.has_right) new_x -= inset.right;
-            if (post_cs.has_top) new_y += inset.top;
-            else if (post_cs.has_bottom) new_y -= inset.bottom;
+            if (post_cs.has_left) { new_x += inset.left; child->relative_offset_x = inset.left; }
+            else if (post_cs.has_right) { new_x -= inset.right; child->relative_offset_x = -inset.right; }
+            if (post_cs.has_top) { new_y += inset.top; child->relative_offset_y = inset.top; }
+            else if (post_cs.has_bottom) { new_y -= inset.bottom; child->relative_offset_y = -inset.bottom; }
         }
 
         float dx = new_x - child->dimensions.content.x;
@@ -3052,23 +3060,38 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     // bottom margin edge. The line boxes are not always its own: inline
     // content that sits beside a float or a block child is wrapped in an
     // anonymous block, and the lines are there.
-    auto last_line_in_flow = [](const LayoutBox& box, auto& self) -> const LineBox* {
-        if (!box.line_boxes.empty()) return &box.line_boxes.back();
-        if (stack_is_exhausted()) return nullptr;
+    //
+    // A relative offset is a paint-time shift (CSS 2.1 §9.4.3): it moves the
+    // box and everything in it, the line boxes included, but the flow keeps
+    // the places it had given them. The line found is therefore reported with
+    // the offsets of the boxes between `box` and the one that owns the line
+    // (that one included, `box` itself not), so the baseline can be read from
+    // where the normal flow put the line.
+    struct FlowLine {
+        const LineBox* line{nullptr};
+        float shift_y{0.0f};
+    };
+    auto last_line_in_flow = [](const LayoutBox& box, auto& self) -> std::optional<FlowLine> {
+        if (!box.line_boxes.empty()) return FlowLine{&box.line_boxes.back(), 0.0f};
+        if (stack_is_exhausted()) return std::nullopt;
         for (auto it = box.children.rbegin(); it != box.children.rend(); ++it) {
             const auto& ch = *it;
             if (!ch || !ch->style) continue;
             if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
-            if (const LineBox* line = self(*ch, self)) return line;
+            if (auto found = self(*ch, self)) {
+                found->shift_y += ch->relative_offset_y;
+                return found;
+            }
         }
-        return nullptr;
+        return std::nullopt;
     };
     auto inline_block_baseline = [&](const LayoutBox& box) {
         const auto& d = box.dimensions;
         if (box.style->overflow == Overflow::Visible) {
-            if (const LineBox* last_line = last_line_in_flow(box, last_line_in_flow)) {
+            if (const auto found = last_line_in_flow(box, last_line_in_flow)) {
                 return d.margin.top + d.border.top + d.padding.top +
-                       (last_line->rect.y - d.content.y) + last_line->baseline;
+                       (found->line->rect.y - d.content.y - found->shift_y) +
+                       found->line->baseline;
             }
         }
         return d.margin_box().height;
@@ -3181,11 +3204,22 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     }
 
     if (s.is_inline_block() && s.width < 0.0f) {
-        float max_line_w = 0.0f;
-        for (const auto& line : line_boxes) {
-            max_line_w = std::max(max_line_w, line.rect.width);
-        }
-        dimensions.content.width = max_line_w;
+        // CSS 2.1 §10.3.9: the shrink-to-fit width is
+        // min(max-content, max(min-content, available)). The lines were
+        // wrapped at the available width, so the widest of them is the
+        // max-content width when nothing wrapped and less than the available
+        // width when the content did; then the box is as wide as the available
+        // width and not as the widest line. Chromium 158 gives an
+        // `inline-block` of six `xxxxxxxx` words in a 300px block 300px (the
+        // word `host` after it wraps to a second line, and the block is 60px
+        // high), where the widest line made the box 250.45px and `host` fitted
+        // beside it.
+        const float min_content = std::max(
+            0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+        const float max_content = std::max(
+            min_content, max_content_width(*this, 0.0f) - h_padding_border);
+        dimensions.content.width =
+            std::min(max_content, std::max(min_content, available_width));
         if (s.min_width >= 0.0f) {
             float min_w = (s.box_sizing == BoxSizing::BorderBox)
                               ? std::max(0.0f, s.min_width - h_padding_border)

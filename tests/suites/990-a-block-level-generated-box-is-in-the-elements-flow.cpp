@@ -8,7 +8,7 @@
 //
 // The oracle is Chromium 158.0.8127.0, measured on 9 December 2026 with the
 // install `make diff-selectors` uses (`build/reference`), and again on 10
-// December for the `v` rows. The page is 76
+// December for the `v` and `w` rows. The page is 86
 // elements in blocks 300px wide with `font: 10px/12px monospace`; a row is
 // `t`, `l`, `w`, `h`, the element's rectangle against its parent's, `wh`, the
 // parent's height, `cs`, the element's computed height, the computed
@@ -18,12 +18,10 @@
 //
 // Every expected answer is Chromium's. `*` stands where the engine's answer
 // is a text measure (`6.02051px` against `6.03125px`) or a number the layout
-// of every element gets wrong, and `>12` / `<24` where the engine's number is
-// such a one: a flex or grid container's raw text is 12.5px high where
-// Chromium has 12px (`u1`, `u2`, `u6`, `u7`), an inline box that holds a
-// block is a line-height tall where Chromium has the font's own height
-// (`u5`), and the line box of an inline-block that holds a block is 26.288px
-// where Chromium has 24px (`u8`).
+// of every element gets wrong, and `>12` where the engine's number is such a
+// one: a grid container's raw text is 12.5px high where Chromium has 12px
+// (`u2`, `u7`), and an inline box that holds a block is a line-height tall
+// where Chromium has the font's own height (`u5`, `w7`).
 //
 // The `v` rows are the hosts a landing check asked for on 10 December 2026.
 // Each was wrong before this pull request's second change: a generated box
@@ -34,6 +32,19 @@
 // text: the float's width is counted in the shrink-to-fit width of the host,
 // and `one` beside the `x` of the float is 24.082px here where Chromium has
 // 24.094px.
+//
+// The `w` rows are the hosts and the rules of the 33 cases a landing check
+// lost on 10 December 2026, on a page of 4,368 hosts. Each was wrong at the
+// pull request's head `0fce365`, and where `main` is wrong as well it is
+// given in brackets: a flex generated box at `line-height: 30px` in a table
+// cell (`w1`) and in a block (`w8`; `main` 30px, Chromium 42px), an
+// inline-block generated box in a block that has a float (`w2`, `w3`;
+// `main` 24px, Chromium 40px), a flex and a block generated box in an empty
+// inline-block (`w4`, `w5`), a percentage width in the intrinsic width of a
+// flex item (`w6`; `main` 18.062px, Chromium 20px), a lifted block in an
+// inline host (`w7`; `main` 24.082px wide, Chromium 290px), an inline-block
+// generated box that holds six words (`w9`; `main` 24px, Chromium 36px), and
+// a float between the words of a host (`r1`; `main` 24px, Chromium 12px).
 TEST(a_block_level_generated_box_is_in_the_elements_flow) {
     using namespace litebird;
 
@@ -120,6 +131,16 @@ body { margin: 0; font: 10px/12px monospace; }
 #v15::before { content: ""; display: block; height: 10px }
 #v16::before { content: ""; display: inline-block; height: 6px }
 #v17::before { content: "x"; display: block; position: relative; top: 3px }
+#w1::before { content: "x"; display: flex; line-height: 30px }
+#w2::before { content: ""; display: inline-block; height: 6px }
+#w3::before { content: "x"; display: inline-block; vertical-align: top; height: 30px; margin: 5px 0 }
+#w4::before { content: "x"; display: flex }
+#w5::before { content: "x"; display: block; position: relative; top: 5px }
+#w6::before { content: ""; display: block; width: 50%; padding: 0 10px }
+#w7::before { content: "x"; display: block; position: relative; top: 5px }
+#w8::before { content: "x"; display: flex; line-height: 30px }
+#w9::before { content: "xxxxxxxx xxxxxxxx xxxxxxxx xxxxxxxx xxxxxxxx xxxxxxxx"; display: inline-block; vertical-align: top }
+#r1::before { content: ""; display: inline-block; width: 5px; height: 6px }
 </style>
 <div class="c"><div id="s1">one</div></div>
 <div class="c"><div id="s2">one</div></div>
@@ -197,9 +218,19 @@ body { margin: 0; font: 10px/12px monospace; }
 <div class="c"><div style="display:grid"><div id="v15">one</div></div></div>
 <div class="c"><div style="display:grid"><div id="v16">one</div></div></div>
 <div class="c"><table><tr><td id="v17" style="padding:3px;border:2px solid">one</td></tr></table></div>
+<div class="c"><table><tr><td id="w1" style="padding:0;border:0">one</td></tr></table></div>
+<div class="c"><div id="w2"><i style="float:left;width:10px;height:25px"></i>one</div></div>
+<div class="c"><div id="w3"><i style="float:left;width:10px;height:25px"></i>one</div></div>
+<div class="c"><div id="w4" style="display:inline-block"></div></div>
+<div class="c"><div id="w5" style="display:inline-block"></div></div>
+<div class="c"><div style="display:flex"><div id="w6">one</div></div></div>
+<div class="c"><div style="padding:5px"><span id="w7">one</span></div></div>
+<div class="c"><div id="w8">one</div></div>
+<div class="c"><div id="w9">one</div></div>
+<div class="c"><div id="r1">a<i style="float:left;width:10px;height:25px"></i>b</div></div>
 )HTML";
     const char* const MEASURE = R"JS((function () {
-  var ids = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12', 's13', 's14', 's15', 's16', 's17', 's18', 's19', 's20', 's21', 's22', 's23', 's24', 's25', 's26', 's28', 's30', 's31', 's32', 't2', 't4', 't5', 't6', 't7', 't8', 't9', 't10', 't11', 't12', 't13', 't15', 't18', 't19', 't23', 't24', 't25', 't26', 't27', 't28', 't30', 'u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 's33', 'v1', 'v2', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17'];
+  var ids = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12', 's13', 's14', 's15', 's16', 's17', 's18', 's19', 's20', 's21', 's22', 's23', 's24', 's25', 's26', 's28', 's30', 's31', 's32', 't2', 't4', 't5', 't6', 't7', 't8', 't9', 't10', 't11', 't12', 't13', 't15', 't18', 't19', 't23', 't24', 't25', 't26', 't27', 't28', 't30', 'u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 's33', 'v1', 'v2', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8', 'w9', 'r1'];
   var out = [];
   function n(v) { return String(Math.round(v * 1000) / 1000); }
   for (var i = 0; i < ids.length; i++) {
@@ -272,14 +303,14 @@ body { margin: 0; font: 10px/12px monospace; }
         "t27:t=0,l=0,w=300,h=42,wh=42,cs=42px,bd=block,bw=300px,bh=30px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "t28:t=0,l=0,w=300,h=24,wh=24,cs=24px,bd=block,bw=300px,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "t30:t=0,l=0,w=300,h=17,wh=17,cs=17px,bd=block,bw=300px,bh=5px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
-        "u1:t=0,l=0,w=300,h=>12,wh=*,cs=*,bd=flex,bw=300px,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "u1:t=0,l=0,w=300,h=24,wh=24,cs=24px,bd=flex,bw=300px,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "u2:t=0,l=0,w=300,h=>12,wh=*,cs=*,bd=grid,bw=300px,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "u3:t=0,l=0,w=300,h=24,wh=24,cs=24px,bd=table,bw=*,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "u4:t=0,l=0,w=300,h=24,wh=24,cs=24px,bd=list-item,bw=300px,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
-        "u5:t=12,l=0,w=300,h=>12,wh=*,cs=*,bd=block,bw=300px,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
-        "u6:t=0,l=0,w=300,h=<24,wh=*,cs=*,bd=block,bw=*,bh=12px,ad=block,aw=auto,ah=auto,text=one,kids=1",
+        "u5:t=12,l=0,w=300,h=>12,wh=36,cs=auto,bd=block,bw=300px,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "u6:t=0,l=0,w=300,h=12,wh=12,cs=12px,bd=block,bw=*,bh=12px,ad=block,aw=auto,ah=auto,text=one,kids=1",
         "u7:t=0,l=0,w=300,h=>12,wh=*,cs=*,bd=block,bw=300px,bh=12px,ad=block,aw=auto,ah=auto,text=one,kids=1",
-        "u8:t=0,l=0,w=*,h=24,wh=*,cs=24px,bd=block,bw=*,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "u8:t=0,l=0,w=*,h=24,wh=24,cs=24px,bd=block,bw=*,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "u9:t=0,l=0,w=300,h=12,wh=12,cs=12px,bd=contents,bw=auto,bh=auto,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "s33:t=0,l=0,w=300,h=24,wh=24,cs=24px,bd=inline,bw=auto,bh=auto,ad=block,aw=300px,ah=12px,text=one,kids=1",
         "v1:t=0,l=0,w=*,h=12,wh=12,cs=12px,bd=inline,bw=auto,bh=auto,ad=block,aw=0px,ah=10px,text=one,kids=1",
@@ -297,6 +328,16 @@ body { margin: 0; font: 10px/12px monospace; }
         "v15:t=0,l=0,w=300,h=22,wh=22,cs=22px,bd=block,bw=300px,bh=10px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "v16:t=0,l=0,w=300,h=12,wh=12,cs=12px,bd=inline-block,bw=0px,bh=6px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "v17:t=0,l=0,w=*,h=34,wh=34,cs=24px,bd=block,bw=*,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "w1:t=0,l=0,w=*,h=42,wh=42,cs=42px,bd=flex,bw=*,bh=30px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "w2:t=0,l=0,w=300,h=12,wh=12,cs=12px,bd=inline-block,bw=0px,bh=6px,ad=inline,aw=auto,ah=auto,text=one,kids=2",
+        "w3:t=0,l=0,w=300,h=40,wh=40,cs=40px,bd=inline-block,bw=*,bh=30px,ad=inline,aw=auto,ah=auto,text=one,kids=2",
+        "w4:t=0,l=0,w=*,h=12,wh=12,cs=12px,bd=flex,bw=*,bh=12px,ad=inline,aw=auto,ah=auto,text=,kids=0",
+        "w5:t=0,l=0,w=*,h=12,wh=12,cs=12px,bd=block,bw=*,bh=12px,ad=inline,aw=auto,ah=auto,text=,kids=0",
+        "w6:t=0,l=0,w=20,h=12,wh=12,cs=12px,bd=block,bw=10px,bh=0px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "w7:t=5,l=5,w=290,h=>12,wh=34,cs=auto,bd=block,bw=290px,bh=12px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "w8:t=0,l=0,w=300,h=42,wh=42,cs=42px,bd=flex,bw=300px,bh=30px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "w9:t=0,l=0,w=300,h=36,wh=36,cs=36px,bd=inline-block,bw=300px,bh=24px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
+        "r1:t=0,l=0,w=300,h=12,wh=12,cs=12px,bd=inline-block,bw=5px,bh=6px,ad=inline,aw=auto,ah=auto,text=ab,kids=3",
     };
 
     // A document that holds this page and nothing else: the page `TestPage`

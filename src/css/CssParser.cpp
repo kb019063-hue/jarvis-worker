@@ -473,6 +473,29 @@ bool supports_unit_valid(std::string_view s, int depth) {
     if (depth > 64) return false;
     s = css_trim_view(s);
     if (s.empty()) return false;
+    // Every bracket kind pairs, and none closes before it opens: the
+    // tokenizer's own case — `(--v: [)` and `selector(div))` are not
+    // conditions, and `insertRule` throws on them as both references do.
+    {
+        int paren = 0, square = 0, curly = 0;
+        char quote = '\0';
+        for (std::size_t i = 0; i < s.size(); ++i) {
+            const char c = s[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < s.size()) ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; continue; }
+            if (c == '(') ++paren;
+            else if (c == ')') { if (--paren < 0) return false; }
+            else if (c == '[') ++square;
+            else if (c == ']') { if (--square < 0) return false; }
+            else if (c == '{') ++curly;
+            else if (c == '}') { if (--curly < 0) return false; }
+        }
+        if (paren != 0 || square != 0 || curly != 0) return false;
+    }
     // A `not` in an operand's place is not one: `not ( … )` is a condition
     // of its own at the front of a condition — `supports_condition_valid`
     // reads it there — but `(a) and not (b)` and `not not ( … )` are not
@@ -492,9 +515,16 @@ bool supports_unit_valid(std::string_view s, int depth) {
     // selector inside is parsed when the condition is answered, not when
     // the block is admitted, so an unknown pseudo-class keeps the block as
     // both references keep it, and `selector()` with nothing in it is a
-    // shape both keep too.
+    // shape both keep too. The function must wrap the whole string:
+    // `selector(div) and (display: grid)` begins with `selector(` and
+    // ends with `)` and is not one function.
     if (s.size() >= 10 && ascii_lower(s.substr(0, 9)) == "selector(" && s.back() == ')') {
-        return true;
+        int wrap = 0;
+        for (std::size_t i = 8; i < s.size(); ++i) {
+            if (s[i] == '(') ++wrap;
+            else if (s[i] == ')' && --wrap == 0) return i == s.size() - 1;
+        }
+        return false;
     }
     // Any other function, wrapping the whole string: general-enclosed —
     // `not(display: nonsense)` and `font-tech( … )` take this form, and
@@ -503,8 +533,22 @@ bool supports_unit_valid(std::string_view s, int depth) {
     if (open == std::string_view::npos || open == 0) return false;
     for (std::size_t i = 0; i < open; ++i) {
         const char c = s[i];
-        if (!(std::isalpha(static_cast<unsigned char>(c)) || c == '-' || c == '_')) return false;
+        // An identifier's characters — and an identifier may hold what an
+        // escape spelled: `an\d (foo)` is the function `an<CR>(foo)`,
+        // which both references keep, where a raw space before the
+        // parenthesis makes it not a function and both drop it.
+        const bool ident_char = std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+        const bool escaped_in = c < 0x20 || static_cast<unsigned char>(c) >= 0x80;
+        if (i == 0) {
+            if (!(std::isalpha(static_cast<unsigned char>(c)) || c == '-' || c == '_' || escaped_in)) return false;
+        } else if (!(ident_char || escaped_in)) {
+            return false;
+        }
     }
+    // `url( … )` with no space is a URL token, not a function token, and
+    // a URL token is not a `<supports-in-parens>`: `insertRule` throws on
+    // `url(x)` as both references do.
+    if (open == 3 && ascii_lower(s.substr(0, 3)) == "url") return false;
     int paren_depth = 0;
     char quote = '\0';
     for (std::size_t i = open; i < s.size(); ++i) {
@@ -526,8 +570,95 @@ bool supports_unit_valid(std::string_view s, int depth) {
 
 }  // namespace
 
+namespace {
+
+/// A condition read the way the tokenizer reads it, not as bare text: a
+/// comment is no token and separates two — `(a)/**/and/**/(b)` is
+/// `(a) and (b)`, `not/**/(foo)` is `not (foo)` — and an identifier is
+/// its value however it is spelled: `a\6e d` is `and`, `o\r` is `or`,
+/// `n\6f t` and `\not` are `not`, `d\69 splay` is `display`.
+std::string supports_clean_condition(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            out += c;
+            if (c == '\\' && i + 1 < text.size()) out += text[++i];
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+            out += c;
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            ++i;
+            out += ' ';
+            continue;
+        }
+        if (c == '\\') {
+            if (i + 1 >= text.size()) break;
+            const char next = text[i + 1];
+            const auto hex = [](char h) -> unsigned {
+                if (h >= '0' && h <= '9') return static_cast<unsigned>(h - '0');
+                if (h >= 'a' && h <= 'f') return static_cast<unsigned>(h - 'a' + 10);
+                return static_cast<unsigned>(h - 'A' + 10);
+            };
+            const auto is_hex = [](char h) {
+                return (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F');
+            };
+            if (is_hex(next)) {
+                unsigned val = 0;
+                int digits = 0;
+                std::size_t k = i + 1;
+                while (k < text.size() && digits < 6 && is_hex(text[k])) {
+                    val = val * 16 + hex(text[k]);
+                    ++k;
+                    ++digits;
+                }
+                // One whitespace after the digits is the escape's
+                // terminator and is swallowed: `a\6e d` spells `and`.
+                if (k < text.size() && css_is_space(text[k])) ++k;
+                if (val == 0 || val > 0x10FFFF || (val >= 0xD800 && val <= 0xDFFF)) {
+                    out += "\xEF\xBF\xBD";
+                } else if (val <= 0x7F) {
+                    out += static_cast<char>(val);
+                } else if (val <= 0x7FF) {
+                    out += static_cast<char>(0xC0 | (val >> 6));
+                    out += static_cast<char>(0x80 | (val & 0x3F));
+                } else if (val <= 0xFFFF) {
+                    out += static_cast<char>(0xE0 | (val >> 12));
+                    out += static_cast<char>(0x80 | ((val >> 6) & 0x3F));
+                    out += static_cast<char>(0x80 | (val & 0x3F));
+                } else {
+                    out += static_cast<char>(0xF0 | (val >> 18));
+                    out += static_cast<char>(0x80 | ((val >> 12) & 0x3F));
+                    out += static_cast<char>(0x80 | ((val >> 6) & 0x3F));
+                    out += static_cast<char>(0x80 | (val & 0x3F));
+                }
+                i = k - 1;
+            } else if (next == '\n' || next == '\r') {
+                ++i;
+            } else {
+                out += next;
+                ++i;
+            }
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
+}  // namespace
+
 bool CssParser::supports_condition_valid(std::string_view cond) {
-    const std::string cleaned = strip_css_comments(cond);
+    const std::string cleaned = supports_clean_condition(cond);
     std::string_view s = css_trim_view(cleaned);
     if (s.empty()) return false;
     // `not` is a keyword only before whitespace: `not (…)` is the negation,
@@ -656,7 +787,11 @@ bool supports_length_value(std::string_view v) {
     if (lower.rfind("fit-content(", 0) == 0 || lower.rfind("calc(", 0) == 0 ||
         lower.rfind("var(", 0) == 0 || lower.rfind("env(", 0) == 0 ||
         lower.rfind("min(", 0) == 0 || lower.rfind("max(", 0) == 0 ||
-        lower.rfind("clamp(", 0) == 0) {
+        lower.rfind("clamp(", 0) == 0 ||
+        // `attr()` substitutes a length wherever one is written, and both
+        // references hold `(width: attr(x))` — measured 11 December 2026
+        // against the landing page's six lost rows.
+        lower.rfind("attr(", 0) == 0) {
         int depth = 0;
         std::size_t close = std::string_view::npos;
         for (std::size_t i = 0; i < v.size(); ++i) {
@@ -741,6 +876,12 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
         "transform", "transform-origin", "filter", "backdrop-filter", "-webkit-backdrop-filter",
         "-webkit-appearance",
+        // Registered properties both references answer a condition on:
+        // `size` is a `@page` property and `-webkit-box-flex` a
+        // registered alias, and Chromium holds `(size: a4)` and
+        // `(-webkit-box-flex: 1)` where an unregistered name —
+        // `(bogus: 1)`, `(-webkit-unknown-thing: 1)` — is false in both.
+        "size", "-webkit-box-flex",
         "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-iteration-count",
         "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
         "contain", "cursor", "content", "pointer-events", "user-select", "vertical-align", "all",
@@ -781,7 +922,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
 
 bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) const {
     if (depth > 64) return false;
-    std::string cleaned = strip_css_comments(cond);
+    std::string cleaned = supports_clean_condition(cond);
     std::string_view s = css_trim_view(cleaned);
     if (s.empty()) return false;
 

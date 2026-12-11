@@ -91,3 +91,48 @@ unlisted; URL 1188/1188; XML 1718/1718; HTML 1973/1973;
 reference-diff 0/293 boxes; reftests ledger exact (140 pairs); the six
 computed lanes 0 disagreements; `check_docs`, `check_numbers`,
 `check_suites` 0 failures.
+
+**Fourth round, 10–11 December: the tokenizer's own cases.** The next
+page was the instruction made literal — every condition run through the
+tokenizer's cases: one section per whitespace kind (tab, newline, form
+feed, missing space), a comment in every gap, each keyword letter
+spelled with `\HH ` and `\c` escapes, three bracket kinds with the
+wrong thing glued to each, four doors apiece. Its 1,569 answers mend to
+**LOST 0** (797 mended), `conditionText` and insert pairs included. It
+found four things. `\d` is a hex escape — `an\d (foo)` is the function
+`an<CR>(foo)` — so an identifier's first character now takes what an
+escape spelled (a control character or one above 127), where a raw
+space still makes `and (foo)` and `selector (div)` not functions and
+both references drop them. A comment in a `@media`, `@keyframes` or
+`@container` prelude was skipped without a separator, so
+`not/**/(foo)` read as the function `not(foo)` — false — while
+`conditionText` and `cssText` carry it verbatim (`not/**/(foo)`,
+`n\6f t (foo)` as spelled); a comment in a condition is a space
+(`n/**/o/**/t (foo)` false) and an escape writes its letters
+(`n\6f t (foo)` true). The bracket rules joined them: `url(x/**/y)` is
+false by the pairing, `url/**/(x)` true, and `selector(` must wrap the
+whole string. The prelude reader's raw comment then broke the rule list
+the way the first reading of it should have feared — `/* x */ p { … }`
+read the comment as the selector and dropped the rule, 67 answers in
+`diff-rules` — so the rule is read from the comment-free text and only
+`@supports` keeps the raw one, and the lane is exact again. The page
+before it — the landing session's 1,921 conditions — came down from 56
+lost to six: `(size: a4)`, `(-webkit-box-flex: 1)` and
+`(width: attr(x))`, two doors each, true in Chromium (a registered
+page property, a registered `-webkit-` alias, `attr()` in a length)
+and false in the engine's `supports_declaration` knowledge. The person
+decided them to the browser's list — the precedent of the font-tech
+row — so `size` and `-webkit-box-flex` joined the known properties
+(where `(bogus: 1)` and `(-webkit-unknown-thing: 1)` stay false in
+both) and `attr(` joined the length grammar's function shapes, and the
+page's six lost answers are answers again.
+
+**Measured:** the tokenizer page 1,569 answers, none lost; the landing
+page 15,375, `mended 7788, LOST 0` — its three held rows decided to
+the browser's list above; the earlier pages re-run unchanged (625:
+5,007 answers, 2,660 mended, none lost; 2,520: none lost; 258: none
+lost). `make test` 939/939 with suite 1007's new pins (the raw
+`conditionText`, the insert pairs, the comment and escape sheets, the
+three decided rows); the six computed lanes exact — `diff-rules` after
+the selector fix — `check_docs`, `check_numbers`, `check_suites` 0
+failures.

@@ -77,6 +77,14 @@ Its shapes are pinned in the suite beside the earlier pages'.
   the wrong answer until #922 lands.
 * The sheet-level `insertRule` default index (this engine appends, both
   references insert at 0) predates this row and is not `@supports`-specific.
+* Three rows of the landing session's last page — `(size: a4)`,
+  `(-webkit-box-flex: 1)`, `(width: attr(x))` — are true in Chromium
+  and were false in `supports_declaration` (a registered page property,
+  a registered `-webkit-` alias, `attr()` refused by the length grammar
+  that `min-width` does not run). The person decided them to the
+  browser's list: the two properties joined the known set and `attr(`
+  joined the length grammar's function shapes, and the page answers
+  LOST 0.
 
 ## Files
 

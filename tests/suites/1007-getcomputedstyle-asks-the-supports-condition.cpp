@@ -307,4 +307,89 @@ TEST(getcomputedstyle_asks_the_supports_condition) {
         assert(insert("(display: grid) and (color: red) or (width: 1px)") == "SyntaxError");
         assert(insert("(display: grid)and (color: red)") == "inserted");
     }
+
+    // The tokenizer's own cases, 10 December 2026, fourth round: the
+    // condition is read as tokens and not as text. A comment is no token
+    // and separates two; an identifier is its value however it is
+    // spelled; `url(` is a URL token; every bracket kind pairs. Each pin
+    // is an answer Chromium 158 gave on the generated page.
+    {
+        TestPage page;
+        auto sheet = [](const char* id, const char* cond) {
+            const std::string n(id + 1);
+            return std::string("<style id=\"s") + n + "\">#" + id + " { color: rgb(1, 2, 3); } @supports " + cond +
+                   " { #" + id + " { color: rgb(20, 40, 60); width: 33px; } }</style>";
+        };
+        page.load("<!doctype html>" + sheet("h1", "not/**/(foo)") +
+                  sheet("h2", "(display: grid)/**/and/**/(display: grid)") +
+                  sheet("h3", "(display: grid) a\\6e d (display: grid)") +
+                  sheet("h4", "n\\6f t (foo)") + sheet("h5", "(d\\69 splay: grid)") +
+                  sheet("h6", "(display: gr\\69 d)") + sheet("h7", "not(display: nonsense)") +
+                  sheet("h8", "(display: grid) and(display: grid)") +
+                  sheet("h9", "(size: a4)") + sheet("h10", "(-webkit-box-flex: 1)") +
+                  sheet("h11", "(width: attr(x))") +
+                  "<div id=h1>a</div><div id=h2>b</div><div id=h3>c</div><div id=h4>d</div><div id=h5>e</div>"
+                  "<div id=h6>f</div><div id=h7>g</div><div id=h8>h</div><div id=h9>i</div>"
+                  "<div id=h10>j</div><div id=h11>k</div>");
+        auto colour = [&](const char* id) {
+            return page.js.eval("getComputedStyle(document.getElementById('" + std::string(id) + "')).color")
+                .to_string();
+        };
+        auto rules = [&](const char* id) {
+            return page.js.eval("document.getElementById('s" + std::string(id + 1) + "').sheet.cssRules.length")
+                .to_string();
+        };
+        // A comment where a space stands separates the tokens: the
+        // negation holds, the chain holds.
+        assert(rules("h1") == "2");
+        assert(colour("h1") == "rgb(20, 40, 60)");
+        assert(colour("h2") == "rgb(20, 40, 60)");
+        // An identifier is its value however spelled: `a\6e d` is `and`,
+        // `n\6f t` is `not`, `d\69 splay` and `gr\69 d` are the
+        // declaration they spell.
+        assert(colour("h3") == "rgb(20, 40, 60)");
+        assert(colour("h4") == "rgb(20, 40, 60)");
+        assert(colour("h5") == "rgb(20, 40, 60)");
+        assert(colour("h6") == "rgb(20, 40, 60)");
+        // `not(` with no comment is the function and false; `and` glued
+        // to its parenthesis is a syntax error — the rule is not in the
+        // sheet, as in both references.
+        assert(colour("h7") == "rgb(1, 2, 3)");
+        assert(rules("h8") == "1");
+        assert(colour("h8") == "rgb(1, 2, 3)");
+        // Registered knowledge the browser answers: `size` is a `@page`
+        // property, `-webkit-box-flex` a registered alias, `attr()`
+        // substitutes a length — the landing page's three held rows,
+        // decided to the browser's list, 11 December 2026.
+        assert(colour("h9") == "rgb(20, 40, 60)");
+        assert(colour("h10") == "rgb(20, 40, 60)");
+        assert(colour("h11") == "rgb(20, 40, 60)");
+        // `conditionText` reads the condition back as written, comment
+        // and escapes included.
+        assert(page.js.eval("document.getElementById('s1').sheet.cssRules[1].conditionText").to_string() ==
+               "not/**/(foo)");
+        // What does not tokenize as a condition does not parse in
+        // `insertRule`: a URL token, an unmatched bracket, a function
+        // name that begins the condition and an operator glued to its
+        // parenthesis.
+        auto insert = [&](const char* cond) {
+            // The condition goes into a JavaScript string literal: a
+            // backslash in it is doubled so the JS parser reads the
+            // condition back as it was written.
+            std::string esc;
+            for (const char* p = cond; *p; ++p) esc += (*p == '\\') ? "\\\\" : std::string(1, *p);
+            return page.js.eval("(function () { try { document.styleSheets[0].insertRule("
+                                "'@supports " + esc + " { #a { top: 1px } }', 0);"
+                                " return 'inserted'; } catch (e) { return e.name; } })()")
+                .to_string();
+        };
+        assert(insert("url(x)") == "SyntaxError");
+        assert(insert("(--v: [)") == "SyntaxError");
+        assert(insert("selector(div))") == "SyntaxError");
+        assert(insert("selector(div) and(display: grid)") == "SyntaxError");
+        assert(insert("selector(div)or(display: grid)") == "SyntaxError");
+        assert(insert("not selector(div) and (display: grid)") == "SyntaxError");
+        assert(insert("(display: grid)/**/and/**/(color: red)") == "inserted");
+        assert(insert("n\\6f t (foo)") == "inserted");
+    }
 }

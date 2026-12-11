@@ -3788,8 +3788,14 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         while (at < css.size()) {
             const char c = css[at];
             if (c == '/' && at + 1 < css.size() && css[at + 1] == '*') {
+                // The comment stays in the prelude as it was written:
+                // `conditionText` of a `@supports` rule reads it back as
+                // both references read it (`not/**/(foo)`), and the
+                // condition's own reader takes it for the space it is.
                 const auto end = css.find("*/", at + 2);
-                at = end == std::string::npos ? css.size() : end + 2;
+                const std::size_t stop = end == std::string::npos ? css.size() : end + 2;
+                prelude.append(css, at, stop - at);
+                at = stop;
                 continue;
             }
             if (c == '{') {
@@ -3813,8 +3819,25 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         }
         if (!opened) return;
         prelude = trim(prelude);
-        const std::string lower = ascii_lower(prelude);
-        if (!prelude.empty() && prelude[0] == '@') {
+        // The comment-free reading of the prelude decides what the rule is
+        // and names it: a comment before a rule is not part of its selector
+        // (`/* x */ p { … }` is the rule for `p`), and one in a media query
+        // or a keyframes name is not part of either. The raw text is kept
+        // for `@supports`, whose `conditionText` reads a comment back as
+        // written (`not/**/(foo)`), as both references read it.
+        std::string code;
+        code.reserve(prelude.size());
+        for (std::size_t ci = 0; ci < prelude.size();) {
+            if (prelude[ci] == '/' && ci + 1 < prelude.size() && prelude[ci + 1] == '*') {
+                const auto cend = prelude.find("*/", ci + 2);
+                ci = cend == std::string::npos ? prelude.size() : cend + 2;
+                continue;
+            }
+            code += prelude[ci++];
+        }
+        code = trim(code);
+        const std::string lower = ascii_lower(code);
+        if (!code.empty() && code[0] == '@') {
             const bool is_media = lower.compare(0, 6, "@media") == 0;
             const bool is_container = lower.compare(0, 10, "@container") == 0;
             const bool is_keyframes = lower.compare(0, 10, "@keyframes") == 0 ||
@@ -3857,9 +3880,9 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 // matches an element against it.
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Keyframes;
-                const std::size_t keyword_end = prelude.find_first_of(" \t\r\n\f");
+                const std::size_t keyword_end = code.find_first_of(" \t\r\n\f");
                 std::string name =
-                    keyword_end == std::string::npos ? std::string() : trim(prelude.substr(keyword_end));
+                    keyword_end == std::string::npos ? std::string() : trim(code.substr(keyword_end));
                 if (name.size() >= 2 && (name.front() == '"' || name.front() == '\'') &&
                     name.back() == name.front()) {
                     name = name.substr(1, name.size() - 2);
@@ -3875,13 +3898,13 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 // own, as they always were.
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Media;
-                rule->media_text = trim(prelude.substr(6));
+                rule->media_text = trim(code.substr(6));
                 parse_rules(css, at, rule->children, true);
                 out.push_back(std::move(rule));
             } else if (is_container) {
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Container;
-                rule->container_text = trim(prelude.substr(10));
+                rule->container_text = trim(code.substr(10));
                 parse_rules(css, at, rule->children, true);
                 out.push_back(std::move(rule));
             } else if (is_supports) {
@@ -3896,7 +3919,11 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 // be consumed and then dropped with the block.
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Supports;
-                rule->supports_text = trim(prelude.substr(9));
+                // The raw prelude past the keyword: a comment written in
+                // the condition stays in `conditionText` as written.
+                const std::size_t kw = ascii_lower(prelude).find("@supports");
+                rule->supports_text =
+                    trim(prelude.substr(kw == std::string::npos ? 9 : kw + 9));
                 parse_rules(css, at, rule->children, true);
                 if (CssParser::supports_condition_valid(rule->supports_text)) out.push_back(std::move(rule));
             } else if (applies) {
@@ -3941,8 +3968,8 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             } else body += c;
         }
         auto rule = std::make_shared<SheetRule>();
-        if (!SelectorList::parse(prelude, rule->selector)) continue;
-        rule->selector_text = prelude;
+        if (!SelectorList::parse(code, rule->selector)) continue;
+        rule->selector_text = code;
         rule->declarations = parse_declarations(body);
         filter_invalid_keyword_declarations(rule->declarations);
         out.push_back(std::move(rule));

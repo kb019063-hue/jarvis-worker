@@ -158,6 +158,23 @@ answers **LOST 0 with 2,660 mended**. What it asked for:
   `font-format(nonsense)` does not.
 * **A calculation that does not parse is not a length** —
   `(width: calc(1px + ))` is false, so its negation is true.
+* **The tokenizer's own cases, run as cases.** A page generated from
+  the tokenizer — every whitespace kind, a comment in every gap, each
+  keyword letter escaped both ways, three bracket kinds with the wrong
+  thing glued to each, four doors apiece — answers LOST 0 (1,569
+  answers, 797 mended), its `conditionText` and insert pairs included.
+  It pinned: an identifier's first character takes what an escape
+  spelled (`an\d (foo)` is the function `an<CR>(foo)`), where a raw
+  space still makes `and (foo)` not a function; a prelude stores its
+  comment verbatim (`conditionText` reads `not/**/(foo)` as written,
+  where a comment dropped without a separator read it as the false
+  function `not(foo)`); a comment in a condition is a space and an
+  escape writes its letters; `url(x/**/y)` is false by the bracket
+  pairing, `url/**/(x)` true; and `selector(` must wrap the whole
+  string. A comment before a rule is not part of its selector: the
+  rule list reads the comment-free text and only `@supports` keeps the
+  raw one, which is what `diff-rules` (67 failures after the raw
+  reading) asks back to exact.
 
 ## Boundaries
 
@@ -180,3 +197,11 @@ answers **LOST 0 with 2,660 mended**. What it asked for:
 * The sheet-level `insertRule` default index (append here, insert at 0 in
   both references) predates this phase and is not specific to
   `@supports`; it is untouched.
+* Three declaration rows — `(size: a4)`, `(-webkit-box-flex: 1)`,
+  `(width: attr(x))` — hold in Chromium (a registered page property,
+  a registered `-webkit-` alias, `attr()` in a length). The person
+  decided them to the browser's list (the font-tech precedent): the
+  two properties joined `supports_declaration`'s known set — an
+  unregistered name stays false in both — and `attr(` joined the
+  length grammar's function shapes, and the landing page answers
+  LOST 0.

@@ -2,92 +2,101 @@
 
 ## What was wrong
 
-Two things in the settle, and the second was found by the landing session
-after the first fix.
+Three things in the settle, each found after the mend before it.
 
 **The settle could not end a page that never went quiet.** `litebird` renders
 a page by running its callbacks until it is idle or until a 16 ms *budget* of
 loop time is spent, then painting. That budget was charged only for the time
 the loop **skipped** forward to the next timer. A frame that draws for 38 ms
 and re-arms `requestAnimationFrame` for 16 ms leaves the next frame already
-due (real time has passed it), so the loop skipped nothing, spent no budget,
-and ran to its 100,000-callback cap or the 10 s wall limit. Hextris did
-exactly that: **10,303.3 ms** of wall limit printed as a page load, in finding
-1030's table.
+due, so the loop skipped nothing, spent no budget, and ran to its
+100,000-callback cap or the 10 s wall limit. Hextris did exactly that:
+**10,303.3 ms** of wall limit printed as a page load, in finding 1030's table.
 
 **The first mend charged the budget against real time, and that cut finite
 work.** Stopping a page after 16 ms of real settling paints a page whose
 callbacks have already taken 16 ms with work still due at once: a chain of
 zero-delay timeouts, a `MessageChannel` slice, a `postMessage` to itself. The
 landing session measured it on 22 everyday pages (Lander, 11 December): **8 of
-them lost** — `timeout-chain-of-30-each-3ms` painted at `0 1 2` where the
-browser and `main` had `0 … 29 done`, `slow-first-frame-then-a-zero-timeout`
-painted as `frame` without its `done`, and so on — and on **4 of the 8 the
-answer was not the same twice** (`0 1`, `0 1 2`, `0 1 2 3` for one page),
-because how far a page gets in 16 ms of real time depends on the machine. A
-reference picture of such a page would pass and fail by turns.
+them lost**, and on 4 of the 8 the answer was not the same twice.
+
+**The second mend counted the turns, and that cut finite work as well.** With
+the limit at 1,024 turns of work that was due at once, a chain of 1,500
+`MessageChannel` turns (or 1,500 `postMessage`s to self) was cut and the page
+painted empty, where the browser and `main` end it in a few milliseconds; and a
+page that waits 30 ms by asking the clock in a loop of zero-delay timeouts
+spent its 1,024 turns in about a millisecond and painted before it had waited
+anything. The same mend had moved the timers onto a clock that stood still
+while a script ran, so a 5 ms timer set before 30 ms of slow script ran *after*
+a 1 ms timer set after it: `b1 a5` for the browser's `a5 b1`.
 
 ## What changed
 
-The settle is now **counted, never timed**, and the loop's timers run on a
-clock that real time cannot move.
-
-1. **`EventLoop::schedule_now()`**: the clock timers are scheduled and
-   compared on. It is the real clock, except in a one-shot host that skips
-   time (`set_time_skipping`, which `--render-png`, `--dump-dom`,
-   `--run-script` and `--run-js` all set), where it starts where the loop did
-   and moves only by `skip_time`. A callback's own duration therefore cannot
-   make the next timer overdue. `now()` — what `performance.now()`,
-   `Date` and the `requestAnimationFrame` timestamp read — stays real, so
-   `burn(ms)` burns.
-2. **A frame is a timer of its own kind.** `requestAnimationFrame` schedules
-   through `EventLoop::set_animation_frame`, and `turn()` counts those
-   callbacks apart (`animation_frames_run()`). `run_until_idle` takes
-   `max_frames`: once a page has had them, a frame callback is no longer work,
-   so an animation that never ends stops being the reason the loop stays. Work
-   that is due at once — a zero-delay timeout, a `MessageChannel` slice — is
-   still work and still runs, as it does in a browser.
-3. **`max_rounds_at_once`**: how many turns of work that is due at once may
-   run with the loop's clock not moving. A page that only ever re-arms itself
-   at zero delay stops there instead of at the wall limit: 1,024 turns, the
-   same on every machine.
-4. The paint path passes `1` frame and `1,024` turns; `--run-script` and
-   `--run-js` pass neither and behave as they did.
-5. **The lines on standard error say which limit ended the settle** — the wall
-   limit as before, "the page was painted after N animation frame(s)", or
-   "the callbacks were cut off after 1024 turns of work that was due at once".
+1. **The budget is skipped time.** It is charged for the loop time the settle
+   spent waiting (`skip_time`), never for time a callback spent running: a
+   38 ms frame cannot eat the 16 ms a page gets to settle, and a slow machine
+   settles to the same place as a fast one.
+2. **A timer's due time is real.** `set_timeout` and `set_interval` schedule on
+   `steady_clock::now()` plus however far the loop has skipped
+   (`clock_skew()`). Waiting moves a timer's due time; a callback's own
+   duration does not, but real time passing does — so `setTimeout(a5, 5);
+   burn(30); setTimeout(b1, 1)` is `a5 b1`.
+3. **A zero-delay timeout is the immediate queue.** It is ahead of a delayed
+   timer that has come due while a script ran, the order a browser gives:
+   `b0 a10`, and `c a b` for equal 4 ms delays set either side of a slow
+   script. Zero-delay timeouts keep the order they were set in.
+4. **A frame is a timer of its own kind**, and counted:
+   `EventLoop::set_animation_frame`, `animation_frames_run()`, and `max_frames`
+   in `run_until_idle`. The paint path gives a page **one** frame; after that a
+   frame callback is not pending work, so an endless animation stops keeping
+   the loop alive, at the same frame on every machine.
+5. **`max_spinning`**: 250 ms of real time in which work that is always due at
+   once has to finish. It is the only limit that can stop a page that never
+   yields without cutting a page that waits by polling the clock, and it is
+   real time because the two are the same turn for turn. `--run-script` and
+   `--run-js` pass neither limit and behave as they did.
+6. **The lines on standard error say which limit ended the settle** — the wall
+   limit as before, "the page was painted after N animation frame(s)", or "the
+   callbacks were cut off after 250 ms of work that was always due at once".
    `tools/bench/bench_pages.py` reads them apart: a wall stop is still a page
-   that was not opened and gets no ratio; a counted stop gets its ratio and is
-   named under the table.
+   that was not opened and gets no ratio; a cut-off gets its ratio and is named
+   under the table.
 
 ## What it is worth
 
-**The 22 pages Lander generated, by `--dump-dom` (six runs each).** The
-browser is Chromium 158; `main` is `10e357f3`.
+**The landing session's 28 new pages** (`settle2`, `--dump-dom`, six runs each,
+Chromium 158, `main` `f5b9dbd`):
 
-| | pages that agree with the browser | pages that differ | answers that vary between runs |
-| :--- | ---: | ---: | ---: |
-| `main` | 18 | 4 | 1 |
-| this phase | 19 | 3 | 0 |
-| the first, real-time mend | 14 | 8 | 4 |
+| | pages that agree with the browser | pages that differ | pages lost | answers that vary between runs |
+| :--- | ---: | ---: | ---: | ---: |
+| `main` | 20 | 8 | 0 | 0 |
+| the head before this one (`aa147ff`) | 20 | 8 | 5 | 0 |
+| this phase | **25** | **3** | **0** | **0** |
 
-The three that still differ — a picture's `load` in `#log`, a 100 ms timer (both
-outside the 16 ms budget), and a second animation frame — are wrong on `main`
-too, and are not this phase's. The phase **mends one page `main` had wrong**:
-`slow-timeout-then-a-1ms-timeout` says `slow done` where `main` says `slow`,
-because a 1 ms timer set after a 40 ms callback is now 1 ms away in loop time
-rather than 40 ms in the past.
+The three that still differ are wrong on `main` too and are not this phase's: a
+16 ms timer painted before the 17 ms timer behind it (the settle budget is 16),
+an interval of 4 ms five times over (the same), and a frame that asks a frame
+from inside a zero-delay timeout (one frame, by the rule above). What this
+phase mends is everything the previous head lost: `message-channel-1500-turns`
+and `post-message-to-self-1500-turns` (`done 1500`), the two
+`poll-the-clock-…-30ms` pages (`done`), and
+`timer-of-5ms-then-slow-sync-then-a-1ms-timer` (`a5 b1`). The five the first
+counted mend had already mended stay mended: `b0 a10`, `slow b0 a10`,
+`slow t0 t1 t2`, `slow done`, `c a b`.
 
-**The pictures**: each page rendered by `--render-png` against the same page
-with its `#log` written out and no script, three runs. `main` agrees on 18 of
-22, this phase on 19, with the same three left over.
+**The 22 pages of the round before**, unchanged: `main` 18 agree with the
+browser, this 19, 0 vary between runs. The one mended is
+`slow-timeout-then-a-1ms-timeout` (`slow done` where `main` says `slow`); the
+three wrong on both are a picture's `load`, a 100 ms timer outside the budget,
+and a second animation frame. As pictures (three runs each): `main` 18 of 22,
+this 19 of 22.
 
 **The endless shapes.** A page that logs and re-arms a zero-delay timeout
-forever: `main` stops it at the 10 s wall limit, **10.15 s**, with three
-different answers in three runs; this phase stops it after **1.06 s** at 1,024
-turns, one answer in six runs, and says so. A page whose animation frame burns
-1 ms was already fine on `main` (the frame re-arms 15 ms into the future); the
-one that was not is a frame that outlives its interval.
+forever: `main` stops it at the 10 s wall limit (5.6–6.0 s on this machine,
+10.15 s on the one that measured finding 1030); this phase stops it after
+**0.58–0.70 s** — 250 ms of spinning, then 600 KB of log to build, dump and
+paint — and says so. Its picture is not reproducible, and cannot be: no count
+separates it from a page that waits 30 ms by polling.
 
 **The pages of `make bench-pages`**, medians of three interleaved runs on this
 tree, Chromium 158.0.0, 800×600:
@@ -103,9 +112,9 @@ tree, Chromium 158.0.0, 800×600:
 
 Total **812.0 ms** over six pages, floor **25.5 ms**, median **0.23×**, worst
 **0.44×**. Hextris's PNG is byte-identical across runs (md5 `77a32c8c…`,
-four runs); so are the two endless pages' answers. Both `hextris` and `2048`
-are named under the table as painted at their first frame — `2048` always was
-on `main`, its frame being one inside the budget.
+four runs). Both `hextris` and `2048` are named under the table as painted at
+their first frame — `2048` always was on `main`, its frame being one inside the
+budget.
 
 The honest limit of that 0.29× is unchanged from finding 1030: our Hextris
 frame is the title screen *before* its intro has finished (the wordmark is
@@ -116,10 +125,11 @@ Chromium's number is mostly its own start-up (warm median 160.2 ms).
 
 A page that animates is timed to its first frame and no further: there is no
 steady-state measurement (frames per second, the cost of one more frame) and no
-flag for a number of frames. A picture's `load` before the budget, a timer
-beyond the budget, and a second frame are still not waited for — on `main` as
-here. A per-stage split (parse, style, layout, paint, PNG) would say where a
-page's milliseconds go. There is no CI gate on the ratios.
+flag for a number of frames. An endless page's cut is real time, so its picture
+is not reproducible. A picture's `load` before the budget, a timer beyond the
+budget, and a second frame are still not waited for — on `main` as here. A
+per-stage split (parse, style, layout, paint, PNG) would say where a page's
+milliseconds go. There is no CI gate on the ratios.
 
 ## Reproduce
 
@@ -132,6 +142,8 @@ python3 tools/bench/bench_pages.py build/litebird --sites build/real-pages --run
 prints `hextris 11710 295.3ms 1019.0ms 0.29x` and "painted at the first frame it
 reached, the animation not run further: hextris"; three runs write one PNG.
 `make suite SUITE=tests/suites/1049-a-page-that-animates-is-painted-at-its-first-frame.cpp`
-checks the counted limits without an engine: one frame whatever the machine,
-zero-delay work behind that frame kept, 40 turns of chain finished, an endless
-chain stopped at the same turn twice, and a 100 ms timer still not run.
+checks the limits and the timer order without an engine: one frame whatever the
+machine, zero-delay work behind that frame kept, a chain of 1,500 turns
+finished, a poll of the clock in zero-delay timeouts finished, an endless chain
+cut well before the wall limit at more than 1,024 turns, a 100 ms timer not
+run, and `a5 b1`, `b0 a10`, `c a b`.

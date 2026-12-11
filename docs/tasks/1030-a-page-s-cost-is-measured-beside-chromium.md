@@ -11,9 +11,11 @@ bytes are served to Chromium 158 from a loopback server, timed cold (a fresh
 browser process per run, as the engine is) and warm (one browser, a fresh page
 per run, for context only). Medians of three interleaved runs on
 the tree of Phase 1049, which is also where Hextris stopped being a page the
-engine could not time at all: a page is given one animation frame and 1,024
-turns of work that is due at once, both counted rather than timed, instead of
-running to the 10 s wall limit
+engine could not time at all: a page is given one counted animation frame, and
+250 ms of real time in which work that is always due at once has to finish,
+instead of running to the 10 s wall limit (the frame is a count, so a page that
+settles paints the same picture on every machine; the 250 ms is only there for
+a page that never yields)
 ([phase](../phases/1049-a-page-that-animates-is-painted-at-its-first-frame.md),
 [finding](../findings/1049-the-settle-budget-was-spent-only-by-waiting.md)).
 

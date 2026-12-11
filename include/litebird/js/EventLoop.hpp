@@ -33,6 +33,7 @@ struct TimerTask {
     std::chrono::milliseconds interval{0};
     bool is_interval{false};
     bool is_frame{false};           // requested by requestAnimationFrame
+    bool zero_delay{false};         // a timeout whose delay is 0 (the browser's immediate queue)
     TimerCallback callback;
     bool cancelled{false};          // clearTimeout/clearInterval was called
     bool consumed{false};           // a one-shot timer that has been picked up to run
@@ -96,7 +97,7 @@ public:
     // Processes all tasks and timers ready at 'now'.
     // Returns the total number of callbacks and tasks executed.
     size_t tick(std::chrono::steady_clock::time_point now);
-    size_t tick() { return tick(schedule_now()); }
+    size_t tick() { return tick(now()); }
 
     /// One loop turn for code that blocks waiting on a promise: like tick(), but
     /// the microtask drain is allowed to nest.
@@ -107,14 +108,6 @@ public:
     /// argument read this, so a callback that measures its own work measures
     /// real time.
     std::chrono::steady_clock::time_point now() const;
-    /// The clock timers are scheduled and compared on. It is `now()` unless
-    /// the host is a one-shot one that skips time (`set_time_skipping`), where
-    /// it does not move with real time at all: it starts where the loop did
-    /// and moves only by `skip_time`. That is what makes a page settle to the
-    /// same place on a slow machine and a fast one, and what makes the settle
-    /// budget a budget of loop time rather than of how long a callback took
-    /// (finding 1049).
-    std::chrono::steady_clock::time_point schedule_now() const;
     /// How far the loop's clock runs ahead of real time.
     std::chrono::milliseconds clock_skew() const;
 
@@ -125,20 +118,24 @@ public:
     /// produces the same result every run. Returns the callbacks executed.
     /// `wall_limit` bounds the real time spent, for callbacks that are slow.
     ///
-    /// Two limits bound work that would otherwise never end, and both are
-    /// counted, never timed, so that a page is painted at the same place on a
-    /// slow machine and a fast one. `max_frames` is how many animation frames
-    /// the page gets: once they have run, a requestAnimationFrame callback is
-    /// no longer work, and the loop ends when nothing else is due (an endless
-    /// animation is painted at the frame it reached). `max_rounds_at_once` is
-    /// how many turns of work that is due at once may run without the loop's
-    /// clock moving: a chain of zero-delay timeouts, or of MessageChannel
-    /// slices, that never yields ends there instead of at the wall limit.
-    /// Neither limit cuts work that the budget would have let run.
+    /// Two limits bound work that would otherwise never end. `max_frames` is
+    /// how many animation frames the page gets: once they have run, a
+    /// requestAnimationFrame callback is no longer work, and the loop ends
+    /// when nothing else is due (an endless animation is painted at the frame
+    /// it reached). This is a count, so it is the same on every machine.
+    /// `max_spinning` is how long, in real time, the loop may keep running
+    /// work that is due at once without ever waiting: a chain of zero-delay
+    /// timeouts, or of MessageChannel slices, that never yields ends there.
+    /// It cannot be a count: a page that waits for the clock in a loop of zero
+    /// timeouts is finite, and how many turns 30 ms of it takes is the
+    /// machine's business (finding 1049).
+    ///
+    /// The budget is time the loop **skipped** waiting, never time a callback
+    /// spent running, so a slow callback cannot eat a page's settle.
     size_t run_until_idle(std::chrono::milliseconds budget, size_t max_callbacks = 100000,
                           std::chrono::milliseconds wall_limit = std::chrono::seconds(10),
                           std::optional<size_t> max_frames = std::nullopt,
-                          std::optional<size_t> max_rounds_at_once = std::nullopt);
+                          std::optional<std::chrono::milliseconds> max_spinning = std::nullopt);
 
     /// Waits for the next timer: by skipping the clock when `allow_skip` is set
     /// (see run_until_idle), otherwise by sleeping briefly.

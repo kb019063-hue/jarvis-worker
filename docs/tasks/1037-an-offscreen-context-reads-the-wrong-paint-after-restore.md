@@ -28,3 +28,24 @@ contexts; colour resets and save-stack semantics still work. Use a native
 suite and browser/main/candidate answers and actual pixel comparisons with
 zero LOST. Likely files: `src/js/DomHtmlBindings.cpp`, with no rasterizer
 change needed. See [Phase 1037](../phases/1037-canvas-gradients-have-their-interface.md).
+
+
+## Resolved object-paint readback in Phase 1043
+
+**Done for the saved gradient/pattern objects described above** in
+[Phase 1043](../phases/1043-offscreen-restores-its-paint.md)
+([finding 1043](../findings/1043-offscreen-paint-mirrors-were-not-restored.md)).
+The offscreen binding keeps traced object-paint mirrors beside successful
+native saves and updates only existing engine mirrors on restore. Native
+pixels, colours, stack cap/empty pops, resize boundaries, author-defined
+shadows, deleted slots and GC/worker lifetime are preserved. HTML object
+paint controls stay green without modifying the HTML synchronizer.
+
+**Remaining work is separate:** ordinary offscreen colour/width/composite
+mirrors still have their pre-existing stale reads
+([task](1043-offscreen-colour-mirrors-remain-stale.md)); the HTML helper's
+alpha and author-shadow defects also remain
+([task](1043-html-restore-rewrites-colours-and-own-shadows.md)). A wider
+synchronizer was rejected after three LOST answers, rather than changing
+general setters inside this object-identity repair. Canvas 2D completion,
+factory conversions and interpolated-pixel differences remain open.

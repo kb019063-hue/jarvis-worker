@@ -46,13 +46,46 @@ be rewritten. The final strategy is therefore bounded to the task's restored
 object paints. A new [ordinary mirror task](../tasks/1043-offscreen-colour-mirrors-remain-stale.md)
 records that separate work and keeps all three controls in the fixture.
 
-Final-source verification is being rerun. The earlier full native run passed
-960 suites and 114 cross-origin checks; broad gates and strict 119-page pixel
-regression comparison passed. These are not final-source acceptance claims.
-The complete PNG fixture was 480000/480000 correct, 8192 pixels mended, zero
-LOST; it copies raw native paint with getImageData/putImageData, rather than
-choosing a success colour. It avoids the older unsupported OffscreenCanvas
-as drawImage source path explicitly excluded by Phase 1001.
+Final source `e94afe9` passes its focused normal and canonical sanitizer
+suite (`build/1043-bounded-{native,asan}.log`, ASan/UBSan clean; canonical
+LSan disabled). The genuine unchanged-source native red remains recorded in
+`build/1043-red.log`. Against unchanged main `d71ee55d` and Chromium
+`158.0.8127.0`, the final independent fixture reports:
+
+| Exact comparison | Main correct | Candidate correct | Mended | LOST |
+| --- | ---: | ---: | ---: | ---: |
+| Script answers | 160/369 | 176/369 | 16 | **0** |
+| Actual PNG pixels | 471808/480000 | 480000/480000 | 8192 | **0** |
+
+Log: `build/1043-bounded-independent.log`. The remaining 193 script
+differences are 186 ordinary colour reads and the seven HTML alpha/shadow
+controls, all unchanged from main. The complete PNG copies raw native paint
+with `getImageData`/`putImageData`, rather than choosing a success colour.
+Its native paint/alpha rows are byte-identical on all three implementations.
+It avoids the older unsupported OffscreenCanvas-as-drawImage-source path
+explicitly excluded by Phase 1001. There is no pixel tolerance.
+
+The unchanged Phase 1037 own interface fixture gives **505 answers, three
+mended, zero LOST**, with all 48 interpolated-pixel answers unchanged. The
+independent Lander generator gives **752 answers, three mended, zero LOST**;
+only the offscreen restored identities change. Logs:
+`build/1043-bounded-{old-interface,grad}.log`. Real classic/module worker
+coverage is in the native suite; no asynchronous tail is counted as a
+browser worker result.
+
+Final-source broad checks pass **960 native suites plus 114 cross-origin
+checks**, HTML 1973/1973, JS 1154/1158 (fixed everyday 90/90), DOM 678/678
+(fixed everyday 68/68), URL 1188/1188, XML 1718/1718, WPT 9570/9824 with
+254 listed failures and zero unlisted, four 1500-page tree differentials,
+and XML 4000-document differential + 3000 round trips. Strict rendering:
+**119 pages, zero different, zero errors, tolerance zero**. Surrounding-DOM
+jsdom controls are **80/80 on both binaries**. Logs are
+`build/1043-bounded-*.log` and `build/1043-jsdom-{main,candidate}.log`.
+Missing local Pillow, lxml and jsdom dependencies were installed in ignored
+build directories; no expected result or floor was changed.
+
+Exclusive fuzz and isolated main/copy/candidate timing are the remaining
+checks before ready.
 
 Reproducible commands (build the named main binary before applying this patch):
 

@@ -23,7 +23,11 @@ observed regressions in alpha paints and author shadows, now recorded as a
 
 See [Phase 1043](../phases/1043-offscreen-restores-its-paint.md) for the current
 verification status and commands. Wider synchronization was rejected after
-three right-by-coincidence regressions; final-source checks are in progress.
+three right-by-coincidence regressions. Final bounded source passes native
+and focused sanitizer suites; the independent trial mends 16/369 script
+answers and 8192/480000 PNG pixels with zero LOST. All candidate PNG pixels
+match Chromium. Broad checks and strict 119-page regression pixels pass;
+exclusive fuzz and costs are still being measured.
 No expectation, floor or rendering tolerance is lowered.
 
 ## Still open

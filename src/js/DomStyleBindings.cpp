@@ -1588,6 +1588,81 @@ bool computed_content_text(const Element& element, const std::string& value, std
     return true;
 }
 
+// Resolve adjacent string/attr runs around counters and quote keywords. Only
+// this complete, bounded grammar is rewritten: URLs, slash alternatives,
+// unknown tokens and unresolvable attr() expressions retain their old value.
+bool computed_content_mixed(const Element& element, const std::string& value, std::string& out) {
+    std::string result, strings;
+    bool separator = false;
+    auto append = [&](const std::string& token) {
+        if (!result.empty()) result += ' ';
+        result += token;
+    };
+    auto flush = [&]() {
+        if (strings.empty()) return true;
+        std::string combined;
+        if (!computed_content_text(element, strings, combined)) return false;
+        append(combined);
+        strings.clear();
+        return true;
+    };
+    // Find an entire function, respecting quoted parentheses and escapes.
+    auto function_end = [&](std::size_t open, std::size_t& end) {
+        std::size_t depth = 0;
+        char quote = 0;
+        for (std::size_t i = open; i < value.size(); ++i) {
+            char c = value[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < value.size()) ++i;
+                else if (c == quote) quote = 0;
+            } else if (c == '\'' || c == '"') quote = c;
+            else if (c == '(') { if (++depth > 64) return false; }
+            else if (c == ')') {
+                if (!depth) return false;
+                if (--depth == 0) { end = i + 1; return true; }
+            } else if (c == '\\') return false; // escaped identifiers are not this grammar
+        }
+        return false;
+    };
+    std::size_t at = 0;
+    while (at < value.size()) {
+        while (at < value.size() && is_ascii_space(value[at])) ++at;
+        if (at == value.size()) break;
+        const std::size_t start = at;
+        if (value[at] == '\'' || value[at] == '"') {
+            const char quote = value[at++];
+            while (at < value.size()) {
+                const char c = value[at++];
+                if (c == quote) break;
+                if (c == '\\' && at < value.size()) ++at;
+            }
+        } else if (value.compare(at, 5, "attr(") == 0) {
+            if (!function_end(at + 4, at)) return false;
+        } else {
+            bool counter = false;
+            std::size_t open = at;
+            if (value.compare(at, 8, "counter(") == 0) { counter = true; open = at + 7; }
+            else if (value.compare(at, 9, "counters(") == 0) { counter = true; open = at + 8; }
+            if (counter) {
+                if (!function_end(open, at) || trim(value.substr(open + 1, at - open - 2)).empty()) return false;
+            } else {
+                while (at < value.size() && ((value[at] >= 'a' && value[at] <= 'z') || value[at] == '-')) ++at;
+                const std::string token = value.substr(start, at - start);
+                if (!one_of(token, {"open-quote", "close-quote", "no-open-quote", "no-close-quote"})) return false;
+            }
+            if (!flush()) return false;
+            append(value.substr(start, at - start));
+            separator = true;
+            continue;
+        }
+        if (!strings.empty()) strings += ' ';
+        strings += value.substr(start, at - start);
+    }
+    if (!separator || !flush()) return false;
+    out = std::move(result);
+    return true;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
@@ -7347,7 +7422,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         if (block.generated && keyword == "normal") return "none";
         if (!block.generated && keyword == "none") return "normal";
         std::string text;
-        if (computed_content_text(*from, value, text)) return text;
+        if (computed_content_text(*from, value, text) || computed_content_mixed(*from, value, text)) return text;
     }
     if (name == "mask-repeat") {
         // Explicit inherit takes the parent's computed list, not its authored

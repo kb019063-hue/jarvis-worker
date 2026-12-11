@@ -28,7 +28,14 @@ elements and `::before`/`::after`. The declared value is unchanged. On a
 336-line independent trial Chromium disagreements fell from 150 to 18, with
 none lost; see [phase 1036](docs/phases/1036-computed-content-strings.md).
 
+Phase 1040 computes `attr(name, "fallback")` when the fallback is one or
+more string tokens, on elements and pseudos, without changing the declaration.
+A present empty attribute still wins. The 273-line Chromium trial goes from
+199 to 113 differences, 86 mended and none lost; see
+[phase 1040](docs/phases/1040-computed-content-attr-fallback.md).
+
 **Still open:** the other rows of the table, including URL serialization,
 slash spacing and invalid declaration rejection; also mixed counter/URL/string
 lists, alternative text, replacement-element/pseudo inheritance and
-typed/fallback or escaped-name `attr()` values.
+typed, non-string-fallback or escaped-name `attr()` values, and uppercase
+SVG names lost by declaration storage.

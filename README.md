@@ -158,6 +158,7 @@ make bench           # string-heavy scripts timed against Node; fails if one is 
 make bench-css       # CSS whitespace runs: same paint as compact pages, each under 3 s
 make bench-attributes # attribute-list end removals: expected DOM checksums, each under 3 s
 make bench-tokenizer-attributes # the HTML tokenizer at 50,000 attributes: expected trees, each under 1 s
+make bench-pages     # six of the real pages tools/real_pages/ freezes, bytes to a painted PNG, beside Chromium cold and warm
 make bench-surrogates # six surrogate-pair scripts (including reads and substring slices between halves): results face Node, each under 1 s
 make verify-promise-iterators # 34 async cases: each iterator must be closed promptly on a thrown resolve/then
 make verify-collection-iterators # Map/Set compaction, clear, insertion-order, and done-latch cases from Node

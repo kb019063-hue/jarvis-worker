@@ -3747,7 +3747,6 @@ void LayoutBox::layout_image(float containing_width) {
         // declaration behind it.
         if (!height_is_content && (height_from_style || width_from_style)) h = std::max(0.0f, h - v_pb);
     }
-    if (getenv("DBGIMG")) fprintf(stderr, "DBG image img w=%f h=%f maxw_c=%f min_w=%f h_pb=%f v_pb=%f bs=%d declared_w=%f\n", (double)w, (double)h, (double)max_width_c, (double)min_width, (double)h_pb, (double)v_pb, (int)s.box_sizing, (double)declared_w);
     dimensions.content.width = w;
     dimensions.content.height = h;
 }

@@ -1923,9 +1923,14 @@ bool normalize_css_time(const std::string& text, bool non_negative, std::string&
 }
 
 // A CSS angle: a number plus deg, rad, grad or turn -- what `rotate()` and
-// `skew()` take (CSS Transforms 1 §3).
+// `skew()` take (CSS Transforms 1 §3) -- or a math function over angles.
+bool normalize_math_value(const std::string& text, std::string& out, bool time_units);
 bool normalize_css_angle(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(trim(text));
+    if (is_function_value(lower, "calc") || is_function_value(lower, "min") ||
+        is_function_value(lower, "max") || is_function_value(lower, "clamp")) {
+        return normalize_math_value(text, out, false);
+    }
     std::size_t at = 0;
     double number = 0;
     if (!parse_css_number(lower, at, number)) return false;
@@ -1959,42 +1964,64 @@ bool normalize_number_token(const std::string& text, std::string& out) {
     return true;
 }
 
-// A CSS `<string>`: a quoted token whose escapes are read to their content
-// and written back as a double-quoted string. The content must not be empty
-// -- the empty string is no keyframes name, and both references refuse
-// `animation-name: ""`.
+// A CSS `<string>`: one quoted token whose content must not be empty -- the
+// empty string is no keyframes name, and both references refuse
+// `animation-name: ""`. The read-back is canonical_content_strings' double
+// quoted form with every escape resolved to the content it spells.
 bool is_css_string_token(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
     if (trimmed.size() < 2) return false;
     const char quote = trimmed.front();
     if ((quote != '"' && quote != '\'') || trimmed.back() != quote) return false;
-    std::string body;
-    for (std::size_t i = 1; i + 1 < trimmed.size(); ++i) {
-        char c = trimmed[i];
-        if (c == '\\' && i + 2 < trimmed.size()) {
-            body += trimmed[i + 1];
-            ++i;
+    const auto is_hex = [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    };
+    // One token, closing at its last character: a bare quote of its own kind
+    // before the end is a second token, not content.
+    bool content = false;
+    std::size_t i = 1;
+    while (i < trimmed.size() && trimmed[i] != quote) {
+        const char c = trimmed[i];
+        if (c == '\n' || c == '\r' || c == '\f') return false;
+        if (c == '\\' && i + 1 < trimmed.size()) {
+            // A backslash-newline is a continuation with no content of its
+            // own; any other escape spells one code point (Phase 993's rule).
+            const char next = trimmed[i + 1];
+            if (next == '\n' || next == '\r' || next == '\f') {
+                i += 2;
+                if (next == '\r' && i < trimmed.size() && trimmed[i] == '\n') ++i;
+                continue;
+            }
+            content = true;
+            std::size_t e = i + 1;
+            int digits = 0;
+            while (e < trimmed.size() && digits < 6 && is_hex(trimmed[e])) {
+                ++e;
+                ++digits;
+            }
+            if (digits > 0 && e < trimmed.size() &&
+                (trimmed[e] == ' ' || trimmed[e] == '\t' || trimmed[e] == '\n' ||
+                 trimmed[e] == '\r' || trimmed[e] == '\f')) {
+                ++e;
+            }
+            i = digits > 0 ? e : i + 2;
             continue;
         }
-        if (c == quote || c == '\n' || c == '\r') return false;
-        body += c;
+        content = true;
+        ++i;
     }
-    if (body.empty()) return false;
-    out = "\"";
-    for (const char c : body) {
-        if (c == '"' || c == '\\') out += '\\';
-        out += c;
-    }
-    out += "\"";
-    return true;
+    if (i + 1 != trimmed.size() || !content) return false;
+    return canonical_content_strings(trimmed, out);
 }
 
-// A math function in a `<time>` slot: calc() and its min()/max()/clamp()
-// wrappers over times (`calc(1s + 1s)`, `min(1s, 2s)`). The contents must be
-// times and arithmetic -- `calc(2px)` is not a time -- and the echo is the
-// folded form both references write (Phase 932's calc fold); a form that
-// fold does not cover keeps its text.
-bool normalize_math_time(const std::string& text, std::string& out) {
+// A math function in a `<time>` or `<angle>` slot: calc() and its
+// min()/max()/clamp() wrappers (`calc(1s + 1s)`, `min(1deg, 2deg)`). The
+// contents must be that dimension and arithmetic -- `calc(2px)` is not a
+// time, `calc(2)` is no dimension at all, and a comma only separates the
+// arguments of min(), max() or clamp() -- and the echo is the folded form
+// both references write (Phase 932's calc fold; times fold in s and angles
+// in deg); a form that fold does not cover keeps its text.
+bool normalize_math_value(const std::string& text, std::string& out, bool time_units) {
     const std::string trimmed = trim(text);
     const std::string lower = ascii_lower(trimmed);
     if (!is_function_value(lower, "calc") && !is_function_value(lower, "min") &&
@@ -2009,14 +2036,34 @@ bool normalize_math_time(const std::string& text, std::string& out) {
     const std::size_t close = lower.rfind(')');
     if (open == std::string::npos || close == std::string::npos || close < open) return false;
     const std::string body = lower.substr(open + 1, close - open - 1);
+    // The outer function names the first argument list: a comma is legal in
+    // min()/max()/clamp() and not in calc().
+    std::vector<std::string> stack(1, lower.substr(0, open));
+    bool has_unit = false;
     std::size_t i = 0;
     while (i < body.size()) {
         const char c = body[i];
-        if (is_ascii_space(c)) {
+        if (is_ascii_space(c) || c == '+' || c == '-' || c == '*' || c == '/') {
             ++i;
             continue;
         }
-        if (c == '+' || c == '-' || c == '*' || c == '/' || c == '(' || c == ')' || c == ',') {
+        if (c == '(') {
+            std::size_t word = i;
+            while (word > 0 && body[word - 1] >= 'a' && body[word - 1] <= 'z') --word;
+            stack.push_back(body.substr(word, i - word));
+            ++i;
+            continue;
+        }
+        if (c == ')') {
+            if (stack.empty()) return false;
+            stack.pop_back();
+            ++i;
+            continue;
+        }
+        if (c == ',') {
+            if (stack.empty() || (stack.back() != "min" && stack.back() != "max" && stack.back() != "clamp")) {
+                return false;
+            }
             ++i;
             continue;
         }
@@ -2026,12 +2073,18 @@ bool normalize_math_time(const std::string& text, std::string& out) {
             const std::size_t unit_at = next;
             while (next < body.size() && body[next] >= 'a' && body[next] <= 'z') ++next;
             const std::string unit = body.substr(unit_at, next - unit_at);
-            if (!unit.empty() && unit != "s" && unit != "ms") return false;
+            if (!unit.empty()) {
+                const bool ok = time_units ? (unit == "s" || unit == "ms")
+                                           : (unit == "deg" || unit == "rad" || unit == "grad" || unit == "turn");
+                if (!ok) return false;
+                has_unit = true;
+            }
             i = next;
             continue;
         }
-        return false;   // px, em, %, or any word that is not a time unit
+        return false;   // px, em, %, or any word that is not this dimension's unit
     }
+    if (stack.size() != 1 || !has_unit) return false;   // unbalanced parens, or no dimension
     if (!litebird::canonicalize_calc_folded(lower, out)) out = trimmed;
     return true;
 }
@@ -2163,7 +2216,7 @@ struct TransformFnSpec {
     const char* name;
     int min_args;
     int max_args;
-    const char* kinds;  // l: length|percentage, L: length, a: angle, n: number
+    const char* kinds;  // l: length|percentage, L: length, P: length [0,inf), a: angle, n: number
 };
 const TransformFnSpec kTransformFns[] = {
     {"matrix", 6, 6, "nnnnnn"},
@@ -2186,7 +2239,7 @@ const TransformFnSpec kTransformFns[] = {
     {"skew", 1, 2, "aa"},
     {"skewx", 1, 1, "a"},
     {"skewy", 1, 1, "a"},
-    {"perspective", 1, 1, "L"},
+    {"perspective", 1, 1, "P"},
 };
 
 bool transform_function_valid(const std::string& text, std::string& out) {
@@ -2213,6 +2266,14 @@ bool transform_function_valid(const std::string& text, std::string& out) {
                 case 'n': if (!normalize_number_token(parts[i], canon)) return false; break;
                 case 'a': if (!normalize_css_angle(parts[i], canon)) return false; break;
                 case 'L': if (!normalize_length(parts[i], canon) || trim(parts[i]).back() == '%') return false; break;
+                case 'P': {
+                    // perspective() is <length [0,inf)>: a negative length is
+                    // refused (both references refuse `perspective(-1px)`), a
+                    // calc() is taken on trust like every length calc.
+                    if (!normalize_length(parts[i], canon) || trim(parts[i]).back() == '%') return false;
+                    if (is_negative_length(canon)) return false;
+                    break;
+                }
                 default: {
                     const std::string arg = trim(parts[i]);
                     if (!arg.empty() && arg.back() == '%') {
@@ -2260,7 +2321,7 @@ bool single_transition_parts(const std::string& text, std::string& prop, std::st
         // A CSS-wide keyword can only be the entire shorthand, handled by the
         // caller; it is not a transition property beside other tokens.
         if (is_global_keyword(pl)) return false;
-        if (normalize_math_time(trim(part), canon)) {
+        if (normalize_math_value(trim(part), canon, true)) {
             // A math time (`calc(1s + 1s)`) is never read as negative:
             // duration first, then delay.
             if (!dur_seen) {
@@ -2345,7 +2406,7 @@ bool single_animation_valid(const std::string& text) {
             times = 1;
             continue;
         }
-        if (normalize_math_time(trim(part), canon)) {
+        if (normalize_math_value(trim(part), canon, true)) {
             if (++times > 2) return false;
             continue;
         }
@@ -2514,7 +2575,7 @@ bool normalize_time_list(const std::string& text, std::string& out, bool non_neg
             continue;
         }
         std::string canon;
-        if (!normalize_math_time(trimmed_item, canon) &&
+        if (!normalize_math_value(trimmed_item, canon, true) &&
             !normalize_css_time(trimmed_item, non_negative, canon)) {
             return false;
         }

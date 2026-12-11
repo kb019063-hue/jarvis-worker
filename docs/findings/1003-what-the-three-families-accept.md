@@ -93,3 +93,29 @@ the REFSDIFF named above, so what stays graded on it is its priority.
 
 Wider again, 37 cases against both references: every answer the two agree
 on is the answer here, the priority answers with it.
+
+## What the notes named next
+
+The review notes named what a further page would ask, and each is answered
+where the two references agree. `perspective()` takes a length that cannot
+be less than nothing (`perspective(-1px)` is refused where `translate(-1px)`
+is taken) while its `calc()` is taken on trust like every length calc
+(`perspective(calc(-1px))` is kept). An angle slot takes the math functions
+too, and they fold the way both references write them: `rotate(calc(2deg +
+2deg))` is `rotate(calc(4deg))`, `rotate(calc(1rad))` is
+`rotate(calc(57.2958deg))` -- angles folding in deg, as times fold in s --
+and `rotate(min(1deg, 2deg))` is `rotate(calc(1deg))`. A comma separates
+min()/max()/clamp() arguments and nothing else (`calc(1s, 2s)` is refused),
+and a math value must carry its dimension (`calc(2)` is refused in a time
+slot and in an angle slot alike). In a transform argument a length calc
+folds too -- `translate(calc(2px + 5%))` reads `translate(calc(5% + 2px))`,
+the one the review's first page listed as a difference of main. A string
+name's escape resolves to the content it spells (`"a\31 b"` names `a1b`),
+the way Phase 993 reads an escaped identifier, and the read-back is the
+canonical double-quoted string of that content.
+
+Of the differences the first page listed and did not grade, this leaves the
+two the references disagree on between themselves -- the `linear(0, 1)`
+serialisation and the accepted `animation` shorthand's text -- and the
+computed longhand answers of the second page, which were wrong on main too
+and are a computed-value question, not this row's grammar.

@@ -311,5 +311,43 @@ TEST(a_transition_animation_or_transform_value_is_checked_against_its_grammar) {
         assert(js.eval("pri('animation-name', '\"a b\"').split('/')[0]").to_string() == "important");
         assert(js.eval("pri('animation-name', '\"\"')").to_string() == "/");
         assert(js.eval("pri('transition-property', '\"x\"')").to_string() == "/");
+
+        // What the review notes named next: a perspective length is not
+        // negative (while its calc() is taken on trust like every length
+        // calc), an angle slot takes the math functions its dimension folds
+        // (`calc(1rad)` reads `calc(57.2958deg)`), a comma only separates
+        // min()/max()/clamp() arguments, and a math value must carry its
+        // dimension at all.
+        assert(js.eval("pri('transform', 'perspective(-1px)')").to_string() == "/");
+        assert(js.eval("pri('transform', 'perspective(calc(-1px))')").to_string() ==
+               "important/perspective(calc(-1px))");
+        assert(js.eval("pri('transform', 'perspective(0px)')").to_string() ==
+               "important/perspective(0px)");
+        assert(js.eval("pri('transform', 'rotate(calc(2deg))')").to_string() ==
+               "important/rotate(calc(2deg))");
+        assert(js.eval("pri('transform', 'rotate(calc(2deg + 2deg))')").to_string() ==
+               "important/rotate(calc(4deg))");
+        assert(js.eval("pri('transform', 'rotate(calc(1rad))')").to_string() ==
+               "important/rotate(calc(57.2958deg))");
+        assert(js.eval("pri('transform', 'rotate(min(1deg, 2deg))')").to_string() ==
+               "important/rotate(calc(1deg))");
+        assert(js.eval("pri('transform', 'rotate(calc(2deg, 3deg))')").to_string() == "/");
+        assert(js.eval("pri('transform', 'rotate(calc(2))')").to_string() == "/");
+        assert(js.eval("pri('transition-duration', 'calc(1500ms)')").to_string() ==
+               "important/calc(1.5s)");
+        assert(js.eval("pri('transition-duration', 'min(500ms, 1s)')").to_string() ==
+               "important/calc(0.5s)");
+        assert(js.eval("pri('transition-duration', 'calc(2)')").to_string() == "/");
+        assert(js.eval("pri('transition-duration', 'calc(1s, 2s)')").to_string() == "/");
+        assert(js.eval("pri('transform', 'translate(calc(2px + 5%))')").to_string() ==
+               "important/translate(calc(5% + 2px))");
+        assert(js.eval("pri('transform', 'translate(calc(2px + 2px))')").to_string() ==
+               "important/translate(calc(4px))");
+        // A string name's text is the REFSDIFF above, but its escape resolves
+        // to the content it spells and its priority is graded.
+        assert(js.eval("pri('animation-name', '\"a\\\\31 b\"').split('/')[0]").to_string() ==
+               "important");
+        assert(js.eval("pri('animation-name', \"'it\\\\'s'\").split('/')[0]").to_string() ==
+               "important");
     }
 }

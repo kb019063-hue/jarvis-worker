@@ -857,9 +857,14 @@ inline bool folded_unit(const std::string& unit, std::string& key, double& facto
     if (unit == "%") { key = unit; factor = 1.0; return true; }
     if (absolute_factor(unit, factor)) { key = "px"; return true; }
     // A time folds in its own space, the way absolute lengths fold in px:
-    // `calc(1s + 500ms)` is `calc(1.5s)`, and never mixes with a length.
+    // `calc(1s + 500ms)` is `calc(1.5s)`, and never mixes with a length. An
+    // angle folds the same way in deg (`calc(1rad)` is `calc(57.2958deg)`).
     if (unit == "s") { key = "s"; factor = 1.0; return true; }
     if (unit == "ms") { key = "s"; factor = 0.001; return true; }
+    if (unit == "deg") { key = "deg"; factor = 1.0; return true; }
+    if (unit == "rad") { key = "deg"; factor = 180.0 / 3.14159265358979323846; return true; }
+    if (unit == "grad") { key = "deg"; factor = 0.9; return true; }
+    if (unit == "turn") { key = "deg"; factor = 360.0; return true; }
     static const char* const kRelative[] = {"em", "rem", "ex", "ch", "vh", "vw", "vmin", "vmax",
                                             "dvh", "dvw", "svh", "svw", "lvh", "lvw"};
     for (const char* known : kRelative) {
@@ -927,8 +932,8 @@ inline bool linearize(const CalcNode& node, Linear& out);
 
 // min(), max() or clamp(). Every argument is folded first. When every argument
 // is an absolute length, the function is that length; when every argument is
-// a time, it is that time; otherwise it is kept, with its arguments written
-// in their folded form.
+// a time, it is that time; when every argument is an angle, it is that angle;
+// otherwise it is kept, with its arguments written in their folded form.
 inline bool minmax_term(const CalcNode& node, Linear& out) {
     if (node.children.empty()) return false;
     if (node.function == "clamp" && node.children.size() != 3) return false;
@@ -944,9 +949,9 @@ inline bool minmax_term(const CalcNode& node, Linear& out) {
         if (!body_text(arg, text)) return false;
         for (const auto& term : arg) {
             if (term.second == 0.0) continue;
-            // px and s each fold on their own (a time is not a length);
+            // px, s and deg each fold on their own (a time is not a length);
             // anything else -- %, em -- needs a context to be compared.
-            if (term.first != "px" && term.first != "s") {
+            if (term.first != "px" && term.first != "s" && term.first != "deg") {
                 all_one = false;
             } else if (space.empty()) {
                 space = term.first;

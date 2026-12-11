@@ -31,6 +31,14 @@ measured). The check dates from `980da4af`, as the phase's origin section record
 in Phase 1010 with suite rows for the own empty value, with and without a fallback, and
 for the read of `--a` itself.
 
+A third defect, also from review (Lander, on `9cdb682`): `calc( + 1px)` read `1px` where
+Chromium 158 refuses it, and a `margin-top` or a `font-size` written with a sign that has a
+space after it was taken as a value. The sign loop in `factor()` (`include/litebird/css/Calc.hpp`)
+skipped the whitespace after the sign, and `normalize_length` kept any math text the folded form
+did not cover. Both are in `1ebde4d` (PR #988's squash). Fixed in Phase 1010: the sign must be
+followed by its number, and a `calc()` the parser refuses is no length. Not fixed: a layout
+`min()` width with such a sign, which the layout still uses (recorded in the phase).
+
 ## The number
 
 ```

@@ -34,6 +34,14 @@ TEST(var_is_answered_as_substituted) {
                  "<div id=ownfallback style='--a: ; font-size: var(--a, 5px)'></div>"
                  "<div id=ownread style='--a: ;'></div>"
                  "<div id=inheritsize style='font-size: var(--a)'></div></div>"
+                 "<div id=calcsign style='margin-top: calc( + 1px)'></div>"
+                 "<div id=calcmul style='margin-top: calc(1px * - 2)'></div>"
+                 "<div id=calcunary style='margin-top: calc(+1px)'></div>"
+                 "<div id=calcdouble style='margin-top: calc(1px + + 1px)'></div>"
+                 "<div id=calcminus style='margin-top: calc(1px + -1px)'></div>"
+                 "<div id=calcmax style='margin-top: max(1px, - 2px)'></div>"
+                 "<div id=sizesign style='font-size: calc( + 1px)'></div>"
+                 "<div id=ownsum style='--a: 99px'><div id=ownsumempty style='--a: ; font-size: calc(var(--a, 1px) + 1px)'></div></div>"
                  "</body>");
     js.notify_document_loaded();
     js.eval(R"JS(
@@ -67,6 +75,16 @@ TEST(var_is_answered_as_substituted) {
         ok('own empty custom property with a fallback', at('ownfallback', 'font-size'), '16px');
         ok('own empty custom property reads empty', at('ownread', '--a'), '');
         ok('no own custom property: the parent\'s is used', at('inheritsize', 'font-size'), '99px');
+        // A sign is part of its number: `+ 1px` and `- 2` are no term, so the
+        // declaration is invalid (Chromium 158). `calc(+1px)` is a number.
+        ok('a sign with a space after it is no term', at('calcsign', 'margin-top'), '0px');
+        ok('a sign after * with a space is no term', at('calcmul', 'margin-top'), '0px');
+        ok('a sign attached to its number is a number', at('calcunary', 'margin-top'), '1px');
+        ok('a second sign with a space is no term', at('calcdouble', 'margin-top'), '0px');
+        ok('a binary minus on a negative term', at('calcminus', 'margin-top'), '0px');
+        ok('a sign with a space in max()', at('calcmax', 'margin-top'), '0px');
+        ok('font-size: calc( + 1px) is invalid', at('sizesign', 'font-size'), '16px');
+        ok('own empty custom property in calc()', at('ownsumempty', 'font-size'), '16px');
     )JS");
     assert(js.eval("failures.join('; ')").to_string().empty());
 }

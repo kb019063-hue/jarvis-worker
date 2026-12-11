@@ -29,6 +29,14 @@ phase adds made it visible: `font-size: var(--a)` took the parent's 99px where C
 158 gives 16px. It was found by review of `d2bdb83` (Lander), not by the lanes, which
 had no own empty custom property under a parent that defines the name.
 
+A third defect came with the calc review of `9cdb682` (Lander): a sign with whitespace after
+it was taken as a term. `calc( + 1px)` read `1px` where Chromium 158 refuses it, and so did
+`calc(1px * - 2)`, `calc(1px + + 1px)`, and `min( + 1px, 5px)` in a margin. Two places
+accepted it: `factor()` in `include/litebird/css/Calc.hpp` skipped whitespace after a sign,
+and `normalize_length` kept any math text the folded form did not cover, without asking the
+parser. Both are in `1ebde4d` (the squash of PR #988, 9 December 2026), the base of this
+branch; `git log -S` finds the sign loop and the fallback there and nowhere earlier.
+
 ## What changed
 
 All of it is in `src/js/DomStyleBindings.cpp`, on the read path:
@@ -59,6 +67,14 @@ Custom properties are read as before: `getPropertyValue('--x')` answers the text
   inherits the parent's 16px. Chromium 158 answers `16px` for `--a: ; font-size: var(--a)`
   under a parent with `--a: 99px; font-size: 16px`, and `getPropertyValue('--a')` on the
   element answers `""`. Without an own `--a`, `var(--a)` still takes the parent's 99px.
+- **`factor()`** (`include/litebird/css/Calc.hpp`) refuses a sign that is followed by
+  whitespace: the sign is part of the number after it (CSS Values 4 §10.1), so `+1px` is a
+  number, and `+ 1px` or `- 2` is no term. A `calc()` the folded form does not cover is still
+  kept as written, but **`normalize_length`** now refuses one the parser refuses outright, so a
+  `margin-top` or a `font-size` written with such a sign is invalid, and it takes the initial
+  value (or the parent's, for `font-size`). Chromium 158 gives the same for `margin-top:
+  calc( + 1px)` (0px), `calc(1px * - 2)` (0px), `calc(1px + + 1px)` (0px), `max(1px, - 2px)`
+  (0px), and `calc(+1px)` (1px); `calc(1px + -1px)` is 0px in both.
 
 ## The measurement
 
@@ -108,6 +124,12 @@ are recorded below, not fixed here.
 - The custom-property read of an empty value differs in jsdom 31 by a space (`[ ]`, where
   the engine and Chromium read `[]`). That is jsdom's, and the suite does not pin it.
 
+- **A `min()` width with a sign that has whitespace after it** (`width: min( + 1px, 5px)`) is
+  not refused by the layout. The DOM write check refuses it, but the used width is still the
+  layout's (`StyleResolver::evaluate_calc_expression`), which answers `1px` where Chromium 158
+  answers the auto width (800px in the probe). This is in the layout's own calc evaluator, not
+  on this read path, and it is recorded here as open.
+
 ## Where it runs
 
 `make diff-computed`, `make diff-declarations`, `make diff-style-api`, `make diff-rules`,
@@ -125,6 +147,17 @@ On the tree of this phase, before the last push (the regression fix of this sect
   (`/tmp/aea/lander`): byte-identical answers, Chromium 158 and this engine.
 - `make diff-xml` needs `lxml`, which the sandbox had lost. With `lxml` in a venv first on
   `PATH`, it passes: 4000 documents, 0 DIFFER.
+- The calc fix of the third defect, on the same tree: `make test` 939 suites passed (the
+  suite rows for `calc( + 1px)`, `calc(1px * - 2)`, `calc(+1px)`, `calc(1px + + 1px)`,
+  `calc(1px + -1px)`, `max(1px, - 2px)` and `font-size: calc(var(--a, 1px) + 1px)` among
+  them). The nested-calc test (`computed_style_answers_for_every_property`) passes: a calc
+  nested past the parser's depth keeps its text, as before. Lander's calc page
+  (`/tmp/aea/calc`, 10 rows of `font-size` and `margin-top`) matches Chromium 158 on
+  `font-size` and `margin-top`; the one row it does not match is the layout `min()` width.
+- Lanes on this tree: `diff-computed` ledger exact (2 lines), `diff-computed-write` unchanged,
+  `diff-declarations`, `diff-style-api`, `diff-rules`, `diff-values` exit 0; `conformance`,
+  `js-conformance`, `dom-conformance`, `url-conformance`, `xml-conformance`, `wpt`, `diff-trees`
+  and `diff-xml` (with `lxml`) exit 0.
 - `make diff-computed`, `diff-declarations`, `diff-style-api`, `diff-rules`, `diff-values`:
   every graded answer agrees and each ledger is exact (2, 7, 7, 0, 200 lines).
 - `make conformance` 1973/1973, `js-conformance` 1154/1158 (the four are the ledger's),
@@ -132,7 +165,9 @@ On the tree of this phase, before the last push (the regression fix of this sect
 - `make wpt`: 9570/9824 subtests, the 254 failing ones as listed. `make diff-trees`: 0 differ.
   `make diff-xml`: 0 DIFFER on 4000 documents.
 - `make asan-build`, then `make fuzz` alone: 0 findings. `make asan-suite SUITE=tests/suites/1010-var-is-answered-as-substituted.cpp`: PASSED.
-- `check_suites.py`: 0. `check_docs.py --base origin/main`: 0. `make check-numbers`: 0 (the README's
+- `check_suites.py`: 0. `check_docs.py --base 1ebde4d`: 0 (the sandbox's `origin/main` no longer
+  has the branch's base in its history, so the check is run against the base the branch was made
+  from). `make check-numbers`: 0 (the README's
   computed-style row now says 2 disagree, the ledger's count).
 
 ## Status of the row

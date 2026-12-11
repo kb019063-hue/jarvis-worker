@@ -299,7 +299,15 @@ bool normalize_length(const std::string& text, std::string& out) {
         // The echo is the folded, sorted form both references write (Phase 932,
         // include/litebird/css/Calc.hpp). A form that form does not cover keeps
         // the text as it was written.
-        if (!litebird::canonicalize_calc_folded(lower, out)) out = text;
+        if (!litebird::canonicalize_calc_folded(lower, out)) {
+            // A form the folded form does not cover is kept as written, unless
+            // a sign has whitespace after it where a term must begin: then it
+            // is no value of a length (`margin-top: calc( + 1px)`), and the
+            // declaration is invalid, as Chromium 158 has it. (Depth is not
+            // asked here: a calc() nested past the parser's limit keeps its text.)
+            if (!litebird::calc_detail::operator_spacing_ok(lower)) return false;
+            out = text;
+        }
         return true;
     }
     if (is_function_value(lower, "var") || is_function_value(lower, "env")) {

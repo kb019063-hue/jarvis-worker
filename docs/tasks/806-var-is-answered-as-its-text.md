@@ -20,13 +20,17 @@ fallback with a comma or a `var()`, an empty custom property, `font-size` and `f
 `var()`, and a fallback that is not a value of its property are measured on all three and agree.
 An element's own empty custom property over an inherited one (`--a: ; font-size: var(--a)` under
 `--a: 99px`) was wrong on `d2bdb83` and is fixed in this phase (found by review, Lander; `16px` as Chromium 158).
+A sign with whitespace after it (`calc( + 1px)`, `calc(1px * - 2)`, `max(1px, - 2px)`) was taken as a
+term in `margin-top` and `font-size`; it is refused now, as Chromium 158 refuses it (found by review of `9cdb682`).
 
 **Still open:** a `var()` in a shorthand is not decomposed after substitution. `border-radius: var(--v)`
 with `--v: 5px` reads `5px` from `border-radius`, but `border-top-left-radius` reads empty where both
 references read `5px`. `margin: var(--m)` with `--m: 1px 2px` reads `0px` for `margin-top`, where both
 read `1px`: the cascade takes the shorthand apart first, so the longhand gets the one token `var(--m)`.
 `font: var(--f)` with `--f: 12px Arial` reads empty for `font-size` and `font-family`, where both read
-`12px` and `Arial`. Also open,
+`12px` and `Arial`. Also open: a layout `min()` width with a sign that has whitespace after it (`width: min( + 1px, 5px)`),
+which the layout's own calc evaluator still uses (1px where Chromium 158 answers the auto width).
+Also open,
 and not this row's to grade: the computed `transform` of `transform: scale(2)`, where Chromium 158
 reads a matrix and jsdom 31 reads `scale(2)`, so the references disagree and no expectation exists.
 

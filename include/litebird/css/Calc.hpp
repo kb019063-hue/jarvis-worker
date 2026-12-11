@@ -207,13 +207,13 @@ private:
         for (;;) {
             skip();
             if (m_at >= m_text.size()) return false;
-            if (m_text[m_at] == '+') {
+            if (m_text[m_at] == '+' || m_text[m_at] == '-') {
+                if (m_text[m_at] == '-') negated = !negated;
                 ++m_at;
-                continue;
-            }
-            if (m_text[m_at] == '-') {
-                ++m_at;
-                negated = !negated;
+                // A sign is part of the number after it, with no space between
+                // (CSS Values 4 §10.1): `+1px` is a number, and `+ 1px` or
+                // `- 2` is no term, so the declaration is invalid.
+                if (m_at >= m_text.size() || is_space(m_text[m_at])) return false;
                 continue;
             }
             break;
@@ -1063,8 +1063,10 @@ inline bool operator_spacing_ok(const std::string& text) {
         while (after < text.size() && space(text[after])) ++after;
         const bool unary = before == 0 || std::strchr("(,*/+-", text[before - 1]) != nullptr;
         if (unary) {
-            if (after >= text.size()) return false;
-            const char next = text[after];
+            // A sign is part of the number that follows it, with no space
+            // between: `+1px` is a number, and `+ 1px` or `- 2` is no term.
+            if (i + 1 >= text.size()) return false;
+            const char next = text[i + 1];
             if (!std::isdigit(static_cast<unsigned char>(next)) && next != '.') return false;
             continue;
         }

@@ -126,6 +126,6 @@ TEST(offscreen_restores_its_paint) {
         }
     }
     Heap::default_heap().collect_garbage();
-    Heap::set_current_agent(previous_agent);
+    Heap::join_agent(previous_agent);
 
 }

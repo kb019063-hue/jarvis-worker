@@ -18,7 +18,7 @@ measured.
 ## The oracle
 
 `make diff-vars` — the fourteenth differential, and the third that asks what a declaration
-gives **back**. `tools/computed/vars_corpus.py` holds 32 questions, two fields each: a
+gives **back**. `tools/computed/vars_corpus.py` holds 37 questions, two fields each: a
 custom property read with `getPropertyValue('--name')`, and the longhand it was written
 into read with `getComputedStyle`. Every question builds its own element, so no answer
 depends on another's declaration.
@@ -36,6 +36,8 @@ depends on another's declaration.
 | `dimension-prefix`, `ident-prefix`, `quoted-var` | `1var(--a)` (one dimension, unit `var`), `xvar(--a)` (a function of that name), `"var(--a)"` (one string) — the letters are not the function token |
 | `upper-var`, `upper-name` | `VAR(--a)` is the reference; `var(--A)` is not `--a` |
 | `empty-in-a-calc`, `empty-in-a-calc-margin` | an empty `--a` inside `calc()` leaves `calc( + 1px)`: invalid, so `16px` on the inherited property and `0px` on the other |
+| `hash-token`, `calc-dimension` | `#var(--a)` is a hash token and `calc(1var(--a))` a `calc()` that does not parse: a custom property keeps both as written |
+| `paste-token`, `paste-twice`, `paste-in-a-calc` | tokens do not merge across a substitution: `var(--a)px` is `7px/**/px`, and `calc(1px + var(--a)px)` is invalid |
 | `in-a-shorthand`, `in-a-font`, `in-a-calc`, `invalid-value` | `margin: var(--m)` with a two-component `--m`, `font: var(--f)`, `calc(var(--x) * 2)`, a value the grammar will not take |
 | `cycle`, `unsettled-important` | `--a: var(--b); --b: var(--a)`, and an `!important` on one side of a pair |
 
@@ -160,6 +162,28 @@ alternating, a sign part of its number only when written against it, no empty gr
 dangling operator — and a value that fails is unset rather than smaller. It is applied
 where a substitution happened, so nothing this engine already answers for a `calc()`
 written by hand changes (that leniency is another row's).
+
+## The third send-back: three places a token ends
+
+The landing session's second page (28,081 answers) mended 732 and lost 48, all of them at a
+token boundary.
+
+**`#var(--a)` is a hash token**, so `--x: #var(--a)` computes `#var(--a)` — this branch
+found the letters and substituted, `#10px` (44 lines, with `calc(1var(--a))` answering the
+empty string beside it). The boundary test now knows a `#` begins a token of its own. The
+`calc(1var(--a))` half was a second mistake in the same place: `math_syntax_ok` was
+rejecting a **custom property** whose token stream happens to contain a `calc()` that does
+not parse — and a custom property holds any token stream at all (§2), so the check is now
+skipped for it.
+
+**A substituted token list does not merge with its neighbour** (4 lines). `--a: 1;
+font-size: calc(1px + var(--a)px)` splices the tokens `1` and `px` next to each other, and
+the browser does **not** re-lex them into `1px`: the declaration is invalid and `font-size`
+inherits its 16px, where this branch read 2px. `would_merge` decides where two characters
+would lex as one token, and the substitution keeps the tokens apart there: a space in a
+value that is going to be parsed, and — what both references do for a custom property's
+token stream — a comment, so `--x: var(--a)px` reads `7px/**/px` and `var(--a)var(--b)`
+`7px/**/2px`. A space written by the author is kept as it is (`var(--a) px` is `7px px`).
 
 ## Files
 

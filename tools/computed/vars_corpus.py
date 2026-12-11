@@ -139,6 +139,23 @@ READS: list[tuple[str, str]] = [
                      " e.style.setProperty('--x', 'xvar(--a)'); return comp(e, '--x');"),
     # A function's name is ASCII case-insensitive in CSS, so `VAR(--a)` is the
     # reference and `--A` is not the same name as `--a`.
+    # `#var(--a)` is a hash token, not a reference, and a `calc()` that does not
+    # parse stays as it was written: a custom property holds any token stream.
+    ("hash-token", "var e = mk(); e.style.setProperty('--a', V);"
+                   " e.style.setProperty('--x', '#var(--a)'); return comp(e, '--x');"),
+    ("calc-dimension", "var e = mk(); e.style.setProperty('--a', V);"
+                       " e.style.setProperty('--x', 'calc(1var(--a))'); return comp(e, '--x');"),
+    # A substituted token list is spliced, and tokens do not merge: written back
+    # into a custom property the references keep them apart with a comment
+    # (`7px/**/px`), and in a value that is parsed the declaration is invalid.
+    ("paste-token", "var e = mk(); e.style.setProperty('--a', V);"
+                    " e.style.setProperty('--x', 'var(--a)px'); return comp(e, '--x');"),
+    ("paste-twice", "var e = mk(); e.style.setProperty('--a', V);"
+                    " e.style.setProperty('--b', '2px');"
+                    " e.style.setProperty('--x', 'var(--a)var(--b)'); return comp(e, '--x');"),
+    ("paste-in-a-calc", "var e = mk(); e.style.setProperty('--a', '1');"
+                        " e.style.setProperty('font-size', 'calc(1px + var(--a)px)');"
+                        " return comp(e, 'font-size');"),
     ("upper-var", "var e = mk(); e.style.setProperty('--a', V);"
                   " e.style.setProperty('--x', 'VAR(--a)'); return comp(e, '--x');"),
     ("upper-name", "var e = mk(); e.style.setProperty('--a', V);"

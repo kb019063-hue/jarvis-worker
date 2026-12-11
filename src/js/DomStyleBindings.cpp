@@ -5947,7 +5947,7 @@ enum class Found { No, Yes, Unknown };
 // and used by it: a `var()` in `font-size`, or in a `font` that was never taken
 // apart, is substituted before the size is read.
 bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
-                     const std::string& text, int depth, std::string& out);
+                     const std::string& text, int depth, std::string& out, bool parsed = true);
 bool math_syntax_ok(const std::string& text);
 Found declared_value(Realm& realm, const Element& subject, const Block& block,
                      const std::string& name, int depth, std::string& value);
@@ -6321,10 +6321,12 @@ Custom custom_declared(Realm& realm, const Element& subject, const Block& block,
 /// part of a longer token. CSS Variables 1 §3 substitutes the **function token**
 /// `var()`; `1var(--a)` is one dimension (`1var`) and a block after it, and
 /// `xvar(--a)` is a function of another name, so neither has a reference in it
-/// and both compute as they were written. `-var(` and `_var(` are names too.
+/// and both compute as they were written. `-var(`, `_var(` are names too, and
+/// `#var(` a hash token (`--x: #var(--a)` is `#10px` in a browser only once the
+/// hash is a reference, which it is not).
 bool continues_token(char c) {
     const unsigned char u = static_cast<unsigned char>(c);
-    return std::isalnum(u) != 0 || c == '-' || c == '_' || c == '\\' || u >= 0x80;
+    return std::isalnum(u) != 0 || c == '-' || c == '_' || c == '#' || c == '\\' || u >= 0x80;
 }
 
 /// Whether `text` spells `name` at `at`, a function's name being ASCII
@@ -6392,10 +6394,26 @@ std::size_t find_var_function(const std::string& text, std::size_t from) {
 /// deliberately forgiving of a leading operator, so the shape is checked here.
 bool math_syntax_ok(const std::string& text);
 
+/// Whether two characters would lex as one token if they were written together,
+/// which is what a substituted token list must not allow: tokens are spliced, and
+/// `calc(1px + var(--a)px)` with `--a: 1` is `1 px`, not `1px`.
+bool would_merge(char left, char right) {
+    const unsigned char l = static_cast<unsigned char>(left);
+    const unsigned char r = static_cast<unsigned char>(right);
+    const auto name = [](unsigned char c) {
+        return std::isalnum(c) != 0 || c == '-' || c == '_' || c == '\\' || c >= 0x80;
+    };
+    if (name(l) && (name(r) || r == '(' || r == '%')) return true;
+    return (std::isdigit(l) != 0 || l == '.') && (r == '%' || r == '.');
+}
+
 /// Substitute every `var()` in `text`, in place. False when a reference cannot be
-/// substituted, which is the invalid-at-computed-value-time case.
+/// substituted, which is the invalid-at-computed-value-time case. `parsed` says
+/// whether the text this becomes is read as a property's value -- a space keeps
+/// two tokens apart there -- or kept as a custom property's token stream, which
+/// is written back as it stands.
 bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
-                     const std::string& text, int depth, std::string& out) {
+                     const std::string& text, int depth, std::string& out, bool parsed) {
     out.clear();
     std::size_t at = 0;
     while (at < text.size()) {
@@ -6468,6 +6486,14 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
             if (!substitute_vars(realm, subject, block, fallback, depth + 1, replacement)) return false;
         }
         out += replacement;
+        if (!replacement.empty() && close + 1 < text.size() &&
+            would_merge(replacement.back(), text[close + 1])) {
+            // A custom property's token stream is written back as it stands, and
+            // both references keep two tokens from lexing as one with a comment:
+            // `--a: 1; --x: var(--a)px` reads `1/**/px`. A value that is parsed
+            // needs only the separation, and a space is what a declaration has.
+            out += parsed ? " " : "/**/";
+        }
         at = close + 1;
     }
     return true;
@@ -6486,9 +6512,14 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
     // A `var()` is substituted before the property's grammar is asked, so the
     // value the cascade handed over — a longhand's own text, or one token the
     // cascade took out of a shorthand — is not the value the property gets.
+    // A custom property's value is a token stream (§2): any sequence of tokens
+    // is one, a `calc()` that does not parse included, so nothing is checked or
+    // normalized beyond the substitution itself.
+    const bool custom = is_custom_property(name);
     if (found == Found::Yes) {
         std::string substituted, normalized;
-        if (substitute_vars(realm, subject, block, value, depth, substituted) && math_syntax_ok(substituted) &&
+        if (substitute_vars(realm, subject, block, value, depth, substituted, !custom) &&
+            (custom || math_syntax_ok(substituted)) &&
             normalize_value(name, substituted, normalized, true)) {
             value = normalized;
             return Found::Yes;
@@ -6948,7 +6979,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // is what both references answer of a cycle.
         if (ascii_lower(value).find("var(") == std::string::npos) return value;
         std::string substituted;
-        if (!substitute_vars(realm, subject, block, value, depth, substituted)) return std::string();
+        if (!substitute_vars(realm, subject, block, value, depth, substituted, false)) return std::string();
         return substituted;
     }
     const std::string lower = ascii_lower(value);

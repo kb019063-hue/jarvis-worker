@@ -2,7 +2,7 @@
 
 ## What was measured
 
-The fourteenth differential, `make diff-vars`: 200 pages, 32 questions, **2,981 graded
+The fourteenth differential, `make diff-vars`: 200 pages, 37 questions, **2,981 graded
 answers**, of which **2,068** disagreed on the build before this phase and **0** after.
 Both references (jsdom 31.0.0 and Chromium 158.0.0) agree with each other on every one of
 them, so there is no expectation to record and nothing to re-record.
@@ -59,6 +59,16 @@ own parser is forgiving about, so a substituted value has to be checked for well
 before it is a length (4 lines). The corpus asks all of it now — the dimension, the
 ident-prefixed function, a string, `url()`, `VAR(` against `var(--A)`, and the empty value
 in a `calc()` on an inherited property and on one that is not.
+
+## The third trial: where a token ends
+
+The second page (28,081 answers, 732 mended, 48 lost) was all boundary work: `#var(--a)` is
+a **hash token** and not a reference; a `calc()` that does not parse is still a fine *custom
+property* value, so the maths check belongs only to values that are parsed; and a
+substituted token list does not merge with what follows it — `calc(1px + var(--a)px)` under
+`--a: 1` is invalid (the browser inherits 16px) rather than `1px`, and a custom property
+written back keeps the tokens apart with `/**/` (`var(--a)px` reads `7px/**/px`). The corpus
+asks all three.
 
 ## The lesson
 

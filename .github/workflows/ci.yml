@@ -1944,7 +1944,7 @@ jobs:
         # agree is clean.
         run: python3 tools/computed/diff_vars.py --self-test
       - name: A var() read back, and the value it was written into, by three implementations
-        # 200 pages, ten to fourteen questions each from 32, every question building
+        # 200 pages, ten to fourteen questions each from 37, every question building
         # its own element: the reference read on its own and the longhand it was
         # written into, a two-property page, `setProperty` against a rule and the
         # `style` attribute, inheritance down a chain and a child overriding it, a

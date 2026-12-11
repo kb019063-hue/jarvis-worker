@@ -8283,6 +8283,55 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
 // declared. Non-replaced inline boxes keep the computed value too (CSS 2.1
 // §10.3.1 leaves their width to the content), which is what a browser
 // reports.
+/// Whether the cascade, as it stands this instant, makes the element's box out
+/// of flow: its computed `position` is `absolute` or `fixed` and neither it nor
+/// any ancestor computes `display: none`. The stored used insets describe the
+/// layout as it was *last run*; this says whether the layout the insets came
+/// from is still the layout the page has.
+bool cascade_keeps_box_out_of_flow(Realm& realm, const Element& element) {
+    const Node* top = tree_root_of(element);
+    Block scratch;
+    compute_block(realm, element, scratch, top);
+    const std::string position =
+        ascii_lower(trim(computed_longhand(realm, element, scratch, "position", 0)));
+    if (position != "absolute" && position != "fixed") return false;
+    std::shared_ptr<Node> keep;
+    for (const Element* at = &element; at; at = parent_element_of(*at, keep)) {
+        compute_block(realm, *at, scratch, top);
+        if (ascii_lower(trim(computed_longhand(realm, *at, scratch, "display", 0))) == "none")
+            return false;
+    }
+    return true;
+}
+
+/// The used `left`, `top`, `right` and `bottom` of an element the layout
+/// placed out of flow. `false` when it has no such box: a box still in the
+/// flow keeps CSSOM's computed `auto`, which is what a browser reads too.
+bool used_insets_of(Realm& realm, const Element& element, const Block& block,
+                    std::array<float, 4>& out) {
+    // A pseudo-element's box is not the element's box. `::backdrop`, `::before`
+    // and `::after` are laid out by rules of their own and the element keeps no
+    // used inset for them, so CSSOM's computed value is the answer here, as it
+    // is for `width` and `height` (`used_content_size`'s `orphan` above).
+    if (block.orphan || block.generated) return false;
+    if (!element.is_connected()) return false;
+    if (element.is_foreign()) return false;
+    if (auto document = element.owner_document()) document->ensure_layout();
+    if (!element.has_layout_box()) return false;
+    // The box the layout placed is the box that is out of flow *now*, and the
+    // stored insets are that box's. A change that puts the box back in flow --
+    // `position` going `static`, the element or an ancestor gaining the
+    // `hidden` attribute, a `display:none` rule from an inserted sheet -- can
+    // reach the cascade without reaching the layout: `ensure_layout` above
+    // runs on `tree_version`, and neither a stylesheet edit nor `hidden` on a
+    // different element moves it. Reading the stored insets then would answer
+    // a layout the page has already left (`top:10px` where the cascade now
+    // says `auto`); the cascade is the answer, as it is for a box the layout
+    // never placed. Ask it first.
+    if (!cascade_keeps_box_out_of_flow(realm, element)) return false;
+    return element.used_insets(out);
+}
+
 bool used_content_size(Realm& realm, const Element& element, const Block& block, bool horizontal, float& out) {
     if (block.generated) {
         // A `::before` or `::after` box has a size of its own, which the
@@ -8372,6 +8421,19 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
     // `left`, `margin-*`, `padding-*`) still answer their computed value; the
     // widths above are the ones a page reaches for first, and the ones the
     // DOM corpus could not ask.
+    // The four insets of an out-of-flow box are CSSOM resolved values too: the
+    // *used* length the layout solved, `auto` only where no layout placed the
+    // box.
+    if (depth == 0 && (name == "left" || name == "top" || name == "right" || name == "bottom")) {
+        std::array<float, 4> insets{};
+        if (used_insets_of(realm, element, block, insets)) {
+            const int at = name == "left" ? 0 : name == "top" ? 1 : name == "right" ? 2 : 3;
+            return px_text(insets[static_cast<std::size_t>(at)]);
+        }
+        // No layout placed the box: CSSOM keeps the computed value, and for an
+        // inset that is `auto` unless one was written.
+        return computed_longhand(realm, element, block, name, depth + 1);
+    }
     if (depth == 0 && (name == "width" || name == "height")) {
         const std::string computed = computed_longhand(realm, element, block, name, depth + 1);
         // A value that is still a `calc()` after the cascade is left as text,

@@ -3475,33 +3475,53 @@ public:
             // not (an inline `background: red` expands to eight longhands and
             // keeps no entry) is still written as one shorthand: that is the
             // shortest form the declaration can be read back in, and it is what
-            // `cssText` and `rule.cssText` answer. It is tried before the
-            // longhands, so the entry loop below finds them all emitted.
-            for (const auto& def : inline_shorthands()) {
-                if (emitted.count(def.name) || find(def.name)) continue;
-                bool all_present = true;
-                for (const auto& lh : def.longhands) {
-                    if (!find(lh) || emitted.count(lh)) { all_present = false; break; }
+            // `cssText` and `rule.cssText` answer. It takes the place of the
+            // *first* of its longhands in the walk below, not the front of the
+            // list: the text is in the order the declarations were made, and a
+            // shorthand written ahead of everything moves it (the DOM corpus's
+            // `common properties scripts set` reads the attribute back in the
+            // order it was built).
+            const auto shorthand_standing_for = [&](const Entry& entry)
+                -> const InlineShorthandDef* {
+                if (emitted.count(entry.name)) return nullptr;
+                for (const auto& def : inline_shorthands()) {
+                    // A shorthand that still has an entry of its own is written
+                    // by the entry loop below, from that entry, in its place.
+                    if (find(def.name)) continue;
+                    bool holds_entry = false;
+                    for (const auto& lh : def.longhands) {
+                        if (lh == entry.name) { holds_entry = true; break; }
+                    }
+                    if (!holds_entry) continue;
+                    bool all_present = true;
+                    for (const auto& lh : def.longhands) {
+                        if (!find(lh) || emitted.count(lh)) { all_present = false; break; }
+                    }
+                    if (!all_present) continue;
+                    // Only when every longhand agrees on importance -- a mixed
+                    // set is written longhand by longhand.
+                    const Entry* first = find(def.longhands[0]);
+                    bool same = true;
+                    for (const auto& lh : def.longhands) {
+                        const Entry* e = find(lh);
+                        if (!e || e->important != first->important) { same = false; break; }
+                    }
+                    if (!same) continue;
+                    return &def;
                 }
-                if (!all_present) continue;
-                // Only the *first* longhand's importance, the way the def is
-                // ordered, and only when all agree -- a mixed pair is written
-                // longhand by longhand.
-                const Entry* first = find(def.longhands[0]);
-                bool same = true;
-                for (const auto& lh : def.longhands) {
-                    const Entry* e = find(lh);
-                    if (!e || e->important != first->important) { same = false; break; }
-                }
-                if (!same) continue;
-                const std::string serialized = serialize_inline(def, *this);
-                if (serialized.empty()) continue;
-                write(def.name, serialized, first->important);
-                for (const auto& lh : def.longhands) emitted.insert(lh);
-                emitted.insert(def.name);
-            }
+                return nullptr;
+            };
             for (const auto& entry : entries) {
                 if (entry.implicit || emitted.count(entry.name)) continue;
+                if (const InlineShorthandDef* def = shorthand_standing_for(entry)) {
+                    const std::string serialized = serialize_inline(*def, *this);
+                    if (!serialized.empty()) {
+                        write(def->name, serialized, find(def->longhands[0])->important);
+                        for (const auto& lh : def->longhands) emitted.insert(lh);
+                        emitted.insert(def->name);
+                        continue;
+                    }
+                }
                 bool collapsed = false;
                 // A shorthand is written from its longhands, and only when it
                 // is the entry being written or a longhand that no other

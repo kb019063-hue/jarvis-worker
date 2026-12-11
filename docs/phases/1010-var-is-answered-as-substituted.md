@@ -196,6 +196,10 @@ recorded on the branch) and the three fixes above:
   sanitizer report. `make asan-fuzz` (the fuzz parts with the sanitizer build, run alone): exit 0,
   0 findings in the parser (400 mutations), the pipeline (400 runs), the XML fuzz (600 mutations of
   3,074 documents) and the network fuzz (57 curated, 150 mutations).
+- The same own-empty-custom-property shadowing checked on `font-weight`, `line-height` and `color`
+  (an own `--a: ;` under a parent's value, with and without a fallback, and with no own value):
+  Chromium 158 and this engine agree on all seven, so no row is added for them. `font-weight` reads
+  `700` where the own value is empty, the parent's declared weight, and `900` with no own value.
 - CI on `62376595` (the code of this phase, before this record): every job that ran passed; the
   sanitizer jobs are CI's own and were skipped in that run.
 

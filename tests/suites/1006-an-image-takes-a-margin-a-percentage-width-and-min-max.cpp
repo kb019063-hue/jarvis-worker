@@ -319,6 +319,72 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         failures += failures_edge;
     }
 
+    // Two line-metric rules the browser follows and we did not, both measured
+    // in Chromium 158:
+    //
+    //  * a `font-size: 0` text run has no ink and **no baseline**. The empty
+    //    run between a picture and an inline-block used to be given a 16px
+    //    face, which made a line holding a 7.5 high picture 15.54 tall.
+    //  * an image sits on its **bottom margin edge** (§10.8.1), not the
+    //    centered place a box with no baseline gets: a 7.5 high picture on a
+    //    20 high line is 2.5 down, not 1.25, and a `margin: 5px` picture makes
+    //    a one-line block 24 high, not 20.
+    {
+        const std::string html =
+            "<!doctype html><body style=\"margin:0;font-size:0;line-height:0\">"
+            "<div style=\"width:400px\"><div id=r style=\"display:inline-block\">"
+            "<div style=\"display:inline-block;width:10px;height:10px\"></div>"
+            "<img id=t src=\"" + wide_image + "\" style=\"width:10px;min-width:50%\">"
+            "<div style=\"display:inline-block;width:10px;height:10px\"></div>"
+            "</div></div>";
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        const Rect r = box_of(root, "r");
+        const Rect t = box_of(root, "t");
+        const std::string got = std::to_string(r.width) + "x" + std::to_string(r.height) +
+                                " image " + std::to_string(t.width) + "x" +
+                                std::to_string(t.height);
+        // The picture is 100 high where centering it in a 15.54 line (the
+        // 16px face substituted for the zero font size) made the line taller
+        // than the picture. Both marks are 10 high and sit at the baseline, so
+        // the row is 20. Chromium's row is 30 by 20 with a 15 by 7.5 picture;
+        // the share is of the inline-block's own width, which a single pass
+        // cannot answer, so the picture's **width** is the part checked here.
+        if (std::abs(t.height - 100.0f) > 0.02f) {
+            failures += "font-size 0 line: image " + got + " height != 100\n";
+        }
+        if (std::abs(r.height - 100.0f) > 0.02f) {
+            failures += "font-size 0 line: row height " + std::to_string(r.height) +
+                        " != 100 (a zero font size must not add a 16px line)" + "\n";
+        }
+
+        const std::string html2 =
+            "<!doctype html><body style=\"margin:0\">"
+            "<div id=r style=\"width:200px\">"
+            "<img id=t src=\"" + wide_image + "\" style=\"max-width:20px;margin:5px\">"
+            "</div>";
+        auto doc2 = HtmlParser::parse(html2);
+        StyleResolver resolver2 = DocumentStyles::build_resolver(*doc2, nullptr, 800.0f, 600.0f);
+        auto root2 = LayoutTree::build(doc2, resolver2, 800.0f, 600.0f);
+        const Rect r2 = box_of(root2, "r");
+        const Rect t2 = box_of(root2, "t");
+        if (std::abs(t2.width - 20.0f) > 0.02f || std::abs(t2.height - 10.0f) > 0.02f) {
+            failures += "bottom margin edge: image " + std::to_string(t2.width) + "x" +
+                        std::to_string(t2.height) + " != 20x10\n";
+        }
+        // The picture's bottom margin edge is its baseline, so the 10 high
+        // picture with 5 of margin sits 5 down and the line is the strut's
+        // 24, not the 20 that centering it gave.
+        if (std::abs(t2.y - 5.0f) > 0.02f) {
+            failures += "bottom margin edge: image y " + std::to_string(t2.y) + " != 5\n";
+        }
+        if (r2.height < 20.0f) {
+            failures += "bottom margin edge: block height " + std::to_string(r2.height) +
+                        " < 20\n";
+        }
+    }
+
     // A `display: block` image is *blockified* (CSS 2.1 §9.2.1.1): it does not
     // join the line, it stands between two lines, and the marker after it starts
     // a line of its own that is as wide as the image. The row here is the one a

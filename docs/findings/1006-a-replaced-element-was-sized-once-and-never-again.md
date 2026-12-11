@@ -123,15 +123,18 @@ into the style; now that the style says `auto`, the box type has to be asked.
 
 ## Still open
 
-Four answers of Lander's 12,721, listed on #1006 with their shapes: a
-**share of an indefinite basis** three times over (a table cell's `width: 100%`,
-and `min-width: 50%` inside an inline-block and inside a float), and a float's
-`max-width: 100%` with `border-box` edges. The share is a two-pass question
-that one pass of `max_content_width` cannot answer.
+Two answers of Lander's 12,721, listed on #1006 with their shapes, and they
+are one rule: a **share of an indefinite basis** — a table cell's `width: 100%`
+and `min-width: 50%` inside an inline-block. The share is a two-pass question
+that one pass of `max_content_width` cannot answer. The float that shared that
+shape is mended, by the baseline rule below rather than by the share.
 
-A replaced element's baseline is the bottom of its **margin** box (§10.8.1),
-and trying that mended 241 answers and lost 50, so it is a finding of its own
-and not this one.
+A replaced element's baseline is the bottom of its **margin** box (§10.8.1).
+An earlier attempt mended 241 answers and lost 50 for two reasons that are both
+worth keeping: the fragment rect was already the margin box, so adding the
+bottom margin counted it twice, and a `font-size: 0` text run was being given a
+16px face's baseline when it has no ink and should have none. With both right
+the pair mends 594 answers (2,717 to 2,123) and loses one.
 
 ## What the page found that the suite could not
 

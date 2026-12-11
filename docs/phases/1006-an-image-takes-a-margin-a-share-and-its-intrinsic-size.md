@@ -188,7 +188,7 @@ phase had introduced and two rules the suite never asked:
                        differ   mended   LOST
 main (53da8c9)         8,404      —        —
 #1006, before          7,156    1,348      100
-#1006, after           2,736    5,672        4
+#1006, after           2,123    6,283        2
 ```
 
 - **A floated image with no declared height was 0 high.** Every `<img>` is an
@@ -222,19 +222,25 @@ because the working tree's numbers being right says nothing about the branch's.
 
 ## Still open
 
-Four of Lander's 12,721 answers. Three are one rule and one is another:
+Two of Lander's 12,721 answers, and they are one rule:
 
-- **A share of an indefinite basis, three times over.** `width: 100%` in a
-  table cell, and `width: 10px; min-width: 50%` inside an inline-block and
-  inside a float. The width the share is of is the width the container settles
-  on, and it settles on it from the picture — so this is a two-pass question
-  that one pass of `max_content_width` cannot answer. Passing the containing
-  width down to it did not move the numbers and was taken back out rather than
-  claimed.
-- a floated picture with `width: 300px; max-width: 100%` and `border-box`
-  edges reads 190px where Chromium says 200px, which is a `border-box`
-  measurement of the outer box.
+- **A share of an indefinite basis.** `width: 100%` in a table cell, and
+  `width: 10px; min-width: 50%` inside an inline-block. The width the share is
+  of is the width the container settles on, and it settles on it from the
+  picture — so this is a two-pass question that one pass of
+  `max_content_width` cannot answer. Passing the containing width down to it
+  did not move the numbers and was taken back out rather than claimed; what
+  did stay is that `max_content_width` no longer pretends to answer a share
+  (it read the **resolved** `min_width`, a number taken against the containing
+  block), which is the piece a real two-pass needs.
+- The float half of that row **is** fixed, by the baseline rule below: the row
+  around a `width: 10px; min-width: 50%` picture in a float was 25.54 tall
+  because the line was, not because the share was wrong.
 
-A replaced element's baseline is its bottom **margin** edge (§10.8.1). Trying
-that mended 241 answers and lost 50, so it is a row of its own rather than part
-of this one. `object-fit` and `object-position` still paint nothing differently.
+A replaced element's baseline is its bottom **margin** edge (§10.8.1). An
+earlier attempt at it mended 241 answers and lost 50 — it added the bottom
+margin to a fragment rect that was already the margin box, and it stood in for
+a `font-size: 0` text run that should have had no baseline at all. With both of
+those right the pair mends **594** answers (2,717 to 2,123) and loses one
+(LOST 3 to 2). `object-fit` and `object-position` still paint nothing
+differently.

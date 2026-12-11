@@ -771,7 +771,9 @@ was when the last watch ended.
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
-| **An array's far place is lost by the readers that ask `js_array_get`** ([task](docs/tasks/1051-an-array-s-far-place-is-lost.md)) | | | |
+| ~~**An array's far place is lost by the readers that ask `js_array_get`**~~ **Done in Phase 1078** ([phase](docs/phases/1078-an-arrays-far-place-is-read-by-every-reader.md), [finding](docs/findings/1078-a-far-place-was-undefined-to-every-reader-that-asked.md)) ([task](docs/tasks/1051-an-array-s-far-place-is-lost.md)) | | | |
+| | | | |
+| **`push`, `pop`, `shift` and `unshift` leave an array's `length` behind** ([task](docs/tasks/1078-push-pop-shift-and-unshift-leave-an-array-s-length-behind.md)) | | | |
 | | | | |
 | **A sealed array takes a write to a hole** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
 | | | | |

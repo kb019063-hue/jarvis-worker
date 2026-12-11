@@ -128,6 +128,30 @@ READS: list[tuple[str, str]] = [
     ("empty-unset", "var p = mk(), c = mk(); p.setAttribute('style', 'font-size: 12px; --x:');"
                     " p.appendChild(c); c.setAttribute('style', '--x: unset; font-size: var(--x, 19px)');"
                     " return comp(c, 'font-size') + '|' + comp(c, '--x');"),
+    # `var(` is the *function token*, so the letters inside a longer token are not
+    # a reference: `1var` is one dimension with the unit `var`, `xvar(` a function
+    # of that name, and a string is one token. All three compute as written, as
+    # both references do (the landing session's second trial).
+    ("dimension-prefix", "var e = mk(); e.style.setProperty('--a', V);"
+                         " e.style.setProperty('--x', '1var(--a)');"
+                         " return comp(e, '--x') + '|' + read(e, '--x');"),
+    ("ident-prefix", "var e = mk(); e.style.setProperty('--a', V);"
+                     " e.style.setProperty('--x', 'xvar(--a)'); return comp(e, '--x');"),
+    # A function's name is ASCII case-insensitive in CSS, so `VAR(--a)` is the
+    # reference and `--A` is not the same name as `--a`.
+    ("upper-var", "var e = mk(); e.style.setProperty('--a', V);"
+                  " e.style.setProperty('--x', 'VAR(--a)'); return comp(e, '--x');"),
+    ("upper-name", "var e = mk(); e.style.setProperty('--a', V);"
+                   " e.style.setProperty('--x', 'var(--A)'); return comp(e, '--x');"),
+    ("quoted-var", "var e = mk(); e.style.setProperty('--a', V);"
+                   " e.style.setProperty('--x', '\"var(--a)\"'); return comp(e, '--x');"),
+    # An empty custom property inside a `calc()` leaves the operator with no
+    # operand — `calc( + 1px)` — and the value is invalid, not smaller. Read on an
+    # inherited property (the parent's 16px) and one that is not (0px).
+    ("empty-in-a-calc", "var e = mk(); e.setAttribute('style', '--a: ; font-size: calc(var(--a, 1px) + 1px)');"
+                        " return comp(e, 'font-size') + '|' + comp(e, '--a');"),
+    ("empty-in-a-calc-margin", "var e = mk(); e.setAttribute('style', '--a:; margin-top: calc(var(--a, 1px) + 1px)');"
+                               " return comp(e, 'margin-top');"),
     ("case-sensitive", "var e = mk(); e.style.setProperty('--x', '1px');"
                        " e.style.setProperty('--X', V);"
                        " e.style.setProperty('margin-top', 'var(--X)');"

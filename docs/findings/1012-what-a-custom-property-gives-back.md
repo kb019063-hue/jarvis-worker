@@ -2,7 +2,7 @@
 
 ## What was measured
 
-The fourteenth differential, `make diff-vars`: 200 pages, 25 questions, **2,981 graded
+The fourteenth differential, `make diff-vars`: 200 pages, 32 questions, **2,981 graded
 answers**, of which **2,068** disagreed on the build before this phase and **0** after.
 Both references (jsdom 31.0.0 and Chromium 158.0.0) agree with each other on every one of
 them, so there is no expectation to record and nothing to re-record.
@@ -47,6 +47,18 @@ gives; an empty declaration is a value (§2), substitutes nothing, and leaves th
 declaration invalid at computed-value time (§3.1), so an inherited property inherits. The
 corpus now asks it twice — inherited, and inherited through a child's `--x: unset` — and
 the reader separates the three answers a name can have: undefined, empty, and a value.
+
+## The second trial, and what it caught
+
+The landing session's page of 2,306 declarations mended 4,134 lines and lost 50, in two
+causes, and both were in the *reader of the text* rather than in the substitution itself:
+`1var(--a)` is one dimension token (`1var`) and a block, not a reference, so the letters
+`var(` must be found as the function token and at a name boundary (46 lines); and an empty
+custom property substituted into a `calc()` leaves `calc( + 1px)`, whose shape the engine's
+own parser is forgiving about, so a substituted value has to be checked for well-formedness
+before it is a length (4 lines). The corpus asks all of it now — the dimension, the
+ident-prefixed function, a string, `url()`, `VAR(` against `var(--A)`, and the empty value
+in a `calc()` on an inherited property and on one that is not.
 
 ## The lesson
 

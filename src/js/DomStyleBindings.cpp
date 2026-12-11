@@ -5948,6 +5948,7 @@ enum class Found { No, Yes, Unknown };
 // apart, is substituted before the size is read.
 bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
                      const std::string& text, int depth, std::string& out);
+bool math_syntax_ok(const std::string& text);
 Found declared_value(Realm& realm, const Element& subject, const Block& block,
                      const std::string& name, int depth, std::string& value);
 
@@ -6028,8 +6029,12 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             // a 12px step, not a missing one. A substitution that cannot be made
             // leaves the property unset, which the chain reads as nothing.
             if (lower.find("var(") != std::string::npos) {
+                // Substituted, and then well formed: an empty custom property in
+                // a `calc()` leaves an operator with no operand, and the size is
+                // then unset rather than that smaller number.
                 std::string substituted;
-                lower = substitute_vars(realm, at, source, entry->value, 0, substituted)
+                lower = substitute_vars(realm, at, source, entry->value, 0, substituted) &&
+                                math_syntax_ok(substituted)
                             ? ascii_lower(trim(substituted))
                             : std::string();
             }
@@ -6312,6 +6317,81 @@ Custom custom_declared(Realm& realm, const Element& subject, const Block& block,
     return Custom::Undefined;   // no declaration anywhere: the guaranteed-invalid value
 }
 
+/// Whether `c` continues a name or a number, so that a `var(` right after it is
+/// part of a longer token. CSS Variables 1 §3 substitutes the **function token**
+/// `var()`; `1var(--a)` is one dimension (`1var`) and a block after it, and
+/// `xvar(--a)` is a function of another name, so neither has a reference in it
+/// and both compute as they were written. `-var(` and `_var(` are names too.
+bool continues_token(char c) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    return std::isalnum(u) != 0 || c == '-' || c == '_' || c == '\\' || u >= 0x80;
+}
+
+/// Whether `text` spells `name` at `at`, a function's name being ASCII
+/// case-insensitive in CSS: `VAR(--a)` is the reference `var(--a)` is.
+bool same_function(const std::string& text, std::size_t at, const char* name) {
+    const std::size_t length = std::strlen(name);
+    if (at + length > text.size()) return false;
+    for (std::size_t i = 0; i < length; ++i) {
+        if (std::tolower(static_cast<unsigned char>(text[at + i])) != name[i]) return false;
+    }
+    return true;
+}
+
+/// The next `var(` in `text` at or after `from` that is the function token: not
+/// inside a string, not the tail of a name or a number, and not inside a `url()`.
+std::size_t find_var_function(const std::string& text, std::size_t from) {
+    std::size_t at = from;
+    while (at < text.size()) {
+        const char c = text[at];
+        // A string is one token and holds no function; skip it whole.
+        if (c == '"' || c == '\'') {
+            std::size_t end = at + 1;
+            while (end < text.size() && text[end] != c) {
+                if (text[end] == '\\' && end + 1 < text.size()) ++end;
+                ++end;
+            }
+            at = end + 1;
+            continue;
+        }
+        // A `url()` is an address, however it is written, and the letters in it
+        // are not a reference either.
+        if (same_function(text, at, "url(") && (at == 0 || !continues_token(text[at - 1]))) {
+            std::size_t end = at + 4;
+            int parens = 1;
+            char quote = '\0';
+            for (; end < text.size(); ++end) {
+                const char q = text[end];
+                if (quote) {
+                    if (q == quote) quote = '\0';
+                    continue;
+                }
+                if (q == '"' || q == '\'') quote = q;
+                else if (q == '(') ++parens;
+                else if (q == ')' && --parens == 0) break;
+            }
+            at = end + 1;
+            continue;
+        }
+        if (same_function(text, at, "var(")) {
+            if (at > 0 && continues_token(text[at - 1])) {
+                ++at;
+                continue;
+            }
+            return at;
+        }
+        ++at;
+    }
+    return std::string::npos;
+}
+
+/// Whether every math function in `text` is well formed. A substituted value can
+/// leave an operator with no operand — `calc(var(--a, 1px) + 1px)` with `--a`
+/// empty is `calc( + 1px)` — and the declaration is then invalid at
+/// computed-value time (§3.1), not a shorter length. The engine's own parser is
+/// deliberately forgiving of a leading operator, so the shape is checked here.
+bool math_syntax_ok(const std::string& text);
+
 /// Substitute every `var()` in `text`, in place. False when a reference cannot be
 /// substituted, which is the invalid-at-computed-value-time case.
 bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
@@ -6319,7 +6399,7 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
     out.clear();
     std::size_t at = 0;
     while (at < text.size()) {
-        const std::size_t open = text.find("var(", at);
+        const std::size_t open = find_var_function(text, at);
         if (open == std::string::npos) {
             out.append(text, at, std::string::npos);
             return true;
@@ -6408,7 +6488,7 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
     // cascade took out of a shorthand — is not the value the property gets.
     if (found == Found::Yes) {
         std::string substituted, normalized;
-        if (substitute_vars(realm, subject, block, value, depth, substituted) &&
+        if (substitute_vars(realm, subject, block, value, depth, substituted) && math_syntax_ok(substituted) &&
             normalize_value(name, substituted, normalized, true)) {
             value = normalized;
             return Found::Yes;
@@ -6426,6 +6506,7 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
         if (ascii_lower(entry.value).find("var(") == std::string::npos) continue;
         std::string substituted;
         if (!substitute_vars(realm, subject, block, entry.value, depth, substituted)) return Found::No;
+        if (!math_syntax_ok(substituted)) return Found::No;
         Entry substituted_entry = entry;
         substituted_entry.value = substituted;
         if (expanded_longhand(substituted_entry, name, value)) return Found::Yes;
@@ -6434,6 +6515,129 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
     // A `var()` that could not be substituted is invalid at computed-value time
     // (§3.1), which is `unset`; anything else keeps the answer it had.
     return found == Found::Yes ? Found::No : Found::Unknown;
+}
+
+namespace {
+
+// One math expression's shape: operands and operators must alternate, a sign
+// belongs to its number only when it is written against it, and a group may not
+// be empty. Whitespace before `+` or `-` makes it a binary operator, which is
+// how the tokenizer reads it.
+bool math_expression_ok(const std::string& inner) {
+    std::vector<bool> expect;              // one per open group; true = an operand is due
+    expect.push_back(true);
+    std::size_t at = 0;
+    const auto skip_space = [&]() {
+        while (at < inner.size() && std::isspace(static_cast<unsigned char>(inner[at]))) ++at;
+    };
+    while (true) {
+        skip_space();
+        if (at >= inner.size()) break;
+        const char c = inner[at];
+        if (c == '(') {
+            expect.push_back(true);
+            ++at;
+            continue;
+        }
+        if (c == ')') {
+            if (expect.size() == 1 || expect.back()) return false;
+            expect.pop_back();
+            expect.back() = false;
+            ++at;
+            continue;
+        }
+        if (c == ',') {
+            if (expect.back()) return false;
+            expect.back() = true;
+            ++at;
+            continue;
+        }
+        if (c == '*' || c == '/') {
+            if (expect.back()) return false;
+            expect.back() = true;
+            ++at;
+            continue;
+        }
+        if (c == '+' || c == '-') {
+            const bool signed_number = at + 1 < inner.size() &&
+                                       (std::isdigit(static_cast<unsigned char>(inner[at + 1])) || inner[at + 1] == '.');
+            if (signed_number) {
+                ++at;                       // the sign is part of the number token
+            } else {
+                if (expect.back()) return false;   // an operator with no left operand
+                expect.back() = true;
+                ++at;
+                continue;
+            }
+        }
+        const char first = inner[at];
+        const unsigned char u = static_cast<unsigned char>(first);
+        if (std::isdigit(u) || first == '.') {
+            if (!expect.back()) return false;      // two operands in a row
+            while (at < inner.size() && (std::isdigit(static_cast<unsigned char>(inner[at])) || inner[at] == '.')) ++at;
+            while (at < inner.size()) {
+                const unsigned char unit = static_cast<unsigned char>(inner[at]);
+                if (std::isalpha(unit) || inner[at] == '%') ++at; else break;
+            }
+            expect.back() = false;
+            continue;
+        }
+        if (std::isalpha(u) || first == '_' || first >= 0x80 || first == '\\') {
+            if (!expect.back()) return false;
+            while (at < inner.size()) {
+                const unsigned char name = static_cast<unsigned char>(inner[at]);
+                if (std::isalnum(name) || inner[at] == '-' || inner[at] == '_' || first >= 0x80) ++at; else break;
+            }
+            expect.back() = false;
+            continue;
+        }
+        return false;                             // not a token a calculation holds
+    }
+    return expect.size() == 1 && !expect.back();
+}
+
+}  // namespace
+
+/// Whether every math function in `text` is well formed: `calc( + 1px)` is not,
+/// and a value substituted into a `calc()` can become exactly that.
+bool math_syntax_ok(const std::string& text) {
+    static const char* const kNames[] = {"calc(", "min(", "max(", "clamp(", "abs(", "sign(", "round(", "mod(", "rem("};
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t open = std::string::npos;
+        const char* which = nullptr;
+        for (std::size_t i = at; i < text.size() && open == std::string::npos; ++i) {
+            if (i > 0 && continues_token(text[i - 1])) continue;
+            if (text[i] == '"' || text[i] == '\'') {
+                std::size_t end = i + 1;
+                while (end < text.size() && text[end] != text[i]) { if (text[end] == '\\') ++end; ++end; }
+                i = end;
+                continue;
+            }
+            for (const char* name : kNames) {
+                if (same_function(text, i, name)) { open = i; which = name; break; }
+            }
+        }
+        if (open == std::string::npos) return true;
+        const std::size_t length = std::strlen(which);
+        std::size_t close = open + length;
+        int parens = 1;
+        char quote = '\0';
+        for (; close < text.size(); ++close) {
+            const char c = text[close];
+            if (quote) {
+                if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '(') ++parens;
+            else if (c == ')' && --parens == 0) break;
+        }
+        if (close >= text.size()) return false;   // unclosed
+        if (!math_expression_ok(text.substr(open + length, close - open - length))) return false;
+        at = close + 1;
+    }
+    return true;
 }
 
 // The longhand `name` as the shorthand entry `entry` gives it, when the inline

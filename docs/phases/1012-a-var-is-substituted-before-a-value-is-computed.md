@@ -18,7 +18,7 @@ measured.
 ## The oracle
 
 `make diff-vars` — the fourteenth differential, and the third that asks what a declaration
-gives **back**. `tools/computed/vars_corpus.py` holds 25 questions, two fields each: a
+gives **back**. `tools/computed/vars_corpus.py` holds 32 questions, two fields each: a
 custom property read with `getPropertyValue('--name')`, and the longhand it was written
 into read with `getComputedStyle`. Every question builds its own element, so no answer
 depends on another's declaration.
@@ -33,6 +33,9 @@ depends on another's declaration.
 | `child-overrides`, `in-a-rule`, `in-an-attribute`, `removed` | the parent's value against the child's, a rule's, the `style` attribute's, and one removed with `removeProperty` |
 | `empty-custom`, `case-sensitive`, `undefined-no-fallback` | `--x: ;`, `--X` against `--x`, a reference to nothing with no fallback |
 | `empty-inherited`, `empty-unset` | an empty `--x` inherited, and inherited through a child's `--x: unset`: a value, so the fallback is *not* used |
+| `dimension-prefix`, `ident-prefix`, `quoted-var` | `1var(--a)` (one dimension, unit `var`), `xvar(--a)` (a function of that name), `"var(--a)"` (one string) — the letters are not the function token |
+| `upper-var`, `upper-name` | `VAR(--a)` is the reference; `var(--A)` is not `--a` |
+| `empty-in-a-calc`, `empty-in-a-calc-margin` | an empty `--a` inside `calc()` leaves `calc( + 1px)`: invalid, so `16px` on the inherited property and `0px` on the other |
 | `in-a-shorthand`, `in-a-font`, `in-a-calc`, `invalid-value` | `margin: var(--m)` with a two-component `--m`, `font: var(--f)`, `calc(var(--x) * 2)`, a value the grammar will not take |
 | `cycle`, `unsettled-important` | `--a: var(--b); --b: var(--a)`, and an `!important` on one side of a pair |
 
@@ -129,6 +132,34 @@ reference inside it that cannot be made falls back to `Undefined`). It walks the
 block and then its ancestors, which is where an inherited custom property lives, and it
 treats `inherit`/`unset`/`revert` as the walk's next link and `initial` as the
 guaranteed-invalid value.
+
+## The second send-back: the token, and the shape of what is left
+
+The landing session's wider page (2,306 declarations over 23 sets of custom properties,
+through a sheet and the `style` attribute) mended 4,134 lines and lost 50, in two causes.
+
+**`1var(--a)` is not a `var()`.** The tokenizer reads `1var` as one token — a dimension
+with the unit `var` — and `(--a)` as a block after it; nothing is substituted, and the
+browser gives the value back as written. This branch searched the *text* for the letters
+`var(` and substituted, so `--a: 10px; --x: 1var(--a)` read `110px` where both references
+read `1var(--a)` (46 lines). §3 substitutes the **function token**, so the scan is now
+token-aware: `find_var_function` takes a `var(` only at a name boundary (not after a name
+character, a digit, a `-`, a `_`, an escape or a non-ASCII byte), skips strings whole, and
+skips a `url()`'s address. `xvar(`, `-var(` and `_var(` are names; `1var(` is a number;
+`url(var(--a))` is an address. The other way round, a function's name is ASCII
+case-insensitive in CSS, so `VAR(--a)` **is** the reference and is substituted, while the
+*name* inside it stays case-sensitive (`var(--A)` is not `--a`).
+
+**An empty custom property inside a `calc()`.** `font-size: calc(var(--a, 1px) + 1px)` with
+`--a:` empty substitutes to `calc( + 1px)` — an operator with no left operand — and the
+declaration is invalid at computed-value time, so the browser answers the initial `16px`
+(and `margin-top` `0px`); this branch answered `1px`/`2px`, because the engine's own
+`calc()` parser is deliberately forgiving of a leading operator and a substituted value
+reached it. `math_syntax_ok` checks the shape after a substitution — operands and operators
+alternating, a sign part of its number only when written against it, no empty group, no
+dangling operator — and a value that fails is unset rather than smaller. It is applied
+where a substitution happened, so nothing this engine already answers for a `calc()`
+written by hand changes (that leniency is another row's).
 
 ## Files
 

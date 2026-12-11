@@ -777,7 +777,7 @@ was when the last watch ended.
 | | | | |
 | **A sealed array cannot shrink across an absent tail index** ([task](docs/tasks/1069-a-sealed-array-cannot-shrink-across-a-hole.md)) | | | |
 | | | | |
-| **`splice` on a dense array loses a place, a hole or its length** ([task](docs/tasks/1051-splice-on-a-dense-array-loses-a-place.md)) | | | |
+| ~~**`splice` on a dense array loses a place, a hole or its length**~~ **Done in Phase 1072** ([phase](docs/phases/1072-splice-on-a-dense-array-keeps-its-places.md), [finding](docs/findings/1072-the-dense-path-of-splice-moved-its-holes-from-the-wrong-place.md)) ([task](docs/tasks/1051-splice-on-a-dense-array-loses-a-place.md)) | | | |
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |

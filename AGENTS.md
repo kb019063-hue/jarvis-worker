@@ -104,13 +104,13 @@ run passed on. With no watch on, a finished one waits for the next.
    **Take `WIP:` off, and `gh pr ready N`, with your last push, and not
    before**: while a watch is on, the pull request can be taken from that
    moment, as it is.
-   - **`do not merge: a watch is on …`** The landing session takes #N as it
-     is. Push nothing more to it, not an empty commit "to start CI" either,
-     and do not merge `main` into it, however far `main` has moved. **If you
-     find a fault in it after that, take it back before you push**:
-     `gh pr ready N --undo`, and `WIP:` in front of its title again. Wait
-     with `python3 tools/ci/check_pr.py landed N`, which looks for up to
-     four minutes and says one of five things:
+   - **`do not merge: …`** #N is taken as it is, by the watch that is on
+     or by the next. Push nothing more to it, not an empty commit "to start
+     CI" either, and do not merge `main` into it, however far `main` has
+     moved. **If you find a fault in it after that, take it back before you
+     push**: `gh pr ready N --undo`, and `WIP:` in front of its title
+     again. Wait with `python3 tools/ci/check_pr.py landed N`, which looks
+     for up to four minutes and says one of five things:
      - it has landed: tell the person, and end the turn. Your next task
        begins with their Continue;
      - it is yours again, and what the landing session wrote about it. Do
@@ -118,15 +118,14 @@ run passed on. With no watch on, a finished one waits for the next.
        conflict is in documents only**: merge `main`, resolve it as the
        line says, and push the merge **without** `[skip ci]`;
      - a note that is no return: read it, answer in #N, run it again;
-     - no watch is on any more: as in the next point;
-     - nothing yet: run it again, **for as long as the watch is on**. You
+     - nothing yet: run it again, **while a watch is on and for an hour
+       after one has ended**: the next often begins within minutes. You
        do not report and end the turn while a watch can still send #N
-       back: nothing wakes you (the person, 11 December).
-   - **`do not merge: no watch is on …`** #N waits as it is for the next
-     watch: push nothing more to it, do not merge `main` into it, end the
-     turn and tell the person. From 8 to 9 December five pull requests
-     their agents merged with no watch on lost cases `main` had right;
-     only a watch tries one in the browser.
+       back: nothing wakes you (the person, 11 December);
+     - no watch has been on for an hour: end the turn and tell the person.
+       **When they write to you again, whatever they write, begin with
+       `python3 tools/ci/check_pr.py`**: it says what was written about
+       #N meanwhile.
    - **`not ready`, because GitHub will not merge it** ("it reports
      BLOCKED"): a rule on `main` lets GitHub merge a head commit only when
      `Build & unit tests` and `Documentation shape` have passed on it. A
@@ -560,10 +559,10 @@ python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take
   it. What has to happen is done before the reply, and the reply, which is
   all that reaches the person, says which pull request is merged, which is
   still open and why, and what they have to do before you can go on.
-- **Every turn begins with a look at `main`**:
-  `python3 tools/ci/check_pr.py` ends with a line that begins `!!` when a
-  job of `main`'s newest run has failed, and "Working together", point 6,
-  says what to do then.
+- **Every turn begins with `python3 tools/ci/check_pr.py`**, whatever the
+  person wrote. Its last lines begin `!!` when a job of `main`'s newest
+  run has failed ("Working together", point 6) and when your pull request
+  was sent back or written about while you were away: read that first.
 - **When your pull request has landed or is closed, the platform cuts the
   branch off**, minutes later, in the middle of the turn. Everything that
   needs GitHub comes before `landed N` says so. After it comes the reply:

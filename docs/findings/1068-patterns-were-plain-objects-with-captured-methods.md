@@ -23,8 +23,10 @@ compositing algorithms are unchanged.
 
 Baseline `f5b9dbd` genuinely fails the new native constructor assertion.
 The expanded suite covers brands, workers, conversions/atomicity, clone
-refusal, paint lifetime and native pixels. Earlier source passed 979 suites +
-114 cross-origin checks; final-tree broad validation is still being recorded.
+refusal, paint lifetime and native pixels. Final engine/suite source `ad034414`
+passes 979 suites +114 cross-origin checks, canonical focused ASan/UBSan, all
+eight broad targets, strict 78+41-page PNG comparison and exclusive seven-lane
+fuzz. Surrounding jsdom controls stay 80/80 on both binaries. No floor changes.
 
 A first 188-line joined-row trial concealed individual pixel regressions.
 The finer committed 1531-line page found 36 LOST; 24 were real repeat-seam /
@@ -44,8 +46,12 @@ controls are unchanged. Reproduction and commands are in
 ## Still open
 
 The 12 tie disagreements still require a landing-session decision before
-readiness. Final sanitizer, broad gates, strict surrounding PNGs, fuzz and
-isolated costs remain to be recorded. Singular/noninvertible sampling,
+readiness. Isolated nine-round main/copy/candidate measurements show -15.35%
+pattern creation, +32.22% dictionary/reset pairs (new work versus main's no-op)
+and +44.65% nearest raster time, about 29.8 ns extra per pixel; all peak-RSS
+medians are 34416 KiB. No general speedup is claimed. See the phase for raw
+commands and copy-drift controls. Final green head CI is pending.
+Singular/noninvertible sampling,
 source/repetition factory conversions, missing offscreen pattern factories
 and every other interface in the original task remain open. No test floor or
 browser expectation has been weakened.

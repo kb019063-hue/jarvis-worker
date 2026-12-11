@@ -33,7 +33,26 @@ def check(path):
     print(f'{path}: {unique} unique nearest samples + {ties} exact two-neighbour ties, all legal')
 
 
+def check_primary(path):
+    data = dict(line.split(' => ', 1) for line in Path(path).read_text().splitlines() if ' => ' in line)
+    keys = {f'matrix/{initial}/10/pixel/{pos}' for initial in range(3) for pos in range(16)}
+    assert keys <= data.keys(), 'missing primary tie samples'
+    for key in keys:
+        # Every listed sample has u = column-row, an exact integer boundary.
+        pos = int(key.rsplit('/', 1)[1])
+        u = Fraction(pos % 8 - pos // 8)
+        assert u.denominator == 1
+        lower = int(u)
+        allowed = {RED if lower % 2 == 0 else BLUE, RED if (lower - 1) % 2 == 0 else BLUE}
+        assert data[key] in allowed, (path, key, data[key], allowed)
+    print(f'{path}: all {len(keys)} primary exact-tie samples are legal nearest texels')
+
+
 if __name__ == '__main__':
     assert len(sys.argv) >= 2, __doc__
-    for name in sys.argv[1:]:
-        check(name)
+    if sys.argv[1] == '--primary':
+        assert len(sys.argv) == 3
+        check_primary(sys.argv[2])
+    else:
+        for name in sys.argv[1:]:
+            check(name)

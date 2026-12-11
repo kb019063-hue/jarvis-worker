@@ -85,14 +85,82 @@ ln -sf "$PWD/build/1068-main" build/1068-watch/pm/litebird
 WATCH_SANDBOX="$PWD" WATCH_STATE="$PWD/build/1068-watch" TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh build/TRIAL/STEM
 ```
 
-## Acceptance pending
+## Broader acceptance
 
-Canonical focused own-suite sanitizer is running after push. No sanitizer
-pass is claimed yet. Final full native/broad gates, old gradient/clone/restore
-controls, strict surrounding PNGs, jsdom controls, exclusive seven-lane fuzz,
-isolated main/copy/candidate costs and final green CI remain to be recorded.
-The pre-nearest-repair full normal run passed 979 suites+114 cross-origin
-checks; that is not substituted for a final-tree run.
+Engine/suite source `ad034414`: canonical pushed focused ASan/UBSan own suite
+passes with no report (`build/1068-asan.log`). The final full native run passes
+**979 suites +114 cross-origin checks**. Eight broad targets pass without
+floor/expectation changes: HTML 1973/1973; JS 1154/1158 (everyday 90/90); DOM
+678/678 (everyday 68/68); URL 1188/1188; XML 1718/1718; WPT 9570/9824 with
+254 listed failures and zero unlisted; four 1500-page corrected parse5 tree
+differentials with zero differences; XML 4000-document differential and
+3000-tree round trips with zero differences.
+
+Strict surrounding pixels: **78+41 pages, zero different, zero errors,
+tolerance zero**. Independent surrounding-DOM jsdom controls remain **80/80
+on both binaries**. Exact old browser/main/candidate controls all hold:
+
+| Page | Lines | Mended | LOST |
+| --- | ---: | ---: | ---: |
+| `1043-restore-controls` | 385 | 4 | 0 |
+| `1043-receiver-edges` | 169 | 0 | 0 |
+| `1043-restored-paint` | 369 | 0 | 0 |
+| `1054-html-receivers` | 169 | 0 | 0 |
+| `1054-prototype-controls` | 4 | 0 | 0 |
+| `1037-gradient` (interface/clone) | 505 | 0 | 0 |
+| `1001-canvas-owner` | 134 | 0 | 0 |
+
+Logs: `build/1068-{test,conformance,js-conformance,dom-conformance,
+url-conformance,xml-conformance,wpt,diff-trees,diff-xml,strict,strict-body,
+jsdom-main,jsdom-candidate}.log`, `build/1068-control-*.log`, aggregate
+`build/1068-accept.log`. Reproduce sequentially after the focused suite:
+
+```sh
+make -j2 asan-suite SUITE=tests/suites/1068-canvas-patterns-have-their-interface.cpp
+export PYTHONPATH="$PWD/build/1068-python-deps"
+for target in test conformance js-conformance dom-conformance url-conformance xml-conformance wpt diff-trees diff-xml; do make -j2 "$target" || break; done
+make diff-render BEFORE=build/1068-main AFTER=build/litebird
+make diff-render BEFORE=build/1068-main AFTER=build/litebird DIFF_RENDER_ARGS='--suite tests/render/body-origin.json'
+# jsdom@31.0.0 in build/jsdom; repeat with each binary:
+python3 tools/conformance/compare_with_jsdom.py --binary build/litebird tests/canvas/1068-cost.html tests/canvas/1001-owner-dom-control.js
+```
+
+## Exclusive fuzz and isolated costs
+
+Exclusive `PYTHONPATH=build/1068-python-deps make fuzz` passes all seven lanes
+on source `ad034414`: 400 parser mutations, 400 pipeline runs, 1927 XML
+round-trip documents plus 600 mutations, 2400 media cases, 5009 colour inputs,
+Brotli 53 valid/49 capped/6 invalid/2000 mutation inputs, and network 57
+curated+150 mutations with 4/4 planted controls caught. Zero findings/crashes
+(`build/1068-fuzz.log`). Nothing else ran beside fuzz or the following timings.
+
+Nine interleaved measured rounds after warmup, identical main-copy control
+(`build/1068-cost.log`; baseline `f5b9dbd`, candidate engine `ad034414`):
+
+| Workload | Main | Main copy | Candidate | Candidate vs main |
+| --- | ---: | ---: | ---: | ---: |
+| 8000 pattern creations | 0.058351 s | 0.058364 s | 0.049394 s | -15.35% |
+| 40000 matrix-dictionary/reset pairs | 0.061279 s | 0.059762 s | 0.081022 s | +32.22% |
+| 200 nearest-pattern 64x64 fills | 0.054705 s | 0.055139 s | 0.079131 s | +44.65% |
+
+All peak-RSS medians are **34416 KiB**. Copy drift is +0.02%/-2.47%/+0.79%.
+Removing per-pattern captured functions reduces creation cost in this fixture.
+The dictionary workload now performs real conversion/update rather than main's
+no-op; it costs about **0.494 microseconds per pair** more, not like-for-like
+work. The safe floating wrap has a real raster cost: about **29.8 ns/pixel**
+above main over 819200 pixels. This is a correctness improvement with measured
+overhead, not a general renderer speedup. Tiny bitmaps and bounded batches
+with `gc()` keep allocation bounded. The driver verifies identical main-copy
+hashes, records all three SHA-256 hashes and prints every raw measurement.
+
+```sh
+# Run alone after all other processes have exited:
+python3 tests/canvas/cost_1068.py --main build/1068-main --candidate build/litebird
+```
+
+Final green CI and the tie judgment are still pending; none of the successful
+gates silently accepts the 12 remaining differences. The exact independent
+nearest verifier also rejects a deliberately substituted green texel.
 
 ## Still open
 

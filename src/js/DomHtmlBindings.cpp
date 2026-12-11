@@ -4780,6 +4780,7 @@ void setup_offscreen_canvas(Iface& I) {
                 install_canvas_gradient_factories(r, object);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
+                install_canvas_save_restore(r, object, st.context);
                 st.context_obj = object;
             } else {
                 const bool is_gl2 = (type == "webgl2");

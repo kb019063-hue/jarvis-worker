@@ -5212,6 +5212,7 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
     bool have_private = false;
     bool cid_keyed = false;
     uint32_t charstrings_off = 0, private_off = 0, private_size = 0;
+    uint32_t fdarray_off = 0, fdselect_off = 0;
     double matrix[6] = {0.001, 0.0, 0.0, 0.001, 0.0, 0.0}; // the default FontMatrix
     std::size_t pc = top_index.offsets[0];
     const std::size_t top_end = top_index.offsets[1];
@@ -5261,17 +5262,34 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
                 sp = 0;
                 break;
             case 1230: // ROS: a CID-keyed CFF
-            case 1236: // FDArray
-            case 1237: // FDSelect
+                cid_keyed = true;
+                sp = 0;
+                break;
+            case 1236: // FDArray: the INDEX of Font DICTs
+                if (sp < 1) return false;
+                fdarray_off = static_cast<uint32_t>(stack[sp - 1]);
+                cid_keyed = true;
+                sp = 0;
+                break;
+            case 1237: // FDSelect: glyph id -> FD index
+                if (sp < 1) return false;
+                fdselect_off = static_cast<uint32_t>(stack[sp - 1]);
                 cid_keyed = true;
                 sp = 0;
                 break;
             default:
-                return false;
+                // An operator this engine does not read is ignored with its
+                // operands discarded, as TN 5176 section 4 asks (real Top
+                // DICTs carry Notice, FullName, XUID, the CID keys -- none
+                // of which changes what the outlines draw).
+                sp = 0;
+                break;
         }
     }
-    if (cid_keyed) return false; // a CID-keyed CFF is its own slice
-    if (!have_charstrings || !have_private) return false;
+    // A CID-keyed face keeps its Private DICTs in the FDArray's Font DICTs,
+    // not in the Top DICT; a name-keyed face keeps one in the Top DICT.
+    if (!have_charstrings) return false;
+    if (!cid_keyed && !have_private) return false;
 
     // String INDEX, then the Global Subr INDEX, in the order the header fixes.
     CffIndex string_index;
@@ -5292,6 +5310,7 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
     // operator it needs is Subrs, whose offset is relative to the DICT's own
     // start. Unknown operators are ignored: real Private DICTs carry hints,
     // blues and widths this outline path does not read.
+    if (!cid_keyed) {
     if (private_off > length || static_cast<std::size_t>(private_off) + private_size > length) return false;
     const std::size_t private_abs = static_cast<std::size_t>(offset) + private_off;
     const std::size_t priv_end = private_abs + private_size;
@@ -5328,11 +5347,151 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
         }
         m_cff_lsubr_bias = cff_subr_bias(m_cff_lsubrs.count);
     }
+    } else {
+        // A CID-keyed face: FDArray (an INDEX of Font DICTs) and FDSelect
+        // are required, and every FD they name must exist. Each Font DICT
+        // carries its own Private [size, offset] -- table-relative, like the
+        // Top DICT's -- with its own Subrs, and may override the FontMatrix.
+        // Unknown operators are ignored: real Font DICTs carry FontName.
+        if (fdarray_off == 0 || fdselect_off == 0 ||
+            fdarray_off >= length || fdselect_off >= length) {
+            return false;
+        }
+        CffIndex fdarray;
+        if (!read_cff_index(static_cast<uint32_t>(offset) + fdarray_off,
+                            static_cast<uint32_t>(end), fdarray)) {
+            return false;
+        }
+        if (fdarray.count < 1 || fdarray.count > 256) return false;
+        for (uint32_t f = 0; f < fdarray.count; ++f) {
+            CffFd fd;
+            std::size_t dpc = fdarray.start(f);
+            const std::size_t dict_end = fdarray.end(f);
+            bool have_fd_private = false, have_fd_matrix = false;
+            uint32_t fd_priv_off = 0, fd_priv_size = 0;
+            double fdm[6] = {0.001, 0.0, 0.0, 0.001, 0.0, 0.0};
+            int fsp = 0;
+            double fstack[48];
+            while (dpc < dict_end) {
+                double value = 0.0;
+                if (cff_dict_operand(m_data, dpc, dict_end, value)) {
+                    if (fsp >= 48) return false;
+                    fstack[fsp++] = value;
+                    continue;
+                }
+                if (dpc >= dict_end) return false;
+                const uint8_t b0 = m_data[dpc++];
+                int op = b0;
+                if (b0 == 12) {
+                    if (dpc >= dict_end) return false;
+                    op = 1200 + m_data[dpc++];
+                }
+                if (op == 18) { // Private [size, offset]
+                    if (fsp < 2) return false;
+                    fd_priv_size = static_cast<uint32_t>(fstack[fsp - 2]);
+                    fd_priv_off = static_cast<uint32_t>(fstack[fsp - 1]);
+                    have_fd_private = true;
+                } else if (op == 1207) { // FontMatrix
+                    if (fsp < 6) return false;
+                    for (int i = 0; i < 6; ++i) fdm[i] = fstack[fsp - 6 + i];
+                    have_fd_matrix = true;
+                }
+                fsp = 0;
+            }
+            if (have_fd_private) {
+                if (fd_priv_off > length ||
+                    static_cast<std::size_t>(fd_priv_off) + fd_priv_size > length) {
+                    return false;
+                }
+                const std::size_t pabs = static_cast<std::size_t>(offset) + fd_priv_off;
+                const std::size_t pend = pabs + fd_priv_size;
+                std::size_t rel = 0;
+                bool have_rel = false;
+                fsp = 0;
+                std::size_t ppc = pabs;
+                while (ppc < pend) {
+                    double value = 0.0;
+                    if (cff_dict_operand(m_data, ppc, pend, value)) {
+                        if (fsp >= 48) return false;
+                        fstack[fsp++] = value;
+                        continue;
+                    }
+                    if (ppc >= pend) return false;
+                    const uint8_t b0 = m_data[ppc++];
+                    int op = b0;
+                    if (b0 == 12) {
+                        if (ppc >= pend) return false;
+                        op = 1200 + m_data[ppc++];
+                    }
+                    if (op == 19) { // Subrs: relative to this Private DICT
+                        if (fsp < 1) return false;
+                        rel = static_cast<std::size_t>(fstack[fsp - 1]);
+                        have_rel = true;
+                    }
+                    fsp = 0;
+                }
+                if (have_rel) {
+                    if (rel > fd_priv_size ||
+                        !read_cff_index(static_cast<uint32_t>(pabs + rel),
+                                        static_cast<uint32_t>(end), fd.lsubrs)) {
+                        return false;
+                    }
+                    fd.lsubr_bias = cff_subr_bias(fd.lsubrs.count);
+                }
+            }
+            if (have_fd_matrix) {
+                for (int i = 0; i < 6; ++i) fd.matrix[i] = static_cast<float>(fdm[i] * m_units_per_em);
+                fd.have_matrix = true;
+            }
+            m_cff_fds.push_back(fd);
+        }
+        // FDSelect: format 0 is numGlyphs FD bytes; format 3 is contiguous
+        // (first, fd) ranges plus a sentinel that must equal numGlyphs.
+        // Anything else refuses, as does an FD the FDArray does not have.
+        const std::size_t sel = static_cast<std::size_t>(offset) + fdselect_off;
+        if (m_data[sel] == 0) {
+            if (sel + 1 + m_num_glyphs > end) return false;
+            m_cff_fdselect.assign(m_data.begin() + sel + 1,
+                                  m_data.begin() + sel + 1 + m_num_glyphs);
+            for (const uint8_t fdi : m_cff_fdselect) {
+                if (fdi >= m_cff_fds.size()) return false;
+            }
+        } else if (m_data[sel] == 3) {
+            if (sel + 3 > end) return false;
+            const uint16_t ranges = read_u16_be(m_data, sel + 1);
+            if (ranges == 0 || sel + 3 + ranges * 3 + 2 > end) return false;
+            const uint16_t sentinel = read_u16_be(m_data, sel + 3 + ranges * 3);
+            if (sentinel != m_num_glyphs) return false;
+            m_cff_fdselect.assign(m_num_glyphs, 0);
+            std::size_t at = sel + 3;
+            uint16_t covered = 0;
+            for (uint16_t r = 0; r < ranges; ++r, at += 3) {
+                const uint16_t first = read_u16_be(m_data, at);
+                const uint8_t fdi = m_data[at + 2];
+                if (first != covered) return false; // contiguous, ascending
+                if (fdi >= m_cff_fds.size()) return false;
+                covered = (r + 1 < ranges) ? read_u16_be(m_data, at + 3) : sentinel;
+                if (covered > m_num_glyphs || covered < first) return false;
+                for (uint16_t g = first; g < covered; ++g) m_cff_fdselect[g] = fdi;
+            }
+            if (covered != m_num_glyphs) return false;
+        } else {
+            return false;
+        }
+        m_cff_cid = true;
+    }
 
     // The FontMatrix maps charstring units to text space; scaled by the
     // head's units-per-em it maps them to the font units the glyf pipeline
     // already works in. 0.001 with a 1000-upem head is the identity.
     for (int i = 0; i < 6; ++i) m_cff_matrix[i] = static_cast<float>(matrix[i] * m_units_per_em);
+
+    // A charstring that cannot be run to its end refuses the face. For a
+    // CID-keyed face every glyph's charstring is run to its end here, at
+    // load; a name-keyed face keeps the 995 contract (a bomb there loads
+    // and the burning glyph draws nothing -- the browser refuses it, and
+    // that row is #995's ground, not this slice's).
+    if (m_cff_cid && !cff_charstrings_run_to_end()) return false;
 
     m_cff_loaded = true;
     return true;
@@ -5363,6 +5522,15 @@ struct TrueTypeFont::CffState {
     float tx{0.0f}, ty{0.0f};
     float scale{1.0f};
     float baseline_y{0.0f};
+    // whose subroutines and FontMatrix this glyph executes with: the face's
+    // own for a name-keyed CFF, the FD's for a CID-keyed one
+    const CffIndex* lsubrs{nullptr};
+    int lsubr_bias{107};
+    const float* matrix{nullptr};
+    // load-time validation: the glyph's own bytes ended in a return, the way
+    // OTS distinguishes a charstring that ran off its end from one that ended
+    // (a subroutine's return ends the subroutine, not the glyph)
+    bool returned{false};
 
     bool push(float v) {
         if (sp >= 64) return false;
@@ -5395,8 +5563,9 @@ struct TrueTypeFont::CffState {
     }
     TrueTypeFont::Vec2 map(float cx, float cy) const {
         // charstring units -> font units (FontMatrix, pre-scaled by upem)
-        const float fx = self->m_cff_matrix[0] * cx + self->m_cff_matrix[2] * cy + self->m_cff_matrix[4];
-        const float fy = self->m_cff_matrix[1] * cx + self->m_cff_matrix[3] * cy + self->m_cff_matrix[5];
+        const float* m = matrix ? matrix : self->m_cff_matrix;
+        const float fx = m[0] * cx + m[2] * cy + m[4];
+        const float fy = m[1] * cx + m[3] * cy + m[5];
         // font units -> pixels, the same mapping the glyf path applies
         const float ux = a * fx + c * fy + tx;
         const float uy = b * fx + d * fy + ty;
@@ -5670,10 +5839,11 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
             }
             case 10: { // callsubr
                 if (st.sp < 1) return false;
-                const int idx = static_cast<int>(st.pop()) + m_cff_lsubr_bias;
-                if (idx < 0 || static_cast<uint32_t>(idx) >= m_cff_lsubrs.count) return false;
-                if (!cff_exec(m_cff_lsubrs.start(static_cast<uint32_t>(idx)),
-                              m_cff_lsubrs.end(static_cast<uint32_t>(idx)), st, depth + 1)) {
+                const int idx = static_cast<int>(st.pop()) + st.lsubr_bias;
+                if (st.lsubrs == nullptr || idx < 0 ||
+                    static_cast<uint32_t>(idx) >= st.lsubrs->count) return false;
+                if (!cff_exec(st.lsubrs->start(static_cast<uint32_t>(idx)),
+                              st.lsubrs->end(static_cast<uint32_t>(idx)), st, depth + 1)) {
                     return false;
                 }
                 break;
@@ -5689,6 +5859,7 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
                 break;
             }
             case 11: // return
+                if (depth == 0) st.returned = true;
                 return true;
             case 14: { // endchar
                 st.take_width(0);
@@ -5822,6 +5993,43 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
     return true;
 }
 
+// A charstring that cannot be run to its end refuses the face. The
+// browser's webfont sanitizer runs every glyph's charstring to its end
+// before the face is usable at all and refuses the font whole when one
+// cannot -- a subroutine that calls itself without end (OTS caps the
+// nesting; here the depth guard), a call to a subroutine the INDEX does
+// not have, a glyph that runs off its end without endchar or return --
+// and since a page can ask for any glyph of the face, the face is
+// validated here, at load, for every glyph, with its own FD's
+// subroutines and matrix. seac composition (endchar with operands) runs
+// to its end and draws nothing by design in this engine; it is not a
+// refusal. This grades the CID-keyed slice: a name-keyed face keeps the
+// 995 contract, whose bomb fixture loads and draws nothing.
+bool TrueTypeFont::cff_charstrings_run_to_end() const {
+    for (uint16_t g = 0; g < m_num_glyphs; ++g) {
+        CffState probe;
+        probe.self = this;
+        if (m_cff_cid) {
+            if (g >= m_cff_fdselect.size()) return false;
+            const uint8_t fdi = m_cff_fdselect[g];
+            if (fdi >= m_cff_fds.size()) return false;
+            probe.lsubrs = &m_cff_fds[fdi].lsubrs;
+            probe.lsubr_bias = m_cff_fds[fdi].lsubr_bias;
+            probe.matrix = m_cff_fds[fdi].have_matrix ? m_cff_fds[fdi].matrix : m_cff_matrix;
+        } else {
+            probe.lsubrs = &m_cff_lsubrs;
+            probe.lsubr_bias = m_cff_lsubr_bias;
+            probe.matrix = m_cff_matrix;
+        }
+        if (!cff_exec(m_cff_charstrings.start(g), m_cff_charstrings.end(g), probe, 0) &&
+            !probe.failed) {
+            return false;
+        }
+        if (!probe.done && !probe.returned && !probe.failed) return false;
+    }
+    return true;
+}
+
 void TrueTypeFont::append_cff_glyph_edges(
     uint16_t glyph_id,
     float scale,
@@ -5840,6 +6048,18 @@ void TrueTypeFont::append_cff_glyph_edges(
     st.tx = tx_units; st.ty = ty_units;
     st.scale = scale;
     st.baseline_y = baseline_y;
+    st.lsubrs = &m_cff_lsubrs;
+    st.lsubr_bias = m_cff_lsubr_bias;
+    st.matrix = m_cff_matrix;
+    if (m_cff_cid) {
+        if (glyph_id >= m_cff_fdselect.size()) return;
+        const uint8_t fdi = m_cff_fdselect[glyph_id];
+        if (fdi >= m_cff_fds.size()) return;
+        const CffFd& fd = m_cff_fds[fdi];
+        st.lsubrs = &fd.lsubrs;
+        st.lsubr_bias = fd.lsubr_bias;
+        st.matrix = fd.have_matrix ? fd.matrix : m_cff_matrix;
+    }
     if (!cff_exec(m_cff_charstrings.start(glyph_id), m_cff_charstrings.end(glyph_id), st, 0)) return;
 
     for (auto& contour : st.contours) {
@@ -6715,6 +6935,18 @@ std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int fon
     return {asc, desc};
 }
 
+float FontRenderer::css_baseline_offset(float font_size, int font_weight,
+                                        std::string_view css_family, bool italic,
+                                        int width_class, float line_height) const {
+    const auto [ascent, descent] =
+        em_ascent_descent(font_size, font_weight, css_family, italic, width_class);
+    // CSS 2.1 section 10.8.1: the leading is the line box's height less the
+    // content area's, half above and half below -- negative when the content
+    // area is the taller, which is how a face with a high ascent still fits
+    // the line-height its span asked for.
+    return ascent + (line_height - (ascent + descent)) * 0.5f;
+}
+
 std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font_weight,
                                                       std::string_view css_family, bool italic,
                                                       int width_class) {
@@ -7251,7 +7483,8 @@ void FontRenderer::draw_text(
     bool visual_rtl,
     bool pre_reversed,
     int width_class,
-    uint8_t ligature_flags
+    uint8_t ligature_flags,
+    float baseline_offset
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -7269,15 +7502,19 @@ void FontRenderer::draw_text(
                    ? &m_bold
                    : (m_regular.is_loaded() ? &m_regular : nullptr);
     }
-    // Position baseline comfortably inside the `1.25 * font_size` CSS line box.
-    float baseline_offset = font_size * 0.92f;
+    // Position the baseline inside the line box: a run laid out by the inline
+    // formatting context carries its CSS baseline offset (`ascent +
+    // (line-height - (ascent + descent)) / 2`, the used line-height's own);
+    // a run without one keeps the `1.25 * font_size` ink-box convention.
+    float ink_box_offset = font_size * 0.92f;
     if (font) {
         const float scale = font_size / static_cast<float>(font->units_per_em());
         const float asc = static_cast<float>(font->ascent()) * scale;
         const float desc = static_cast<float>(-font->descent()) * scale;
         const float leading = std::max(0.0f, font_size * 1.25f - (asc + desc));
-        baseline_offset = asc + leading * 0.5f;
+        ink_box_offset = asc + leading * 0.5f;
     }
+    if (baseline_offset < 0.0f) baseline_offset = ink_box_offset;
 
     float pen_x = top_x;
     const int baseline_y = static_cast<int>(std::lround(top_y + baseline_offset));

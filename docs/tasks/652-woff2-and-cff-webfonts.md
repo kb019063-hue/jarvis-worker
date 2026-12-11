@@ -29,10 +29,16 @@ depth guard and a refusal corpus; see
 [Phase 995](../phases/995-cff-otto-webfonts.md) and
 [finding 995](../findings/995-cff-sources-were-never-loaded.md).
 
-**Still open:** CFF 2 and CID-keyed CFF outlines are refused with a recorded
-reason, hinting is parsed but unused, seac composition draws nothing, and
-metadata presentation is optional and still absent. URL/CORS, source
-fallback and input/output/decompression bounds are kept as they were.
+Phase 1042 closes the **CID-keyed** slice: ROS, FDArray, FDSelect (formats 0
+and 3), per-FD Private DICTs with their own Local Subrs and per-FD
+FontMatrix overrides, into the same Type 2 interpreter; see
+[Phase 1042](../phases/1042-cid-cff-webfonts.md) and
+[finding 1042](../findings/1042-cid-sources-were-never-loaded.md).
+
+**Still open:** CFF 2 outlines are refused with a recorded reason, hinting
+is parsed but unused, seac composition draws nothing, and metadata
+presentation is optional and still absent. URL/CORS, source fallback and
+input/output/decompression bounds are kept as they were.
 
 The other roadmap font tasks (variable fonts, unicode-range face selection,
 CSS font controls and shaping coverage) are separate; Phases 652 and 801 do
@@ -48,7 +54,11 @@ not claim to finish them.
 
 ## Described in
 
-[Phase 652](../phases/652-woff1-webfonts.md),
+[Phase 1042](../phases/1042-cid-cff-webfonts.md),
+[finding 1042](../findings/1042-cid-sources-were-never-loaded.md),
+`tests/suites/652-woff1-webfonts.cpp`,
+`tests/suites/801-woff2-webfonts.cpp`, `tests/suites/995-cff-otto-webfonts.cpp`,
+`tests/suites/1042-cid-cff-webfonts.cpp`, `ROADMAP.md`.
 [finding 652](../findings/652-woff-sources-were-never-loaded.md),
 [Phase 801](../phases/801-woff2-webfonts.md),
 [finding 801](../findings/801-woff2-sources-were-never-loaded.md), ROADMAP.md

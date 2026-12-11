@@ -35,6 +35,10 @@ TEST(unclosed_calc_at_eof) {
     value("s.setProperty('width','calc(1px * + 2')", "");
     value("s.setProperty('width','calc(+1px')", "calc(1px)");
     value("s.setProperty('width','calc(1px + +2px')", "calc(3px)");
+    // The existing variable-substitution path already accepted a calc whose
+    // final ')' closes var(), even when calc itself reaches EOF.
+    value("s.setProperty('width','calc(1px + var(--x, 2px)')", "calc(1px + var(--x, 2px)");
+    value("s.cssText='width: calc(1px + var(--x, 2px)'", "calc(1px + var(--x, 2px)");
     value("s.setProperty('width','calc(1px; color:red')", "");
     value("s.setProperty('width','calc(1px + 2quux')", "");
     // Do not join tokens across comments or decode an escaped parenthesis

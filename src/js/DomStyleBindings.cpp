@@ -401,6 +401,15 @@ bool eof_calc_signs_are_numeric_tokens(const std::string& text) {
 EofMath recover_eof_length_math(const std::string& text, const std::string& property, std::string& out) {
     const std::string lower = ascii_lower(text);
     if (!unclosed_calc_source(text)) return EofMath::NotApplicable;
+    // Before this recovery was added, a literal calc ending in ')' could
+    // already reach the deferred var() path even when that ')' closed var(),
+    // not calc(). Preserve that existing behavior for unescaped, unambiguous
+    // values: resolving variables is outside this folded EOF slice. Do not
+    // send newly exposed escaped delimiters, comments or stray tokens through
+    // the permissive closed-function fallback.
+    if (lower.starts_with("calc(") && lower.ends_with(')') && lower.find("var(") != std::string::npos &&
+        lower.find_first_of("\\\\\"'[]{};!") == std::string::npos && lower.find("/*") == std::string::npos)
+        return EofMath::NotApplicable;
     int depth = 0;
     std::string clean;
     for (std::size_t i = 0; i < lower.size(); ++i) {

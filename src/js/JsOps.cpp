@@ -931,6 +931,15 @@ JsValue js_call(const JsValue& fn, const JsValue& this_val, const std::vector<Js
 
 bool js_is_constructor(const JsValue& value) {
     if (!value.is_function()) return false;
+    // §10.2.3: a bound function is a constructor exactly when its target is
+    // one, and it is the only function whose answer is another function's.
+    // Asked here first, because the payload below answers for the bound
+    // wrapper itself -- a native function -- and would say yes to a bound
+    // arrow, which has no [[Construct]] at all. `bind` keeps the target for
+    // `instanceof` (Extra::bound_target), so it is there to ask.
+    if (value.has_bound_target()) {
+        return js_is_constructor(value.bound_target());
+    }
     const JsValue::FunctionData* fd = value.function_data();
     if (fd && fd->node) return fd->is_constructor;
     // A built-in is taken to be a constructor unless it is marked otherwise.

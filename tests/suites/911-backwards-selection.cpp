@@ -1,6 +1,11 @@
 // Phase 911: selections have direction independently of their ordered Range.
 // The two references agree on base/extent, collapse, and addRange transitions;
 // jsdom preserves direction through live Range edits, while Chromium resets it.
+// Phase 1044 re-measured those edits against Chromium 158 and flipped this
+// suite to them: a script edit of the held Range — setStart, setEnd, and the
+// rest — leaves the selection forwards, where this suite used to pin jsdom's
+// preserved backwards direction. insertNode, which moves the points only as a
+// side effect, still leaves a backwards selection backwards (below).
 TEST(backwards_selection_keeps_its_anchor) {
     using namespace litebird;
     TestPage page;
@@ -16,11 +21,13 @@ TEST(backwards_selection_keeps_its_anchor) {
     assert(page.js.eval("var r = s.getRangeAt(0); r.startOffset + ':' + r.endOffset + ':' + s.toString()").to_string() == "1:5:bcde");
     page.js.eval("r.setStart(a, 2); r.setEnd(a, 4)");
     assert(page.js.eval("s.getRangeAt(0) === r").to_string() == "true");
-    assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset").to_string() == "4:2");
+    // Chromium resets the direction on a script edit of the held Range
+    // (phase 1044): forwards now, where jsdom would keep it backwards.
+    assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset + ':' + s.direction").to_string() == "2:4:forward");
     page.js.eval("r.collapse(true)");
     assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset + ':' + s.direction").to_string() == "2:2:none");
     page.js.eval("r.setEnd(a, 5)");
-    assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset").to_string() == "5:2");
+    assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset + ':' + s.direction").to_string() == "2:5:forward");
     page.js.eval("s.collapseToStart(); s.getRangeAt(0).setEnd(a, 4)");
     assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset + ':' + s.direction").to_string() == "2:4:forward");
     page.js.eval("s.setBaseAndExtent(b, 3, a, 2)");

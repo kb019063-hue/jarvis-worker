@@ -4,18 +4,7 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-computed-write` writes it from a run,
 # and a person reads what it wrote.
-# 200 cases, 2646 graded answers, 36 excluded, 13 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 2646 graded answers, 36 excluded, 2 disagreements, 0 unanswered, 0 refusals
 #
-case-0019 :: q5-e:margin-top
-case-0021 :: q7-e:margin-top
 case-0046 :: q0-e:transition
-case-0076 :: q8-e:margin-top
-case-0091 :: q1-e:margin-top
-case-0115 :: q8-e:margin-top
-case-0124 :: q1-e:margin-top
-case-0127 :: q9-e:margin-top
 case-0133 :: q3-e:transition
-case-0151 :: q8-e:margin-top
-case-0158 :: q2-e:margin-top
-case-0165 :: q4-e:margin-top
-case-0168 :: q2-e:margin-top

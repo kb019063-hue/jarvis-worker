@@ -218,7 +218,12 @@ the pages and the corpus at the merge:
 - **The whitespace a substitution leaves stays.** `--a: ; --x: 1 var(--a)` is `1 `, and
   `--x: var(--a) var(--a)` one space, in Chromium 158; the engine trimmed a custom
   property's computed value and answered `1` and the empty string. The declaration's own
-  leading and trailing whitespace is trimmed where it is parsed, and nothing after.
+  leading and trailing whitespace is trimmed where it is parsed, and nothing after. That
+  sentence is two places in the code, and one place for both cost the DOM floor:
+  `setProperty('--main-gap', ' 12px ')` reads back `12px` from both references, so
+  `normalize_value` — the declaration's path — trims again, and `declared_value` — the
+  computed one — is where the substituted stream is kept as it stands. CI's own `style.dat`
+  case caught it: 677 of 678 against a floor of 678, run 48821876740.
 
 At the merge, against `main` `c215a2e8` and the window the harness sets up:
 

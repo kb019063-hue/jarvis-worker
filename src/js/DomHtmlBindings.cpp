@@ -3180,14 +3180,17 @@ void setup_canvas_pattern(Iface& I) {
                 js_throw_type_error("CanvasPattern.setTransform: conflicting matrix aliases.");
             if (!present[i]) values[i] = present[i + 6] ? values[i + 6] : (i == 0 || i == 3 ? 1 : 0);
         }
-        // Nonfinite matrices are a no-op, not a partial update. All reads and
-        // alias validation above still take place, and exceptions are atomic.
-        for (size_t i = 0; i < 6; ++i)
-            if (!std::isfinite(values[i])) return undefined();
+        // DOMMatrix2DInit has unrestricted doubles. Saturate at the renderer's
+        // float boundary (including infinities), rather than making infinity a
+        // no-op or introducing infinite coefficients through a narrowing cast.
+        // NaN remains NaN; singular/noninvertible sampling is not repaired here.
+        auto scalar = [](double value) {
+            const double limit = std::numeric_limits<float>::max();
+            return static_cast<float>(std::clamp(value, -limit, limit));
+        };
         pattern->transform = TransformMatrix2D{
-            static_cast<float>(values[0]), static_cast<float>(values[1]),
-            static_cast<float>(values[2]), static_cast<float>(values[3]),
-            static_cast<float>(values[4]), static_cast<float>(values[5])};
+            scalar(values[0]), scalar(values[1]), scalar(values[2]),
+            scalar(values[3]), scalar(values[4]), scalar(values[5])};
         return undefined();
     });
 }

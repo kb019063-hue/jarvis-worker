@@ -1,4 +1,4 @@
-function OUT(s){console.log(s);}
+function OUT(s) { console.log(s); }
 function ask(q,f){try{OUT(q+' => '+String(f()));}catch(e){OUT(q+' => throws '+e.name);}}
 function C(){var c=document.createElement('canvas');c.width=8;c.height=8;return c.getContext('2d');}
 function tile(){var s=document.createElement('canvas');s.width=2;s.height=2;var x=s.getContext('2d');x.fillStyle='#ff0000';x.fillRect(0,0,1,2);x.fillStyle='#0000ff';x.fillRect(1,0,1,2);return s;}

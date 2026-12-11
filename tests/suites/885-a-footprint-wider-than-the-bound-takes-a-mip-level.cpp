@@ -1,3 +1,5 @@
+// Phase 1068: adapt the old six-number pattern inputs to DOMMatrix2DInit;
+// the generated matrix components and every sampling expectation are unchanged.
 // Phase 885: a footprint wider than the box walk's 64-tile-pixel bound takes
 // a mip level, for drawImage and patterns alike. Since Phase 701 the box walk
 // averaged the whole destination pixel's footprint, but footprints wider than
@@ -178,7 +180,7 @@ TEST(a_footprint_wider_than_the_bound_takes_a_mip_level) {
                                    "pg.imageSmoothingQuality = 'medium';"
                                    "var pat = pg.createPattern(") + tile_name + ", '" +
                        repetition + "');"
-                       "pat.setTransform(" + transform + ");"
+                       "pat.setTransform((function(a,b,c,d,e,f){return {a:a,b:b,c:c,d:d,e:e,f:f};})(" + transform + "));"
                        "pg.fillStyle = pat; pg.fillRect(0, 0, 200, 200);"
                        "var d = pg.getImageData(" + std::to_string(x) + "," + std::to_string(y) +
                        ", 1, 1).data;"
@@ -276,7 +278,7 @@ TEST(a_footprint_wider_than_the_bound_takes_a_mip_level) {
                                    "var pg = cc.getContext('2d'); pg.imageSmoothingEnabled = true;"
                                    "pg.imageSmoothingQuality = 'medium';"
                                    "var pat = pg.createPattern(small, 'repeat');"
-                                   "pat.setTransform(") + transform + ");"
+                                   "pat.setTransform((function(a,b,c,d,e,f){return {a:a,b:b,c:c,d:d,e:e,f:f};})(") + transform + "));"
                        "pg.fillStyle = pat; pg.fillRect(0, 0, 200, 200);"
                        "var d = pg.getImageData(100, 100, 1, 1).data;"
                        "return d[0] + ',' + d[1] + ',' + d[2] + ',' + d[3]; })()").to_string();

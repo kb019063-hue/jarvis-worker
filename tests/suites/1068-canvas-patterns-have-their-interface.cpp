@@ -37,10 +37,17 @@ TEST(canvas_patterns_have_their_interface) {
         assert(pattern->transform == TransformMatrix2D(2,0,0,3,4,5));
     }
     const TransformMatrix2D kept = pattern->transform;
-    for (const char* init : {"{a:NaN}", "{a:Infinity}", "{f:-Infinity}", "{a:NaN,m11:NaN}"}) {
+    for (const char* init : {"{a:NaN}", "{a:NaN,m11:NaN}"}) {
         assert(js.eval(std::string("p.setTransform(") + init + ")===undefined").is_truthy());
-        assert(pattern->transform == kept);
+        assert(std::isnan(pattern->transform.a));
     }
+    js.eval("p.setTransform({a:Infinity});");
+    assert(pattern->transform.a == std::numeric_limits<float>::max());
+    js.eval("p.setTransform({f:-Infinity});");
+    assert(pattern->transform.f == -std::numeric_limits<float>::max());
+    js.eval("p.setTransform({a:1e300});");
+    assert(pattern->transform.a == std::numeric_limits<float>::max());
+    js.eval("p.setTransform({a:2,d:3,e:4,f:5});");
     for (const char* init : {"2", "'x'", "true", "Symbol()", "{a:1,m11:2}", "{e:2,m41:3}", "{a:Symbol()}"}) {
         assert(js.eval(std::string("thrown(function(){p.setTransform(") + init + ");})==='TypeError'").is_truthy());
         assert(pattern->transform == kept);

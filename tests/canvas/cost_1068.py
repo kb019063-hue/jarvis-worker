@@ -26,7 +26,7 @@ shutil.copy2(before, copy)
 assert hashlib.sha256(before.read_bytes()).digest() == hashlib.sha256(copy.read_bytes()).digest()
 binaries = {'main':before, 'copy':copy, 'candidate':after}
 print(json.dumps({'sha256':{k:hashlib.sha256(v.read_bytes()).hexdigest() for k,v in binaries.items()}}), flush=True)
-for script in ['1068-cost.js', '1068-cost-read.js']:
+for script in ['1068-cost.js', '1068-cost-read.js', '1068-cost-render.js']:
     measurements = {key:[] for key in binaries}
     checksums = set()
     for iteration in range(a.repeats+1):
@@ -41,7 +41,7 @@ for script in ['1068-cost.js', '1068-cost-read.js']:
             elapsed=time.perf_counter()-start
             output, error = proc.communicate()
             assert proc.returncode == 0, (proc.returncode, error)
-            expected = 'create checksum=8000' if script == '1068-cost.js' else 'matrix checksum=40000'
+            expected = {'1068-cost.js':'create checksum=8000', '1068-cost-read.js':'matrix checksum=40000', '1068-cost-render.js':'render checksum=200'}[script]
             assert output.strip() == expected, (script, output, error)
             assert not error.strip(), error
             checksums.add(output.strip())

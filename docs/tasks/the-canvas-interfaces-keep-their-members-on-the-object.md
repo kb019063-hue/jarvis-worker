@@ -11,4 +11,15 @@ with [Phase 1037 acceptance](../phases/1037-canvas-gradients-have-their-interfac
 `isTrusted` off `Event.prototype`, and `MessageEvent`, `UIEvent` and
 `MouseEvent` at 8, 7 and 24 names of the browser's 8, 7 and 26.
 
-All other interfaces remain open.
+**CanvasPattern in Phase 1068** ([phase](../phases/1068-canvas-patterns-have-their-interface.md),
+[finding](../findings/1068-patterns-were-plain-objects-with-captured-methods.md))
+adds its nonconstructible realm-local interface and shared receiver-checked
+`setTransform`, retaining native payload/clone refusal and accepting
+DOMMatrix2DInit. A bounded nearest-pattern coordinate fix avoids unsafe integer
+narrowing and preserves repeat seams through extreme transforms. Sampling at
+exact nearest-neighbour ties is awaiting Lander judgment in the draft.
+
+**Still open:** all remaining context/canvas/Path2D/worker/broadcast/shared-worker
+interface members, source/repetition factory conversions, missing offscreen
+pattern factories, singular/noninvertible and non-repeating sampling behavior,
+and general matrix/mirror/setter semantics. This task is not closed.

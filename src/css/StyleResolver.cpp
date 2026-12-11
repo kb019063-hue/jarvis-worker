@@ -6304,7 +6304,10 @@ static bool inherits_from_a_slot(const Element& el) {
     auto parent = std::dynamic_pointer_cast<Element>(el.parent());
     if (!parent) return false;
     if (parent->shadow_root()) return true;
-    return parent->tag_name() == "details";
+    // A child of these is assigned to a slot of a shadow tree the browser makes
+    // itself (`marquee` and `object` have one; `details` has one for its summary).
+    const std::string& tag = parent->tag_name();
+    return tag == "details" || tag == "marquee" || tag == "object";
 }
 
 ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
@@ -6313,14 +6316,21 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     // `inherit` on a generated box takes the element's own value.
     const ComputedStyle* saved_inherit_parent = m_inherit_parent;
     const bool saved_is_slot = m_inherit_parent_is_slot;
+    const ComputedStyle* saved_flat_parent = m_flat_parent;
     m_inherit_parent = &base;
     m_inherit_parent_is_slot = false;
+    m_flat_parent = nullptr;
     struct RestoreInheritParent {
         const StyleResolver* self;
         const ComputedStyle* saved;
         bool saved_slot;
-        ~RestoreInheritParent() { self->m_inherit_parent = saved; self->m_inherit_parent_is_slot = saved_slot; }
-    } restore_inherit_parent{this, saved_inherit_parent, saved_is_slot};
+        const ComputedStyle* saved_flat;
+        ~RestoreInheritParent() {
+            self->m_inherit_parent = saved;
+            self->m_inherit_parent_is_slot = saved_slot;
+            self->m_flat_parent = saved_flat;
+        }
+    } restore_inherit_parent{this, saved_inherit_parent, saved_is_slot, saved_flat_parent};
     // The generated box inherits everything from the element it belongs to and
     // starts as an inline box with no content of its own. `content` is set only
     // by the rules that name this pseudo-element.
@@ -6341,17 +6351,25 @@ ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& el
     if (!element) return style;
     const ComputedStyle* saved_inherit_parent = m_inherit_parent;
     const bool saved_is_slot = m_inherit_parent_is_slot;
+    const ComputedStyle* saved_flat_parent = m_flat_parent;
     const float saved_em_base = m_em_base;
     m_inherit_parent = nullptr;
     m_inherit_parent_is_slot = false;
+    m_flat_parent = nullptr;
     m_em_base = style.font_size;
     struct Restore {
         const StyleResolver* self;
         const ComputedStyle* saved_parent;
         float saved_em;
         bool saved_slot;
-        ~Restore() { self->m_inherit_parent = saved_parent; self->m_inherit_parent_is_slot = saved_slot; self->m_em_base = saved_em; }
-    } restore{this, saved_inherit_parent, saved_em_base, saved_is_slot};
+        const ComputedStyle* saved_flat;
+        ~Restore() {
+            self->m_inherit_parent = saved_parent;
+            self->m_inherit_parent_is_slot = saved_slot;
+            self->m_flat_parent = saved_flat;
+            self->m_em_base = saved_em;
+        }
+    } restore{this, saved_inherit_parent, saved_em_base, saved_is_slot, saved_flat_parent};
     // The UA sheet's `::backdrop` rules are for the element that is in the
     // top layer: the document's modal dialog, the only top layer this engine
     // has. No other element has a backdrop, and `getComputedStyle` answers
@@ -6764,7 +6782,8 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
     return style;
 }
 
-ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style) const {
+ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style,
+                                           const ComputedStyle* flat_parent) const {
     if (!parent_style && element) {
         auto p = element->parent();
         if (p && p->is_element()) {
@@ -6796,14 +6815,21 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // the ancestor walk above recurses into this function.
     const ComputedStyle* saved_inherit_parent = m_inherit_parent;
     const bool saved_is_slot = m_inherit_parent_is_slot;
+    const ComputedStyle* saved_flat_parent = m_flat_parent;
     m_inherit_parent = parent_style;
     m_inherit_parent_is_slot = element && inherits_from_a_slot(*element);
+    m_flat_parent = flat_parent;
     struct RestoreInheritParent {
         const StyleResolver* self;
         const ComputedStyle* saved;
         bool saved_slot;
-        ~RestoreInheritParent() { self->m_inherit_parent = saved; self->m_inherit_parent_is_slot = saved_slot; }
-    } restore_inherit_parent{this, saved_inherit_parent, saved_is_slot};
+        const ComputedStyle* saved_flat;
+        ~RestoreInheritParent() {
+            self->m_inherit_parent = saved;
+            self->m_inherit_parent_is_slot = saved_slot;
+            self->m_flat_parent = saved_flat;
+        }
+    } restore_inherit_parent{this, saved_inherit_parent, saved_is_slot, saved_flat_parent};
 
     ComputedStyle style;
     // HTML rendering default, not an unconditional layout-tree exclusion:

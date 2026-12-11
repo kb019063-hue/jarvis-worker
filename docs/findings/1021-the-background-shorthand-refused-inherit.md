@@ -44,6 +44,14 @@ what the same element paints with `background: initial`. The shadow case was
 checked with the page's script, not in the suite (the suite's helper runs no
 script); the `details` case is in the suite.
 
-**Not done.** A slot that a rule gives a background, a nested slot, a slot's
-fallback content, and `display: contents` parents are not covered by this
-change. Lander's note lists them as the other half of the rule.
+**Flat tree, one step wider (Lander's note 7613144148).** The children of a
+`display: contents` element, the fallback content of a `<slot>`, and the children
+of `marquee` and `object` were also wrong: they took an ancestor's background where
+the browser gives `none`. Each is now taken from its flat-tree parent (see Phase 1021).
+Measured here against the same page with `background: none` on the child, for six
+cases: all equal. The browser's own numbers are in Lander's trial, not reproduced in
+this sandbox.
+
+**Not done.** A slot that a rule gives a background, and the other items Lander
+lists as open (a `display: contents` parent that inherits, `<slot style="display: block">`
+with a background): these are not covered by this change.

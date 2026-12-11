@@ -81,4 +81,25 @@ TEST(background_shorthand_inherit_takes_the_parents_layers) {
                       ";padding:4px\">x</summary>y</details>");
     };
     assert(same(details_page("background:inherit"), details_page("background:initial")));
+
+    // A child of a `display: contents` element takes that element's computed
+    // background, which here is none: the grandparent's is not inherited.
+    // A child of `marquee` or `object` is assigned to a slot the browser
+    // makes itself, and takes the initial value. A `display: contents` element
+    // with a background of its own gives it to its child.
+    auto contents_page = [&](const std::string& mid_style, const std::string& body) {
+        return render("<!doctype html><style>body{margin:0}</style><div style=\"" + parent_values +
+                      ";padding:6px;width:40px;height:40px\"><div style=\"display:contents;" + mid_style +
+                      "\"><div style=\"padding:8px;width:20px;height:20px;" + body + "\"></div></div></div>");
+    };
+    assert(same(contents_page("", "background:inherit"), contents_page("", "background:initial")));
+    assert(same(contents_page("background:rgb(0,128,0)", "background:inherit"),
+                contents_page("background:rgb(0,128,0)", "background:rgb(0,128,0)")));
+    auto boxed_page = [&](const std::string& tag, const std::string& body) {
+        return render("<!doctype html><style>body{margin:0}</style><" + tag + " style=\"" + parent_values +
+                      ";padding:6px;width:40px;height:40px\"><div style=\"padding:8px;width:20px;height:20px;" +
+                      body + "\">x</div></" + tag + ">");
+    };
+    assert(same(boxed_page("marquee", "background:inherit"), boxed_page("marquee", "background:initial")));
+    assert(same(boxed_page("object", "background:inherit"), boxed_page("object", "background:initial")));
 }

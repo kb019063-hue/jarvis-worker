@@ -13,6 +13,7 @@
 #include "litebird/render/SvgRenderer.hpp"
 #include <cctype>
 #include <unordered_map>
+#include <utility>
 
 namespace litebird {
 
@@ -73,6 +74,11 @@ struct CounterContext {
 };
 
 thread_local CounterContext* t_counter_ctx = nullptr;
+
+// The computed style of the parent in the flat tree, for the next box built,
+// when that parent makes no box of its own (a `display: contents` element, the
+// fallback of a slot). Consumed on entry to build_boxes.
+thread_local const ComputedStyle* t_flat_parent_style = nullptr;
 
 namespace CounterUtil {
     // Helper to normalize name for lookup
@@ -289,14 +295,15 @@ SharedComputedStyle resolve_element_style(
     const std::shared_ptr<Element>& element,
     const StyleResolver& resolver,
     const SharedComputedStyle& parent_style,
-    ComputedStylePool& pool
+    ComputedStylePool& pool,
+    const ComputedStyle* flat_parent = nullptr
 ) {
     const std::string& tag = element->tag_name();
     if (!element->is_foreign() && tag == "input" && forms::input_type(*element) == "hidden") {
         return nullptr;
     }
 
-    ComputedStyle computed = resolver.resolve_style(element, parent_style.get());
+    ComputedStyle computed = resolver.resolve_style(element, parent_style.get(), flat_parent);
     if (!element->is_foreign()) {
         if ((tag == "button" || tag == "input" || tag == "select" || tag == "textarea") &&
             computed.display == Display::Inline) {
@@ -913,6 +920,8 @@ void LayoutTree::build_boxes(
     std::vector<std::shared_ptr<LayoutBox>>& out,
     std::vector<std::pair<std::shared_ptr<Element>, std::shared_ptr<LayoutBox>>>& split_inline_blocks
 ) {
+    // The flat-tree parent is for this node only: taken here, whatever it is.
+    const ComputedStyle* flat_parent = std::exchange(t_flat_parent_style, nullptr);
     if (!node) return;
     if (depth >= kMaxBuildDepth) return;
     if (stack_is_exhausted()) return;
@@ -970,7 +979,7 @@ void LayoutTree::build_boxes(
             // Represent <br> as a newline/line-break inline box if needed, or preserve existing behavior
         }
 
-        SharedComputedStyle style = resolve_element_style(element, resolver, parent_style, pool);
+        SharedComputedStyle style = resolve_element_style(element, resolver, parent_style, pool, flat_parent);
         if (!style) return;
 
         // CSS Counter handling (Phase 385): each element may reset/set/increment
@@ -1000,6 +1009,8 @@ void LayoutTree::build_boxes(
                 element->shadow_root() ? element->shadow_root()->children() : element->children();
             auto snap = t_counter_ctx ? t_counter_ctx->snapshot() : std::unordered_map<std::string, size_t>{};
             for (const auto& ch : contents_children) {
+                // Their parent in the flat tree is this element, which has no box.
+                t_flat_parent_style = style.get();
                 build_boxes(ch, resolver, parent_style, pool, depth + 1, out, split_inline_blocks);
             }
             if (t_counter_ctx) t_counter_ctx->restore(snap);
@@ -1151,7 +1162,10 @@ void LayoutTree::build_boxes(
                             build_boxes(a, resolver, style, pool, depth + 1, child_boxes, split_inline_blocks);
                         }
                     } else {
+                        // The fallback's parent in the flat tree is the slot.
+                        const ComputedStyle slot_style = resolver.resolve_style(slot_el, style.get());
                         for (const auto& slot_ch : slot_el->children()) {
+                            t_flat_parent_style = &slot_style;
                             build_boxes(slot_ch, resolver, style, pool, depth + 1, child_boxes, split_inline_blocks);
                         }
                     }

@@ -557,6 +557,23 @@ struct SvgMatrixState : JsExotic {
     std::array<float, 6> values{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
 };
 
+/// `SVGPoint` — DOM4 §4.7, the SVG 1.1 `SVGPoint`: an (x, y) pair with
+/// `matrixTransform`. Chromium 158 answers `createSVGPoint()` with a fresh
+/// point whose `x` and `y` a script may write, and `new SVGPoint()` with a
+/// TypeError: only the factory makes one.
+struct SvgPointState : JsExotic {
+    float x{0.0f};
+    float y{0.0f};
+};
+
+/// `DOMMatrix` — DOM4 §4.7: this engine's six-value matrix with the 2D half
+/// of that interface, `is2D` beside the members it shares with `SVGMatrix`.
+/// The 3D members (`m13` …) and the `…Self` variants are recorded as not
+/// here rather than guessed at (phase 943, "What is left").
+struct DomMatrixState : SvgMatrixState {
+    bool is2d{true};
+};
+
 struct SvgRectState : JsExotic {
     // A rectangle either reflects an element's `viewBox` (`box` set) or stands
     // on its own: `getBBox()` and `createSVGRect()` make one with no attribute
@@ -681,82 +698,323 @@ std::string serialize_svg_float(float value) {
     return (negative ? "-" : "") + result;
 }
 
-void setup_svg_matrix(Iface& I) {
+// The operations `SVGMatrix` and `DOMMatrix` share: one definition for both,
+// each answering a fresh matrix of the class it was called on — Chromium 158
+// answers `DOMMatrix.translate()` with a `DOMMatrix` (`instanceof DOMMatrix`)
+// and `SVGMatrix.translate()` with an `SVGMatrix`. Phase 920 measured five
+// of them, phase 943 the remaining six, against Chromium 158 (the tables
+// are in the phases' docs): each returns a fresh matrix and post-multiplies
+// -- `m` then the argument, so `m.translate(1,2)` adds `m`'s own scale to
+// its translation. A quarter turn goes through plain cosine and sine without
+// the exact zeroes `transform="rotate(90)"` is snapped to (Chromium's
+// `rotate(90)` on a matrix answers 1.2e-15 where the attribute answers 0),
+// `translate` demands both of its arguments, `scale` takes one and ignores
+// the rest, `rotateFromVector` throws the `InvalidAccessError` whenever
+// either component is zero — a zero component has no direction to rotate
+// from (Chromium 158 throws for `(0,1)` and `(1,0)` as for `(0,0)`, and for
+// a `1e-320` x that the `float` conversion zeroes) — and a matrix with no
+// inverse throws the `InvalidStateError` the standard names rather than a
+// TypeError.
+static const auto fresh_matrix = [](Realm& r, const std::array<float, 6>& values) {
+    if (state_of<DomMatrixState>(JsValue::current_this())) {
+        auto out = std::make_shared<DomMatrixState>();
+        out->values = values;
+        out->is2d = state_of<DomMatrixState>(JsValue::current_this())->is2d;
+        return r.make("DOMMatrix", out);
+    }
+    auto out = std::make_shared<SvgMatrixState>();
+    out->values = values;
+    return r.make("SVGMatrix", out);
+};
+static const auto as_matrix = [](const JsValue& value, const char* what) -> SvgMatrixState* {
+    SvgMatrixState* state = state_of<SvgMatrixState>(value);
+    if (!state)
+        js_throw_type_error(std::string("Failed to execute '") + what +
+                            "' on 'SVGMatrix': parameter 1 is not of type 'SVGMatrix'.");
+    return state;
+};
+static const auto mine = []() {
+    auto& state = this_state<SvgMatrixState>("SVGMatrix");
+    return TransformMatrix2D(state.values[0], state.values[1], state.values[2],
+                             state.values[3], state.values[4], state.values[5]);
+};
+static const auto six = [](const TransformMatrix2D& m) {
+    return std::array<float, 6>{m.a, m.b, m.c, m.d, m.e, m.f};
+};
+
+// The places where a number becomes finite or throws — the landing
+// session's third send-back of #943 asked for one, and its fourth drew
+// the line the browser draws between them: arguments and a point's
+// members are floats (`to_finite_float`, below — tested on the double
+// before the narrowing, the fifth send-back's edge), a matrix's members
+// are doubles (`to_finite_double`).
+// WebIDL's conversion comes first (a numeric string, `null`, `true`, an
+// array and an object with a `valueOf` all convert, a `Symbol` throws
+// its own TypeError), then Chromium 158's finite check: `scale("x")`,
+// `scale(NaN)`, `scale(Infinity)` are the TypeError the browser names.
+// SVGMatrix's members and methods read through here; DOMMatrix's are
+// unrestricted and do not.
+double to_finite_double(const JsValue& value, const std::string& where) {
+    const double number = to_double(value);
+    if (!std::isfinite(number))
+        js_throw_type_error(where + ": The provided double value is non-finite.");
+    return number;
+}
+
+// The same rule one step later, where the browser applies it: an
+// *argument* and a point's member are floats, so the number is narrowed
+// first and the check is made on the float — `1e39` is a finite double
+// that is no finite float, and Chromium 158 throws the TypeError for
+// `scale(1e39)` and `p.x = 1e39` where a double check would let it
+// through to an `Infinity` in the result. A matrix's own members are
+// doubles in the browser and read `1e39` back, so they stay on the
+// double above (their storage here is the recorded float gap).
+float to_finite_float(const JsValue& value, const std::string& where) {
+    const double number = to_double(value);
+    // The browser tests the number before it narrows it: whatever is
+    // larger in size than the largest float throws, also where rounding
+    // would bring it down to that float (3.4028235e38 is a double a
+    // little above FLT_MAX and rounds to it, and Chromium 158 still
+    // throws). `!(fabs <= max)` is false for NaN too — both throw.
+    if (!(std::fabs(number) <= std::numeric_limits<float>::max()))
+        js_throw_type_error(where + ": The provided value is not a finite float.");
+    return static_cast<float>(number);
+}
+
+// The six members `a`…`f`; the interface's name only reaches a page that
+// borrows the accessor and calls it on something else. `finite_only` is
+// Chromium 158's split: SVGMatrix takes a finite double — `m.a = 'x'`,
+// `= NaN`, `= Infinity` and `= undefined` throw the TypeError while `'5'`,
+// `null` and `true` convert — and DOMMatrix, whose members are
+// unrestricted, stores the NaN.
+void define_matrix_members(Iface& I, const char* interface_name, bool finite_only) {
     static const char* names[] = {"a", "b", "c", "d", "e", "f"};
     for (std::size_t i = 0; i < 6; ++i) {
-        I.accessor(names[i], [i](Realm&) {
-            auto& state = this_state<SvgMatrixState>("SVGMatrix");
+        I.accessor(names[i], [i, interface_name](Realm&) {
+            auto& state = this_state<SvgMatrixState>(interface_name);
             return num(state.values[i]);
-        }, [i](Realm&, const JsValue& value) {
-            auto& state = this_state<SvgMatrixState>("SVGMatrix");
-            state.values[i] = static_cast<float>(to_double(value));
+        }, [i, interface_name, finite_only](Realm&, const JsValue& value) {
+            auto& state = this_state<SvgMatrixState>(interface_name);
+            const double number =
+                finite_only
+                    ? to_finite_double(value, std::string("Failed to set the '") +
+                                                  names[i] + "' property on '" +
+                                                  interface_name + "'")
+                    : to_double(value);
+            state.values[i] = static_cast<float>(number);
         });
     }
+}
 
-    // The five operations, as Chromium 158 answers them (measured in the
-    // phase): each returns a fresh SVGMatrix and post-multiplies -- `m` then
-    // the argument, so `m.translate(1,2)` adds `m`'s own scale to its
-    // translation. A quarter turn goes through plain cosine and sine without
-    // the exact zeroes `transform="rotate(90)"` is snapped to (Chromium's
-    // `rotate(90)` on a matrix answers 1.2e-15 where the attribute answers
-    // 0), `translate` demands both of its arguments, `scale` takes one and
-    // ignores the rest, and a matrix with no inverse throws the
-    // `InvalidStateError` the standard names rather than a TypeError.
-    static const auto fresh = [](Realm& r, const std::array<float, 6>& values) {
-        auto out = std::make_shared<SvgMatrixState>();
-        out->values = values;
-        return r.make("SVGMatrix", out);
+void define_matrix_operations(Iface& I, bool finite_only) {
+    // Every float argument of the eleven methods converts once, here:
+    // Chromium 158's SVGMatrix throws the TypeError for a value that is
+    // not a finite number after conversion, and its DOMMatrix stores the
+    // NaN (the split the members have).
+    auto arg = [finite_only](const JsValue& value, const char* name) {
+        if (finite_only)
+            return to_finite_float(value, std::string("Failed to execute '") + name +
+                                              "' on 'SVGMatrix'");
+        return static_cast<float>(to_double(value));
     };
-    static const auto as_matrix = [](const JsValue& value, const char* what) -> SvgMatrixState* {
-        SvgMatrixState* state = state_of<SvgMatrixState>(value);
-        if (!state)
-            js_throw_type_error(std::string("Failed to execute '") + what +
-                                "' on 'SVGMatrix': parameter 1 is not of type 'SVGMatrix'.");
-        return state;
-    };
-    static const auto mine = []() {
-        auto& state = this_state<SvgMatrixState>("SVGMatrix");
-        return TransformMatrix2D(state.values[0], state.values[1], state.values[2],
-                                 state.values[3], state.values[4], state.values[5]);
-    };
-    static const auto six = [](const TransformMatrix2D& m) {
-        return std::array<float, 6>{m.a, m.b, m.c, m.d, m.e, m.f};
-    };
-
     I.method("inverse", 0, [](Realm& r, Args) {
         const TransformMatrix2D m = mine();
         const float det = m.a * m.d - m.b * m.c;
         if (det == 0.0f || !std::isfinite(det))
             throw_dom(r, "InvalidStateError", "The matrix is not invertible.");
-        return fresh(r, {m.d / det, -m.b / det, -m.c / det, m.a / det,
-                         (m.c * m.f - m.d * m.e) / det, (m.b * m.e - m.a * m.f) / det});
+        return fresh_matrix(r, {m.d / det, -m.b / det, -m.c / det, m.a / det,
+                                (m.c * m.f - m.d * m.e) / det, (m.b * m.e - m.a * m.f) / det});
     });
     I.method("multiply", 1, [](Realm& r, Args args) {
+        // No argument is a TypeError, not an absent slot: `args[0]` on an
+        // empty vector is undefined behaviour, and the landing session's
+        // trial of #943 caught this build ending on it (exit 139) where
+        // Chromium 158 throws.
+        if (args.empty())
+            js_throw_type_error("Failed to execute 'multiply' on 'SVGMatrix': "
+                                "parameter 1 is not of type 'SVGMatrix'.");
         SvgMatrixState* other = as_matrix(args[0], "multiply");
         const TransformMatrix2D theirs(other->values[0], other->values[1], other->values[2],
                                        other->values[3], other->values[4], other->values[5]);
-        return fresh(r, six(mine().multiply(theirs)));
+        return fresh_matrix(r, six(mine().multiply(theirs)));
     });
-    I.method("translate", 2, [](Realm& r, Args args) {
+    I.method("translate", 2, [arg](Realm& r, Args args) {
         require_args(args, 2, "SVGMatrix.translate");
-        const auto tx = static_cast<float>(to_double(args[0]));
-        const auto ty = static_cast<float>(to_double(args[1]));
-        return fresh(r, six(mine().multiply(TransformMatrix2D::translation(tx, ty))));
+        const auto tx = static_cast<float>(arg(args[0], "translate"));
+        const auto ty = static_cast<float>(arg(args[1], "translate"));
+        return fresh_matrix(r, six(mine().multiply(TransformMatrix2D::translation(tx, ty))));
     });
-    I.method("scale", 1, [](Realm& r, Args args) {
+    I.method("scale", 1, [arg](Realm& r, Args args) {
         require_args(args, 1, "SVGMatrix.scale");
-        const auto s = static_cast<float>(to_double(args[0]));
-        return fresh(r, six(mine().multiply(TransformMatrix2D::scale(s, s))));
+        const auto s = static_cast<float>(arg(args[0], "scale"));
+        return fresh_matrix(r, six(mine().multiply(TransformMatrix2D::scale(s, s))));
     });
-    I.method("rotate", 1, [](Realm& r, Args args) {
+    I.method("rotate", 1, [arg](Realm& r, Args args) {
         require_args(args, 1, "SVGMatrix.rotate");
-        const double rad = to_double(args[0]) * 3.14159265358979323846 / 180.0;
+        const double rad = arg(args[0], "rotate") * 3.14159265358979323846 / 180.0;
         const double cs = std::cos(rad);
         const double sn = std::sin(rad);
         const TransformMatrix2D turn(static_cast<float>(cs), static_cast<float>(sn),
                                      static_cast<float>(-sn), static_cast<float>(cs),
                                      0.0f, 0.0f);
-        return fresh(r, six(mine().multiply(turn)));
+        return fresh_matrix(r, six(mine().multiply(turn)));
+    });
+
+    // The six of phase 943, as Chromium 158 answers them: `scaleNonUniform`
+    // is `scale` with two factors, the two flips negate one axis, the two
+    // skews shear by the tangent of their angle, and `rotateFromVector`
+    // turns by the direction of the vector — post-multiplied like the rest,
+    // with the zero-component `InvalidAccessError` above.
+    I.method("scaleNonUniform", 2, [arg](Realm& r, Args args) {
+        require_args(args, 2, "SVGMatrix.scaleNonUniform");
+        const auto sx = static_cast<float>(arg(args[0], "scaleNonUniform"));
+        const auto sy = static_cast<float>(arg(args[1], "scaleNonUniform"));
+        return fresh_matrix(r, six(mine().multiply(TransformMatrix2D::scale(sx, sy))));
+    });
+    I.method("flipX", 0, [](Realm& r, Args) {
+        return fresh_matrix(r, six(mine().multiply(TransformMatrix2D::scale(-1.0f, 1.0f))));
+    });
+    I.method("flipY", 0, [](Realm& r, Args) {
+        return fresh_matrix(r, six(mine().multiply(TransformMatrix2D::scale(1.0f, -1.0f))));
+    });
+    I.method("skewX", 1, [arg](Realm& r, Args args) {
+        require_args(args, 1, "SVGMatrix.skewX");
+        const double rad = arg(args[0], "skewX") * 3.14159265358979323846 / 180.0;
+        return fresh_matrix(r, six(mine().multiply(
+            TransformMatrix2D::skew(static_cast<float>(rad), 0.0f))));
+    });
+    I.method("skewY", 1, [arg](Realm& r, Args args) {
+        require_args(args, 1, "SVGMatrix.skewY");
+        const double rad = arg(args[0], "skewY") * 3.14159265358979323846 / 180.0;
+        return fresh_matrix(r, six(mine().multiply(
+            TransformMatrix2D::skew(0.0f, static_cast<float>(rad)))));
+    });
+    I.method("rotateFromVector", 2, [arg](Realm& r, Args args) {
+        require_args(args, 2, "SVGMatrix.rotateFromVector");
+        const float x = static_cast<float>(arg(args[0], "rotateFromVector"));
+        const float y = static_cast<float>(arg(args[1], "rotateFromVector"));
+        if (x == 0.0f || y == 0.0f)
+            throw_dom(r, "InvalidAccessError",
+                      "rotateFromVector: a component is zero, so the vector has no direction.");
+        const double rad = std::atan2(static_cast<double>(y), static_cast<double>(x));
+        const double cs = std::cos(rad);
+        const double sn = std::sin(rad);
+        const TransformMatrix2D turn(static_cast<float>(cs), static_cast<float>(sn),
+                                     static_cast<float>(-sn), static_cast<float>(cs),
+                                     0.0f, 0.0f);
+        return fresh_matrix(r, six(mine().multiply(turn)));
+    });
+}
+
+void setup_svg_matrix(Iface& I) {
+    define_matrix_members(I, "SVGMatrix", true);
+    define_matrix_operations(I, true);
+}
+
+// `SVGPoint`'s members and `matrixTransform`, on its own prototype —
+// Chromium 158 answers `new SVGPoint()` with a TypeError (only
+// `createSVGPoint()` makes one) and writes to `x` and `y`.
+void setup_svg_point(Iface& I) {
+    // Chromium 158 takes a finite double in the point's members too —
+    // through the same one place: `p.x = 'a'` throws the TypeError, `'5'`
+    // converts, `null` is 0.
+    I.accessor("x",
+        [](Realm&) { return num(this_state<SvgPointState>("SVGPoint").x); },
+        [](Realm&, const JsValue& value) {
+            this_state<SvgPointState>("SVGPoint").x =
+                to_finite_float(value, "Failed to set the 'x' property on 'SVGPoint'");
+        });
+    I.accessor("y",
+        [](Realm&) { return num(this_state<SvgPointState>("SVGPoint").y); },
+        [](Realm&, const JsValue& value) {
+            this_state<SvgPointState>("SVGPoint").y =
+                to_finite_float(value, "Failed to set the 'y' property on 'SVGPoint'");
+        });
+    // The point on the right of the matrix: (x·a + y·c + e, x·b + y·d + f),
+    // as a fresh SVGPoint. Chromium 158 takes an SVGMatrix — a plain
+    // dictionary throws the TypeError the brand check names — and answers a
+    // new point, never this one.
+    I.method("matrixTransform", 1, [](Realm& r, Args args) {
+        require_args(args, 1, "SVGPoint.matrixTransform");
+        const auto& self = this_state<SvgPointState>("SVGPoint");
+        SvgMatrixState* matrix = state_of<SvgMatrixState>(args[0]);
+        if (!matrix)
+            js_throw_type_error("Failed to execute 'matrixTransform' on 'SVGPoint': "
+                                "parameter 1 is not of type 'SVGMatrix'.");
+        const auto& m = matrix->values;
+        auto out = std::make_shared<SvgPointState>();
+        out->x = self.x * m[0] + self.y * m[2] + m[4];
+        out->y = self.x * m[1] + self.y * m[3] + m[5];
+        return r.make("SVGPoint", out);
+    });
+}
+
+// `new DOMMatrix(...)`: no argument is the identity, a six-number sequence
+// sets `a`…`f`, a sixteen-number sequence is row-major `m11`…`m44` whose 2D
+// members are `m11`, `m12`, `m21`, `m22`, `m41`, `m42` — and which Chromium
+// 158 answers as not 2D. Anything else, a number or a three-element
+// sequence, is the TypeError WebIDL names; called without `new` the
+// interface throws, as Chromium answers (`DOMMatrix([1,0,0,1,0,0])` throws
+// there too).
+JsValue construct_dom_matrix(Realm& r, const InterfaceDef&, Args args, const JsValue* derived) {
+    auto state = std::make_shared<DomMatrixState>();
+    if (!args.empty() && !args[0].is_undefined()) {
+        if (!args[0].is_array())
+            js_throw_type_error("Failed to construct 'DOMMatrix': the argument must be a sequence.");
+        const auto& sequence = args[0].array_elements();
+        if (sequence.size() == 6) {
+            for (std::size_t i = 0; i < 6; ++i)
+                state->values[i] = static_cast<float>(to_double(sequence[i]));
+            state->is2d = true;
+        } else if (sequence.size() == 16) {
+            state->values = {static_cast<float>(to_double(sequence[0])),
+                             static_cast<float>(to_double(sequence[1])),
+                             static_cast<float>(to_double(sequence[4])),
+                             static_cast<float>(to_double(sequence[5])),
+                             static_cast<float>(to_double(sequence[12])),
+                             static_cast<float>(to_double(sequence[13]))};
+            state->is2d = false;
+        } else {
+            js_throw_type_error("Failed to construct 'DOMMatrix': the sequence must have 6 or 16 elements.");
+        }
+    }
+    return r.make("DOMMatrix", state, derived);
+}
+
+void setup_dom_matrix(Iface& I) {
+    define_matrix_members(I, "DOMMatrix", false);
+    define_matrix_operations(I, false);
+    // `is2D` is DOMMatrix's own (SVGMatrix has none — Chromium 158 answers
+    // `undefined` there): false for a matrix built from sixteen numbers,
+    // true for the 2D ones and everything the shared operations keep.
+    I.getter("is2D", [](Realm&) {
+        return JsValue::make_boolean(this_state<DomMatrixState>("DOMMatrix").is2d);
+    });
+    // The dictionary's `a`…`f`, with the `m11`… aliases when the short name
+    // is absent — Chromium 158 answers `fromMatrix({m11: 3, m22: 4})` as
+    // [3,0,0,4,0,0] and `{}` as the identity. The 3D members are not read,
+    // recorded in "What is left" rather than guessed at.
+    I.static_method("fromMatrix", 1, [](Realm& r, Args args) {
+        require_args(args, 1, "DOMMatrix.fromMatrix");
+        const JsValue& init = args[0];
+        if (!init.is_object_like())
+            js_throw_type_error("Failed to execute 'fromMatrix' on 'DOMMatrix': "
+                                "parameter 1 is not a dictionary.");
+        auto state = std::make_shared<DomMatrixState>();
+        auto read = [&](const char* member, const char* alias, double fallback) {
+            JsValue value = init.get_property(member);
+            if (value.is_undefined()) value = init.get_property(alias);
+            if (value.is_undefined()) return fallback;
+            return to_double(value);
+        };
+        state->values[0] = static_cast<float>(read("a", "m11", 1.0));
+        state->values[1] = static_cast<float>(read("b", "m12", 0.0));
+        state->values[2] = static_cast<float>(read("c", "m21", 0.0));
+        state->values[3] = static_cast<float>(read("d", "m22", 1.0));
+        state->values[4] = static_cast<float>(read("e", "m41", 0.0));
+        state->values[5] = static_cast<float>(read("f", "m42", 0.0));
+        state->is2d = true;
+        return r.make("DOMMatrix", state);
     });
 }
 
@@ -1629,10 +1887,15 @@ void setup_svg_fit_to_view_box(Iface& I) {
 bool is_svg_graphics_element(const Node& node) {
     if (!is_svg_node(node)) return false;
     const std::string& tag = static_cast<const Element&>(node).tag_name();
+    // `defs` and `switch` are SVGGraphicsElement in Chromium 158 -- their
+    // `getBBox()` answers the content inside -- while `clipPath`, `mask`,
+    // `pattern`, `marker`, `title` and the gradients are not: their
+    // `getBBox` is a TypeError there, as this predicate answers.
     return tag == "svg" || tag == "symbol" || tag == "marker" || tag == "pattern" || tag == "view" ||
            tag == "g" || tag == "rect" || tag == "circle" || tag == "ellipse" || tag == "line" ||
            tag == "path" || tag == "polygon" || tag == "polyline" || tag == "text" || tag == "tspan" ||
-           tag == "textPath" || tag == "use" || tag == "image" || tag == "foreignObject" || tag == "a";
+           tag == "textPath" || tag == "use" || tag == "image" || tag == "foreignObject" || tag == "a" ||
+           tag == "defs" || tag == "switch";
 }
 
 // The geometry attributes that are lengths, and the elements that carry each.
@@ -1827,6 +2090,16 @@ void setup_svg_svg_element(Iface& I) {
     setup_svg_length_attributes(I);
     I.method("createSVGRect", 0, [](Realm& realm, Args) {
         return realm.make("SVGRect", std::make_shared<SvgRectState>());
+    });
+    // `createSVGMatrix()` and `createSVGPoint()` are SVGSVGElement's, not
+    // SVGElement's: Chromium 158 answers both on an `<svg>` and throws a
+    // TypeError on a `<rect>`. Both are `undefined` against `function` in
+    // task 935's table (phase 943); each call answers a fresh object.
+    I.method("createSVGMatrix", 0, [](Realm& realm, Args) {
+        return realm.make("SVGMatrix", std::make_shared<SvgMatrixState>());
+    });
+    I.method("createSVGPoint", 0, [](Realm& realm, Args) {
+        return realm.make("SVGPoint", std::make_shared<SvgPointState>());
     });
 }
 
@@ -4127,6 +4400,56 @@ void reset_canvas_for_attribute_change(Realm& realm, Element& canvas) {
     context->reset_drawing_state();
 }
 
+// DOM gradients keep the renderer's existing native paint payload. Only the
+// WebIDL surface changes: methods live on the realm's prototype and use the
+// actual receiver, never a per-instance lambda's captured paint.
+// The native paint already lives in JsValue's canvas payload. Keep intrinsic
+// platform-object state as well: neither structured-clone walk may serialize
+// a CanvasGradient, even with no own properties or after prototype mutation.
+struct CanvasGradientState : JsExotic {};
+
+void setup_canvas_gradient(Iface& I) {
+    I.method("addColorStop", 2, [](Realm& r, Args args) {
+        auto gradient = JsValue::current_this().canvas_gradient_value();
+        if (!gradient) throw_illegal_invocation("CanvasGradient");
+        require_args(args, 2, "CanvasGradient.addColorStop");
+        const double offset = to_double(args[0]);
+        if (!std::isfinite(offset))
+            js_throw_type_error("CanvasGradient.addColorStop: offset is not a finite double.");
+        // WebIDL converts both arguments before the method's range check.
+        const std::string color_text = to_str(args[1]);
+        if (offset < 0.0 || offset > 1.0)
+            throw_dom(r, "IndexSizeError", "The offset is outside the range [0, 1].");
+        Color color;
+        if (!Color::try_parse(color_text, color, Color::black()))
+            throw_dom(r, "SyntaxError", "The color could not be parsed.");
+        gradient->add_color_stop(static_cast<float>(offset), color);
+        return undefined();
+    });
+}
+
+void install_canvas_gradient_factories(Realm& realm, JsValue object) {
+    static constexpr std::pair<const char*, int> factories[] = {
+        {"createLinearGradient", 4}, {"createRadialGradient", 6}, {"createConicGradient", 3}
+    };
+    for (const auto& [name, length] : factories) {
+        JsValue original = object.get_property(name);
+        JsValue factory = make_function(realm, name, length, [](Realm& r, Args args) {
+            // Keep factory argument conversion, native geometry and sampling
+            // exactly as before. Upgrade the returned object in place, retaining
+            // the payload recognised by fillStyle/strokeStyle and save/restore.
+            JsValue gradient = litebird::js_call(JsValue::current_captured()[0],
+                                                JsValue::current_this(), args);
+            gradient.property_cell()->properties.erase("addColorStop");
+            gradient.property_cell()->prototype = r.proto("CanvasGradient");
+            gradient.property_cell()->exotic = std::make_shared<CanvasGradientState>();
+            return gradient;
+        });
+        factory.set_payload_captured({original});
+        object.set_property(name, factory);
+    }
+}
+
 // TextMetrics is an independent numeric snapshot, not an owner/context edge.
 // Keep the existing renderer's twelve measurements, including the em-height
 // attributes (specified by HTML but not exposed by every browser).
@@ -4241,6 +4564,7 @@ void setup_canvas(Iface& I) {
                 JsValue object = backing->to_js_value(backing);
                 associate_canvas_2d(r, object, wrapper, false);
                 install_canvas_text_metrics(r, object, backing);
+                install_canvas_gradient_factories(r, object);
                 // ImageData needs a realm, so the three methods that speak it are
                 // added here rather than in Canvas2D.cpp.
                 install_image_data_methods(r, object, backing);
@@ -4453,6 +4777,7 @@ void setup_offscreen_canvas(Iface& I) {
                 JsValue object = st.context->to_js_value(st.context);
                 associate_canvas_2d(r, object, JsValue::current_this(), true);
                 install_canvas_text_metrics(r, object, st.context);
+                install_canvas_gradient_factories(r, object);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
                 st.context_obj = object;
@@ -5104,6 +5429,8 @@ void register_html_interfaces() {
     register_interface({"SVGAnimatedRect", nullptr, setup_svg_animated_rect, nullptr, 0, nullptr});
     register_interface({"SVGRect", nullptr, setup_svg_rect, nullptr, 0, nullptr});
     register_interface({"SVGMatrix", nullptr, setup_svg_matrix, nullptr, 0, nullptr});
+    register_interface({"SVGPoint", nullptr, setup_svg_point, nullptr, 0, nullptr});
+    register_interface({"DOMMatrix", nullptr, setup_dom_matrix, construct_dom_matrix, 0, nullptr});
     register_interface({"SVGLength", nullptr, setup_svg_length, nullptr, 0, nullptr});
     register_interface({"SVGAnimatedLength", nullptr, setup_svg_animated_length, nullptr, 0, nullptr});
     register_interface({"SVGLengthList", nullptr, setup_svg_length_list, nullptr, 0, nullptr});
@@ -5133,9 +5460,15 @@ void register_html_interfaces() {
     register_interface(InterfaceDef{"SVGTextElement", "SVGTextPositioningElement", setup_svg_text_element, nullptr, 0, nullptr});
     register_interface(InterfaceDef{"SVGTSpanElement", "SVGTextPositioningElement", setup_svg_tspan_element, nullptr, 0, nullptr});
     register_interface(InterfaceDef{"SVGTextPathElement", "SVGTextContentElement", setup_svg_text_path_element, nullptr, 0, nullptr});
+    // `defs` is a graphics element after all: Chromium 158 answers its
+    // `getBBox()` with the content inside (`0 0 3 4` for a `3x4` rect),
+    // and its `getCTM()`.
+    register_interface({"SVGDefsElement", "SVGGraphicsElement", nullptr, nullptr, 0, nullptr});
     // Interfaces of their own, but not graphics elements: they inherit
-    // SVGElement, so none of them has `getBBox()`.
-    for (const char* name : {"SVGDefsElement", "SVGDescElement", "SVGMetadataElement", "SVGStyleElement",
+    // SVGElement, so none of them has `getBBox()` -- measured on the
+    // landing session's trial page, where `clipPath`, `mask`, `pattern`,
+    // `marker`, `title`, `desc` and the gradients all throw.
+    for (const char* name : {"SVGDescElement", "SVGMetadataElement", "SVGStyleElement",
                              "SVGScriptElement", "SVGStopElement", "SVGLinearGradientElement",
                              "SVGRadialGradientElement", "SVGClipPathElement", "SVGMaskElement",
                              "SVGFilterElement", "SVGFEGaussianBlurElement", "SVGFEOffsetElement",
@@ -5160,6 +5493,7 @@ void register_html_interfaces() {
     register_interface({"HTMLAreaElement", "HTMLElement", setup_hyperlink, element_ctor, 0, nullptr});
     register_interface({"HTMLImageElement", "HTMLElement", setup_image, element_ctor, 0, nullptr});
     register_interface({"HTMLScriptElement", "HTMLElement", setup_script, element_ctor, 0, nullptr});
+    register_interface({"CanvasGradient", nullptr, setup_canvas_gradient, nullptr, 0, nullptr});
     register_interface({"TextMetrics", nullptr, setup_text_metrics, nullptr, 0, nullptr});
     register_interface({"CanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});
     register_interface({"OffscreenCanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});

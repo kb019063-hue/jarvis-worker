@@ -1890,15 +1890,32 @@ void install_array_builtins(JsIntrinsics& realm) {
         std::vector<bool> removed_holes;
         {
             for (size_t i = 0; i < dropped; ++i) removed_holes.push_back(array.is_array_hole(start + i));
-            const std::ptrdiff_t delta = static_cast<std::ptrdiff_t>(args.size() - 2) -
-                                         static_cast<std::ptrdiff_t>(dropped);
-            if (array.object_val->array_holes && delta != 0) {
-                array.object_val->array_holes->shift(start, delta);
-            }
+            // The holes of the removed places are dropped first, and only then do
+            // the holes at and after the removed range shift — by `delta`, the
+            // places inserted minus the places dropped. Shifting from `start`
+            // instead carries a removed place's hole out of the range that is
+            // then cleared and lands it on an inserted item (growing), or brings
+            // a hole from above down into the cleared range where the clear then
+            // erases it (shrinking). The clear has to come first so the shifted
+            // hole lands on a place that is meant to be a hole, not on one the
+            // clear has already dropped.
             for (size_t i = start; i < start + dropped; ++i) array.clear_array_hole(i);
+            const std::ptrdiff_t delta = static_cast<std::ptrdiff_t>(args.size() - 2) -
+                                        static_cast<std::ptrdiff_t>(dropped);
+            if (array.object_val->array_holes && delta != 0) {
+                array.object_val->array_holes->shift(start + dropped, delta);
+            }
         }
         JsValue result = array_species_create(array, removed_holes.size(), "splice");
-        return fill_species_result(result, splice_impl(elements_of(array), args), removed_holes);
+        const JsValue spliced = fill_species_result(result, splice_impl(elements_of(array), args), removed_holes);
+        // The receiver's length follows the places it now holds: `length` minus
+        // the places dropped plus the places inserted — the same write the
+        // standard's form makes. Without it an array whose length is its element
+        // count is right by accident, and one whose length is its own entry
+        // (since Phase 288) keeps the old one, so a later `push` writes over a
+        // place `splice` made and the length never catches up with the vector.
+        set_length_or_throw(array, length - dropped + inserted);
+        return spliced;
     });
     js_define_method(ap, "toSpliced", 2, [](Args args) {
         // The length, then where to start and how many to drop, then the

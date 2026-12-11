@@ -1148,7 +1148,11 @@ Agent: $NAME"
   [ "$(git log -1 --format=%B | grep -c 'skip ci')" = "0" ] || { bad=1; echo "the head commit's message holds the mark: no run would start"; }
   [ $bad -eq 0 ] || { echo "full: not pushed"; exit 9; }
   "$0" alone
-  "$0" push | tail -1
+  # `push` says "NOT pushed" with status 7 when GitHub does not have this
+  # head (see there): the lot is then built here and tested by no run, and
+  # nothing of it is announced.
+  "$0" push > "$STATE/push.out" 2>&1; pushed=$?; tail -1 "$STATE/push.out"
+  [ "$pushed" = 0 ] || { echo "full: the lot is built here and is NOT on GitHub, so no run tests it: mend what the line above says, then \`tools/watch/watch.sh push\`. Do not run \`taken\` before that says pushed"; exit 7; }
   git log --format='  %h %s' "$(cat "$STATE/lot.asis")..HEAD" --first-parent | cut -c1-110
   echo "full: as is: ${asis:-none}; carried: ${carried:-none}; head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main")${wentback:+; taken at a head that went back:$wentback}"
   # What comes next is said here. `taken` tells each pull request of the lot
@@ -1181,7 +1185,22 @@ alone)
 
 push)
   git rev-parse HEAD > "$STATE/lot.head"
-  git push -q --force-with-lease origin "$BRANCH" 2>&1 | tail -1; date -u '+pushed %H:%M:%S'; date +%s > "$STATE/lot.pushed" ;;
+  # "pushed" is said of what GitHub has, and of nothing else. Until 11
+  # December 2026 this was `git push … | tail -1; date '+pushed %H:%M:%S'`:
+  # the status was tail's, and the word was printed whatever git had said.
+  # That night a push of Junco's was refused (its checkout had no
+  # remote-tracking ref of the branch, so the lease had nothing to compare
+  # with), the tool said "pushed", and the lot was announced on the board
+  # as in test with no run behind it; Junco found it by asking the remote
+  # (#219, 7608642708). So the remote is asked here: status 7 and "NOT
+  # pushed" unless the branch there is this head.
+  pushout="$(git push -q --force-with-lease origin "$BRANCH" 2>&1)"; pushrc=$?
+  there="$(timeout 40 git ls-remote origin "refs/heads/$BRANCH" 2>/dev/null | cut -f1)"
+  if [ "$pushrc" != 0 ] || [ "$there" != "$(cat "$STATE/lot.head")" ]; then
+    echo "NOT pushed: git push ended with status $pushrc and GitHub has ${there:-nothing} as $BRANCH, where the lot's head is $(cat "$STATE/lot.head"): $(echo "$pushout" | tail -1 | cut -c1-200)"
+    exit 7
+  fi
+  date -u '+pushed %H:%M:%S'; date +%s > "$STATE/lot.pushed" ;;
 
 lot)
   [ -s "$STATE/lot.head" ] || { echo "no lot"; exit 4; }
@@ -1970,6 +1989,15 @@ note)
   # another task or to close. It had the whole work in it, 736 lines, and
   # nothing here had looked. (Not asked of the board, nor of a pull request
   # that is no longer open.)
+  #
+  # And a note has a text. On 11 December 2026 the script that was to write
+  # the note on #1000 failed one line before, the file was not there, and
+  # this posted "Lander: " and nothing else on a pull request that was about
+  # to be sent back (mended by hand 35 seconds later).
+  if [ ! -s "${2:-}" ] || ! grep -q '[^[:space:]]' "$2"; then
+    echo "note: nothing is posted. ${2:-no file} is not there or has nothing in it" >&2
+    exit 3
+  fi
   if [ "$1" != "$BOARD" ] && [ -z "${WATCH_UNREAD:-}" ]; then
     h="$(timeout 30 gh pr view "$1" --json headRefOid,state --jq 'select(.state == "OPEN") | .headRefOid')"
     if [ -n "$h" ] && [ "$(cat "$STATE/read/$1" 2>/dev/null)" != "$h" ]; then

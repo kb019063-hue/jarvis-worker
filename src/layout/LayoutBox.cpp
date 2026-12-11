@@ -3062,6 +3062,11 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             return inline_block_baseline(*fragment.box);
         }
         if (fragment.is_text && fragment.style) {
+            // A `font-size: 0` text fragment has no ink and no baseline of its
+            // own: substituting a 16px face for it gave a line holding a 7.5
+            // high picture an ascent of 15.54, which put the picture at the
+            // top of a 15.54 line where Chromium makes the line 10 high.
+            if (fragment.style->font_size <= 0.0f) return std::nullopt;
             return text_baseline(*fragment.style);
         }
         return std::nullopt;

@@ -403,10 +403,6 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         return longest_word_width(box.text, bs);
     }
 
-    if (box.box_type == BoxType::ImageNode) {
-        if (bs.width >= 0.0f) return bs.width;
-        return 0.0f;
-    }
 
     // A definite maximum clamps the contribution of this box to its
     // parent's intrinsic size, not just the width it uses later in layout.

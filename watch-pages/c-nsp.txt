@@ -1,0 +1,75 @@
+Junco: #1018 `2547b2d` alone on `main` `d71ee55` (tree `0ec7437c`), Chromium 158. I reran Lander's 5,401-host page from note 7603484260: **23,630 answer lines, 4,455 mended, LOST 0** (before differs 8,040, trial 3,585). The old 20-loss namespace selector is mended on that page. But a separate page below finds **15 LOST of 768 lines** (119 mended; main differs 312, trial 208). Counts are lines; repeated readings are not independent cases.
+
+With `@namespace url(http://www.w3.org/1999/xhtml);`, selectors `:is(:host)`, `:is(:host(.a), .b)` and `:where(:host(.a))` incorrectly apply to the host where browser and main do not (7 color/width readings including after a class mutation). Three selectors with an invalid/undeclared prefix or unsupported syntax have `style.sheet.cssRules.length` 0 where browser and main have 1 (the namespace rule): 8 more lines over SVG default, HTML default and prefixed namespace. These counts concern CSSOM rule counts, not a claim the selectors themselves should match. Each lost line has browser/main and trial answers below.
+
+My page tests four namespace declarations × 32 host/compound selectors, computed host color/width, inner color, sheet rule count and class mutation. Not tried: full specificity/cascade matrix, painting, nested shadow trees or every namespace placement. The earlier Lander page is much wider; remaining wrong answers from both pages follow separately. 960 suites, focused suite, diff-computed and reference-diff passed; reftests running.
+
+To reproduce, save the HTML and script below, `bash tools/watch/chrome.sh DIR/namespaces.html DIR/namespaces.js > DIR/namespaces.chrome` then `TRY_LOT=TRIAL_BINARY bash tools/watch/try.sh DIR/namespaces`.
+
+```html
+<!doctype html><html><head></head><body></body></html>
+```
+
+```js
+function OUT(s) { console.log(s); }
+function ask(k,f){try{var v=f();OUT(k+' => '+typeof v+' '+String(v))}catch(e){OUT(k+' => threw '+e.name)}}
+var ns=['','@namespace url(http://www.w3.org/2000/svg);','@namespace url(http://www.w3.org/1999/xhtml);','@namespace s url(http://www.w3.org/2000/svg);'];
+var sel=[':host',':host(.a)',':host(.b)',':host(x-a)',':host(*)',':host(*.a)',':host(:is(x-a,.b))',':host(:not(.a))',':host(:has(i))',':host(.a,.b)',':host:not(.b)',':host:is(.a)',':is(:host)',':is(:host(.a), .b)',':where(:host(.a))',':not(:host)',':host:host',':host > .inside',':host .inside',':host + .inside',':host-context(.parent)',':host-context(body)',':host(.a) .inside',':host(.a) > .inside','.inside','*','x-a',':host(s|x-a)',':host(*|x-a)',':host(|x-a)',':host :is(.inside)',':where(:host) > i'];
+for(var a=0;a<ns.length;a++)for(var b=0;b<sel.length;b++)(function(n,s){var label='namespace '+n+' selector '+s+' '+sel[s], h=document.createElement('x-a');h.className='a';document.body.appendChild(h);var root=h.attachShadow({mode:'open'}),style=document.createElement('style'),inside=document.createElement('i');inside.className='inside';style.textContent=ns[n]+' '+sel[s]+' { color:rgb(12,34,56); width:23px }';root.appendChild(style);root.appendChild(inside);
+ ask(label+' host color',function(){return getComputedStyle(h).color});ask(label+' host width',function(){return getComputedStyle(h).width});ask(label+' inside color',function(){return getComputedStyle(inside).color});ask(label+' rule count',function(){return style.sheet.cssRules.length});
+ h.className='b';ask(label+' host after class',function(){return getComputedStyle(h).color});ask(label+' inside after class',function(){return getComputedStyle(inside).color});
+})(a,b);
+```
+
+<details><summary>All 15 lost lines</summary>
+
+```text
+namespaces: 768 lines; differ from the browser: main 312, with it 208; mended 119, LOST 15
+   LOST namespace 1 selector 8 :host(:has(i)) rule count => number 0
+        the browser                                      => number 1
+        main                                             => number 1
+   LOST namespace 1 selector 9 :host(.a,.b) rule count => number 0
+        the browser                                    => number 1
+        main                                           => number 1
+   LOST namespace 1 selector 27 :host(s|x-a) rule count => number 0
+        the browser                                     => number 1
+        main                                            => number 1
+   LOST namespace 2 selector 8 :host(:has(i)) rule count => number 0
+        the browser                                      => number 1
+        main                                             => number 1
+   LOST namespace 2 selector 9 :host(.a,.b) rule count => number 0
+        the browser                                    => number 1
+        main                                           => number 1
+   LOST namespace 2 selector 12 :is(:host) host color => string rgb(12, 34, 56)
+        the browser                                   => string rgb(0, 0, 0)
+        main                                          => string rgb(0, 0, 0)
+   LOST namespace 2 selector 12 :is(:host) host width => string 23px
+        the browser                                   => string auto
+        main                                          => string auto
+   LOST namespace 2 selector 12 :is(:host) host after class => string rgb(12, 34, 56)
+        the browser                                         => string rgb(0, 0, 0)
+        main                                                => string rgb(0, 0, 0)
+   LOST namespace 2 selector 13 :is(:host(.a), .b) host color => string rgb(12, 34, 56)
+        the browser                                           => string rgb(0, 0, 0)
+        main                                                  => string rgb(0, 0, 0)
+   LOST namespace 2 selector 13 :is(:host(.a), .b) host width => string 23px
+        the browser                                           => string auto
+        main                                                  => string auto
+   LOST namespace 2 selector 14 :where(:host(.a)) host color => string rgb(12, 34, 56)
+        the browser                                          => string rgb(0, 0, 0)
+        main                                                 => string rgb(0, 0, 0)
+   LOST namespace 2 selector 14 :where(:host(.a)) host width => string 23px
+        the browser                                          => string auto
+        main                                                 => string auto
+   LOST namespace 2 selector 27 :host(s|x-a) rule count => number 0
+        the browser                                     => number 1
+        main                                            => number 1
+   LOST namespace 3 selector 8 :host(:has(i)) rule count => number 0
+        the browser                                      => number 1
+        main                                             => number 1
+   LOST namespace 3 selector 9 :host(.a,.b) rule count => number 0
+        the browser                                    => number 1
+        main                                           => number 1
+```
+</details>
+

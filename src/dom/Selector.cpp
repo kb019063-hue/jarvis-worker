@@ -959,13 +959,18 @@ struct SelectorMatcher {
     /// is the document's, which has no host (CSS Scoping 1 §4).
     const Element* tree_host{nullptr};
 
-    /// Whether the compound names the host — the only compound that may
-    /// cross the shadow boundary to reach it.
-    static bool compound_names_host(const Compound& compound) {
-        for (const auto& pseudo : compound.pseudos) {
-            if (pseudo.kind == Pseudo::Host) return true;
-        }
-        return false;
+    /// Whether the compound may be about the host at all, and answers it:
+    /// the judgment #1018 made for a rule that ends at the host
+    /// (`SelectorList::host_question_compound` — every part of the compound
+    /// is a `:host`-family part or an `:is`/`:where`/`:not` judged branch by
+    /// branch the same way, and at least one family part answers
+    /// `element`). The browser refuses the compound outright otherwise — a
+    /// class, an id, an attribute, a type, a `*`, any other pseudo-class
+    /// beside `:host` (`:host.c`, `*:host`, `x-a:host` style nothing) — so
+    /// nothing may cross the shadow boundary for it either.
+    static bool compound_answers_host(const Compound& compound, const Element& element) {
+        bool names = false;
+        return SelectorList::host_question_compound(compound, element, names) == 2 && names;
     }
 
     bool match_list(const SelectorList& list, const Element& element) const {
@@ -1020,7 +1025,7 @@ struct SelectorMatcher {
                 // browser (`body :host b` matches nothing in either).
                 const Element* parent = parent_element(element);
                 bool over = false;
-                if (!parent && !crossed && tree_host && compound_names_host(complex.compounds[index - 1])) {
+                if (!parent && !crossed && tree_host && compound_answers_host(complex.compounds[index - 1], *tree_host)) {
                     auto held = element.parent();
                     const auto* shadow = held ? dynamic_cast<const ShadowRoot*>(held.get()) : nullptr;
                     if (shadow && shadow->host().get() == tree_host) {
@@ -1056,7 +1061,7 @@ struct SelectorMatcher {
                 // a compound that names `:host` crosses to it (`x-a .inner`
                 // styles nothing from inside the tree); past the crossing the
                 // host is the ceiling, so the leftward walk ends here.
-                if (!crossed && keep && tree_host && compound_names_host(complex.compounds[index - 1])) {
+                if (!crossed && keep && tree_host && compound_answers_host(complex.compounds[index - 1], *tree_host)) {
                     const auto* shadow = dynamic_cast<const ShadowRoot*>(keep.get());
                     if (shadow && shadow->host().get() == tree_host) {
                         return match_complex(complex, index - 1, *tree_host, anchor, subject_is_pseudo_element, true);

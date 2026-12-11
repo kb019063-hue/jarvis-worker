@@ -95,6 +95,29 @@ TEST(the_rest_of_the_host_cascade) {
         ok('the query finds the crossed match', rn.querySelectorAll(':host .inner').length, 1);
         ok('closest crosses nothing', dn.closest(':host'), null);
         ok('a query from the document has no tree', document.querySelectorAll(':host').length, 0);
+
+        // ---- the watch's seventh take: a compound the browser refuses for
+        // the host crosses nothing, however it is asked — the judgment the
+        // host rule asks (every part a :host-family part or an
+        // :is/:where/:not judged branch by branch, one family part
+        // answering) is asked at the crossing too. ----
+        var r12 = treer('n12', ':host.c .inner { color: rgb(6,0,0) }');
+        r12.h.setAttribute('data-a', '1');
+        ok('a class beside the host refuses the compound', getComputedStyle(r12.span).color, 'rgb(0, 0, 0)');
+        ok('and the query crosses nothing for it', r12.root.querySelectorAll(':host.c .inner').length, 0);
+        var r13 = treer('n13', ':host:not(.nomatch) b { color: rgb(6,1,0) }');
+        ok('so does a not of a class', getComputedStyle(r13.b).color, 'rgb(0, 0, 0)');
+        ok('and the matcher refuses it too', r13.b.matches(':host:not(.nomatch) b'), false);
+        ok('and closest crosses nothing for *:host', r13.b.closest('*:host > .inner > b'), null);
+        var r14 = treer('n14', 'x-a:host .inner { color: rgb(6,2,0) }');
+        ok('a type beside the host refuses it', getComputedStyle(r14.span).color, 'rgb(0, 0, 0)');
+        ok('the matcher refuses it too', r14.span.matches('x-a:host .inner'), false);
+        var r15 = treer('n15', ':host[data-a] .inner { color: rgb(6,3,0) }');
+        ok('an attribute beside the host refuses it', getComputedStyle(r15.span).color, 'rgb(0, 0, 0)');
+        var r16 = treer('n16', ':host:is(.c) .inner { color: rgb(6,4,0) }');
+        ok('an is of a class beside the host refuses it', getComputedStyle(r16.span).color, 'rgb(0, 0, 0)');
+        ok('the bare host compound still crosses', getComputedStyle(r6.span).color, 'rgb(5, 0, 0)');
+        ok('and the argument compound still follows the class', getComputedStyle(r8.span).color, 'rgb(5, 8, 0)');
     )JS");
     auto failures = js.eval("failures.join('; ')").to_string();
     if (!failures.empty()) std::fprintf(stderr, "FAILURES: %s\n", failures.c_str());

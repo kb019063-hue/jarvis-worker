@@ -32,3 +32,18 @@ an element nothing created, so its `eval` threw mid-way and the tail of that
 suite passed vacuously from the day it landed — a suite can be green while
 half its rows never run, and only a deliberate failing sentinel in the last
 row shows it.
+
+The crossing was also built twice. Its first gate was "the compound names the
+host" — any `:host` part anywhere in it — and the landing watch's two new
+pages (a refused compound, then a descendant, through the sheet and through
+the three script matchers) sent the head back at once: the browser does not
+ask whether a compound *names* the host, it asks whether the compound may be
+*about* the host — `:host.c`, `*:host`, `x-a:host`, `:host:not(.nomatch)` and
+23 more are refused outright, and on `main` they answered nothing only because
+nothing crossed at all. The gate is now the same judgment a rule that ends at
+the host already asked (`host_question_compound`), asked at the crossing, in
+the sheet and in the script matchers alike — and the same judgment lets the
+`:is(:host)` family cross, which the "names" gate missed. The lesson repeats:
+the browser's answer is measured, and the words of the spec's judgment ("a
+compound can be about the host only through …") are load-bearing — "names" and
+"is about" differ by exactly the 27 compounds the watch listed.

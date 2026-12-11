@@ -50,8 +50,7 @@ tracking, the same page answers in milliseconds.
 
 - the bounce-5 page (23,630 answer lines): `main` differs on 3,438, the mend
   mends 2,067 of them, nothing lost;
-- the namespaces page: `main` differs on 105, the mend mends 86, nothing lost
-  (the 19 it leaves are the † set's);
+- the namespaces page: `main` differs on 105, the mend mends 90, nothing lost;
 - the union page: 79 of 79 lines agree, including the ceiling probes
   (`body :host b`, `.outer :host b`, `div :host b`, `html :host b`,
   `body > :host b`, `body :host(.a) b`, `:host(body) b`, `:host b`,
@@ -60,6 +59,28 @@ tracking, the same page answers in milliseconds.
   this task asked for (`tests/suites/1053-the-rest-of-the-host-cascade.cpp`),
   whose rows hold the inheritance, the crossing, the ceiling, the argument and
   the query family to the browser's answers.
+
+## The seventh take: the crossing asks the host question
+
+The landing watch tried this phase's first head alone on `main` and sent it
+back: two new pages (a compound that names the host, then a descendant — 922
+lines lost) showed the crossing asking the wrong question. It asked whether
+the compound *names* the host — any `:host` part — and the browser asks
+whether the compound may be *about* the host at all: `:host.c`, `*:host`,
+`x-a:host`, `:host:not(.nomatch)` and 23 more compounds are refused outright
+by Chromium, and on `main` nothing crossed for them because nothing crossed at
+all. The crossing now asks the judgment #1018 made for a rule that ends at the
+host (`host_question_compound`: every part a `:host`-family part or an
+`:is`/`:where`/`:not` judged branch by branch the same way, at least one
+family part answering) — in the rule's sheet, `matches`, `closest` and
+`querySelectorAll` alike. The same judgment lets `:is(:host)`-family
+compounds cross where the first cut did not, which is why the mended counts
+rose past the bounce's (1,058 and 4,433 against its 810 and 4,424).
+
+Rerun on the mended head: `hde` 1,058 mended, LOST 0; `hin` 4,433 mended,
+LOST 0; `host`, `namespaces` as they were, LOST 0. The four standing pages
+without a shadow tree cannot move: the crossing is behind `tree_host`, which
+is null on them, and the suite run above pins the rest.
 
 ## What the suite also caught
 

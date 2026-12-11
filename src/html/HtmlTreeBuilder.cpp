@@ -43,16 +43,22 @@ const std::unordered_set<std::string>& formatting_tags() {
 /// parser is still inside it: `scripted_ark.dat` changes the `size` of a
 /// `<font>` after three of them were pushed and before a fourth arrives. The
 /// standard still counts the edited one as it was written, so the fourth makes
-/// three alike and the earliest goes. Duplicate attribute names have already
-/// been removed by the tokenizer, so sorting the (name, value) pairs is the
-/// "can be paired, order does not matter" comparison the standard asks for.
+/// three alike and the earliest goes. The token carries what was written,
+/// repeats of a name included (the element keeps the first of them), so the
+/// comparison is on the first of each name only, sorted — the "can be paired,
+/// order does not matter" comparison the standard asks for.
 bool same_noahs_ark_attributes(const HtmlToken& a, const HtmlToken& b) {
-    if (a.attributes.size() != b.attributes.size()) return false;
-    auto left = a.attributes;
-    auto right = b.attributes;
-    std::sort(left.begin(), left.end());
-    std::sort(right.begin(), right.end());
-    return left == right;
+    const auto first_of_each_name = [](const HtmlToken& token) {
+        std::vector<std::pair<std::string, std::string>> kept;
+        for (const auto& attribute : token.attributes) {
+            const bool seen = std::any_of(kept.begin(), kept.end(),
+                                          [&](const auto& pair) { return pair.first == attribute.first; });
+            if (!seen) kept.push_back(attribute);
+        }
+        std::sort(kept.begin(), kept.end());
+        return kept;
+    };
+    return first_of_each_name(a) == first_of_each_name(b);
 }
 
 const std::unordered_set<std::string>& implied_end_tags() {

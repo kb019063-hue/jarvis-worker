@@ -28,9 +28,12 @@ coercion, `return` lookup, the unchecked result, abrupt propagation.
   built-ins/Iterator/prototype/Symbol.dispose` —
   **0 → 6 of 6 (100%), 6 gained, 0 lost**.
 - **test262, whole suite:** the paired run over `annexB built-ins
-  language` with frozen binaries reads **39,078 → 39,084 of 47,967
+  language` with frozen binaries reads **39,079 → 39,085 of 47,967
   (81.5%), 6 gained, 0 lost**: the same 6 (the set diff against the
-  targeted run is empty). Recorded in `docs/metrics.json` (`make
+  targeted run is empty). First measured 39,078 → 39,084 against main
+  at `10e357f`; re-measured after merging main to `613d7334`, where
+  the new main reads 39,079 and the merged tree 39,085, the same 6
+  gained and 0 lost. Recorded in `docs/metrics.json` (`make
   metrics` republishes `t262.full`).
 - **Chromium 158 differential probe** (`/tmp/crd/probe.js`): typeof,
   name, length, prototype, the zero-argument call, nullish and

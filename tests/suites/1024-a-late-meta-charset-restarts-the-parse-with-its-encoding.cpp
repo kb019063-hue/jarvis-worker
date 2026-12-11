@@ -167,6 +167,88 @@ TEST(a_late_meta_charset_restarts_the_parse_with_its_encoding) {
               eval(page.js, "document.getElementById('a').search"), "?q=%C3%A4%C3%A9%C3%B9");
     }
 
+    // ---- the encodings the standard treats apart, asked as the trial asks ----
+    // Chromium 158's answers, held to byte for byte. A document whose
+    // encoding is UTF-16BE or UTF-16LE encodes its query in UTF-8 (the
+    // Encoding Standard's output-encoding rule: UTF-16 and `replacement`
+    // have no encoders); a character an encoding cannot carry is written as
+    // `&#N;` in the query, N the decimal code point; `new URL` takes no
+    // encoding override and is UTF-8 everywhere.
+    {
+        TestPage page;
+        page.document().set_character_set("UTF-16BE");
+        page.load("<!doctype html><html><head><title>t</title></head><body>"
+                  "<a id=a href=\"?q=\xc3\xa4\xc3\xa9\xc3\xb9\">l</a>"
+                  "<form id=f action=\"?q=\xc3\xa4\xc3\xa9\xc3\xb9\"></form></body></html>");
+        check("a UTF-16BE document encodes the query in UTF-8",
+              eval(page.js, "document.getElementById('a').search"), "?q=%C3%A4%C3%A9%C3%B9");
+        check("a UTF-16BE document's form encodes in UTF-8",
+              eval(page.js, "document.getElementById('f').action"),
+              page.document().url() + "?q=%C3%A4%C3%A9%C3%B9");
+    }
+    {
+        TestPage page;
+        page.document().set_character_set("UTF-16LE");
+        page.load("<!doctype html><html><head><title>t</title></head><body>"
+                  "<a id=a href=\"?q=\xc3\xa4\xc3\xa9\xc3\xb9\">l</a></body></html>");
+        check("a UTF-16LE document encodes the query in UTF-8",
+              eval(page.js, "document.getElementById('a').search"), "?q=%C3%A4%C3%A9%C3%B9");
+    }
+    {
+        TestPage page;
+        page.document().set_character_set("windows-1252");
+        page.load("<!doctype html><html><head><title>t</title></head><body><a id=a href=\"?q=x\">l</a></body></html>");
+        page.js.eval("document.getElementById('a').href = '?q=\\u2603'");
+        check("a character windows-1252 cannot carry is &#N; in the query",
+              eval(page.js, "document.getElementById('a').search"), "?q=%26%239731%3B");
+        page.js.eval("document.getElementById('a').href = '?q=\\u00e9'");
+        check("one it can carry is one byte", eval(page.js, "document.getElementById('a').search"), "?q=%E9");
+    }
+    {
+        TestPage page;
+        page.document().set_character_set("x-user-defined");
+        page.load("<!doctype html><html><head><title>t</title></head><body><a id=a href=\"?q=x\">l</a></body></html>");
+        page.js.eval("document.getElementById('a').href = '?q=\\u00e9'");
+        check("x-user-defined cannot carry é either",
+              eval(page.js, "document.getElementById('a').search"), "?q=%26%23233%3B");
+    }
+    {
+        TestPage page;
+        page.document().set_character_set("GBK");
+        page.load("<!doctype html><html><head><title>t</title></head><body><a id=a href=\"?q=x\">l</a></body></html>");
+        page.js.eval("document.getElementById('a').href = '?q=\\u00e9'");
+        check("GBK carries é in two bytes", eval(page.js, "document.getElementById('a').search"), "?q=%A8%A6");
+    }
+    {
+        TestPage page;
+        page.document().set_character_set("ISO-2022-JP");
+        page.load("<!doctype html><html><head><title>t</title></head><body><a id=a href=\"?q=x\">l</a></body></html>");
+        page.js.eval("document.getElementById('a').href = '?q=\\u00e9'");
+        check("ISO-2022-JP cannot carry é", eval(page.js, "document.getElementById('a').search"),
+              "?q=%26%23233%3B");
+    }
+    {
+        // `new URL` takes no encoding override: whatever the document's
+        // encoding, the constructor is UTF-8 — the browser's answer in every
+        // one of the seven.
+        TestPage page;
+        page.document().set_character_set("windows-1252");
+        page.load("<!doctype html><html><head><title>t</title></head><body></body></html>");
+        check("new URL is UTF-8 in a 1252 document",
+              eval(page.js, "new URL('?q=\\u00e9', document.baseURI).search"), "?q=%C3%A9");
+    }
+    {
+        // `replacement` cannot be asked in a page (its decoder replaces the
+        // page's every byte, so no script runs), but the rule is the same:
+        // its output encoding is UTF-8, and the query layer asks for it.
+        TestPage page;
+        page.document().set_character_set("replacement");
+        page.load("<!doctype html><html><head><title>t</title></head><body>"
+                  "<a id=a href=\"?q=\xc3\xa4\">l</a></body></html>");
+        check("a replacement document encodes the query in UTF-8",
+              eval(page.js, "document.getElementById('a').search"), "?q=%C3%A4");
+    }
+
     // ---- a script that has been reached refuses the change ----
     // The meta asks, but a script element follows it in the parse: a fresh
     // parse cannot keep what the script has executed and written, so there is

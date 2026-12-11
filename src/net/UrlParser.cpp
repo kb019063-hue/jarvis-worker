@@ -441,15 +441,22 @@ enum class State {
 // `url` in place, starting in that state. True unless the input is no URL
 // (or, with an override, cannot be that part).
 /// §4.4 query state, "percent-encode after encoding": the query's characters
-/// are first converted to bytes in `encoding` — an unencodable character
-/// becomes U+FFFD, and 0x1A where the encoding cannot carry that either —
-/// and the bytes are then percent-encoded with the query's set. The
-/// encoding is the caller's (HTML §"resolve a URL"'s override, the
-/// document's) only for a special URL that is not ws/wss, where the query
-/// state resets it to UTF-8; UTF-8 is the plain path this parser has always
-/// taken, whose percent-encoding already reaches every byte outside ASCII.
+/// are first converted to bytes in `encoding` — a character the encoding
+/// cannot carry is written as `&#N;` (percent-encoded) with N its decimal
+/// code point, the URL standard's own error form — and the bytes are then
+/// percent-encoded with the query's set. The encoding is the caller's (HTML
+/// §"resolve a URL"'s override, the document's) only for a special URL that
+/// is not ws/wss, where the query state resets it to UTF-8; UTF-8 is the
+/// plain path this parser has always taken, whose percent-encoding already
+/// reaches every byte outside ASCII. An encoding whose output encoding is
+/// UTF-8 (the Encoding Standard's rule for UTF-16BE, UTF-16LE and
+/// `replacement`, which have no encoders) encodes as UTF-8, which is what
+/// the browser answers in a UTF-16 document.
 std::string encode_query_after_encoding(std::string_view buffer, bool special, const std::string& scheme,
                                         EncodingId encoding) {
+    if (encoding == EncodingId::Utf16BE || encoding == EncodingId::Utf16LE || encoding == EncodingId::Replacement) {
+        encoding = EncodingId::Utf8;
+    }
     const bool special_scheme = is_special_scheme(scheme);
     if (encoding == EncodingId::Utf8 || !special_scheme || scheme == "ws" || scheme == "wss") {
         return encode(buffer, special ? EncodeSet::SpecialQuery : EncodeSet::Query);
@@ -476,7 +483,10 @@ std::string encode_query_after_encoding(std::string_view buffer, bool special, c
             code_point = ((lead & 0x1Fu) << 6) | (clean[i + 1] & 0x3Fu);
         }
         if (!encode_code_point(encoding, code_point, bytes)) {
-            if (!encode_code_point(encoding, 0xFFFD, bytes)) bytes += '\x1A';
+            // The error form, already escaped: no character of it is in the
+            // query's set (`%`, digits and letters pass), so writing it into
+            // the bytes keeps it whole through the percent-encoding below.
+            bytes += "%26%23" + std::to_string(code_point) + "%3B";
         }
         i += len;
     }

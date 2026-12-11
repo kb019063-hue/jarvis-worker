@@ -29,7 +29,17 @@ keeps the brace inside the value and retains comments at true EOF. The initial
 patch also exposed existing computed-style gaps for viewport units and
 percentage heights; EOF recovery excludes those until they can be resolved.
 Against the landing page's original main and Chromium, the revised change
-mends 2,630 lines and loses none of 17,157.
+mends 2,657 lines and loses none of 17,157.
+
+A second landing page showed that preserving `}` in `calc(1px + 2px } )`
+exposed a different permissive path: the old closed-calc fallback accepted it.
+After a stray rule-internal brace, the declaration parser now refuses that token
+inside non-custom `calc()` rather than allowing the fallback. The identifier is
+decoded as a token, so `c\\61 lc(...)` cannot bypass the guard; escaped braces,
+strings and comments are not turned into syntactic braces. The 20,035-line
+second page and a 3,781-line delimiter page both have zero losses against
+Chromium 158 and main `79575bf` with this change. Other pre-existing invalid
+closed calculations remain outside this bounded repair.
 
 Phase: `docs/phases/998-recovering-length-calculations-at-eof.md`.
 Task: `docs/tasks/973-an-unclosed-calc-is-dropped.md`.

@@ -32,6 +32,8 @@ struct TimerTask {
     std::chrono::steady_clock::time_point trigger_time;
     std::chrono::milliseconds interval{0};
     bool is_interval{false};
+    bool is_frame{false};           // requested by requestAnimationFrame
+    bool zero_delay{false};         // a timeout whose delay is 0 (the browser's immediate queue)
     TimerCallback callback;
     bool cancelled{false};          // clearTimeout/clearInterval was called
     bool consumed{false};           // a one-shot timer that has been picked up to run
@@ -65,6 +67,13 @@ public:
 
     uint32_t set_timeout(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots = {});
     uint32_t set_interval(TimerCallback cb, int interval_ms, std::vector<JsRootSet> roots = {});
+    /// A timer an animation frame is drawn on. It behaves as a one-shot timer
+    /// of `delay_ms`, and is counted apart from every other timer so that a
+    /// host can paint the page after a number of frames without knowing what
+    /// else the page's callbacks are doing (findings 1030 and 1049).
+    uint32_t set_animation_frame(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots = {});
+    /// How many animation frames have run on this loop.
+    size_t animation_frames_run() const;
     void clear_timer(uint32_t id);
 
     void post_task(std::function<void()> task, std::vector<JsRootSet> roots = {});
@@ -94,8 +103,10 @@ public:
     /// the microtask drain is allowed to nest.
     size_t spin_once();
 
-    /// The loop's clock: steady time plus however far run_until_idle() has
-    /// skipped ahead. Timers are scheduled and compared against this.
+    /// The clock a script sees: steady time plus however far run_until_idle()
+    /// has skipped ahead. performance.now(), Date and requestAnimationFrame's
+    /// argument read this, so a callback that measures its own work measures
+    /// real time.
     std::chrono::steady_clock::time_point now() const;
     /// How far the loop's clock runs ahead of real time.
     std::chrono::milliseconds clock_skew() const;
@@ -106,8 +117,28 @@ public:
     /// host (rendering a page once, running a script file) settles quickly and
     /// produces the same result every run. Returns the callbacks executed.
     /// `wall_limit` bounds the real time spent, for callbacks that are slow.
+    ///
+    /// Two limits bound work that would otherwise never end. `max_frames` is
+    /// how many animation frames the page gets: once they have run, a
+    /// requestAnimationFrame callback is no longer work, and the loop ends
+    /// when nothing else is due (an endless animation is painted at the frame
+    /// it reached). This is a count, so it is the same on every machine.
+    /// `max_turns_at_once` and `max_spinning` bound work that is always due at
+    /// once -- a chain of zero-delay timeouts, or of MessageChannel slices,
+    /// that never yields. Both must be reached: a page that waits 30 ms by
+    /// asking the clock in a loop of zero-delay timeouts runs tens of
+    /// thousands of turns in a few milliseconds, and a page that waits on a
+    /// slow fetch runs a few turns in hundreds of milliseconds, so a limit of
+    /// either kind alone cuts one of them, and only a page that does both is a
+    /// page that never ends (finding 1049).
+    ///
+    /// The budget is time the loop **skipped** waiting, never time a callback
+    /// spent running, so a slow callback cannot eat a page's settle.
     size_t run_until_idle(std::chrono::milliseconds budget, size_t max_callbacks = 100000,
-                          std::chrono::milliseconds wall_limit = std::chrono::seconds(10));
+                          std::chrono::milliseconds wall_limit = std::chrono::seconds(10),
+                          std::optional<size_t> max_frames = std::nullopt,
+                          std::optional<size_t> max_turns_at_once = std::nullopt,
+                          std::optional<std::chrono::milliseconds> max_spinning = std::nullopt);
 
     /// Waits for the next timer: by skipping the clock when `allow_skip` is set
     /// (see run_until_idle), otherwise by sleeping briefly.
@@ -116,11 +147,15 @@ public:
     void set_time_skipping(bool enabled) { m_time_skipping = enabled; }
     bool time_skipping() const { return m_time_skipping; }
 
-    bool has_pending_tasks() const;
+    /// Pending work: queued tasks, microtasks and live timers. With
+    /// `ignore_frames`, animation frames are not work — what the settle does
+    /// once the page has had the frames it was given.
+    bool has_pending_tasks(bool ignore_frames = false) const;
     size_t active_timer_count() const;
     /// How long until the next timer is due, measured on the loop's clock;
     /// zero when something is ready now, empty when nothing is scheduled.
-    std::optional<std::chrono::milliseconds> time_until_next(std::chrono::steady_clock::time_point now) const;
+    std::optional<std::chrono::milliseconds> time_until_next(std::chrono::steady_clock::time_point now,
+                                                             bool ignore_frames = false) const;
     std::optional<std::chrono::milliseconds> time_until_next() const { return time_until_next(now()); }
 
     void clear();
@@ -150,7 +185,9 @@ private:
     int m_turn_depth{0};
     std::atomic<int> m_script_depth{0};
     bool m_time_skipping{false};
+    std::chrono::steady_clock::time_point m_virtual_epoch{std::chrono::steady_clock::now()};
     std::chrono::milliseconds m_clock_skew{0};
+    size_t m_animation_frames_run{0};
 };
 
 } // namespace litebird

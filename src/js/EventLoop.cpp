@@ -68,12 +68,33 @@ uint32_t EventLoop::set_timeout(TimerCallback cb, int delay_ms, std::vector<JsRo
     TimerTask task;
     task.id = id;
     task.trigger_time = std::chrono::steady_clock::now() + m_clock_skew + std::chrono::milliseconds(std::max(0, delay_ms));
+    task.zero_delay = delay_ms <= 0;
     task.is_interval = false;
     task.callback = std::move(cb);
     task.sequence = m_next_sequence++;
     task.roots = std::move(roots);
     m_timers.push_back(std::move(task));
     return id;
+}
+
+uint32_t EventLoop::set_animation_frame(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    uint32_t id = m_next_id++;
+    TimerTask task;
+    task.id = id;
+    task.trigger_time = std::chrono::steady_clock::now() + m_clock_skew + std::chrono::milliseconds(std::max(0, delay_ms));
+    task.is_interval = false;
+    task.is_frame = true;
+    task.callback = std::move(cb);
+    task.sequence = m_next_sequence++;
+    task.roots = std::move(roots);
+    m_timers.push_back(std::move(task));
+    return id;
+}
+
+size_t EventLoop::animation_frames_run() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_animation_frames_run;
 }
 
 uint32_t EventLoop::set_interval(TimerCallback cb, int interval_ms, std::vector<JsRootSet> roots) {
@@ -266,7 +287,15 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
 
     // Timers fire in the order they come due, not the order they were set:
     // setTimeout(a, 20); setTimeout(b, 5) runs b first even when both are late.
+    //
+    // A zero-delay timeout is ahead of a delayed one that has come due while
+    // the script ran, which is the order a browser gives: setTimeout(a10, 10);
+    // burn(30); setTimeout(b0, 0) is `b0 a10`, not `a10 b0`, because a zero
+    // timeout is a task the browser may run at once and a delayed one is not.
+    // Without a clock of its own the loop got that for free, so it is spelled
+    // out here now that a timer's due time is real (finding 1049).
     std::stable_sort(due_timers.begin(), due_timers.end(), [](const TimerTask& a, const TimerTask& b) {
+        if (a.zero_delay != b.zero_delay) return a.zero_delay;
         if (a.trigger_time != b.trigger_time) return a.trigger_time < b.trigger_time;
         return a.sequence < b.sequence;
     });
@@ -284,6 +313,10 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
             }
         }
         if (!still_active || !dt.callback) continue;
+        if (dt.is_frame) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            ++m_animation_frames_run;
+        }
         QueuedCallback callback{dt.callback, dt.roots};
         run_callback(callback);
         executed_count++;
@@ -307,11 +340,13 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
     return executed_count;
 }
 
-bool EventLoop::has_pending_tasks() const {
+bool EventLoop::has_pending_tasks(bool ignore_frames) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_task_queue.empty() || !m_microtask_queue.empty()) return true;
     for (const auto& t : m_timers) {
-        if (!t.cancelled && !t.consumed) return true;
+        if (t.cancelled || t.consumed) continue;
+        if (ignore_frames && t.is_frame) continue;
+        return true;
     }
     return false;
 }
@@ -325,7 +360,8 @@ size_t EventLoop::active_timer_count() const {
     return count;
 }
 
-std::optional<std::chrono::milliseconds> EventLoop::time_until_next(std::chrono::steady_clock::time_point now) const {
+std::optional<std::chrono::milliseconds> EventLoop::time_until_next(std::chrono::steady_clock::time_point now,
+                                                                  bool ignore_frames) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_task_queue.empty() || !m_microtask_queue.empty()) {
         return std::chrono::milliseconds(0);
@@ -334,7 +370,11 @@ std::optional<std::chrono::milliseconds> EventLoop::time_until_next(std::chrono:
     std::optional<std::chrono::milliseconds> min_delay;
     for (const auto& t : m_timers) {
         if (t.cancelled || t.consumed) continue;
-        if (t.trigger_time <= now) {
+        if (ignore_frames && t.is_frame) continue;
+        // A zero-delay timeout is due at once whatever the clock says, so the
+        // loop never skips past it (and a zero timeout queued ahead of a
+        // delayed one keeps its place).
+        if (t.zero_delay || t.trigger_time <= now) {
             return std::chrono::milliseconds(0);
         }
         // Round up: a timer 0.4 ms away is not due yet.
@@ -356,18 +396,50 @@ void EventLoop::wait_for_work(bool allow_skip) {
 }
 
 size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_callbacks,
-                                 std::chrono::milliseconds wall_limit) {
-    const auto start = now();
+                                 std::chrono::milliseconds wall_limit,
+                                 std::optional<size_t> max_frames,
+                                 std::optional<size_t> max_turns_at_once,
+                                 std::optional<std::chrono::milliseconds> max_spinning) {
+    // What the budget is charged for: the loop time this call has skipped,
+    // and nothing else. Real time a callback spends is not settle time -- a
+    // 38 ms frame must not eat the 16 ms a page gets to settle -- which is
+    // also what makes a page settle to the same place on a slow machine and a
+    // fast one (finding 1049).
+    const auto skew_at_start = clock_skew();
     const auto wall_deadline = std::chrono::steady_clock::now() + wall_limit;
     size_t executed = 0;
+    const size_t frames_before = animation_frames_run();
+    size_t turns_at_once = 0;      // turns that ran without the loop waiting at all
+    std::optional<std::chrono::steady_clock::time_point> spinning_since;
     while (executed < max_callbacks && std::chrono::steady_clock::now() < wall_deadline) {
         executed += tick(now());
-        if (!has_pending_tasks()) break;
+        // The page has had the frames it was given: a requestAnimationFrame
+        // callback is no longer work, so an animation that never ends is
+        // painted where it reached instead of keeping the loop alive. What is
+        // still pending at once -- a zero-delay timeout, a MessageChannel
+        // slice -- still runs, as it would in a browser.
+        const bool frames_spent = max_frames && animation_frames_run() - frames_before >= *max_frames;
+        if (!has_pending_tasks(frames_spent)) break;
         const auto current = now();
-        auto wait = time_until_next(current);
+        auto wait = time_until_next(current, frames_spent);
         if (!wait) break;
-        if (wait->count() <= 0) continue;                // more work is due right now
-        const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(current - start);
+        if (wait->count() <= 0) {
+            // Work is due at once, and always will be if the page only ever
+            // re-arms itself that way. Both limits must be reached: many
+            // turns is what a page that waits by polling the clock does, and
+            // real time is what a page that waits on a slow fetch does, and
+            // either alone would cut a page that ends. A page that does both
+            // is a page that never ends (finding 1049).
+            if (!spinning_since) spinning_since = std::chrono::steady_clock::now();
+            const bool too_many_turns = max_turns_at_once && ++turns_at_once > *max_turns_at_once;
+            const bool too_long = !max_spinning ||
+                std::chrono::steady_clock::now() - *spinning_since >= *max_spinning;
+            if (too_many_turns && too_long) break;
+            continue;                                    // more work is due right now
+        }
+        turns_at_once = 0;
+        spinning_since.reset();
+        const auto spent = clock_skew() - skew_at_start;
         if (spent + *wait > budget) break;               // the next timer lies beyond the budget
         skip_time(*wait);
     }

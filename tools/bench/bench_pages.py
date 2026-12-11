@@ -32,6 +32,17 @@ Chromium did, cold. It does **not** say the page looks the same: this target
 times painting, it does not grade pixels, and `tools/real_pages/` records that
 the engine's frames are not pixel-identical to the reference's.
 
+A page that animates is painted at the first frame it reaches: the engine gives
+a page one animation frame, counted, so the page stops at the same place on a
+slow machine and a fast one. Work that is always due at once is stopped only
+when it has both run 20,000 turns and taken 250 ms -- a page that waits 30 ms by
+asking the clock runs the turns but not the time, a page waiting on a slow fetch
+runs the time but not the turns, and only a page that never yields does both.
+It says which limit ended it on stderr, and is named under the table. Its number is that frame against Chromium's screenshot after the load
+event, which is a few frames later in the same intro -- a comparison of opening
+a page, not of the same paint. A page the engine's 10 s *wall* limit stops is
+different: it was never opened, and gets no ratio.
+
 `--max-ratio N` turns the report into a check: the run fails when a page is
 slower than N times Chromium cold, and it fails **closed**. A page whose
 Chromium samples did not all run, a page the engine's wall limit stopped, and a
@@ -167,6 +178,29 @@ def chromium_run(node: str, reference: Path, url: str, runs: int, out_dir: Path,
         return None
 
 
+# The engine says two different things when it stops a one-shot host with
+# callbacks still due, and they mean different things to this tool. A wall
+# stop is a page that never got opened: the limit, not the page, and no ratio.
+# A cut-off is a page that animates: it was painted at the first frame it
+# reached, which is the work Chromium's screenshot is asked for, so its number
+# is reported -- and named in a line of its own, because it is a first frame
+# and not a load the page had finished.
+WALL_STOP = "the event loop was stopped after"
+# The two lines a settle that ran out of the work it was given says: one
+# animation frame's worth (a page that animates) and the turns-and-time pair
+# that stops work which is always due at once (a page that never yields).
+CUT_OFF = ("the page was painted after", "the page's callbacks were cut off")
+
+
+def engine_end(stderr: str) -> str:
+    """Which of the engine's limits ended a run: `wall`, `cut-off` or neither."""
+    if WALL_STOP in stderr:
+        return "wall"
+    if any(line in stderr for line in CUT_OFF):
+        return "cut-off"
+    return ""
+
+
 def gate_problems(rows: list[dict], max_ratio: float) -> list[str]:
     """What a gated run refuses. Every page must have a full comparison and be inside the limit.
 
@@ -226,11 +260,20 @@ def self_test() -> int:
         failures.append("a page the wall limit stopped fails the gate")
     if not gate_problems([], 1.5):
         failures.append("a gate over an empty table fails")
+    if engine_end("litebird: the page's callbacks were cut off after 20000 turns and 250 ms of work "
+                  "that was always due at once with more still due") != "cut-off":
+        failures.append("a turn-limit line is read as a page that never yields, not as a wall stop")
+    if engine_end("litebird: the page was painted after 1 animation frame(s)") != "cut-off":
+        failures.append("a frame-limit line is read as a first frame, not as a wall stop")
+    if engine_end("litebird: the event loop was stopped after 10 s of real time") != "wall":
+        failures.append("a wall-limit line is read as a wall stop")
+    if engine_end("") != "":
+        failures.append("a run that ended by itself reads as neither limit")
     for line in failures:
         print(f"FAIL: {line}", file=sys.stderr)
     if failures:
         return 1
-    print("self-test: 12 checks pass")
+    print("self-test: 16 checks pass")
     return 0
 
 
@@ -323,6 +366,7 @@ def main() -> int:
             own_runs, ref_runs = [], []
             ref_failed = 0
             stopped = False
+            cut_off = False
             for _ in range(args.runs):
                 elapsed, status, err = timed([binary, *page_args(args.sites, source, path),
                                               "--render-png", str(args.out / f"{name}.png"), str(page)],
@@ -336,7 +380,9 @@ def main() -> int:
                 # was asked for (a load event and a screenshot), so its
                 # milliseconds are reported and its ratio is not: 10 s is the
                 # limit, not the page.
-                stopped = stopped or "the event loop was stopped after" in err
+                end = engine_end(err)
+                stopped = stopped or end == "wall"
+                cut_off = cut_off or end == "cut-off"
                 own_runs.append(elapsed)
                 if reference:
                     got = chromium_run(node, reference, page_url(port, source, path),
@@ -374,6 +420,7 @@ def main() -> int:
             rows.append({"page": name, "source": source, "path": path, "html_bytes": html_bytes,
                          "engine_seconds": own, "engine_runs": own_runs,
                          "engine_stopped_at_wall_limit": stopped,
+                         "engine_callbacks_cut_off": cut_off,
                          "requested_runs": args.runs, "chromium_samples": len(ref_runs),
                          "chromium_failed_samples": ref_failed, "comparison_complete": complete,
                          "chromium_warm_failed": warm_failed,
@@ -404,6 +451,9 @@ def main() -> int:
         stopped = [r["page"] for r in rows if r["engine_stopped_at_wall_limit"]]
         if stopped:
             print(f"not compared (the engine's 10 s wall limit stopped them): {', '.join(stopped)}")
+        cut_off = [r["page"] for r in rows if r["engine_callbacks_cut_off"]]
+        if cut_off:
+            print(f"painted at the first frame it reached, the animation not run further: {', '.join(cut_off)}")
         partial = [r for r in rows if r["ratio"] and not r["comparison_complete"]]
         if partial:
             print(f"* the ratio is over fewer than the {args.runs} Chromium samples asked for")

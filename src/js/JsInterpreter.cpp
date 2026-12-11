@@ -1066,7 +1066,10 @@ void JsInterpreter::init_builtins() {
     JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms](const std::vector<JsValue>& args) {
         const JsValue callback = js_arg(args, 0);
         if (!callback.is_function()) js_throw_type_error("requestAnimationFrame: the callback is not a function");
-        uint32_t id = EventLoop::default_loop().set_timeout([callback, elapsed_ms]() {
+        // A frame is a timer of its own kind: a host that paints a page may
+        // give the page a number of frames and stop, which it cannot do by
+        // counting timeouts (findings 1030 and 1049).
+        uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms]() {
             callback.call({JsValue::make_number(elapsed_ms())});
         }, 16, {js_roots({callback})});
         return JsValue::make_number(id);

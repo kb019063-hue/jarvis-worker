@@ -128,4 +128,3 @@ argument throws before the second is ever converted. WebIDL's letter
 rounds first and would keep the sliver; the repository counts by the
 browser, and the mend holds whichever word wins, because `main` throws
 for these values today.
-

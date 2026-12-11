@@ -3,14 +3,18 @@
 // DomBindings.hpp for the design.
 
 #include "litebird/js/DomBindings.hpp"
+#include "litebird/css/CssParser.hpp"
+#include "litebird/css/StyleSheet.hpp"
 #include "litebird/js/DomLive.hpp"
 #include "litebird/dom/ProcessingInstruction.hpp"
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/xml/XmlDom.hpp"
 #include "litebird/dom/CustomElementRegistry.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <deque>
+#include <functional>
 #include <mutex>
 
 namespace litebird {
@@ -35,20 +39,11 @@ namespace dom {
 // at the end of input; CSS comments are whitespace wherever whitespace
 // stands (Phase 949: `not` used to be read as nothing, and any type or
 // feature the evaluator did not know matched).
-bool evaluate_media_query(const std::string& query) {
-    // The window the page asks about: the realm's viewport where there is
-    // one, the start-up screen where there is not. The device is this
-    // window too — there is no other screen behind it — and 800x600 is
-    // 4:3 exactly.
-    double window_w = 1024.0;
-    double window_h = 768.0;
-    {
-        Realm& realm = current_realm();
-        if (realm.alive && realm.document) {
-            window_w = realm.document->viewport_width();
-            window_h = realm.document->viewport_height();
-        }
-    }
+bool evaluate_media_query(const std::string& query, float viewport_width, float viewport_height) {
+    // All readers ask about the document viewport supplied by the caller.
+    // The same dimensions are used by media attributes and @media rules.
+    double window_w = viewport_width;
+    double window_h = viewport_height;
     const double k_window_w = window_w;
     const double k_window_h = window_h;
     const double k_device_w = window_w;
@@ -165,10 +160,34 @@ bool evaluate_media_query(const std::string& query) {
     // without a unit — a `calc()` of such lengths added and subtracted, or
     // the viewport units `vw`/`vh`/`vmin`/`vmax`. A `calc(` the text ends
     // inside is closed where the text ends.
-    auto parse_length = [&](const std::string& raw, double& out) {
+    std::function<bool(const std::string&, double&)> parse_length;
+    parse_length = [&](const std::string& raw, double& out) {
         const std::string text = strip_ascii_space(raw);
+        const std::string lower = ascii_lower(text);
         if (text.empty()) return false;
-        if (ascii_lower(text).rfind("calc(", 0) == 0) {
+        for (const std::string name : {"min", "max"}) {
+            const std::string prefix = name + "(";
+            if (lower.rfind(prefix, 0) != 0 || text.back() != ')') continue;
+            const std::string body = text.substr(prefix.size(), text.size() - prefix.size() - 1);
+            std::vector<double> values;
+            std::size_t start = 0;
+            int depth = 0;
+            for (std::size_t i = 0; i <= body.size(); ++i) {
+                if (i < body.size() && body[i] == '(') ++depth;
+                else if (i < body.size() && body[i] == ')') --depth;
+                if (i == body.size() || (body[i] == ',' && depth == 0)) {
+                    double value = 0;
+                    if (!parse_length(body.substr(start, i - start), value)) return false;
+                    values.push_back(value);
+                    start = i + 1;
+                }
+            }
+            if (values.empty()) return false;
+            out = name == "min" ? *std::min_element(values.begin(), values.end())
+                                 : *std::max_element(values.begin(), values.end());
+            return true;
+        }
+        if (lower.rfind("calc(", 0) == 0) {
             std::string body = text.substr(5);
             if (!body.empty() && body.back() == ')') body.pop_back();
             // else the text ends inside the calc: closed there.
@@ -193,6 +212,7 @@ bool evaluate_media_query(const std::string& query) {
                 double px = number;
                 if (unit == "px" || (number == 0 && unit.empty())) {
                 } else if (unit == "em" || unit == "rem") px = number * 16.0;
+                else if (unit == "ex" || unit == "ch") px = number * 8.0;
                 else if (unit == "pt") px = number * 96.0 / 72.0;
                 else if (unit == "in") px = number * 96.0;
                 else if (unit == "cm") px = number * 96.0 / 2.54;
@@ -222,6 +242,7 @@ bool evaluate_media_query(const std::string& query) {
         }
         if (unit == "px") { out = number; return true; }
         if (unit == "em" || unit == "rem") { out = number * 16.0; return true; }
+        if (unit == "ex" || unit == "ch") { out = number * 8.0; return true; }
         if (unit == "pt") { out = number * 96.0 / 72.0; return true; }
         if (unit == "in") { out = number * 96.0; return true; }
         if (unit == "cm") { out = number * 96.0 / 2.54; return true; }
@@ -389,8 +410,11 @@ bool evaluate_media_query(const std::string& query) {
             return MediaAnswer::Unknown;
         }
         if (name == "inverted-colors") {
-            if (bool_ctx) return MediaAnswer::True;
+            // This screen has no inverted-colors preference: the discrete
+            // value is `none`, while the boolean feature is false.
+            if (bool_ctx) return MediaAnswer::False;
             if (ascii_lower(value) == "none") return MediaAnswer::True;
+            if (ascii_lower(value) == "active") return MediaAnswer::False;
             return MediaAnswer::Unknown;
         }
         if (name == "forced-colors") {
@@ -449,7 +473,8 @@ bool evaluate_media_query(const std::string& query) {
             return compare(wanted, 0.0);
         }
         if (name == "grid") {
-            if (bool_ctx) return MediaAnswer::True;
+            // `grid` is discrete; a bare boolean context is not a value.
+            if (bool_ctx) return MediaAnswer::False;
             double wanted = 0;
             if (!parse_number(value, wanted)) return MediaAnswer::Unknown;
             if (wanted == 0) return MediaAnswer::True;
@@ -487,8 +512,9 @@ bool evaluate_media_query(const std::string& query) {
             return MediaAnswer::Unknown;
         }
         if (name == "scan") {
-            if (bool_ctx) return MediaAnswer::True;
-            if (ascii_lower(value) == "progressive") return MediaAnswer::True;
+            if (bool_ctx) return MediaAnswer::False;
+            const std::string v = ascii_lower(value);
+            if (v == "progressive" || v == "interlace") return MediaAnswer::False;
             return MediaAnswer::Unknown;
         }
         if (name == "environment-blending") {
@@ -737,6 +763,20 @@ bool evaluate_media_query(const std::string& query) {
                 if (!c.peek('(') && c.keyword("not")) {
                     return negate(eval_group_inner(read_group(c)));
                 }
+                if (!c.peek('(')) {
+                    const std::size_t saved = c.i;
+                    const std::string function_name = c.ident();
+                    if (!function_name.empty() && c.i < c.s.size() && c.s[c.i] == '(') {
+                        // A general-enclosed function is valid syntax but
+                        // unknown to this engine; retain its Unknown answer
+                        // so a true `or` sibling still matches.
+                        (void)read_group(c);
+                        return MediaAnswer::Unknown;
+                    }
+                    c.i = saved;
+                    c.failed = true;
+                    return MediaAnswer::False;
+                }
                 return eval_group_inner(read_group(c));
             };
             if (c.keyword("and")) {
@@ -771,17 +811,16 @@ bool evaluate_media_query(const std::string& query) {
     std::size_t start = 0;
     int depth = 0;
     bool any = false;
-    bool have = false;
     for (std::size_t j = 0; j <= trimmed.size(); ++j) {
         if (j == trimmed.size() || (trimmed[j] == ',' && depth == 0)) {
             const std::string alternative = strip_ascii_space(trimmed.substr(start, j - start));
             start = j + 1;
             if (alternative.empty()) {
                 // An empty alternative is `not all`: it does not match.
-                have = true;
                 continue;
             }
-            have = true;
+            const MediaQuery parsed = CssParser::parse_media_query_list(alternative, viewport_width, viewport_height);
+            if (parsed.syntax_invalid) continue;
             if (eval_condition_text(alternative) == MediaAnswer::True) {
                 any = true;
                 break;

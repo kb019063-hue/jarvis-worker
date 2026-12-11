@@ -1,23 +1,5 @@
 # `matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600
 
-**Done in Phase 949** ([phase](../phases/949-matchmedia-honours-not-only-and-refuses-the-unknown.md),
-[finding](../findings/949-not-was-read-as-nothing-and-everything-unknown-matched.md); the row struck by
-[#985](https://github.com/kb019063-hue/jarvis-worker/pull/985)): the landing watch's
-second matrix caught the constant window among what its first cut lost, and the evaluator behind
-`matchMedia` and a sheet's `media` asks the page's own viewport now — the realm's, the start-up screen only
-where there is no realm — so the three who ask (`matchMedia`, the sheet's `media` list, the `@media` the
-parser already answered) ask the same window the page is laid out in. The row's whole measured table answers
-as Chromium answers; the row's own probe, on `main` at `a7a3bcee`, at 800 by 600:
-
-```
-printf '<!doctype html><style media="(min-width: 900px)">#e{color:rgb(105,0,0)}</style><style media="(max-width: 850px)">#f{color:rgb(0,105,0)}</style><div id=e>ee</div><div id=f>ff</div>' > /tmp/vp.html
-printf 'console.log(innerWidth, matchMedia("(min-width: 900px)").matches, matchMedia("(max-width: 850px)").matches, getComputedStyle(document.getElementById("e")).color, getComputedStyle(document.getElementById("f")).color);' > /tmp/vp.js
-build/litebird --run-script /tmp/vp.js /tmp/vp.html     # 800 false true rgb(0, 0, 0) rgb(0, 105, 0)
-```
-
-Nothing is left of the row. What the table measured before, on 7 and 8
-December 2026:
-
 The page is laid out in a viewport 800px wide and 600px high: `innerWidth`
 and `innerHeight` say so, a block is 800 wide, and an `@media` rule is
 applied by that width in layout, in paint and in `getComputedStyle`. The
@@ -45,8 +27,13 @@ again on 8 December with Phase 870 reverted (#923):
 layout, and here it answers for a window the page does not have: the rules
 of the sheet say narrow and the script says wide.
 
-**Was still open before Phase 949:** every row but the first two and the
-ninth: one size, the viewport's, for the three who ask.
+**Fixed in Phase 924:** the document's default viewport is 800 by 600;
+`matchMedia` and media attributes use that document viewport, and `@media`
+computed-style evaluation uses the same dimensions. The 71-query Chromium
+158 regression trial includes exact width/height, range, media-attribute,
+computed-style, and paint checks: 0 lost cases on the PR tree. The focused
+suite also checks a resized 400 by 300 document so viewport-relative lengths
+are evaluated from the active viewport rather than a hard-coded size.
 
 How it was seen:
 
@@ -59,10 +46,10 @@ build/litebird --dump-paint /tmp/vp.html                # "ee" Color: #000000 (o
 
 ## Files
 
-`src/js/DomBindings.cpp` (`evaluate_media_query`, whose `min-width`,
-`max-width`, `min-height` and `max-height` are held against 1024 and 768),
-`src/js/DomStyleBindings.cpp` (`media_text_matches`, and the
-`viewport_width = 1024.0f` near line 4573), a suite of its own.
+`include/litebird/dom/Document.hpp` (the default viewport),
+`src/js/DomBindings.cpp` and `src/js/DomWindowBindings.cpp` (`matchMedia`),
+and `src/js/DomStyleBindings.cpp` (sheet media and `@media` computed-style
+matching). Regression coverage is in the Phase 924 suite.
 
 ## Described in
 

@@ -17,14 +17,15 @@
 // the query to a parser that knows fewer features than a browser. The
 // window the evaluator asks is the page's own viewport (the second watch
 // matrix demanded it: an exact width, a range and a `vw` are answered by
-// the window the page is in), so this suite's default pages answer a
-// 1024x768 window and block 4 mirrors the watch's 800x600 one; the two
+// the window the page is in), so this test pins 1024x768 explicitly and
+// block 4 mirrors the watch's 800x600 one; the two
 // watch matrices' other lines — the text ending inside a group or a
 // `calc(`, a comment, a `not` before a false feature — do not turn on the
 // window.
 TEST(matchmedia_honours_not_only_and_refuses_the_unknown) {
     using namespace litebird;
     TestPage page;
+    page.document().set_viewport_size(1024.0f, 768.0f);
     page.load("<!doctype html><html><head>"
               "<style>#p { color: rgb(0, 0, 255); }</style>"
               "<style media='not all'>#p { color: rgb(1, 1, 1); }</style>"

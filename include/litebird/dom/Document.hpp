@@ -370,8 +370,8 @@ private:
     bool m_is_html{true};
     bool m_xml_document_object{false};
 
-    float m_viewport_width{1024.0f};
-    float m_viewport_height{768.0f};
+    float m_viewport_width{800.0f};
+    float m_viewport_height{600.0f};
     float m_scroll_x{0.0f};
     float m_scroll_y{0.0f};
     LayoutUpdater m_layout_updater;

@@ -179,6 +179,12 @@ struct Declaration {
     bool important{false};
 };
 
+struct MediaRangeCondition {
+    std::string feature;
+    std::string op;
+    float value{0.0f};
+};
+
 struct MediaQuery {
     float max_width{-1.0f};
     float min_width{-1.0f};
@@ -191,26 +197,82 @@ struct MediaQuery {
     bool max_height_exclusive{false};
     bool negated{false};
     bool always_false{false};
+    /// A feature or value this engine cannot evaluate has the MQ unknown
+    /// result. It is not made true by `not`, but false AND unknown is false
+    /// and a true OR sibling still makes a condition true.
+    bool unknown_feature{false};
+    /// A malformed query is `not all`: unlike a valid false media type, it
+    /// cannot be made to match by a leading `not`.
+    bool syntax_invalid{false};
     int orientation{0}; // 0 = any, 1 = portrait, 2 = landscape
-    std::vector<MediaQuery> alternatives;
+    std::vector<MediaQuery> alternatives; // comma-separated media-query list
+    std::vector<MediaQuery> condition_and;
+    std::vector<std::vector<MediaQuery>> condition_or_groups;
+    std::vector<MediaRangeCondition> ranges;
+
+    enum class MatchState { False, True, Unknown };
+
+    MatchState state_single(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
+        if (syntax_invalid) return MatchState::False;
+        MatchState state = unknown_feature ? MatchState::Unknown : MatchState::True;
+        const auto and_with = [](MatchState a, MatchState b) {
+            if (a == MatchState::False || b == MatchState::False) return MatchState::False;
+            if (a == MatchState::Unknown || b == MatchState::Unknown) return MatchState::Unknown;
+            return MatchState::True;
+        };
+        if (always_false || (!media_type.empty() && media_type != "all" && media_type != type) ||
+            (max_width >= 0.0f && (max_width_exclusive ? viewport_w >= max_width : viewport_w > max_width)) ||
+            (min_width >= 0.0f && (min_width_exclusive ? viewport_w <= min_width : viewport_w < min_width)) ||
+            (max_height >= 0.0f && (max_height_exclusive ? viewport_h >= max_height : viewport_h > max_height)) ||
+            (min_height >= 0.0f && (min_height_exclusive ? viewport_h <= min_height : viewport_h < min_height)) ||
+            (orientation == 1 && viewport_h < viewport_w) ||
+            (orientation == 2 && viewport_w < viewport_h)) {
+            state = MatchState::False;
+        }
+        for (const auto& range : ranges) {
+            float actual = 0.0f;
+            if (range.feature == "resolution" || range.feature == "device-pixel-ratio") actual = 1.0f;
+            else if (range.feature == "width" || range.feature == "device-width") actual = viewport_w;
+            else if (range.feature == "height" || range.feature == "device-height") actual = viewport_h;
+            else if (range.feature == "aspect-ratio" || range.feature == "device-aspect-ratio")
+                actual = viewport_h > 0.0f ? viewport_w / viewport_h : 0.0f;
+            else if (range.feature == "color") actual = 8.0f;
+            else if (range.feature == "color-index" || range.feature == "monochrome") actual = 0.0f;
+            const bool pass = range.op == ">" ? actual > range.value :
+                              range.op == ">=" ? actual >= range.value :
+                              range.op == "<" ? actual < range.value :
+                              range.op == "<=" ? actual <= range.value : actual == range.value;
+            if (!pass) state = MatchState::False;
+        }
+        for (const auto& condition : condition_and) {
+            state = and_with(state, condition.state_single(viewport_w, viewport_h, type));
+        }
+        for (const auto& group : condition_or_groups) {
+            bool any_true = false;
+            bool any_unknown = false;
+            for (const auto& condition : group) {
+                const MatchState branch = condition.state_single(viewport_w, viewport_h, type);
+                any_true |= branch == MatchState::True;
+                any_unknown |= branch == MatchState::Unknown;
+            }
+            state = and_with(state, any_true ? MatchState::True :
+                                    any_unknown ? MatchState::Unknown : MatchState::False);
+        }
+        if (negated) {
+            if (state == MatchState::True) state = MatchState::False;
+            else if (state == MatchState::False) state = MatchState::True;
+        }
+        return state;
+    }
 
     bool matches_single(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
-        bool ok = true;
-        if (always_false) ok = false;
-        if (ok && !media_type.empty() && media_type != "all" && media_type != type) ok = false;
-        if (ok && max_width >= 0.0f && (max_width_exclusive ? (viewport_w >= max_width) : (viewport_w > max_width))) ok = false;
-        if (ok && min_width >= 0.0f && (min_width_exclusive ? (viewport_w <= min_width) : (viewport_w < min_width))) ok = false;
-        if (ok && max_height >= 0.0f && (max_height_exclusive ? (viewport_h >= max_height) : (viewport_h > max_height))) ok = false;
-        if (ok && min_height >= 0.0f && (min_height_exclusive ? (viewport_h <= min_height) : (viewport_h < min_height))) ok = false;
-        if (ok && orientation == 1 && viewport_h < viewport_w) ok = false;
-        if (ok && orientation == 2 && viewport_w < viewport_h) ok = false;
-        return negated ? !ok : ok;
+        return state_single(viewport_w, viewport_h, type) == MatchState::True;
     }
 
     bool matches(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
         if (!alternatives.empty()) {
             for (const auto& alt : alternatives) {
-                if (alt.matches_single(viewport_w, viewport_h, type)) return true;
+                if (alt.state_single(viewport_w, viewport_h, type) == MatchState::True) return true;
             }
             return false;
         }

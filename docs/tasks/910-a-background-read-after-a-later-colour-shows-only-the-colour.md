@@ -23,10 +23,14 @@ answered `none, none` for the image and two entries for every list where
 Chromium answers one. The collapse now refuses to write text that would not
 read back as the same longhands, and a list cut down to one entry computes like
 a single value (`left top` reads `0% 0%`). Measured on a 600-case board
-(10 background values x 10 overrides x 3 doors x importance, 13 answers each):
-**873 answers the base got wrong now agree with Chromium 158, and none the base
-got right disagree** (`tools/computed/background_override_probe.py` agrees on
-all 8 longhands in all 15 of its cases).
+(10 background values x 10 overrides x 3 doors x importance, 13 answers each)
+and on the Lander's `bgc` page (864 declarations asked 12 ways, 10,369 lines):
+**2,969 answers the base got wrong now agree with Chromium 158 on `bgc`, and
+none the base got right disagree**; the wide page reads 502 mended and none
+lost. Four shape faults were found and fixed on the way: a slash inside a
+colour function (`rgb(1 2 3 / 50%)`) taken for the position/size separator, an
+`image-set()` refused as an image, a two-keyword `background-repeat` refused,
+and `auto auto` not folded to `auto`.
 
 Still to do: the *computed shorthand text* Chromium writes for a multi-layer
 `background` is not the shape this reads back when a computed `url()` is in

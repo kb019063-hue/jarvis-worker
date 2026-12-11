@@ -3431,6 +3431,40 @@ std::string radius_from_corners(const std::string& top_left, const std::string& 
 // `allow_color` is false for every layer above it, and a colour written there
 // makes the layer unreadable rather than being dropped, so a declaration
 // written with a stray colour is not half-understood.
+// Is this component an image for `background-image`? `none`, a `url()`, a
+// gradient, an `image-set()` and the other `<image>` functions all are. The
+// test lived as three copies of "url( or gradient(" and so refused
+// `image-set("a.png" 1x)` -- the whole layer went with it, and the shorthand
+// read back empty where Chromium reads the image (finding 1000's send-back,
+// 11 December).
+bool is_repeat_keyword(const std::string& word) {
+    return one_of(word, {"repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round"});
+}
+
+// Two repeat keywords are one per axis; the pair folds to the single word that
+// says both where there is one (`repeat no-repeat` is `repeat-x`) and stays a
+// pair otherwise (`space round`). CSS Backgrounds 3 §2.3.
+std::string fold_repeat_pair(const std::string& first, const std::string& second) {
+    if (first == second && (first == "repeat" || first == "no-repeat")) return first;
+    if ((first == "repeat" && second == "no-repeat") || (first == "no-repeat" && second == "repeat")) {
+        return first == "repeat" ? "repeat-x" : "repeat-y";
+    }
+    return first + " " + second;
+}
+
+bool is_background_image_component(const std::string& lower_component) {
+    if (lower_component == "none") return true;
+    // `url(` with its bracket still open is an empty url, which both
+    // references serialise as `url("")` -- the value a declaration cut off
+    // inside the function is repaired to, and suite 865 pins. `url( "x" )` is
+    // that same open form, so the test is "starts with" and not "parses as a
+    // whole function".
+    if (lower_component.rfind("url(", 0) == 0) return true;
+    std::string function, arguments;
+    if (!split_function_token(lower_component, function, arguments)) return false;
+    return is_image_function(function);
+}
+
 bool background_layer(const std::string& layer, bool allow_color,
                       std::vector<std::pair<std::string, std::string>>& out) {
     const std::vector<std::string> parts = split_components(layer);
@@ -3439,6 +3473,7 @@ bool background_layer(const std::string& layer, bool allow_color,
     std::string orig = "padding-box", clip = "border-box", color = "transparent";
     std::vector<std::string> pos_tokens, size_tokens;
     bool after_slash = false, seen_img = false, seen_rep = false, seen_att = false, seen_color = false;
+    bool rep_is_pair = false;
     int seen_boxes = 0;
     for (std::size_t i = 0; i < parts.size(); ++i) {
         std::string part = parts[i];
@@ -3448,7 +3483,19 @@ bool background_layer(const std::string& layer, bool allow_color,
             continue;
         }
         if (!after_slash) {
-            const auto sl = part.find('/');
+            // The slash that separates a position from a size is outside every
+            // function: `rgb(1 2 3 / 50%)`, `hsl(120 100% 25% / 50%)` and
+            // `lab(50 10 10 / 0.5)` carry one of their own, and taking it for
+            // the separator made the colour unreadable and the layer's colour
+            // transparent (finding 1000's send-back, 11 December). Only a slash
+            // at the value's own bracket depth counts.
+            std::size_t sl = std::string::npos;
+            for (std::size_t k = 0, depth = 0; k < part.size(); ++k) {
+                const char c = part[k];
+                if (c == '(') ++depth;
+                else if (c == ')') { if (depth > 0) --depth; }
+                else if (c == '/' && depth == 0) { sl = k; break; }
+            }
             if (sl != std::string::npos && part.find("url(") == std::string::npos) {
                 const std::string left = part.substr(0, sl);
                 const std::string right = part.substr(sl + 1);
@@ -3471,13 +3518,21 @@ bool background_layer(const std::string& layer, bool allow_color,
             }
             continue;
         }
-        if (!seen_img && (pl == "none" || pl.rfind("url(", 0) == 0 || pl.find("gradient(") != std::string::npos)) {
+        if (!seen_img && is_background_image_component(pl)) {
             img = (pl == "none") ? "none" : canonicalize_css_value("background-image", part);
             seen_img = true;
-        } else if (!seen_rep && (pl == "repeat" || pl == "repeat-x" || pl == "repeat-y" ||
-                                 pl == "no-repeat" || pl == "space" || pl == "round")) {
+        } else if (!seen_rep && is_repeat_keyword(pl)) {
             rep = pl;
             seen_rep = true;
+        } else if (seen_rep && !rep_is_pair && is_repeat_keyword(pl) &&
+                   pl != "repeat-x" && pl != "repeat-y" && rep != "repeat-x" && rep != "repeat-y") {
+            // A second repeat keyword is the other axis (CSS Backgrounds 3
+            // §2.3): `repeat no-repeat` is `repeat-x`, `space round` stays as
+            // the pair. One repeat slot could not hold it, so the layer was
+            // refused and the whole shorthand read back empty -- the image
+            // with it (finding 1000's send-back, 11 December).
+            rep = fold_repeat_pair(rep, pl);
+            rep_is_pair = (rep.find(' ') != std::string::npos);
         } else if (!seen_att && (pl == "scroll" || pl == "fixed" || pl == "local")) {
             att = pl;
             seen_att = true;
@@ -8387,6 +8442,33 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         std::vector<std::string> repeated;
         for (std::size_t i = 0; i < count; ++i) repeated.push_back(values[i % values.size()]);
         return join_strings(repeated, ", ");
+    }
+    if (name == "background-size") {
+        // CSSOM folds a size whose two axes say the same thing into one:
+        // `auto auto` computes to `auto` and `10px 10px` to `10px` (CSS
+        // Backgrounds 3 §2.9), which is what Chromium 158 answers. Only the
+        // well-known keywords fold here; a length pair keeps its text even
+        // when the halves are equal, because the pairing rule is the
+        // browser's and this does not measure it (finding 1000's send-back,
+        // 11 December).
+        std::vector<std::string> folded;
+        for (const auto& item : split_top_level_commas(value)) {
+            const std::vector<std::string> axes = split_components(trim(item));
+            const std::string one = ascii_lower(trim(item));
+            if (axes.size() == 2 && ascii_lower(axes[0]) == ascii_lower(axes[1]) &&
+                one_of(ascii_lower(axes[0]), {"auto", "cover", "contain"})) {
+                folded.push_back(trim(axes[0]));
+            } else {
+                folded.push_back(trim(item));
+            }
+        }
+        if (folded.size() != split_top_level_commas(value).size()) return value;
+        bool changed = false;
+        const auto original = split_top_level_commas(value);
+        for (std::size_t i = 0; i < folded.size(); ++i) {
+            if (folded[i] != trim(original[i])) { changed = true; break; }
+        }
+        return changed ? join_strings(folded, ", ") : value;
     }
     if (name == "background-repeat") {
         // CSSOM's computed value for `background-repeat` is not the text that

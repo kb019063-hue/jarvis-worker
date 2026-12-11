@@ -8,8 +8,11 @@
 // face proves per-FD Private DICTs and Local Subrs (O's and S's whole
 // outlines live in FD 1's subroutines); Ahem, CID-keyed, rasterizes the
 // TrueType Ahem byte for byte across the printable ASCII range; a Font DICT
-// FontMatrix override doubles the ink box; and a refusal corpus refuses the
-// face instead of drawing from it -- the six malformed CID structures, 995's
+// FontMatrix override doubles the ink box; two Noto Sans CJK subsets
+// harvested in the world (real hints, real subroutines, FDSelect format 3)
+// rasterize within a pixel of fontTools' independent bounds for the same
+// glyph; and a refusal corpus refuses the face instead of drawing from it --
+// the six malformed CID structures, 995's
 // ROS-alone face, and the subr-bomb face, whose self-calling FD subroutine
 // cannot be run to its end and refuses the face whole, as the browser's
 // sanitizer refuses it.
@@ -119,6 +122,36 @@ TEST(cid_cff_webfonts_reach_the_glyph_pipeline) {
         const auto bw = face.rasterize_glyph('S', 20);
         const auto bc = cid.rasterize_glyph('S', 20);
         require(bw.coverage == bc.coverage, __LINE__);
+    }
+
+    // -- A face from the world. Two Noto Sans CJK Regular subsets harvested
+    // in the wild (the webfont sanitizer project's own corpus; Adobe/Google,
+    // Open Font License), CID-keyed with ROS, two Font DICTs with hinted
+    // Private DICTs (BlueValues, StemSnap, LanguageGroup), real local
+    // subroutines and FDSelect format 3. Their one cmap-mapped Hangul
+    // codepoint rasterizes within a pixel of the independent oracle --
+    // fontTools 4.69.1's charstring bounds for the same glyph, scaled by
+    // the pixel size -- and its advance is hmtx's. The five-glyph subset's
+    // other mapped codepoint is a glyph fontTools reads as outlineless, and
+    // it draws nothing here either. Before the Top DICT ignored the
+    // operators it does not read, both faces refused -- real Top DICTs
+    // carry Notice, FullName, XUID and the CID keys.
+    {
+        litebird::TrueTypeFont world;
+        require(world.load_memory(read("tests/font/1042-world-notocjk-subset.otf")), __LINE__);
+        const auto bw = world.rasterize_glyph(4514u, 100);
+        require(bw.coverage.size() > std::size_t(0), __LINE__);
+        require(std::labs(bw.bearing_x - 28) <= 2 && std::labs(bw.bearing_x + bw.width - 66) <= 2, __LINE__);
+        require(std::labs(bw.bearing_y - 44) <= 2 && std::labs(bw.bearing_y - bw.height - 30) <= 2, __LINE__);
+        require(std::fabs(bw.advance - 92.0) < 0.01, __LINE__);
+        litebird::TrueTypeFont world2;
+        require(world2.load_memory(read("tests/font/1042-world-notocjk-subset-2.otf")), __LINE__);
+        const auto bw2 = world2.rasterize_glyph(4514u, 100);
+        require(bw2.coverage == bw.coverage, __LINE__);
+        const auto empty = world2.rasterize_glyph(4447u, 100);
+        long ink_empty = 0;
+        for (const uint8_t v : empty.coverage) ink_empty += v;
+        require(ink_empty == 0, __LINE__);
     }
 
     // -- The refusal corpus refuses the face. --------------------------------

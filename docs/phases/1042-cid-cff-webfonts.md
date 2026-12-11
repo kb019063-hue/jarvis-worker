@@ -28,7 +28,11 @@ comment:
 - The Top DICT carries `ROS` (three SIDs), `CIDCount`, `FDArray` (offset to
   an INDEX of Font DICTs) and `FDSelect` (offset). FDArray and FDSelect are
   required; a face with ROS and neither refuses, as the 995 refusal fixture
-  — ROS alone — still does.
+  — ROS alone — still does. Operators the engine does not read are ignored
+  with their operands discarded, as TN 5176 section 4 asks: the first real
+  CID faces tried (two Noto Sans CJK subsets harvested in the wild, from
+  the webfont sanitizer project's own corpus) refused until this was true,
+  because real Top DICTs carry Notice, FullName, XUID and the CID keys.
 - Each Font DICT carries `Private [size, offset]` — table-relative, like the
   Top DICT's — with its own `Subrs` (relative to that Private DICT's own
   start), and may override the FontMatrix. Unknown operators (`FontName`,
@@ -53,6 +57,12 @@ comment:
   draws nothing, a known divergence from the browser that is #995's ground,
   not this slice's. The caps guard per FD, so a bomb in any FD is caught by
   its own depth.
+- Two of those world faces are fixtures (`tests/font/1042-world-notocjk-subset.otf`,
+  `-2.otf`; Adobe/Google, Open Font License): the suite grades their one
+  cmap-mapped Hangul codepoint within a pixel of fontTools 4.69.1's
+  charstring bounds for the same glyph — per-FD hinted Private DICTs, real
+  local subroutines and FDSelect format 3, all read from the wild — and
+  grades the outlineless glyph it maps as drawing nothing.
 - The face's bytes are reproducible: the generator pins the head dates
   FontBuilder would otherwise stamp with the build time, so every run
   writes the same bytes and a regenerated fixture diffs empty against the

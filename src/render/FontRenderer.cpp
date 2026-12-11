@@ -5206,7 +5206,12 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
                 sp = 0;
                 break;
             default:
-                return false;
+                // An operator this engine does not read is ignored with its
+                // operands discarded, as TN 5176 section 4 asks (real Top
+                // DICTs carry Notice, FullName, XUID, the CID keys -- none
+                // of which changes what the outlines draw).
+                sp = 0;
+                break;
         }
     }
     // A CID-keyed face keeps its Private DICTs in the FDArray's Font DICTs,

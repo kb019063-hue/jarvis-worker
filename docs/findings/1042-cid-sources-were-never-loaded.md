@@ -54,7 +54,13 @@ executes every glyph's charstring at load, and the first failure refuses
 the font whatever else the face could still draw. Every glyph's charstring
 of a CID-keyed face is validated at load for that reason; a name-keyed face
 keeps the 995 contract (its bomb fixture loads and the burning glyph draws
-nothing -- the browser refuses it, and that row is #995's ground). One tool
+nothing -- the browser refuses it, and that row is #995's ground). The
+first faces from the world tried here taught a second lesson: the Top DICT
+must ignore the operators it does not read (TN 5176 section 4), because
+real faces carry Notice, FullName, XUID and the CID keys, and refusing
+those refused both Noto Sans CJK subsets the sanitizer's own corpus
+harvests; with the operators ignored, both subsets load and their mapped
+glyph rasterizes within a pixel of fontTools' independent bounds. One tool
 limitation is recorded
 rather than hidden: fontTools 4.69.1 reads a Font DICT's FontMatrix operand
 but applies only the Top DICT's when drawing, so the matrix fixture is

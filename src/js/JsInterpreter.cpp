@@ -417,16 +417,24 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
     std::string text(html);
     // §13.2.6.5's change-the-encoding restart: when a meta the prescan window
     // never reached names another encoding and the document's confidence is
-    // tentative, the parse continues on the raw bytes re-decoded from the
-    // meta on — in place, so a script that has run is not run again and what
-    // it wrote stands. The transport label still comes first in the
-    // remainder's own determination, so a header keeps authority.
+    // tentative, the parse continues on the raw bytes re-decoded — from the
+    // meta on when a script has executed (in place: the script runs once and
+    // what it wrote stands), from the first byte when nothing has (the
+    // browser reads the page again in the asked encoding: the title before a
+    // late meta re-decodes with the rest). The transport label still comes
+    // first in the re-decode's own determination, so a header keeps authority.
     HtmlTreeBuilder::EncodingRestart encoding_restart;
     if (source_bytes) {
         const std::string document_encoding = document->character_set();
         const std::string transport(transport_charset);
-        encoding_restart = [source_bytes, &text, document_encoding, transport](std::size_t offset,
-                                                                              const std::string& pending) {
+        encoding_restart = [source_bytes, &text, document_encoding, transport,
+                            &deferred_scripts](std::size_t offset, const std::string& pending) {
+            if (offset == 0) {
+                // The rewind restart: the tree built so far is dropped whole,
+                // and the deferred scripts collected from it with it — the
+                // re-parse collects its own from the re-decoded text.
+                deferred_scripts.clear();
+            }
             std::string remainder;
             HtmlParser::redecode_remainder(*source_bytes, text, offset, document_encoding, transport, pending,
                                            remainder);

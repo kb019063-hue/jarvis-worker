@@ -69,6 +69,50 @@ TEST(the_encoding_restart_keeps_what_a_script_has_done) {
         check("it ran", eval(page.js, "document.documentElement.getAttribute('data-script')"), "ran");
     }
 
+    // ---- what stands before the asking meta re-decodes when nothing ran ----
+    // The browser reads the page again from its first byte in the asked
+    // encoding when no script has executed: the bytes read so far are not
+    // the same in both encodings, and nothing has run whose effects a
+    // rebuild would lose. The title before the meta re-decodes with the
+    // rest, and so does the paragraph before it.
+    {
+        const std::string raw = "<!doctype html><html><head><title>T" + body_bytes + "</title>" + filler + filler +
+                                late_meta + "</head><body><p id=b>b" + body_bytes + "</p></body></html>";
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(raw, "", "UTF-8"), raw);
+        check("the document's encoding changed", eval(page.js, "document.characterSet"), "windows-1252");
+        check("the title re-decoded", eval(page.js, "document.title"), "T\xc3\xa4\xc3\xa9\xc3\xb9");
+        check("the paragraph before the meta re-decoded", eval(page.js, "document.getElementById('b').textContent"),
+              "b\xc3\xa4\xc3\xa9\xc3\xb9");
+    }
+
+    // ---- the parse after a rewind is a whole parse ----
+    // The re-parsed page walks the same rules as a fresh parse: the stack's
+    // indexes of scope boundaries and special elements belong to the parse
+    // that is, not to the one that was dropped — the adoption agency asks
+    // them, and stale ones had it chase elements that were no longer open.
+    // A page whose asking meta sits inside nested elements, with a link
+    // after them, builds the shape the browser builds.
+    {
+        const std::string raw = "<!doctype html><html><head><title>t</title>" + filler + filler + late_meta +
+                                "</head><body><p id=b>b" + body_bytes + "</p>"
+                                "<div><div><span><meta charset=\"windows-1252\"></span></div></div>"
+                                "<p id=p>p" + body_bytes + "</p><a id=a name=n href=\"?q=" + body_bytes +
+                                "\">l</a><form></form><img></body></html>";
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(raw, "", "UTF-8"), raw);
+        check("the encoding changed", eval(page.js, "document.characterSet"), "windows-1252");
+        check("the meta sits in its span in its divs",
+              eval(page.js, "!!document.querySelector('div div span meta')"), "true");
+        check("one span, one link", eval(page.js,
+              "document.querySelectorAll('span').length + ' ' + document.querySelectorAll('a').length"), "1 1");
+        check("two paragraphs, one form, one image", eval(page.js,
+              "document.querySelectorAll('p').length + ' ' + document.querySelectorAll('form').length + ' ' + "
+              "document.querySelectorAll('img').length"), "2 1 1");
+        check("the link's query re-decoded", eval(page.js, "document.querySelector('a').getAttribute('href')"),
+              "?q=\xc3\xa4\xc3\xa9\xc3\xb9");
+    }
+
     // ---- what the script wrote before the meta is not parsed again ----
     // The written markup is part of the first parse's tree and the restart
     // continues after the meta, so the write's elements are there once — and

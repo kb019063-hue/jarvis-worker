@@ -48,6 +48,23 @@ sniffs where the browser has none:
   characters the raw bytes do not have, and the compare fails by exactly the
   number of carriage returns before the meta. Both sides normalise now.
 
+The landing session's trial of the finished phase found the deeper half of the
+root cause, in the partial restart itself: the browser does not keep what
+stands before a late meta when nothing has executed — it reads the page again
+from its first byte in the asked encoding (the standard's "change the
+encoding": the decoder changes on the fly only when the bytes read so far mean
+the same in both encodings; otherwise the page is read again from the start),
+so the title before the meta re-decodes and a `replacement` page comes out
+empty. Keeping the tree there lost 261 lines on 153 pages. The restart has two
+points now: the first byte when nothing has executed, and the tail after the
+asking meta when a script has — its effects cannot be rebuilt without running
+it again, which is the one thing a fresh parse cannot give. The first build of
+the rewind then scrambled the re-parsed page: the parse state was put back,
+but the stack's parallel indexes — where each open element sits, which of them
+bound a scope or is special — still belonged to the dropped parse, and the
+adoption agency chased a "furthest block" past the end of the fresh stack.
+The indexes go back with the rest.
+
 ## The fix
 
 The restart is in place: the builder carries a responder

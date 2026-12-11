@@ -14,15 +14,29 @@ Phase 1024 restarted by re-decoding the whole page and parsing it again, which
 cannot keep what a script has executed and written, so the builder refused the
 change once a script element had been reached. The restart is in place now:
 the builder carries `EncodingRestart`, a responder the byte-holder installs —
-it receives the offset just past the asking meta in the text being parsed and
-the asked encoding's canonical name, and answers the remainder as re-decoded
-text (empty for "no restart"). `pending_encoding_change` is gone. The parse
-loop checks, after every token, whether a meta's ask was answered, and when it
-was, swaps the tokenizer's remaining input for the answer and continues the
-same parse: the document, its open element stack, its forms and everything a
-script has run and written stand; only the text not yet tokenised changes. The
-ask is made at a meta's insertion — a void element, so the swap lands between
-tokens — and the fragment parse never asks, so its loop has no swap.
+it receives the offset the asked bytes begin at in the text being parsed and
+the asked encoding's canonical name, and answers the re-decoded text (empty
+for "no restart"). `pending_encoding_change` is gone. What the offset is, is
+what the browser keeps. A script that has executed pins what stands — its
+effects cannot be rebuilt without running it again — so the responder is asked
+for the bytes from the asking meta on, and the parse continues on the tail:
+the document, its open element stack, its forms and everything a script has
+run and written stand; only the text not yet tokenised changes. Nothing has
+executed: the browser reads the page again from its first byte — the bytes
+read so far are not the same in both encodings, so the title before a late
+meta re-decodes with the rest, and with the `replacement` encoding the
+document comes out empty — and the responder is asked for the whole page
+(offset zero), which the builder parses from the beginning:
+`restart_the_parse_from_the_beginning` drops the tree built so far whole and
+puts the parse state back to what the first token of a document parse finds —
+the modes, the stack of open elements and its parallel indexes (where each
+open element sits, which of them bound a scope or is special, how deep each
+is), the formatting list, the head and form pointers, the tokenizer's pending
+state. The parallel indexes matter: stale ones from the dropped parse had the
+adoption agency chase a "furthest block" past the end of the fresh stack, and
+the re-parsed page built scrambled. The ask is made at a meta's insertion — a
+void element, so the swap lands between tokens — and the fragment parse never
+asks, so its loop has no swap.
 
 ### 2. The swap-input setter copies what it is given (`include/litebird/html/HtmlTokenizer.hpp`, `src/html/HtmlTokenizer.cpp`)
 
@@ -77,11 +91,24 @@ and writes markup — the script runs once (`windows-1252:1` in the counter,
 (`äéù`, no replacement characters); a page whose script sits after the meta —
 the script's source reaches it re-decoded, it runs once, and the element
 stands in the head with the tail's text right behind it. The engine gives both
-answers now, and a CRLF copy of the first page answers the same, which is the
-normalised compare of §4. The suite asks both shapes, the write's placement,
-and the loads that keep Phase 1024's answers: no bytes (a fragment's only
-choice), a certain confidence, a header's authority, and the first of two late
-metas winning — the two-metas page is why the re-decode does not prescan.
+answers now, and a CRLF copy of each answers the same, which is the normalised
+compare of §4. The trial page of the return (`enc`, 471 pages as files of
+bytes, 28 questions a page, against Chromium 158 and `main`) went from 295
+lost to 37: the title and the markup length before a late meta re-decode on
+153 pages, the pre-meta paragraphs and the link's query with them, and the
+`replacement` pages give the browser's empty document — the rewind is what
+those wanted. The 37 that stay are the return's second kind: a meta in the
+body after a script, and one written by `document.write`, which the browser
+refuses and this engine takes by the family decision of Phase 1024 (a meta
+outside the head, where the standard leads and not the browser); the landing
+session decides whether the pattern grows. The suite asks both restart
+points: the script that runs once with its element and its write standing,
+the script whose source re-decodes, the write's placement, the title and the
+paragraph before a meta re-decoding when nothing has run, the whole-parse
+shape of a re-parsed page (the adoption agency's indexes), and the loads that
+keep Phase 1024's answers: no bytes (a fragment's only choice), a certain
+confidence, a header's authority, and the first of two late metas winning —
+the two-metas page is why the re-decode does not prescan.
 
 ### 6. What did not change
 

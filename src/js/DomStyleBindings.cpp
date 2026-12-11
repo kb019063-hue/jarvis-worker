@@ -243,7 +243,20 @@ bool normalize_length(const std::string& text, std::string& out) {
         // The echo is the folded, sorted form both references write (Phase 932,
         // include/litebird/css/Calc.hpp). A form that form does not cover keeps
         // the text as it was written.
-        if (!litebird::canonicalize_calc_folded(lower, out)) out = text;
+        if (!litebird::canonicalize_calc_folded(lower, out)) {
+            // A form the folded form does not cover is kept as written, unless
+            // a sign has whitespace after it where a term must begin: then it
+            // is no value of a length (`margin-top: calc( + 1px)`), and the
+            // declaration is invalid, as Chromium 158 has it. (Depth is not
+            // asked here: a calc() nested past the parser's limit keeps its text.)
+            // A var() or env() not yet replaced is not a number: the `-` of a
+            // custom property's name (`calc(var(--a) * 2)`) is no sign, so the
+            // check waits for the substituted text, which the computed value
+            // is checked by.
+            const bool unresolved = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
+            if (!unresolved && !litebird::calc_detail::operator_spacing_ok(lower)) return false;
+            out = text;
+        }
         return true;
     }
     if (is_function_value(lower, "var") || is_function_value(lower, "env")) {
@@ -533,9 +546,6 @@ bool font_variant_word(const std::string& lower, std::size_t& index) {
         {"discretionary-ligatures", 0}, {"no-discretionary-ligatures", 0},
         {"historical-ligatures", 0}, {"no-historical-ligatures", 0},
         {"contextual", 0}, {"no-contextual", 0},
-        {"no-contextual-alt", 0},
-        {"only-common-ligatures", 0}, {"only-discretionary-ligatures", 0},
-        {"only-historical-ligatures", 0}, {"only-contextual-alt", 0},
         {"historical-forms", 1},
         {"stylistic", 1}, {"styleset", 1}, {"character-variant", 1}, {"swash", 1},
         {"ornaments", 1}, {"annotation", 1},
@@ -564,13 +574,10 @@ bool font_variant_word(const std::string& lower, std::size_t& index) {
 int font_variant_group(std::size_t slot, const std::string& lower) {
     if (slot == 0) {
         if (lower == "none") return 0;
-        if (lower == "common-ligatures" || lower == "no-common-ligatures" ||
-            lower == "only-common-ligatures") return 1;
-        if (lower == "discretionary-ligatures" || lower == "no-discretionary-ligatures" ||
-            lower == "only-discretionary-ligatures") return 2;
-        if (lower == "historical-ligatures" || lower == "no-historical-ligatures" ||
-            lower == "only-historical-ligatures") return 3;
-        return 4; // contextual, no-contextual, and the -alt spellings
+        if (lower == "common-ligatures" || lower == "no-common-ligatures") return 1;
+        if (lower == "discretionary-ligatures" || lower == "no-discretionary-ligatures") return 2;
+        if (lower == "historical-ligatures" || lower == "no-historical-ligatures") return 3;
+        return 4; // contextual, no-contextual
     }
     if (slot == 1) {
         // Each functional is a group of its own (`stylistic(a) styleset(b)`
@@ -1878,7 +1885,11 @@ bool content_value_is_valid(const std::string& value, std::string& out) {
         if (open == std::string::npos || open == 0 || word.back() != ')') return false;
         if (!balanced_parens(word)) return false;
     }
-    out = value;
+    // The text a script writes back is the browser's serialisation of it, not
+    // the text it wrote: `url(img.png)` reads `url("img.png")` and a function's
+    // argument is lowercased, as `canonicalize_css_value` already does for the
+    // declarations this layer keeps whole (Chromium 158, and main's Phase 1056).
+    out = canonicalize_css_value("content", value);
     return true;
 }
 
@@ -1976,9 +1987,10 @@ bool normalize_count_list(const std::string& text, std::string& out);
 bool normalize_keyword_list(const std::string& text, std::string& out,
                             std::initializer_list<const char*> options);
 
-// Resolve adjacent string/attr runs around counters and quote keywords. Only
-// this complete, bounded grammar is rewritten: URLs, slash alternatives,
-// unknown tokens and unresolvable attr() expressions retain their old value.
+// Resolve adjacent string/attr runs around counters, quotes and plain URLs.
+// Relative URLs are not resolved against the current document base: that base
+// may have changed since the declaration was parsed. Slash alternatives,
+// unknown tokens, escaped URLs and unsupported attr() retain their old value.
 bool computed_content_mixed(const Element& element, const std::string& value, std::string& out) {
     std::string result, strings;
     bool separator = false;
@@ -2027,19 +2039,42 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
         } else if (value.compare(at, 5, "attr(") == 0) {
             if (!function_end(at + 4, at)) return false;
         } else {
-            bool counter = false;
+            bool counter = false, url = false;
+            std::string url_value;
             std::size_t open = at;
             if (value.compare(at, 8, "counter(") == 0) { counter = true; open = at + 7; }
             else if (value.compare(at, 9, "counters(") == 0) { counter = true; open = at + 8; }
-            if (counter) {
-                if (!function_end(open, at) || trim(value.substr(open + 1, at - open - 2)).empty()) return false;
+            else if (value.compare(at, 4, "url(") == 0) { url = true; open = at + 3; }
+            if (counter || url) {
+                if (!function_end(open, at)) return false;
+                const std::string argument = trim(value.substr(open + 1, at - open - 2));
+                if (counter && argument.empty()) return false;
+                if (url) {
+                    const bool quoted = argument.size() >= 2 &&
+                                        (argument.front() == '\'' || argument.front() == '"') &&
+                                        argument.back() == argument.front();
+                    const std::string inner = quoted ? argument.substr(1, argument.size() - 2) : argument;
+                    // Escaped/non-ASCII/whitespace-bearing URL syntax needs a
+                    // CSS URL-token parser, not the document URL parser.
+                    for (unsigned char c : inner) {
+                        if (c <= 0x20 || c >= 0x7f || c == '\\' || c == '\'' || c == '"' ||
+                            (!quoted && (c == '(' || c == ')'))) return false;
+                    }
+                    // Absolute addresses can be normalized without knowing a
+                    // declaration's original base; a relative address cannot.
+                    Url absolute;
+                    if (!inner.empty() && inner.front() != '#' && Url::parse(inner, nullptr, absolute))
+                        url_value = absolute.href();
+                    else url_value = inner;
+                }
             } else {
                 while (at < value.size() && ((value[at] >= 'a' && value[at] <= 'z') || value[at] == '-')) ++at;
                 const std::string token = value.substr(start, at - start);
                 if (!one_of(token, {"open-quote", "close-quote", "no-open-quote", "no-close-quote"})) return false;
             }
             if (!flush()) return false;
-            append(value.substr(start, at - start));
+            const std::string token = value.substr(start, at - start);
+            append(url ? "url(\"" + url_value + "\")" : token);
             separator = true;
             continue;
         }
@@ -3714,10 +3749,14 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         std::string style = "normal", weight = "normal", stretch = "normal";
         variant.assign(7, "normal");
         int filled = 0; // style 1, variant 2, weight 4, stretch 8: once each
+        std::size_t slots = 0;
         std::size_t at = 0;
         for (; at < parts.size(); ++at) {
             const std::string pl = ascii_lower(parts[at]);
-            if (pl == "normal") continue;
+            if (pl == "normal") {
+                if (++slots > 4) return false;
+                continue;
+            }
             int bit = 0;
             if (pl == "italic") { bit = 1; style = pl; }
             else if (pl == "oblique") {
@@ -3744,7 +3783,7 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
                     break;
                 }
             }
-            if (filled & bit) return false;
+            if ((filled & bit) || ++slots > 4) return false;
             filled |= bit;
         }
         if (at >= parts.size()) return false;
@@ -6547,6 +6586,10 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         const std::vector<std::string> variant(v.begin() + 1, v.begin() + 8);
         const std::string variant_text = font_variant_text(variant);
         if (variant_text.empty()) return std::string();
+        if (variant_text != "normal" && variant_text != "small-caps") return std::string();
+        for (std::size_t i = 13; i < v.size() && i <= 18; ++i) {
+            if (v[i] != font_reset_of(font_longhands()[i])) return std::string();
+        }
         std::string out;
         if (v[0] != "normal") out += v[0] + " ";
         if (variant_text != "normal") out += variant_text + " ";
@@ -7623,13 +7666,18 @@ double root_font_size(Realm& realm, const Element& element) {
 // The font size of an element, in px. The declared sizes from the element up
 // to the first that does not depend on its parent, and then back down: a
 // loop, because the chain is as long as the tree is deep.
+bool substitute_var_functions(Realm& realm, const Element& element, const Block& block,
+                              const std::string& value, int depth, std::string& out, bool merge_is_invalid = true);
+std::string substituted_declared_text(Realm& realm, const Element& at, const Block& source, const std::string& text);
+
 double font_size_px(Realm& realm, const Element& element, const Block* own = nullptr) {
     // A pseudo-element that inherits from nothing: its own declaration, if it
     // has one, against the initial 16px. No parent, no chain.
     if (own && own->orphan) {
         double own_size = 16;
         const Entry* declared = own->find("font-size");
-        const std::string text = declared ? ascii_lower(declared->value) : std::string();
+        const std::string text = declared ? ascii_lower(substituted_declared_text(realm, element, *own, declared->value))
+                                          : std::string();
         if (absolute_font_size(text, own_size)) return own_size;
         const bool in_rem = text.size() > 3 && text.compare(text.size() - 3, 3, "rem") == 0;
         return relative_font_size(text, 16, in_rem ? root_font_size(realm, element) : 16);
@@ -7691,7 +7739,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             }
             lower = std::string();
         } else {
-            lower = entry ? ascii_lower(entry->value) : std::string();
+            lower = entry ? ascii_lower(substituted_declared_text(realm, at, source, entry->value)) : std::string();
         }
         if (absolute_font_size(lower, size)) return true;
         chain.push_back(lower);
@@ -7724,7 +7772,8 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     if (own && own->orphan) {
         // No parent to step from: `bolder` and `lighter` step from 400.
         const Entry* declared = own->find("font-weight");
-        const std::string text = declared ? ascii_lower(declared->value) : std::string();
+        const std::string text = declared ? ascii_lower(substituted_declared_text(realm, element, *own, declared->value))
+                                          : std::string();
         if (text == "normal" || text == "initial") return 400;
         if (text == "bold") return 700;
         if (is_plain_number(text)) return std::strtod(text.c_str(), nullptr);
@@ -7739,7 +7788,8 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     // true when the walk ends there.
     const auto step = [&](const Block& source, const Element& at) -> bool {
         const Entry* entry = source.find("font-weight");
-        std::string lower = entry ? ascii_lower(entry->value) : std::string();
+        std::string lower = entry ? ascii_lower(substituted_declared_text(realm, at, source, entry->value))
+                                  : std::string();
         // An `all` written after a `font-weight` wins over it, and `revert`
         // asks the user-agent sheet -- where an `h1` is 700 -- rather than
         // stepping to the parent (finding 893: this path had no `all` in it
@@ -7943,7 +7993,11 @@ Found declared_in(const Block& block, const std::string& name, std::string& valu
     // `all` covers when it applies it, so an entry of this name that is still
     // here was written *after* the `all` and outranks it. Only with no entry
     // of its own does `all` answer.
-    if (const Entry* entry = block.find(name); entry && !entry->value.empty()) {
+    // An empty custom property is a value (CSS Variables 1 §2: the value may
+    // be empty), so the element's own `--a: ;` is what `var(--a)` finds, and
+    // it is not passed over for the inherited one. Any other empty value was
+    // dropped at parse time and is not here.
+    if (const Entry* entry = block.find(name); entry && (!entry->value.empty() || is_custom_property(name))) {
         value = entry->value;
         return Found::Yes;
     }
@@ -8177,6 +8231,121 @@ std::string absolute_url_tokens(Realm& realm, const Element& subject, const std:
     return out;
 }
 
+// The declared text `text` of a block, with its var() replaced where it was
+// declared. Empty when a var() is invalid: the walks that read raw declarations
+// (font-size, font-weight) take an empty text as the parent's value, which is
+// what an inherited property with an invalid value takes.
+std::string substituted_declared_text(Realm& realm, const Element& at, const Block& source, const std::string& text) {
+    if (ascii_lower(text).find("var(") == std::string::npos) return text;
+    std::string out;
+    if (!substitute_var_functions(realm, at, source, text, 0, out)) return std::string();
+    return trim(out).empty() ? std::string() : out;
+}
+
+// Whether a custom property is set on `element`, or inherited from an
+// ancestor: a declaration of the name that applies, even an empty one. An
+// empty custom property is set, so its fallback is not used.
+bool custom_property_is_set(Realm& realm, const Element& element, const Block& block, const std::string& name) {
+    if (block.find(name)) return true;
+    const Node* top = tree_root_of(element);
+    std::shared_ptr<Node> next;
+    std::shared_ptr<Node> keep;
+    for (const Element* at = parent_element_of(element, next); at; at = parent_element_of(*at, next)) {
+        keep = next;
+        Block above;
+        compute_block(realm, *at, above, top);
+        if (above.find(name)) return true;
+    }
+    return false;
+}
+
+// CSS Variables 1 §3: a `var()` is replaced during value computation, by the
+// custom property it names, computed on the element that declared the value,
+// or by its fallback when that property is not set. `out` is the text with
+// every `var()` replaced. False when a reference is not set and has no
+// fallback, which makes the value invalid at computed-value time.
+bool substitute_var_functions(Realm& realm, const Element& element, const Block& block,
+                              const std::string& value, int depth, std::string& out, bool merge_is_invalid) {
+    if (depth > 12) return false;
+    const std::string lower = ascii_lower(value);
+    // A var( that follows an ident, digit or `#` is part of another token
+    // (`1var(`, `#var(`), not a function, so it is not replaced (CSS Syntax 3 §4).
+    auto is_ident = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '#';
+    };
+    // The substituted tokens do not join the tokens written after the `)`: a
+    // word, number, `%`, `#` or `.` there is a token of its own (CSS Variables 1 §3),
+    // so `calc(1px + var(--a)px)` with `--a: 1` is invalid, as Chromium 158 has it.
+    auto joins_next = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '%' || c == '#' || c == '.';
+    };
+    out.clear();
+    std::size_t pos = 0;
+    while (true) {
+        std::size_t at = lower.find("var(", pos);
+        while (at != std::string::npos && at > 0 && is_ident(lower[at - 1])) at = lower.find("var(", at + 1);
+        if (at == std::string::npos) {
+            out.append(value, pos, std::string::npos);
+            return true;
+        }
+        out.append(value, pos, at - pos);
+        // The parenthesis that closes this var(, past any nested one.
+        const std::size_t open = at + 3;
+        std::size_t close = std::string::npos;
+        int nest = 0;
+        for (std::size_t i = open; i < value.size(); ++i) {
+            if (value[i] == '(') {
+                ++nest;
+            } else if (value[i] == ')' && --nest == 0) {
+                close = i;
+                break;
+            }
+        }
+        if (close == std::string::npos) {
+            // Never closed: the text stays as it was written.
+            out.append(value, at, std::string::npos);
+            return true;
+        }
+        // The name ends at the first comma outside parentheses; the rest is
+        // the fallback, which may itself hold commas.
+        std::size_t comma = std::string::npos;
+        nest = 0;
+        for (std::size_t i = open + 1; i < close; ++i) {
+            if (value[i] == '(') {
+                ++nest;
+            } else if (value[i] == ')') {
+                --nest;
+            } else if (value[i] == ',' && nest == 0) {
+                comma = i;
+                break;
+            }
+        }
+        const std::string name = trim(value.substr(open + 1, (comma == std::string::npos ? close : comma) - open - 1));
+        // A custom property is set when its computed value is not empty; a
+        // name that is not a custom property is never set.
+        const std::string text = name.rfind("--", 0) == 0
+                                     ? computed_value(realm, element, block, name, depth + 1)
+                                     : std::string();
+        const bool is_set = !text.empty() || (name.rfind("--", 0) == 0 &&
+                                              custom_property_is_set(realm, element, block, name));
+        std::string replaced;
+        if (is_set) {
+            if (!substitute_var_functions(realm, element, block, text, depth + 1, replaced, merge_is_invalid)) return false;
+        } else if (comma != std::string::npos) {
+            if (!substitute_var_functions(realm, element, block,
+                                          trim(value.substr(comma + 1, close - comma - 1)), depth + 1, replaced,
+                                          merge_is_invalid))
+                return false;
+        } else {
+            return false;
+        }
+        if (merge_is_invalid && close + 1 < value.size() && joins_next(value[close + 1]) && !trim(replaced).empty())
+            return false;
+        out += replaced;
+        pos = close + 1;
+    }
+}
+
 // `value` is what the cascade (or inheritance, or the table of initial
 // values) gave `subject` for `name`; it was declared on `from`, whose block
 // is `block`. This makes the computed value of it: an absolute colour, an
@@ -8208,6 +8377,23 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         std::vector<std::string> repeated;
         for (std::size_t i = 0; i < count; ++i) repeated.push_back(values[i % values.size()]);
         return join_strings(repeated, ", ");
+    }
+    if (name == "font-variant-ligatures") {
+        if (lower == "normal" || lower == "none") return lower;
+        std::string common, disc, hist, ctx_val;
+        for (const auto& tok : split_components(lower)) {
+            if (tok == "common-ligatures" || tok == "no-common-ligatures") common = tok;
+            else if (tok == "discretionary-ligatures" || tok == "no-discretionary-ligatures") disc = tok;
+            else if (tok == "historical-ligatures" || tok == "no-historical-ligatures") hist = tok;
+            else if (tok == "contextual" || tok == "no-contextual") ctx_val = tok;
+            else return value;
+        }
+        std::vector<std::string> ordered;
+        if (!common.empty()) ordered.push_back(common);
+        if (!disc.empty()) ordered.push_back(disc);
+        if (!hist.empty()) ordered.push_back(hist);
+        if (!ctx_val.empty()) ordered.push_back(ctx_val);
+        return ordered.empty() ? value : join_strings(ordered, " ");
     }
     if (name == "background-repeat") {
         // CSSOM's computed value for `background-repeat` is not the text that
@@ -8703,6 +8889,39 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         from = &element;
         from_block = &block;
     }
+    // A var() is replaced where the value was declared, by the custom property
+    // it names there. A reference to a property that is not set, with no
+    // fallback, makes the value invalid at computed-value time, and the
+    // property takes its initial value.
+    if (ascii_lower(value).find("var(") != std::string::npos) {
+        std::string substituted;
+        const bool valid = substitute_var_functions(realm, *from, *from_block, value, depth + 1, substituted,
+                                                    !is_custom_property(name));
+        // The substituted text is a value of the property like any other, so
+        // it is checked by the grammar a script's write is checked by (a margin
+        // takes one length, not two). An empty value is no value for a property
+        // other than a custom one.
+        std::string checked;
+        if (valid && is_custom_property(name)) {
+            value = substituted;
+        } else if (valid && !trim(substituted).empty() && normalize_value(name, substituted, checked, true)) {
+            value = checked;
+        } else {
+            // Invalid at computed-value time: an inherited property takes the
+            // parent's computed value, any other its initial value.
+            if (inherited) {
+                std::shared_ptr<Node> parent_keep;
+                if (const Element* parent = parent_element_of(element, parent_keep)) {
+                    Block parent_block;
+                    compute_block(realm, *parent, parent_block, tree_root_of(element));
+                    return computed_longhand(realm, *parent, parent_block, name, depth + 1);
+                }
+            }
+            value = initial_value(name);
+            from = &element;
+            from_block = &block;
+        }
+    }
     // Inherited currentcolor remains the keyword, not the parent's resolved
     // color; it resolves against the subject's color when read back.
     if ((name == "text-decoration-color" || name == "-webkit-text-fill-color" ||
@@ -8975,6 +9194,7 @@ struct GeneratedFont {
     std::string family;
     bool italic{false};
     bool kerning{true};
+    uint8_t ligature_flags{FontVariantLigatures::Normal};
     double line_height{20.0};
     bool wrap{true};
 };
@@ -8982,7 +9202,7 @@ struct GeneratedFont {
 double measure_generated(const GeneratedFont& font, const std::string& text) {
     if (text.empty()) return 0.0;
     return FontRenderer::instance().measure_text(text, static_cast<float>(font.size), font.weight, font.family,
-                                                 font.italic, font.kerning);
+                                                 font.italic, font.kerning, 5, true, false, font.ligature_flags);
 }
 
 /// The preferred minimum width of a text: its widest word, for a text that
@@ -9322,6 +9542,66 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         const std::string style = value("font-style");
         font.italic = style == "italic" || style == "oblique";
         font.kerning = value("font-kerning") != "none";
+        {
+            const std::string lig_val = ascii_lower(value("font-variant-ligatures"));
+            if (lig_val == "none") font.ligature_flags = FontVariantLigatures::None;
+            else if (!lig_val.empty() && lig_val != "normal") {
+                uint8_t mask = FontVariantLigatures::Normal;
+                std::istringstream iss(lig_val);
+                std::string tok;
+                while (iss >> tok) {
+                    if (tok == "common-ligatures") mask |= FontVariantLigatures::Common;
+                    else if (tok == "no-common-ligatures") mask &= static_cast<uint8_t>(~FontVariantLigatures::Common);
+                    else if (tok == "contextual") mask |= FontVariantLigatures::Contextual;
+                    else if (tok == "no-contextual") mask &= static_cast<uint8_t>(~FontVariantLigatures::Contextual);
+                    else if (tok == "discretionary-ligatures") mask |= FontVariantLigatures::Discretionary;
+                    else if (tok == "no-discretionary-ligatures") mask &= static_cast<uint8_t>(~FontVariantLigatures::Discretionary);
+                    else if (tok == "historical-ligatures") mask |= FontVariantLigatures::Historical;
+                    else if (tok == "no-historical-ligatures") mask &= static_cast<uint8_t>(~FontVariantLigatures::Historical);
+                }
+                font.ligature_flags = mask;
+            }
+            const std::string ffs = trim(value("font-feature-settings"));
+            if (!ffs.empty() && ascii_lower(ffs) != "normal") {
+                uint8_t en = 0u, dis = 0u;
+                bool ok = true;
+                std::size_t pos = 0;
+                while (pos < ffs.size()) {
+                    std::size_t comma = ffs.find(',', pos);
+                    if (comma == std::string::npos) comma = ffs.size();
+                    const std::string item = trim(ffs.substr(pos, comma - pos));
+                    pos = comma + 1u;
+                    if (item.empty() || (item.front() != '"' && item.front() != '\'')) { ok = false; break; }
+                    const std::size_t qend = item.find(item.front(), 1);
+                    if (qend == std::string::npos || qend - 1u != 4u) { ok = false; break; }
+                    const std::string tag = item.substr(1, 4);
+                    const std::string rest = ascii_lower(trim(item.substr(qend + 1u)));
+                    bool enabled = true;
+                    if (!rest.empty()) {
+                        if (rest == "0" || rest == "off") enabled = false;
+                        else if (rest == "1" || rest == "on") enabled = true;
+                        else if (std::all_of(rest.begin(), rest.end(), [](unsigned char c) { return std::isdigit(c); })) {
+                            enabled = std::any_of(rest.begin(), rest.end(), [](char c) { return c != '0'; });
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    uint8_t bit = 0u;
+                    if (tag == "liga" || tag == "clig") bit = FontVariantLigatures::Common;
+                    else if (tag == "calt") bit = FontVariantLigatures::Contextual;
+                    else if (tag == "dlig") bit = FontVariantLigatures::Discretionary;
+                    else if (tag == "hlig") bit = FontVariantLigatures::Historical;
+                    if (bit != 0u) {
+                        if (enabled) { en |= bit; dis &= static_cast<uint8_t>(~bit); }
+                        else { dis |= bit; en &= static_cast<uint8_t>(~bit); }
+                    }
+                }
+                if (ok) {
+                    font.ligature_flags = static_cast<uint8_t>((font.ligature_flags | en) & ~dis);
+                }
+            }
+        }
         const std::string white_space = value("white-space");
         font.wrap = white_space != "nowrap" && white_space != "pre";
         // `normal` is what the layout takes it for (LayoutBox.cpp).

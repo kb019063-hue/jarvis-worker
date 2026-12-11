@@ -20,17 +20,31 @@ A second reproduction sets `fillStyle` to a gradient, saves, defines an own
 still answers `'author'`; the HTML synchronizer erases the property. Own
 accessors and nonconfigurable own data properties reproduce this too.
 
-**Still open:** repair the HTML binding without changing restored native
-paint, invoking author setters, or erasing author shadows. Preserve empty
-stack semantics, nested stacks, explicit deletions, reset/resize boundaries,
-GC/lifetime, gradients and patterns. Phase 1043 fixes the separate offscreen
-path; its reference fixture keeps these HTML differences visible. Do not
-assume its offscreen mirror strategy must be copied without a wider trial.
+**Ordinary-owner restore repaired in Phase 1054**
+([phase](../phases/1054-html-restore-keeps-paint-and-shadows.md),
+[finding](../findings/1054-html-restore-reentered-paint-setters.md)). It writes
+only engine-owned mirror cells, does not reenter setters or mutate native
+paint, and preserves explicit own author definitions/deletions. Translucent
+fill/stroke, three gradient factories, patterns, empty/nested/capped native
+stacks, reset/resize stack clearing and saved-paint GC retention are covered.
+The offscreen path is unchanged.
+
+**Still open:** HTML `save`/`restore` remain bound to their construction owner
+for foreign receivers. Calls with foreign receivers or authored prototype
+state properties deliberately delegate to the original wrapper and can still
+rewrite translucent paint or remove author shadows. Repair these together
+with context interface/live-property semantics, not by throwing alone: a
+wider Phase 1054 cut lost two prototype/invalid-receiver answers main got
+right by coincidence. The committed prototype and receiver controls must
+lose nothing. General colour readback/setter validation, wide-gamut
+serialization and reset/resize preservation of explicit own author shadows
+also remain open. This row is not finished.
 
 ## Files
 
 `src/js/DomHtmlBindings.cpp`, `tests/canvas/1043-restored-paint.js` (reference
-questions; add a new phase's own suite and fixture).
+questions), `tests/suites/1054-html-restore-keeps-paint-and-shadows.cpp`,
+`tests/canvas/1054-{html-restore,html-receivers,prototype-controls}.{html,js}`.
 
 ## Described in
 
@@ -41,6 +55,7 @@ HTML Canvas 2D drawing-state stack and Web IDL property shadowing.
 ## Note
 
 Run `python3 tests/canvas/check_1043.py --main MAIN --candidate CANDIDATE`.
+Also run `tests/canvas/check_1054.py` with the same binary arguments.
 The HTML alpha and shadow questions are deliberately not changed to match
 main. Compare browser/main/candidate script answers and actual pixels with
 zero LOST, including states main gets right only by coincidence.

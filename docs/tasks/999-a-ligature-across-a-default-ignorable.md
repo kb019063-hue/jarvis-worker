@@ -27,5 +27,19 @@ the browser was not measured. Eight more code points asked (U+115F,
 U+1160, U+180F, U+200F, U+202E, U+3164, U+FE0F, U+FFA0) paint something
 else in one or both, and are not in this table.
 
-**Still open:** the eleven code points in bold, across which the engine
-and the browser disagree on the ligature.
+**Still open:** none of the eleven code points in this task (see below).
+
+Done in Phase 1035 ([phase](../phases/1035-a-ligature-across-a-default-ignorable.md),
+[finding](../findings/1035-a-ligature-across-a-default-ignorable.md)):
+all 31 table entries match Chromium 158 pixel-for-pixel on `977-space.ttf`
+(`U+202C`, `U+2064`, `U+206A`, `U+206F` now form the `AB` ligature; `U+17B4`,
+`U+180B`, `U+180E`, `U+2065`, `U+FFF0`, `U+FFF8`, `U+E0020` stay two separate
+letters), and `U+180F`, `U+200F`, `U+202E` from the note plus CSS
+`font-variant-ligatures`/`font-feature-settings`, `<bdo dir="rtl">` visual-order
+shaping, and `Canvas2D` `measureText`/`fillText` also match Chromium 158
+(`61/61` exact in `--render-png`, `33` mended / `0` lost; `779` mended / `0`
+lost across the `18,460`-line Chromium 158 `lig` trial; `58` mended / `0` lost
+in the `54`-case Canvas `measureText` + `fillText` trial). Only the four
+Hangul fillers (`U+115F`, `U+1160`, `U+3164`, `U+FFA0`) still differ between
+host fallback in Chromium 158 and `.notdef` on `977-space.ttf` (matching `main`
+and direct HarfBuzz 12.1.0 shaping).

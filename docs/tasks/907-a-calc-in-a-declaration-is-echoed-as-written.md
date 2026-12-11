@@ -60,7 +60,10 @@ measured against jsdom 31.0.0 and Chromium 158.0:
   by unit name, which matches every measured pair. `rem` against `px`, and
   `dvh` against `vmin`, are not measured.
 - **Division by zero** (`calc(10px / 0)`, which the references write as
-  `calc(infinity * 1px)`). Left as written.
+  `calc(infinity * 1px)`). Left as written. Phase 1057 measured the agreed forms
+  (positive zero, NaN, `px` and `%`) and found that the echo cannot change alone: the
+  stored text is laid out, and Chromium's layout of an infinite length (clamped to about
+  2^25 px, NaN as 0) is not in the engine. See [phase 1057](../phases/1057-calc-division-by-zero-measured.md).
 - **Forms both references refuse** (`calc(10px+2em)`, `calc(1px + )`,
   `calc(-(1px + 2em))`, `calc(1px + 2px) + 3px`) and `margin-left: calc(...)`
   with an unparseable value. Left as written.

@@ -465,3 +465,11 @@ This is not a paint fix: the `<use>` width and height override is ignored by
 the SVG painter (2/6 pixels match Chromium in the phase's paint reproducer).
 External references, non-instanced nested SVG viewport boxes, text, stroke
 options and exact transformed curve extrema remain open.
+
+## Computed content URL boundaries (Phase 1056)
+
+Simple URL tokens now separate computed string/attribute runs
+([phase](docs/phases/1056-computed-content-url.md)). Relative URL resolution
+still requires the declaration's parse-time base; escaped and non-ASCII URLs,
+slash alternatives, invalid-declaration rejection and generated image painting
+remain open.

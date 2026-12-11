@@ -1665,8 +1665,11 @@ bool canonical_content_strings(const std::string& value, std::string& out) {
 }
 
 // Checks `text` against what `property` accepts and gives it back the way
-// it is stored. False when the declaration must be dropped.
-bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
+// it is stored. False when the declaration must be dropped. EOF recovery is
+// only for a declaration's original input, not text produced by later var()
+// substitution, which has no new CSS input boundary.
+bool normalize_value(const std::string& property, const std::string& text, std::string& out,
+                     bool inline_mode = false, bool at_declaration_eof = false) {
     const std::string value = trim(text);
     // CSS Variables 1 §2: any token sequence is a custom property's value,
     // including none — `--x: ` is the declaration the references write back
@@ -1781,7 +1784,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     // These longhands accept a length-percentage. Other grammars (including
     // length-only and number-valued properties) need their own type checks.
-    if (eof_length_math_property(property)) {
+    if (at_declaration_eof && eof_length_math_property(property)) {
         const EofMath recovered = recover_eof_length_math(value, property, out);
         if (recovered != EofMath::NotApplicable) return recovered == EofMath::Accepted;
     }
@@ -2209,7 +2212,7 @@ bool transition_function_valid(const std::string& value) {
 
 // One value of a radius list, normalised as the longhand's grammar has it.
 bool radius_component(const std::string& part, std::string& out) {
-    return normalize_value("border-top-left-radius", part, out, true);
+    return normalize_value("border-top-left-radius", part, out, true, true);
 }
 
 // One radius list — one to four `<length-percentage>`s — as the four corners
@@ -2323,7 +2326,7 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         std::vector<std::string> sides;
         for (const auto& part : parts) {
             std::string normalized;
-            if (!normalize_value(def.longhands[0], part, normalized, true)) return false;
+            if (!normalize_value(def.longhands[0], part, normalized, true, true)) return false;
             sides.push_back(normalized);
         }
         const std::string& top = sides[0];
@@ -2342,8 +2345,8 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         name == "padding-block" || name == "padding-inline") {
         if (parts.size() > 2) return false;
         std::string a, b;
-        if (!normalize_value(def.longhands[0], parts[0], a, true)) return false;
-        if (!normalize_value(def.longhands[1], parts.back(), b, true)) return false;
+        if (!normalize_value(def.longhands[0], parts[0], a, true, true)) return false;
+        if (!normalize_value(def.longhands[1], parts.back(), b, true, true)) return false;
         out.emplace_back(def.longhands[0], a);
         out.emplace_back(def.longhands[1], b);
         return true;
@@ -2414,12 +2417,12 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
             if (pl == "auto") {
                 continue;
             }
-            if (!seen_width && normalize_value("column-width", part, normalized, true)) {
+            if (!seen_width && normalize_value("column-width", part, normalized, true, true)) {
                 width = normalized;
                 seen_width = true;
                 continue;
             }
-            if (!seen_count && normalize_value("column-count", part, normalized, true)) {
+            if (!seen_count && normalize_value("column-count", part, normalized, true, true)) {
                 count = normalized;
                 seen_count = true;
                 continue;
@@ -2562,8 +2565,8 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         }
         if (raw_size.empty() || at >= parts.size()) return false;
         std::string norm_size, norm_line;
-        if (!normalize_value("font-size", raw_size, norm_size, true)) return false;
-        if (!normalize_value("line-height", raw_line, norm_line, true)) return false;
+        if (!normalize_value("font-size", raw_size, norm_size, true, true)) return false;
+        if (!normalize_value("line-height", raw_line, norm_line, true, true)) return false;
         std::string family;
         for (; at < parts.size(); ++at) {
             if (!family.empty()) family += ' ';
@@ -3283,7 +3286,7 @@ public:
             return true;
         }
         std::string value;
-        if (!normalize_value(name, text, value, inline_mode)) return false;
+        if (!normalize_value(name, text, value, inline_mode, true)) return false;
         bool covered = false;
         for (const auto& shorthand : shorthands()) {
             if (covers(shorthand, name) && find(shorthand.name)) {
@@ -3576,7 +3579,7 @@ private:
                 std::vector<std::string> sides;
                 for (std::size_t i = 0; i < parts.size(); ++i) {
                     std::string normalized;
-                    if (!normalize_value(shorthand.longhands[0], parts[i], normalized)) return false;
+                    if (!normalize_value(shorthand.longhands[0], parts[i], normalized, false, true)) return false;
                     sides.push_back(normalized);
                 }
                 const std::string& top = sides[0];
@@ -5092,8 +5095,8 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         name == "padding-block" || name == "padding-inline") {
         if (parts.size() > 2) return false;
         std::string first, second;
-        if (!normalize_value((*longhands)[0], parts[0], first, true) ||
-            !normalize_value((*longhands)[1], parts.back(), second, true)) {
+        if (!normalize_value((*longhands)[0], parts[0], first, true, true) ||
+            !normalize_value((*longhands)[1], parts.back(), second, true, true)) {
             return false;
         }
         out.emplace_back((*longhands)[0], first);
@@ -5201,7 +5204,7 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         // an arbitrary final identifier (such as `display`) was stored as a
         // flex-basis and made the invalid shorthand look valid.
         std::string normalized_basis;
-        if (!normalize_value("flex-basis", basis, normalized_basis, true)) return false;
+        if (!normalize_value("flex-basis", basis, normalized_basis, true, true)) return false;
         basis = std::move(normalized_basis);
         out.emplace_back("flex-grow", grow);
         out.emplace_back("flex-shrink", shrink);
@@ -8739,7 +8742,7 @@ struct StyleState : JsExotic {
                 std::string value;
                 if (font_face_descriptor(name)) {
                     if (!font_face_value(name, text, value)) return;
-                } else if (!is_css_property(name) || !normalize_value(name, text, value, true)) return;
+                } else if (!is_css_property(name) || !normalize_value(name, text, value, true, true)) return;
                 font_face_put(block, name, value, important);
             }
             if (block_text() != before) store();

@@ -113,6 +113,11 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string().empty());
     page.js.eval("st.textContent='#e { margin-left: calc(1px + var(--x, 2px)'");
     assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string() == "calc(1px + var(--x, 2px)");
+    // `!important` inside the open calc is not a priority token. Even if a
+    // deferred var is later substituted, that new text is not a fresh EOF
+    // input and must not be made into a valid length by this recovery.
+    page.js.eval("st.remove(); st=document.createElement('style'); document.head.appendChild(st); e.style.setProperty('--u','8px'); st.sheet.insertRule('#e { margin-left: calc(var(--u) !important')");
+    assert(page.js.eval("getComputedStyle(e).marginLeft").to_string() == "0px");
     page.js.eval("st.textContent='#e { margin-left: calc(1px +/**/2px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string().empty());
     page.js.eval("st.textContent=''; st.sheet.insertRule('#e { width: calc(1px + 2px }')");

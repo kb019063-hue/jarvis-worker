@@ -7,6 +7,13 @@
 //
 // The controls are the rows the task file already had right: the intrinsic size
 // of an image nobody sized, and the painted `padding-left`/`border-left`.
+// A well-formed 40 by 20 opaque black PNG: the shape Chromium 158's answers
+// below were measured on, at file scope because more than one case asks for it.
+const std::string wide_image =
+    "data:image/png;base64,"
+    "iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAYAAAD/Rn+7AAAAL0lEQVR4nO3OsREAIAADoey/"
+    "tE7hvQUFPdt2PpcHBAXrgKBgHRAUrAOCgnVA8KkLH3QdDiWNv94AAAAASUVORK5CYII=";
+
 TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
     using namespace litebird;
 
@@ -205,6 +212,48 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
             }
         }
         failures += failures_ratio;
+    }
+
+    // `img.width` and `img.height` answer the **used content box**, not the
+    // border box and not the picture's pixels. Chromium 158 on a 40 by 20
+    // picture: with 5px of padding and a 2px border each side it answers 40 by
+    // 20 whatever `box-sizing` says; `width:60px;height:10px` answers 60 by 10;
+    // `width:60px` on its own answers 60 by 30, because nothing declared a
+    // height; and there is no answer for a picture with no `src`.
+    {
+        struct Size { const char* what; const char* style; float w, h; };
+        const Size sizes[] = {
+            {"padding and border, content-box",
+             "padding:5px;border:2px solid #000", 40, 20},
+            {"padding and border, border-box",
+             "padding:5px;border:2px solid #000;box-sizing:border-box", 40, 20},
+            {"width:60px;height:10px", "width:60px;height:10px", 60, 10},
+            {"width:60px alone", "width:60px", 60, 30},
+        };
+        std::string failures_idl;
+        for (const Size& z : sizes) {
+            const std::string html =
+                "<!doctype html><body style=\"margin:0\"><div style=\"width:200px\">"
+                "<img id=t src=\"" + wide_image + "\" style=\"" + z.style + "\"></div>";
+            auto doc = HtmlParser::parse(html);
+            StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+            auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+            const Rect t = box_of(root, "t");
+            // The **border box** is what layout keeps; the IDL answer is the
+            // content box, which is this less the edges.
+            const std::string edges = z.style;
+            float edge = 0.0f;
+            if (edges.find("padding:5px") != std::string::npos) edge += 10.0f;
+            if (edges.find("border:2px") != std::string::npos) edge += 4.0f;
+            if (std::abs((t.width - edge) - z.w) > 0.02f ||
+                std::abs((t.height - edge) - z.h) > 0.02f) {
+                failures_idl += std::string(z.what) + ": content box " +
+                                std::to_string(t.width - edge) + "x" +
+                                std::to_string(t.height - edge) + " != " +
+                                std::to_string(z.w) + "x" + std::to_string(z.h) + "\n";
+            }
+        }
+        failures += failures_idl;
     }
 
     // A `display: block` image is *blockified* (CSS 2.1 §9.2.1.1): it does not

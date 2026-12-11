@@ -57,14 +57,17 @@ TEST(the_svg_interfaces_that_were_all_one) {
     assert(S("mk.constructor.name") == "SVGMarkerElement");
     assert(S("pat.constructor.name") == "SVGPatternElement");
     assert(S("vw.constructor.name") == "SVGViewElement");
-    // An element with an interface of its own that is not a graphics element:
-    // SVG 2 §5.13 gives `defs` its own, and it inherits SVGElement.
+    // An element with an interface of its own: SVG 2 §5.13 gives `defs`
+    // its own. Phase 943 corrected this row's reading of its parent --
+    // Chromium 158 answers `defs instanceof SVGGraphicsElement` true and
+    // `defs.getBBox` a function (the landing session's trial measured it),
+    // so `defs` is a graphics element and `desc` and the gradients are not.
     make("desc", "desc");
     make("grad", "linearGradient");
     assert(S("defs.constructor.name") == "SVGDefsElement");
     assert(S("desc.constructor.name") == "SVGDescElement");
     assert(S("grad.constructor.name") == "SVGLinearGradientElement");
-    assert(S("defs instanceof SVGGraphicsElement") == "false");
+    assert(S("defs instanceof SVGGraphicsElement") == "true");
     // A tag named by no interface is still a plain SVGElement.
     make("odd", "somethingElse");
     assert(S("odd.constructor.name") == "SVGElement");
@@ -116,9 +119,11 @@ TEST(the_svg_interfaces_that_were_all_one) {
     assert(S("var bb2=g.getBBox();bb2.x=5;bb2.width=7;bb2.x+'|'+bb2.width") == "5|7");
     // Each call makes a new rectangle; they are not the element's viewBox.
     assert(S("g.getBBox()!==g.getBBox()") == "true");
-    // An element that is not a graphics element has no getBBox: SVG 2 puts it
-    // on SVGGraphicsElement, and a `<defs>` is not one.
-    assert(S("typeof defs.getBBox") == "undefined");
+    // An element that is not a graphics element has no getBBox: SVG 2 puts
+    // it on SVGGraphicsElement, and a `<marker>` is not one. A `<defs>` is
+    // one, as Phase 943 measured against Chromium 158 on the landing
+    // session's trial page -- its getBBox answers the content inside.
+    assert(S("typeof defs.getBBox") == "function");
     assert(S("typeof mk.getBBox") == "undefined");
 
     // --- createSVGRect(), on SVGSVGElement. ---

@@ -726,7 +726,7 @@ was when the last watch ended.
 | | | | |
 | ~~**The computed value of a `-webkit-` property of its own is not mapped**~~ **Done in Phase 989** ([phase](docs/phases/989-computed-legacy-webkit.md), [finding](docs/findings/989-legacy-webkit-computed-values.md)) ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
 | | | | |
-| **A transition, animation or transform value is stored where both references refuse it** ([task](docs/tasks/962-a-transition-animation-or-transform-value-is-stored.md)) | | | |
+| ~~**A transition, animation or transform value is stored where both references refuse it**~~ **Done in Phase 1003** ([phase](docs/phases/1003-a-transition-animation-or-transform-value-is-checked.md), [finding](docs/findings/1003-what-the-three-families-accept.md)) ([task](docs/tasks/962-a-transition-animation-or-transform-value-is-stored.md)) | | | |
 | | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** — it sets all nineteen, and resets the longhands it does not spell, since Phase 1032 ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |

@@ -363,6 +363,27 @@ bool eof_calc_has_unresolved_units(const litebird::CalcNode& node, bool height) 
     return false;
 }
 
+// The shared math parser permits whitespace after unary signs. CSS instead
+// tokenizes a signed number as one token: `+1px` is a dimension, but `+ 1px`
+// is a delimiter followed by a dimension and cannot start a calc operand.
+// Restrict only the EOF-recovery path; closed calculations keep their existing
+// behavior. The folded serializer separately checks binary operator spacing.
+bool eof_calc_signs_are_numeric_tokens(const std::string& text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '+' && text[i] != '-') continue;
+        std::size_t before = i;
+        while (before > 0 && css_is_space(text[before - 1])) --before;
+        if (before != 0 && std::strchr("(,*/+-", text[before - 1]) == nullptr) continue;
+        const std::size_t next = i + 1;
+        if (next >= text.size()) return false;
+        if (std::isdigit(static_cast<unsigned char>(text[next]))) continue;
+        if (text[next] == '.' && next + 1 < text.size() &&
+            std::isdigit(static_cast<unsigned char>(text[next + 1]))) continue;
+        return false;
+    }
+    return true;
+}
+
 EofMath recover_eof_length_math(const std::string& text, const std::string& property, std::string& out) {
     const std::string lower = ascii_lower(text);
     if (!unclosed_calc_source(text)) return EofMath::NotApplicable;
@@ -393,6 +414,7 @@ EofMath recover_eof_length_math(const std::string& text, const std::string& prop
     }
     if (depth == 0) return EofMath::NotApplicable;
     clean.append(static_cast<std::size_t>(depth), ')');
+    if (!eof_calc_signs_are_numeric_tokens(clean)) return EofMath::Rejected;
     litebird::CalcNode node;
     if (!litebird::calc_parse(clean, node) || litebird::calc_classify(node) != 1 ||
         eof_calc_has_unresolved_units(node, property == "height") ||

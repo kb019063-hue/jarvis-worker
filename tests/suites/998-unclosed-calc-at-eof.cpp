@@ -25,6 +25,16 @@ TEST(unclosed_calc_at_eof) {
     value("s.setProperty('width','calc(banana')", "");
     value("s.setProperty('width','calc(5')", "");
     value("s.setProperty('width','calc(1px + 1')", "");
+    // A sign separated from its number is a delimiter, not a signed token.
+    // The shared closed-calc parser is permissive; EOF recovery must not
+    // introduce that acceptance through a new CSSOM or stylesheet door.
+    value("s.setProperty('width','calc( + 1px')", "");
+    value("s.setProperty('width','calc( - 1px')", "");
+    value("s.setProperty('width','calc(( + 1px')", "");
+    value("s.setProperty('width','calc(1px + - 2px')", "");
+    value("s.setProperty('width','calc(1px * + 2')", "");
+    value("s.setProperty('width','calc(+1px')", "calc(1px)");
+    value("s.setProperty('width','calc(1px + +2px')", "calc(3px)");
     value("s.setProperty('width','calc(1px; color:red')", "");
     value("s.setProperty('width','calc(1px + 2quux')", "");
     // Do not join tokens across comments or decode an escaped parenthesis
@@ -40,6 +50,10 @@ TEST(unclosed_calc_at_eof) {
     // Invalid writes cannot remove or overwrite the previous declaration.
     page.js.eval("s.width='10px'; s.setProperty('width','calc(1px +')");
     assert(page.js.eval("s.width").to_string() == "10px");
+    page.js.eval("s.setProperty('width','calc( + 1px')");
+    assert(page.js.eval("s.width").to_string() == "10px");
+    page.js.eval("s.cssText='margin-left: calc( + 1px'");
+    assert(page.js.eval("s.getPropertyValue('margin-left')").to_string().empty());
     page.js.eval("s.setProperty('margin-left','calc(1px')");
     assert(page.js.eval("s.getPropertyValue('margin-left')").to_string() == "calc(1px)");
     page.js.eval("s.setProperty('width','calc(1px', 'important')");
@@ -64,6 +78,8 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
     page.js.eval("st.textContent='#e { margin-left: calc(1px + 2px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string() == "calc(3px)");
+    page.js.eval("st.textContent='#e { margin-left: calc( + 1px'");
+    assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string().empty());
     page.js.eval("st.textContent='#e { margin-left: calc(1px +/**/2px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string().empty());
     page.js.eval("st.textContent=''; st.sheet.insertRule('#e { width: calc(1px + 2px }')");

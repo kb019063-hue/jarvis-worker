@@ -32,26 +32,49 @@ Not affected: `a[70000]`, `70000 in a`, `Object.keys`, the descriptor,
 `indexOf`, `includes`, `for…in`, `slice`, `map`, `forEach`, `filter`, `find`,
 `reduce`, `join`, `toString`.
 
-**Still open:** all of it. `js_array_get` is to answer with what the array's
-own property map holds for the index, and then with what the chain answers,
-before it answers `undefined`. The cheap test `js_array_holes_read_undefined`
-gives has to stay cheap: an array with an index key in its property map is
-rare, so a flag set where an index is put there would do it. The moving
-methods read through `get_place` (`src/js/BuiltinsArray.cpp`), which is
-`js_array_get`; `pop`, the array iterators and `JSON.stringify` ask
-`js_array_get` themselves.
+**Done in Phase 1078** ([phase](../phases/1078-an-arrays-far-place-is-read-by-every-reader.md),
+[finding](../findings/1078-a-far-place-was-undefined-to-every-reader-that-asked.md)):
+`PropertyMap` counts the keys that begin with a digit as they enter its map
+(`entry`, the one place a key enters a map) and as they leave it (`erase`,
+`clear`), and `js_array_holes_read_undefined` answers no for an array whose own
+map holds one. `js_array_get` then looks the index up by name, which finds the
+far place and, after it, whatever the prototype chain has — the way it already
+read an index with an accessor on it. The count sits in the padding after the
+map's `m_index_built` flag, so no object grows (`sizeof(PropertyMap)` is 88
+bytes either way). The moving methods already walked the integer keys of the
+property map among their places and read through `get_place`, which is
+`js_array_get`, so they now move the far place instead of dropping it:
+`shift` leaves it at `69999`, `reverse` copies it to `129999`, `sort` keeps it
+where the order puts it. The readers that walk every index — `for…of`, spread,
+`Array.from`, the array iterators, `JSON.stringify` — read it as they pass,
+and pay a lookup by name for each place that is not an element (at `length`
+200,000: `for…of` 31 → 53 ms, `JSON.stringify` 6.8 → 27 ms; `shift`, `pop`,
+`reverse` and `unshift` cost what they did).
+
+Suite `tests/suites/1078-an-arrays-far-place-is-read-by-every-reader.cpp`:
+105 lines of answers that are Node's; `main`'s engine fails 43 of them. The
+phase's fuzzer, 4,200 cases with far places, agrees with Node on every line
+but three, which are the dense `splice` defect (which `main` has too). Its
+6,000 cases without far places show `main` and the change answering alike; 51
+of their lines differ from Node, 49 of them `splice` again and two `unshift`
+on an array whose `length` is an entry of its own property map, the row this
+phase filed under this one.
+
+**Still open:** nothing from this row; it is struck.
 
 ## Files
 
-`src/js/JsValue.cpp` (`js_array_get`, `js_array_holes_read_undefined`, the
-read at line 971), `src/js/BuiltinsArray.cpp` (`get_place`),
-`src/js/BuiltinsJson.cpp:639`, `src/js/JsOps.cpp:1831`,
-`include/litebird/js/IterationCursor.hpp:75`, a suite of its own.
+`include/litebird/js/JsValue.hpp` (`PropertyMap::index_keys`),
+`src/js/JsValue.cpp` (`PropertyMap::entry`, `erase`, `clear`, and
+`js_array_holes_read_undefined`), `include/litebird/js/JsOps.hpp` (the
+comment), `tests/suites/1078-an-arrays-far-place-is-read-by-every-reader.cpp`
 
 ## Described in
 
 Phase 1051 ([`docs/phases/1051-the-moving-array-methods-walk-the-places-that-are-there.md`](../phases/1051-the-moving-array-methods-walk-the-places-that-are-there.md)),
-finding 1051 ([`docs/findings/1051-the-moving-methods-walked-the-length.md`](../findings/1051-the-moving-methods-walked-the-length.md)).
+finding 1051 ([`docs/findings/1051-the-moving-methods-walked-the-length.md`](../findings/1051-the-moving-methods-walked-the-length.md)),
+Phase 1078 ([`docs/phases/1078-an-arrays-far-place-is-read-by-every-reader.md`](../phases/1078-an-arrays-far-place-is-read-by-every-reader.md)),
+finding 1078 ([`docs/findings/1078-a-far-place-was-undefined-to-every-reader-that-asked.md`](../findings/1078-a-far-place-was-undefined-to-every-reader-that-asked.md)).
 
 ## Note
 

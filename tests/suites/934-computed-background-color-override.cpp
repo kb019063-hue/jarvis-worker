@@ -39,9 +39,15 @@ TEST(computed_background_color_override_keeps_its_components) {
     assert(read("imp", "background") == blue);
     assert(read("other", "background") == "rgb(0, 0, 255) url(\"https://example.test/x.png\") no-repeat fixed 0% 0% / auto padding-box border-box");
     assert(read("inherited", "background") == "rgb(0, 128, 0) url(\"https://example.test/x.png\") repeat scroll 0% 0% / auto padding-box border-box");
-    // Unsupported layers and gradients retain the pre-existing fallback, not a
-    // misleading single-layer reconstruction.
-    assert(read("layer", "background") == "url(x.png),url(y.png) red");
+    // A layered shorthand is composed of its layers (finding 1059: it used to
+    // read back as its stored text with relative urls, where both references
+    // give the absolute layered form — Chromium's below, jsdom 31's shorter
+    // string of the two urls and the colour). A gradient retains the
+    // pre-existing fallback, not a misleading reconstruction.
+    assert(read("layer", "background") ==
+           "url(\"https://example.test/x.png\") repeat scroll 0% 0% / auto padding-box border-box, "
+           "rgb(0, 0, 255) url(\"https://example.test/y.png\") repeat scroll 0% 0% / auto padding-box border-box");
+    assert(read("layer", "background-image") == "url(\"https://example.test/x.png\"), url(\"https://example.test/y.png\")");
     assert(read("gradient", "background") == "rgb(0, 128, 0)");
     assert(read("position", "background") == "rgb(0, 0, 255) url(\"https://example.test/x.png\") no-repeat scroll 10px 20px / 30px 40px padding-box border-box");
     assert(read("current", "background") == "rgb(0, 128, 0) url(\"https://example.test/x.png\") repeat scroll 0% 0% / auto padding-box border-box");

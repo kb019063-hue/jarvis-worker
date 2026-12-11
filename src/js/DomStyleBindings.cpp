@@ -72,7 +72,7 @@ const std::unordered_set<std::string>& known_properties() {
         "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
         "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
         "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
-        "font-variant-caps", "font-variant-numeric", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
+        "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
         "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
         "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
         "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",
@@ -4569,7 +4569,7 @@ bool is_inherited(const std::string& property) {
         "text-transform", "white-space", "word-spacing", "word-break", "overflow-wrap", "border-collapse",
         "border-spacing", "caption-side", "tab-size", "writing-mode", "text-rendering", "caret-color",
         "accent-color", "fill", "stroke", "text-shadow", "hyphens", "empty-cells", "orphans", "widows",
-        "text-align-last", "font-kerning", "font-stretch", "color-scheme",
+        "text-align-last", "font-kerning", "font-variant-ligatures", "font-feature-settings", "font-stretch", "color-scheme",
         "-webkit-text-fill-color", "-webkit-tap-highlight-color",
     };
     return is_custom_property(property) || s_inherited.count(property) != 0;
@@ -4605,8 +4605,8 @@ const char* initial_value(const std::string& property) {
         {"display", "inline"}, {"empty-cells", "show"}, {"fill", "rgb(0, 0, 0)"}, {"fill-opacity", "1"},
         {"filter", "none"}, {"flex-basis", "auto"}, {"flex-direction", "row"}, {"flex-grow", "0"},
         {"flex-shrink", "1"}, {"flex-wrap", "nowrap"}, {"float", "none"}, {"font-family", "serif"},
-        {"font-kerning", "auto"}, {"font-size", "medium"}, {"font-stretch", "100%"}, {"font-style", "normal"},
-        {"font-variant", "normal"}, {"font-weight", "normal"}, {"grid-auto-columns", "auto"},
+        {"font-feature-settings", "normal"}, {"font-kerning", "auto"}, {"font-size", "medium"}, {"font-stretch", "100%"}, {"font-style", "normal"},
+        {"font-variant", "normal"}, {"font-variant-ligatures", "normal"}, {"font-weight", "normal"}, {"grid-auto-columns", "auto"},
         {"grid-auto-flow", "row"}, {"grid-auto-rows", "auto"}, {"grid-column-end", "auto"},
         {"grid-column-start", "auto"}, {"grid-row-end", "auto"}, {"grid-row-start", "auto"},
         {"grid-template-areas", "none"}, {"grid-template-columns", "none"}, {"grid-template-rows", "none"},
@@ -5012,6 +5012,8 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
     out.emplace_back("font-size", size);
     out.emplace_back("line-height", line);
     out.emplace_back("font-family", family);
+    out.emplace_back("font-kerning", "auto");
+    out.emplace_back("font-variant-ligatures", "normal");
     return true;
 }
 
@@ -7382,6 +7384,7 @@ struct GeneratedFont {
     std::string family;
     bool italic{false};
     bool kerning{true};
+    uint8_t ligature_flags{FontVariantLigatures::Normal};
     double line_height{20.0};
     bool wrap{true};
 };
@@ -7389,7 +7392,7 @@ struct GeneratedFont {
 double measure_generated(const GeneratedFont& font, const std::string& text) {
     if (text.empty()) return 0.0;
     return FontRenderer::instance().measure_text(text, static_cast<float>(font.size), font.weight, font.family,
-                                                 font.italic, font.kerning);
+                                                 font.italic, font.kerning, 5, true, false, font.ligature_flags);
 }
 
 /// The preferred minimum width of a text: its widest word, for a text that
@@ -7729,6 +7732,66 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         const std::string style = value("font-style");
         font.italic = style == "italic" || style == "oblique";
         font.kerning = value("font-kerning") != "none";
+        {
+            const std::string lig_val = ascii_lower(value("font-variant-ligatures"));
+            if (lig_val == "none") font.ligature_flags = FontVariantLigatures::None;
+            else if (!lig_val.empty() && lig_val != "normal") {
+                uint8_t mask = FontVariantLigatures::Normal;
+                std::istringstream iss(lig_val);
+                std::string tok;
+                while (iss >> tok) {
+                    if (tok == "common-ligatures") mask |= FontVariantLigatures::Common;
+                    else if (tok == "no-common-ligatures") mask &= static_cast<uint8_t>(~FontVariantLigatures::Common);
+                    else if (tok == "contextual") mask |= FontVariantLigatures::Contextual;
+                    else if (tok == "no-contextual") mask &= static_cast<uint8_t>(~FontVariantLigatures::Contextual);
+                    else if (tok == "discretionary-ligatures") mask |= FontVariantLigatures::Discretionary;
+                    else if (tok == "no-discretionary-ligatures") mask &= static_cast<uint8_t>(~FontVariantLigatures::Discretionary);
+                    else if (tok == "historical-ligatures") mask |= FontVariantLigatures::Historical;
+                    else if (tok == "no-historical-ligatures") mask &= static_cast<uint8_t>(~FontVariantLigatures::Historical);
+                }
+                font.ligature_flags = mask;
+            }
+            const std::string ffs = trim(value("font-feature-settings"));
+            if (!ffs.empty() && ascii_lower(ffs) != "normal") {
+                uint8_t en = 0u, dis = 0u;
+                bool ok = true;
+                std::size_t pos = 0;
+                while (pos < ffs.size()) {
+                    std::size_t comma = ffs.find(',', pos);
+                    if (comma == std::string::npos) comma = ffs.size();
+                    const std::string item = trim(ffs.substr(pos, comma - pos));
+                    pos = comma + 1u;
+                    if (item.empty() || (item.front() != '"' && item.front() != '\'')) { ok = false; break; }
+                    const std::size_t qend = item.find(item.front(), 1);
+                    if (qend == std::string::npos || qend - 1u != 4u) { ok = false; break; }
+                    const std::string tag = item.substr(1, 4);
+                    const std::string rest = ascii_lower(trim(item.substr(qend + 1u)));
+                    bool enabled = true;
+                    if (!rest.empty()) {
+                        if (rest == "0" || rest == "off") enabled = false;
+                        else if (rest == "1" || rest == "on") enabled = true;
+                        else if (std::all_of(rest.begin(), rest.end(), [](unsigned char c) { return std::isdigit(c); })) {
+                            enabled = std::any_of(rest.begin(), rest.end(), [](char c) { return c != '0'; });
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    uint8_t bit = 0u;
+                    if (tag == "liga" || tag == "clig") bit = FontVariantLigatures::Common;
+                    else if (tag == "calt") bit = FontVariantLigatures::Contextual;
+                    else if (tag == "dlig") bit = FontVariantLigatures::Discretionary;
+                    else if (tag == "hlig") bit = FontVariantLigatures::Historical;
+                    if (bit != 0u) {
+                        if (enabled) { en |= bit; dis &= static_cast<uint8_t>(~bit); }
+                        else { dis |= bit; en &= static_cast<uint8_t>(~bit); }
+                    }
+                }
+                if (ok) {
+                    font.ligature_flags = static_cast<uint8_t>((font.ligature_flags | en) & ~dis);
+                }
+            }
+        }
         const std::string white_space = value("white-space");
         font.wrap = white_space != "nowrap" && white_space != "pre";
         // `normal` is what the layout takes it for (LayoutBox.cpp).

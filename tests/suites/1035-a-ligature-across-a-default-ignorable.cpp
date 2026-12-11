@@ -422,4 +422,294 @@ TEST(a_ligature_across_a_default_ignorable) {
         assert(cyr.size() == 3 && cyr[0].cluster == 0 && cyr[1].cluster == 1 &&
                cyr[2].cluster == 2);
     }
+
+    // ---- 5. `font-variant-ligatures` & `font-feature-settings` cascade, `all: inherit`,
+    //         `@supports`, `getComputedStyle`, DisplayList, generated content, painting,
+    //         and mandatory Arabic joining preservation ----------------------
+    {
+        // Build an Arabic + Latin SFNT containing BOTH `init`/`medi`/`fina`
+        // contextual joining AND `liga` (`A+B` -> `4`, `BEH+TEH` -> `7`) plus `rlig` (`BEH+ALEF` -> `12`).
+        const std::vector<TestGlyphSpec> fvl_glyphs = {
+            {0, 500, false, 0, 0, 0, 0},
+            {' ', 0, false, 0, 0, 0, 0},
+            {'A', 1100, true, 0, 0, 900, 700},     // 2: 22px
+            {'B', 1100, true, 0, 0, 900, 700},     // 3: 22px
+            {0, 1600, true, 0, 0, 1400, 700},      // 4: A_B = 32px
+            {0x0628u, 1200, true, 0, 0, 900, 700}, // 5: BEH isol = 24px
+            {0x062Au, 1200, true, 0, 0, 900, 700}, // 6: TEH isol = 24px
+            {0, 1600, true, 0, 0, 1400, 700},      // 7: BEH_TEH = 32px
+            {0, 800, true, 0, 0, 700, 500},        // 8: BEH init = 16px
+            {0, 800, true, 0, 0, 700, 500},        // 9: TEH fina = 16px
+            {0x0627u, 600, true, 0, 0, 500, 700},  // 10: ALEF = 12px
+            {0, 1100, true, 0, 0, 900, 700},       // 11: ALEF fina = 22px
+            {0, 1000, true, 0, 0, 800, 700},       // 12: BEH_ALEF rlig = 20px
+        };
+        auto build_single_sub = [](uint16_t from_gid, uint16_t to_gid) {
+            SfntByteBuf st;
+            st.u16(2); // format 2
+            st.u16(8); // coverageOffset (after format, coverageOffset, glyphCount, substitute[0])
+            st.u16(1); // glyphCount
+            st.u16(to_gid);
+            const auto cov = build_cov_fmt1({from_gid});
+            st.data.insert(st.data.end(), cov.begin(), cov.end());
+            return st.data;
+        };
+        const std::vector<uint8_t> arab_join_bytes = build_synthetic_sfnt(
+            1000, 800, -200, fvl_glyphs,
+            {{"GSUB",
+              build_otl_table(
+                  {
+                      {"arab", {{"init", {0}}, {"fina", {1}}, {"rlig", {2}}, {"liga", {3}}}},
+                      {"latn", {{"liga", {4}}}},
+                  },
+                  {
+                      {"init", 1, 0, -1, {build_single_sub(5, 8)}},
+                      {"fina", 1, 0, -1, {build_single_sub(6, 9)}},
+                      {"rlig", 4, 0, -1, {build_lig_subtable(8, {10}, 12)}},
+                      {"liga", 4, 0, -1, {build_lig_subtable(8, {9}, 7)}},
+                      {"liga", 4, 0, -1, {build_lig_subtable(2, {3}, 4)}},
+                  })}});
+        TrueTypeFont arab_join_font;
+        assert(arab_join_font.load_memory(arab_join_bytes));
+
+        // Direct font shaping: normal disables nothing -> `AB`=1600, `BEH+TEH`=1600, `BEH+ALEF`=1000;
+        // `LigatureFlags::None` disables `liga` -> `AB`=2200, `BEH+TEH` keeps `init+fina` joining = 1600 (glyphs 9,8)!
+        const auto lat_on = arab_join_font.shape_glyphs({'A', 'B'}, true, false, TrueTypeFont::kLigNormal);
+        assert(lat_on.size() == 1 && lat_on[0].glyph == 4);
+        const auto lat_off = arab_join_font.shape_glyphs({'A', 'B'}, true, false, TrueTypeFont::kLigNone);
+        assert(lat_off.size() == 2 && lat_off[0].glyph == 2 && lat_off[1].glyph == 3);
+        const auto ara_off = arab_join_font.shape_glyphs({0x0628u, 0x062Au}, true, true, TrueTypeFont::kLigNone);
+        assert(ara_off.size() == 2 && ara_off[0].glyph == 9 && ara_off[1].glyph == 8);
+        const auto ara_rlig = arab_join_font.shape_glyphs({0x0628u, 0x0627u}, true, true, TrueTypeFont::kLigNone);
+        assert(ara_rlig.size() == 1 && ara_rlig[0].glyph == 12);
+
+        fr.clear_webfonts();
+        fr.register_webfont("row97", {[&] { return space_font_bytes; }});
+        fr.register_webfont("fvljoin", {[&] { return arab_join_bytes; }});
+
+        TestPage page(TestPage::WithUrl{});
+        page.load(R"HTML(<!doctype html><html><head><style>
+            body { margin: 0; font-family: row97; font-size: 20px; }
+            .ibox { display: inline-block; white-space: pre; }
+            .sup { color: rgb(1,2,3); }
+            @supports (font-variant-ligatures: none) {
+                .sup { font-variant-ligatures: none; }
+            }
+            .gen::before { content: "AB"; }
+        </style></head><body>
+            <div id="norm" class="ibox">AB</div>
+            <div id="none" class="ibox" style="font-variant-ligatures: none">AB</div>
+            <div id="nocm" class="ibox" style="font-variant-ligatures: no-common-ligatures">AB</div>
+            <div id="ffs" class="ibox" style="font-feature-settings: 'liga' 0">AB</div>
+            <div id="ffs_clig" class="ibox" style="font-feature-settings: 'clig' 0">AB</div>
+            <div id="p_none" style="font-variant-ligatures: none">
+                <span id="c_inh" class="ibox">AB</span>
+                <span id="c_all" class="ibox" style="all: inherit; display: inline-block; white-space: pre">AB</span>
+                <span id="c_rst" class="ibox" style="font-variant-ligatures: normal">AB</span>
+                <span id="c_sh" class="ibox" style="font: 20px row97">AB</span>
+            </div>
+            <div id="p_ffs" style="font-feature-settings: 'liga' 0">
+                <span id="c_ffs_all" class="ibox" style="all: inherit; display: inline-block; white-space: pre">AB</span>
+            </div>
+            <div id="sup" class="ibox sup">AB</div>
+            <div id="gen_none" class="ibox gen" style="font-variant-ligatures: none"></div>
+            <div id="gen_ffs" class="ibox gen" style="font-feature-settings: 'liga' 0"></div>
+            <div id="gen_norm" class="ibox gen"></div>
+            <div id="zwj_none" class="ibox" style="font-variant-ligatures: none">A&#x200D;B</div>
+            <div id="ara_none" class="ibox" style="font-family: fvljoin; font-variant-ligatures: none">&#x0628;&#x062A;</div>
+            <div id="ara_rlig" class="ibox" style="font-family: fvljoin; font-variant-ligatures: none">&#x0628;&#x0627;</div>
+        </body></html>)HTML");
+        auto eval_w = [&](const char* id) {
+            return page.js.eval(std::string("Math.round(document.getElementById('") + id +
+                                "').getBoundingClientRect().width * 100) / 100")
+                .to_string();
+        };
+        assert(eval_w("norm") == "32");
+        assert(eval_w("none") == "44");
+        assert(eval_w("nocm") == "44");
+        assert(eval_w("ffs") == "44");
+        assert(eval_w("ffs_clig") == "44");
+        assert(eval_w("c_inh") == "44");
+        assert(eval_w("c_all") == "44");
+        assert(eval_w("c_rst") == "32");
+        assert(eval_w("c_sh") == "32");
+        assert(eval_w("c_ffs_all") == "44");
+        assert(eval_w("sup") == "44");
+        assert(page.js.eval("getComputedStyle(document.getElementById('none')).fontVariantLigatures").to_string() == "none");
+        assert(page.js.eval("getComputedStyle(document.getElementById('c_inh')).fontVariantLigatures").to_string() == "none");
+        assert(page.js.eval("getComputedStyle(document.getElementById('c_all')).fontVariantLigatures").to_string() == "none");
+        assert(page.js.eval("getComputedStyle(document.getElementById('c_sh')).fontVariantLigatures").to_string() == "normal");
+        assert(eval_w("gen_none") == "44");
+        assert(eval_w("gen_ffs") == "44");
+        assert(eval_w("gen_norm") == "32");
+        assert(eval_w("zwj_none") == "44");
+        // Arabic joining (`init`+`fina` = 16+16 = 32px) and `rlig` (`20px`) remain intact under `none`:
+        assert(eval_w("ara_none") == "32");
+        assert(eval_w("ara_rlig") == "20");
+
+        // DisplayList & BitmapRenderer pixel check: `font-variant-ligatures: none` reaches DrawTextCommand
+        // and renders two separate glyphs rather than one ligated glyph.
+        auto paint_right_edge = [&](const std::string& extra_style, const std::string& html_inner) {
+            auto d = HtmlParser::parse("<!doctype html><html><body style=\"margin:0;background:#fff\">"
+                                       "<div style=\"color:#000;font-family:row97;font-size:20px;" +
+                                       extra_style + "\">" + html_inner + "</div></body></html>");
+            StyleResolver sr = DocumentStyles::build_resolver(*d, nullptr, 160.0f, 40.0f);
+            auto r = LayoutTree::build(d, sr, 160.0f, 40.0f);
+            const DisplayList dl = DisplayList::build(r);
+            BitmapRenderer bmp(160, 40);
+            bmp.render(dl);
+            int max_x = -1;
+            for (int y = 0; y < 40; ++y) {
+                for (int x = 0; x < 160; ++x) {
+                    if (bmp.get_pixel(x, y).r < 200) max_x = std::max(max_x, x);
+                }
+            }
+            return std::pair<DisplayList, int>{dl, max_x};
+        };
+        const auto [dl_on, right_on] = paint_right_edge("font-variant-ligatures:normal;", "AB");
+        const auto [dl_off, right_off] = paint_right_edge("font-variant-ligatures:none;", "AB");
+        bool saw_on = false, saw_off = false;
+        for (const auto& cmd : dl_on.commands()) {
+            if (const auto* dt = std::get_if<DrawTextCommand>(&cmd)) {
+                if (dt->text == "AB") saw_on = (dt->font_ligatures == TrueTypeFont::kLigNormal);
+            }
+        }
+        for (const auto& cmd : dl_off.commands()) {
+            if (const auto* dt = std::get_if<DrawTextCommand>(&cmd)) {
+                if (dt->text == "AB") saw_off = (dt->font_ligatures == TrueTypeFont::kLigNone);
+            }
+        }
+        assert(saw_on && saw_off && right_on >= 0 && right_off > right_on + 6);
+    }
+
+    // ---- 6. `<bdo dir="rtl">` (`bidi-override`) & `isolate-override` break Latin
+    //         ligatures by visual reversal while keeping combining marks attached ---
+    {
+        fr.clear_webfonts();
+        fr.register_webfont("row97", {[&] { return space_font_bytes; }});
+
+        for (uint32_t cp : {0u, 0x202Cu, 0x2069u, 0x2062u, 0x180Fu, 0x200Du}) {
+            const std::string inner = cp ? ("A" + encode_utf8(cp) + "B") : std::string("AB");
+            assert(std::fabs(layout_tag_width("bdo", "row97", "dir=\"rtl\"", inner)
+                                 ->dimensions.content.width - 44.0f) < 0.01f);
+        }
+        // Leading `U+180F` and `unicode-bidi: isolate-override` (`direction: rtl`):
+        assert(std::fabs(layout_tag_width("bdo", "row97", "dir=\"rtl\"", encode_utf8(0x180Fu) + "AB")
+                             ->dimensions.content.width - 44.0f) < 0.01f);
+        {
+            TestPage p(TestPage::WithUrl{});
+            p.load("<!doctype html><html><body style=\"margin:0\">"
+                   "<bdo id=\"b\" dir=\"rtl\" style=\"display:inline-block;font-family:row97;font-size:20px\">AB</bdo>"
+                   "<div id=\"io\" style=\"display:inline-block;direction:rtl;unicode-bidi:isolate-override;font-family:row97;font-size:20px\">AB</div>"
+                   "</body></html>");
+            assert(p.js.eval("getComputedStyle(document.getElementById('b')).unicodeBidi").to_string() == "bidi-override");
+            assert(p.js.eval("Math.round(document.getElementById('b').getBoundingClientRect().width * 100) / 100").to_string() == "44");
+            assert(p.js.eval("Math.round(document.getElementById('io').getBoundingClientRect().width * 100) / 100").to_string() == "44");
+        }
+        // Combining mark stays attached to `'b'` (visual cluster `b\u0301a`, not `\u0301ba`):
+        const std::vector<TestGlyphSpec> bdo_mark_glyphs = {
+            {0, 500, false, 0, 0, 0, 0},
+            {' ', 0, false, 0, 0, 0, 0},
+            {'a', 800, true, 0, 0, 700, 700},     // 2
+            {'b', 800, true, 0, 0, 700, 700},     // 3
+            {0x0301u, 0, false, 0, 0, 0, 0},      // 4
+        };
+        const auto mark_bytes = build_synthetic_sfnt(1000, 800, -200, bdo_mark_glyphs, {});
+        fr.clear_webfonts();
+        fr.register_webfont("bdomark", {[&] { return mark_bytes; }});
+        const auto rev_clusters = fr.shape_text("\xCC\x81" "ba", 20.0f, 400, "bdomark", false, true,
+                                                /*visual_rtl=*/true, /*pre_reversed=*/true);
+        assert(rev_clusters.size() == 3 && rev_clusters[0].glyph == 3 &&
+               rev_clusters[1].glyph == 4 && rev_clusters[2].glyph == 2);
+
+        // BitmapRenderer pixel check: `<bdo dir="rtl">AB</bdo>` paints two unligated glyphs (`44px`),
+        // not a single `32px` ligature.
+        fr.clear_webfonts();
+        fr.register_webfont("row97", {[&] { return space_font_bytes; }});
+        auto paint_bdo = [&](const std::string& html) {
+            auto d = HtmlParser::parse(html);
+            StyleResolver sr = DocumentStyles::build_resolver(*d, nullptr, 160.0f, 40.0f);
+            auto r = LayoutTree::build(d, sr, 160.0f, 40.0f);
+            BitmapRenderer bmp(160, 40);
+            bmp.render(DisplayList::build(r));
+            int max_x = -1;
+            for (int y = 0; y < 40; ++y) {
+                for (int x = 0; x < 160; ++x) {
+                    if (bmp.get_pixel(x, y).r < 200) max_x = std::max(max_x, x);
+                }
+            }
+            return max_x;
+        };
+        const int bdo_ltr = paint_bdo("<!doctype html><html><body style=\"margin:0;background:#fff\"><bdo dir=\"ltr\" style=\"color:#000;font-family:row97;font-size:20px\">AB</bdo></body></html>");
+        const int bdo_rtl = paint_bdo("<!doctype html><html><body style=\"margin:0;background:#fff\"><bdo dir=\"rtl\" style=\"color:#000;font-family:row97;font-size:20px\">AB</bdo></body></html>");
+        assert(bdo_ltr >= 0 && bdo_rtl > bdo_ltr + 6);
+    }
+
+    // ---- 7. Canvas 2D `measureText` & `fillText` run splits across
+    //         TreatAsZeroWidthSpaceInComplexScript, `U+2067` (RLI), and `U+202E` (RLO) ----
+    {
+        const std::vector<TestGlyphSpec> ara_c_glyphs = {
+            {0, 500, false, 0, 0, 0, 0},
+            {' ', 0, false, 0, 0, 0, 0},
+            {0x0628u, 1100, true, 0, 0, 900, 700}, // 2: BEH (22px)
+            {0x062Au, 1100, true, 0, 0, 900, 700}, // 3: TEH (22px)
+            {0, 1600, true, 0, 0, 1400, 700},      // 4: BEH_TEH (32px)
+        };
+        const auto ara_c_bytes = build_synthetic_sfnt(
+            1000, 800, -200, ara_c_glyphs,
+            {{"GSUB",
+              build_otl_table({{"arab", {{"liga", {0}}}}},
+                              {{"liga", 4, 0, -1, {build_lig_subtable(2, {3}, 4)}}})}});
+
+        fr.clear_webfonts();
+        fr.register_webfont("row97", {[&] { return space_font_bytes; }});
+        fr.register_webfont("aracan", {[&] { return ara_c_bytes; }});
+
+        TestPage page;
+        page.js.eval(R"JS(
+            var cv = document.createElement('canvas');
+            cv.width = 200; cv.height = 40;
+            var ctx = cv.getContext('2d');
+            ctx.font = '20px row97';
+            function w(s) { return Math.round(ctx.measureText(s).width * 100) / 100; }
+        )JS");
+        assert(page.js.eval("w('AB')").to_string() == "32");
+        for (const char* esc : {"\\u200D", "\\u2062", "\\u2066", "\\u2068", "\\u2069"}) {
+            assert(page.js.eval(std::string("w('A") + esc + "B')").to_string() == "32");
+        }
+        for (const char* esc : {"\\u00AD", "\\u180E", "\\u200B", "\\u200E", "\\u200F",
+                                "\\u202A", "\\u202B", "\\u202C", "\\u202D", "\\u202E",
+                                "\\uFEFF", "\\u2067"}) {
+            assert(page.js.eval(std::string("w('A") + esc + "B')").to_string() == "44");
+        }
+        // `U+202E` (RLO) breaks Latin ligatures in Canvas even before `AB` (`76` for `AB\u202EAB`),
+        // while keeping Arabic `\u0628\u062A` ligated when reversed back to logical order!
+        assert(page.js.eval("w('\\u202EAB')").to_string() == "44");
+        assert(page.js.eval("w('AB\\u202EAB')").to_string() == "76");
+
+        page.js.eval("ctx.font = '20px aracan';");
+        assert(page.js.eval("w('\\u0628\\u062A')").to_string() == "32");
+        assert(page.js.eval("w('\\u0628\\u061C\\u062A')").to_string() == "32");
+        assert(page.js.eval("w('\\u0628\\u2069\\u062A')").to_string() == "32");
+        for (const char* esc : {"\\u2066", "\\u2067", "\\u2068"}) {
+            assert(page.js.eval(std::string("w('\\u0628") + esc + "\\u062A')").to_string() == "44");
+        }
+
+        // `fillText` ink check matches `measureText`: `A\u200BB` and `\u202EAB` paint wider than `AB`.
+        page.js.eval(R"JS(
+            function inkMax(str) {
+                var c = document.createElement('canvas'); c.width = 160; c.height = 40;
+                var g = c.getContext('2d'); g.font = '20px row97'; g.fillStyle = '#000';
+                g.fillText(str, 10, 30);
+                var d = g.getImageData(0, 0, 160, 40).data;
+                var hi = -1;
+                for (var x = 0; x < 160; x++) {
+                    for (var y = 0; y < 40; y++) { if (d[(y * 160 + x) * 4 + 3] > 0) { hi = x; break; } }
+                }
+                return hi;
+            }
+            var hi_lig = inkMax('AB'), hi_zws = inkMax('A\u200BB'), hi_rlo = inkMax('\u202EAB');
+        )JS");
+        assert(page.js.eval("hi_lig > 10 && hi_zws > hi_lig + 6 && hi_rlo > hi_lig + 6").to_string() == "true");
+    }
 }

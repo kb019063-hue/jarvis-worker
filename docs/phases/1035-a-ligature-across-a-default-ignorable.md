@@ -13,13 +13,25 @@ blocked it (`U+17B4`, `U+180B`, `U+180E`, `U+2065`, `U+FFF0`, `U+FFF8`,
 `U+200F`/`U+202E` split an LTR word in bidi reordering while keeping its
 pre-bidi ligature advance, colliding `'A'` and `'B'`.
 
+Across broader contexts compared with Chromium 158 (`tests/font/977-space.ttf`
+and `DejaVuSans.ttf`), three related defects also showed once ligatures formed
+across default ignorables: `font-variant-ligatures` / `font-feature-settings`
+could not turn `liga`/`clig`/`dlig`/`hlig` off (leaving `AB` ligated under
+`font-variant-ligatures: none`), `<bdo dir="rtl">` shaped in logical rather
+than visual order (`AB` ligated instead of painting `B` then `A`), and
+`Canvas2D` shaped plain text through a single `shape_text` call instead of
+splitting on Blink's `TreatAsZeroWidthSpaceInComplexScript` set (`U+00AD`,
+`U+180E`, `U+200B`, `U+200E`, `U+200F`, `U+202A..U+202E`, `U+FEFF`) and
+UAX #9 RTL/`U+2067` bidi runs.
+
 ## What changed
 
 - **`include/litebird/render/FontRenderer.hpp`, `src/render/FontRenderer.cpp`**:
-  - Added `kGsubFeatLiga` so OpenType `liga` lookups can be toggled per script
-    separately from always-on global features, disabling `liga` on `kTagKhmr`
-    (matching HarfBuzz `hb-ot-shaper-khmer.cc`) while leaving `rlig`/`clig` and
-    other scripts' `liga` active.
+  - Added `LigatureFlags` (`liga`, `clig`, `dlig`, `hlig`) and `kGsubFeatLiga`
+    so OpenType `liga` lookups can be toggled per script and by CSS
+    `font-variant-ligatures` / `font-feature-settings`, disabling `liga` on
+    `kTagKhmr` (matching HarfBuzz `hb-ot-shaper-khmer.cc`) while leaving `rlig`
+    and other scripts' `liga` active.
   - Extended `is_default_ignorable` to include `U+180F`, and updated
     `classify_codepoint_script` to classify Unicode 17 `Script=Khmer` (`khmr`,
     including `U+17B4..U+17B5`), `Script=Mongolian` (`mong`, including
@@ -36,62 +48,88 @@ pre-bidi ligature advance, colliding `'A'` and `'B'`.
     (`U+17B4..U+17B5`, `U+180B..U+180F`) stay attached to their base cluster across
     script run boundaries without regrowing non-ignorable cross-script clusters
     such as `U+0483`.
-  - Updated `FontRenderer::shape_text` so default-ignorable code points remain on
-    the preceding resolved font face (rather than splitting into separate
-    `.notdef` / fallback runs) and are omitted from visible non-ignorable glyph
-    probes (`vis`).
-- **`src/layout/LayoutBox.cpp`**:
+  - Updated `FontRenderer::shape_text` with `pre_reversed` support for
+    pre-reversed visual-order RTL slices (`<bdo dir="rtl">` / `Canvas2D`
+    odd-level runs), kept default-ignorable code points on the preceding
+    resolved font face (rather than splitting into separate `.notdef` /
+    fallback runs), and omitted them from visible non-ignorable glyph probes
+    (`vis`).
+- **`include/litebird/css/StyleResolver.hpp`, `src/css/StyleResolver.cpp`, `src/css/CssParser.cpp`, `src/js/DomStyleBindings.cpp`, `include/litebird/render/PaintCommand.hpp`, `src/render/PaintCommand.cpp`, `src/render/BitmapRenderer.cpp`**:
+  - Wired `font-variant-ligatures`, `font-feature-settings`, `@supports`, `font`
+    shorthand expansion/decomposition/reset, CSSOM `CSSStyleDeclaration`,
+    `all: inherit` / `font-family: initial|inherit|unset`, and
+    `DrawTextCommand::font_ligatures` through `StyleResolver` and `BitmapRenderer`
+    to `FontRenderer`.
+- **`src/layout/LayoutBox.cpp`, `src/layout/FloatTableLayout.cpp`**:
   - Updated `apply_bidi_to_line_impl` to track nested page isolate/embed
     depths separately from CSS `unicode-bidi` synthetic wrappers so unmatched page
     `U+2069` (`PDI`) or `U+202C` (`PDF`) cannot prematurely close a CSS element's
     isolate/override/embed wrapper.
   - Kept X9-removed non-synthetic controls attached to their enclosing run
     when they share one fragment and do not disrupt level runs or paragraph
-    direction detection, and merged contiguous same-fragment RTL sub-runs split
-    only by X9-removed controls back into a single shaping fragment.
-  - Added `measure_text_word_for_bidi` in `collect_items` so inline word items
-    containing non-ASCII controls measure the actual post-bidi fragments when bidi
-    splits a word, avoiding width squashing on `U+200F`/`U+202E`.
+    direction detection, merged contiguous same-fragment RTL sub-runs split
+    only by X9-removed controls back into a single shaping fragment, and
+    passed `pre_reversed` visual order for RTL override runs (`<bdo dir="rtl">`).
+  - Added `measure_text_word_for_bidi` in `collect_items` (and passed style
+    ligature flags in `LayoutBox.cpp` / `FloatTableLayout.cpp`) so inline word
+    items containing non-ASCII controls measure the actual post-bidi fragments
+    when bidi splits a word, avoiding width squashing on `U+200F`/`U+202E`.
+- **`src/render/Canvas2D.cpp`**:
+  - Split `layout_text` plain-text shaping runs on Blink's
+    `TreatAsZeroWidthSpaceInComplexScript` set (`U+00AD`, `U+180E`, `U+200B`,
+    `U+200E`, `U+200F`, `U+202A..U+202E`, `U+FEFF`) and UAX #9 bidi run
+    boundaries when RTL text or `U+2067` (`RLI`) is present, reversing visual
+    odd-level runs with `pre_reversed = true` so `measureText` and `fillText`
+    match Chromium 158 while leaving `ctx.direction` non-driving on standalone
+    RTL runs (`417`).
 - **`tests/suites/1035-a-ligature-across-a-default-ignorable.cpp`**:
   - Added standalone suite covering all 31 Row-97 table entries + extended
     default ignorables across `tests/font/977-{space,unmapped-space,no-space}.ttf`,
     DOM layout widths across `U+200F`/`U+202E`/`U+2066..U+2069`, Khmer `liga` vs
     `rlig` synthetic SFNTs, Latin/Arabic/Mongolian `ZWNJ`/`ZWJ`/`180B`/`180F`/`FE00`
-    with `LookupFlag={0, IgnoreMarks}`, RTL Arabic `<bdo>`/`div` controls, and
-    cross-script Mongolian/Cyrillic cluster assignment.
+    with `LookupFlag={0, IgnoreMarks}`, `font-variant-ligatures` /
+    `font-feature-settings` / `font` shorthand / CSSOM + painted bitmap checks,
+    `<bdo dir="rtl">` / `<bdo dir="ltr">` bidi-override shaping, and `Canvas2D`
+    `measureText`/`fillText` across Latin and Arabic controls.
 
 ## Verification
 
-All checks below ran after merging `origin/main` at `79575bf`:
+All checks below ran on the current workspace rebased/merged onto `origin/main`
+at `12f83efe`:
 
-- `make -j1 all`: built `build/litebird`, `build/shaping-probe`, `build/test_suite`,
-  and `build/977-cli`.
-- `./build/test_suite` and `make test`: **956/956** engine test suites passed
-  plus **114/114** cross-origin checks.
-- `make -j1 asan-suite` (via `ASAN_OPTIONS=detect_leaks=0`): passed cleanly under
-  AddressSanitizer + UndefinedBehaviorSanitizer across `1035` (and re-verified
-  under ASan/UBSan across `977`, `796`, `468`, `267`, `467`, `547`, `912`).
-- `make shaping-oracle-self-test` and `PYTHONPATH=/tmp/pydeps python3
-  tests/font/977-check-ignorable-render.py --binary build/977-cli` (plus
-  `--diagnostic-fragments`): **516/516** checks passed, **10/10** controls
-  passed.
-- `make -j2 bidi-conformance`: **861,948/861,948** (`100.0%`).
+- `make -j2 build/litebird build/test_suite build/shaping-probe`: exited `0`.
+- `make test`: **962/962** engine test suites passed plus **114/114**
+  cross-origin checks.
+- `ASAN_OPTIONS=detect_leaks=0 make -j2 asan-suite SUITE=...`: passed cleanly
+  under AddressSanitizer + UndefinedBehaviorSanitizer across `1035`, `417`,
+  `467`, `468`, `977`, `796`, `871`, `890`, `912`, `1027` (both suites), and
+  `1034` (`one_suite.py` also passed all 12 in non-ASan builds).
+- `make shaping-oracle-self-test`: passed.
+- `make bidi-conformance`: **861,948/861,948** (`100.0%`).
 - `make render-conformance`: **77/78** + **41/41** reftests (exact ledger),
   **45,016/45,016** `toDataURL` checks.
 - `make reference-diff`: **35/35** pages, **308/308** boxes agree with Chromium
   158 (**0** disagree). `make reftests`: **502** pairs, **362** agree, **140**
   ledgered (**0** unexpected).
+- `make diff-selectors diff-computed diff-style-api diff-declarations diff-values`:
+  **5,542/5,542** selector questions (`0` drift) plus exact ledgers across
+  computed styles (`13`), style API (`7`), declarations (`7`), and values (`200`).
 - `make js-conformance`: **1,154/1,158**; `make dom-conformance`: **678/678**;
   `make url-conformance`: **1,188/1,188**; `make xml-conformance`: **1,718/1,718**.
-- Chromium 158 comparison against `origin/main` (`79575bf`):
-  - `try.sh` 472-case cross-script/bidi DOM matrix (`/tmp/r1035_matrix`):
-    **248** differing on `main`, **17** on this branch, **231 mended, 0 LOST**.
-  - 40-case `--render-png` comparison on `tests/font/977-space.ttf` (`/tmp/r1035_png`,
-    covering `none`, all 31 table entries, and all 8 note code points):
-    `main` **22/40** pixel-exact, this branch **36/40** pixel-exact (**14 mended,
-    0 LOST**), with **31/31** table entries matching Chromium 158 pixel-for-pixel
-    and `U+180F`, `U+200F`, `U+202E` mended to match Chromium 158 (`256` dark
-    pixels, `28px` ink width).
+- Chromium 158 comparison against `origin/main` (`12f83efe`):
+  - Full `lig` 5,311-case / 18,460-line matrix (`/tmp/lig/lig` across
+    `tests/font/977-space.ttf` and `DejaVuSans.ttf` in `plain`, `dir="rtl"`,
+    `<bdo dir="rtl">`, `<bdo dir="ltr">`, `letter-spacing`,
+    `font-variant-ligatures: none`, `unicode-bidi: isolate`, and `measureText`):
+    **10,342** differing lines on `main`, **9,563** with #1035 (**779 mended,
+    0 LOST**; **0 LOST** cases).
+  - 54-case `Canvas2D` `measureText` + `fillText` ink trial (`tests/font/977-space.ttf`,
+    108 lines): **66** differing on `main`, **8** with #1035 (**58 mended, 0 LOST**;
+    only the 4 out-of-font Hangul fillers remain).
+  - 61-case `--render-png` DOM ink comparison (`tests/font/977-space.ttf`
+    across `plain`, `font-variant-ligatures: none`, `<bdo dir="rtl">`,
+    `<bdo dir="ltr">`, and `dir="rtl"`): `main` **33** diffs, #1035 **0** diffs
+    (**61/61** match Chromium 158 pixel-for-pixel, **33 mended, 0 LOST**).
 - `check_docs.py`, `check_rows.py`, `check_suites.py`, `check_numbers.py`, and
   `check_ci_parts.py`: all passed with exit code `0`.
 
@@ -101,7 +139,8 @@ All checks below ran after merging `origin/main` at `79575bf`:
   in the task (`U+115F`, `U+1160`, `U+3164`, `U+FFA0`) remain unligated `.notdef`
   here (matching HarfBuzz 12.1.0 directly on `977-space.ttf`), whereas Chromium 158
   substitutes a blank host fallback font (`436` vs `315` dark pixels); `U+FE0F`
-  already matches Chromium 158 (`292` dark pixels).
+  already matches Chromium 158 (`292` dark pixels in DOM, `153` dark / `26px` ink
+  in Canvas `fillText`).
 - Non-Default_Ignorable controls such as unassigned `U+0378` and Shorthand
   Format Control `U+1BCA0..U+1BCA3` stay unhidden `.notdef` (consistent with
   HarfBuzz 12.1.0 and Chromium 158 shaping behavior, differing only in Chrome's

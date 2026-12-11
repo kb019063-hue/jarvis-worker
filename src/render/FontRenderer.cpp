@@ -2001,13 +2001,18 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
             if (ftag == ot_tag('c', 'c', 'm', 'p') ||
                 ftag == ot_tag('l', 'o', 'c', 'l') ||
                 ftag == ot_tag('r', 'l', 'i', 'g') ||
-                ftag == ot_tag('c', 'l', 'i', 'g') ||
                 ftag == ot_tag('r', 'c', 'l', 't')) {
                 fmask |= kGsubFeatGlobal;
             } else if (ftag == ot_tag('l', 'i', 'g', 'a')) {
                 fmask |= kGsubFeatLiga;
+            } else if (ftag == ot_tag('c', 'l', 'i', 'g')) {
+                fmask |= kGsubFeatClig;
             } else if (ftag == ot_tag('c', 'a', 'l', 't')) {
                 fmask |= kGsubFeatCalt;
+            } else if (ftag == ot_tag('d', 'l', 'i', 'g')) {
+                fmask |= kGsubFeatDlig;
+            } else if (ftag == ot_tag('h', 'l', 'i', 'g')) {
+                fmask |= kGsubFeatHlig;
             } else if (ftag == ot_tag('l', 'j', 'm', 'o')) {
                 fmask |= kGsubFeatLjmo;
             } else if (ftag == ot_tag('v', 'j', 'm', 'o')) {
@@ -3500,7 +3505,8 @@ bool TrueTypeFont::apply_gpos_lookup_at(uint16_t lookup_index,
 }
 
 std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
-    const std::vector<uint32_t>& original, bool kerning, bool visual_rtl) const {
+    const std::vector<uint32_t>& original, bool kerning, bool visual_rtl,
+    uint8_t ligature_flags) const {
     std::vector<PositionedGlyph> result;
     if (!m_loaded || original.empty()) return result;
 
@@ -4464,14 +4470,31 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         const bool is_rtl = is_rtl_script_tag(script_tag);
 
         // HarfBuzz's Khmer shaper disables `liga` (`hb-ot-shaper-khmer.cc`);
-        // other scripts keep `liga` enabled.
-        const uint32_t base_feat_mask =
-            kGsubFeatGlobal | kGsubFeatCalt |
-            ((script_tag != kTagKhmr) ? kGsubFeatLiga : 0u);
+        // other scripts keep `liga` enabled unless CSS `font-variant-ligatures`
+        // or `font-feature-settings` disables it.
+        const bool allow_common = (ligature_flags & kLigCommon) != 0u;
+        const bool allow_contextual = (ligature_flags & kLigContextual) != 0u;
+        const bool allow_discretionary = (ligature_flags & kLigDiscretionary) != 0u;
+        const bool allow_historical = (ligature_flags & kLigHistorical) != 0u;
+        uint32_t base_feat_mask = kGsubFeatGlobal;
+        if (allow_contextual) base_feat_mask |= kGsubFeatCalt;
+        if (allow_common) {
+            if (script_tag != kTagKhmr) base_feat_mask |= kGsubFeatLiga;
+            base_feat_mask |= kGsubFeatClig;
+        }
+        if (allow_discretionary) base_feat_mask |= kGsubFeatDlig;
+        if (allow_historical) base_feat_mask |= kGsubFeatHlig;
         std::vector<uint32_t> feat_masks;
         if (script_tag == kTagArab || script_tag == kTagNko || script_tag == kTagSyrc) {
             feat_masks = compute_arabic_feature_masks(codepoints, run_start, run_end);
-            for (uint32_t& m : feat_masks) m |= kGsubFeatLiga;
+            const uint32_t arab_extra =
+                (allow_common ? (kGsubFeatLiga | kGsubFeatClig) : 0u) |
+                (allow_discretionary ? kGsubFeatDlig : 0u) |
+                (allow_historical ? kGsubFeatHlig : 0u);
+            for (uint32_t& m : feat_masks) {
+                m |= arab_extra;
+                if (!allow_contextual) m &= ~static_cast<uint32_t>(kGsubFeatCalt);
+            }
         } else if (script_tag == kTagHang) {
             feat_masks.assign(run_end - run_start, base_feat_mask);
             for (std::size_t i = run_start; i < run_end; ++i) {
@@ -6773,7 +6796,8 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                 float font_size, int font_weight,
                                                                 int family_id, bool italic,
                                                                 bool kerning, bool visual_rtl,
-                                                                bool pre_reversed, int width_class) const {
+                                                                bool pre_reversed, int width_class,
+                                                                uint8_t ligature_flags) const {
     std::vector<ShapedGlyph> out;
     if (utf8_text.empty()) return out;
 
@@ -6994,12 +7018,46 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
     }
 
     for (FaceRun& fr : runs) {
+        if (pre_reversed && visual_rtl && !fr.is_rtl && fr.cps.size() > 1u) {
+            // Reorder non-RTL directional override clusters visually BEFORE
+            // GSUB/GPOS so directional reversal breaks logical ligatures (e.g.
+            // `<bdo dir="rtl">AB</bdo>` -> `BA`, matching Chrome/HarfBuzz) while
+            // keeping non-ignorable combining marks and variation selectors
+            // attached to their base scalar (`467:226` `ab\u0301` -> `b\u0301a`).
+            std::vector<std::pair<std::size_t, std::size_t>> clusters;
+            std::size_t c = 0;
+            while (c < fr.cps.size()) {
+                std::size_t ce = c + 1u;
+                while (ce < fr.cps.size() &&
+                       !is_join_control(fr.cps[ce]) &&
+                       ((!is_default_ignorable(fr.cps[ce]) && is_grapheme_continuation(fr.cps[ce])) ||
+                        is_variation_selector(fr.cps[ce]))) {
+                    ++ce;
+                }
+                clusters.emplace_back(c, ce);
+                c = ce;
+            }
+            std::vector<uint32_t> rev_cps;
+            std::vector<uint32_t> rev_offs;
+            rev_cps.reserve(fr.cps.size());
+            rev_offs.reserve(fr.byte_offsets.size());
+            for (auto it = clusters.rbegin(); it != clusters.rend(); ++it) {
+                rev_cps.insert(rev_cps.end(),
+                               fr.cps.begin() + static_cast<std::ptrdiff_t>(it->first),
+                               fr.cps.begin() + static_cast<std::ptrdiff_t>(it->second));
+                rev_offs.insert(rev_offs.end(),
+                                fr.byte_offsets.begin() + static_cast<std::ptrdiff_t>(it->first),
+                                fr.byte_offsets.begin() + static_cast<std::ptrdiff_t>(it->second));
+            }
+            fr.cps = std::move(rev_cps);
+            fr.byte_offsets = std::move(rev_offs);
+        }
         const bool face_visual_rtl = visual_rtl && (!pre_reversed || fr.is_rtl);
         if (fr.face) {
             const float upem = static_cast<float>(fr.face->units_per_em());
             const float scale = (upem > 0.0f) ? (font_size / upem) : 0.0f;
             const std::vector<TrueTypeFont::PositionedGlyph> positioned =
-                fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl);
+                fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags);
             fr.glyphs.reserve(positioned.size());
             for (const TrueTypeFont::PositionedGlyph& pg : positioned) {
                 ShapedGlyph shaped;
@@ -7028,7 +7086,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                     vis.emplace_back(fr.cps[idx], fr.byte_offsets[idx]);
                 }
             }
-            if (visual_rtl && (pre_reversed || fr.is_rtl) && vis.size() > 1u) {
+            if (visual_rtl && fr.is_rtl && vis.size() > 1u) {
                 std::reverse(vis.begin(), vis.end());
             }
             for (const auto& [cp, byte_off] : vis) {
@@ -7040,29 +7098,6 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 shaped.advance = std::max(1.0f, font_size * 0.55f);
                 fr.glyphs.push_back(shaped);
             }
-        }
-        if (pre_reversed && visual_rtl && !fr.is_rtl && fr.face && fr.glyphs.size() > 1u) {
-            std::vector<std::pair<std::size_t, std::size_t>> clusters;
-            std::size_t c = 0;
-            while (c < fr.glyphs.size()) {
-                if (fr.glyphs[c].is_mark) {
-                    clusters.emplace_back(c, c + 1u);
-                    ++c;
-                    continue;
-                }
-                std::size_t ce = c + 1u;
-                while (ce < fr.glyphs.size() && fr.glyphs[ce].is_mark) ++ce;
-                clusters.emplace_back(c, ce);
-                c = ce;
-            }
-            std::vector<ShapedGlyph> reordered;
-            reordered.reserve(fr.glyphs.size());
-            for (auto it = clusters.rbegin(); it != clusters.rend(); ++it) {
-                reordered.insert(reordered.end(),
-                                 fr.glyphs.begin() + static_cast<std::ptrdiff_t>(it->first),
-                                 fr.glyphs.begin() + static_cast<std::ptrdiff_t>(it->second));
-            }
-            fr.glyphs = std::move(reordered);
         }
     }
 
@@ -7106,10 +7141,11 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                bool italic, bool kerning,
                                                                bool visual_rtl,
                                                                bool pre_reversed,
-                                                               int width_class) const {
+                                                               int width_class,
+                                                               uint8_t ligature_flags) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                      visual_rtl, pre_reversed, width_class);
+                      visual_rtl, pre_reversed, width_class, ligature_flags);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -7158,12 +7194,13 @@ float FontRenderer::advance_in_family(uint32_t codepoint, float font_size, int f
 
 float FontRenderer::measure_text(std::string_view utf8_text, float font_size, int font_weight,
                                  std::string_view css_family, bool italic, bool kerning,
-                                 int width_class) {
+                                 int width_class, bool visual_rtl, bool pre_reversed,
+                                 uint8_t ligature_flags) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   true, false, width_class);
+                   visual_rtl, pre_reversed, width_class, ligature_flags);
     float total = 0.0f;
     for (const ShapedGlyph& sg : shaped) {
         total += sg.advance;
@@ -7213,7 +7250,8 @@ void FontRenderer::draw_text(
     bool kerning,
     bool visual_rtl,
     bool pre_reversed,
-    int width_class
+    int width_class,
+    uint8_t ligature_flags
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -7250,7 +7288,7 @@ void FontRenderer::draw_text(
     // ink agree to the pixel.
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed, width_class);
+                   visual_rtl, pre_reversed, width_class, ligature_flags);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
         const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight);
         if (g.width > 0 && g.height > 0) {

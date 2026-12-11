@@ -310,17 +310,30 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         for (std::size_t k = 0; k < decoded[f].codepoints.size(); ++k) {
             uint32_t cp = decoded[f].codepoints[k];
             // A page's unmatched PDI/PDF must not close a CSS-synthetic
-            // isolate/override/embed wrapper pushed around the element.
+            // isolate/override/embed wrapper pushed around an outer element
+            // (such as `<div dir="rtl">A\u2069B</div>`), whereas inside an
+            // inline `<bdo>` override Chrome lets `202C` / `2069` exit the
+            // override (`<bdo dir="rtl">A\u202CB</bdo>` -> `44px`,
+            // `<bdo dir="rtl">\u202CAB</bdo>` -> `32px`).
+            const bool inside_inline_override =
+                !open_wraps.empty() &&
+                (open_wraps.back().bidi == UnicodeBidi::BidiOverride ||
+                 open_wraps.back().bidi == UnicodeBidi::IsolateOverride) &&
+                !(para_wraps && open_wraps.size() == 1u);
             if (cp == 0x2066 || cp == 0x2067 || cp == 0x2068) {
                 ++page_isolate_depth;
             } else if (cp == 0x2069) {
                 if (page_isolate_depth > 0) --page_isolate_depth;
-                else cp = 0xFFFC;
+                else if (inside_inline_override) {
+                    if (open_wraps.back().bidi == UnicodeBidi::BidiOverride) {
+                        push_synthetic(0x202C, f);
+                    }
+                } else cp = 0xFFFC;
             } else if (cp == 0x202A || cp == 0x202B || cp == 0x202D || cp == 0x202E) {
                 ++page_embed_depth;
             } else if (cp == 0x202C) {
                 if (page_embed_depth > 0) --page_embed_depth;
-                else cp = 0x200B;
+                else if (!inside_inline_override) cp = 0x200B;
             }
             text.push_back(cp);
             fragment_of.push_back(f);
@@ -446,55 +459,21 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
 
     FontRenderer& font_renderer = FontRenderer::instance();
     std::vector<float> measured(line.fragments.size(), 0.0f);
-    for (Run& run : ordered_runs) {
-        const InlineFragment& fragment = line.fragments[run.fragment];
-        const DecodedFragment& source = decoded[run.fragment];
-        const bool whole = run.first_char == 0 && run.last_char == source.codepoints.size();
-        if (!fragment.is_text || whole) {
-            run.width = fragment.rect.width;
-            measured[run.fragment] += run.width;
-            continue;
-        }
-        const std::size_t first_byte = source.byte_at[run.first_char];
-        const std::size_t last_byte = run.last_char < source.byte_at.size()
-                                          ? source.byte_at[run.last_char]
-                                          : fragment.text.size();
-        const auto& style = *fragment.style;
-        run.width = font_renderer.measure_text(
-            std::string_view(fragment.text).substr(first_byte, last_byte - first_byte),
-            style.font_size, style.font_weight, style.font_family,
-            style.font_style != FontStyle::Normal, style.kerning_enabled());
-        measured[run.fragment] += run.width;
-    }
-    if (keep_fragment_width) {
-        // A fragment cut into runs must still occupy the width the line was broken
-        // for, so the pieces share the fragment's own width in proportion.
-        for (Run& run : ordered_runs) {
-            const float total = measured[run.fragment];
-            if (total <= 0.0f) continue;
-            run.width *= line.fragments[run.fragment].rect.width / total;
-        }
-    }
-
-    float cursor = line.fragments.front().rect.x;
-    for (const InlineFragment& fragment : line.fragments) cursor = std::min(cursor, fragment.rect.x);
-
     std::vector<InlineFragment> visual;
     visual.reserve(ordered_runs.size());
-    for (const Run& run : ordered_runs) {
+    for (Run& run : ordered_runs) {
         const InlineFragment& source = line.fragments[run.fragment];
+        const DecodedFragment& decoded_source = decoded[run.fragment];
+        const bool whole = run.first_char == 0 && run.last_char == decoded_source.codepoints.size();
         InlineFragment piece = source;
-        piece.rect.x = cursor;
-        piece.rect.width = run.width;
-        cursor += run.width;
         if (source.is_text) {
             // A run is a slice of its fragment, so the piece must carry just
             // that slice. An even run is copied in logical order; an odd run
             // is written out backwards (that is L2 inside the run) with each
             // character mirrored (that is L4). `is_rtl_visual` lets the
-            // OpenType shaper reverse back to logical order before
-            // joining/anchoring Arabic/Hebrew glyphs and then reorder clusters.
-            const DecodedFragment& decoded_source = decoded[run.fragment];
+            // OpenType shaper restore logical order before joining/anchoring
+            // Arabic/Hebrew glyphs or reverse non-RTL directional override
+            // clusters before ligature lookup.
             piece.text.clear();
             if (run.level % 2 == 1) {
                 for (std::size_t k = run.last_char; k-- > run.first_char;) {
@@ -510,7 +489,39 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         } else {
             piece.is_rtl_visual = false;
         }
+        if (!source.is_text || (whole && !piece.is_rtl_visual)) {
+            run.width = source.rect.width;
+        } else {
+            const auto& style = *source.style;
+            run.width = font_renderer.measure_text(
+                piece.text,
+                style.font_size, style.font_weight, style.font_family,
+                style.font_style != FontStyle::Normal, style.kerning_enabled(),
+                5, true, piece.is_rtl_visual, style.ligature_flags());
+        }
+        measured[run.fragment] += run.width;
         visual.push_back(std::move(piece));
+    }
+    if (keep_fragment_width) {
+        // A fragment cut into runs must still occupy the width the line was broken
+        // for, so the pieces share the fragment's own width in proportion.
+        for (std::size_t i = 0; i < ordered_runs.size(); ++i) {
+            const Run& run = ordered_runs[i];
+            const float total = measured[run.fragment];
+            if (total <= 0.0f) continue;
+            visual[i].rect.width = run.width * (line.fragments[run.fragment].rect.width / total);
+        }
+    } else {
+        for (std::size_t i = 0; i < ordered_runs.size(); ++i) {
+            visual[i].rect.width = ordered_runs[i].width;
+        }
+    }
+
+    float cursor = line.fragments.front().rect.x;
+    for (const InlineFragment& fragment : line.fragments) cursor = std::min(cursor, fragment.rect.x);
+    for (InlineFragment& piece : visual) {
+        piece.rect.x = cursor;
+        cursor += piece.rect.width;
     }
     line.fragments = std::move(visual);
 }
@@ -526,8 +537,10 @@ static float measure_text_word_for_bidi(const std::string& word,
     FontRenderer& font_renderer = FontRenderer::instance();
     const ComputedStyle& es = *style;
     const bool italic = es.font_style != FontStyle::Normal;
+    const uint8_t ligs = es.ligature_flags();
     const float whole_w = font_renderer.measure_text(word, es.font_size, es.font_weight,
-                                                     es.font_family, italic, kerning);
+                                                     es.font_family, italic, kerning,
+                                                     5, true, false, ligs);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
         if (c >= 0x80) {
@@ -535,7 +548,14 @@ static float measure_text_word_for_bidi(const std::string& word,
             break;
         }
     }
-    if (!has_non_ascii) return whole_w;
+    const bool may_need_bidi = has_non_ascii ||
+        para_style.direction == Direction::Rtl ||
+        es.unicode_bidi == UnicodeBidi::BidiOverride ||
+        es.unicode_bidi == UnicodeBidi::IsolateOverride ||
+        (es.unicode_bidi != UnicodeBidi::Normal && es.direction == Direction::Rtl) ||
+        para_style.unicode_bidi == UnicodeBidi::BidiOverride ||
+        para_style.unicode_bidi == UnicodeBidi::IsolateOverride;
+    if (!may_need_bidi) return whole_w;
 
     LineBox probe;
     InlineFragment frag;
@@ -545,7 +565,7 @@ static float measure_text_word_for_bidi(const std::string& word,
     frag.rect.width = whole_w;
     probe.fragments.push_back(std::move(frag));
     apply_bidi_to_line_impl(probe, para_style, false);
-    if (probe.fragments.size() <= 1) return whole_w;
+    if (probe.fragments.empty()) return whole_w;
     float sum = 0.0f;
     for (const auto& piece : probe.fragments) sum += piece.rect.width;
     return sum;
@@ -2619,7 +2639,8 @@ void LayoutBox::layout_text(float containing_width) {
     // its text drawn without them, which is the drift findings 84 and 97 are
     // both about. Measured and painted with the same flag, from the same style.
     const bool kerning = s.kerning_enabled();
-    const float space_advance = font_renderer.measure_text(" ", s.font_size, s.font_weight, s.font_family, italic, kerning);
+    const uint8_t ligs = s.ligature_flags();
+    const float space_advance = font_renderer.measure_text(" ", s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
     float line_h = s.font_size * 1.25f;
 
     if (containing_width <= 0.0f) containing_width = 800.0f;
@@ -2632,7 +2653,7 @@ void LayoutBox::layout_text(float containing_width) {
     float max_w = 0.0f;
 
     while (ss >> word) {
-        const float word_w = font_renderer.measure_text(word, s.font_size, s.font_weight, s.font_family, italic, kerning);
+        const float word_w = font_renderer.measure_text(word, s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
         const float space_w = current_line.empty() ? 0.0f : space_advance;
 
         if (!current_line.empty() && (current_w + space_w + word_w) > containing_width) {
@@ -2657,7 +2678,7 @@ void LayoutBox::layout_text(float containing_width) {
 
     if (lines.empty()) {
         lines.push_back(text);
-        max_w = font_renderer.measure_text(text, s.font_size, s.font_weight, s.font_family, italic, kerning);
+        max_w = font_renderer.measure_text(text, s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
     }
 
     dimensions.content.width = max_w;

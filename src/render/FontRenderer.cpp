@@ -895,8 +895,11 @@ constexpr uint32_t kTagKana = ot_tag('k', 'a', 'n', 'a');
 constexpr uint32_t kTagHang = ot_tag('h', 'a', 'n', 'g');
 constexpr uint32_t kTagThai = ot_tag('t', 'h', 'a', 'i');
 constexpr uint32_t kTagLao  = ot_tag('l', 'a', 'o', ' ');
+constexpr uint32_t kTagKhmr = ot_tag('k', 'h', 'm', 'r');
+constexpr uint32_t kTagMong = ot_tag('m', 'o', 'n', 'g');
 constexpr uint32_t kTagDev2 = ot_tag('d', 'e', 'v', '2');
 constexpr uint32_t kTagDeva = ot_tag('d', 'e', 'v', 'a');
+constexpr uint32_t kTagZzzz = ot_tag('Z', 'z', 'z', 'z');
 
 constexpr uint32_t kHangulLBase = 0x1100u;
 constexpr uint32_t kHangulVBase = 0x1161u;
@@ -954,6 +957,7 @@ bool is_digit_codepoint(uint32_t cp) {
 constexpr uint32_t kDefaultIgnorableBit = 1u << 31;
 constexpr uint32_t kSkipIgnorableBit = 1u << 30;
 constexpr uint32_t kSynthesizedMarkBit = 1u << 29;
+constexpr uint32_t kNoIgnoreMarksBit = 1u << 28;
 
 bool is_thai_lao_nonspacing_mark(uint32_t cp) {
     return cp == 0x0E31u || (cp >= 0x0E34u && cp <= 0x0E3Au) || (cp >= 0x0E47u && cp <= 0x0E4Eu) ||
@@ -1195,7 +1199,7 @@ bool is_default_ignorable(uint32_t cp) {
         case 0x03u: return cp == 0x034Fu;
         case 0x06u: return cp == 0x061Cu;
         case 0x17u: return cp >= 0x17B4u && cp <= 0x17B5u;
-        case 0x18u: return cp >= 0x180Bu && cp <= 0x180Eu;
+        case 0x18u: return cp >= 0x180Bu && cp <= 0x180Fu;
         case 0x20u: return (cp >= 0x200Bu && cp <= 0x200Fu) ||
                            (cp >= 0x202Au && cp <= 0x202Eu) ||
                            (cp >= 0x2060u && cp <= 0x206Fu);
@@ -1328,6 +1332,27 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x0955u && cp <= 0x0963u) || (cp >= 0x0966u && cp <= 0x097Fu) ||
         (cp >= 0xA8E0u && cp <= 0xA8FFu) ||
         (cp >= 0x11B00u && cp <= 0x11B09u)) return kTagDev2;
+    // Exact Unicode 17 Script=Khmer (including U+17B4..U+17B5 vowel inherent
+    // signs) and Script=Mongolian (including U+180B..U+180F variation
+    // selectors / vowel separator): script runs must split across Latin and
+    // other scripts, rather than coalescing through Common/Inherited.
+    if ((cp >= 0x1780u && cp <= 0x17DDu) || (cp >= 0x17E0u && cp <= 0x17E9u) ||
+        (cp >= 0x17F0u && cp <= 0x17F9u) || (cp >= 0x19E0u && cp <= 0x19FFu)) {
+        return kTagKhmr;
+    }
+    if ((cp >= 0x1800u && cp <= 0x1801u) || cp == 0x1804u ||
+        (cp >= 0x1806u && cp <= 0x1819u) || (cp >= 0x1820u && cp <= 0x1878u) ||
+        (cp >= 0x1880u && cp <= 0x18AAu) || (cp >= 0x11660u && cp <= 0x1166Cu)) {
+        return kTagMong;
+    }
+    // Unassigned Other_Default_Ignorable_Code_Point Cn ranges: Blink's
+    // ScriptRunIterator assigns Script=Unknown (Zzzz), splitting adjacent runs
+    // without disturbing unassigned holes inside assigned script blocks.
+    if (cp == 0x2065u || (cp >= 0xFFF0u && cp <= 0xFFF8u) ||
+        cp == 0xE0000u || (cp >= 0xE0002u && cp <= 0xE001Fu) ||
+        (cp >= 0xE0080u && cp <= 0xE00FFu) || (cp >= 0xE01F0u && cp <= 0xE0FFFu)) {
+        return kTagZzzz;
+    }
     if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
         cp == 0x00AAu || cp == 0x00BAu ||
         (cp >= 0x00C0u && cp <= 0x00D6u) || (cp >= 0x00D8u && cp <= 0x00F6u) ||
@@ -1976,10 +2001,11 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
             if (ftag == ot_tag('c', 'c', 'm', 'p') ||
                 ftag == ot_tag('l', 'o', 'c', 'l') ||
                 ftag == ot_tag('r', 'l', 'i', 'g') ||
-                ftag == ot_tag('l', 'i', 'g', 'a') ||
                 ftag == ot_tag('c', 'l', 'i', 'g') ||
                 ftag == ot_tag('r', 'c', 'l', 't')) {
                 fmask |= kGsubFeatGlobal;
+            } else if (ftag == ot_tag('l', 'i', 'g', 'a')) {
+                fmask |= kGsubFeatLiga;
             } else if (ftag == ot_tag('c', 'a', 'l', 't')) {
                 fmask |= kGsubFeatCalt;
             } else if (ftag == ot_tag('l', 'j', 'm', 'o')) {
@@ -2852,7 +2878,8 @@ int32_t TrueTypeFont::next_unignored(const std::vector<ShapingGlyph>& run, std::
                                      uint16_t flag, uint16_t mark_filtering_set) const {
     for (std::size_t k = idx + 1; k < run.size(); ++k) {
         if ((run[k].feature_mask & kSkipIgnorableBit) == 0u &&
-            !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set)) {
+            ((run[k].feature_mask & kNoIgnoreMarksBit) != 0u ||
+             !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set))) {
             return static_cast<int32_t>(k);
         }
     }
@@ -2865,7 +2892,8 @@ int32_t TrueTypeFont::prev_unignored(const std::vector<ShapingGlyph>& run, std::
     while (k > 0) {
         --k;
         if ((run[k].feature_mask & kSkipIgnorableBit) == 0u &&
-            !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set)) {
+            ((run[k].feature_mask & kNoIgnoreMarksBit) != 0u ||
+             !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set))) {
             return static_cast<int32_t>(k);
         }
     }
@@ -2985,7 +3013,10 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
     if (pos >= run.size() || lookup_index >= m_gsub_lookups.size()) return false;
     const GsubLookup& lk = m_gsub_lookups[lookup_index];
     if (lk.subtables.empty()) return false;
-    if (is_ignored_by_lookup(run[pos].glyph, lk.flag, lk.mark_filtering_set)) return false;
+    if ((run[pos].feature_mask & kNoIgnoreMarksBit) == 0u &&
+        is_ignored_by_lookup(run[pos].glyph, lk.flag, lk.mark_filtering_set)) {
+        return false;
+    }
     if (check_feat_mask && (run[pos].feature_mask & feat_mask) == 0u) return false;
 
     for (const GsubSubRef& ref : lk.subtables) {
@@ -2996,12 +3027,12 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
             if (st.format == 1) {
                 run[pos].glyph = static_cast<uint16_t>(
                     (static_cast<int32_t>(run[pos].glyph) + st.delta) & 0xFFFF);
-                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
                 return true;
             }
             if (st.format == 2 && static_cast<std::size_t>(ci) < st.substitutes.size()) {
                 run[pos].glyph = st.substitutes[static_cast<std::size_t>(ci)];
-                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
                 return true;
             }
         } else if (ref.kind == GsubSubRef::Kind::Multiple) {
@@ -3032,7 +3063,7 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
             }
             if (run.size() - 1u + seq.size() > max_glyphs) return false;
             ShapingGlyph base = run[pos];
-            base.feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+            base.feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
             if (seq.size() > 1u && !m_has_gdef_glyph_class) {
                 base.feature_mask &= ~kSynthesizedMarkBit;
             }
@@ -3053,7 +3084,7 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
             const auto& alts = st.alternates[static_cast<std::size_t>(ci)];
             if (alts.empty()) continue;
             run[pos].glyph = alts[0];
-            run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+            run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
             return true;
         } else if (ref.kind == GsubSubRef::Kind::Ligature) {
             const auto& st = m_gsub_ligatures[ref.index];
@@ -3114,7 +3145,7 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
                 }
 
                 run[pos].glyph = lig.glyph;
-                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
                 if (!m_has_gdef_glyph_class && !all_mark_components) {
                     run[pos].feature_mask &= ~kSynthesizedMarkBit;
                 }
@@ -3797,7 +3828,10 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     // initialize 0-based codepoint cluster indices and merge UAX #29 grapheme
     // continuations (`Mn`/`Mc`/`Me` marks, `ZWJ` + `Extended_Pictographic`,
     // Regional Indicator pairs, Emoji modifiers, `U+FF9E..U+FF9F`, and Emoji
-    // tag characters; excluding `U+200C` `ZWNJ`) within each script slice.
+    // tag characters; excluding `U+200C` `ZWNJ`) within each script slice,
+    // allowing default-ignorable continuation marks (such as `U+17B4..U+17B5`
+    // and `U+180B..U+180F`) to continue the preceding cluster even after
+    // script splitting.
     std::vector<uint32_t> orig_clusters(original.size());
     for (std::size_t i = 0; i < original.size(); ++i) {
         orig_clusters[i] = static_cast<uint32_t>(i);
@@ -3821,20 +3855,21 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                     !orig_cont[i - 1u]) {
                     orig_cont[i] = 1u;
                 }
-            } else if (is_grapheme_continuation(u)) {
+            } else if (is_grapheme_continuation(u) &&
+                       (i > rs || is_default_ignorable(u))) {
                 orig_cont[i] = 1u;
             }
         }
-        for (std::size_t g = rs; g < re;) {
-            std::size_t ge = g + 1u;
-            while (ge < re && orig_cont[ge]) ++ge;
-            if (ge - g > 1u) {
-                const uint32_t cmin = orig_clusters[g];
-                for (std::size_t m = g + 1u; m < ge; ++m) orig_clusters[m] = cmin;
-            }
-            g = ge;
-        }
         rs = re;
+    }
+    for (std::size_t g = 0; g < original.size();) {
+        std::size_t ge = g + 1u;
+        while (ge < original.size() && orig_cont[ge]) ++ge;
+        if (ge - g > 1u) {
+            const uint32_t cmin = orig_clusters[g];
+            for (std::size_t m = g + 1u; m < ge; ++m) orig_clusters[m] = cmin;
+        }
+        g = ge;
     }
     auto merge_orig_clusters = [&](std::size_t slice_lo, std::size_t slice_hi,
                                    std::size_t start, std::size_t end) {
@@ -4428,11 +4463,17 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         while (run_end < codepoints.size() && scripts[run_end] == script_tag) ++run_end;
         const bool is_rtl = is_rtl_script_tag(script_tag);
 
+        // HarfBuzz's Khmer shaper disables `liga` (`hb-ot-shaper-khmer.cc`);
+        // other scripts keep `liga` enabled.
+        const uint32_t base_feat_mask =
+            kGsubFeatGlobal | kGsubFeatCalt |
+            ((script_tag != kTagKhmr) ? kGsubFeatLiga : 0u);
         std::vector<uint32_t> feat_masks;
         if (script_tag == kTagArab || script_tag == kTagNko || script_tag == kTagSyrc) {
             feat_masks = compute_arabic_feature_masks(codepoints, run_start, run_end);
+            for (uint32_t& m : feat_masks) m |= kGsubFeatLiga;
         } else if (script_tag == kTagHang) {
-            feat_masks.assign(run_end - run_start, kGsubFeatGlobal | kGsubFeatCalt);
+            feat_masks.assign(run_end - run_start, base_feat_mask);
             for (std::size_t i = run_start; i < run_end; ++i) {
                 uint32_t& m = feat_masks[i - run_start];
                 const uint8_t hf = codepoint_hangul_feats[i];
@@ -4445,7 +4486,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                 }
             }
         } else {
-            feat_masks.assign(run_end - run_start, kGsubFeatGlobal | kGsubFeatCalt);
+            feat_masks.assign(run_end - run_start, base_feat_mask);
         }
 
         std::vector<ShapingGlyph> run;
@@ -4459,7 +4500,15 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             sg.feature_mask = feat_masks[i - run_start];
             if (is_default_ignorable(prop_cp)) {
                 sg.feature_mask |= kDefaultIgnorableBit;
-                if (prop_cp != 0x200Cu && !codepoint_cgj_blocks[i]) {
+                if (prop_cp == 0x200Cu) sg.feature_mask |= kNoIgnoreMarksBit;
+                const bool arabic_joining_zwj =
+                    (prop_cp == 0x200Du) &&
+                    (script_tag == kTagArab || script_tag == kTagNko || script_tag == kTagSyrc);
+                if (prop_cp != 0x200Cu && !arabic_joining_zwj &&
+                    !(prop_cp >= 0x180Bu && prop_cp <= 0x180Du) &&
+                    prop_cp != 0x180Fu &&
+                    !(prop_cp >= 0xE0020u && prop_cp <= 0xE007Fu) &&
+                    !codepoint_cgj_blocks[i]) {
                     sg.feature_mask |= kSkipIgnorableBit;
                 }
             } else if (!m_has_gdef_glyph_class &&
@@ -6903,16 +6952,12 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             }
         }
         // A sequence-selected face overrides the legacy RTL run heuristic.
+        // Default ignorables also remain on the selected face so unmapped
+        // controls (or fallback-only fonts) do not break shaping runs into
+        // separate `FaceRun`s and block ligatures or fallback hiding.
         if (!face && !runs.empty() && cur_face &&
             (is_join_control(cp) || is_variation_selector(cp) ||
-             // CGJ is normalization input even when the face has no cmap
-             // glyph for it. Keep this invisible Indic mark in the selected
-             // face run, as selectors/joiners already are; otherwise a missing
-             // CGJ silently turns a mark-bearing Indic run into all_simple.
-             // A fallback face fragment containing only inherited marks is
-             // not Dev2 to the face-local shaper. Leave its old matching policy
-             // alone: no paragraph-script propagation in this normalization fix.
-             (sc == kTagDev2 && cp == 0x034Fu && runs.back().has_devanagari) ||
+             is_default_ignorable(cp) ||
              (!has_subsets && sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
             face = cur_face;
             shear = cur_shear;
@@ -6978,7 +7023,8 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             std::vector<std::pair<uint32_t, uint32_t>> vis;
             vis.reserve(fr.cps.size());
             for (std::size_t idx = 0; idx < fr.cps.size(); ++idx) {
-                if (!is_join_control(fr.cps[idx]) && !is_variation_selector(fr.cps[idx])) {
+                if (!is_join_control(fr.cps[idx]) && !is_variation_selector(fr.cps[idx]) &&
+                    !is_default_ignorable(fr.cps[idx])) {
                     vis.emplace_back(fr.cps[idx], fr.byte_offsets[idx]);
                 }
             }

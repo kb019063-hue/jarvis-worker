@@ -451,6 +451,7 @@ private:
         kGsubFeatVjmo = 1u << 6,
         kGsubFeatTjmo = 1u << 7,
         kGsubFeatCalt = 1u << 8,
+        kGsubFeatLiga = 1u << 9,
     };
 
     struct GsubLookup {

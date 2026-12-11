@@ -867,7 +867,7 @@ was when the last watch ended.
 | | | | |
 | **A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear** ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
 | | | | |
-| **A ligature is formed across seven default-ignorable code points where the browser forms none, and not across four where it does** ([task](docs/tasks/999-a-ligature-across-a-default-ignorable.md)) | | | |
+| ~~**A ligature is formed across seven default-ignorable code points where the browser forms none, and not across four where it does**~~ **Done in Phase 1035** ([phase](docs/phases/1035-a-ligature-across-a-default-ignorable.md), [finding](docs/findings/1035-a-ligature-across-a-default-ignorable.md)) ([task](docs/tasks/999-a-ligature-across-a-default-ignorable.md)) | | | |
 | | | | |
 | **A `mask` shorthand does not set its longhands** ([task](docs/tasks/1005-mask-shorthand-does-not-set-its-longhands.md)) | | | |
 | | | | |

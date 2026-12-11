@@ -5,8 +5,16 @@
 #include "litebird/js/DomLive.hpp"
 #include "litebird/js/DomEditing.hpp"
 #include "litebird/dom/TreeWalk.hpp"
+#include "litebird/layout/LayoutBox.hpp"
+#include "litebird/layout/LayoutTree.hpp"
+#include "litebird/css/DocumentStyles.hpp"
+#include "litebird/render/FontRenderer.hpp"
+#include "litebird/render/TerminalGraphemeTables.hpp"
+#include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <unordered_map>
 
 namespace litebird {
 namespace dom {
@@ -1036,6 +1044,1245 @@ SelectionState& this_selection() {
     return this_state<SelectionState>("Selection");
 }
 
+// ---------------------------------------------------------------------------
+// Selection.prototype.modify — movement and extension (phase 1064)
+// ---------------------------------------------------------------------------
+// Chromium 158's modify(type, direction, granularity) never throws: each
+// argument is read through ToString and ASCIILowercase (so undefined is
+// the invalid string "undefined" and 'Move'/'Character' are valid), and
+// anything outside the three enums, a direction of "none", an empty
+// selection, or the always-no-op granularities heading and wordboundary
+// leave the selection untouched. The movement rules below are the ones
+// measured against Chromium 158 in docs/findings/1064 — visible text is
+// each text node with its block-edge whitespace trimmed, character steps
+// walk grapheme clusters over that stream (crossing blocks onto the next
+// block's (element, 0) going forward and the previous text's end going
+// backward), word and sentence work per paragraph segment (split at <br>),
+// and line/paragraph land the focus's pixel caret column on the target
+// line's nearest grapheme boundary. Chromium caches the caret x across a
+// line modify (measured: a stale column maps one boundary off); this
+// engine always recomputes it fresh, so sequences that lean on the stale
+// cache are documented, not copied.
+namespace sel_modify {
+
+inline bool collapsible_space(char16_t c) {
+    return c == u' ' || c == u'\t' || c == u'\n' || c == u'\r' || c == u'\f';
+}
+
+// UAX #29 grapheme cluster boundaries over one text node's UTF-16 units,
+// on the terminal renderer's tables (they were generated against ICU via
+// Intl.Segmenter, so they carry Extend, emoji modifiers, ZWJ sequences and
+// regional-indicator pairing).
+inline void grapheme_bounds(const std::u16string& s, std::vector<std::size_t>& out) {
+    out.clear();
+    out.push_back(0);
+    if (s.empty()) return;
+    auto cp_at = [&](std::size_t i) -> uint32_t {
+        const char16_t c = s[i];
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.size() && s[i + 1] >= 0xDC00 && s[i + 1] <= 0xDFFF) {
+            return 0x10000u + (static_cast<uint32_t>(c - 0xD800) << 10) + (s[i + 1] - 0xDC00);
+        }
+        return c;
+    };
+    std::size_t i = 0;
+    while (i < s.size()) {
+        uint32_t cp = cp_at(i);
+        std::size_t j = i + (cp > 0xFFFF ? 2 : 1);
+        // State the extension rules need for the cluster being built.
+        bool cluster_pict_zwj = false;   // cluster ends ...ExtPict Extend* ZWJ
+        bool cluster_single_ri = false;  // cluster is exactly one regional indicator
+        bool cluster_has_pict = false;   // cluster contains an Extended_Pictographic
+        bool cluster_only_extends_since_pict = true;
+        if (terminal_zwj_follows(cp)) {
+            cluster_has_pict = true;
+            cluster_single_ri = false;
+        } else if (terminal_is_regional_indicator(cp)) {
+            cluster_single_ri = true;
+        }
+        for (;;) {
+            if (j >= s.size()) break;
+            const uint32_t next = cp_at(j);
+            const std::size_t m = next > 0xFFFF ? 2 : 1;
+            bool brk = true;
+            const bool cp_ctrl = terminal_gcb_control(cp) || cp == 0x000D || cp == 0x000A;
+            const bool next_ctrl = terminal_gcb_control(next) || next == 0x000D || next == 0x000A;
+            if (cp == 0x000D && next == 0x000A) {
+                brk = false;                                     // GB3
+            } else if (cp_ctrl || next_ctrl) {
+                brk = true;                                      // GB4/GB5
+            } else if (terminal_gcb_extend(next)) {
+                brk = false;                                     // GB9 (ZWJ included)
+            } else if (terminal_gcb_prepend(cp)) {
+                brk = false;                                     // GB9b
+            } else {
+                const int c1 = terminal_hangul_class(cp);
+                const int c2 = terminal_hangul_class(next);
+                if (c1 == 1 && (c2 == 1 || c2 == 2 || c2 == 3)) brk = false;            // GB6
+                else if ((c1 == 2 || c1 == 3) && (c2 == 2 || c2 == 3)) brk = false;     // GB7
+                else if (c1 == 3 && c2 == 3) brk = false;                               // GB7 (T × T)
+                else if (cluster_pict_zwj && terminal_zwj_follows(next)) brk = false;   // GB11
+                else if (cluster_single_ri && terminal_is_regional_indicator(next)) brk = false; // GB12/GB13
+                else brk = true;                                                        // GB999
+            }
+            if (brk) break;
+            if (terminal_zwj_follows(next)) {
+                cluster_has_pict = true;
+                cluster_only_extends_since_pict = true;
+                cluster_single_ri = false;
+            } else if (terminal_gcb_extend(next)) {
+                cluster_single_ri = false;
+                // Extend keeps the pict-zwj window open.
+            } else {
+                cluster_single_ri = terminal_is_regional_indicator(next) && !cluster_single_ri;
+                cluster_has_pict = false;
+                cluster_only_extends_since_pict = false;
+            }
+            cluster_pict_zwj = cluster_has_pict && cluster_only_extends_since_pict && (next == 0x200D || cp == 0x200D);
+            if (next == 0x200D && cluster_has_pict) cluster_pict_zwj = true;
+            cp = next;
+            j += m;
+        }
+        if (j == i) j = i + (cp > 0xFFFF ? 2 : 1); // never stall
+        out.push_back(j);
+        i = j;
+    }
+}
+
+// Walk `cursor` through the node's units so that `frag` matches at it,
+// skipping collapsible whitespace layout dropped (a trimmed line-edge
+// space, one eaten by collapsing, the gap a wrap leaves behind). This is
+// what keeps a node's per-line ranges on the node's real offsets: the
+// fragment texts alone would drift by every dropped space.
+inline bool match_frag(const std::u16string& units, const std::u16string& frag,
+                       std::size_t& cursor, std::size_t& start_out) {
+    std::size_t u = cursor;
+    std::size_t f = 0;
+    std::size_t start = cursor;
+    bool begun = false;
+    while (f < frag.size()) {
+        if (u < units.size() && units[u] == frag[f]) {
+            if (!begun) {
+                start = u;
+                begun = true;
+            }
+            ++u;
+            ++f;
+            continue;
+        }
+        if (u < units.size() && collapsible_space(units[u])) {
+            ++u;
+            continue;
+        }
+        return false;
+    }
+    cursor = u;
+    start_out = start;
+    return true;
+}
+
+// The paragraph-level facts a modify call needs: layout lines in document
+// order, every rendered text node with its visible extent, and the
+// segments (lines grouped per block, split at <br>) that word, sentence
+// and paragraph move over.
+struct Ctx {
+    Realm& realm;
+    std::shared_ptr<Document> doc;
+    std::shared_ptr<LayoutBox> root;
+    bool ok{false};
+
+    struct Piece {           // one text node's slice on one line
+        std::size_t text_index{0};
+        std::size_t begin{0};  // node offsets [begin, end)
+        std::size_t end{0};
+    };
+    struct LineRef {
+        LayoutBox* block{nullptr};
+        LineBox* line{nullptr};
+        std::vector<Piece> pieces;
+    };
+    struct TextInfo {
+        std::u16string units;
+        std::vector<std::size_t> bounds;  // grapheme boundaries
+        std::size_t vis0{0};
+        std::size_t vis1{0};
+        LayoutBox* block{nullptr};
+        std::vector<std::size_t> line_ids;   // lines it appears on, in order
+    };
+
+    std::vector<std::shared_ptr<Node>> texts;      // document order, rendered only
+    std::unordered_map<const Node*, std::size_t> text_pos;
+    std::unordered_map<const Node*, TextInfo> info;
+    std::vector<LineRef> lines;
+    std::vector<std::vector<std::size_t>> segments;  // groups of line ids
+
+    explicit Ctx(Realm& r, const std::shared_ptr<Node>& focus_node) : realm(r) {
+        if (!focus_node) return;
+        doc = document_of(r, *focus_node);
+        if (!doc) return;
+        // The whole document, not document.body: TestPage's body is the
+        // wrapper its own page loaded, and the content a suite parses in
+        // hangs beside it. Chromium's modify is document-wide anyway.
+        const auto html = doc->document_element();
+        if (!html) return;
+        collect_texts(*html);
+        if (texts.empty()) return;
+        const float vw = doc->viewport_width();
+        const float vh = doc->viewport_height();
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, &doc->stylesheet_cache(), vw, vh);
+        root = LayoutTree::build(doc, resolver, vw, vh);
+        if (!root) return;
+        build_lines(*root);
+        if (lines.empty()) return;
+        build_text_info();
+        build_segments();
+        ok = true;
+    }
+
+  private:
+    void collect_texts(const Node& at) {
+        for (const auto& child : at.children()) {
+            if (child->is_element()) {
+                const auto& el = static_cast<const Element&>(*child);
+                const std::string& tag = el.tag_name();
+                if (tag == "script" || tag == "style" || tag == "template" || tag == "noscript" ||
+                    tag == "head") {
+                    continue;
+                }
+            }
+            if (child->is_text()) {
+                text_pos.emplace(child.get(), texts.size());
+                texts.push_back(child);
+            } else {
+                collect_texts(*child);
+            }
+        }
+    }
+
+    void build_lines(LayoutBox& at) {
+        if (!at.line_boxes.empty()) {
+            for (LineBox& line : at.line_boxes) {
+                lines.push_back(LineRef{&at, &line, {}});
+            }
+        }
+        for (auto& child : at.children) {
+            if (child) build_lines(*child);
+        }
+    }
+
+    // Where each text sits: its block (the first line that shows it) and
+    // its grapheme bounds. Visibility trims block-edge collapsible space,
+    // matching CSS's line-edge trimming (measured: the visible stream never
+    // contains the leading space of " cd" or the trailing spaces of "ab  ").
+    void build_text_info() {
+        std::unordered_map<const Node*, std::size_t> consumed;
+        for (std::size_t line_id = 0; line_id < lines.size(); ++line_id) {
+            LineRef& ref = lines[line_id];
+            for (const InlineFragment& frag : ref.line->fragments) {
+                if (!frag.box || !frag.box->node || !frag.box->node->is_text()) continue;
+                const Node* node = frag.box->node.get();
+                auto found = text_pos.find(node);
+                if (found == text_pos.end()) continue;
+                TextInfo& ti = info[node];
+                if (ti.units.empty()) {
+                    ti.units = units_of(*node);
+                    grapheme_bounds(ti.units, ti.bounds);
+                    ti.vis1 = ti.units.size();
+                    ti.block = ref.block;
+                }
+                if (!ref.block) ref.block = ti.block;
+                std::size_t& cursor = consumed[node];
+                std::size_t begin = cursor;
+                const std::u16string frag_units = js_utf8_to_utf16(frag.text);
+                if (!match_frag(ti.units, frag_units, cursor, begin)) continue;
+                if (cursor <= begin) continue;
+                ref.pieces.push_back(Piece{found->second, begin, cursor});
+            }
+        }
+        // Trim block-edge whitespace: the block's first text loses its
+        // leading run, its last text its trailing run.
+        std::unordered_map<LayoutBox*, std::pair<std::size_t, std::size_t>> edges;
+        for (std::size_t i = 0; i < texts.size(); ++i) {
+            TextInfo* ti = nullptr;
+            auto it = info.find(texts[i].get());
+            if (it == info.end()) continue;
+            ti = &it->second;
+            if (!ti->block) continue;
+            auto slot = edges.find(ti->block);
+            if (slot == edges.end()) edges.emplace(ti->block, std::make_pair(i, i));
+            else slot->second.second = i;
+        }
+        for (const auto& entry : edges) {
+            const std::size_t first = entry.second.first;
+            const std::size_t last = entry.second.second;
+            TextInfo& ti_first = info[texts[first].get()];
+            while (ti_first.vis0 < ti_first.vis1 && collapsible_space(ti_first.units[ti_first.vis0])) ++ti_first.vis0;
+            TextInfo& ti_last = info[texts[last].get()];
+            while (ti_last.vis1 > ti_last.vis0 && collapsible_space(ti_last.units[ti_last.vis1 - 1])) --ti_last.vis1;
+        }
+        // Clip the ranges to the visible extent and record which lines
+        // each text appears on; pieces outside it (the trimmed edge
+        // spaces) are dropped with it.
+        for (std::size_t line_id = 0; line_id < lines.size(); ++line_id) {
+            std::vector<Piece> kept;
+            for (Piece& piece : lines[line_id].pieces) {
+                const Node* raw_node = texts[piece.text_index].get();
+                TextInfo& ti = info[raw_node];
+                const std::size_t begin = std::max(piece.begin, ti.vis0);
+                const std::size_t end = std::min(piece.end, ti.vis1);
+                if (end <= begin) continue;
+                piece.begin = begin;
+                piece.end = end;
+                kept.push_back(piece);
+                if (ti.line_ids.empty() || ti.line_ids.back() != line_id) ti.line_ids.push_back(line_id);
+            }
+            lines[line_id].pieces = std::move(kept);
+        }
+    }
+
+    // Lines grouped per block, split after a line that ends in <br> —
+    // paragraph's segments, and the runs word/sentence break on.
+    void build_segments() {
+        std::vector<std::size_t> current;
+        LayoutBox* current_block = nullptr;
+        auto flush = [&]() {
+            if (!current.empty()) segments.push_back(std::move(current));
+            current.clear();
+        };
+        for (std::size_t line_id = 0; line_id < lines.size(); ++line_id) {
+            LineRef& ref = lines[line_id];
+            if (current_block && ref.block != current_block) flush();
+            current_block = ref.block;
+            current.push_back(line_id);
+            if (line_ends_with_br(ref)) flush();
+        }
+        flush();
+    }
+
+    bool line_ends_with_br(const LineRef& ref) {
+        if (ref.pieces.empty()) return false;
+        const Piece& last = ref.pieces.back();
+        const std::shared_ptr<Node>& node = texts[last.text_index];
+        if (last.end < units_of(*node).size()) return false;  // wrapped, not <br>
+        std::shared_ptr<Node> at = node;
+        while (at && at->parent()) {
+            const std::shared_ptr<Node>& parent = at->parent();
+            const std::size_t index = at->index_in(*parent);
+            bool saw_later = false;
+            std::shared_ptr<Node> next;
+            const auto siblings = parent->children();
+            for (std::size_t i = index + 1; i < siblings.size(); ++i) {
+                const std::shared_ptr<Node>& sib = siblings[i];
+                if (sib->is_text() && units_of(*sib).find_first_not_of(u" \t\n\r\f") == std::u16string::npos) continue;
+                saw_later = true;
+                next = sib;
+                break;
+            }
+            if (saw_later) {
+                if (next->is_element() && static_cast<const Element&>(*next).tag_name() == "br") return true;
+                return false;
+            }
+            at = parent;
+        }
+        return false;
+    }
+
+  public:
+    // ---- positions --------------------------------------------------------
+
+    bool visible_text_at(const std::shared_ptr<Node>& node, std::size_t offset, Boundary& out) const {
+        auto it = info.find(node.get());
+        if (it == info.end() || it->second.vis1 <= it->second.vis0) return false;
+        const TextInfo& ti = it->second;
+        std::size_t off = offset;
+        if (off < ti.vis0) off = ti.vis0;
+        if (off > ti.vis1) off = ti.vis1;
+        out = Boundary(node, off);
+        return true;
+    }
+
+    // First/last visible text position inside a subtree (element points
+    // canonicalize onto these; empty subtrees fall back to the element).
+    bool first_visible(const std::shared_ptr<Node>& at, Boundary& out) const {
+        if (at->is_text()) return visible_text_at(at, 0, out);
+        if (at->is_element()) {
+            const auto& el = static_cast<const Element&>(*at);
+            const std::string& tag = el.tag_name();
+            if (tag == "script" || tag == "style" || tag == "template" || tag == "noscript") return false;
+        }
+        for (const auto& child : at->children()) {
+            if (first_visible(child, out)) return true;
+        }
+        return false;
+    }
+
+    bool last_visible(const std::shared_ptr<Node>& at, Boundary& out) const {
+        if (at->is_text()) {
+            auto it = info.find(at.get());
+            if (it == info.end() || it->second.vis1 <= it->second.vis0) return false;
+            out = Boundary(at, it->second.vis1);
+            return true;
+        }
+        if (at->is_element()) {
+            const auto& el = static_cast<const Element&>(*at);
+            const std::string& tag = el.tag_name();
+            if (tag == "script" || tag == "style" || tag == "template" || tag == "noscript") return false;
+        }
+        const auto children = at->children();
+        for (auto it = children.rbegin(); it != children.rend(); ++it) {
+            if (last_visible(*it, out)) return true;
+        }
+        return false;
+    }
+
+    // Element points descend to a visible text position: offset 0 takes the
+    // subtree's first visible position, childCount its last, and a middle
+    // offset prefers the end of the previous child's content, falling to
+    // the start of the next (a <br> has no content) — measured (p,0)->a@0,
+    // (p,1)->a@6, (l,1)->l@5, (l,2)->l#2@0, (d,2)->op@2, (h3,0)->h3@3.
+    Boundary descend(const std::shared_ptr<Node>& el, std::size_t offset) const {
+        const auto children = el->children();
+        Boundary out;
+        if (offset == 0) {
+            if (first_visible(el, out)) return out;
+            return Boundary(el, 0);
+        }
+        if (offset >= children.size()) {
+            if (last_visible(el, out)) return out;
+            return Boundary(el, children.size());
+        }
+        if (last_visible(children[offset - 1], out)) return out;
+        if (first_visible(children[offset], out)) return out;
+        return Boundary(el, offset);
+    }
+
+    // The position a movement starts from: elements descend, text keeps
+    // its offset (a move to w@0 stays w@0; only extend's anchor climbs
+    // text@0 to its element, below).
+    Boundary canonical_start(const Boundary& p) const {
+        if (!p.node) return p;
+        if (p.node->is_element()) return descend(p.node, p.offset);
+        Boundary out;
+        if (visible_text_at(p.node, p.offset, out)) return out;
+        return p;
+    }
+
+    // A move's landing point: elements descend to visible text, text
+    // stays as the stream produced it.
+    Boundary canonical_move_target(const Boundary& p) const {
+        if (p.node && p.node->is_element()) return descend(p.node, p.offset);
+        return p;
+    }
+
+    // extend re-reads its anchor through the same canonical form a move
+    // starts from: elements descend, text keeps its offset — measured
+    // (p,0) reads a@0 after a successful extend while an anchor at text
+    // offset 0 (collapse(l, 0) + extend line) stays l@0.
+    Boundary canonical_anchor(const Boundary& p) const { return canonical_start(p); }
+
+    // A text point at offset 0 whose previous sibling holds text reads as
+    // the end of that text: stepping back from op@1 lands mn@2, not op@0
+    // (the two are the same caret position; Chromium stores the first
+    // text's end). A previous sibling with no content (<br>) or none at
+    // all leaves the point as it stands — l#2@0 and b@0 stay text.
+    Boundary present(const Boundary& t) const {
+        if (!t.node || !t.node->is_text() || t.offset != 0) return t;
+        std::shared_ptr<Node> node = t.node;
+        std::shared_ptr<Node> parent = node->parent();
+        const TextInfo* ti = nullptr;
+        {
+            auto it = info.find(node.get());
+            if (it != info.end()) ti = &it->second;
+        }
+        bool climbed = false;
+        while (parent && parent->is_element() && ti && ti->block &&
+               parent.get() != ti->block->node.get()) {
+            const auto siblings = parent->children();
+            const std::size_t index = node->index_in(*parent);
+            if (index > 0) {
+                Boundary last;
+                if (last_visible(siblings[index - 1], last)) return last;
+                // first child with an empty previous sibling (a <br>): the
+                // caret reads as text where it stands.
+                return t;
+            }
+            // first child of an inline parent: keep climbing, the caret
+            // lives before that inline box in its own parent.
+            std::shared_ptr<Node> up = parent->parent();
+            if (!up || !up->is_element()) return t;
+            node = parent;
+            parent = up;
+            climbed = true;
+        }
+        if (!climbed) return t;
+        return canonical_start(Boundary(parent, node->index_in(*parent)));
+    }
+
+    // ---- the character stream --------------------------------------------
+
+    bool next_raw(const Boundary& start, Boundary& out) const {
+        Boundary cur = canonical_start(start);
+        if (!cur.node || !cur.node->is_text()) return false;
+        auto it = info.find(cur.node.get());
+        if (it == info.end()) return false;
+        const TextInfo& ti = it->second;
+        std::size_t off = std::max(cur.offset, ti.vis0);
+        if (off < ti.vis1) {
+            for (std::size_t b : ti.bounds) {
+                if (b > off && b <= ti.vis1) {
+                    out = present(Boundary(cur.node, b));
+                    return true;
+                }
+            }
+        }
+        // At the node's visible end: the same block's next text is a raw
+        // text point (a <br> is transparent); past the block it is the
+        // next block's (element, 0) — measured a@6 -> (q,0), l@5 -> l#2@0.
+        const std::size_t my_pos = text_pos.at(cur.node.get());
+        for (std::size_t j = my_pos + 1; j < texts.size(); ++j) {
+            auto jt = info.find(texts[j].get());
+            if (jt == info.end() || jt->second.vis1 <= jt->second.vis0) continue;
+            if (jt->second.block == ti.block) {
+                out = present(Boundary(texts[j], jt->second.vis0));
+            } else {
+                out = Boundary(jt->second.block ? jt->second.block->node : texts[j], 0);
+                if (!out.node) out = Boundary(texts[j], jt->second.vis0);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    bool prev_raw(const Boundary& start, Boundary& out) const {
+        Boundary cur = canonical_start(start);
+        if (!cur.node || !cur.node->is_text()) return false;
+        auto it = info.find(cur.node.get());
+        if (it == info.end()) return false;
+        const TextInfo& ti = it->second;
+        const std::size_t off = cur.offset;
+        if (off > ti.vis0) {
+            std::size_t best = ti.vis0;
+            bool found = false;
+            for (std::size_t b : ti.bounds) {
+                if (b < off && b >= ti.vis0) {
+                    best = b;
+                    found = true;
+                }
+            }
+            if (found && best < off && best >= ti.vis0) {
+                out = present(Boundary(cur.node, best));
+                return true;
+            }
+        }
+        // Backward always lands on text: the previous text's visible end,
+        // block crossing included — measured b@0 -> a@6, w@0 -> op@2.
+        const std::size_t my_pos = text_pos.at(cur.node.get());
+        for (std::size_t j = my_pos; j-- > 0;) {
+            auto jt = info.find(texts[j].get());
+            if (jt == info.end() || jt->second.vis1 <= jt->second.vis0) continue;
+            out = present(Boundary(texts[j], jt->second.vis1));
+            return true;
+        }
+        return false;
+    }
+
+    // ---- segments: word and sentence -------------------------------------
+
+    struct SegText {
+        std::u16string text;
+        struct Span { std::size_t text_index; std::size_t node_begin; std::size_t local_begin; std::size_t local_end; };
+        std::vector<Span> spans;
+        std::size_t id{0};
+        bool valid{false};
+    };
+
+    std::size_t line_of(const Boundary& p, std::size_t& line_id) const {
+        auto it = info.find(p.node.get());
+        if (it == info.end()) return false;
+        const TextInfo& ti = it->second;
+        if (ti.line_ids.empty()) return false;
+        // The piece whose range contains the offset; a caret at the very
+        // end of the node belongs to the last line that shows it.
+        std::size_t found = ti.line_ids.back();
+        for (std::size_t lid : ti.line_ids) {
+            for (const Piece& piece : lines[lid].pieces) {
+                if (piece.text_index != text_pos.at(p.node.get())) continue;
+                if (p.offset >= piece.begin && p.offset < piece.end) {
+                    line_id = lid;
+                    return true;
+                }
+                if (p.offset == piece.end) found = lid;
+            }
+        }
+        line_id = found;
+        return true;
+    }
+
+    std::size_t segment_of_line(std::size_t line_id) const {
+        for (std::size_t s = 0; s < segments.size(); ++s) {
+            for (std::size_t lid : segments[s]) {
+                if (lid == line_id) return s;
+            }
+        }
+        return segments.size();
+    }
+
+    SegText segment_text(std::size_t seg) const {
+        SegText out;
+        if (seg >= segments.size()) return out;
+        out.id = seg;
+        for (std::size_t lid : segments[seg]) {
+            for (const Piece& piece : lines[lid].pieces) {
+                const TextInfo& ti = info.at(texts[piece.text_index].get());
+                const std::size_t local = out.text.size();
+                out.text += ti.units.substr(piece.begin, piece.end - piece.begin);
+                out.spans.push_back(SegText::Span{piece.text_index, piece.begin, local, out.text.size()});
+            }
+        }
+        out.valid = true;
+        return out;
+    }
+
+    bool local_of(const SegText& seg, const Boundary& p, std::size_t& local) const {
+        if (!seg.valid || !p.node) return false;
+        auto pit = text_pos.find(p.node.get());
+        if (pit == text_pos.end()) return false;
+        for (const SegText::Span& span : seg.spans) {
+            if (span.text_index != pit->second) continue;
+            if (p.offset >= span.node_begin && p.offset <= span.node_begin + (span.local_end - span.local_begin)) {
+                local = span.local_begin + (p.offset - span.node_begin);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool boundary_of_local(const SegText& seg, std::size_t local, Boundary& out) const {
+        if (!seg.valid) return false;
+        if (local > seg.text.size()) return false;
+        for (const SegText::Span& span : seg.spans) {
+            if (local >= span.local_begin && local <= span.local_end) {
+                const std::size_t node_off = span.node_begin + (local - span.local_begin);
+                return visible_text_at(texts[span.text_index], node_off, out);
+            }
+        }
+        return false;
+    }
+
+    // First/last visible position of a segment (cross landings).
+    bool segment_edge(const SegText& seg, bool at_end, Boundary& out) const {
+        if (!seg.valid || seg.spans.empty()) return false;
+        const SegText::Span& span = at_end ? seg.spans.back() : seg.spans.front();
+        const std::size_t node_off = at_end
+            ? span.node_begin + (span.local_end - span.local_begin)
+            : span.node_begin;
+        return visible_text_at(texts[span.text_index], node_off, out);
+    }
+
+    enum class WClass { Space, Word, Han, Hira, Katakana, Emoji, Punct, Other, Mark };
+
+    static bool ascii_digit(char32_t cp) { return cp >= u'0' && cp <= u'9'; }
+    static bool ascii_alpha(char32_t cp) {
+        return (cp >= u'a' && cp <= u'z') || (cp >= u'A' && cp <= u'Z');
+    }
+
+    static WClass class_of_cluster(uint32_t first_cp) {
+        if (collapsible_space(static_cast<char16_t>(first_cp)) || first_cp == 0x00A0) {
+            // NBSP is not collapsible; Chromium's word runs join across it,
+            // so it classifies with the word characters.
+            return first_cp == 0x00A0 ? WClass::Word : WClass::Space;
+        }
+        // Kana first: the Hiragana/Katakana blocks sit inside the CJK
+        // unified range and would otherwise read as Han (measured: the
+        // CJK fixture splits 日本語 | の | テキスト | です).
+        if (first_cp >= 0x3040 && first_cp <= 0x309F) return WClass::Hira;
+        if (first_cp >= 0x30A0 && first_cp <= 0x30FF) return WClass::Katakana;
+        if (first_cp >= 0x31F0 && first_cp <= 0x31FF) return WClass::Katakana;
+        if (first_cp >= 0x3400 && first_cp <= 0x4DBF) return WClass::Han;
+        if (first_cp >= 0x4E00 && first_cp <= 0x9FFF) return WClass::Han;
+        if (first_cp >= 0xF900 && first_cp <= 0xFAFF) return WClass::Han;
+        if ((first_cp >= 0x1F000 && first_cp <= 0x1FAFF) ||
+            (first_cp >= 0x2600 && first_cp <= 0x27BF) ||
+            (first_cp >= 0x2B00 && first_cp <= 0x2BFF)) return WClass::Emoji;
+        if (first_cp == 0x3000) return WClass::Space;
+        if (first_cp >= 0x3000 && first_cp <= 0x303F) return WClass::Punct;
+        if (first_cp == u'!' || first_cp == u'"' || first_cp == u'#' || first_cp == u'$' ||
+            first_cp == u'%' || first_cp == u'&' || first_cp == u'\'' || first_cp == u'(' ||
+            first_cp == u')' || first_cp == u'*' || first_cp == u'+' || first_cp == u',' ||
+            first_cp == u'-' || first_cp == u'.' || first_cp == u'/' || first_cp == u':' ||
+            first_cp == u';' || first_cp == u'<' || first_cp == u'=' || first_cp == u'>' ||
+            first_cp == u'?' || first_cp == u'@' || first_cp == u'[' || first_cp == u'\\' ||
+            first_cp == u']' || first_cp == u'^' || first_cp == u'_' || first_cp == u'`' ||
+            first_cp == u'{' || first_cp == u'|' || first_cp == u'}' || first_cp == u'~') {
+            return WClass::Punct;
+        }
+        if (terminal_gcb_extend(first_cp) && first_cp != 0x200D) return WClass::Mark;
+        if (unicode::is_cased(first_cp) || ascii_alpha(first_cp) || ascii_digit(first_cp)) return WClass::Word;
+        return WClass::Other;
+    }
+
+    struct Run { WClass cls; std::size_t begin; std::size_t end; };
+
+    // Word runs over one segment: same-class grapheme runs, with a mark
+    // joining the word in front of it but standing alone after a space
+    // (measured: word-fwd from the space in "éx ́y" lands on the mark's
+    // end, and span>mn + b>op is one word).
+    std::vector<Run> word_runs(const SegText& seg) const {
+        std::vector<Run> runs;
+        if (!seg.valid || seg.text.empty()) return runs;
+        std::vector<std::size_t> bounds;
+        grapheme_bounds(seg.text, bounds);
+        for (std::size_t bi = 0; bi + 1 < bounds.size(); ++bi) {
+            const std::size_t b0 = bounds[bi];
+            const std::size_t b1 = bounds[bi + 1];
+            uint32_t first = seg.text[b0];
+            if (first >= 0xD800 && first <= 0xDBFF && b0 + 1 < b1) {
+                first = 0x10000u + ((first - 0xD800u) << 10) + (seg.text[b0 + 1] - 0xDC00u);
+            }
+            WClass cls = class_of_cluster(first);
+            // A cluster glued from a space and a combining mark (GB9 keeps
+            // them together) still splits for words: the mark after a space
+            // is its own segment (measured k: word-fwd from the space lands
+            // on the mark's end, k@4).
+            if (cls == WClass::Space && b1 > b0 + 1) {
+                std::size_t split = b0;
+                while (split < b1 && collapsible_space(seg.text[split])) ++split;
+                if (split > b0 && split < b1) {
+                    runs.push_back(Run{WClass::Space, b0, split});
+                    uint32_t rest = seg.text[split];
+                    if (rest >= 0xD800 && rest <= 0xDBFF && split + 1 < b1) {
+                        rest = 0x10000u + ((rest - 0xD800u) << 10) + (seg.text[split + 1] - 0xDC00u);
+                    }
+                    WClass rest_cls = class_of_cluster(rest);
+                    if (!runs.empty() && runs.back().cls == rest_cls && rest_cls != WClass::Space) {
+                        runs.back().end = b1;
+                    } else {
+                        runs.push_back(Run{rest_cls, split, b1});
+                    }
+                    continue;
+                }
+            }
+            if (cls == WClass::Mark && !runs.empty() && runs.back().cls != WClass::Space &&
+                runs.back().cls != WClass::Mark) {
+                runs.back().end = b1;
+                continue;
+            }
+            if (cls == WClass::Mark && !runs.empty() && runs.back().cls == WClass::Mark) {
+                runs.back().end = b1;
+                continue;
+            }
+            if (!runs.empty() && runs.back().cls == cls && cls != WClass::Space) {
+                runs.back().end = b1;
+            } else {
+                runs.push_back(Run{cls, b0, b1});
+            }
+        }
+        return runs;
+    }
+
+    // Sentence boundaries of one segment: after [.!?]+ and the spaces that
+    // follow, unless the next letter is lowercase (SB8 — "foo bar. baz"
+    // stays one sentence), plus the segment's own start and end.
+    std::vector<std::size_t> sentence_boundaries(const SegText& seg) const {
+        std::vector<std::size_t> bounds;
+        if (!seg.valid) return bounds;
+        bounds.push_back(0);
+        const std::u16string& t = seg.text;
+        std::size_t i = 0;
+        while (i < t.size()) {
+            const char16_t c = t[i];
+            if (c == u'.' || c == u'!' || c == u'?') {
+                std::size_t j = i + 1;
+                while (j < t.size() && (t[j] == u'.' || t[j] == u'!' || t[j] == u'?')) ++j;
+                while (j < t.size() && collapsible_space(t[j])) ++j;
+                bool lower_next = false;
+                if (j < t.size()) {
+                    uint32_t cp = t[j];
+                    const std::size_t units_here = (cp >= 0xD800 && cp <= 0xDBFF && j + 1 < t.size()) ? 2 : 1;
+                    if (units_here == 2) {
+                        cp = 0x10000u + ((cp - 0xD800u) << 10) + (t[j + 1] - 0xDC00u);
+                    }
+                    // ASCII a-z directly; beyond it, a cased code point
+                    // whose lowercase is itself is already lowercase —
+                    // enough for the SB8 cases the corpus exercises.
+                    lower_next = (cp >= u'a' && cp <= u'z') ||
+                                 (cp > 0x7F && unicode::is_cased(cp) &&
+                                  !unicode::to_lower_utf16(&t[j], units_here).empty() &&
+                                  unicode::to_lower_utf16(&t[j], units_here).front() == t[j]);
+                }
+                if (!lower_next) {
+                    if (j > bounds.back()) bounds.push_back(j);
+                }
+                i = j > i ? j : i + 1;
+                continue;
+            }
+            ++i;
+        }
+        if (bounds.back() != t.size()) bounds.push_back(t.size());
+        return bounds;
+    }
+
+    // ---- line / paragraph geometry ---------------------------------------
+
+    // The focus's caret x on its line, and the boundaries of a line with
+    // their x — pixel columns, measured per grapheme with kerning off so
+    // prefixes add up (Chromium maps the column the same way; its engine
+    // just never refreshes the column across a line modify).
+    bool caret_x(const Boundary& p, float& x_out) const {
+        std::size_t line_id = 0;
+        if (!line_of(p, line_id)) return false;
+        const LineRef& ref = lines[line_id];
+        const auto pit = text_pos.find(p.node.get());
+        if (pit == text_pos.end()) return false;
+        FontRenderer& fonts = FontRenderer::instance();
+        float x = ref.line->rect.x;
+        for (const Piece& piece : ref.pieces) {
+            const TextInfo& ti = info.at(texts[piece.text_index].get());
+            const SharedComputedStyle& style = style_for(ref, piece);
+            const float fs = style ? style->font_size : 16.0f;
+            const int fw = style ? style->font_weight : 400;
+            const std::string fam = style ? style->font_family : std::string();
+            const bool it = style && style->font_style != FontStyle::Normal;
+            if (piece.text_index == pit->second && p.offset >= piece.begin && p.offset <= piece.end) {
+                const std::size_t upto = std::min(p.offset, piece.end);
+                const std::string prefix = utf8_prefix(ti.units, piece.begin, upto);
+                x += fonts.measure_text(prefix, fs, fw, fam, it, false);
+                x_out = x;
+                return true;
+            }
+            x += fonts.measure_text(utf8_prefix(ti.units, piece.begin, piece.end), fs, fw, fam, it, false);
+        }
+        return false;
+    }
+
+    const SharedComputedStyle& style_for(const LineRef& ref, const Piece& piece) const {
+        static const SharedComputedStyle fallback = default_computed_style();
+        for (const InlineFragment& frag : ref.line->fragments) {
+            if (frag.box && frag.box->node && frag.box->node->is_text() &&
+                text_pos.count(frag.box->node.get()) &&
+                text_pos.at(frag.box->node.get()) == piece.text_index) {
+                if (frag.style) return frag.style;
+            }
+        }
+        return fallback;
+    }
+
+    static std::string utf8_prefix(const std::u16string& units, std::size_t from, std::size_t upto) {
+        std::string out;
+        for (std::size_t i = from; i < upto && i < units.size(); ++i) {
+            const char16_t c = units[i];
+            if (c < 0x80) {
+                out.push_back(static_cast<char>(c));
+            } else if (c < 0x800) {
+                out.push_back(static_cast<char>(0xC0 | (c >> 6)));
+                out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+            } else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < upto) {
+                const uint32_t cp = 0x10000u + ((static_cast<uint32_t>(c - 0xD800) << 10) + (units[i + 1] - 0xDC00));
+                ++i;
+                out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+                out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+            } else {
+                out.push_back(static_cast<char>(0xE0 | (c >> 12)));
+                out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+            }
+        }
+        return out;
+    }
+
+    // The visible (text, offset) positions of one line paired with their
+    // x — trailing and leading collapsible-space fragments hang off the
+    // line ends and are not landable (measured: lineboundary stops before
+    // the trailing space of "wrapping words ").
+    struct LinePoint { float x; Boundary point; };
+    std::vector<LinePoint> line_points(std::size_t line_id) const {
+        std::vector<LinePoint> out;
+        const LineRef& ref = lines[line_id];
+        FontRenderer& fonts = FontRenderer::instance();
+        std::size_t first = 0;
+        std::size_t last = ref.line->fragments.size();
+        auto is_hang = [](const InlineFragment& frag) {
+            return frag.is_space && !frag.preserve_space;
+        };
+        while (first < last && is_hang(ref.line->fragments[first])) ++first;
+        while (last > first && is_hang(ref.line->fragments[last - 1])) --last;
+        // A node's cursor starts at its first piece on this line.
+        std::unordered_map<std::size_t, std::size_t> cursor;
+        for (const Piece& piece : ref.pieces) {
+            cursor.emplace(piece.text_index, piece.begin);
+        }
+        float x = ref.line->rect.x;
+        for (std::size_t fi = first; fi < last; ++fi) {
+            const InlineFragment& frag = ref.line->fragments[fi];
+            if (!frag.box || !frag.box->node || !frag.box->node->is_text()) {
+                x += frag.rect.width;
+                continue;
+            }
+            auto pit = text_pos.find(frag.box->node.get());
+            if (pit == text_pos.end()) {
+                x += frag.rect.width;
+                continue;
+            }
+            const std::size_t text_index = pit->second;
+            const TextInfo& ti = info.at(texts[text_index].get());
+            auto cit = cursor.find(text_index);
+            if (cit == cursor.end()) continue;
+            std::size_t begin = cit->second;
+            std::size_t end = begin;
+            const std::u16string frag_units = js_utf8_to_utf16(frag.text);
+            if (!match_frag(ti.units, frag_units, end, begin)) {
+                x += frag.rect.width;
+                continue;
+            }
+            cit->second = begin;  // leading dropped space sits before this fragment
+            if (end > ti.vis1) end = ti.vis1;
+            if (end < begin) end = begin;
+            const SharedComputedStyle& style = frag.style;
+            const float fs = style ? style->font_size : 16.0f;
+            const int fw = style ? style->font_weight : 400;
+            const std::string fam = style ? style->font_family : std::string();
+            const bool ital = style && style->font_style != FontStyle::Normal;
+            std::vector<std::size_t> candidates;
+            candidates.push_back(begin);
+            for (std::size_t b : ti.bounds) {
+                if (b > begin && b < end) candidates.push_back(b);
+            }
+            if (fi + 1 == last) candidates.push_back(end);
+            for (std::size_t o : candidates) {
+                Boundary point;
+                if (!visible_text_at(texts[text_index], o, point)) continue;
+                const std::string prefix = utf8_prefix(ti.units, begin, o);
+                out.push_back(LinePoint{x + fonts.measure_text(prefix, fs, fw, fam, ital, false), point});
+            }
+            x += fonts.measure_text(utf8_prefix(ti.units, begin, end), fs, fw, fam, ital, false);
+            cit->second = end;
+        }
+        std::sort(out.begin(), out.end(), [](const LinePoint& a, const LinePoint& b) { return a.x < b.x; });
+        return out;
+    }
+
+    // Column -> position on a line: nearest boundary by x, ties to the
+    // earlier one, clamped to the line's visible ends (measured
+    // r5-bwd -> l@3, a3-line-fwd -> b@3, h24-fwd-line -> v@3).
+    bool map_column(std::size_t line_id, float col, Boundary& out) const {
+        const std::vector<LinePoint> points = line_points(line_id);
+        if (points.empty()) return false;
+        // Nearest boundary, ties to the first; but a column that lands
+        // exactly on a boundary shared by several of them (the k fixture's
+        // space and mark both sit at 28.8px -> k@4) takes the last.
+        std::size_t best = 0;
+        float best_d = std::fabs(points[0].x - col);
+        bool exact = false;
+        for (std::size_t i = 1; i < points.size(); ++i) {
+            const float d = std::fabs(points[i].x - col);
+            if (d <= 0.001f) {
+                best = i;
+                exact = true;
+            } else if (!exact && d < best_d) {
+                best_d = d;
+                best = i;
+            }
+        }
+        out = points[best].point;
+        return true;
+    }
+
+    bool line_edge(std::size_t line_id, bool at_end, Boundary& out) const {
+        const std::vector<LinePoint> points = line_points(line_id);
+        if (points.empty()) return false;
+        out = at_end ? points.back().point : points.front().point;
+        return true;
+    }
+
+    // ---- the granularities ------------------------------------------------
+
+    bool move(const Boundary& start, bool fwd, const std::string& gran, Boundary& target) const {
+        Boundary base = canonical_start(start);
+        if (!base.node) return false;
+        if (gran == "character") {
+            return fwd ? next_raw(base, target) : prev_raw(base, target);
+        }
+        if (gran == "documentboundary") {
+            if (fwd) {
+                for (auto it = texts.rbegin(); it != texts.rend(); ++it) {
+                    auto jt = info.find(it->get());
+                    if (jt == info.end() || jt->second.vis1 <= jt->second.vis0) continue;
+                    if (!visible_text_at(*it, jt->second.vis1, target)) return false;
+                    return compare_points(target, base) != 0;
+                }
+                return false;
+            }
+            for (const auto& t : texts) {
+                auto jt = info.find(t.get());
+                if (jt == info.end() || jt->second.vis1 <= jt->second.vis0) continue;
+                if (!visible_text_at(t, jt->second.vis0, target)) return false;
+                return compare_points(target, base) != 0;
+            }
+            return false;
+        }
+        if (gran == "line" || gran == "lineboundary" || gran == "paragraph") {
+            return move_layout(base, fwd, gran, target);
+        }
+        // word / sentence / sentenceboundary run over the base's segment.
+        if (!base.node->is_text()) return false;
+        std::size_t line_id = 0;
+        if (!line_of(base, line_id)) return false;
+        const std::size_t seg_id = segment_of_line(line_id);
+        const SegText seg = segment_text(seg_id);
+        if (!seg.valid) return false;
+        std::size_t local = 0;
+        if (!local_of(seg, base, local)) return false;
+        if (gran == "word") return move_word(seg, local, fwd, target);
+        if (gran == "sentence") return move_sentence(seg, local, fwd, target);
+        if (gran == "sentenceboundary") return move_sentenceboundary(seg, local, fwd, target);
+        return false;
+    }
+
+    bool move_word(const SegText& seg, std::size_t local, bool fwd, Boundary& target) const {
+        const std::vector<Run> runs = word_runs(seg);
+        if (fwd) {
+            if (local >= seg.text.size()) return cross_segment(seg, true, target);
+            const Run* space = nullptr;
+            for (const Run& run : runs) {
+                if (local >= run.begin && local < run.end) {
+                    if (run.cls == WClass::Space) {
+                        space = &run;
+                        break;
+                    }
+                    // Inside a word-ish run: its end (measured 0->3,
+                    // 5->7, 7->8, and each CJK script run's end).
+                    return boundary_of_local(seg, run.end, target);
+                }
+            }
+            if (space) {
+                // In a space run: skip it and take the next non-space
+                // run's end (measured 3->7, 8->12, k's 2->4 over the
+                // mark standing alone after the space).
+                for (const Run& run : runs) {
+                    if (run.begin >= space->end && run.cls != WClass::Space) {
+                        return boundary_of_local(seg, run.end, target);
+                    }
+                }
+                return cross_segment(seg, true, target);
+            }
+            return cross_segment(seg, true, target);
+        }
+        // Backward: the greatest non-space run start strictly before the
+        // position (measured w: 20->17->13->12->9->7->4->0, and from a
+        // segment start the previous non-space run's start).
+        std::size_t best = 0;
+        bool found = false;
+        for (const Run& run : runs) {
+            if (run.cls == WClass::Space) continue;
+            if (run.begin < local) {
+                best = run.begin;
+                found = true;
+            }
+        }
+        if (!found) return cross_segment(seg, false, target);
+        return boundary_of_local(seg, best, target);
+    }
+
+    bool move_sentence(const SegText& seg, std::size_t local, bool fwd, Boundary& target) const {
+        const std::vector<std::size_t> bounds = sentence_boundaries(seg);
+        if (fwd) {
+            for (std::size_t b : bounds) {
+                if (b > local) return boundary_of_local(seg, b, target);
+            }
+            return cross_segment(seg, true, target);
+        }
+        std::size_t best = 0;
+        bool found = false;
+        for (std::size_t b : bounds) {
+            if (b < local) {
+                best = b;
+                found = true;
+            }
+        }
+        if (!found) {
+            // From the segment's start: the previous segment's last
+            // sentence start (measured s@0 -> w@0, w@0 -> mn@0).
+            if (seg.id == 0) return false;
+            const SegText prev = segment_text(seg.id - 1);
+            const std::vector<std::size_t> pb = sentence_boundaries(prev);
+            if (pb.size() < 2) {
+                if (pb.empty()) return false;
+                return boundary_of_local(prev, pb.front(), target);
+            }
+            // The last sentence starts at the last boundary before the end.
+            return boundary_of_local(prev, pb[pb.size() - 2], target);
+        }
+        return boundary_of_local(seg, best, target);
+    }
+
+    bool move_sentenceboundary(const SegText& seg, std::size_t local, bool fwd, Boundary& target) const {
+        const std::vector<std::size_t> bounds = sentence_boundaries(seg);
+        if (fwd) {
+            // Scan for the next terminator at or after the position and
+            // land after it and its trailing spaces (measured s9 -> 17,
+            // s16 -> 21; no terminator left stops on the segment end —
+            // w@20 does not move).
+            const std::u16string& t = seg.text;
+            std::size_t i = local;
+            while (i < t.size()) {
+                const char16_t c = t[i];
+                if (c == u'.' || c == u'!' || c == u'?') {
+                    std::size_t j = i + 1;
+                    while (j < t.size() && (t[j] == u'.' || t[j] == u'!' || t[j] == u'?')) ++j;
+                    while (j < t.size() && collapsible_space(t[j])) ++j;
+                    bool lower_next = false;
+                    if (j < t.size()) {
+                        const char16_t n = t[j];
+                        lower_next = (n >= u'a' && n <= u'z');
+                    }
+                    if (!lower_next && j != local) {
+                        return boundary_of_local(seg, j, target);
+                    }
+                    i = j > i ? j : i + 1;
+                    continue;
+                }
+                ++i;
+            }
+            if (t.size() != local) return boundary_of_local(seg, t.size(), target);
+            return false;
+        }
+        std::size_t best = 0;
+        bool found = false;
+        for (std::size_t b : bounds) {
+            if (b < local) {
+                best = b;
+                found = true;
+            }
+        }
+        if (!found) return false;
+        return boundary_of_local(seg, best, target);
+    }
+
+    bool cross_segment(const SegText& seg, bool fwd, Boundary& target) const {
+        const std::size_t id = seg.id;
+        if (fwd) {
+            if (id + 1 >= segments.size()) return false;
+            const std::vector<std::size_t>& next = segments[id + 1];
+            if (next.empty()) return false;
+            const LayoutBox* blk = lines[next.front()].block;
+            if (!blk || !blk->node) return false;
+            target = Boundary(blk->node, 0);  // raw, like a char cross
+            return true;
+        }
+        if (id == 0) return false;
+        const SegText prev = segment_text(id - 1);
+        // word and character cross backward onto the previous segment's
+        // visible end; sentence asks for its last sentence start, which
+        // move_sentence resolves — here the shared edge is the end.
+        return segment_edge(prev, true, target);
+    }
+
+    bool move_layout(const Boundary& base, bool fwd, const std::string& gran, Boundary& target) const {
+        if (!base.node || !base.node->is_text()) return false;
+        std::size_t line_id = 0;
+        if (!line_of(base, line_id)) return false;
+        if (gran == "lineboundary") {
+            Boundary edge;
+            if (!line_edge(line_id, fwd, edge)) return false;
+            if (!fwd) edge = present_line_start(line_id, edge);
+            if (compare_points(edge, base) == 0) return false;
+            target = edge;
+            return true;
+        }
+        float col = 0.0f;
+        if (!caret_x(base, col)) return false;
+        if (gran == "line") {
+            if (fwd) {
+                if (line_id + 1 < lines.size()) {
+                    if (!map_column(line_id + 1, col, target)) return false;
+                    target = present_line_start(line_id + 1, target);
+                    return true;
+                }
+                // Past the last line: the line's visible end (measured
+                // h2@0 -> h2@8; a caret already there does not move).
+                return line_edge(line_id, true, target) && compare_points(target, base) != 0;
+            }
+            if (line_id > 0) {
+                if (!map_column(line_id - 1, col, target)) return false;
+                target = present_line_start(line_id - 1, target);
+                return true;
+            }
+            return line_edge(line_id, false, target) && compare_points(target, base) != 0;
+        }
+        // paragraph: the next/previous segment's first/last line at col.
+        const std::size_t seg_id = segment_of_line(line_id);
+        if (fwd) {
+            if (seg_id + 1 >= segments.size()) return false;
+            const std::vector<std::size_t>& next = segments[seg_id + 1];
+            if (next.empty()) return false;
+            if (!map_column(next.front(), col, target)) return false;
+            target = present_line_start(next.front(), target);
+            return true;
+        }
+        if (seg_id == 0) return false;
+        const std::vector<std::size_t>& prev = segments[seg_id - 1];
+        if (prev.empty()) return false;
+        return map_column(prev.back(), col, target);
+    }
+
+    // A landing on the first visible position of a line, at text offset 0,
+    // is stored as the position before that text in its parent — extend
+    // onto line2 of l reads (l,2) and onto r's first line reads (r,0),
+    // the same caret points a collapse would spell as l#2@0 and r@0.
+    Boundary present_line_start(std::size_t line_id, const Boundary& target) const {
+        if (!target.node || !target.node->is_text() || target.offset != 0) return target;
+        const std::vector<LinePoint> points = line_points(line_id);
+        if (points.empty() || compare_points(points.front().point, target) != 0) return target;
+        const std::shared_ptr<Node> parent = target.node->parent();
+        if (!parent || !parent->is_element()) return target;
+        return Boundary(parent, target.node->index_in(*parent));
+    }
+};
+
+// One modify call: validate outside, then move the focus and either
+// collapse (move) or re-anchor (extend). No position ever changes unless
+// the movement itself produced one — a clamp is a no-op, canonicalization
+// and all (measured: (p,0) extending backward keeps reading (p,0)).
+inline void apply_modify(Realm& r, SelectionState& selection, RangeState* range,
+                         const std::string& type, const std::string& dir,
+                         const std::string& gran) {
+    const bool fwd = dir == "forward";
+    const Boundary focus = selection.focus(*range);
+    if (!focus.node) return;
+    Ctx ctx(r, focus.node);
+    if (!ctx.ok) return;
+    Boundary target;
+    if (type == "move" && gran == "character" && !range->collapsed()) {
+        // move + character on a two-ended selection does not step: it
+        // collapses onto the document-order end going forward and the
+        // start going backward (measured: (w,0)-(w,7) forward reads w@7,
+        // backward reads w@0; allp collapses to a@6).
+        target = ctx.canonical_move_target(fwd ? range->end : range->start);
+        if (compare_points(target, focus) == 0 && range->start.node == range->end.node &&
+            range->start.offset == range->end.offset) {
+            return;
+        }
+    } else if (!ctx.move(focus, fwd, gran, target)) {
+        return;
+    }
+    if (type == "move") {
+        const Boundary landing = ctx.canonical_move_target(target);
+        selection.range = new_range(r, landing, landing);
+        return;
+    }
+    Boundary anchor = ctx.canonical_anchor(selection.anchor(*range));
+    const int cmp = compare_points(anchor, target);
+    if (cmp > 0 && anchor.node && anchor.node->is_text() && anchor.offset == 0 &&
+        anchor.node->parent() && anchor.node->parent()->is_element()) {
+        anchor = Boundary(anchor.node->parent(), anchor.node->index_in(*anchor.node->parent()));
+    }
+    selection.range = cmp > 0 ? new_range(r, target, anchor) : new_range(r, anchor, target);
+    selection.state()->direction = direction_from(cmp);
+}
+
+} // namespace sel_modify
+
 void setup_selection(Iface& I) {
     I.getter("rangeCount", [](Realm&) { return num(this_selection().state() ? 1 : 0); });
     I.getter("isCollapsed", [](Realm&) {
@@ -1283,6 +2530,42 @@ void setup_selection(Iface& I) {
     I.method("toString", 0, [](Realm&, Args) {
         RangeState* range = this_selection().state();
         return str(range ? range_text(*range) : std::string());
+    });
+    // Selection.prototype.modify (phase 1064): Chromium reads all three
+    // arguments through ToString and ASCIILowercase and never throws — an
+    // invalid enum (including the missing argument's "undefined"), a
+    // "none" direction, an empty selection and the always-no-op
+    // heading/wordboundary granularities all leave the selection exactly
+    // as it was; anything else moves the focus by the measured
+    // granularity and either collapses (move) or re-anchors (extend).
+    // The measured tables live in docs/findings/1064.
+    I.method("modify", 0, [](Realm& r, Args args) {
+        std::string type = to_str(js_arg(args, 0));
+        std::string direction = to_str(js_arg(args, 1));
+        std::string granularity = to_str(js_arg(args, 2));
+        auto ascii_lower = [](std::string& text) {
+            for (char& c : text) {
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            }
+        };
+        ascii_lower(type);
+        ascii_lower(direction);
+        ascii_lower(granularity);
+        if (type != "move" && type != "extend") return undefined();
+        if (direction == "none") return undefined();  // measured: a none direction never moves
+        if (direction != "forward" && direction != "backward") return undefined();
+        if (granularity != "character" && granularity != "word" && granularity != "sentence" &&
+            granularity != "line" && granularity != "paragraph" && granularity != "heading" &&
+            granularity != "lineboundary" && granularity != "sentenceboundary" &&
+            granularity != "wordboundary" && granularity != "documentboundary") {
+            return undefined();
+        }
+        SelectionState& selection = this_selection();
+        RangeState* range = selection.state();
+        if (!range) return undefined();
+        if (granularity == "heading" || granularity == "wordboundary") return undefined();
+        sel_modify::apply_modify(r, selection, range, type, direction, granularity);
+        return undefined();
     });
 }
 

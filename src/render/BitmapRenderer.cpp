@@ -580,6 +580,8 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.font_kerning,
                             /*visual_rtl=*/true,
                             /*pre_reversed=*/run.is_rtl_visual,
+                            /*width_class=*/5,
+                            run.font_ligatures,
                             run.baseline_offset
                         );
                     }
@@ -1153,6 +1155,8 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.font_kerning,
                 /*visual_rtl=*/true,
                 /*pre_reversed=*/arg.is_rtl_visual,
+                /*width_class=*/5,
+                arg.font_ligatures,
                 arg.baseline_offset
             );
         } else if constexpr (std::is_same_v<T, DrawImageCommand>) {

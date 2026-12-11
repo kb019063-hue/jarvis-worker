@@ -116,9 +116,19 @@ public:
     /// `MarkToMark`), falling back to legacy `kern` when the script has no
     /// `GPOS` `kern`. `visual_rtl = true` reverses RTL script clusters visually
     /// left-to-right while keeping each base followed by its attached marks.
+    enum LigatureFlags : uint8_t {
+        kLigNone = 0u,
+        kLigCommon = 1u << 0,
+        kLigContextual = 1u << 1,
+        kLigDiscretionary = 1u << 2,
+        kLigHistorical = 1u << 3,
+        kLigNormal = kLigCommon | kLigContextual,
+    };
+
     std::vector<PositionedGlyph> shape_glyphs(const std::vector<uint32_t>& codepoints,
                                               bool kerning = true,
-                                              bool visual_rtl = false) const;
+                                              bool visual_rtl = false,
+                                              uint8_t ligature_flags = kLigNormal) const;
 
     GlyphBitmap rasterize_glyph(uint32_t codepoint, int pixel_size) const;
 
@@ -472,6 +482,10 @@ private:
         kGsubFeatVjmo = 1u << 6,
         kGsubFeatTjmo = 1u << 7,
         kGsubFeatCalt = 1u << 8,
+        kGsubFeatLiga = 1u << 9,
+        kGsubFeatClig = 1u << 10,
+        kGsubFeatDlig = 1u << 11,
+        kGsubFeatHlig = 1u << 12,
     };
 
     struct GsubLookup {
@@ -852,7 +866,9 @@ public:
     /// chooses a face and does not scale one geometrically.
     float measure_text(std::string_view utf8_text, float font_size, int font_weight = 400,
                        std::string_view css_family = {}, bool italic = false,
-                       bool kerning = true, int width_class = 5);
+                       bool kerning = true, int width_class = 5,
+                       bool visual_rtl = true, bool pre_reversed = false,
+                       uint8_t ligature_flags = TrueTypeFont::kLigNormal);
 
     /// Scaled em metrics for `font_size` px: the ascent above the baseline and
     /// the descent below it (positive). Uses the bold font when one is loaded
@@ -930,14 +946,16 @@ public:
     std::vector<ShapedGlyph> shape_text(std::string_view utf8_text, float font_size, int font_weight,
                                         int family_id, bool italic, bool kerning = true,
                                         bool visual_rtl = true,
-                                        bool pre_reversed = false, int width_class = 5) const;
+                                        bool pre_reversed = false, int width_class = 5,
+                                        uint8_t ligature_flags = TrueTypeFont::kLigNormal) const;
 
     /// `shape_text` for a caller that has a `font-family` list rather than an
     /// id -- the canvas does, because it parses its own `ctx.font`.
     std::vector<ShapedGlyph> shape_text(std::string_view utf8_text, float font_size, int font_weight,
                                         std::string_view css_family, bool italic,
                                         bool kerning = true, bool visual_rtl = true,
-                                        bool pre_reversed = false, int width_class = 5) const;
+                                        bool pre_reversed = false, int width_class = 5,
+                                        uint8_t ligature_flags = TrueTypeFont::kLigNormal) const;
 
     /// The `kern` adjustment between two shaped glyphs, in px. Zero across a
     /// face boundary: a pair split between two fonts is not a pair.
@@ -969,6 +987,7 @@ public:
         bool visual_rtl = true,
         bool pre_reversed = false,
         int width_class = 5,
+        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
         float baseline_offset = -1.0f
     );
 

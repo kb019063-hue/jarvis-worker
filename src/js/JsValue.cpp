@@ -160,6 +160,8 @@ const JsValue& JsValue::bound_target() const {
     return *m_extra->bound_target;
 }
 
+bool JsValue::has_bound_target() const { return m_extra && m_extra->bound_target != nullptr; }
+
 void JsValue::set_bound_target(const JsValue& target) { mutable_extra().bound_target = std::make_shared<JsValue>(target); }
 
 void JsValue::set_function_params(std::vector<std::string> v) { mutable_function_data().params = std::move(v); }

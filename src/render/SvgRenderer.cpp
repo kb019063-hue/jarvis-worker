@@ -2247,6 +2247,44 @@ BBox svg_own_geometry(const std::shared_ptr<Element>& el, float ref_w, float ref
     if (build_shape_geometry(sink, el, ref_w, ref_h, box, allow_fill)) return box;
 
     const std::string tag = to_lower_ascii(el->tag_name());
+    // Chromium 158 gives degenerate geometry its place instead of no box:
+    // a `r=0` circle measures its centre (`100 50 0 0`), a one-point
+    // polygon its point (`5 5 0 0`), while an empty path stays empty.
+    auto attr_num = [&](std::string_view name, float def, float pct) {
+        std::string text;
+        float value = def;
+        return (get_attr_ci(el, name, text) && parse_float_value(text, value, pct)) ? value : def;
+    };
+    if (tag == "circle") {
+        box.include(attr_num("cx", 0.0f, ref_w), attr_num("cy", 0.0f, ref_h));
+        return box;
+    }
+    if (tag == "ellipse") {
+        box.include(attr_num("cx", 0.0f, ref_w), attr_num("cy", 0.0f, ref_h));
+        return box;
+    }
+    if (tag == "polyline" || tag == "polygon") {
+        std::string points;
+        if (get_attr_ci(el, "points", points)) {
+            const auto nums = parse_number_list(points);
+            for (std::size_t i = 0; i + 1 < nums.size(); i += 2)
+                box.include(nums[i], nums[i + 1]);
+        }
+        return box;
+    }
+    // `<image>` and `<foreignObject>` are boxes the way a `<rect>` is;
+    // Chromium 158 answers their `getBBox()` from the four attributes
+    // (`350 10 20 20` for an image at `(350,10)`).
+    if (tag == "image" || tag == "foreignobject") {
+        const float x = attr_num("x", 0.0f, ref_w);
+        const float y = attr_num("y", 0.0f, ref_h);
+        const float w = attr_num("width", 0.0f, ref_w);
+        const float h = attr_num("height", 0.0f, ref_h);
+        if (w <= 0.0f && h <= 0.0f) return box;
+        box.include(x, y);
+        box.include(x + std::max(0.0f, w), y + std::max(0.0f, h));
+        return box;
+    }
     if (tag == "rect") {
         auto attr = [&](std::string_view name, float def, float pct) {
             std::string text;
@@ -2285,7 +2323,20 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
                    bool in_symbol_instance = false, bool in_svg_container = false) {
     if (!el || depth > 64) return BBox();
     const std::string tag = to_lower_ascii(el->tag_name());
-    if (svg_is_unrendered_container(tag) && !(referenced_symbol && tag == "symbol")) return BBox();
+    // `display: none` empties the element and everything below it, except
+    // on a `<g>`, whose own display never counts in `getBBox()` (the rule
+    // measured above applies to ancestors; this is the element itself and
+    // a child on the way down).
+    {
+        SvgStyle own = resolve_element_style(el, SvgStyle{}, 300.0f);
+        if (own.display_none && tag != "g") return BBox();
+    }
+    // The containers nothing draws from give no box as a *descendant* -- a
+    // `<g>`'s `getBBox()` leaves out what stands in a `<defs>` inside it.
+    // Asked directly they answer their content, which is what Chromium 158
+    // does: `<defs>` with a `3x4` rect in it measures `0 0 3 4`.
+    if (depth > 0 && svg_is_unrendered_container(tag) &&
+        !(referenced_symbol && tag == "symbol")) return BBox();
 
     // A descendant SVG maps its children into the containing coordinate
     // space. A directly queried SVG reports its own child-space box instead;
@@ -2445,8 +2496,12 @@ void svg_viewport_of(const std::shared_ptr<Element>& svg, float& width, float& h
 // of the parent viewport ("100%" as SVG has it) and a percentage resolves
 // against it too; the outermost `<svg>` has no parent and is handed the
 // 300x150 fallback, as everywhere else here.
-TransformMatrix2D svg_viewport_transform(const std::shared_ptr<Element>& svg,
-                                         float basis_w, float basis_h) {
+/// The view box mapping alone: content space to viewport-local, before the
+/// viewport's own `x`, `y` and `transform` are applied. The empty-viewport
+/// question `getBoundingClientRect` asks needs it on its own: the content
+/// point sitting at the viewport's origin is this matrix's inverse at (0, 0).
+TransformMatrix2D svg_viewbox_matrix(const std::shared_ptr<Element>& svg,
+                                     float basis_w, float basis_h) {
     std::string attr;
     float w = basis_w;
     float h = basis_h;
@@ -2460,6 +2515,13 @@ TransformMatrix2D svg_viewport_transform(const std::shared_ptr<Element>& svg,
         get_attr_ci(svg, "preserveAspectRatio", par);
         matrix = compute_viewbox_matrix(view_box, w, h, par);
     }
+    return matrix;
+}
+
+TransformMatrix2D svg_viewport_transform(const std::shared_ptr<Element>& svg,
+                                         float basis_w, float basis_h) {
+    std::string attr;
+    TransformMatrix2D matrix = svg_viewbox_matrix(svg, basis_w, basis_h);
     float x = 0.0f;
     float y = 0.0f;
     if (get_attr_ci(svg, "x", attr)) parse_float_value(attr, x, basis_w);
@@ -2596,6 +2658,22 @@ SvgUserBBox svg_element_bbox(const std::shared_ptr<Element>& element) {
         }
     }
 
+    // Chromium 158 empties `getBBox()` for `display: none` above the
+    // element too -- a hidden `<svg>` or a hidden page around it -- but a
+    // `<g>`'s own display never counts: a rect inside a hidden `<g>` still
+    // measures, and so does the `<g>`. Measured on the landing session's
+    // trial page (rect in `<g display="none">` answers `10 20 30 40`,
+    // rect in a hidden `<svg>` answers `0 0 0 0`).
+    for (std::shared_ptr<Node> node = element->parent(); node;) {
+        auto el = std::dynamic_pointer_cast<Element>(node);
+        if (!el) break;
+        if (to_lower_ascii(el->tag_name()) != "g") {
+            SvgStyle own = resolve_element_style(el, SvgStyle{}, 300.0f);
+            if (own.display_none) return answer;
+        }
+        node = el->parent();
+    }
+
     std::unordered_set<const Element*> active{element.get()};
     const BBox box = svg_bbox_walk(element, ref_w, ref_h, 0, active);
     if (!box.valid()) return answer;
@@ -2605,6 +2683,159 @@ SvgUserBBox svg_element_bbox(const std::shared_ptr<Element>& element) {
     answer.height = box.height();
     answer.valid = true;
     return answer;
+}
+
+bool svg_element_screen_bbox(const std::shared_ptr<Element>& element, SvgScreenBBox& out) {
+    if (!element) return false;
+
+    // The outermost `<svg>` is layout: `getBoundingClientRect` answers its
+    // box on the page, not the union of what it draws. Only a viewport
+    // nested inside the page has the drawn box.
+    if (to_lower_ascii(element->tag_name()) == "svg") {
+        bool nested = false;
+        for (std::shared_ptr<Node> node = element->parent(); node; node = node->parent()) {
+            auto parent = std::dynamic_pointer_cast<Element>(node);
+            if (parent && to_lower_ascii(parent->tag_name()) == "svg") { nested = true; break; }
+        }
+        if (!nested) return false;
+    }
+
+    // What is not rendered has no box. Chromium 158 answers `0 0 0 0` for a
+    // rect with `display: none` in its style or its `display` attribute, for
+    // one under a hidden `<g>`, and for what stands in the containers nothing
+    // draws from — `<defs>`, `<symbol>`, `<clipPath>`, `<mask>`, `<pattern>`,
+    // `<marker>` — while `visibility: hidden` keeps its box. `title`, `desc`
+    // and the gradients answer `0 0 0 0` too: they are never drawn, so they
+    // are not an empty box at the viewport's origin either. The chain here
+    // reads what the painter reads: the presentation attribute and the
+    // inline style, walking out of the `<svg>` to the document so a hidden
+    // ancestor above it counts too.
+    for (std::shared_ptr<Node> node = element; node;) {
+        auto el = std::dynamic_pointer_cast<Element>(node);
+        if (!el) break;
+        const std::string tag = to_lower_ascii(el->tag_name());
+        if (svg_is_unrendered_container(tag) || tag == "pattern" ||
+            tag == "marker" || tag == "stop" || tag == "filter")
+            return false;
+        SvgStyle own = resolve_element_style(el, SvgStyle{}, 300.0f);
+        if (own.display_none) return false;
+        node = el->parent();
+    }
+
+    const SvgCtm ctm = svg_element_ctm(element);
+    if (!ctm.valid || !ctm.viewport_root) return false;
+
+    // Where the root's box sits on the page, as the getScreenCTM binding
+    // adds it. Scroll comes off in the getBoundingClientRect binding, not
+    // here.
+    float origin_x = 0.0f;
+    float origin_y = 0.0f;
+    const auto& root = ctm.viewport_root;
+    if (root->is_connected() && root->has_layout_box()) {
+        const Rect root_box = root->bounding_box();
+        origin_x = root_box.x;
+        origin_y = root_box.y;
+    }
+    auto map = [&](float px, float py, float& sx, float& sy) {
+        sx = ctm.full_a * px + ctm.full_c * py + ctm.full_e + origin_x;
+        sy = ctm.full_b * px + ctm.full_d * py + ctm.full_f + origin_y;
+    };
+
+    if (to_lower_ascii(element->tag_name()) == "svg") {
+        // What an `<svg>` draws is its children's boxes: the union of them,
+        // each measured through its own chain — Chromium answers a nested
+        // `<svg>` by the content inside it (one at `x=30 y=40` around a
+        // `rect` at `(1,2,10,10)`, the outer at `(10,20)`, measures
+        // `41 62 10 10` and not the viewport's box).
+        float min_x = 0.0f, min_y = 0.0f, max_x = 0.0f, max_y = 0.0f;
+        bool any = false;
+        for (const auto& child : element->children()) {
+            auto child_element = std::dynamic_pointer_cast<Element>(child);
+            if (!child_element) continue;
+            SvgScreenBBox child_box;
+            if (!svg_element_screen_bbox(child_element, child_box)) continue;
+            if (!any) {
+                min_x = child_box.x;
+                min_y = child_box.y;
+                max_x = child_box.x + child_box.width;
+                max_y = child_box.y + child_box.height;
+                any = true;
+            } else {
+                min_x = std::min(min_x, child_box.x);
+                min_y = std::min(min_y, child_box.y);
+                max_x = std::max(max_x, child_box.x + child_box.width);
+                max_y = std::max(max_y, child_box.y + child_box.height);
+            }
+        }
+        if (any) {
+            out.x = min_x;
+            out.y = min_y;
+            out.width = max_x - min_x;
+            out.height = max_y - min_y;
+            return true;
+        }
+        // Nothing drawn: the viewport's origin with no size — the content
+        // point sitting at it, mapped out. The view box mapping takes the
+        // content's top left to the viewport's local origin, so its inverse
+        // at `(0, 0)` is the content point the viewport's top left shows.
+        float basis_w = 300.0f;
+        float basis_h = 150.0f;
+        for (std::shared_ptr<Node> node = element->parent(); node; node = node->parent()) {
+            auto parent = std::dynamic_pointer_cast<Element>(node);
+            if (parent && to_lower_ascii(parent->tag_name()) == "svg") {
+                svg_viewport_of(parent, basis_w, basis_h);
+                break;
+            }
+        }
+        const TransformMatrix2D vb = svg_viewbox_matrix(element, basis_w, basis_h);
+        const float det = vb.a * vb.d - vb.b * vb.c;
+        float content_x = 0.0f;
+        float content_y = 0.0f;
+        if (det != 0.0f) {
+            content_x = (vb.c * vb.f - vb.d * vb.e) / det;
+            content_y = (vb.b * vb.e - vb.a * vb.f) / det;
+        }
+        float sx = 0.0f, sy = 0.0f;
+        map(content_x, content_y, sx, sy);
+        out.x = sx;
+        out.y = sy;
+        out.width = 0.0f;
+        out.height = 0.0f;
+        return true;
+    }
+
+    // The element's own geometry — its own `transform` left off, the way
+    // `getBBox` measures it — mapped through the full chain, which puts that
+    // transform back on: what is drawn, in page coordinates.
+    const SvgUserBBox box = svg_element_bbox(element);
+    if (!box.valid) {
+        // Rendered with nothing to draw: the viewport's origin with no
+        // size, mapped out — Chromium 158 answers an empty `<g>` at the
+        // `<svg>`'s place on the page (`10 20 0 0` for a root at
+        // `(10,20)`), not at the document's corner.
+        float sx = 0.0f, sy = 0.0f;
+        map(0.0f, 0.0f, sx, sy);
+        out.x = sx;
+        out.y = sy;
+        out.width = 0.0f;
+        out.height = 0.0f;
+        return true;
+    }
+    const float x0 = box.x;
+    const float y0 = box.y;
+    const float x1 = box.x + box.width;
+    const float y1 = box.y + box.height;
+    float ax = 0.0f, ay = 0.0f, bx = 0.0f, by = 0.0f;
+    float cx = 0.0f, cy = 0.0f, dx = 0.0f, dy = 0.0f;
+    map(x0, y0, ax, ay);
+    map(x1, y1, bx, by);
+    map(x1, y0, cx, cy);
+    map(x0, y1, dx, dy);
+    out.x = std::min(std::min(ax, bx), std::min(cx, dx));
+    out.y = std::min(std::min(ay, by), std::min(cy, dy));
+    out.width = std::max(std::max(ax, bx), std::max(cx, dx)) - out.x;
+    out.height = std::max(std::max(ay, by), std::max(cy, dy)) - out.y;
+    return true;
 }
 
 std::shared_ptr<ImageData> SvgRenderer::render(

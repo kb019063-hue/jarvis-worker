@@ -6,6 +6,7 @@
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/html/HtmlParser.hpp"
+#include "litebird/render/SvgRenderer.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -493,6 +494,17 @@ void setup_element(Iface& I) {
     };
     E.method("getBoundingClientRect", 0, [ensure_element_layout](Realm& r, Element& el, Args) {
         if (!ensure_element_layout(r, el)) return make_rect(r, 0, 0, 0, 0);
+        // SVG geometry is measured by what is drawn, not by a layout box —
+        // a `<rect>` or a nested `<svg>` has none. Chromium answers the
+        // drawn box in page coordinates (a `rect x=1 y=2 w=10 h=10` in a
+        // nested `<svg x=30 y=40>`, the outer at `(10,20)`, measures
+        // `41 62 10 10`); the outermost `<svg>` has a box and keeps it.
+        SvgScreenBBox drawn;
+        if (svg_element_screen_bbox(shared(el), drawn)) {
+            float sx = 0.0f, sy = 0.0f;
+            if (auto doc = document_of(r, el)) { sx = doc->scroll_x(); sy = doc->scroll_y(); }
+            return make_rect(r, drawn.x - sx, drawn.y - sy, drawn.width, drawn.height);
+        }
         if (!el.has_layout_box()) return make_rect(r, 0, 0, 0, 0);
         const Rect box = el.bounding_box();
         float sx = 0.0f, sy = 0.0f;

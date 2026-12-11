@@ -3779,6 +3779,31 @@ bool priority_bang_at_top_level(const std::string& value, std::size_t bang) {
     return depth == 0 && !quote;
 }
 
+// Before rule EOF retained its source, parse_declarations removed comments
+// rather than adding whitespace. Preserve that behavior for open calc values
+// on properties outside the bounded recovery slice, so a comment cannot turn
+// an invalid operator into a whitespace-separated one.
+std::string declaration_without_comments(const std::string& text) {
+    std::string out;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            out += c;
+            if (c == '\\' && i + 1 < text.size()) out += text[++i];
+            else if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+            out += c;
+        } else if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+        } else out += c;
+    }
+    return out;
+}
+
 std::vector<RawDeclaration> parse_declarations(const std::string& text, bool check_stray_math_braces = false,
                                                bool rule_comments_as_space = false) {
     std::vector<RawDeclaration> out;
@@ -3805,6 +3830,8 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 return;
             }
             if (open_calc) declaration.value = source_value;
+            else if (rule_comments_as_space && unclosed_calc_source(source_value))
+                declaration.value = trim(declaration_without_comments(source_value));
             // "!important", in any case, with or without space after the "!".
             const auto bang = declaration.value.rfind('!');
             // A bang inside a function still open at EOF is part of its

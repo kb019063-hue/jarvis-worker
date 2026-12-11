@@ -92,6 +92,8 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("st.sheet.cssRules[0].style.margin").to_string() == "1px 2px");
     page.js.eval("st.textContent='#e { width: 1/**/px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
+    page.js.eval("st.textContent='#e { margin: calc(1px +/**/2px'");
+    assert(page.js.eval("st.sheet.cssRules[0].style.margin").to_string().empty());
     page.js.eval("st.textContent='#e { wid/**/th: 5px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
     page.js.eval(R"JS(st.textContent='#e { --x: a\\(b !important')JS");
@@ -100,6 +102,8 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("s.getPropertyPriority('--x')").to_string() == "important");
     page.js.eval("st.textContent='#e { margin-left: calc( + 1px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string().empty());
+    page.js.eval("st.textContent='#e { margin-left: calc(1px + var(--x, 2px)'");
+    assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string() == "calc(1px + var(--x, 2px)");
     page.js.eval("st.textContent='#e { margin-left: calc(1px +/**/2px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string().empty());
     page.js.eval("st.textContent=''; st.sheet.insertRule('#e { width: calc(1px + 2px }')");

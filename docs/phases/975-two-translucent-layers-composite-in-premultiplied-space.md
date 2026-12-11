@@ -414,3 +414,37 @@ What remains is 56 lines across 18 points, and they are not one rule: the
 translucent-over-translucent triangles and quadratics want a destination the
 store cannot hold, and the clipped ones want a clip share that varies with the
 `globalAlpha` the page happens to use. This phase does not claim them.
+
+## The eighth round: the byte-alpha premultiply is a trap
+
+The seventh round left 56 lines, and the largest group of them is
+`clip triangle then fillRect`, where a half-covered diagonal pixel reads 2 too
+low in red. Chasing it produced a rule that *looks* right and is not, and the
+negative result is worth recording because it is easy to re-derive.
+
+**The rule that fits the clip family.** On `clip triangle then fillRect`,
+Chromium's answers for `rgba(17,34,51,0.75)` are `19,35,50,96` at no
+`globalAlpha`, `16,37,53,48` at 0.5 and `18,35,53,72` at 0.75. All three come
+out exactly if the source byte is premultiplied by the **byte** alpha —
+`34 * 191 / 255` is 25.47, which is 25 — where the exact float product
+`34 * 0.75` is 25.5 and rounds to 26. A model built on that byte product
+answers 114 of the family's 144 rows against Chromium's own oracle, where the
+same model with the float product answers 103.
+
+**Why it cannot ship.** Applied everywhere it costs the page 100 right answers
+(1,455 → 1,355) and raises LOST from 56 to 92. The reason is that the gain and
+the loss are on *different* prefixes, not different pixels: the plain
+`triangle 0,0 8,0 0,8` wants the float product (`100,64,51,176`) and the
+clipped one wants the byte product, and there is no property of the pixel that
+separates them — `clip_share_of_pixel != 255` looks like it would, but a clip
+that covers the pixel whole still takes the same branch, and gating on it
+changed 296 lines and gained nothing (measured, 6,156 gated pixels in one run
+of the page).
+
+So the split is not "clipped versus not". The browser is not choosing between
+two formulas on a property this code can see; it is rounding at a different
+place in a pipeline this engine does not reproduce. Recorded here so the next
+round does not spend itself on the same gate.
+
+**What was kept:** nothing. The tree is back at `6c30b7f5`, and the page
+scores 1,455 right, 409 mended, 56 LOST on the landing session's H page.

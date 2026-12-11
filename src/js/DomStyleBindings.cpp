@@ -4970,7 +4970,7 @@ bool valid_declaration_name(const std::string& name) {
 // way a `<style>`'s serial is in the other cascade -- `--x: {a` written
 // back as `--x: {a; }` reads as `{a`, not as the block `{a; }` (the eof2
 // replaceSync sheets, #1007).
-std::vector<RawDeclaration> parse_declarations(const std::string& text, bool block_shield = true) {
+std::vector<RawDeclaration> parse_declarations(const std::string& text, bool block_shield = false) {
     std::vector<RawDeclaration> out;
     std::string current;
     // The `(`, `[` and `{` the declaration being read still has open. A `;`

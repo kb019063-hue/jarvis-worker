@@ -13,13 +13,13 @@
   screen.fillStyle=ctx[name]===paint?'#00cc66':'#ff0000';screen.fillRect(left,top,32,32);
   if(stroke){ctx.lineWidth=32;ctx.beginPath();ctx.moveTo(0,16);ctx.lineTo(32,16);ctx.stroke();}
   else ctx.fillRect(0,0,32,32);
-  screen.drawImage(c,left,top+64);
+  screen.putImageData(ctx.getImageData(0,0,32,32),left,top+64);
  }
  // Translucent native paint must survive both a saved and an empty restore.
  for(var empty=0;empty<2;empty++){
   var c=new OffscreenCanvas(32,32),ctx=c.getContext('2d');
   ctx.fillStyle='rgba(255, 0, 0, 0.5)';if(!empty)ctx.save();ctx.restore();ctx.fillRect(0,0,32,32);
-  screen.drawImage(c,empty*32,128);
+  screen.putImageData(ctx.getImageData(0,0,32,32),empty*32,128);
  }
 })();
 </script></body></html>

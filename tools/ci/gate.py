@@ -16,12 +16,17 @@ wait. Nothing in the repository can stop `gh pr merge`; a rule of GitHub's on
 `main` can (tools/watch/rule.py), and the one the person set on 28 November
 asks for two checks that every pushed head gets by itself.
 
-The gate is a third thing that rule can ask for: the commit status
-`Lands through a watch` on the head commit. No run of a pull request gives
-it. It is posted here, by the workflow `landing.yml` as it is on `main`, when
-a landing session's tool asks for it right before it merges that head
-(`tools/watch/watch.sh land`, `once`, and `gate W` for the watch's own pull
-request). Without it GitHub answers `gh pr merge` with the check's name.
+The gate is a third thing that rule asks for, since the person added it on
+10 December 2026 at 03:20 UTC: the commit status `Lands through a watch` on
+the head commit. No run of a pull request gives it. It is posted here, by the
+workflow `landing.yml` as it is on `main`, when a landing session's tool asks
+for it right before it merges that head (`tools/watch/watch.sh land`, `once`,
+and `gate W` for the watch's own pull request). Without it GitHub refuses the
+merge. Seen fifteen minutes later on #1026, both checks passed and no such
+status: `gh pr merge` printed "Pull request #1026 is not mergeable: the base
+branch policy prohibits the merge" (and offered `--auto` and `--admin`, which
+no session takes), and GitHub's own answer to the merge was "Repository rule
+violations found. Required status check "Lands through a watch" is expected."
 
 How a head gets it. No session can post a status: every session is the
 person's login with one token, and GitHub answers that token "Resource not

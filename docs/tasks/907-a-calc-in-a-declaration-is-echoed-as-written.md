@@ -45,9 +45,11 @@ measured against jsdom 31.0.0 and Chromium 158.0:
   left as written.
 - **`min(1px, 2em, 3px)`**: jsdom writes `min(1px, 2em)`, Chromium writes
   `min(1px, 2em, 3px)`. Left as written.
-- **`calc(min(10px, 2em) * 2)`**: both references write `calc(2 * min(10px, 2em))`.
-  The engine keeps the text as written. A product with a `min()` is not folded
-  yet.
+- **Products of comparison functions:** Phase 1025 canonicalizes isolated
+  products and quotients of `min()`, `max()` or `clamp()` and finite scalars,
+  folding factors and writing them first, as both references do. Sums containing
+  those products are not canonicalized, and sums of comparison functions remain
+  separate terms. See [phase 1025](../phases/1025-calc-comparison-products.md).
 - **`calc(1px - min(10px, 2em))`, `calc(2 * min(10px, 2em))`,
   `calc(min(10px, 2em) + min(1px, 2em))`**: the references write them as
   written, and the engine does too. Negative and two-function sums are not

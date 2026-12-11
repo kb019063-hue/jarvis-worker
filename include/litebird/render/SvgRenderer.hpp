@@ -33,6 +33,18 @@ struct SvgUserBBox {
 };
 
 SvgUserBBox svg_element_bbox(const std::shared_ptr<Element>& element);
+/// The box `getBoundingClientRect()` answers for SVG geometry: the axis-
+/// aligned box of what the element draws, mapped to the page through the
+/// root `<svg>`'s place on it (scroll not yet taken off). False when the
+/// element draws nothing, has no viewport to be drawn in, or is the
+/// outermost `<svg>` itself, whose box is its layout box.
+struct SvgScreenBBox {
+    float x{0.0f};
+    float y{0.0f};
+    float width{0.0f};
+    float height{0.0f};
+};
+bool svg_element_screen_bbox(const std::shared_ptr<Element>& element, SvgScreenBBox& out);
 /// SVG 2 §5.13.4's `getCTM()`: the matrix from the element's own user space to
 /// its nearest `<svg>` ancestor's viewport coordinate system. The element's own
 /// `transform` is excluded and every ancestor's is included, which is the

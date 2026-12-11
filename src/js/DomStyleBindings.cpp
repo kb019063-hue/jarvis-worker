@@ -1506,6 +1506,87 @@ bool canonical_content_strings(const std::string& value, std::string& out) {
     return true;
 }
 
+// Resolve the conservative string/attr-only computed-content grammar.  Do not
+// rewrite a partial value: counters, typed attr(), non-string fallbacks and
+// the alternative-text grammar need their own parsing and keep their former value.
+bool computed_content_text(const Element& element, const std::string& value, std::string& out) {
+    std::string encoded;
+    std::size_t at = 0;
+    bool any = false;
+    while (at < value.size()) {
+        while (at < value.size() && is_ascii_space(value[at])) ++at;
+        if (at == value.size()) break;
+        if (value[at] == '\'' || value[at] == '"') {
+            const std::size_t start = at;
+            const char quote = value[at++];
+            while (at < value.size()) {
+                const char c = value[at++];
+                if (c == quote) break;
+                if (c == '\\' && at < value.size()) ++at;
+            }
+            std::string token;
+            if (!canonical_content_strings(value.substr(start, at - start), token)) return false;
+            encoded += token.substr(1, token.size() - 2);
+        } else if (value.compare(at, 5, "attr(") == 0) {
+            // The closing parenthesis or a comma inside a quoted fallback is
+            // part of the string, not the end of the function/argument.
+            std::size_t close = at + 5, comma = std::string::npos;
+            char quote = 0;
+            for (; close < value.size(); ++close) {
+                const char c = value[close];
+                if (quote) {
+                    if (c == '\\' && close + 1 < value.size()) ++close;
+                    else if (c == quote) quote = 0;
+                } else if (c == '\'' || c == '"') quote = c;
+                else if (c == ')') break;
+                else if (c == '(') return false; // nested functions are not this slice
+                else if (c == ',') {
+                    if (comma != std::string::npos) return false;
+                    comma = close;
+                }
+            }
+            if (close == value.size() || quote) return false;
+            const std::size_t name_end = comma == std::string::npos ? close : comma;
+            std::string name = trim(value.substr(at + 5, name_end - at - 5));
+            // Plain ASCII names only; XML/SVG names remain case-sensitive.
+            const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+            if (name.empty() || !(name[0] == '_' || letter(name[0]))) return false;
+            for (char c : name)
+                if (!(c == '-' || c == '_' || letter(c) || (c >= '0' && c <= '9'))) return false;
+            if (element.element_namespace() == ElementNamespace::HTML) name = ascii_lower(name);
+            const std::string* attribute = element.attribute(name);
+            if (comma != std::string::npos) {
+                const std::string fallback = trim(value.substr(comma + 1, close - comma - 1));
+                std::string canonical, combined;
+                if (!canonical_content_strings(fallback, canonical) ||
+                    !computed_content_text(element, canonical, combined)) return false;
+                if (!attribute) {
+                    encoded += combined.substr(1, combined.size() - 2);
+                    at = close + 1;
+                    any = true;
+                    continue;
+                }
+            }
+            const std::string text = attribute ? *attribute : std::string();
+            const char* digits = "0123456789abcdef";
+            for (unsigned char c : text) {
+                if (c == 0) encoded += "\xef\xbf\xbd"; // CSSOM serializes NUL as U+FFFD.
+                else if (c == '"' || c == '\\') { encoded += '\\'; encoded += static_cast<char>(c); }
+                else if (c < 0x20 || c == 0x7f) {
+                    encoded += '\\';
+                    if (c >= 16) encoded += digits[c >> 4];
+                    encoded += digits[c & 15];
+                    encoded += ' ';
+                } else encoded += static_cast<char>(c);
+            }
+            at = close + 1;
+        } else return false;
+        any = true;
+    }
+    if (!any) return false;
+    out = '"' + encoded + '"';
+    return true;
+}
 // The transition/animation/transform grammar of the normalize_value hooks
 // below is spelled out further down, next to the other normalisers.
 bool normalize_transform_value(const std::string& text, std::string& out);
@@ -7740,7 +7821,13 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // CSS Generated Content 3 §1: `normal` "computes to `none` for ::before
     // and ::after pseudo-elements". A generated box that no rule names has no
     // content of its own, and says so.
-    if (name == "content" && block.generated && ascii_lower(trim(value)) == "normal") return "none";
+    if (name == "content") {
+        const std::string keyword = ascii_lower(trim(value));
+        if (block.generated && keyword == "normal") return "none";
+        if (!block.generated && keyword == "none") return "normal";
+        std::string text;
+        if (computed_content_text(*from, value, text)) return text;
+    }
     if (name == "mask-repeat") {
         // Explicit inherit takes the parent's computed list, not its authored
         // list: that list may already have been trimmed to the parent's images.

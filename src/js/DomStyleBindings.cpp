@@ -3663,13 +3663,15 @@ struct RawDeclaration {
 // the rule scanner encountered such a token: the legacy closed-function
 // fallback otherwise keeps some unparseable calculations verbatim.
 bool math_has_stray_brace(const std::string& text) {
-    const std::string lower = ascii_lower(text);
     int parens = 0, math_depth = 0, curlies = 0;
     char quote = 0;
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
-        if (c == '\\') { if (i + 1 < text.size()) ++i; continue; }
-        if (quote) { if (c == quote) quote = 0; continue; }
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+            continue;
+        }
         if (c == '"' || c == '\'') { quote = c; continue; }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
             const auto end = text.find("*/", i + 2);
@@ -3677,10 +3679,25 @@ bool math_has_stray_brace(const std::string& text) {
             i = end + 1;
             continue;
         }
+        // Decode only the identifier token, not its surrounding syntax: an
+        // escaped brace remains an identifier character, not a brace token.
+        if (css_is_ident_char(c) || c == '\\') {
+            std::string ident;
+            std::size_t end = i;
+            while (end < text.size()) {
+                if (text[end] == '\\') css_consume_escape(text, end, ident);
+                else if (css_is_ident_char(text[end])) ident += text[end++];
+                else break;
+            }
+            if (end < text.size() && text[end] == '(' && ascii_lower(ident) == "calc") {
+                ++parens;
+                if (!math_depth) math_depth = parens;
+                i = end;
+            } else i = end - 1;
+            continue;
+        }
         if (c == '(') {
             ++parens;
-            if (!math_depth && i >= 4 && lower.compare(i - 4, 4, "calc") == 0 &&
-                (i == 4 || !css_is_ident_char(text[i - 5]))) math_depth = parens;
         } else if (c == ')') {
             if (math_depth == parens) math_depth = 0;
             if (parens > 0) --parens;

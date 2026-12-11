@@ -286,6 +286,39 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         failures += failures_clamp;
     }
 
+    // `box-sizing: border-box` means two different things for a constraint,
+    // and these are Chromium 158's border-box sizes, measured: a **length** is
+    // an outer number, so 3px of padding and a 2px border each side with
+    // `min-width: 100px` is a 100 by 55 outer box; a **share** was resolved
+    // against the content width already and is a content number, so
+    // `max-width: 100%` on the same picture is a 40 by 20 content box whose
+    // edges make 50 by 30.
+    {
+        struct Edge { const char* style; float w, h; };
+        const Edge edges[] = {
+            {"min-width:100px;padding:3px;border:2px solid #000;box-sizing:border-box",
+             100, 55},
+            {"max-width:100%;padding:3px;border:2px solid #000;box-sizing:border-box",
+             50, 30},
+        };
+        std::string failures_edge;
+        for (const Edge& e : edges) {
+            const std::string html =
+                "<!doctype html><body style=\"margin:0\"><div style=\"width:200px\">"
+                "<img id=t src=\"" + wide_image + "\" style=\"" + e.style + "\"></div>";
+            auto doc = HtmlParser::parse(html);
+            StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+            auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+            const Rect t = box_of(root, "t");
+            if (std::abs(t.width - e.w) > 0.02f || std::abs(t.height - e.h) > 0.02f) {
+                failures_edge += std::string(e.style) + ": " + std::to_string(t.width) + "x" +
+                                 std::to_string(t.height) + " != " + std::to_string(e.w) +
+                                 "x" + std::to_string(e.h) + "\n";
+            }
+        }
+        failures += failures_edge;
+    }
+
     // A `display: block` image is *blockified* (CSS 2.1 §9.2.1.1): it does not
     // join the line, it stands between two lines, and the marker after it starts
     // a line of its own that is as wide as the image. The row here is the one a

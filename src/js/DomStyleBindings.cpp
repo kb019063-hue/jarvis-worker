@@ -4081,10 +4081,6 @@ struct ParsedSheet {
     }
 };
 
-// The live CSSOM sheet for an adoption record. Its serialized text remains
-// the fallback when the sheet object has gone away.
-std::unordered_map<const Document::AdoptedStyleSheet*, std::weak_ptr<ParsedSheet>> s_adopted_sheets;
-
 uint64_t sheet_generation(const std::shared_ptr<ParsedSheet>& sheet) {
     return sheet ? sheet->generation : 0;
 }
@@ -4472,7 +4468,7 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out);
 /// leaves the ones that already have one alone.
 void number_inserted_rules(ParsedSheet& sheet, std::vector<SheetRulePtr>& list);
 
-std::string rule_css_text(Realm& realm, RuleState& state);
+std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption = false);
 
 /// The declarations a rule currently has, or null for a rule that has none.
 std::vector<RawDeclaration>* rule_declarations(RuleState& state) {
@@ -5960,16 +5956,6 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         if (const auto* found = dynamic_cast<const Document*>(root)) {
             for (const auto& adopted : found->adopted_sheets()) {
                 if (!adopted || adopted->text.empty()) continue;
-                // Do not round-trip a live CSSOM sheet through cssText: a
-                // decoded escaped parenthesis can become an apparent open
-                // function and make reparsing swallow the following rule.
-                auto live = s_adopted_sheets.find(adopted.get());
-                if (live != s_adopted_sheets.end()) {
-                    if (auto sheet = live->second.lock()) {
-                        collect(*sheet, 2);
-                        continue;
-                    }
-                }
                 StylePart& style_part = realm.part<StylePart>();
                 auto& cached_sheet = style_part.adopted_parsed[adopted.get()];
                 if (!cached_sheet || cached_sheet->generation != adopted->generation) {
@@ -8986,12 +8972,50 @@ std::string rule_block_text(Realm& realm, RuleState& state) {
     return style_state->block_text();
 }
 
+// The CSSOM's serializer can emit a decoded escaped '(' without re-escaping
+// it, or leave an EOF-recovered function unclosed. When this internal text is
+// reparsed for an adopted sheet, that open component must not absorb a later
+// rule. Close only the serialized block's remaining components before its
+// terminating semicolon; public cssText is unchanged.
+std::string close_adopted_block_components(std::string block) {
+    std::string closing;
+    char quote = 0;
+    for (std::size_t i = 0; i < block.size();) {
+        const char c = block[i];
+        if (c == '\\') {
+            std::string ignored;
+            css_consume_escape(block, i, ignored);
+            continue;
+        }
+        if (quote) { if (c == quote) quote = 0; ++i; continue; }
+        if (c == '"' || c == '\'') { quote = c; ++i; continue; }
+        if (c == '/' && i + 1 < block.size() && block[i + 1] == '*') {
+            const auto end = block.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 2; continue;
+        }
+        if (c == '(') closing += ')';
+        else if (c == '[') closing += ']';
+        else if (c == '{') closing += '}';
+        else if (!closing.empty() && c == closing.back()) closing.pop_back();
+        ++i;
+    }
+    if (quote) closing += quote;
+    if (!closing.empty()) {
+        std::reverse(closing.begin(), closing.end());
+        const auto end = block.rfind(';');
+        block.insert(end == std::string::npos ? block.size() : end, closing);
+    }
+    return block;
+}
+
 /// A rule as `cssText` writes it: a style rule with its block, and a `@media`
 /// rule with its query and the rules inside it.
-std::string rule_css_text(Realm& realm, RuleState& state) {
+std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
     if (!state.rule) return std::string();
     if (state.rule->is_font_face()) {
-        const std::string block = rule_block_text(realm, state);
+        std::string block = rule_block_text(realm, state);
+        if (for_adoption) block = close_adopted_block_components(std::move(block));
         return block.empty() ? "@font-face { }" : "@font-face { " + block + " }";
     }
     if (state.rule->is_keyframes()) {
@@ -9003,18 +9027,20 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
             frame_state.rule = frame;
             frame_state.parent = state.rule;
             if (!inner.empty()) inner += ' ';
-            inner += rule_css_text(realm, frame_state);
+            inner += rule_css_text(realm, frame_state, for_adoption);
         }
         return "@keyframes " + state.rule->keyframes_name + " { " + inner + " }";
     }
     if (state.rule->is_keyframe()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
+        if (for_adoption) block = close_adopted_block_components(std::move(block));
         return state.rule->key_text + " { " + block + " }";
     }
     if (!state.rule->is_media() && !state.rule->is_container()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
+        if (for_adoption) block = close_adopted_block_components(std::move(block));
         return rule_selector_text(state) + (block.empty() ? " { }" : " { " + block + " }");
     }
     std::string inner;
@@ -9026,7 +9052,7 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         child_state.parent = state.rule;
         // Each child receives a prefix, not a recursive indentation of its
         // subsequent lines: nested groups serialize identically on their own.
-        inner += "  " + rule_css_text(realm, child_state) + "\n";
+        inner += "  " + rule_css_text(realm, child_state, for_adoption) + "\n";
     }
     const std::string prelude = state.rule->is_media() ? "@media " + state.rule->media_text
                                                         : "@container " + state.rule->container_text;
@@ -9350,7 +9376,7 @@ std::string sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& she
         RuleState state;
         state.sheet = sheet;
         state.rule = rule;
-        std::string text = rule_css_text(realm, state);
+        std::string text = rule_css_text(realm, state, true);
         if (text.empty()) continue;
         out += text;
         out += '\n';
@@ -9369,6 +9395,10 @@ void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sh
     found->second->text = sheet_css_text(realm, sheet);
     ++found->second->generation;
 }
+
+/// The live sheet whose adoption record is `record`, so a list index can be
+/// answered with the sheet object it is, not a copy of it.
+std::unordered_map<const Document::AdoptedStyleSheet*, std::weak_ptr<ParsedSheet>> s_adopted_sheets;
 
 bool AdoptedSheetListState::get(JsObject*, const std::string& name, JsValue& out) {
     std::size_t index = 0;

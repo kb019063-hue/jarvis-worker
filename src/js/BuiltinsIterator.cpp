@@ -71,7 +71,7 @@ struct WrapIteratorData : RegisteredSlot {
 
 struct IteratorHelperData : RegisteredSlot {
     enum class State : uint8_t { SuspendedStart, SuspendedYield, Executing, Completed };
-    enum class Kind : uint8_t { Map, Filter, Take, Drop, FlatMap, Concat, Zip, ZipKeyed };
+    enum class Kind : uint8_t { Map, Filter, Take, Drop, FlatMap, Concat, Zip, ZipKeyed, Chunks, Windows };
     enum class ZipMode : uint8_t { Shortest, Longest, Strict };
 
     State state{State::SuspendedStart};
@@ -99,6 +99,13 @@ struct IteratorHelperData : RegisteredSlot {
     std::vector<std::string> joint_keys;
     std::vector<JsValue> paddings;
     ZipMode zip_mode{ZipMode::Shortest};
+    // Chunks/Windows: the validated group size (an integral 1..2^32-1), the
+    // windows undersized mode, and the in-progress group. The buffer refills
+    // from empty after every yielded chunk; a window yield copies it because
+    // the buffer keeps sliding underneath.
+    double group_size{0.0};
+    bool allow_partial{false};
+    std::vector<JsValue> chunk_buffer;
 
     explicit IteratorHelperData(Kind k)
         : RegisteredSlot(IteratorSlotRegistry::Kind::Helper), kind(k) {}
@@ -114,6 +121,9 @@ struct IteratorHelperData : RegisteredSlot {
         exhausted.clear();
         joint_keys.clear();
         paddings.clear();
+        group_size = 0.0;
+        allow_partial = false;
+        chunk_buffer.clear();
     }
 };
 
@@ -405,6 +415,24 @@ JsValue validate_callable_or_close(const JsValue& underlying, const JsValue& fn,
     return fn;
 }
 
+/// The chunks/windows size: an integral Number in 1..2^32-1 with no coercion
+/// (even `valueOf`/`toString` objects are rejected without a call), else the
+/// underlying iterator is closed and the TypeError/RangeError throws.
+double validate_group_size_or_close(const JsValue& underlying, const JsValue& size_val,
+                                    const char* method_name) {
+    if (size_val.type != JsType::Number || !std::isfinite(size_val.number_val) ||
+        std::trunc(size_val.number_val) != size_val.number_val) {
+        iterator_close_abrupt(underlying);
+        js_throw_type_error(std::string(method_name) + ": size is not an integral number");
+    }
+    double size = size_val.number_val;
+    if (!(size >= 1.0 && size <= 4294967295.0)) {
+        iterator_close_abrupt(underlying);
+        js_throw_range_error(std::string(method_name) + ": size is out of range");
+    }
+    return size;
+}
+
 bool ordinary_has_iterator_instance(const JsValue& value, JsObject* iterator_proto) {
     if (!value.is_object_like() || !iterator_proto) return false;
     JsObject* cell = value.is_function() ? value.function_cell() : value.object_val.get();
@@ -497,6 +525,9 @@ JsValue make_helper_object(std::shared_ptr<IteratorHelperData> data) {
             }
             for (const auto& padding : d->paddings) {
                 heap.mark_value(padding);
+            }
+            for (const auto& buffered : d->chunk_buffer) {
+                heap.mark_value(buffered);
             }
         }
     };
@@ -674,6 +705,62 @@ JsValue run_helper_next(IteratorHelperData& data) {
                 }
                 data.state = State::SuspendedYield;
                 return create_iter_result(inner_value, false);
+            }
+        }
+
+        case Kind::Chunks: {
+            // Every yielded chunk drains the buffer, so a SuspendedYield
+            // always resumes with an empty one: the next step either starts
+            // a fresh chunk or finishes. A step abrupt propagates unclosed;
+            // the caller marks the helper completed.
+            const size_t size = static_cast<size_t>(data.group_size);
+            while (true) {
+                JsValue value;
+                if (!iterator_step_value(data.outer, value)) {
+                    if (data.chunk_buffer.empty()) {
+                        return finish();
+                    }
+                    std::vector<JsValue> out = std::move(data.chunk_buffer);
+                    data.chunk_buffer.clear();
+                    data.state = State::SuspendedYield;
+                    return create_iter_result(JsValue::make_array(out), false);
+                }
+                data.chunk_buffer.push_back(std::move(value));
+                if (data.chunk_buffer.size() >= size) {
+                    std::vector<JsValue> out = std::move(data.chunk_buffer);
+                    data.chunk_buffer.clear();
+                    data.state = State::SuspendedYield;
+                    return create_iter_result(JsValue::make_array(out), false);
+                }
+            }
+        }
+
+        case Kind::Windows: {
+            // The buffer holds the last `size` values and keeps sliding
+            // under the yielded copies; while it fills, the loop steps on.
+            // A done step yields the undersized remainder only when it is
+            // non-empty and smaller than the window (allow-partial).
+            const size_t size = static_cast<size_t>(data.group_size);
+            while (true) {
+                JsValue value;
+                if (!iterator_step_value(data.outer, value)) {
+                    if (data.allow_partial && !data.chunk_buffer.empty() &&
+                        data.chunk_buffer.size() < size) {
+                        std::vector<JsValue> out = std::move(data.chunk_buffer);
+                        data.chunk_buffer.clear();
+                        data.state = State::SuspendedYield;
+                        return create_iter_result(JsValue::make_array(out), false);
+                    }
+                    return finish();
+                }
+                if (data.chunk_buffer.size() == size) {
+                    data.chunk_buffer.erase(data.chunk_buffer.begin());
+                }
+                data.chunk_buffer.push_back(std::move(value));
+                if (data.chunk_buffer.size() == size) {
+                    data.state = State::SuspendedYield;
+                    return create_iter_result(JsValue::make_array(data.chunk_buffer), false);
+                }
             }
         }
 
@@ -1166,6 +1253,44 @@ void install_iterator_builtins(JsIntrinsics& realm) {
         auto data = std::make_shared<IteratorHelperData>(IteratorHelperData::Kind::Drop);
         data->outer = std::move(iterated);
         data->remaining = int_limit;
+        return make_helper_object(std::move(data));
+    });
+
+    js_define_method(ip, "chunks", 1, [](Args args) {
+        JsValue obj = self();
+        require_object(obj, "Iterator.prototype.chunks");
+        double size = validate_group_size_or_close(obj, js_arg(args, 0), "Iterator.prototype.chunks");
+        IteratorRecord iterated = get_iterator_direct(obj);
+        auto data = std::make_shared<IteratorHelperData>(IteratorHelperData::Kind::Chunks);
+        data->outer = std::move(iterated);
+        data->group_size = size;
+        return make_helper_object(std::move(data));
+    });
+
+    js_define_method(ip, "windows", 1, [](Args args) {
+        JsValue obj = self();
+        require_object(obj, "Iterator.prototype.windows");
+        double size = validate_group_size_or_close(obj, js_arg(args, 0), "Iterator.prototype.windows");
+        bool allow_partial = false;
+        const JsValue& undersized = js_arg(args, 1);
+        if (!undersized.is_undefined()) {
+            bool valid = undersized.type == JsType::String;
+            if (valid) {
+                const std::string& text = undersized.string_val.str();
+                if (text == "allow-partial") allow_partial = true;
+                else if (text != "only-full") valid = false;
+            }
+            if (!valid) {
+                iterator_close_abrupt(obj);
+                js_throw_type_error(
+                    "Iterator.prototype.windows: undersized must be \"only-full\" or \"allow-partial\"");
+            }
+        }
+        IteratorRecord iterated = get_iterator_direct(obj);
+        auto data = std::make_shared<IteratorHelperData>(IteratorHelperData::Kind::Windows);
+        data->outer = std::move(iterated);
+        data->group_size = size;
+        data->allow_partial = allow_partial;
         return make_helper_object(std::move(data));
     });
 

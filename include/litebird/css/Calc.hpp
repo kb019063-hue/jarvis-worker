@@ -207,13 +207,13 @@ private:
         for (;;) {
             skip();
             if (m_at >= m_text.size()) return false;
-            if (m_text[m_at] == '+') {
+            if (m_text[m_at] == '+' || m_text[m_at] == '-') {
+                if (m_text[m_at] == '-') negated = !negated;
                 ++m_at;
-                continue;
-            }
-            if (m_text[m_at] == '-') {
-                ++m_at;
-                negated = !negated;
+                // A sign is part of the number after it, with no space between
+                // (CSS Values 4 §10.1): `+1px` is a number, and `+ 1px` or
+                // `- 2` is no term, so the declaration is invalid.
+                if (m_at >= m_text.size() || is_space(m_text[m_at])) return false;
                 continue;
             }
             break;
@@ -821,20 +821,22 @@ inline std::string canonicalize_calc(const std::string& text) {
 // number is written to six significant digits.
 //
 // min(), max() and clamp() whose arguments are all px fold to one length
-// (`min(1px, 2px)` is `calc(1px)`, `clamp(1px, 2px, 3px)` is `calc(2px)`).
-// Any other min(), max() or clamp() keeps its name and its arguments, each
+// (`min(1px, 2px)` is `calc(1px)`, `clamp(1px, 2px, 3px)` is `calc(2px)`),
+// and whose arguments are all times fold to one time (`min(1s, 2s)` is
+// `calc(1s)`, `calc(1s + 1s)` is `calc(2s)`). Any other min(), max() or clamp() keeps its name and its arguments, each
 // folded (`min(2px + 1px, 4em)` is `min(3px, 4em)`); on its own it is written
 // without a calc() (`calc(min(10px, 2em))` is `min(10px, 2em)`), and beside
 // units it sorts last (`calc(1px + min(10px, 2em))`). Only one such function
-// is allowed in a sum, with a coefficient of one.
+// is allowed in a sum, with a coefficient of one. An isolated comparison
+// function multiplied or divided by numbers is kept as a product with the
+// folded scalar first (`calc(min(10px, 2em) * 2)` becomes
+// `calc(2 * min(10px, 2em))`); a coefficient of one drops the product.
 //
 // Not rewritten: `out` is left alone and the function returns false, so the
 // caller keeps the text as it was written. That is: a value that uses var(),
 // a product of two lengths, a division by zero, a bare number, a form both
-// references refuse (`10px+2em`, `-(1px + 2em)`), two min()s in one sum, a
-// min() multiplied by a number (`calc(min(10px, 2em) * 2)`, which the
-// references write `calc(2 * min(10px, 2em))`: not measured in this form), and
-// a min() subtracted (`calc(1px - min(10px, 2em))`, kept as written; the
+// references refuse (`10px+2em`, `-(1px + 2em)`), two min()s in one sum,
+// products with comparison functions inside a sum, and a min() subtracted (`calc(1px - min(10px, 2em))`, kept as written; the
 // references also write it as written).
 //
 // Left as written, because the two references disagree there: a number of
@@ -854,6 +856,15 @@ inline bool is_function_term(const std::string& key) {
 inline bool folded_unit(const std::string& unit, std::string& key, double& factor) {
     if (unit == "%") { key = unit; factor = 1.0; return true; }
     if (absolute_factor(unit, factor)) { key = "px"; return true; }
+    // A time folds in its own space, the way absolute lengths fold in px:
+    // `calc(1s + 500ms)` is `calc(1.5s)`, and never mixes with a length. An
+    // angle folds the same way in deg (`calc(1rad)` is `calc(57.2958deg)`).
+    if (unit == "s") { key = "s"; factor = 1.0; return true; }
+    if (unit == "ms") { key = "s"; factor = 0.001; return true; }
+    if (unit == "deg") { key = "deg"; factor = 1.0; return true; }
+    if (unit == "rad") { key = "deg"; factor = 180.0 / 3.14159265358979323846; return true; }
+    if (unit == "grad") { key = "deg"; factor = 0.9; return true; }
+    if (unit == "turn") { key = "deg"; factor = 360.0; return true; }
     static const char* const kRelative[] = {"em", "rem", "ex", "ch", "vh", "vw", "vmin", "vmax",
                                             "dvh", "dvw", "svh", "svw", "lvh", "lvw"};
     for (const char* known : kRelative) {
@@ -920,14 +931,16 @@ inline bool body_text(const Linear& value, std::string& out) {
 inline bool linearize(const CalcNode& node, Linear& out);
 
 // min(), max() or clamp(). Every argument is folded first. When every argument
-// is an absolute length, the function is that length; otherwise it is kept,
-// with its arguments written in their folded form.
+// is an absolute length, the function is that length; when every argument is
+// a time, it is that time; when every argument is an angle, it is that angle;
+// otherwise it is kept, with its arguments written in their folded form.
 inline bool minmax_term(const CalcNode& node, Linear& out) {
     if (node.children.empty()) return false;
     if (node.function == "clamp" && node.children.size() != 3) return false;
     std::vector<Linear> args;
     std::vector<std::string> texts;
-    bool all_px = true;
+    std::string space;                 // the one absolute space every argument shares
+    bool all_one = true;
     for (const auto& child : node.children) {
         Linear arg;
         if (!linearize(child, arg)) return false;
@@ -935,14 +948,24 @@ inline bool minmax_term(const CalcNode& node, Linear& out) {
         std::string text;
         if (!body_text(arg, text)) return false;
         for (const auto& term : arg) {
-            if (term.second != 0.0 && term.first != "px") all_px = false;
+            if (term.second == 0.0) continue;
+            // px, s and deg each fold on their own (a time is not a length);
+            // anything else -- %, em -- needs a context to be compared.
+            if (term.first != "px" && term.first != "s" && term.first != "deg") {
+                all_one = false;
+            } else if (space.empty()) {
+                space = term.first;
+            } else if (term.first != space) {
+                all_one = false;
+            }
         }
         args.push_back(arg);
         texts.push_back(text);
     }
-    if (all_px) {
+    if (all_one) {
+        if (space.empty()) space = "px";
         std::vector<double> values;
-        for (const auto& arg : args) values.push_back(arg.count("px") ? arg.at("px") : 0.0);
+        for (const auto& arg : args) values.push_back(arg.count(space) ? arg.at(space) : 0.0);
         double result = values.front();
         if (node.function == "clamp") {
             result = std::min(std::max(values[1], values[0]), values[2]);
@@ -951,7 +974,7 @@ inline bool minmax_term(const CalcNode& node, Linear& out) {
                 result = node.function == "min" ? std::min(result, v) : std::max(result, v);
             }
         }
-        out = Linear{{"px", result}};
+        out = Linear{{space, result}};
         return true;
     }
     std::string text = node.function + "(";
@@ -1032,6 +1055,26 @@ inline bool linearize(const CalcNode& node, Linear& out) {
     return false;
 }
 
+// A comparison function multiplied or divided only by numbers. Do not fold
+// a sum of functions into one coefficient: CSSOM keeps those terms separate.
+inline bool comparison_product_only(const CalcNode& node) {
+    switch (node.kind) {
+        case CalcNode::Number: return true;
+        case CalcNode::Invert:
+            return node.children.size() == 1 && node.children.front().kind == CalcNode::Number;
+        case CalcNode::Product:
+            for (const auto& child : node.children) {
+                if (!comparison_product_only(child)) return false;
+            }
+            return true;
+        case CalcNode::Function:
+            if (node.function == "calc" && node.children.size() == 1)
+                return comparison_product_only(node.children.front());
+            return node.function == "min" || node.function == "max" || node.function == "clamp";
+        default: return false;
+    }
+}
+
 // The functions a folded value may contain: calc(), min(), max() and clamp().
 inline bool only_math_functions(const CalcNode& node) {
     if (node.kind == CalcNode::Function && node.function != "calc" && node.function != "min" &&
@@ -1063,8 +1106,10 @@ inline bool operator_spacing_ok(const std::string& text) {
         while (after < text.size() && space(text[after])) ++after;
         const bool unary = before == 0 || std::strchr("(,*/+-", text[before - 1]) != nullptr;
         if (unary) {
-            if (after >= text.size()) return false;
-            const char next = text[after];
+            // A sign is part of the number that follows it, with no space
+            // between: `+1px` is a number, and `+ 1px` or `- 2` is no term.
+            if (i + 1 >= text.size()) return false;
+            const char next = text[i + 1];
             if (!std::isdigit(static_cast<unsigned char>(next)) && next != '.') return false;
             continue;
         }
@@ -1090,6 +1135,14 @@ inline bool canonicalize_calc_folded(const std::string& text, std::string& out) 
     calc_detail::Linear value;
     if (!calc_detail::linearize(root, value)) return false;
     if (calc_detail::is_pure_number(value)) return false;
+    if (is_calc && value.size() == 1 && calc_detail::is_function_term(value.begin()->first) &&
+        value.begin()->second != 1.0 && calc_detail::comparison_product_only(root)) {
+        std::string coefficient;
+        if (!std::isfinite(value.begin()->second) ||
+            !calc_detail::folded_number(value.begin()->second, coefficient)) return false;
+        out = "calc(" + coefficient + " * " + value.begin()->first.substr(1) + ")";
+        return true;
+    }
     std::string body;
     if (!calc_detail::body_text(value, body)) return false;
     // A value that is one min()/max()/clamp() is written without a calc().

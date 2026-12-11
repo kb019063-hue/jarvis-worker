@@ -307,6 +307,9 @@ public:
     }
     /// The function a bound function was made from; empty for anything else.
     const JsValue& bound_target() const;
+    /// True when this is a bound function: `bind` kept the target here for
+    /// `instanceof`, and it is also what `IsConstructor` has to ask (§10.2.3).
+    bool has_bound_target() const;
     void set_bound_target(const JsValue& target);
     /// The node this value is the script object of; empty for anything else.
     const std::shared_ptr<Node>& dom_node_value() const;

@@ -47,10 +47,15 @@ next one. `--landing` after it is a landing session asking about a pull
 request it is about to merge, and only that gets "ready".
 
 `landed N` waits, up to four minutes a call (`--wait SECONDS` for another
-time), and says which of four things is true: #N has landed (exit 0); it is
+time), and says which of five things is true: #N has landed (exit 0); it is
 yours again, with what the landing session wrote on the board, or with the
 reason it is not something a watch takes (exit 1); no watch is on any more,
-and #N waits for the next one (exit 2); nothing yet, run it again (exit 3).
+and #N waits for the next one (exit 2); nothing yet, run it again (exit 3);
+something was written about it that is no return and that its agent has
+not answered, in #N or on the board (exit 4). It is run again for as long
+as the watch is on (the person, 11 December 2026: an agent that reports
+and ends its turn the moment its pull request is finished is not there
+when the trial's note comes, and nothing wakes it).
 
 `watch` lists the open pull requests in two groups: finished, green on the
 head and mergeable, which is what the landing session takes, with whether
@@ -1445,6 +1450,12 @@ def main_run_note() -> str | None:
         return unread_main_note(f"{type(error).__name__}: {error}")
 
 
+# The gate (tools/ci/gate.py): the commit status the rule on `main` can ask for
+# besides the two checks of every run. Only a watch gets it for a head, right
+# before it lands it, so under such a rule GitHub reports BLOCKED of every
+# finished pull request, and merges it for nobody else.
+GATE = "Lands through a watch"
+
 # What `gh pr merge` offers when a rule on `main` refuses a merge, and no agent takes.
 NEVER = "Never `gh pr merge --admin`, and not `--auto` either: `gh` offers both when it refuses"
 
@@ -1506,6 +1517,26 @@ def taken_while_it_runs(state: str | None, head_state: str, watch_on: bool) -> b
     return bool(watch_on) and state == "BLOCKED" and head_state == "running"
 
 
+def waits_at_the_gate(state: str | None, head_state: str, required: list[str]) -> bool:
+    """GitHub reports BLOCKED of a head whose run passed, and the rule on
+    `main` asks for the gate's status (`GATE`): that is the gate and nothing
+    else. Nothing is wrong with the pull request, nobody is to be told, and
+    it is no reason for a "NO": the landing session's tool opens the gate
+    right before it merges (tools/watch/watch.sh `land`, `once`, `gate`).
+
+    Until the gate was in the rule this case read "the run on that commit did
+    not give it that ... Tell the person" (`rule_note`): true of a rule that
+    wants something no run gives by mistake, and it would have been said of
+    every finished pull request from the minute the person added the gate."""
+    return state == "BLOCKED" and head_state in ("passed", "short") and GATE in required
+
+
+def gate_note(number: int) -> str:
+    return (f"GitHub merges #{number} for a watch only: the rule on `main` asks for the status `{GATE}` on the head "
+            "commit, which a watch gets right before it lands it (tools/ci/gate.py). It reports BLOCKED until then; "
+            f"nothing is wrong with #{number}, and nobody is to be told. " + NEVER)
+
+
 def rule_note(state: str | None, number: int, head: str, head_state: str, required: list[str],
               unfinished: bool = False) -> str | None:
     """What a rule of GitHub's on `main` has against merging #N as it is, as a
@@ -1555,10 +1586,10 @@ def rule_note(state: str | None, number: int, head: str, head_state: str, requir
     - `gh pr checks N --required` says "no checks reported" of a head with
       no run: it shows what the rule got only once something has run.
     """
-    if unfinished:
+    if unfinished or waits_at_the_gate(state, head_state, required):
         return None
     if state == "BLOCKED":
-        names = ", ".join(f"`{name}`" for name in required) or "the checks it names"
+        names = ", ".join(f"`{name}`" for name in required if name != GATE) or "the checks it names"
         start = (f"GitHub will not merge #{number} as it is (it reports BLOCKED): the rule the person set on `main` "
                  f"wants a passed run of {names} on the head commit {head[:7]}")
         never = " " + NEVER
@@ -2975,6 +3006,61 @@ def watch_off(text: str, name: str) -> int:
     return write_status(first, WATCH_OFF_TEXT, None, name)
 
 
+# What a landing session writes by itself when it takes, lands or announces:
+# news for nobody who waits with `landed N`, and nothing to answer.
+# So is "Lander: #N: read. ..." (`watch.sh answer N`): the landing session's
+# answer to a line of the agent's own, which wants no answer back.
+NOTICE_RE = re.compile(r"^\w+: (#\d+ is (taken|carried)\b|#\d+: read\.|lot of \d\d:\d\d UTC:|landed, each as it was|WATCH (ON|OFF)\b)")
+# How long `landed N` sleeps between two looks. One look is five answers of
+# GitHub's and more, every session asks with the one account (5,000 an hour
+# of each kind), and since 11 December 2026 an agent waits for as long as
+# the watch is on, not for an hour: twelve agents at a look a minute would
+# take more than half of what the landing session itself has to land with.
+LANDED_POLL = 120
+
+
+def notes_about(number: int, in_it: list[dict], board: list[dict], agent: str | None) -> list[str]:
+    """What others wrote about #number since its agent's last word: in
+    #number itself (`in_it`, as GitHub's REST lists comments) and on the
+    board where a line names it (`board`, as GraphQL lists them). The last
+    three, as `written_since` gives them; none when the agent has answered.
+
+    Until 11 December 2026 `landed N` told an agent that waited one thing
+    of all that a landing session writes: the board's `is yours again`.
+    What a trial found beside another's watch, a question, "merge `main`,
+    it conflicts since the last lot" (#1007, asked twice that night, and
+    nobody was there), a `holds` with something to ask before the next
+    slice: all of it stood in #N or on the board until the person woke its
+    agent. A return is not listed here (`sent_back` says it, with what to
+    do), nor what `taken`, `landed` and a watch's status say by themselves.
+    """
+    names = re.compile(rf"#{number}(?!\d)")
+    about = [{"created_at": c.get("created_at") or "", "body": c.get("body") or ""} for c in in_it]
+    about += [{"created_at": c.get("createdAt") or "", "body": c.get("body") or ""} for c in board
+              if names.search(c.get("body") or "")]
+    about = [c for c in about if not NOTICE_RE.match(c["body"].lstrip()) and not YOURS_AGAIN_RE.match(first_line(c))]
+    about.sort(key=lambda c: c["created_at"])
+    return written_since(about, agent)
+
+
+def joined(earlier: list[dict], tail: list[dict]) -> list[dict] | None:
+    """The board as it was read before (`earlier`, oldest first) with its
+    last hundred comments as they are now (`tail`); None when the tail does
+    not reach back to where `earlier` ends, and the board is read anew.
+
+    `landed N` reads the board at every look. For a pull request older than
+    the board's last hundred comments that was the whole board each time
+    (some thirty answers of GitHub's on 11 December 2026, for one look of
+    one agent): now the whole once, and its end after that.
+    """
+    if not earlier or not tail:
+        return earlier or tail
+    urls = {c.get("url") for c in tail}
+    if earlier[-1].get("url") not in urls and (tail[0].get("createdAt") or "~") > (earlier[-1].get("createdAt") or ""):
+        return None
+    return [c for c in earlier if c.get("url") not in urls] + tail
+
+
 def check_landed(number: int, wait: int) -> int:
     """For the agent of #number, during a watch: wait for the landing session's answer.
 
@@ -2982,8 +3068,11 @@ def check_landed(number: int, wait: int) -> int:
     landing session takes), and why. 2: no watch is on, and #N waits for the
     next one (until 10 December 2026: "merge it yourself").
     3: still waiting when the time given was up; run it again.
+    4: something was written about it, in #N or on the board, that its agent
+    has not answered (`notes_about`): read it, answer, run this again.
     """
     deadline = time.monotonic() + wait
+    read_before: list[dict] | None = None
     while True:
         pr = gh_json("pr", "view", str(number), "--json", WATCH_PRS + ",state,mergedAt")
         if pr["state"] == "MERGED":
@@ -2995,7 +3084,13 @@ def check_landed(number: int, wait: int) -> int:
             return 1
         prs = gh_json("pr", "list", "--state", "open", "--limit", "100", "--json", "number,title")
         board = board_number(prs)
-        comments = board_comments(board, back_to=pr.get("createdAt") or "")
+        comments = None
+        if read_before and board is not None:
+            tail = board_tail(board)
+            comments = joined(read_before, tail[0]) if tail is not None else None
+        if comments is None:
+            comments = board_comments(board, back_to=pr.get("createdAt") or "")
+        read_before = comments or read_before
         if board_state(board, comments) == "none":
             print("there is no board (an open pull request whose title begins with BOARD:), so no watch can be on, "
                   f"and {NOBODY_MERGES}. Leave #{number} as it is, end the turn and tell the person that there is no board.")
@@ -3004,14 +3099,26 @@ def check_landed(number: int, wait: int) -> int:
             if time.monotonic() >= deadline:
                 print(UNREAD.format(board=board) + f" (`python3 tools/ci/check_pr.py landed {number}`).")
                 return 3
-            time.sleep(min(60, max(1, deadline - time.monotonic())))
+            time.sleep(min(LANDED_POLL, max(1, deadline - time.monotonic())))
             continue
         back = sent_back(comments, number)
         if back and pr["headRefOid"].startswith(back[0]):
             print(f"#{number} is yours again. The landing session wrote:\n\n{back[1]}\n\n"
+                  f"Read the note above that line in #{number} first (`gh pr view {number} --comments`): the cases, "
+                  "what a mend wants asked, the page. "
                   f"Change it, push, make it ready again if that line made it a draft (`gh pr ready {number}`), "
-                  "and let CI pass on the new head commit: it is taken again then.")
+                  "and let CI pass on the new head commit: it is taken again then. Then wait here again.")
             return 1
+        notes = notes_about(number, comments_on(number), comments, claim_of(pr).get("agent"))
+        if notes:
+            print(f"written about #{number} since your last word there, in #{number} or on the board, and it is no return:\n\n"
+                  + "\n".join(f"  {line}" for line in notes)
+                  + f"\n\nRead it whole where it stands (`gh pr view {number} --comments`; the board is #{board}). "
+                  "Do what it asks of you, if it asks something: when that means a push, take the pull request back first "
+                  f"(`gh pr ready {number} --undo`, and `WIP:` in front of its title), and say so. In any case answer in "
+                  f"#{number} in one line, your name first: what you read, and what you did. Then run this again: "
+                  "these lines stay until you have answered, and the landing session sees from your line that somebody is there.")
+            return 4
         watch = watch_state(comments, now_utc())
         if not watch.on:
             print(waits_for_a_watch(number, watch.says()))
@@ -3023,9 +3130,10 @@ def check_landed(number: int, wait: int) -> int:
             return 1
         if time.monotonic() >= deadline:
             print(f"{watch.says()}. #{number} has not landed yet"
-                  + (f" ({why})" if why else "") + ": run this again.")
+                  + (f" ({why})" if why else "") + ": run this again, for as long as the watch is on. "
+                  "The watch's end ends the wait, not an hour of yours: what comes back is mended while you are here.")
             return 3
-        time.sleep(min(60, max(1, deadline - time.monotonic())))
+        time.sleep(min(LANDED_POLL, max(1, deadline - time.monotonic())))
 
 
 def waits_for_a_watch(number: int, says: str) -> str:
@@ -3160,8 +3268,10 @@ def check_merge(number: int, landing: bool = False) -> int:
     # and the rule's own names only when it says no.
     github = pr.get("mergeStateStatus")
     unfinished = pr["title"].startswith("WIP") or bool(pr.get("isDraft"))
-    refusal = rule_note(github, number, head, head_state,
-                        required_checks() if github in ("BLOCKED", "BEHIND") and not unfinished else [], unfinished)
+    required = required_checks() if github in ("BLOCKED", "BEHIND") and not unfinished else []
+    refusal = rule_note(github, number, head, head_state, required, unfinished)
+    if not unfinished and waits_at_the_gate(github, head_state, required):
+        report.note(gate_note(number))
     if refusal and taken_while_it_runs(github, head_state, watch_on):
         report.note(f"GitHub reports BLOCKED until the run on {head[:7]} has passed: the rule on `main`. The landing "
                     f"session takes #{number} while that run goes, and merges it when it and the lot's have passed")
@@ -3950,6 +4060,39 @@ def self_test() -> int:
          sent_back(board + [said("Lander: #7 is yours again (head def5678): the lot fails with it")], 7)[0], "def5678"),
     ]
 
+    def on_board(text: str, at_: str, n: int) -> dict:
+        return {"body": text, "createdAt": at_, "url": f"https://github.com/o/r/pull/9#issuecomment-{n}"}
+
+    def in_pr(text: str, at_: str) -> dict:
+        return {"body": text, "created_at": at_}
+
+    asked = [on_board("Lander: #7 holds (head abc1234)\n\nalone on main, none lost", "2026-12-11T04:00:00Z", 1),
+             on_board("Lander: lot of 04:05 UTC: #7 (`abc1234`), #70 (`def5678`) with `main` `1234567`, one CI run.", "2026-12-11T04:05:00Z", 2),
+             on_board("Junco: URGENT for Lander, please stop the lot before landing #7: 56 lines lost", "2026-12-11T04:06:00Z", 3),
+             on_board("Junco: #70 and #17 hold", "2026-12-11T04:07:00Z", 4)]
+    inside = [in_pr("Heron: finished, the checks pass", "2026-12-11T03:50:00Z"),
+              in_pr("Lander: #7 is taken, as it is at head `abc1234`. Push nothing more to it", "2026-12-11T04:05:01Z"),
+              in_pr("Junco: 56 LOST lines of 13,825 on a page of my own; the generator follows", "2026-12-11T04:06:30Z")]
+    told = notes_about(7, inside, asked, "Heron")
+    cases += [
+        ("landed N, a note: what another wrote in #7 and on the board about #7 since its agent's last word, oldest first",
+         [line[:22] + line[22:].split(":")[0] for line in told],
+         ["2026-12-11 04:00 UTC: Lander", "2026-12-11 04:06 UTC: Junco", "2026-12-11 04:06 UTC: Junco"]),
+        ("...not what `taken` and the lot's line say by themselves, and not a line about #70 or #17",
+         [("is taken" in " ".join(told)), ("lot of 04:05" in " ".join(told)), ("#70 and #17" in " ".join(told))], [False, False, False]),
+        ("...none when its agent has answered after them, in #7",
+         notes_about(7, inside + [in_pr("Heron: read both; the 56 are mine to mend, #7 is a draft again", "2026-12-11T04:08:00Z")], asked, "Heron"), []),
+        ("...nor is the landing session's answer to the agent's own line (`watch.sh answer N`), which wants none back",
+         notes_about(7, inside + [in_pr("Heron: read both", "2026-12-11T04:08:00Z"), in_pr("Lander: #7: read. Heron's line is an acknowledgment; #7 stays", "2026-12-11T04:09:00Z")], asked, "Heron"), []),
+        ("...and a return is not a note: `sent_back` says that one",
+         notes_about(7, [in_pr("Lander: #7 is yours again (head abc1234): 56 lines lost", "2026-12-11T04:09:00Z")], [], "Heron"), []),
+        ("the board read again: what was read before, and the end of it as it is now, each comment once",
+         [c["url"][-1] for c in joined(asked[:3], asked[1:])], ["1", "2", "3", "4"]),
+        ("...an end that does not reach back to what was read: the board is read anew",
+         joined(asked[:1], asked[2:]), None),
+        ("...and nothing read before, or no end: the other", [joined([], asked[2:]) == asked[2:], joined(asked[:1], []) == asked[:1]], [True, True]),
+    ]
+
     def check(name: str, conclusion: str | None, status: str = "COMPLETED", started: str = "2026-11-23T05:00:00Z") -> dict:
         return {"__typename": "CheckRun", "name": name, "conclusion": conclusion, "status": status, "startedAt": started}
 
@@ -4326,6 +4469,21 @@ def self_test() -> int:
          "its run is still going: ask again when it has ended" in (rule_note("BLOCKED", 7, "abc1234" * 5, "running", two) or ""), True),
         ("BLOCKED though the head's run passed: the rule wants something else, and the person is told",
          "`gh pr checks 7 --required` shows" in (rule_note("BLOCKED", 7, "abc1234" * 5, "passed", two) or ""), True),
+        ("the gate in the rule, and the head's run passed (every finished pull request, from the day the person adds "
+         "it): no refusal, nobody to tell; a note that says who GitHub merges it for",
+         [rule_note("BLOCKED", 7, "abc1234" * 5, head_state, two + [GATE]) for head_state in ("passed", "short")]
+         + [waits_at_the_gate("BLOCKED", "passed", two + [GATE]), gate_note(7)[:44], gate_note(7).endswith(NEVER)],
+         [None, None, True, "GitHub merges #7 for a watch only: the rule ", True]),
+        ("...the same verdict without the gate in the rule is still the person's to hear of",
+         [waits_at_the_gate("BLOCKED", "passed", two), "Tell the person" in (rule_note("BLOCKED", 7, "abc1234" * 5, "passed", two) or "")],
+         [False, True]),
+        ("...and with the gate in the rule a head with no run, one whose run is going and one whose run failed are "
+         "told what they were told before, of the two checks of a run and not of the gate",
+         [(waits_at_the_gate("BLOCKED", head_state, two + [GATE]),
+           (rule_note("BLOCKED", 7, "abc1234" * 5, head_state, two + [GATE]) or "") == (rule_note("BLOCKED", 7, "abc1234" * 5, head_state, two) or "x"))
+          for head_state in ("none", "running", "failed")], [(False, True)] * 3),
+        ("...and GitHub's other verdicts are not the gate's", [waits_at_the_gate(state, "passed", two + [GATE])
+                                                               for state in ("CLEAN", "UNSTABLE", "BEHIND", "DIRTY", None)], [False] * 5),
         ("BLOCKED and the names could not be read: it still says what is wanted",
          (rule_note("BLOCKED", 7, "abc1234" * 5, "none", []) or "")[:len(unnamed)], unnamed),
         ("BEHIND: main is wanted in the branch, and the person is told what that does to a lot",

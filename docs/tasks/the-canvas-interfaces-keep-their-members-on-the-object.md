@@ -1,0 +1,14 @@
+# The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined
+
+**The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined** — **TextMetrics done in Phase 1019** ([phase](docs/phases/1019-a-measured-text-has-the-textmetrics-interface.md), [task](docs/tasks/1009-the-canvas-interfaces-keep-their-members-on-the-object.md))
+
+The full historical survey, Phase 1019 notes and the bounded **Phase 1037**
+CanvasGradient completion are recorded in the existing
+[task 1009 file](1009-the-canvas-interfaces-keep-their-members-on-the-object.md),
+with [Phase 1037 acceptance](../phases/1037-canvas-gradients-have-their-interface.md).
+**The event half is done in Phase 1050** ([phase](../phases/1050-the-event-interfaces-keep-their-members.md),
+[finding](../findings/1050-two-doors-for-one-value-and-four-missing-names.md)):
+`isTrusted` off `Event.prototype`, and `MessageEvent`, `UIEvent` and
+`MouseEvent` at 8, 7 and 24 names of the browser's 8, 7 and 26.
+
+All other interfaces remain open.

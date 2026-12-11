@@ -1888,14 +1888,11 @@ bool normalize_count_list(const std::string& text, std::string& out);
 bool normalize_keyword_list(const std::string& text, std::string& out,
                             std::initializer_list<const char*> options);
 
-// URL tokens are resolved one at a time, never by scanning a string token for
-// the characters "url(". The implementation is shared with other properties.
-std::string absolute_url_tokens(Realm& realm, const Element& subject, const std::string& value);
-
 // Resolve adjacent string/attr runs around counters, quotes and plain URLs.
-// Slash alternatives, unknown tokens, escaped URLs and unresolvable attr()
-// expressions keep their old value; only a complete bounded list is rewritten.
-bool computed_content_mixed(Realm& realm, const Element& element, const std::string& value, std::string& out) {
+// Relative URLs are not resolved against the current document base: that base
+// may have changed since the declaration was parsed. Slash alternatives,
+// unknown tokens, escaped URLs and unsupported attr() retain their old value.
+bool computed_content_mixed(const Element& element, const std::string& value, std::string& out) {
     std::string result, strings;
     bool separator = false;
     auto append = [&](const std::string& token) {
@@ -1944,6 +1941,7 @@ bool computed_content_mixed(Realm& realm, const Element& element, const std::str
             if (!function_end(at + 4, at)) return false;
         } else {
             bool counter = false, url = false;
+            std::string url_value;
             std::size_t open = at;
             if (value.compare(at, 8, "counter(") == 0) { counter = true; open = at + 7; }
             else if (value.compare(at, 9, "counters(") == 0) { counter = true; open = at + 8; }
@@ -1963,6 +1961,12 @@ bool computed_content_mixed(Realm& realm, const Element& element, const std::str
                         if (c <= 0x20 || c >= 0x7f || c == '\\' || c == '\'' || c == '"' ||
                             (!quoted && (c == '(' || c == ')'))) return false;
                     }
+                    // Absolute addresses can be normalized without knowing a
+                    // declaration's original base; a relative address cannot.
+                    Url absolute;
+                    if (!inner.empty() && inner.front() != '#' && Url::parse(inner, nullptr, absolute))
+                        url_value = absolute.href();
+                    else url_value = inner;
                 }
             } else {
                 while (at < value.size() && ((value[at] >= 'a' && value[at] <= 'z') || value[at] == '-')) ++at;
@@ -1971,7 +1975,7 @@ bool computed_content_mixed(Realm& realm, const Element& element, const std::str
             }
             if (!flush()) return false;
             const std::string token = value.substr(start, at - start);
-            append(url ? absolute_url_tokens(realm, element, token) : token);
+            append(url ? "url(\"" + url_value + "\")" : token);
             separator = true;
             continue;
         }
@@ -8652,7 +8656,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         if (block.generated && keyword == "normal") return "none";
         if (!block.generated && keyword == "none") return "normal";
         std::string text;
-        if (computed_content_text(*from, value, text) || computed_content_mixed(realm, *from, value, text)) return text;
+        if (computed_content_text(*from, value, text) || computed_content_mixed(*from, value, text)) return text;
     }
     if (name == "mask-repeat") {
         // Explicit inherit takes the parent's computed list, not its authored

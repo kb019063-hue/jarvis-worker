@@ -28,6 +28,13 @@
 //      the column carries across blocks. lineboundary stops at the
 //      line's visible end (trailing spaces excluded); paragraph walks
 //      <br>-split segments at the same column.
+//   G. left and right are visual directions — right steps forward in a
+//      left-to-right paragraph and backward in a right-to-left one (and
+//      left the other way round) — and paragraphboundary stops at the
+//      paragraph's end or start without crossing, a backward extend
+//      landing on the text at the line's start (the landing session's
+//      smodf page after its return, LOST 0; the RTL rows through
+//      tools/watch/chrome.sh).
 //   F. move on a two-ended selection collapses onto the document-order
 //      end going forward and the start going backward, while the other
 //      granularities step from the focus first; extend keeps the anchor
@@ -40,7 +47,14 @@
 //      ((p,0) reads a@1 after move-fwd) and a no-move canonicalizes
 //      nothing ((p,0) bwd stays P@0).
 //
-// Rows measured but deliberately not pinned here: line/paragraph steps
+// Rows measured but deliberately not pinned here: left/right on the
+// sentence and paragraphboundary granularities of a right-to-left
+// paragraph (Chromium resolves the pair without the mirror there — the
+// landing session's smod page records what it answers), and every
+// word/sentence/line/paragraph row over Hebrew text (this engine lays
+// no line pieces onto an RTL-script run, so those granularities do not
+// move there; character steps do, and the pins below hold), line/paragraph
+// steps
 // whose target is a heading or a CJK/emoji run depend on font metrics
 // the engine and Chromium render differently (the finding records the
 // numbers), the stale-caret-x chain on repeated line calls is
@@ -416,4 +430,49 @@ TEST(a_selection_modify_moves_the_way_chromium_moves) {
     // visible end's next block start, not on the dropped spaces.
     assert(page.js.eval("s.collapse(node('h3'), 4); s.modify('move', 'forward', 'character'); hits()").to_string() ==
            "anchor=u3@0 focus=u3@0 dir=none type=Caret");
+
+    // G — left and right are visual, paragraphboundary stops at the
+    // paragraph's own end or start (smodf: Chromium 158, and after the
+    // mend the landing session's page reads LOST 0).
+    assert(page.js.eval("s.collapse(node('w'), 5); s.modify('move', 'right', 'character'); hits()").to_string() ==
+           "anchor=w@6 focus=w@6 dir=none type=Caret");
+    assert(page.js.eval("s.collapse(node('w'), 5); s.modify('move', 'left', 'character'); hits()").to_string() ==
+           "anchor=w@4 focus=w@4 dir=none type=Caret");
+    assert(page.js.eval("s.collapse(node('w'), 1); s.modify('move', 'RIGHT', 'character'); hits()").to_string() ==
+           "anchor=w@2 focus=w@2 dir=none type=Caret");
+    assert(page.js.eval("s.collapse(node('w'), 1); s.modify('move', 'right', 'word'); hits()").to_string() ==
+           "anchor=w@3 focus=w@3 dir=none type=Caret");
+    assert(page.js.eval("s.collapse(node('w'), 1); s.modify('move', 'left', 'word'); hits()").to_string() ==
+           "anchor=w@0 focus=w@0 dir=none type=Caret");
+    assert(page.js.eval("s.collapse(node('w'), 5); s.modify('extend', 'right', 'character'); hits()").to_string() ==
+           "anchor=w@5 focus=w@6 dir=forward type=Range");
+    assert(page.js.eval("s.collapse(node('w'), 5); s.modify('move', 'right', 'paragraphboundary'); hits()").to_string() ==
+           "anchor=w@20 focus=w@20 dir=none type=Caret");
+    assert(page.js.eval("s.collapse(node('w'), 20); s.modify('move', 'right', 'paragraphboundary'); hits()").to_string() ==
+           "anchor=w@20 focus=w@20 dir=none type=Caret");
+    assert(page.js.eval("s.collapse(node('w'), 5); s.modify('extend', 'forward', 'paragraphboundary'); hits()").to_string() ==
+           "anchor=w@5 focus=w@20 dir=forward type=Range");
+    assert(page.js.eval("s.collapse(node('w'), 5); s.modify('extend', 'backward', 'paragraphboundary'); hits()").to_string() ==
+           "anchor=w@5 focus=w@0 dir=backward type=Range");
+    // In a right-to-left paragraph the visual pair mirrors: right is
+    // logical backward, left logical forward; at the paragraph's right
+    // edge a rightward step walks back to the previous text's end.
+    assert(page.js.eval(R"JS(
+        (function () {
+            var out = [];
+            var p = document.createElement('p');
+            p.id = 'rt';
+            p.setAttribute('dir', 'rtl');
+            p.appendChild(document.createTextNode('\u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5 abc'));
+            el('ds').parentNode.appendChild(p);
+            N.push([p.firstChild, 'rt']);
+            s.collapse(node('rt'), 2); s.modify('move', 'right', 'character'); out.push(hits());
+            s.collapse(node('rt'), 2); s.modify('move', 'left', 'character'); out.push(hits());
+            s.collapse(node('rt'), 0); s.modify('move', 'right', 'character'); out.push(hits());
+            p.parentNode.removeChild(p);
+            return out.join(' | ');
+        })())JS").to_string() ==
+           "anchor=rt@1 focus=rt@1 dir=none type=Caret | "
+           "anchor=rt@3 focus=rt@3 dir=none type=Caret | "
+           "anchor=ds@4 focus=ds@4 dir=none type=Caret");
 }

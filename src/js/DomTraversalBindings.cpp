@@ -1995,6 +1995,32 @@ struct Ctx {
         return true;
     }
 
+    // The direction the caret's paragraph is written in, for the visual
+    // left/right directions: the block's resolved style when the caret
+    // sits in a text this Ctx laid out (dir=rtl and direction:rtl both
+    // land there), else the nearest element's dir attribute — an element
+    // with no text has no box here.
+    bool rtl_at(const Boundary& at) const {
+        if (at.node && at.node->is_text()) {
+            auto it = info.find(at.node.get());
+            if (it != info.end() && it->second.block && it->second.block->style) {
+                return it->second.block->style->direction == Direction::Rtl;
+            }
+        }
+        const Node* n = at.node.get();
+        while (n) {
+            if (n->is_element()) {
+                std::string dir = static_cast<const Element&>(*n).get_attribute("dir");
+                for (char& c : dir) {
+                    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                }
+                return dir == "rtl";
+            }
+            n = n->parent().get();
+        }
+        return false;
+    }
+
     // ---- the granularities ------------------------------------------------
 
     bool move(const Boundary& start, bool fwd, const std::string& gran, Boundary& target) const {
@@ -2021,7 +2047,8 @@ struct Ctx {
             }
             return false;
         }
-        if (gran == "line" || gran == "lineboundary" || gran == "paragraph") {
+        if (gran == "line" || gran == "lineboundary" || gran == "paragraph" ||
+            gran == "paragraphboundary") {
             return move_layout(base, fwd, gran, target);
         }
         // word / sentence / sentenceboundary run over the base's segment.
@@ -2190,6 +2217,21 @@ struct Ctx {
             target = edge;
             return true;
         }
+        if (gran == "paragraphboundary") {
+            // The end or the start of the paragraph the caret is in: the
+            // last or first line of its segment, never crossing (measured:
+            // a caret at a paragraph's end extending forward stays there;
+            // a backward extend lands on the text at the line's start,
+            // q1/text:0, not the parent point a lineboundary spells).
+            const std::size_t seg_id = segment_of_line(line_id);
+            if (seg_id >= segments.size() || segments[seg_id].empty()) return false;
+            const std::size_t edge_line = fwd ? segments[seg_id].back() : segments[seg_id].front();
+            Boundary edge;
+            if (!line_edge(edge_line, fwd, edge)) return false;
+            if (compare_points(edge, base) == 0) return false;
+            target = edge;
+            return true;
+        }
         float col = 0.0f;
         if (!caret_x(base, col)) return false;
         if (gran == "line") {
@@ -2247,11 +2289,19 @@ struct Ctx {
 inline void apply_modify(Realm& r, SelectionState& selection, RangeState* range,
                          const std::string& type, const std::string& dir,
                          const std::string& gran) {
-    const bool fwd = dir == "forward";
     const Boundary focus = selection.focus(*range);
     if (!focus.node) return;
     Ctx ctx(r, focus.node);
     if (!ctx.ok) return;
+    // left and right are visual: right steps forward in a left-to-right
+    // paragraph and backward in a right-to-left one, left the other way
+    // round (measured: Chromium moves in 466 of 504 left/right calls the
+    // Lander's smod page made, this engine in none before this mend).
+    bool fwd = dir == "forward";
+    if (dir == "left" || dir == "right") {
+        const bool right = dir == "right";
+        fwd = ctx.rtl_at(focus) ? !right : right;
+    }
     Boundary target;
     if (type == "move" && gran == "character" && !range->collapsed()) {
         // move + character on a two-ended selection does not step: it
@@ -2553,11 +2603,13 @@ void setup_selection(Iface& I) {
         ascii_lower(granularity);
         if (type != "move" && type != "extend") return undefined();
         if (direction == "none") return undefined();  // measured: a none direction never moves
-        if (direction != "forward" && direction != "backward") return undefined();
+        if (direction != "forward" && direction != "backward" &&
+            direction != "left" && direction != "right") return undefined();
         if (granularity != "character" && granularity != "word" && granularity != "sentence" &&
             granularity != "line" && granularity != "paragraph" && granularity != "heading" &&
             granularity != "lineboundary" && granularity != "sentenceboundary" &&
-            granularity != "wordboundary" && granularity != "documentboundary") {
+            granularity != "paragraphboundary" && granularity != "wordboundary" &&
+            granularity != "documentboundary") {
             return undefined();
         }
         SelectionState& selection = this_selection();

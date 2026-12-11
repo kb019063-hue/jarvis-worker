@@ -33,4 +33,16 @@ two-ended move/extend split, and the element presentations, all pinned
 where engine and Chromium read the same
 ([phase](../phases/1064-a-selection-modify-moves-the-way-chromium-moves.md),
 [finding](../findings/1064-a-selection-modify-moves-the-way-chromium-moves.md)).
-Nothing of this task is left open.
+
+The landing session's return of 11 December (32 of 86 lines lost on a
+feature-detecting editor's page) was mended in the same phase: `left`
+and `right` are visual directions (right is forward in a left-to-right
+paragraph and backward in a right-to-left one) and `paragraphboundary`
+stops at the paragraph's own end or start — that page reads LOST 0
+now. What stays wrong on the wider page is for this row: Chromium
+resolves `left`/`right` without the mirror on the sentence and
+paragraphboundary granularities of an RTL paragraph, and this engine
+lays no line pieces onto an RTL-script run, so word/sentence/line/
+paragraph do not move over Hebrew text (character steps do). **The row
+stays open, saying so** — those rows are not asked of phase 1064's
+pull request.

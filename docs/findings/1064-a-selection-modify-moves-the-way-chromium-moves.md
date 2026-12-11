@@ -72,4 +72,51 @@ by design); and `Range.toString`'s `\n` joins are a pre-existing gap
 outside `modify`. The suite pins the latin, metric-independent rows —
 974/974 with it, asan clean.
 
+## The return and its mend (11 December)
+
+The landing session tried the pull request alone on `main` `f5b9dbd`
+with a page that asks first whether `modify` exists and falls back to
+a `Range` the way an editor does (its note on the pull request,
+7625284788): **32 of 86 lines lost** — `left` and `right` did nothing
+at all (0 of 504 valid-word calls moved; Chromium moves in 466) and
+`paragraphboundary` did not move a caret.
+
+What Chromium 158 answers, re-measured for the mend:
+
+- **`left` and `right` are visual.** In left-to-right text right is
+  `forward` and left `backward` (a character right of a caret at 2 in
+  `one` reads 3, a character left reads 1); in a right-to-left
+  paragraph the pair mirrors (right of caret 2 in `אבג דהו abc` reads
+  1, left reads 3), and a rightward step at the paragraph's right edge
+  walks back to the previous text's end (caret 0 → the previous
+  paragraph's visible end, `q1/text:24`).
+- **`paragraphboundary` stops at the paragraph's own end or start**,
+  never crossing: a forward extend from mid-paragraph lands on the text
+  at the end (`q1/text:24`), a backward extend on the text at the
+  line's start (`q1/text:0` — the raw text point, not the
+  `(parent, index)` a `lineboundary` start spells), and a caret
+  already at the end extending forward stays there.
+
+The mend accepts `left`/`right` in validation and resolves them
+against the focus's paragraph direction (the block's resolved
+`direction` style, else the nearest `dir` attribute), and adds
+`paragraphboundary` as the segment's last or first line edge with no
+`present_line_start` conversion. Verified on the landing session's own
+pages through `tools/watch/try.sh`: `smodf` **LOST 0** (86 lines; 5 of
+main's 7 differences mended) and `smod` **LOST 0** (3,475 lines;
+2,692 mended, 765 still differing — before `modify` existed 2,238 of
+those lines were a `TypeError` on `main`). The suite grew the mend's
+laws: rows for the visual pair and `paragraphboundary`, the LTR answers
+from `smodf` and the RTL character rows through
+`tools/watch/chrome.sh`.
+
+**Left for the row (935 stays open):** Chromium resolves `left` and
+`right` without the mirror on the `sentence` and `paragraphboundary`
+granularities of an RTL paragraph (a rightward `sentence` step from
+caret 2 reads the run end 11, not the sentence start 0), and this
+engine's layout puts no line pieces onto an RTL-script run, so
+word/sentence/line/paragraph do not move over Hebrew text — character
+steps do. The `smod` page's remaining differences are these plus the
+rows recorded above (metrics, stale-x, `Range.toString`'s `\n` joins).
+
 **Write-up:** [`docs/phases/1064-a-selection-modify-moves-the-way-chromium-moves.md`](../phases/1064-a-selection-modify-moves-the-way-chromium-moves.md)

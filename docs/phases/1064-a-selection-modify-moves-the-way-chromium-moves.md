@@ -94,11 +94,14 @@ there.
 ## What the suite pins
 
 [`tests/suites/1064-a-selection-modify-moves-the-way-chromium-moves.cpp`](../../tests/suites/1064-a-selection-modify-moves-the-way-chromium-moves.cpp)
-pins 100+ expectations, every one measured engine == Chromium in the
-probes: the never-throws validation, the character/word/sentence
-chains including the emoji and CJK runs, the line/paragraph/lineboundary
-latin rows, the two-ended move/extend split, the element-point and
-space-crossing presentations, and the direction/type reporting.
+pins 100+ expectations, every one measured engine == Chromium: the
+never-throws validation, the character/word/sentence chains including
+the emoji and CJK runs, the line/paragraph/lineboundary latin rows,
+the two-ended move/extend split, the element-point and
+space-crossing presentations, the direction/type reporting, and —
+after the landing session's return — the visual `left`/`right` pair
+and `paragraphboundary` (LTR answers from its `smodf` page, RTL
+character rows through `tools/watch/chrome.sh`).
 
 Deliberately not pinned, each recorded in the finding: rows whose
 **target** is a heading or a CJK/emoji run depend on font metrics the
@@ -107,6 +110,23 @@ and fallback glyph advances differ; the numbers are in the finding);
 the **stale caret x** Chromium keeps across repeated `line` calls is
 Chromium-only — this engine reads a fresh x every call; and
 `Range.toString`'s `\n` joins are a pre-existing gap outside `modify`.
+After the return: Chromium resolves `left`/`right` without the mirror
+on `sentence` and `paragraphboundary` in an RTL paragraph, and this
+engine lays no line pieces onto an RTL-script run (word/sentence/line/
+paragraph do not move over Hebrew text; character steps do) — both
+families stay wrong, recorded in the finding, and row 935 stays open
+for them.
+
+## The return and its mend
+
+The landing session's page of what an editor does when `modify`
+exists lost 32 of 86 lines: `left`/`right` moved nothing and
+`paragraphboundary` did not move a caret. The mend resolves the visual
+pair against the paragraph's direction and stops `paragraphboundary`
+at the paragraph's own end or start; the same pages re-run through
+`tools/watch/try.sh` now read **LOST 0** on both (`smodf` 86 lines,
+`smod` 3,475 with 2,692 mended). The full account is in the
+[finding](../findings/1064-a-selection-modify-moves-the-way-chromium-moves.md).
 
 ## Gates
 

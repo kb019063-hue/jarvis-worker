@@ -484,7 +484,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
     return constrained_outer_width(widest + edges);
 }
 
-float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
+float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float containing) {
     if (stack_is_exhausted()) return fallback;
     const ComputedStyle& bs = *box.style;
     // A replaced element's max-content width is the size it will be laid out
@@ -516,7 +516,14 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
         if (bs.min_width >= 0.0f && w < bs.min_width) w = bs.min_width;
         if (bs.max_width >= 0.0f && w > bs.max_width) w = bs.max_width;
 
-        return w + bs.padding.left + bs.padding.right +
+        // The edges are part of the box a float measures, and `bs.padding` is
+        // the **resolved** one: `resolve_percentages` writes its answer back
+        // into the style, and `layout_float` has already run it (finding 940).
+        // Reading `dimensions.padding` got the pre-resolution copy, 0, and a
+        // floated 40 by 20 picture with `padding: 10%` came out 40 wide where
+        // Chromium makes it 80.
+        const float padding_edges = bs.padding.left + bs.padding.right;
+        return w + padding_edges +
                bs.border_width.left + bs.border_width.right;
     }
 
@@ -732,6 +739,12 @@ void LayoutBox::layout_float(float containing_width) {
         // edges are applied here first. Everything else — the ratio, the
         // constraints, `box-sizing` — is `layout_image`'s, and repeating any of
         // it here took the edges out twice.
+        // `resolve_percentages` first, so `apply_style_edges` copies the
+        // **resolved** padding: it writes its answer into the style, and
+        // `layout_image` runs it again internally where a second pass finds
+        // the share already spent. Without this a floated picture with
+        // `padding: 10%` was 40 by 20 where Chromium makes it 80 by 60.
+        resolve_percentages(containing_width, -1.0f);
         apply_style_edges();
         layout_image(containing_width);
         // `min-width` and `max-width` are asked of the **outer** box when
@@ -760,7 +773,7 @@ void LayoutBox::layout_float(float containing_width) {
     const float min_content = std::max(
         0.0f, min_content_width(*this, 0.0f) - h_pb);
     float max_content = std::max(
-        min_content, max_content_width(*this, 0.0f) - h_pb);
+        min_content, max_content_width(*this, 0.0f, available) - h_pb);
     const float available_content = std::max(0.0f, available - h_pb);
     if (max_content <= 0.0f) {
         max_content = std::min(available_content, 120.0f);

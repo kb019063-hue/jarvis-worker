@@ -551,6 +551,11 @@ void LayoutBox::apply_style_edges() {
         if (s.margin_top_auto) dimensions.margin.top = 0.0f;
         if (s.margin_bottom_auto) dimensions.margin.bottom = 0.0f;
     }
+    // `s.padding` is the **resolved** padding once `resolve_percentages` has
+    // run — it writes the answer back into the style it interns, and a float
+    // calls it first (finding 940). A box that has not run it still holds the
+    // unresolved share, which is what a later `resolve_percentages` fixes; so
+    // this copies whatever the style says, and that is right in both orders.
     dimensions.padding = s.padding;
     dimensions.border = border_override ? *border_override : s.border_width;
     if (border_scale != 1.0f) {
@@ -625,19 +630,16 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     apply(updated.min_height, updated.min_height_percent, updated.calc_parts.min_height, height_basis, true);
     apply(updated.max_height, updated.max_height_percent, updated.calc_parts.max_height, height_basis, true);
     apply_edges(updated.margin, updated.margin_percent, updated.calc_parts.margin, width_basis, false);
-    // A replaced element whose own width is `auto` has no definite size of its
-    // own for a percentage padding or margin to be a share of, and Chromium
-    // 158 leaves them unresolved: `padding: 10%` on an image of 40 by 20 in a
-    // 200px block is a 40 by 20 box there, not 40 by 20 plus 20 each side.
-    // `main` left every percentage on an image unresolved, so this only showed
-    // up once the others started working.
-    const bool edges_resolve = box_type != BoxType::ImageNode ||
-                               image_has_definite_width(*this);
-    if (edges_resolve) {
-        apply_edges(updated.padding, updated.padding_percent, updated.calc_parts.padding, width_basis, true);
-    } else {
-        updated.padding = style->padding;
-    }
+    // A percentage padding on a replaced element is a share of the
+    // *containing block's* width, not of the picture (CSS 2.1 §8.4), so it
+    // resolves like any other box's: `padding: 10%` on a 40 by 20 image in a
+    // 200px block is an 80 by 60 box in Chromium 158. An earlier cut of this
+    // phase left it unresolved for an image whose width was `auto`, on the
+    // evidence of a 96 by 96 picture — 10% of 200 is 20 each side and the
+    // picture is 96, so "96 + nothing" and "96 + 20 each side, clamped" both
+    // read 96, and the probe could not tell the two rules apart. A 40 by 20
+    // picture can: 40 + 20 + 20 is 80.
+    apply_edges(updated.padding, updated.padding_percent, updated.calc_parts.padding, width_basis, true);
     // `text-indent` is not resolved here: its share is of the block's own
     // inline-axis inner size (CSS Text 3, `text-indent`), which is not named
     // until the block lays its lines out — `layout_inline_formatting_context`
@@ -646,6 +648,14 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     if (!(updated == *style)) {
         style = std::make_shared<const ComputedStyle>(std::move(updated));
     }
+    // The resolved edges belong in `dimensions` as well: layout reads them
+    // there (`h_pb`, `v_pb`, `apply_style_edges`' callers) and a float never
+    // runs `layout()`, which is where they are otherwise copied across. A
+    // floated picture with `padding: 10%` was 40 by 20 because this answer
+    // stayed in the style and `dimensions.padding` kept the unresolved 10%.
+    dimensions.padding = style->padding;
+    dimensions.margin = style->margin;
+    if (!border_override) dimensions.border = style->border_width;
 }
 
 void LayoutBox::layout(float containing_width, float containing_height) {
@@ -3516,6 +3526,12 @@ void LayoutBox::shift_position(float dx, float dy) {
 // content width (§10.4), in the box-sizing the declaration asked for.
 void LayoutBox::layout_image(float containing_width) {
     resolve_percentages(containing_width, -1.0f);
+    // `resolve_percentages` answers into the **style**, not into
+    // `dimensions`, so the edges have to be taken from the resolved style or
+    // they are the unresolved share: `padding: 10%` read as 10 and a floated
+    // 40 by 20 picture came out 40 wide where Chromium makes it 80.
+    dimensions.padding = style->padding;
+    dimensions.border = border_override ? *border_override : style->border_width;
     const ComputedStyle& s = *style;
     float h_pb = dimensions.border.left + dimensions.border.right +
                  dimensions.padding.left + dimensions.padding.right;

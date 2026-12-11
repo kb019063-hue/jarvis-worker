@@ -3623,7 +3623,17 @@ void LayoutBox::layout_image(float containing_width) {
         const float min_w = (s.box_sizing == BoxSizing::BorderBox)
                                 ? std::max(0.0f, min_width - h_pb)
                                 : min_width;
+        const float before_min = w;
         w = std::max(w, min_w);
+        // A floor that moves the width takes the height with it: §10.4 gives
+        // the height from the ratio of the **used** width, not the declared
+        // one. `width: 10px; min-width: 50%` on a 40 by 20 picture in a 30px
+        // float is 15 wide and 7.5 high in Chromium 158; taking the ratio
+        // before the floor gave 15 by 5, and `min-width: 50px;
+        // max-width: 20px` on a plain picture is 50 by 25, not 50 by 20.
+        if (ratio_applies && height_is_content && w != before_min && image && image->width > 0) {
+            h = w * static_cast<float>(image->height) / static_cast<float>(image->width);
+        }
     }
     if (s.max_height >= 0.0f) {
         const float max_h = (s.box_sizing == BoxSizing::BorderBox)

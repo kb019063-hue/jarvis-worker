@@ -498,6 +498,11 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
         const float intrinsic_h = box.image ? static_cast<float>(box.image->height) : 0.0f;
         const bool width_from_style = bs.width >= 0.0f || bs.width_percent >= 0.0f;
         const bool height_from_style = bs.height >= 0.0f || bs.height_percent >= 0.0f;
+        // Only a **length** can be answered here: a percentage (and a
+        // `min-width`/`max-width` share) needs the containing block, which
+        // `layout_image` has and `max_content_width` does not — answering one
+        // here made an inline-block holding such a picture 220 by 100 where
+        // the browser makes it 30 by 20.
         float w = intrinsic_w;
         if (width_from_style && bs.width >= 0.0f) {
             w = bs.width;
@@ -505,6 +510,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
             // §10.4: one declared dimension gives the other from the ratio.
             w = bs.height * intrinsic_w / intrinsic_h;
         }
+
         return w + bs.padding.left + bs.padding.right +
                bs.border_width.left + bs.border_width.right;
     }

@@ -51,8 +51,8 @@ skip_time(wait)
 
 and the CLI says which limit ended the settle. A wall stop keeps its old line;
 a budget spent with work still due prints "the page's callbacks were cut off
-after 16 ms of virtual time with work still due (--virtual-time-budget=MS
-allows more); what was painted is the frame it had reached". Both are printed
+after a budget of 16 ms with work still due (--virtual-time-budget=MS allows
+more); what was painted is the frame it had reached". Both are printed
 only when a callback was due at the stop, so a page with a timer five seconds
 out stays silent.
 

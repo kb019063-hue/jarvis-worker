@@ -65,8 +65,8 @@ void run_page_loop(litebird::EventLoop& loop, std::chrono::milliseconds budget, 
                   << " s of real time with callbacks still due (--wall-limit=SECONDS allows more)\n";
         return;
     }
-    std::cerr << "litebird: the page's callbacks were cut off after " << budget.count()
-              << " ms of virtual time with work still due (--virtual-time-budget=MS allows more); "
+    std::cerr << "litebird: the page's callbacks were cut off after a budget of " << budget.count()
+              << " ms with work still due (--virtual-time-budget=MS allows more); "
                  "what was painted is the frame it had reached\n";
 }
 
@@ -78,9 +78,9 @@ void print_help(const char* prog) {
     std::cout << "  --dump-dom-webplatform Dump DOM in WPT/html5lib tree-dump format\n";
     std::cout << "  --fragment-context=C   Parse input as a fragment with context element C\n";
     std::cout << "  --scripting=off        Disable the scripting flag while parsing\n";
-    std::cout << "  --virtual-time-budget=MS  Let the page's timers run for MS of virtual time\n";
-    std::cout << "                         before it is rendered (default 16: one frame). A page\n";
-    std::cout << "                         that is still animating is cut off there and painted\n";
+    std::cout << "  --virtual-time-budget=MS  Time the page gets to settle before it is rendered,\n";
+    std::cout << "                         waiting or working (default 16: one frame). A page still\n";
+    std::cout << "                         animating is cut off there and painted where it got to\n";
     std::cout << "  --dump-css             Dump parsed CSS stylesheets & rules\n";
     std::cout << "  --dump-layout          Dump computed Layout Box tree\n";
     std::cout << "  --dump-paint           Dump display list paint commands\n";

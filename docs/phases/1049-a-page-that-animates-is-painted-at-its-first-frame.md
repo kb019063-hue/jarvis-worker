@@ -34,8 +34,8 @@ whose next timer is 200 ms away still ends the settle at 16 ms.
 `src/main.cpp`: the two limits now say different things. The wall limit keeps
 its line ("the event loop was stopped after 10 s of real time …"); a budget
 that ends the page with work still due says so instead — "the page's callbacks
-were cut off after 16 ms of virtual time with work still due; what was painted
-is the frame it had reached". Both are printed only when a callback was due at
+were cut off after a budget of 16 ms with work still due; what was painted is
+the frame it had reached". Both are printed only when a callback was due at
 the moment of the stop, so a page with a timer five seconds out says nothing:
 that is the budget working as designed.
 
@@ -91,9 +91,9 @@ Two things are honest about that 0.28× and belong beside it:
 
 Hextris is now timed, but a page that animates is still timed only to its
 first frame: a benchmark of *steady-state* animation (frames per second, the
-cost of one more frame) does not exist, and `--paint-first-frame` is not a
-mode of its own — the budget is what stops the page, so `--virtual-time-budget`
-is both the settle time and the paint deadline. A per-stage split (parse,
+cost of one more frame) does not exist, and there is no flag that asks for N
+frames — the budget is what stops the page, so `--virtual-time-budget` is both
+the settle time and the paint deadline. A per-stage split (parse,
 style, layout, paint, PNG) would say which part of a page's milliseconds is
 which; today the target reports the whole and the floor. There is still no CI
 gate on the ratios.

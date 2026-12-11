@@ -256,6 +256,36 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         failures += failures_idl;
     }
 
+    // §10.4's ratio is of the **used** width, so a floor or a ceiling that
+    // moves the width moves the height with it. Chromium 158 on a 40 by 20
+    // picture in a 200px block: `width:300px;max-width:100%` is 200 by 100,
+    // `min-width:80px;max-width:40px` is 80 by 40 (the minimum wins), and
+    // `min-width:100px` alone is 100 by 50.
+    {
+        struct Clamp { const char* style; float w, h; };
+        const Clamp clamps[] = {
+            {"width:300px;max-width:100%", 200, 100},
+            {"min-width:80px;max-width:40px", 80, 40},
+            {"min-width:100px", 100, 50},
+        };
+        std::string failures_clamp;
+        for (const Clamp& c : clamps) {
+            const std::string html =
+                "<!doctype html><body style=\"margin:0\"><div style=\"width:200px\">"
+                "<img id=t src=\"" + wide_image + "\" style=\"" + c.style + "\"></div>";
+            auto doc = HtmlParser::parse(html);
+            StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+            auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+            const Rect t = box_of(root, "t");
+            if (std::abs(t.width - c.w) > 0.02f || std::abs(t.height - c.h) > 0.02f) {
+                failures_clamp += std::string(c.style) + ": " + std::to_string(t.width) + "x" +
+                                  std::to_string(t.height) + " != " + std::to_string(c.w) +
+                                  "x" + std::to_string(c.h) + "\n";
+            }
+        }
+        failures += failures_clamp;
+    }
+
     // A `display: block` image is *blockified* (CSS 2.1 §9.2.1.1): it does not
     // join the line, it stands between two lines, and the marker after it starts
     // a line of its own that is as wide as the image. The row here is the one a

@@ -24,6 +24,7 @@
 
 #include "litebird/dom/Element.hpp"
 
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -33,7 +34,27 @@ namespace litebird {
 
 class SelectorList;
 
+/// The `@namespace` declarations of one stylesheet (CSS Namespaces 1 §3):
+/// the default namespace and the prefix map its selectors are written
+/// against. Selectors are qualified when their rules are parsed, so a
+/// sheet's namespaces are fixed when the sheet is parsed — the browser
+/// qualifies at match time, which answers the same for a sheet whose
+/// declarations do not move.
+struct SelectorNamespaces {
+    bool has_default{false};
+    std::string default_uri;
+    std::map<std::string, std::string> prefixes;
+};
+
 namespace selector_detail {
+
+/// How the namespace of a compound's type part was written: `none` for a
+/// bare part — which a sheet that declares a default namespace qualifies
+/// (CSS Namespaces 1 §4) — `any` for `*|`, `uri` for `|`, `prefix|` and a
+/// bare part of a sheet with a default. The browser gates every compound
+/// of such a sheet by it (its `.c` under a default svg namespace matches
+/// no HTML element), which is what `uri` stands for here.
+enum class NamespaceForm { none, any, uri };
 
 struct AttributePart {
     std::string name;           // as written; compared lowercased on HTML elements
@@ -66,6 +87,12 @@ enum class Pseudo {
     /// argument. Selectors 4; the language is the nearest `lang` or
     /// `xml:lang` attribute on the element or an ancestor (Phase 735).
     Lang,
+    /// `:host` and `:host(...)`: the shadow host, from its own tree (CSS
+    /// Scoping 1 §3.2). A script query never matches it -- the host is not
+    /// in the tree a query walks, and it matched nothing before -- but the
+    /// computed cascade asks it of the host directly, with the argument
+    /// kept for the specificity §3.1 gives `:host()`.
+    Host,
     Never                       // a pseudo-element, or a state nothing here is ever in
 };
 
@@ -88,15 +115,24 @@ struct Compound {
     bool any_type{true};
     std::string type;           // as written
     std::string type_lower;
-    /// `|E` and `|*`: only an element in no namespace. (`*|E` is any
-    /// namespace, which is what `E` means where no default is declared.)
-    bool no_namespace{false};
+    /// `*` and `*|*`: a universal selector was written here. It adds nothing
+    /// to the specificity (Selectors 4 §17), and a compound that holds it
+    /// beside a `:host` matches nothing — the host has no features for it to
+    /// match (CSS Scoping 1 §3.2, the watch's trial of 10 December).
+    bool universal{false};
+    /// The namespace the compound was written in: `any` matches whatever
+    /// namespace the element has, `uri` only `namespace_uri` (empty is an
+    /// element in no namespace), `none` whatever it has — the compound of a
+    /// sheet without a default namespace, or one written `*|`.
+    NamespaceForm ns_form{NamespaceForm::none};
+    std::string namespace_uri;
     std::vector<std::string> ids;
     std::vector<std::string> classes;
     std::vector<AttributePart> attributes;
     std::vector<PseudoPart> pseudos;
     /// The pseudo-element this compound ends in, when it names one that has a
-    /// cascade of its own: `::backdrop` (CSS Positioned Layout 4 §7.2). A
+    /// cascade of its own: `::before` and `::after` (CSS Pseudo-Elements 4
+    /// §4.1) and `::backdrop` (CSS Positioned Layout 4 §3.2). A
     /// pseudo-element is the subject of its selector, so a compound that
     /// names one matches no element; `pseudo_element_index` is the entry of
     /// `pseudos` that stands for it, which the pseudo-element cascade leaves
@@ -121,8 +157,12 @@ struct Complex {
 class SelectorList {
 public:
     /// Parses a selector list. False when it is not a valid one; `out` is
-    /// then unusable.
-    static bool parse(std::string_view text, SelectorList& out);
+    /// then unusable. `namespaces` is the `@namespace` context of the sheet
+    /// the selector is part of, when it has one: the default namespace and
+    /// the prefixes qualify its type parts (CSS Namespaces 1 §4). A selector
+    /// a script gives has nowhere to declare one and parses without.
+    static bool parse(std::string_view text, SelectorList& out,
+                      const SelectorNamespaces* namespaces = nullptr);
 
     /// Whether `element` matches any selector of the list. `scope` is what
     /// `:scope` matches: the element a query was started on. With none,
@@ -142,13 +182,40 @@ public:
 
     /// For the cascade of a pseudo-element: the specificity of the most
     /// specific selector of the list whose *subject* compound names
-    /// `pseudo_element` (ASCII lower-case, no colons: "backdrop") and whose
+    /// `pseudo_element` (ASCII lower-case, no colons: "before", "after" or
+    /// "backdrop") and whose
     /// every other part `element` matches, or -1 when there is none. The
     /// pseudo-element itself is left out of the match, so the originating
     /// element is matched by everything else the selector says.
     long matching_specificity_for_pseudo(const Element& element, std::string_view pseudo_element,
                                          const Node* scope = nullptr) const;
 
+    /// For the cascade of a shadow host (CSS Scoping 1 §3.2): the
+    /// specificity of the most specific selector of the list that names
+    /// the host as the browser lets a compound name it — a compound whose
+    /// every part is `:host`, `:host(...)` or an `:is()`, `:where()`,
+    /// `:not()` judged branch by branch the same way, with at least one
+    /// `:host`-family part answering yes — or -1 when there is none.
+    /// §3.1 gives `:host()` the specificity of a pseudo-class plus its
+    /// argument, which the static count below already packs.
+    long matching_specificity_for_host(const Element& element) const;
+
+private:
+    /// The host-context judgment, branch by branch: 0 when the list holds
+    /// no question about the host at all, 1 when every question answers
+    /// no, 2 when some question answers yes. A question about the host is
+    /// a `:host` / `:host(...)` / `:host-context(...)` part, or an
+    /// `:is()`, `:where()` or `:not()` whose qualifying branches are
+    /// judged the same way; a type, a universal, a class, an id, an
+    /// attribute, any other pseudo-class and any pseudo-element is not a
+    /// question, and neither is a `:has()`. `names` is true when a
+    /// `:host`-family part anywhere under the list has its own argument
+    /// match the element's own features.
+    static int host_question(const SelectorList& list, const Element& element, bool& names);
+    static int host_question_compound(const selector_detail::Compound& compound,
+                                      const Element& element, bool& names);
+
+public:
     /// The descendants of `root` that match, in tree order; `root` itself is
     /// never among them. `first_only` stops at the first.
     std::vector<std::shared_ptr<Element>> select(const Node& root, bool first_only) const;
@@ -159,8 +226,15 @@ private:
     friend struct SelectorParser;
     friend struct SelectorMatcher;
     friend struct SelectorSpecificity;
+    friend bool list_names_host(const SelectorList&);
     std::vector<selector_detail::Complex> m_selectors;
     bool m_relative{false};     // the list of a :has()
+    /// True when the list was parsed for a sheet that declares a default
+    /// namespace: the browser refuses `:host` inside a functional argument
+    /// of such a sheet (`:is(:host)` styles nothing under a default svg or
+    /// xhtml namespace, though the host is of the xhtml one), which the
+    /// host judgment asks the list's flag for (the watch's fifth probe).
+    bool m_parsed_under_default_namespace{false};
 };
 
 /// Serialize attribute values for CSSStyleRule without changing the stored selector.

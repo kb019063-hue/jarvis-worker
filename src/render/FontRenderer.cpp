@@ -160,6 +160,58 @@ void flatten_quad_bezier(
     flatten_quad_bezier(midx, midy, q1x, q1y, x1, y1, depth + 1, pts);
 }
 
+/// Flattens a cubic bezier the way the quad flattener above flattens a conic:
+/// adaptively, until both control points sit close enough to the chord that
+/// the remaining error is far under a hundredth of a pixel, or the subdivision
+/// depth gives out. CFF charstrings draw cubics; this is what turns them into
+/// the same polyline the glyf path feeds the scanliner. The tolerance is set
+/// so that a Type 2 face rasterizes its curves to the same eight-bit coverage
+/// the TrueType face of the same outlines does: a quad is exactly a cubic
+/// (the control points land two thirds of the way to it), so any visible
+/// difference is this flattener's error, and a coarser first cut put four
+/// counts of ink on fringe pixels Chromium and the TrueType path agree on.
+void flatten_cubic_bezier(
+    float x0, float y0,
+    float c1x, float c1y,
+    float c2x, float c2y,
+    float x1, float y1,
+    int depth,
+    std::vector<std::pair<float, float>>& pts
+) {
+    const float dx = x1 - x0;
+    const float dy = y1 - y0;
+    const float len2 = dx * dx + dy * dy;
+    // Distance of each control point from the chord: the cross product of
+    // (control - start) with the chord direction, divided by the chord length.
+    float d1x = 0.0f, d1y = 0.0f, d2x = 0.0f, d2y = 0.0f;
+    if (len2 > 1e-12f) {
+        const float inv = 1.0f / len2;
+        float t1 = ((c1x - x0) * dx + (c1y - y0) * dy) * inv;
+        float t2 = ((c2x - x0) * dx + (c2y - y0) * dy) * inv;
+        t1 = std::clamp(t1, 0.0f, 1.0f);
+        t2 = std::clamp(t2, 0.0f, 1.0f);
+        d1x = (c1x - x0) - t1 * dx;
+        d1y = (c1y - y0) - t1 * dy;
+        d2x = (c2x - x0) - t2 * dx;
+        d2y = (c2y - y0) - t2 * dy;
+    } else {
+        d1x = c1x - x0; d1y = c1y - y0;
+        d2x = c2x - x0; d2y = c2y - y0;
+    }
+    if (depth >= 14 || (d1x * d1x + d1y * d1y) + (d2x * d2x + d2y * d2y) <= 1e-4f) {
+        pts.emplace_back(x1, y1);
+        return;
+    }
+    const float a1x = 0.5f * (x0 + c1x), a1y = 0.5f * (y0 + c1y);
+    const float a2x = 0.5f * (c1x + c2x), a2y = 0.5f * (c1y + c2y);
+    const float a3x = 0.5f * (c2x + x1), a3y = 0.5f * (c2y + y1);
+    const float bx = 0.5f * (a1x + a2x), by = 0.5f * (a1y + a2y);
+    const float cx = 0.5f * (a2x + a3x), cy = 0.5f * (a2y + a3y);
+    const float mx = 0.5f * (bx + cx), my = 0.5f * (by + cy);
+    flatten_cubic_bezier(x0, y0, a1x, a1y, bx, by, mx, my, depth + 1, pts);
+    flatten_cubic_bezier(mx, my, cx, cy, a3x, a3y, x1, y1, depth + 1, pts);
+}
+
 /// How far a synthesised oblique leans: 0.25 px of horizontal run per px of
 /// height above the baseline, which is tan(14 degrees) -- the angle CSS Fonts 4
 /// gives an `oblique` that names none, and the one Chrome skews by.
@@ -492,7 +544,14 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     if (m_data.size() < 32) return false;
 
     const uint32_t sfnt = read_u32_be(m_data, 0);
-    if (sfnt != 0x00010000u && sfnt != 0x74727565u) return false; // TrueType outlines required
+    // TrueType outlines, or CFF outlines in an OTTO container.
+    uint32_t cff_off = 0, cff_len = 0;
+    const bool has_cff = find_table("CFF ", cff_off, cff_len);
+    if (sfnt == 0x4F54544Fu) {
+        if (!has_cff) return false; // an OTTO container that names no CFF table
+    } else if (sfnt != 0x00010000u && sfnt != 0x74727565u) {
+        return false;
+    }
 
     uint32_t head_off = 0, head_len = 0;
     uint32_t hhea_off = 0, hhea_len = 0;
@@ -504,8 +563,17 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     if (!find_table("maxp", maxp_off, maxp_len) || maxp_len < 6) return false;
     if (!find_table("hmtx", hmtx_off, hmtx_len)) return false;
     if (!find_table("cmap", cmap_off, cmap_len) || cmap_len < 4) return false;
-    if (!find_table("loca", m_loca_offset, m_loca_length)) return false;
-    if (!find_table("glyf", m_glyf_offset, m_glyf_length)) return false;
+    if (has_cff) {
+        // CFF outlines: no glyf or loca, and the face loader below refuses
+        // the container if the CFF table does not parse against its bounds.
+        m_loca_offset = 0;
+        m_loca_length = 0;
+        m_glyf_offset = 0;
+        m_glyf_length = 0;
+    } else {
+        if (!find_table("loca", m_loca_offset, m_loca_length)) return false;
+        if (!find_table("glyf", m_glyf_offset, m_glyf_length)) return false;
+    }
 
     // `GSUB`, `GDEF`, `GPOS`, and `kern` are all optional and their absence is
     // not a failure: a font without them simply lays out plain advances.
@@ -601,6 +669,10 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
         }
         m_advance_widths[i] = last_adv;
     }
+
+    // CFF outlines: parse the table once, against its own bounds, now that
+    // numGlyphs is known (the CharStrings count must equal it).
+    if (has_cff && !parse_cff(cff_off, cff_len)) return false;
 
     // Select Unicode cmap subtable (prefer format 12 full Unicode, else format 4 BMP).
     const uint16_t num_cmap_tables = read_u16_be(m_data, cmap_off + 2);
@@ -823,8 +895,11 @@ constexpr uint32_t kTagKana = ot_tag('k', 'a', 'n', 'a');
 constexpr uint32_t kTagHang = ot_tag('h', 'a', 'n', 'g');
 constexpr uint32_t kTagThai = ot_tag('t', 'h', 'a', 'i');
 constexpr uint32_t kTagLao  = ot_tag('l', 'a', 'o', ' ');
+constexpr uint32_t kTagKhmr = ot_tag('k', 'h', 'm', 'r');
+constexpr uint32_t kTagMong = ot_tag('m', 'o', 'n', 'g');
 constexpr uint32_t kTagDev2 = ot_tag('d', 'e', 'v', '2');
 constexpr uint32_t kTagDeva = ot_tag('d', 'e', 'v', 'a');
+constexpr uint32_t kTagZzzz = ot_tag('Z', 'z', 'z', 'z');
 
 constexpr uint32_t kHangulLBase = 0x1100u;
 constexpr uint32_t kHangulVBase = 0x1161u;
@@ -882,6 +957,7 @@ bool is_digit_codepoint(uint32_t cp) {
 constexpr uint32_t kDefaultIgnorableBit = 1u << 31;
 constexpr uint32_t kSkipIgnorableBit = 1u << 30;
 constexpr uint32_t kSynthesizedMarkBit = 1u << 29;
+constexpr uint32_t kNoIgnoreMarksBit = 1u << 28;
 
 bool is_thai_lao_nonspacing_mark(uint32_t cp) {
     return cp == 0x0E31u || (cp >= 0x0E34u && cp <= 0x0E3Au) || (cp >= 0x0E47u && cp <= 0x0E4Eu) ||
@@ -1123,7 +1199,7 @@ bool is_default_ignorable(uint32_t cp) {
         case 0x03u: return cp == 0x034Fu;
         case 0x06u: return cp == 0x061Cu;
         case 0x17u: return cp >= 0x17B4u && cp <= 0x17B5u;
-        case 0x18u: return cp >= 0x180Bu && cp <= 0x180Eu;
+        case 0x18u: return cp >= 0x180Bu && cp <= 0x180Fu;
         case 0x20u: return (cp >= 0x200Bu && cp <= 0x200Fu) ||
                            (cp >= 0x202Au && cp <= 0x202Eu) ||
                            (cp >= 0x2060u && cp <= 0x206Fu);
@@ -1256,6 +1332,27 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x0955u && cp <= 0x0963u) || (cp >= 0x0966u && cp <= 0x097Fu) ||
         (cp >= 0xA8E0u && cp <= 0xA8FFu) ||
         (cp >= 0x11B00u && cp <= 0x11B09u)) return kTagDev2;
+    // Exact Unicode 17 Script=Khmer (including U+17B4..U+17B5 vowel inherent
+    // signs) and Script=Mongolian (including U+180B..U+180F variation
+    // selectors / vowel separator): script runs must split across Latin and
+    // other scripts, rather than coalescing through Common/Inherited.
+    if ((cp >= 0x1780u && cp <= 0x17DDu) || (cp >= 0x17E0u && cp <= 0x17E9u) ||
+        (cp >= 0x17F0u && cp <= 0x17F9u) || (cp >= 0x19E0u && cp <= 0x19FFu)) {
+        return kTagKhmr;
+    }
+    if ((cp >= 0x1800u && cp <= 0x1801u) || cp == 0x1804u ||
+        (cp >= 0x1806u && cp <= 0x1819u) || (cp >= 0x1820u && cp <= 0x1878u) ||
+        (cp >= 0x1880u && cp <= 0x18AAu) || (cp >= 0x11660u && cp <= 0x1166Cu)) {
+        return kTagMong;
+    }
+    // Unassigned Other_Default_Ignorable_Code_Point Cn ranges: Blink's
+    // ScriptRunIterator assigns Script=Unknown (Zzzz), splitting adjacent runs
+    // without disturbing unassigned holes inside assigned script blocks.
+    if (cp == 0x2065u || (cp >= 0xFFF0u && cp <= 0xFFF8u) ||
+        cp == 0xE0000u || (cp >= 0xE0002u && cp <= 0xE001Fu) ||
+        (cp >= 0xE0080u && cp <= 0xE00FFu) || (cp >= 0xE01F0u && cp <= 0xE0FFFu)) {
+        return kTagZzzz;
+    }
     if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
         cp == 0x00AAu || cp == 0x00BAu ||
         (cp >= 0x00C0u && cp <= 0x00D6u) || (cp >= 0x00D8u && cp <= 0x00F6u) ||
@@ -1904,12 +2001,18 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
             if (ftag == ot_tag('c', 'c', 'm', 'p') ||
                 ftag == ot_tag('l', 'o', 'c', 'l') ||
                 ftag == ot_tag('r', 'l', 'i', 'g') ||
-                ftag == ot_tag('l', 'i', 'g', 'a') ||
-                ftag == ot_tag('c', 'l', 'i', 'g') ||
                 ftag == ot_tag('r', 'c', 'l', 't')) {
                 fmask |= kGsubFeatGlobal;
+            } else if (ftag == ot_tag('l', 'i', 'g', 'a')) {
+                fmask |= kGsubFeatLiga;
+            } else if (ftag == ot_tag('c', 'l', 'i', 'g')) {
+                fmask |= kGsubFeatClig;
             } else if (ftag == ot_tag('c', 'a', 'l', 't')) {
                 fmask |= kGsubFeatCalt;
+            } else if (ftag == ot_tag('d', 'l', 'i', 'g')) {
+                fmask |= kGsubFeatDlig;
+            } else if (ftag == ot_tag('h', 'l', 'i', 'g')) {
+                fmask |= kGsubFeatHlig;
             } else if (ftag == ot_tag('l', 'j', 'm', 'o')) {
                 fmask |= kGsubFeatLjmo;
             } else if (ftag == ot_tag('v', 'j', 'm', 'o')) {
@@ -2780,7 +2883,8 @@ int32_t TrueTypeFont::next_unignored(const std::vector<ShapingGlyph>& run, std::
                                      uint16_t flag, uint16_t mark_filtering_set) const {
     for (std::size_t k = idx + 1; k < run.size(); ++k) {
         if ((run[k].feature_mask & kSkipIgnorableBit) == 0u &&
-            !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set)) {
+            ((run[k].feature_mask & kNoIgnoreMarksBit) != 0u ||
+             !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set))) {
             return static_cast<int32_t>(k);
         }
     }
@@ -2793,7 +2897,8 @@ int32_t TrueTypeFont::prev_unignored(const std::vector<ShapingGlyph>& run, std::
     while (k > 0) {
         --k;
         if ((run[k].feature_mask & kSkipIgnorableBit) == 0u &&
-            !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set)) {
+            ((run[k].feature_mask & kNoIgnoreMarksBit) != 0u ||
+             !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set))) {
             return static_cast<int32_t>(k);
         }
     }
@@ -2913,7 +3018,10 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
     if (pos >= run.size() || lookup_index >= m_gsub_lookups.size()) return false;
     const GsubLookup& lk = m_gsub_lookups[lookup_index];
     if (lk.subtables.empty()) return false;
-    if (is_ignored_by_lookup(run[pos].glyph, lk.flag, lk.mark_filtering_set)) return false;
+    if ((run[pos].feature_mask & kNoIgnoreMarksBit) == 0u &&
+        is_ignored_by_lookup(run[pos].glyph, lk.flag, lk.mark_filtering_set)) {
+        return false;
+    }
     if (check_feat_mask && (run[pos].feature_mask & feat_mask) == 0u) return false;
 
     for (const GsubSubRef& ref : lk.subtables) {
@@ -2924,12 +3032,12 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
             if (st.format == 1) {
                 run[pos].glyph = static_cast<uint16_t>(
                     (static_cast<int32_t>(run[pos].glyph) + st.delta) & 0xFFFF);
-                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
                 return true;
             }
             if (st.format == 2 && static_cast<std::size_t>(ci) < st.substitutes.size()) {
                 run[pos].glyph = st.substitutes[static_cast<std::size_t>(ci)];
-                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
                 return true;
             }
         } else if (ref.kind == GsubSubRef::Kind::Multiple) {
@@ -2960,7 +3068,7 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
             }
             if (run.size() - 1u + seq.size() > max_glyphs) return false;
             ShapingGlyph base = run[pos];
-            base.feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+            base.feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
             if (seq.size() > 1u && !m_has_gdef_glyph_class) {
                 base.feature_mask &= ~kSynthesizedMarkBit;
             }
@@ -2981,7 +3089,7 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
             const auto& alts = st.alternates[static_cast<std::size_t>(ci)];
             if (alts.empty()) continue;
             run[pos].glyph = alts[0];
-            run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+            run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
             return true;
         } else if (ref.kind == GsubSubRef::Kind::Ligature) {
             const auto& st = m_gsub_ligatures[ref.index];
@@ -3042,7 +3150,7 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
                 }
 
                 run[pos].glyph = lig.glyph;
-                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
                 if (!m_has_gdef_glyph_class && !all_mark_components) {
                     run[pos].feature_mask &= ~kSynthesizedMarkBit;
                 }
@@ -3397,7 +3505,8 @@ bool TrueTypeFont::apply_gpos_lookup_at(uint16_t lookup_index,
 }
 
 std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
-    const std::vector<uint32_t>& original, bool kerning, bool visual_rtl) const {
+    const std::vector<uint32_t>& original, bool kerning, bool visual_rtl,
+    uint8_t ligature_flags) const {
     std::vector<PositionedGlyph> result;
     if (!m_loaded || original.empty()) return result;
 
@@ -3458,6 +3567,15 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                (cp >= 0x20E2u && cp <= 0x20E4u) ||
                (cp >= 0xA670u && cp <= 0xA672u) ||
                is_variation_selector(cp);
+    };
+    // The Indic normalizer needs General_Category=Mark, including CCC=0
+    // matras and selectors, not GDEF glyph classes or grapheme continuations
+    // such as ZWJ / emoji modifiers / tags / halfwidth sound marks.
+    auto is_indic_normalization_mark = [](uint32_t cp) -> bool {
+        return is_grapheme_continuation(cp) && cp != 0x200Du &&
+               !(cp >= 0xFF9Eu && cp <= 0xFF9Fu) &&
+               !(cp >= 0x1F3FBu && cp <= 0x1F3FFu) &&
+               !(cp >= 0xE0020u && cp <= 0xE007Fu);
     };
     auto is_synthesized_nonspacing_mark = [&](uint32_t cp) -> bool {
         if (is_default_ignorable(cp)) return false;
@@ -3716,7 +3834,10 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     // initialize 0-based codepoint cluster indices and merge UAX #29 grapheme
     // continuations (`Mn`/`Mc`/`Me` marks, `ZWJ` + `Extended_Pictographic`,
     // Regional Indicator pairs, Emoji modifiers, `U+FF9E..U+FF9F`, and Emoji
-    // tag characters; excluding `U+200C` `ZWNJ`) within each script slice.
+    // tag characters; excluding `U+200C` `ZWNJ`) within each script slice,
+    // allowing default-ignorable continuation marks (such as `U+17B4..U+17B5`
+    // and `U+180B..U+180F`) to continue the preceding cluster even after
+    // script splitting.
     std::vector<uint32_t> orig_clusters(original.size());
     for (std::size_t i = 0; i < original.size(); ++i) {
         orig_clusters[i] = static_cast<uint32_t>(i);
@@ -3740,20 +3861,21 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                     !orig_cont[i - 1u]) {
                     orig_cont[i] = 1u;
                 }
-            } else if (is_grapheme_continuation(u)) {
+            } else if (is_grapheme_continuation(u) &&
+                       (i > rs || is_default_ignorable(u))) {
                 orig_cont[i] = 1u;
             }
         }
-        for (std::size_t g = rs; g < re;) {
-            std::size_t ge = g + 1u;
-            while (ge < re && orig_cont[ge]) ++ge;
-            if (ge - g > 1u) {
-                const uint32_t cmin = orig_clusters[g];
-                for (std::size_t m = g + 1u; m < ge; ++m) orig_clusters[m] = cmin;
-            }
-            g = ge;
-        }
         rs = re;
+    }
+    for (std::size_t g = 0; g < original.size();) {
+        std::size_t ge = g + 1u;
+        while (ge < original.size() && orig_cont[ge]) ++ge;
+        if (ge - g > 1u) {
+            const uint32_t cmin = orig_clusters[g];
+            for (std::size_t m = g + 1u; m < ge; ++m) orig_clusters[m] = cmin;
+        }
+        g = ge;
     }
     auto merge_orig_clusters = [&](std::size_t slice_lo, std::size_t slice_hi,
                                    std::size_t start, std::size_t end) {
@@ -3784,6 +3906,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         uint8_t hangul_feat{0};
         uint32_t cluster{0};
         uint16_t variation_glyph{0};
+        bool indic_recompose{false};
     };
     auto is_zero_width_hangul_char = [&](uint32_t cp) -> bool {
         const uint16_t gid = glyph_index(cp);
@@ -4042,9 +4165,46 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     for (std::size_t i = 0; i < pre.size();) {
         const uint32_t script = pre[i].script;
         if (script == kTagDev2) {
+            // HarfBuzz 12.1 Indic: COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT.
+            // Even covered composites decompose, except U+0931 (Indic #779).
+            // The normalizer's all_simple fast path is based on ORIGINAL marks,
+            // not marks introduced by decomposition: without an original mark
+            // after the first scalar, it does not recompose the resulting run.
             std::size_t end = i + 1u;
-            while (end < pre.size() && pre[end].script == script) ++end;
-            append_variation_cluster(i, end);
+            bool recompose = false;
+            while (end < pre.size() && pre[end].script == script) {
+                recompose = recompose || is_indic_normalization_mark(pre[end].prop_cp);
+                ++end;
+            }
+            const std::size_t first = input.size();
+            for (std::size_t j = i; j < end;) {
+                std::size_t ce = j + 1u;
+                bool has_vs = is_variation_selector(pre[j].prop_cp);
+                while (ce < end && is_indic_normalization_mark(pre[ce].prop_cp)) {
+                    has_vs = has_vs || is_variation_selector(pre[ce].prop_cp);
+                    ++ce;
+                }
+                // A variation cluster uses its cmap14 mapping, with no canonical
+                // expansion (including default or unsupported selectors).
+                if (has_vs) {
+                    append_variation_cluster(j, ce);
+                } else {
+                    for (std::size_t k = j; k < ce; ++k) {
+                        const PreSlot slot = pre[k];
+                        std::vector<uint32_t> parts;
+                        if (slot.cp == slot.prop_cp && slot.cp != 0x0931u &&
+                            decompose_codepoint(decompose_codepoint, slot.cp, false, parts, 0u)) {
+                            for (uint32_t p : parts) {
+                                input.push_back({p, p, script, 0u, slot.cluster});
+                            }
+                        } else {
+                            input.push_back(slot);
+                        }
+                    }
+                }
+                j = ce;
+            }
+            for (std::size_t k = first; k < input.size(); ++k) input[k].indic_recompose = recompose;
             i = end;
             continue;
         }
@@ -4107,25 +4267,29 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     }
 
     // Round 2: order nonzero-modified-class mark spans across all normalized
-    // scripts (`script != kTagDev2`), plus script-specific `reorder_marks`
+    // scripts, plus script-specific `reorder_marks`
     // hooks for Arabic (UTR #53 MCM promotion) and Hebrew (meteg swap).
     // Equal classes stay stable and starters / U+034F CGJ (CCC 0) are barriers.
     std::vector<uint8_t> effective_class(input.size(), 0);
     for (std::size_t i = 0; i < input.size(); ++i) {
-        effective_class[i] = (input[i].script == kTagDev2)
-            ? combining_class(input[i].prop_cp)
-            : modified_combining_class(input[i].prop_cp);
+        effective_class[i] = modified_combining_class(input[i].prop_cp);
     }
     std::size_t round2_slice_start = 0;
     for (std::size_t i = 0; i < input.size();) {
         const uint32_t script = input[i].script;
         if (i == 0 || input[i - 1u].script != script) round2_slice_start = i;
-        if (script == kTagDev2 || !effective_class[i]) {
+        if (!effective_class[i]) {
             ++i;
             continue;
         }
         std::size_t end = i + 1u;
         while (end < input.size() && input[end].script == script && effective_class[end]) ++end;
+        // Keep Indic normalization bounded as in HB_OT_SHAPE_MAX_COMBINING_MARKS.
+        // Other scripts retain their existing normalization policy here.
+        if (script == kTagDev2 && end - i > 32u) {
+            i = end;
+            continue;
+        }
         // HarfBuzz `hb_buffer_t::sort` (`hb-buffer.cc:592-614`): stable insertion
         // sort that merges clusters `[q, p + 1)` only when out-of-order marks move.
         for (std::size_t p = i + 1u; p < end; ++p) {
@@ -4228,7 +4392,13 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         const uint8_t cls = effective_class[i];
         const uint32_t script = input[i].script;
         bool composed = false;
-        if (starter != no_starter && cls && script == starter_script && last_class < cls &&
+        const bool indic = script == kTagDev2;
+        const bool composable_mark = indic
+            ? (input[i].indic_recompose && is_indic_normalization_mark(input[i].prop_cp))
+            : cls != 0u;
+        if (starter != no_starter && composable_mark && script == starter_script &&
+            (last_class < cls || (indic && starter + 1u == codepoints.size())) &&
+            (!indic || !is_indic_normalization_mark(codepoint_prop_cps[starter])) &&
             codepoints[starter] == codepoint_prop_cps[starter] &&
             input[i].cp == input[i].prop_cp) {
             using namespace unicode::tables;
@@ -4277,7 +4447,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         }
         if (!composed) {
             if (!cls || script != starter_script) {
-                starter_script = (!cls && script != kTagDev2 && script != kTagHang) ? script : 0u;
+                starter_script = (!cls && script != kTagHang) ? script : 0u;
                 starter = starter_script ? codepoints.size() : no_starter;
             }
             codepoints.push_back(input[i].cp);
@@ -4299,11 +4469,34 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         while (run_end < codepoints.size() && scripts[run_end] == script_tag) ++run_end;
         const bool is_rtl = is_rtl_script_tag(script_tag);
 
+        // HarfBuzz's Khmer shaper disables `liga` (`hb-ot-shaper-khmer.cc`);
+        // other scripts keep `liga` enabled unless CSS `font-variant-ligatures`
+        // or `font-feature-settings` disables it.
+        const bool allow_common = (ligature_flags & kLigCommon) != 0u;
+        const bool allow_contextual = (ligature_flags & kLigContextual) != 0u;
+        const bool allow_discretionary = (ligature_flags & kLigDiscretionary) != 0u;
+        const bool allow_historical = (ligature_flags & kLigHistorical) != 0u;
+        uint32_t base_feat_mask = kGsubFeatGlobal;
+        if (allow_contextual) base_feat_mask |= kGsubFeatCalt;
+        if (allow_common) {
+            if (script_tag != kTagKhmr) base_feat_mask |= kGsubFeatLiga;
+            base_feat_mask |= kGsubFeatClig;
+        }
+        if (allow_discretionary) base_feat_mask |= kGsubFeatDlig;
+        if (allow_historical) base_feat_mask |= kGsubFeatHlig;
         std::vector<uint32_t> feat_masks;
         if (script_tag == kTagArab || script_tag == kTagNko || script_tag == kTagSyrc) {
             feat_masks = compute_arabic_feature_masks(codepoints, run_start, run_end);
+            const uint32_t arab_extra =
+                (allow_common ? (kGsubFeatLiga | kGsubFeatClig) : 0u) |
+                (allow_discretionary ? kGsubFeatDlig : 0u) |
+                (allow_historical ? kGsubFeatHlig : 0u);
+            for (uint32_t& m : feat_masks) {
+                m |= arab_extra;
+                if (!allow_contextual) m &= ~static_cast<uint32_t>(kGsubFeatCalt);
+            }
         } else if (script_tag == kTagHang) {
-            feat_masks.assign(run_end - run_start, kGsubFeatGlobal | kGsubFeatCalt);
+            feat_masks.assign(run_end - run_start, base_feat_mask);
             for (std::size_t i = run_start; i < run_end; ++i) {
                 uint32_t& m = feat_masks[i - run_start];
                 const uint8_t hf = codepoint_hangul_feats[i];
@@ -4316,7 +4509,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                 }
             }
         } else {
-            feat_masks.assign(run_end - run_start, kGsubFeatGlobal | kGsubFeatCalt);
+            feat_masks.assign(run_end - run_start, base_feat_mask);
         }
 
         std::vector<ShapingGlyph> run;
@@ -4330,7 +4523,15 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             sg.feature_mask = feat_masks[i - run_start];
             if (is_default_ignorable(prop_cp)) {
                 sg.feature_mask |= kDefaultIgnorableBit;
-                if (prop_cp != 0x200Cu && !codepoint_cgj_blocks[i]) {
+                if (prop_cp == 0x200Cu) sg.feature_mask |= kNoIgnoreMarksBit;
+                const bool arabic_joining_zwj =
+                    (prop_cp == 0x200Du) &&
+                    (script_tag == kTagArab || script_tag == kTagNko || script_tag == kTagSyrc);
+                if (prop_cp != 0x200Cu && !arabic_joining_zwj &&
+                    !(prop_cp >= 0x180Bu && prop_cp <= 0x180Du) &&
+                    prop_cp != 0x180Fu &&
+                    !(prop_cp >= 0xE0020u && prop_cp <= 0xE007Fu) &&
+                    !codepoint_cgj_blocks[i]) {
                     sg.feature_mask |= kSkipIgnorableBit;
                 }
             } else if (!m_has_gdef_glyph_class &&
@@ -4490,12 +4691,40 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             }
         }
 
-        if (reverse_rtl && n > 1u) {
+        // HB12.1 hb_ot_hide_default_ignorables / delete_glyphs_inplace:
+        // a real space preserves zero-advance slots; without one, remove only
+        // surviving default-ignorables, not real missing visible glyphs. Keep
+        // slots through all attachment resolution above, then compact so RTL
+        // and logical output share the same rule and no index is invalidated.
+        if (glyph_index(0x0020u) == 0) {
+            std::size_t out = 0;
+            for (std::size_t i = 0; i < n; ++i) {
+                if ((run[i].feature_mask & kDefaultIgnorableBit) != 0u) {
+                    const uint32_t cluster = run[i].cluster;
+                    if (i + 1u < n && cluster == run[i + 1u].cluster) continue;
+                    if (out) {
+                        const uint32_t previous = run[out - 1u].cluster;
+                        if (cluster < previous) {
+                            for (std::size_t k = out; k && run[k - 1u].cluster == previous; --k)
+                                run[k - 1u].cluster = cluster;
+                        }
+                    } else if (i + 1u < n) {
+                        merge_slot_clusters(run, i, i, i + 2u);
+                    }
+                    continue;
+                }
+                if (out != i) run[out] = run[i];
+                ++out;
+            }
+            run.resize(out);
+        }
+
+        if (reverse_rtl && run.size() > 1u) {
             // Match HarfBuzz's final RTL buffer reversal (`[mark_k, ..., mark_1, base]`
             // within each cluster, clusters ordered right-to-left). Both anchored marks
             // (via Stage 4b's `(j, i]` advance sum) and unanchored zero-advance marks
             // precede their base at its visual cell origin.
-            for (std::size_t k = n; k-- > 0;) {
+            for (std::size_t k = run.size(); k-- > 0;) {
                 PositionedGlyph pg;
                 pg.glyph = run[k].glyph;
                 pg.x_advance = run[k].x_advance;
@@ -4597,6 +4826,7 @@ float TrueTypeFont::glyph_advance(uint32_t codepoint, float font_size_px) const 
 
 bool TrueTypeFont::glyph_data_range(uint16_t glyph_id, uint32_t& start_out, uint32_t& end_out) const {
     if (!m_loaded || glyph_id >= m_num_glyphs) return false;
+    if (m_glyf_length == 0) return false; // a CFF face: no glyf table at all
     if (m_loc_format == 0) {
         const std::size_t pos = m_loca_offset + static_cast<std::size_t>(glyph_id) * 2u;
         if (pos + 4 > m_loca_offset + m_loca_length || pos + 4 > m_data.size()) return false;
@@ -4624,6 +4854,10 @@ void TrueTypeFont::append_glyph_edges(
     std::vector<Edge>& edges_out
 ) const {
     if (depth > 8) return;
+    if (m_cff_loaded) {
+        append_cff_glyph_edges(glyph_id, scale, baseline_y, a, b, c, d, tx_units, ty_units, depth, edges_out);
+        return;
+    }
     uint32_t g_start = 0, g_end = 0;
     if (!glyph_data_range(glyph_id, g_start, g_end) || g_start == g_end) return;
     if (g_start + 10 > g_end) return;
@@ -4813,6 +5047,812 @@ void TrueTypeFont::append_glyph_edges(
         const float ntx = a * dx + c * dy + tx_units;
         const float nty = b * dx + d * dy + ty_units;
         append_glyph_edges(sub_gid, scale, baseline_y, na, nb, nc, nd, ntx, nty, depth + 1, edges_out);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CFF / Type 2 outlines (Phase 995)
+//
+// An OTTO face carries a `CFF ` table where a TrueType face carries `glyf`
+// and `loca`. The table is a header, five INDEXes and two DICTs: this parser
+// reads the ones the outline path needs (CharStrings, the global and local
+// subroutine INDEXes, the FontMatrix) and bounds-checks every offset it
+// stores, so the interpreter below can trust that every program range it is
+// handed lies inside m_data. Advances, ascender and cmap come from the same
+// hhea/hmtx/cmap tables a TrueType face uses, so selection and layout are
+// already shared.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// Reads one DICT operand. Returns false on a byte that is not an operand,
+/// leaving `pc` at that byte: the caller reads it as the operator.
+bool cff_dict_operand(const std::vector<uint8_t>& d, std::size_t& pc, std::size_t end, double& out) {
+    if (pc >= end) return false;
+    const uint8_t b = d[pc];
+    if (b == 28) {
+        if (pc + 3 > end) return false;
+        out = static_cast<int16_t>(static_cast<uint16_t>(d[pc + 1] << 8) | d[pc + 2]);
+        pc += 3;
+        return true;
+    }
+    if (b == 29) {
+        if (pc + 5 > end) return false;
+        const uint32_t v = (static_cast<uint32_t>(d[pc + 1]) << 24) |
+                           (static_cast<uint32_t>(d[pc + 2]) << 16) |
+                           (static_cast<uint32_t>(d[pc + 3]) << 8) | d[pc + 4];
+        out = static_cast<double>(static_cast<int32_t>(v));
+        pc += 5;
+        return true;
+    }
+    if (b == 30) {
+        // Real number, binary-coded decimal: nibbles until a 0xF nibble.
+        std::string text;
+        ++pc;
+        for (;;) {
+            if (pc >= end) return false;
+            const uint8_t byte = d[pc++];
+            for (const uint8_t nibble : {static_cast<uint8_t>(byte >> 4), static_cast<uint8_t>(byte & 0x0F)}) {
+                if (nibble == 0xF) {
+                    if (text.empty()) return false;
+                    char* stop = nullptr;
+                    out = std::strtod(text.c_str(), &stop);
+                    return stop == text.c_str() + text.size();
+                }
+                if (nibble <= 9) {
+                    text.push_back(static_cast<char>('0' + nibble));
+                } else if (nibble == 0xA) {
+                    text.push_back('.');
+                } else if (nibble == 0xB) {
+                    text.push_back('E');
+                } else if (nibble == 0xC) {
+                    text.push_back('E');
+                    text.push_back('-');
+                } else if (nibble == 0xE) {
+                    text.push_back('-');
+                } else {
+                    return false; // 0xD is reserved
+                }
+            }
+        }
+    }
+    if (b >= 32 && b <= 246) {
+        out = static_cast<double>(b) - 139.0;
+        pc += 1;
+        return true;
+    }
+    if (b >= 247 && b <= 250) {
+        if (pc + 2 > end) return false;
+        out = static_cast<double>((b - 247) * 256 + d[pc + 1] + 108);
+        pc += 2;
+        return true;
+    }
+    if (b >= 251 && b <= 254) {
+        if (pc + 2 > end) return false;
+        out = -static_cast<double>((b - 251) * 256 + d[pc + 1] + 108);
+        pc += 2;
+        return true;
+    }
+    return false;
+}
+
+constexpr int kCffSubrBias107 = 107;
+constexpr int kCffSubrBias1131 = 1131;
+constexpr int kCffSubrBias32768 = 32768;
+
+inline int cff_subr_bias(uint32_t count) {
+    if (count < 1240) return kCffSubrBias107;
+    if (count < 33900) return kCffSubrBias1131;
+    return kCffSubrBias32768;
+}
+
+} // namespace
+
+bool TrueTypeFont::read_cff_index(uint32_t pos, uint32_t limit, CffIndex& out) const {
+    out.count = 0;
+    out.offsets.clear();
+    if (pos + 2 > limit) return false;
+    const uint32_t count = read_u16_be(m_data, pos);
+    if (count == 0xFFFFu) return false; // CFF 2's 32-bit count form
+    out.count = count;
+    if (count == 0) {
+        out.offsets.assign({pos + 2, pos + 2});
+        return true;
+    }
+    if (pos + 3 > limit) return false;
+    const uint32_t off_size = m_data[pos + 2];
+    if (off_size < 1 || off_size > 4) return false;
+    const std::size_t offsets_pos = pos + 3u;
+    if (offsets_pos + (static_cast<std::size_t>(count) + 1u) * off_size > limit) return false;
+    const std::size_t data = offsets_pos + (static_cast<std::size_t>(count) + 1u) * off_size;
+    uint32_t previous = 0;
+    for (uint32_t i = 0; i <= count; ++i) {
+        uint32_t raw = 0;
+        for (uint32_t k = 0; k < off_size; ++k) {
+            raw = (raw << 8) | m_data[offsets_pos + i * off_size + k];
+        }
+        if (raw < 1 || previous > raw) return false; // 1-based, non-decreasing
+        previous = raw;
+        // offsets are 1-based into the data that follows them
+        if (data - 1 + raw > limit) return false;
+        out.offsets.push_back(static_cast<uint32_t>(data - 1 + raw));
+    }
+    return true;
+}
+
+bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
+    m_cff_loaded = false;
+    m_cff_charstrings = CffIndex{};
+    m_cff_gsubrs = CffIndex{};
+    m_cff_lsubrs = CffIndex{};
+    const std::size_t end = static_cast<std::size_t>(offset) + length;
+    if (length < 4 || end > m_data.size()) return false;
+    // CFF 1 only: a CFF 2 table has no charsets and 64-bit pushes, and is
+    // its own format. A major the engine does not read refuses the face.
+    if (m_data[offset] != 1) return false;
+    const std::size_t header_size = m_data[offset + 2];
+    if (header_size < 4 || offset + header_size > end) return false;
+    std::size_t pos = offset + header_size;
+
+    CffIndex name_index;
+    if (!read_cff_index(static_cast<uint32_t>(pos), static_cast<uint32_t>(end), name_index)) return false;
+    pos = name_index.offsets.back();
+
+    CffIndex top_index;
+    if (!read_cff_index(static_cast<uint32_t>(pos), static_cast<uint32_t>(end), top_index)) return false;
+    if (top_index.count < 1) return false;
+    pos = top_index.offsets.back();
+
+    // The Top DICT: the operators the outline path needs, the CID operators
+    // that refuse the face, and everything else ignored. Operands cap at 48
+    // like a charstring stack.
+    double stack[48];
+    int sp = 0;
+    bool have_charstrings = false;
+    bool have_private = false;
+    bool cid_keyed = false;
+    uint32_t charstrings_off = 0, private_off = 0, private_size = 0;
+    double matrix[6] = {0.001, 0.0, 0.0, 0.001, 0.0, 0.0}; // the default FontMatrix
+    std::size_t pc = top_index.offsets[0];
+    const std::size_t top_end = top_index.offsets[1];
+    while (pc < top_end) {
+        double value = 0.0;
+        if (cff_dict_operand(m_data, pc, top_end, value)) {
+            if (sp >= 48) return false;
+            stack[sp++] = value;
+            continue;
+        }
+        if (pc >= top_end) return false;
+        const uint8_t b0 = m_data[pc++];
+        int op = b0;
+        if (b0 == 12) {
+            if (pc >= top_end) return false;
+            op = 1200 + m_data[pc++];
+        }
+        switch (op) {
+            case 15: // charset (offset; unused: no seac in this slice)
+            case 16: // Encoding
+            case 5:  // FontBBox
+            case 0: case 1: case 2: case 3: case 4: // version..Weight strings
+            case 6: case 7: case 8: case 9: case 10: case 11:
+            case 1200: case 1201: case 1202: case 1203: // escapes of the same kind
+            case 1204: case 1205: case 1206: case 1208: case 1209: case 1210:
+            case 1211: case 1213: case 1214: case 1215: case 1216: case 1218:
+            case 1221: case 1222: case 1224: case 1225: case 1226: case 1228:
+            case 1229: case 1231: case 1232: case 1233: case 1234: case 1235:
+                sp = 0;
+                break;
+            case 17: // CharStrings
+                if (sp < 1) return false;
+                charstrings_off = static_cast<uint32_t>(stack[sp - 1]);
+                have_charstrings = true;
+                sp = 0;
+                break;
+            case 18: // Private [size, offset]
+                if (sp < 2) return false;
+                private_size = static_cast<uint32_t>(stack[sp - 2]);
+                private_off = static_cast<uint32_t>(stack[sp - 1]);
+                have_private = true;
+                sp = 0;
+                break;
+            case 1207: // FontMatrix
+                if (sp < 6) return false;
+                for (int i = 0; i < 6; ++i) matrix[i] = stack[sp - 6 + i];
+                sp = 0;
+                break;
+            case 1230: // ROS: a CID-keyed CFF
+            case 1236: // FDArray
+            case 1237: // FDSelect
+                cid_keyed = true;
+                sp = 0;
+                break;
+            default:
+                return false;
+        }
+    }
+    if (cid_keyed) return false; // a CID-keyed CFF is its own slice
+    if (!have_charstrings || !have_private) return false;
+
+    // String INDEX, then the Global Subr INDEX, in the order the header fixes.
+    CffIndex string_index;
+    if (!read_cff_index(static_cast<uint32_t>(pos), static_cast<uint32_t>(end), string_index)) return false;
+    pos = string_index.offsets.back();
+    if (!read_cff_index(static_cast<uint32_t>(pos), static_cast<uint32_t>(end), m_cff_gsubrs)) return false;
+    m_cff_gsubr_bias = cff_subr_bias(m_cff_gsubrs.count);
+    pos = m_cff_gsubrs.offsets.back();
+
+    // Top DICT offsets are from the start of the CFF table, not the file.
+    if (charstrings_off >= length) return false;
+    const std::size_t charstrings_abs = static_cast<std::size_t>(offset) + charstrings_off;
+    if (!read_cff_index(static_cast<uint32_t>(charstrings_abs), static_cast<uint32_t>(end), m_cff_charstrings)) return false;
+    if (m_cff_charstrings.count != m_num_glyphs) return false;
+    if (m_cff_charstrings.offsets.back() > end) return false;
+
+    // The Private DICT: this engine takes advances from hmtx, so the only
+    // operator it needs is Subrs, whose offset is relative to the DICT's own
+    // start. Unknown operators are ignored: real Private DICTs carry hints,
+    // blues and widths this outline path does not read.
+    if (private_off > length || static_cast<std::size_t>(private_off) + private_size > length) return false;
+    const std::size_t private_abs = static_cast<std::size_t>(offset) + private_off;
+    const std::size_t priv_end = private_abs + private_size;
+    std::size_t lsubrs_rel = 0;
+    bool have_lsubrs = false;
+    sp = 0;
+    pc = private_abs;
+    while (pc < priv_end) {
+        double value = 0.0;
+        if (cff_dict_operand(m_data, pc, priv_end, value)) {
+            if (sp >= 48) return false;
+            stack[sp++] = value;
+            continue;
+        }
+        if (pc >= priv_end) return false;
+        const uint8_t b0 = m_data[pc++];
+        int op = b0;
+        if (b0 == 12) {
+            if (pc >= priv_end) return false;
+            op = 1200 + m_data[pc++];
+        }
+        if (op == 19) { // Subrs: relative to the Private DICT's own start
+            if (sp < 1) return false;
+            lsubrs_rel = static_cast<std::size_t>(stack[sp - 1]);
+            have_lsubrs = true;
+        }
+        sp = 0;
+    }
+    if (have_lsubrs) {
+        if (lsubrs_rel > private_size ||
+            !read_cff_index(static_cast<uint32_t>(private_abs + lsubrs_rel),
+                            static_cast<uint32_t>(end), m_cff_lsubrs)) {
+            return false;
+        }
+        m_cff_lsubr_bias = cff_subr_bias(m_cff_lsubrs.count);
+    }
+
+    // The FontMatrix maps charstring units to text space; scaled by the
+    // head's units-per-em it maps them to the font units the glyf pipeline
+    // already works in. 0.001 with a 1000-upem head is the identity.
+    for (int i = 0; i < 6; ++i) m_cff_matrix[i] = static_cast<float>(matrix[i] * m_units_per_em);
+
+    m_cff_loaded = true;
+    return true;
+}
+
+/// One charstring execution: the operand stack, the 32-slot transient array,
+/// the pen, and the contours built so far. Contours hold pixel-space points,
+/// mapped through the FontMatrix and the caller's transform as they are
+/// appended, so emitting them is the same edge push the glyf path makes.
+struct TrueTypeFont::CffState {
+    const TrueTypeFont* self{nullptr};
+    float stack[64]{};
+    int sp{0};
+    float trans[32]{};
+    bool got_width{false};
+    int stem_count{0};
+    int hintmask_bytes{0};
+    float x{0.0f}, y{0.0f};
+    bool path_open{false};
+    std::vector<std::vector<std::pair<float, float>>> contours;
+    std::vector<std::pair<float, float>> current;
+    std::size_t ops{0};
+    bool done{false};
+    bool failed{false};
+    uint32_t rng{0x9E3779B9u};
+    // the transform of this glyph
+    float a{1.0f}, b{0.0f}, c{0.0f}, d{1.0f};
+    float tx{0.0f}, ty{0.0f};
+    float scale{1.0f};
+    float baseline_y{0.0f};
+
+    bool push(float v) {
+        if (sp >= 64) return false;
+        stack[sp++] = v;
+        return true;
+    }
+    float pop() {
+        if (sp <= 0) {
+            failed = true;
+            return 0.0f;
+        }
+        return stack[--sp];
+    }
+    /// popallWidth: on the first operator that can carry one, a leading width
+    /// rides the stack. `even_odd` is 1 for the single-argument movetos, 0 for
+    /// everything else, and the width is present exactly when the count's
+    /// parity disagrees with it.
+    void take_width(int even_odd) {
+        if (!got_width) {
+            got_width = true;
+            if ((even_odd != 0) ^ (sp % 2 != 0)) {
+                if (sp < 1) {
+                    failed = true;
+                    return;
+                }
+                for (int i = 1; i < sp; ++i) stack[i - 1] = stack[i];
+                --sp;
+            }
+        }
+    }
+    TrueTypeFont::Vec2 map(float cx, float cy) const {
+        // charstring units -> font units (FontMatrix, pre-scaled by upem)
+        const float fx = self->m_cff_matrix[0] * cx + self->m_cff_matrix[2] * cy + self->m_cff_matrix[4];
+        const float fy = self->m_cff_matrix[1] * cx + self->m_cff_matrix[3] * cy + self->m_cff_matrix[5];
+        // font units -> pixels, the same mapping the glyf path applies
+        const float ux = a * fx + c * fy + tx;
+        const float uy = b * fx + d * fy + ty;
+        return TrueTypeFont::Vec2{ux * scale, baseline_y - uy * scale};
+    }
+    void move_to(float nx, float ny) {
+        close_contour();
+        x = nx;
+        y = ny;
+        if (contours.size() >= 1024) {
+            failed = true;
+            return;
+        }
+        current.clear();
+        const TrueTypeFont::Vec2 p = map(x, y);
+        current.emplace_back(p.x, p.y);
+        path_open = true;
+    }
+    void line_to(float nx, float ny) {
+        x = nx;
+        y = ny;
+        if (current.size() >= 16384) {
+            failed = true;
+            return;
+        }
+        const TrueTypeFont::Vec2 p = map(x, y);
+        current.emplace_back(p.x, p.y);
+    }
+    void curve_to(float c1x, float c1y, float c2x, float c2y, float ex, float ey) {
+        const TrueTypeFont::Vec2 p0 = map(x, y);
+        const TrueTypeFont::Vec2 p1 = map(c1x, c1y);
+        const TrueTypeFont::Vec2 p2 = map(c2x, c2y);
+        const TrueTypeFont::Vec2 p3 = map(ex, ey);
+        if (current.size() + 32 > 16384) {
+            failed = true;
+            return;
+        }
+        // A quadratic curve is exactly a cubic: the control points of the
+        // cubic form are two thirds of the way from the endpoints to the quad
+        // control. Faces whose TrueType twin carries quads -- the common CFF
+        // webfont, converted by every web pipeline -- arrive as exactly that
+        // cubic form, so recover the quad control and flatten with the quad
+        // flattener the glyf path uses: the same polyline, hence the same
+        // eight-bit coverage, fringe pixel for fringe pixel. A control point
+        // that does not round-trip (a genuine cubic) keeps the cubic
+        // flattener.
+        const float qx1 = 1.5f * p1.x - 0.5f * p0.x;
+        const float qy1 = 1.5f * p1.y - 0.5f * p0.y;
+        const float qx2 = 1.5f * p2.x - 0.5f * p3.x;
+        const float qy2 = 1.5f * p2.y - 0.5f * p3.y;
+        if (std::fabs(qx1 - qx2) <= 1e-3f && std::fabs(qy1 - qy2) <= 1e-3f) {
+            flatten_quad_bezier(p0.x, p0.y, 0.5f * (qx1 + qx2), 0.5f * (qy1 + qy2),
+                                p3.x, p3.y, 0, current);
+        } else {
+            flatten_cubic_bezier(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, 0, current);
+        }
+        x = ex;
+        y = ey;
+    }
+    void close_contour() {
+        if (path_open && current.size() >= 2) {
+            contours.push_back(std::move(current));
+        }
+        current.clear();
+        path_open = false;
+    }
+    void random_push() {
+        rng = rng * 1103515245u + 12345u;
+        const float v = static_cast<float>((rng >> 8) & 0xFFFFFFu) / 16777216.0f;
+        if (!push(v)) failed = true;
+    }
+};
+
+bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int depth) const {
+    if (depth > 48) return false;
+    std::size_t pc = start;
+    const std::size_t stop = end;
+    while (pc < stop) {
+        if (++st.ops > 400000 || st.failed) return false;
+        if (st.done) return true;
+        const uint8_t b0 = m_data[pc++];
+        float args[64];
+        int na = 0;
+        auto flush_args = [&]() {
+            for (int i = 0; i < st.sp; ++i) args[i] = st.stack[i];
+            na = st.sp;
+            st.sp = 0;
+        };
+        if (b0 == 28) {
+            if (pc + 2 > stop) return false;
+            const int16_t v = static_cast<int16_t>(static_cast<uint16_t>(m_data[pc] << 8) | m_data[pc + 1]);
+            pc += 2;
+            if (!st.push(static_cast<float>(v))) return false;
+            continue;
+        }
+        if (b0 == 255) {
+            if (pc + 4 > stop) return false;
+            const uint32_t raw = (static_cast<uint32_t>(m_data[pc]) << 24) |
+                                 (static_cast<uint32_t>(m_data[pc + 1]) << 16) |
+                                 (static_cast<uint32_t>(m_data[pc + 2]) << 8) | m_data[pc + 3];
+            pc += 4;
+            if (!st.push(static_cast<float>(static_cast<int32_t>(raw)) / 65536.0f)) return false;
+            continue;
+        }
+        if (b0 >= 32 && b0 <= 246) {
+            if (!st.push(static_cast<float>(b0) - 139.0f)) return false;
+            continue;
+        }
+        if (b0 >= 247 && b0 <= 250) {
+            if (pc >= stop) return false;
+            if (!st.push(static_cast<float>((b0 - 247) * 256 + m_data[pc++] + 108))) return false;
+            continue;
+        }
+        if (b0 >= 251 && b0 <= 254) {
+            if (pc >= stop) return false;
+            if (!st.push(-static_cast<float>((b0 - 251) * 256 + m_data[pc++] + 108))) return false;
+            continue;
+        }
+
+        switch (b0) {
+            case 1: case 3: case 18: case 23: { // hstem, vstem, hstemhm, vstemhm
+                st.take_width(0);
+                st.stem_count += st.sp / 2;
+                st.sp = 0;
+                break;
+            }
+            case 19: case 20: { // hintmask, cntrmask
+                if (st.hintmask_bytes == 0) {
+                    st.take_width(0);
+                    st.stem_count += st.sp / 2;
+                    st.sp = 0;
+                    st.hintmask_bytes = (st.stem_count + 7) / 8;
+                }
+                if (pc + st.hintmask_bytes > stop) return false;
+                pc += st.hintmask_bytes;
+                break;
+            }
+            case 21: { // rmoveto
+                st.take_width(0);
+                if (st.sp < 2) return false;
+                flush_args();
+                st.move_to(st.x + args[0], st.y + args[1]);
+                break;
+            }
+            case 22: { // hmoveto
+                st.take_width(1);
+                if (st.sp < 1) return false;
+                flush_args();
+                st.move_to(st.x + args[0], st.y);
+                break;
+            }
+            case 4: { // vmoveto
+                st.take_width(1);
+                if (st.sp < 1) return false;
+                flush_args();
+                st.move_to(st.x, st.y + args[0]);
+                break;
+            }
+            case 5: { // rlineto: {dx dy}+
+                flush_args();
+                if (na < 2 || na % 2 != 0) return false;
+                for (int i = 0; i + 1 < na; i += 2) st.line_to(st.x + args[i], st.y + args[i + 1]);
+                break;
+            }
+            case 6: case 7: { // hlineto / vlineto: alternating horizontal/vertical
+                flush_args();
+                if (na < 1) return false;
+                bool horizontal = b0 == 6;
+                for (int i = 0; i < na; ++i) {
+                    if (horizontal) st.line_to(st.x + args[i], st.y);
+                    else st.line_to(st.x, st.y + args[i]);
+                    horizontal = !horizontal;
+                }
+                break;
+            }
+            case 8: { // rrcurveto: {dx1 dy1 dx2 dy2 dx3 dy3}+
+                flush_args();
+                if (na < 6 || na % 6 != 0) return false;
+                for (int i = 0; i + 5 < na; i += 6) {
+                    st.curve_to(st.x + args[i], st.y + args[i + 1],
+                                st.x + args[i] + args[i + 2], st.y + args[i + 1] + args[i + 3],
+                                st.x + args[i] + args[i + 2] + args[i + 4],
+                                st.y + args[i + 1] + args[i + 3] + args[i + 5]);
+                }
+                break;
+            }
+            case 24: { // rcurveline: {six-arg curve}+ two-arg line
+                flush_args();
+                if (na < 2 || (na - 2) % 6 != 0) return false;
+                for (int i = 0; i + 5 <= na - 2; i += 6) {
+                    st.curve_to(st.x + args[i], st.y + args[i + 1],
+                                st.x + args[i] + args[i + 2], st.y + args[i + 1] + args[i + 3],
+                                st.x + args[i] + args[i + 2] + args[i + 4],
+                                st.y + args[i + 1] + args[i + 3] + args[i + 5]);
+                }
+                st.line_to(st.x + args[na - 2], st.y + args[na - 1]);
+                break;
+            }
+            case 25: { // rlinecurve: {two-arg line}+ six-arg curve
+                flush_args();
+                if (na < 6 || (na - 6) % 2 != 0) return false;
+                for (int i = 0; i + 1 < na - 6; i += 2) st.line_to(st.x + args[i], st.y + args[i + 1]);
+                st.curve_to(st.x + args[na - 6], st.y + args[na - 5],
+                            st.x + args[na - 6] + args[na - 4], st.y + args[na - 5] + args[na - 3],
+                            st.x + args[na - 6] + args[na - 4] + args[na - 2],
+                            st.y + args[na - 5] + args[na - 3] + args[na - 1]);
+                break;
+            }
+            case 26: { // vvcurveto: dx1? {dya dxb dyb dyc}+
+                flush_args();
+                float dx1 = 0.0f;
+                int i = 0;
+                if (na % 2 != 0) dx1 = args[i++];
+                if ((na - i) % 4 != 0) return false;
+                for (; i + 3 < na; i += 4) {
+                    st.curve_to(st.x + dx1, st.y + args[i],
+                                st.x + dx1 + args[i + 1], st.y + args[i] + args[i + 2],
+                                st.x + dx1 + args[i + 1],
+                                st.y + args[i] + args[i + 2] + args[i + 3]);
+                    dx1 = 0.0f;
+                }
+                break;
+            }
+            case 27: { // hhcurveto: dy1? {dxa dxb dyb dxc}+
+                flush_args();
+                float dy1 = 0.0f;
+                int i = 0;
+                if (na % 2 != 0) dy1 = args[i++];
+                if ((na - i) % 4 != 0) return false;
+                for (; i + 3 < na; i += 4) {
+                    st.curve_to(st.x + args[i], st.y + dy1,
+                                st.x + args[i] + args[i + 1], st.y + dy1 + args[i + 2],
+                                st.x + args[i] + args[i + 1] + args[i + 3],
+                                st.y + dy1 + args[i + 2]);
+                    dy1 = 0.0f;
+                }
+                break;
+            }
+            case 30: case 31: { // vhcurveto / hvcurveto, alternating
+                // Each group is four deltas; one trailing delta may complete
+                // the last curve. vcurveto appends (0, dya), (dxb, dyb),
+                // (dxc, dyc); hcurveto appends (dxa, 0), (dxb, dyb),
+                // (dxc, dyc) — with the optional trailing delta the endpoint
+                // offset of the side that just moved, exactly as the Type 2
+                // spec's alternation defines it.
+                flush_args();
+                bool vertical = b0 == 30;
+                int i = 0;
+                while (i < na) {
+                    if (i + 4 > na) return false;
+                    const bool has_last = (na - i == 5);
+                    if (vertical) {
+                        // (0, dya), (dxb, dyb), (dxc, dyc): dyc is the
+                        // trailing delta when one remains, else zero.
+                        st.curve_to(st.x, st.y + args[i],
+                                    st.x + args[i + 1], st.y + args[i] + args[i + 2],
+                                    st.x + args[i + 1] + args[i + 3],
+                                    st.y + args[i] + args[i + 2] + (has_last ? args[i + 4] : 0.0f));
+                    } else {
+                        // (dxa, 0), (dxb, dyb), (dxc, dyc): dxc is the
+                        // trailing delta when one remains, else zero.
+                        st.curve_to(st.x + args[i], st.y,
+                                    st.x + args[i] + args[i + 1], st.y + args[i + 2],
+                                    st.x + args[i] + args[i + 1] + (has_last ? args[i + 4] : 0.0f),
+                                    st.y + args[i + 2] + args[i + 3]);
+                    }
+                    i += has_last ? 5 : 4;
+                    vertical = !vertical;
+                }
+                break;
+            }
+            case 10: { // callsubr
+                if (st.sp < 1) return false;
+                const int idx = static_cast<int>(st.pop()) + m_cff_lsubr_bias;
+                if (idx < 0 || static_cast<uint32_t>(idx) >= m_cff_lsubrs.count) return false;
+                if (!cff_exec(m_cff_lsubrs.start(static_cast<uint32_t>(idx)),
+                              m_cff_lsubrs.end(static_cast<uint32_t>(idx)), st, depth + 1)) {
+                    return false;
+                }
+                break;
+            }
+            case 29: { // callgsubr
+                if (st.sp < 1) return false;
+                const int idx = static_cast<int>(st.pop()) + m_cff_gsubr_bias;
+                if (idx < 0 || static_cast<uint32_t>(idx) >= m_cff_gsubrs.count) return false;
+                if (!cff_exec(m_cff_gsubrs.start(static_cast<uint32_t>(idx)),
+                              m_cff_gsubrs.end(static_cast<uint32_t>(idx)), st, depth + 1)) {
+                    return false;
+                }
+                break;
+            }
+            case 11: // return
+                return true;
+            case 14: { // endchar
+                st.take_width(0);
+                if (st.sp > 0) {
+                    // seac accent composition (deprecated in Type 2): the
+                    // base and accent glyphs this would compose are not
+                    // resolved in this slice, so the glyph draws nothing
+                    // rather than something wrong.
+                    st.failed = true;
+                    return false;
+                }
+                st.close_contour();
+                st.done = true;
+                return true;
+            }
+            case 12: { // two-byte escape
+                if (pc >= stop) return false;
+                const uint8_t esc = m_data[pc++];
+                switch (esc) {
+                    case 3: case 4: case 5: case 9: case 10: case 11: case 12:
+                    case 14: case 15: case 18: case 20: case 21: case 22:
+                    case 23: case 24: case 26: case 27: case 28: case 29: case 30: {
+                        flush_args();
+                        switch (esc) {
+                            case 3: if (na < 2) return false; st.push((args[na-1] != 0 && args[na-2] != 0) ? 1.0f : 0.0f); break;
+                            case 4: if (na < 2) return false; st.push((args[na-1] != 0 || args[na-2] != 0) ? 1.0f : 0.0f); break;
+                            case 5: if (na < 1) return false; st.push(args[na-1] == 0 ? 1.0f : 0.0f); break;
+                            case 9: if (na < 1) return false; st.push(std::fabs(args[na-1])); break;
+                            case 10: if (na < 2) return false; st.push(args[na-2] + args[na-1]); break;
+                            case 11: if (na < 2) return false; st.push(args[na-2] - args[na-1]); break;
+                            case 12: if (na < 2 || args[na-1] == 0) return false; st.push(args[na-2] / args[na-1]); break;
+                            case 14: if (na < 1) return false; st.push(-args[na-1]); break;
+                            case 15: if (na < 2) return false; st.push(args[na-2] == args[na-1] ? 1.0f : 0.0f); break;
+                            case 18: break; // drop
+                            case 20: if (na < 2) return false; st.trans[static_cast<int>(args[na-1]) & 31] = args[na-2]; break;
+                            case 21: if (na < 1) return false; st.push(st.trans[static_cast<int>(args[na-1]) & 31]); break;
+                            case 22: if (na < 4) return false; st.push(args[na-4] > args[na-3] ? args[na-2] : args[na-1]); break;
+                            case 23: st.random_push(); break;
+                            case 24: if (na < 2) return false; st.push(args[na-2] * args[na-1]); break;
+                            case 26: if (na < 1 || args[na-1] < 0) return false; st.push(std::sqrt(args[na-1])); break;
+                            case 27: if (na < 1) return false; st.push(args[na-1]); break; // dup
+                            case 28: if (na < 2) return false; st.push(args[na-1]); st.push(args[na-2]); break; // exch
+                            case 29: { if (na < 1) return false;
+                                const int i = static_cast<int>(args[na-1]);
+                                if (i < 0 || i >= na) return false;
+                                st.push(args[na - 1 - i]); break; } // index
+                            case 30: { if (na < 2) return false; // roll: n j — shift the top n entries up by j, wrapping
+                                const int n = static_cast<int>(args[na-2]);
+                                const int j = static_cast<int>(args[na-1]);
+                                if (n < 0 || n > na - 2) return false;
+                                if (n > 1 && j % n != 0) {
+                                    const int shift = ((j % n) + n) % n;
+                                    float rolled[64];
+                                    for (int i = 0; i < n; ++i) rolled[i] = args[na - 2 - n + ((i - shift + n) % n)];
+                                    for (int i = 0; i < na - 2 - n; ++i) st.push(args[i]);
+                                    for (int i = 0; i < n; ++i) st.push(rolled[i]);
+                                } else {
+                                    for (int i = 0; i < na - 2; ++i) st.push(args[i]);
+                                }
+                                break; }
+                            default: return false;
+                        }
+                        // Rebuild the stack for the operators that consumed
+                        // nothing: everything above pushed or left it empty.
+                        break;
+                    }
+                    case 0: break; // ignore
+                    case 34: { // hflex
+                        flush_args();
+                        if (na < 7) return false;
+                        const float x0 = st.x, y0 = st.y;
+                        const float dy2 = args[2];
+                        st.curve_to(x0 + args[0], y0,
+                                    x0 + args[0] + args[1], y0 + dy2,
+                                    x0 + args[0] + args[1] + args[3], y0);
+                        const float x1 = st.x, y1 = st.y;
+                        st.curve_to(x1 + args[4], y1,
+                                    x1 + args[4] + args[5], y1 - dy2,
+                                    x1 + args[4] + args[5] + args[6], y1);
+                        break;
+                    }
+                    case 35: { // flex
+                        flush_args();
+                        if (na < 13) return false;
+                        st.curve_to(st.x + args[0], st.y + args[1], st.x + args[2], st.y + args[3], st.x + args[4], st.y + args[5]);
+                        st.curve_to(st.x + args[6], st.y + args[7], st.x + args[8], st.y + args[9], st.x + args[10], st.y + args[11]);
+                        break;
+                    }
+                    case 36: { // hflex1
+                        flush_args();
+                        if (na < 9) return false;
+                        const float x0 = st.x, y0 = st.y;
+                        const float dy6 = -(args[1] + args[3] + args[7]);
+                        st.curve_to(x0 + args[0], y0 + args[1],
+                                    x0 + args[0] + args[2], y0 + args[1] + args[3],
+                                    x0 + args[0] + args[2] + args[4], y0);
+                        const float x1 = st.x, y1 = st.y;
+                        st.curve_to(x1 + args[5], y1,
+                                    x1 + args[5] + args[6], y1 + args[7],
+                                    x1 + args[5] + args[6] + args[8], y1 + dy6);
+                        break;
+                    }
+                    case 37: { // flex1
+                        flush_args();
+                        if (na < 11) return false;
+                        float sx = 0.0f, sy = 0.0f;
+                        for (int i = 0; i < 5; ++i) sx += args[2 * i];
+                        for (int i = 0; i < 5; ++i) sy += args[2 * i + 1];
+                        const bool horizontal = std::fabs(sx) > std::fabs(sy);
+                        const float dx6 = horizontal ? args[10] : -sx;
+                        const float dy6 = horizontal ? -sy : args[10];
+                        const float x0 = st.x, y0 = st.y;
+                        st.curve_to(x0 + args[0], y0 + args[1],
+                                    x0 + args[0] + args[2], y0 + args[1] + args[3],
+                                    x0 + args[0] + args[2] + args[4], y0 + args[1] + args[3] + args[5]);
+                        const float x1 = st.x, y1 = st.y;
+                        st.curve_to(x1 + args[6], y1 + args[7],
+                                    x1 + args[6] + args[8], y1 + args[7] + args[9],
+                                    x1 + args[6] + args[8] + dx6, y1 + args[7] + args[9] + dy6);
+                        break;
+                    }
+                    default:
+                        return false;
+                }
+                break;
+            }
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
+void TrueTypeFont::append_cff_glyph_edges(
+    uint16_t glyph_id,
+    float scale,
+    float baseline_y,
+    float a, float b, float c, float d,
+    float tx_units, float ty_units,
+    int depth,
+    std::vector<Edge>& edges_out
+) const {
+    if (depth > 8) return;
+    if (!m_cff_loaded || glyph_id >= m_cff_charstrings.count) return;
+
+    CffState st;
+    st.self = this;
+    st.a = a; st.b = b; st.c = c; st.d = d;
+    st.tx = tx_units; st.ty = ty_units;
+    st.scale = scale;
+    st.baseline_y = baseline_y;
+    if (!cff_exec(m_cff_charstrings.start(glyph_id), m_cff_charstrings.end(glyph_id), st, 0)) return;
+
+    for (auto& contour : st.contours) {
+        if (contour.size() < 2) continue;
+        if (contour.front() != contour.back()) {
+            contour.push_back(contour.front());
+        }
+        for (std::size_t e = 0; e + 1 < contour.size(); ++e) {
+            if (std::fabs(contour[e + 1].second - contour[e].second) > 1e-5f) {
+                edges_out.push_back(Edge{contour[e].first, contour[e].second,
+                                         contour[e + 1].first, contour[e + 1].second});
+            }
+        }
     }
 }
 
@@ -5756,7 +6796,8 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                 float font_size, int font_weight,
                                                                 int family_id, bool italic,
                                                                 bool kerning, bool visual_rtl,
-                                                                bool pre_reversed, int width_class) const {
+                                                                bool pre_reversed, int width_class,
+                                                                uint8_t ligature_flags) const {
     std::vector<ShapedGlyph> out;
     if (utf8_text.empty()) return out;
 
@@ -5782,6 +6823,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         std::shared_ptr<const TrueTypeFont> owner;
         bool shear{false};
         bool is_rtl{false};
+        bool has_devanagari{false};
         std::vector<uint32_t> cps;
         std::vector<uint32_t> byte_offsets;
         std::vector<ShapedGlyph> glyphs;
@@ -5934,8 +6976,12 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             }
         }
         // A sequence-selected face overrides the legacy RTL run heuristic.
+        // Default ignorables also remain on the selected face so unmapped
+        // controls (or fallback-only fonts) do not break shaping runs into
+        // separate `FaceRun`s and block ligatures or fallback hiding.
         if (!face && !runs.empty() && cur_face &&
             (is_join_control(cp) || is_variation_selector(cp) ||
+             is_default_ignorable(cp) ||
              (!has_subsets && sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
             face = cur_face;
             shear = cur_shear;
@@ -5961,6 +7007,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             cur_shear = shear;
             cur_rtl = rtl;
         }
+        if (sc == kTagDev2 && classify_codepoint_script(cp) == kTagDev2) runs.back().has_devanagari = true;
         runs.back().cps.push_back(matched_composite ? matched_composite : cp);
         runs.back().byte_offsets.push_back(cp_byte_offsets[k]);
         prev_script = sc;
@@ -5971,12 +7018,46 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
     }
 
     for (FaceRun& fr : runs) {
+        if (pre_reversed && visual_rtl && !fr.is_rtl && fr.cps.size() > 1u) {
+            // Reorder non-RTL directional override clusters visually BEFORE
+            // GSUB/GPOS so directional reversal breaks logical ligatures (e.g.
+            // `<bdo dir="rtl">AB</bdo>` -> `BA`, matching Chrome/HarfBuzz) while
+            // keeping non-ignorable combining marks and variation selectors
+            // attached to their base scalar (`467:226` `ab\u0301` -> `b\u0301a`).
+            std::vector<std::pair<std::size_t, std::size_t>> clusters;
+            std::size_t c = 0;
+            while (c < fr.cps.size()) {
+                std::size_t ce = c + 1u;
+                while (ce < fr.cps.size() &&
+                       !is_join_control(fr.cps[ce]) &&
+                       ((!is_default_ignorable(fr.cps[ce]) && is_grapheme_continuation(fr.cps[ce])) ||
+                        is_variation_selector(fr.cps[ce]))) {
+                    ++ce;
+                }
+                clusters.emplace_back(c, ce);
+                c = ce;
+            }
+            std::vector<uint32_t> rev_cps;
+            std::vector<uint32_t> rev_offs;
+            rev_cps.reserve(fr.cps.size());
+            rev_offs.reserve(fr.byte_offsets.size());
+            for (auto it = clusters.rbegin(); it != clusters.rend(); ++it) {
+                rev_cps.insert(rev_cps.end(),
+                               fr.cps.begin() + static_cast<std::ptrdiff_t>(it->first),
+                               fr.cps.begin() + static_cast<std::ptrdiff_t>(it->second));
+                rev_offs.insert(rev_offs.end(),
+                                fr.byte_offsets.begin() + static_cast<std::ptrdiff_t>(it->first),
+                                fr.byte_offsets.begin() + static_cast<std::ptrdiff_t>(it->second));
+            }
+            fr.cps = std::move(rev_cps);
+            fr.byte_offsets = std::move(rev_offs);
+        }
         const bool face_visual_rtl = visual_rtl && (!pre_reversed || fr.is_rtl);
         if (fr.face) {
             const float upem = static_cast<float>(fr.face->units_per_em());
             const float scale = (upem > 0.0f) ? (font_size / upem) : 0.0f;
             const std::vector<TrueTypeFont::PositionedGlyph> positioned =
-                fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl);
+                fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags);
             fr.glyphs.reserve(positioned.size());
             for (const TrueTypeFont::PositionedGlyph& pg : positioned) {
                 ShapedGlyph shaped;
@@ -6000,11 +7081,12 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             std::vector<std::pair<uint32_t, uint32_t>> vis;
             vis.reserve(fr.cps.size());
             for (std::size_t idx = 0; idx < fr.cps.size(); ++idx) {
-                if (!is_join_control(fr.cps[idx]) && !is_variation_selector(fr.cps[idx])) {
+                if (!is_join_control(fr.cps[idx]) && !is_variation_selector(fr.cps[idx]) &&
+                    !is_default_ignorable(fr.cps[idx])) {
                     vis.emplace_back(fr.cps[idx], fr.byte_offsets[idx]);
                 }
             }
-            if (visual_rtl && (pre_reversed || fr.is_rtl) && vis.size() > 1u) {
+            if (visual_rtl && fr.is_rtl && vis.size() > 1u) {
                 std::reverse(vis.begin(), vis.end());
             }
             for (const auto& [cp, byte_off] : vis) {
@@ -6016,29 +7098,6 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 shaped.advance = std::max(1.0f, font_size * 0.55f);
                 fr.glyphs.push_back(shaped);
             }
-        }
-        if (pre_reversed && visual_rtl && !fr.is_rtl && fr.face && fr.glyphs.size() > 1u) {
-            std::vector<std::pair<std::size_t, std::size_t>> clusters;
-            std::size_t c = 0;
-            while (c < fr.glyphs.size()) {
-                if (fr.glyphs[c].is_mark) {
-                    clusters.emplace_back(c, c + 1u);
-                    ++c;
-                    continue;
-                }
-                std::size_t ce = c + 1u;
-                while (ce < fr.glyphs.size() && fr.glyphs[ce].is_mark) ++ce;
-                clusters.emplace_back(c, ce);
-                c = ce;
-            }
-            std::vector<ShapedGlyph> reordered;
-            reordered.reserve(fr.glyphs.size());
-            for (auto it = clusters.rbegin(); it != clusters.rend(); ++it) {
-                reordered.insert(reordered.end(),
-                                 fr.glyphs.begin() + static_cast<std::ptrdiff_t>(it->first),
-                                 fr.glyphs.begin() + static_cast<std::ptrdiff_t>(it->second));
-            }
-            fr.glyphs = std::move(reordered);
         }
     }
 
@@ -6082,10 +7141,11 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                bool italic, bool kerning,
                                                                bool visual_rtl,
                                                                bool pre_reversed,
-                                                               int width_class) const {
+                                                               int width_class,
+                                                               uint8_t ligature_flags) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                      visual_rtl, pre_reversed, width_class);
+                      visual_rtl, pre_reversed, width_class, ligature_flags);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -6134,12 +7194,13 @@ float FontRenderer::advance_in_family(uint32_t codepoint, float font_size, int f
 
 float FontRenderer::measure_text(std::string_view utf8_text, float font_size, int font_weight,
                                  std::string_view css_family, bool italic, bool kerning,
-                                 int width_class) {
+                                 int width_class, bool visual_rtl, bool pre_reversed,
+                                 uint8_t ligature_flags) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   true, false, width_class);
+                   visual_rtl, pre_reversed, width_class, ligature_flags);
     float total = 0.0f;
     for (const ShapedGlyph& sg : shaped) {
         total += sg.advance;
@@ -6189,7 +7250,8 @@ void FontRenderer::draw_text(
     bool kerning,
     bool visual_rtl,
     bool pre_reversed,
-    int width_class
+    int width_class,
+    uint8_t ligature_flags
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -6226,7 +7288,7 @@ void FontRenderer::draw_text(
     // ink agree to the pixel.
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed, width_class);
+                   visual_rtl, pre_reversed, width_class, ligature_flags);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
         const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight);
         if (g.width > 0 && g.height > 0) {

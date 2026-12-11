@@ -47,6 +47,11 @@ struct PseudoClass {
     /// `::backdrop`. Selectors 4 §17 counts a pseudo-element as a type
     /// selector, where every pseudo-class is a class.
     bool is_pseudo_element{false};
+    /// For `:host(arg)`: the specificity of `arg`, packed as the script
+    /// matcher packs it (ids * 1000000 + classes * 1000 + tags). CSS Shadow 1
+    /// §3.1: the specificity of `:host()` is that of a pseudo-class plus the
+    /// specificity of its argument. 0 for every other pseudo-class.
+    long argument_specificity{0};
 };
 
 struct AttributeMatch {
@@ -79,6 +84,12 @@ struct SimpleSelector {
         for (const auto& pc : pseudo_classes) {
             if (pc.is_pseudo_element) s.tags += 1;
             else if (pc.name != "where") s.classes += 1;
+            if (pc.argument_specificity > 0) {
+                const long packed = pc.argument_specificity;
+                s.ids += static_cast<int>(packed / 1000000L);
+                s.classes += static_cast<int>((packed / 1000L) % 1000L);
+                s.tags += static_cast<int>(packed % 1000L);
+            }
         }
         if (!tag_name.empty() && tag_name != "*") s.tags += 1;
         return s;

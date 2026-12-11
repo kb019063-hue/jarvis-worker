@@ -66,6 +66,7 @@ void BytecodeCompiler::compile_binding(const std::string& name, JsDeclKind kind)
     // has to update the parameter rather than shadow it.
     const int slot = resolve_local(name);
     if (kind == JsDeclKind::Var && slot == -1) {
+        reject_enclosing_local(name);
         size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(name));
         emit_opcode(OpCode::OpSetGlobal);
         emit_byte(static_cast<uint8_t>(name_idx));
@@ -376,6 +377,12 @@ void BytecodeCompiler::instantiate_scope_lexicals(
         emit_opcode(OpCode::OpMarkTDZ);
         emit_byte(static_cast<uint8_t>(slot));
     }
+    const size_t saved_pending = m_pending_locals.size();
+    for (const FunctionDeclStmt* fn_decl : functions) {
+        if (fn_decl && fn_decl->fn && !fn_decl->fn->name.empty()) {
+            m_pending_locals.push_back(fn_decl->fn->name);
+        }
+    }
     for (const FunctionDeclStmt* fn_decl : functions) {
         if (!fn_decl || !fn_decl->fn) continue;
         emit_function_value(*fn_decl->fn);
@@ -398,6 +405,7 @@ void BytecodeCompiler::instantiate_scope_lexicals(
         }
         m_hoisted_functions.push_back(fn_decl);
     }
+    m_pending_locals.resize(saved_pending);
 }
 
 void BytecodeCompiler::emit_local_get(int slot, const std::string& name) {
@@ -430,7 +438,8 @@ void BytecodeCompiler::emit_local_set(int slot, const std::string& name) {
     }
 }
 
-void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::string* name_hint) {
+void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::string* name_hint,
+                                           bool is_function_expr) {
     if (m_catch_depth || m_finalizer_depth) {
         throw std::runtime_error("A function in catch or finally is not supported by the bytecode compiler");
     }
@@ -440,6 +449,10 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
         node.name.empty() ? "__anon__" : node.name, static_cast<int>(params.size()));
     BytecodeCompiler sub_compiler(sub_fn);
     sub_compiler.m_is_function = true;
+    sub_compiler.m_parent = this;
+    if (is_function_expr && !node.name.empty()) {
+        sub_compiler.m_self_expr_name = node.name;
+    }
 
     for (const auto& p : params) {
         sub_compiler.add_local(p);
@@ -484,12 +497,50 @@ int BytecodeCompiler::resolve_local(const std::string& name) {
     return -1;
 }
 
+int BytecodeCompiler::resolve_var_local(const std::string& name) const {
+    for (int i = static_cast<int>(m_locals.size()) - 1; i >= 0; --i) {
+        if (m_locals[i].depth == 0 && m_locals[i].name == name) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void BytecodeCompiler::reject_enclosing_local(const std::string& name) const {
+    if (name.empty()) return;
+    if (!m_self_expr_name.empty() && m_self_expr_name == name) {
+        throw std::runtime_error("Named function expression self-references are not supported by the bytecode compiler");
+    }
+    for (const BytecodeCompiler* p = m_parent; p; p = p->m_parent) {
+        if (!p->m_self_expr_name.empty() && p->m_self_expr_name == name) {
+            throw std::runtime_error("Closures over enclosing local bindings are not supported by the bytecode compiler");
+        }
+        for (const auto& local : p->m_locals) {
+            if (!local.name.empty() && local.name == name) {
+                throw std::runtime_error("Closures over enclosing local bindings are not supported by the bytecode compiler");
+            }
+        }
+        for (const auto& pending : p->m_pending_locals) {
+            if (pending == name) {
+                throw std::runtime_error("Closures over enclosing local bindings are not supported by the bytecode compiler");
+            }
+        }
+    }
+}
+
 std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* program) {
     // The parser collects script-scoped var names even inside skipped blocks
     // and empty loops. They must exist before checked global reads run.
     if (!m_is_function) {
-        if (const auto* script = dynamic_cast<const Program*>(program))
+        if (const auto* script = dynamic_cast<const Program*>(program)) {
             m_function->global_vars = script->var_names;
+            for (const auto& name : script->annex_b_var_names) {
+                if (std::find(m_function->global_vars.begin(), m_function->global_vars.end(), name) ==
+                    m_function->global_vars.end()) {
+                    m_function->global_vars.push_back(name);
+                }
+            }
+        }
     }
     // A script whose last statement is not an expression must still return
     // its accumulated completion, including in either arm of a try. Functions
@@ -1087,6 +1138,31 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
     } else if (auto fn_decl = dynamic_cast<const FunctionDeclStmt*>(stmt)) {
         if (std::find(m_hoisted_functions.begin(), m_hoisted_functions.end(), fn_decl) !=
             m_hoisted_functions.end()) {
+            if (fn_decl->annex_b_hoist && fn_decl->fn && !fn_decl->fn->name.empty()) {
+                const std::string& name = fn_decl->fn->name;
+                const int block_slot = resolve_local(name);
+                if (block_slot != -1) {
+                    emit_local_get(block_slot, name);
+                    if (m_is_function) {
+                        const int var_slot = resolve_var_local(name);
+                        if (var_slot != -1) {
+                            emit_opcode(OpCode::OpSetLocal);
+                            emit_byte(static_cast<uint8_t>(var_slot));
+                            emit_opcode(OpCode::OpPop);
+                        } else {
+                            emit_opcode(OpCode::OpPop);
+                        }
+                    } else {
+                        size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(name));
+                        if (name_idx > 255) {
+                            throw std::runtime_error("Too many constants in one chunk (>255)");
+                        }
+                        emit_opcode(OpCode::OpSetGlobal);
+                        emit_byte(static_cast<uint8_t>(name_idx));
+                        emit_opcode(OpCode::OpPop);
+                    }
+                }
+            }
             return;
         }
         const FunctionNode& node = *fn_decl->fn;
@@ -1337,6 +1413,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         if (local_slot != -1) {
             emit_local_get(local_slot, id->name);
         } else {
+            reject_enclosing_local(id->name);
             size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
             emit_opcode(quiet_unresolvable ? OpCode::OpGetGlobal : OpCode::OpGetGlobalChecked);
             emit_byte(static_cast<uint8_t>(name_idx));
@@ -1402,6 +1479,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 if (local_slot != -1) {
                     emit_local_get(local_slot, id_target->name);
                 } else {
+                    reject_enclosing_local(id_target->name);
                     size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id_target->name));
                     emit_opcode(OpCode::OpGetGlobalChecked);
                     emit_byte(static_cast<uint8_t>(name_idx));
@@ -1418,6 +1496,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             if (local_slot != -1) {
                 emit_local_set(local_slot, id_target->name);
             } else {
+                reject_enclosing_local(id_target->name);
                 size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id_target->name));
                 emit_opcode(OpCode::OpSetGlobal);
                 emit_byte(static_cast<uint8_t>(name_idx));
@@ -1486,6 +1565,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 if (slot != -1) {
                     emit_local_get(slot, id->name);
                 } else {
+                    reject_enclosing_local(id->name);
                     size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
                     emit_opcode(OpCode::OpGetGlobalChecked);
                     emit_byte(static_cast<uint8_t>(name_idx));
@@ -1504,6 +1584,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             if (slot != -1) {
                 emit_local_set(slot, id->name);
             } else {
+                reject_enclosing_local(id->name);
                 size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
                 emit_opcode(OpCode::OpSetGlobal);
                 emit_byte(static_cast<uint8_t>(name_idx));
@@ -1685,7 +1766,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
     } else if (dynamic_cast<const YieldExpr*>(expr)) {
         throw std::runtime_error("Yield compiled via AST interpreter");
     } else if (auto fn_expr = dynamic_cast<const FunctionExpr*>(expr)) {
-        emit_function_value(*fn_expr->fn, name_hint);
+        emit_function_value(*fn_expr->fn, name_hint, /*is_function_expr=*/true);
     } else if (auto tle = dynamic_cast<const TemplateLiteralExpr*>(expr)) {
         size_t empty_idx = m_function->chunk.add_constant(JsValue::make_string(""));
         emit_opcode(OpCode::OpConstant);
@@ -1709,8 +1790,12 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         // Stack: the tag, then the strings array with `raw` hidden, then the
         // substitution values — the shape OpCall reads backwards.
         compile_expr(tte->tag.get());
-        for (const auto& s : tte->cooked) {
-            emit_constant(JsValue::make_string(s));
+        for (size_t i = 0; i < tte->cooked.size(); ++i) {
+            if (i < tte->cooked_invalid.size() && tte->cooked_invalid[i]) {
+                emit_opcode(OpCode::OpUndefined);
+            } else {
+                emit_constant(JsValue::make_string(tte->cooked[i]));
+            }
         }
         emit_opcode(OpCode::OpNewArray);
         emit_byte(static_cast<uint8_t>(tte->cooked.size()));

@@ -39,12 +39,18 @@
 #                                        main and they still give the lot's tree (an agent that only
 #                                        merged main into its branch)
 #   tools/watch/watch.sh wait [SECONDS]  `lot` every 20 s, until it is not 4 or the time is up; a look
-#   tools/watch/watch.sh land [last]     merge each pull request of the lot as it is, in number order.
-#                                        `last`: the watch's own merge follows, so no merge starts a
-#                                        run on main, and the tree to reach is $STATE/lot.asis.
-#                                        6, and nothing merged: GitHub refuses one of them (a rule
-#                                        the person set on main). `last`, of a lot of which `alone`
-#                                        said no: landed, and "ask GitHub now" (`endcheck W`)
+#   tools/watch/watch.sh land [last]     the lot is landed: every member is asked about, the gate is
+#                                        opened, the text of each merge is written, and the FIRST
+#                                        MERGE IS PRINTED. It merges nothing: a merge is the
+#                                        session's own command (`gh pr merge N ...`, alone, its
+#                                        output not redirected), and `merged N` after it prints the
+#                                        next. `last`: the watch's own merge follows, so no merge
+#                                        starts a run on main, and the tree to reach is
+#                                        $STATE/lot.asis. 6, and nothing to merge: GitHub refuses
+#                                        one of them (a rule the person set on main, or the gate
+#                                        stays shut). `last`, of a lot of which `alone` said no:
+#                                        `merged` of its last member says "ask GitHub now"
+#                                        (`endcheck W`)
 #   tools/watch/watch.sh between COMMIT [TO]   what was merged into main since COMMIT (the merge that
 #                                        ended the last watch) and up to TO (main as it is), by
 #                                        whoever merged it. Asked when a watch begins, before its
@@ -63,8 +69,9 @@
 #                                        head merge to the head's tree; every job passed on the head;
 #                                        GitHub says it can merge #N; nothing is finished and waiting.
 #                                        0 yes; 1 no, with a line that begins NO for each
-#   tools/watch/watch.sh once N          #N is green with main in its head and no lot is in test:
-#                                        merge it at once
+#   tools/watch/watch.sh once N          #N is green with main in its head and no lot is in test: it
+#                                        can be merged at once. Checks, the gate, the text, and the
+#                                        merge is printed for the session to run; then `merged N`
 #   tools/watch/watch.sh taken HH:MM     a "taken" note in each pull request of the lot, a board line
 #                                        (3, and nothing sent, when one of them is no longer open at
 #                                        the head it was taken at: the lot is not in test)
@@ -112,6 +119,16 @@
 #   tools/watch/watch.sh rule            what rule GitHub has on main, read back, and what in it would
 #                                        stop a merge or a lot (tools/watch/rule.py; 0 as asked for,
 #                                        1 none, 3 something to change)
+#   tools/watch/watch.sh merged N        after each merge `land` or `once` printed and the session ran
+#                                        (a merge is the session's own command, never this script's):
+#                                        what became of #N, and the next merge, or that main has the
+#                                        lot's tree. 4 when #N is not merged at the lot's head
+#   tools/watch/watch.sh gate N [N...]   open the gate for #N at the head it has now: the status
+#                                        "Lands through a watch", which the rule on main can ask for
+#                                        and the workflow on main posts when this asks (tools/ci/gate.py).
+#                                        For the watch's own pull request, right before its merge and
+#                                        before `off`; `land` and `once` ask by themselves. 6 when the
+#                                        rule asks for it and it did not open
 #   tools/watch/watch.sh off "what it did"   the watch has ended: the status comment says OFF, and
 #                                        nothing here writes a beat after it
 #   tools/watch/watch.sh notits N        #N's own run failed and its change is not why (read
@@ -149,7 +166,19 @@ BOARD="${CHECK_PR_BOARD:-$(timeout 30 gh pr list --state open --limit 100 --json
 # GitHub reported CLEAN. Counted all together they were "not green" here for
 # good, and on the head of a lot the same would have read as a job that
 # failed. (tools/watch/takeable_test.sh asks this of what GitHub answered.)
-RUNS_JQ='[.check_runs | group_by(.name)[] | max_by(.id) | "\(.status)/\(.conclusion)"] | group_by(.) | map("\(.[0]) x\(length)") | join(", ")'
+#
+# "Came last" is the later run, and not the higher number of a check run.
+# Until 8 December 2026 this took the highest `.id` of each name. On #941's
+# head (`87b2743`) a short run was cancelled three seconds into it by the
+# full one, and GitHub wrote six of the cancelled run's `skipped` records
+# after the full run's jobs had theirs, so they had the higher numbers:
+# "16 passed, 6 skipped" where all 22 had passed. `between` took that for a
+# merge on the short run, the landing session wrote
+# `#941 was merged against a rule` at 12:55, and the report to the person
+# named its agent for it. The agent said at 20:11 what had happened; the
+# line was taken back at 22:50. A check run names its suite, one suite a
+# run, and the later run has the higher suite: that is asked first now.
+RUNS_JQ='[.check_runs | group_by(.name)[] | max_by([.check_suite.id, .id]) | "\(.status)/\(.conclusion)"] | group_by(.) | map("\(.[0]) x\(length)") | join(", ")'
 runs_of() {  # runs_of FULLSHA -> "completed/success x12" and the like
   timeout 30 gh api "repos/$R/commits/$1/check-runs?per_page=100" --jq "$RUNS_JQ"
 }
@@ -177,6 +206,117 @@ green() {  # green FULLSHA: `whole`, or the short run of a pull request passed (
   local runs; runs="$(runs_of "$1")"
   [[ "$runs" =~ ^completed/success\ x([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -ge 10 ] && return 0
   [[ "$runs" =~ ^completed/skipped\ x([0-9]+),\ completed/success\ x([0-9]+)$ ]] && [ "${BASH_REMATCH[2]}" -ge 2 ]
+}
+# The gate (tools/ci/gate.py says what it is, and what it is not): the commit
+# status "$GATE" on a head. The rule on main can ask for it, no run of a pull
+# request gives it, and no session's token may post it: the workflow
+# landing.yml on main does, when this sends the repository the event it
+# listens for, with this session's name and the heads. So GitHub itself
+# refuses a merge that is not a watch's (#1004 and #1014 were merged by their
+# agent on 10 December 2026, under two watches, with the tool's "do not
+# merge" printed above the command).
+#
+# Asked for whether the rule wants it or not: before the person had added
+# it to the rule (it is the person's to add: tools/watch/rule.py says where)
+# every lot opened it all the same, so that what the rule would hang on had
+# been seen to work. Only when the rule wants it does a gate that stays shut
+# stop a merge.
+GATE="Lands through a watch"
+gate_wanted() {  # the rule on main asks for the gate's status: GitHub merges no head without it
+  [ "$(timeout 30 gh api "repos/$R/rules/branches/main" --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] | index("'"$GATE"'") != null' 2>/dev/null)" = "true" ]
+}
+gate_has() {  # gate_has FULLSHA: the gate is open for this head (of the statuses of a commit the newest of a name counts, and is listed first)
+  [ "$(timeout 30 gh api "repos/$R/commits/$1/statuses?per_page=100" --jq '[.[] | select(.context == "'"$GATE"'")][0].state' 2>/dev/null)" = "success" ]
+}
+gate_said() {  # gate_said FULLSHA -> what the gate wrote on this head when it opened ("Lander's watch lands #1038 at b55346f now (20:55:58 UTC). Nobody else merges it."), or nothing
+  timeout 30 gh api "repos/$R/commits/$1/statuses?per_page=100" --jq '[.[] | select(.context == "'"$GATE"'" and .state == "success")][0].description // empty' 2>/dev/null
+}
+gate_missing() {  # gate_missing N:FULLSHA... -> those of them the gate is not open for
+  local p out=""
+  for p in "$@"; do gate_has "${p#*:}" || out="$out $p"; done
+  echo $out
+}
+gate_open() {  # gate_open SECONDS N:FULLSHA...: ask for the gate to open for these heads and wait that long.
+               # 0 open for all; 1 refused (why is printed); 2 no answer in time; 3 the request could not be sent
+  local limit="$1"; shift
+  local need said line start i=0 id="" st="" job
+  need="$(gate_missing "$@")"
+  said="$(echo "$*" | sed -E 's/([0-9]+):([0-9a-f]{7})[0-9a-f]*/#\1 \2/g; s/ #/, #/g')"
+  [ -n "$need" ] || { echo "the gate: open already for $said"; return 0; }
+  said="$(echo "$need" | sed -E 's/([0-9]+):([0-9a-f]{7})[0-9a-f]*/#\1 \2/g; s/ #/, #/g')"
+  # The line is the title of the run that answers (landing.yml, `run-name`): by it this finds its own run.
+  line="$NAME opens $said ($(date -u '+%H:%M:%S'))"
+  jq -n --arg name "$NAME" --arg heads "$need" --arg line "$line" '{event_type: "landing", client_payload: {name: $name, heads: $heads, line: $line}}' \
+    | timeout 30 gh api -X POST "repos/$R/dispatches" --input - > "$STATE/gate.out" 2>&1 \
+    || { echo "the gate: the request could not be sent: $(tail -1 "$STATE/gate.out" | cut -c1-160)"; return 3; }
+  start="$(date +%s)"
+  while :; do
+    sleep "${GATE_PAUSE:-5}"; i=$((i + 1))
+    if [ -z "$(gate_missing $need)" ]; then echo "the gate: open for $said, $(( $(date +%s) - start )) s after it was asked for"; return 0; fi
+    if [ $((i % 3)) -eq 0 ]; then
+      # A run that has ended and left a head without the status refused it: a refusal fails no job
+      # (the run belongs to main's head, and a failed job there reads as a broken main), it is an
+      # annotation of a job that passed.
+      read -r id st <<< "$(timeout 30 gh api "repos/$R/actions/runs?event=repository_dispatch&per_page=20" --jq '[.workflow_runs[] | select(.display_title == "The gate: '"$line"'")][0] | "\(.id) \(.status)"' 2>/dev/null)"
+      if [ "$st" = "completed" ]; then
+        sleep "${GATE_PAUSE:-5}"
+        if [ -z "$(gate_missing $need)" ]; then echo "the gate: open for $said, $(( $(date +%s) - start )) s after it was asked for"; return 0; fi
+        echo "the gate stays shut for $said (run $id of landing.yml):"
+        for job in $(timeout 30 gh api "repos/$R/actions/runs/$id/jobs" --jq '.jobs[].id' 2>/dev/null); do
+          # Its own lines are the errors; a runner's warnings are annotations too (on 10 December 2026 the
+          # first refusal was printed with "Node.js 20 is deprecated ..." above it, which is actions/checkout's).
+          timeout 30 gh api "repos/$R/check-runs/$job/annotations" --jq '.[] | select(.annotation_level == "failure") | "   " + .message' 2>/dev/null
+        done
+        return 1
+      fi
+    fi
+    if [ $(( $(date +%s) - start )) -ge "$limit" ]; then
+      echo "the gate: no answer $limit s after it was asked for $said$([ -n "$id" ] && [ "$id" != null ] && echo " (run $id is $st)"): GitHub is late with the run of landing.yml, or main has no such workflow"
+      return 2
+    fi
+  done
+}
+gate_for() {  # gate_for N:FULLSHA...: before a merge. 0 go on; 6 stop, and nothing is merged
+  if gate_wanted; then
+    gate_open "${GATE_WAIT:-600}" "$@" && return 0
+    echo "STOP, nothing merged: the rule on main asks for the status \"$GATE\" on a head, and it did not come (above). The same command asks again. If it stays shut for a lot whose run passed, nothing lands: write it for Lander and in the reply to the person, who can take the check out of the rule (tools/watch/rule.py says where)"
+    return 6
+  fi
+  gate_open "${GATE_WAIT:-150}" "$@" \
+    || echo "the gate did not open, and the rule on main does not ask for it yet: going on without it. Write what is printed above for Lander (\`for Lander:\` on the board)"
+  return 0
+}
+github_says_open() {  # github_says N, after the gate was opened for it: GitHub takes some seconds to count a new status
+  local s i
+  for i in 1 2 3 4 5 6 7 8; do
+    s="$(github_says "$1")"
+    [ "$s" = "BLOCKED" ] || break
+    sleep "${GATE_PAUSE:-5}"
+  done
+  echo "$s"
+}
+next_of_queue() {  # the first merge of $STATE/land/queue that `merged` has not seen made: "N FULLSHA --merge|--squash BODYFILE"
+  local n rest
+  while read -r n rest; do
+    grep -qx "$n" "$STATE/land/done" 2>/dev/null || { echo "$n $rest"; return 0; }
+  done < "$STATE/land/queue"
+}
+next_merge() {  # print the merge the session runs next; 7 when main with the last member would not be the lot's tree
+  local n full how body kind head main7 want t left
+  read -r n full how body <<< "$(next_of_queue)"
+  [ -n "$n" ] || return 0
+  read -r kind head main7 want <<< "$(cat "$STATE/land/kind")"
+  left="$(grep -c . "$STATE/land/queue")"; t="$(grep -c . "$STATE/land/done" 2>/dev/null)"; left=$(( left - ${t:-0} ))
+  if [ "$kind" = "lot" ] && [ "$left" -eq 1 ]; then
+    # The last of the lot: main with it is the tree the lot's run passed on, or nothing more is merged.
+    timeout 30 git fetch -q origin main
+    t="$(git merge-tree --write-tree origin/main "$full" | head -1)"
+    [ "$t" = "$want" ] || { echo "STOP before #$n: main with it gives ${t:0:12}, the lot's tree is ${want:0:12}"; return 7; }
+  fi
+  date +%s > "$STATE/land/printed"
+  echo "the gate is open and GitHub has nothing against it. Run this now, as a command of its own: nothing after it, its output not redirected (\`cd\` before it with && is all that may stand in front). If more than five minutes pass before you can run it (a turn that ended, a session that paused), do not run it: \`land\` again first, which looks at the lot and at main once more. For as long as it has not been run, the gate stands open for that head."
+  echo "  gh pr merge $n $how --match-head-commit $full --body-file $body"
+  echo "then: tools/watch/watch.sh merged $n$([ "$left" -gt 1 ] && echo "   ($((left - 1)) more of this lot after it)")"
 }
 came_back_without_a_run() {  # came_back_without_a_run N FULLSHA
   # AGENTS.md, "Working together", point 4: a pull request that went back for
@@ -251,7 +391,9 @@ ruled_out() {  # ruled_out N FULLSHA [STATE]: GitHub refuses to merge #N as it i
   case "$gs" in
     BLOCKED)
       runs="$(runs_of "$2")"
-      if green "$2"; then
+      if green "$2" && gate_wanted && ! gate_has "$2"; then
+        WHY="GitHub reports BLOCKED and the run on its head ${2:0:7} passed: the rule on main asks for the status \"$GATE\" as well, which \`land\`, \`once\` and \`gate N\` get right before a merge (tools/ci/gate.py). Nothing is wrong with the pull request"
+      elif green "$2"; then
         WHY="GitHub reports BLOCKED though the run on its head ${2:0:7} passed: the rule on main wants something that run does not give (\`gh pr checks $1 --required\` shows what). The person has to be told"
       elif [[ "$runs" == *in_progress* || "$runs" == *queued* || "$runs" == *pending* ]]; then
         WHY="GitHub reports BLOCKED: the rule on main wants a passed run on its head ${2:0:7}, and that run is still going (${runs:0:90}). Wait for it"
@@ -415,8 +557,62 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
 # is a draft. Asked by `build`, `lot`, `rehead` and `land`.
 MEMBER_JQ='"\(.state) \(.headRefOid) \(if (.isDraft or (.title | test("^WIP"))) then "WIP" else "finished" end)"'
 member_now() { timeout 30 gh pr view "$1" --json state,headRefOid,title,isDraft --jq "$MEMBER_JQ"; }
+unread_about() {  # unread_about SINCE N...: status 8, and the lines, when another wrote of #N since then (epoch seconds) and this session has not answered
+  # On 11 December 2026 the landing session merged #1050 and #994 sixteen
+  # and seven minutes after Junco had written on the board, under "URGENT
+  # for Lander", that each loses lines main has right, with the page. The
+  # lot's run was green, `land` asked the gate and GitHub, and nobody asked
+  # the board: the session had not read it since the lot was pushed. So
+  # `land` and `once` ask it. Whatever another wrote since then, on the
+  # board where it names #N and in #N itself, is printed, and nothing is
+  # merged until this session has written after it, on the board or in
+  # #N, a line that names #N (what it read, and why #N stays), or has
+  # built the lot without #N. What `taken` writes by itself is no answer.
+  local since="$1" iso n where rows at id body theirs mine lines bad=0; shift
+  iso="$(date -u -d "@$since" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)" || { echo "STOP, nothing merged: no hour to read the board from ('$since')"; return 8; }
+  for n in "$@"; do
+    theirs=""; mine=""; lines=""
+    for where in $BOARD $n; do
+      rows="$(timeout 40 gh api "repos/$R/issues/$where/comments?since=$iso&per_page=100" \
+        --jq ".[] | select(.created_at >= \"$iso\") | [.created_at, (.id | tostring), (.body | gsub(\"[\\n\\r\\t]\"; \" \") | .[0:300])] | @tsv" 2>/dev/null)" \
+        || { echo "STOP, nothing merged: what was written in #$where since $iso could not be read. Ask again: \`land\`"; return 8; }
+      [ "$(printf '%s\n' "$rows" | grep -c .)" -lt 100 ] \
+        || { echo "STOP, nothing merged: a hundred comments or more in #$where since $iso, more than this reads. Read #$where yourself, build the lot again (\`full\`), and \`land\` then"; return 8; }
+      while IFS=$'\t' read -r at id body; do
+        [ -n "$at" ] || continue
+        # On the board a line is about #N when it names it; in #N every line is.
+        if [ "$where" != "$n" ]; then printf '%s' "$body" | grep -Eq "#$n([^0-9]|\$)" || continue; fi
+        case "$body" in
+          "$NAME: #$n is taken, as it is at head"*|"$NAME: #$n is carried, at head"*|"$NAME: lot of "*" UTC: "*) ;;
+          "$NAME:"*) [[ "$at" > "$mine" ]] && mine="$at" ;;
+          *) [[ "$at" > "$theirs" ]] && theirs="$at"
+             lines="$lines$at #$where, comment $id: $body"$'\n' ;;
+        esac
+      done <<< "$rows"
+    done
+    [ -n "$theirs" ] || continue
+    [[ "$mine" > "$theirs" ]] && continue
+    bad=$((bad + 1))
+    echo "#$n: written since the lot was pushed, and not answered by $NAME:"
+    printf '%s' "$lines" | while IFS= read -r row; do [[ "${row%% *}" > "$mine" ]] && echo "   ${row:11:8} UTC ${row#* }"; done
+  done
+  [ "$bad" -eq 0 ] && return 0
+  echo "STOP, nothing merged: read each of these whole, where it stands. Then either the lot is built again without the pull request (\`full\` with the others), or you write in it what you read and why it stays (\`watch.sh answer N \"...\"\`), and \`land\` again. The lot's run says that it builds and that the suites pass; what a page loses with it, only whoever tried it knows."
+  return 8
+}
 note() {  # note N FILE -> "#N COMMENTID"
-  local url; url="$(timeout 40 gh pr comment "$1" --body-file "$2" 2>&1 | tail -1)"
+  # Every comment here comes from one account, so a note with no name at its
+  # head is nobody's, and tools/watch/record.py takes it for the answer of
+  # the agent it was written to. On 8 December 2026 seven notes went out so,
+  # and the record called the lines in #940 and #944 answered: by the
+  # landing session's own notes. The name is put there when the file has not
+  # got it.
+  local file="$2" url
+  if [ "$(head -c "$(( ${#NAME} + 1 ))" "$file")" != "$NAME:" ]; then
+    mkdir -p "$STATE/land"; file="$STATE/land/named$1.md"
+    { printf '%s: ' "$NAME"; cat "$2"; } > "$file"
+  fi
+  url="$(timeout 40 gh pr comment "$1" --body-file "$file" 2>&1 | tail -1)"
   echo "#$1 ${url##*-}"
 }
 open_ones() {  # "N FULLSHA fin|WIP|WIP-no-draft|draft MERGEABLE..." of every open pull request that is a claim
@@ -489,8 +685,27 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
   # watch is on. The two of 28 November stood 91 seconds and three minutes
   # and a half. A look costs one answer of GitHub's and one write.
   if [ "${1:-}" = "due" ] && [ -n "$last" ] && [ $((now - last)) -lt "${WATCH_BEAT_SECONDS:-60}" ]; then return 0; fi
-  if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" > "$STATE/beat.out" 2>&1; then echo "$now" > "$STATE/beat.at"
-  else echo "the beat failed: $(tail -1 "$STATE/beat.out" | cut -c1-200)" >&2; fi
+  # --name: until 8 December 2026 the status was written under check_pr.py's
+  # own default, "Lander", whatever WATCH_NAME said, so a second landing
+  # session would have signed the first one's name, and check_pr.py could
+  # not have told the two apart.
+  if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" --name "$NAME" > "$STATE/beat.out" 2>&1; then echo "$now" > "$STATE/beat.at"
+  else
+    echo "the beat failed: $(tail -1 "$STATE/beat.out" | cut -c1-200)" >&2
+    # Two landing sessions since 8 December 2026 (docs/rules/landing.md).
+    # check_pr.py writes no status under one name while the other's watch
+    # is on. Until that evening this function said "the beat failed" in one
+    # line and went on, so `full` and `land` under the second name would
+    # have built and merged a lot beside a watch that knew nothing of it.
+    # It stops here now, and with it every command that begins with the
+    # beat but `cands`, which only reads. `note`, `why`, `between` and
+    # tools/watch/try.sh do not begin with it: they are what is done beside
+    # the other's watch.
+    if grep -q "'s watch is on until .*one watch at a time holds" "$STATE/beat.out"; then
+      echo "$NAME: this is not your watch, so nothing is built, sent back or merged under it (\`$cmd\` did nothing). \`cands\`, \`note\`, \`why\`, \`between\` and tools/watch/try.sh are yours beside it" >&2
+      [ "$cmd" = "cands" ] || exit 8
+    fi
+  fi
   # What the look found on the board that is not the watch's own (a status
   # somebody else wrote under it): said every time, to be dealt with.
   grep '^!!' "$STATE/beat.out" >&2
@@ -505,7 +720,7 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
-case "$cmd" in cands|lot|full|land|taken|landed|sendback) beat due ;; esac
+case "$cmd" in cands|lot|full|land|taken|landed|sendback|once|gate|merged) beat due ;; esac
 case "$cmd" in
 hour)
   # The hour a watch ends at: `start` asks this before anything else.
@@ -976,14 +1191,26 @@ Agent: $NAME"
   [ "$(git log -1 --format=%B | grep -c 'skip ci')" = "0" ] || { bad=1; echo "the head commit's message holds the mark: no run would start"; }
   [ $bad -eq 0 ] || { echo "full: not pushed"; exit 9; }
   "$0" alone
-  "$0" push | tail -1
+  # `push` says "NOT pushed" with status 7 when GitHub does not have this
+  # head (see there): the lot is then built here and tested by no run, and
+  # nothing of it is announced.
+  "$0" push > "$STATE/push.out" 2>&1; pushed=$?; tail -1 "$STATE/push.out"
+  [ "$pushed" = 0 ] || { echo "full: the lot is built here and is NOT on GitHub, so no run tests it: mend what the line above says, then \`tools/watch/watch.sh push\`. Do not run \`taken\` before that says pushed"; exit 7; }
   git log --format='  %h %s' "$(cat "$STATE/lot.asis")..HEAD" --first-parent | cut -c1-110
   echo "full: as is: ${asis:-none}; carried: ${carried:-none}; head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main")${wentback:+; taken at a head that went back:$wentback}"
   # What comes next is said here. `taken` tells each pull request of the lot
   # that it is in test, and to push nothing more. On the evening of 30
   # November 2026 #609 was in a lot for twelve minutes and landed without
   # having been told: the command was not typed.
-  [ -z "${asis:-}${carried:-}" ] || echo "next: tools/watch/watch.sh taken $(date -u +%H:%M)" ;;
+  [ -z "${asis:-}${carried:-}" ] || echo "next: tools/watch/watch.sh taken $(date -u +%H:%M)"
+  # The lot is what was named to `full`, and what was named came from a
+  # list. On 8 December 2026 (the watch of 19:15 UTC) the list was the one
+  # of the watch's first minute, which has only what can be taken as it is:
+  # #966, finished 76 minutes before the watch and in conflict with main in
+  # one line of README.md that the landing session carries, waited through
+  # the watch untried, and #930's new head, pushed two minutes before the
+  # lot was built, was seen eighteen minutes after. `cands` has both.
+  echo "next: tools/watch/watch.sh cands (what is finished and in no lot: one in conflict with main that can be carried, a new head on one that went back)" ;;
 
 alone)
   # `full` asks this of every lot; `land last` says, of a lot of which it
@@ -1001,7 +1228,22 @@ alone)
 
 push)
   git rev-parse HEAD > "$STATE/lot.head"
-  git push -q --force-with-lease origin "$BRANCH" 2>&1 | tail -1; date -u '+pushed %H:%M:%S'; date +%s > "$STATE/lot.pushed" ;;
+  # "pushed" is said of what GitHub has, and of nothing else. Until 11
+  # December 2026 this was `git push … | tail -1; date '+pushed %H:%M:%S'`:
+  # the status was tail's, and the word was printed whatever git had said.
+  # That night a push of Junco's was refused (its checkout had no
+  # remote-tracking ref of the branch, so the lease had nothing to compare
+  # with), the tool said "pushed", and the lot was announced on the board
+  # as in test with no run behind it; Junco found it by asking the remote
+  # (#219, 7608642708). So the remote is asked here: status 7 and "NOT
+  # pushed" unless the branch there is this head.
+  pushout="$(git push -q --force-with-lease origin "$BRANCH" 2>&1)"; pushrc=$?
+  there="$(timeout 40 git ls-remote origin "refs/heads/$BRANCH" 2>/dev/null | cut -f1)"
+  if [ "$pushrc" != 0 ] || [ "$there" != "$(cat "$STATE/lot.head")" ]; then
+    echo "NOT pushed: git push ended with status $pushrc and GitHub has ${there:-nothing} as $BRANCH, where the lot's head is $(cat "$STATE/lot.head"): $(echo "$pushout" | tail -1 | cut -c1-200)"
+    exit 7
+  fi
+  date -u '+pushed %H:%M:%S'; date +%s > "$STATE/lot.pushed" ;;
 
 lot)
   [ -s "$STATE/lot.head" ] || { echo "no lot"; exit 4; }
@@ -1101,8 +1343,18 @@ rehead)
   fi ;;
 
 between)
-  # With no watch on, each agent merges its own pull request when
-  # `check_pr.py merge N` says "ready": main in the head, every job passed on
+  # Since 10 December 2026 nobody merges their own pull request: everything
+  # lands through a watch, and what stands between two watches of this
+  # session is the other landing session's lots and its own pull request.
+  # Each is read here: a member of a lot by the lot's run and, for the last,
+  # by the tree that run passed on; a merge by its agent is `!!` when the
+  # head had the rule (its tools/ci/check_pr.py has NOBODY_MERGES, so its own
+  # `merge N` said "do not merge"), and `ok` with that said when the head was
+  # older than the rule and was still told "ready". What follows is how it
+  # was until then, and still what is asked of such an older head.
+  #
+  # With no watch on, each agent merged its own pull request when
+  # `check_pr.py merge N` said "ready": main in the head, every job passed on
   # that commit. Nothing but that command asks, and GitHub's rule wants the
   # two checks on the head and no more (it cannot want main in the branch: a
   # lot of several pull requests could not land). So the landing session
@@ -1129,10 +1381,78 @@ between)
     p1="$(git rev-parse "$m^1")"; p2="$(git rev-parse -q --verify "$m^2")"
     what="$(git log -1 --format=%s "$m" | grep -o '#[0-9]*' | head -1) $(git log -1 --format=%cd --date=format:'%d %H:%M' "$m")"
     [ -n "$p2" ] || { echo "!! ${m:0:7} $what: a commit straight on main, no merge: $(git log -1 --format=%s "$m" | cut -c1-70)"; bad=1; continue; }
-    runs="$(runs_of "$p2")"; why=""; meant=""
+    text="$(git log -1 --format=%B "$m")"
+    by="$(echo "$text" | grep -o 'Landed by the landing session ([A-Za-z]*)' | head -1 | sed 's/.*(//; s/)//')"
+    if [ -n "$by" ] && echo "$text" | grep -q 'of this lot (' && echo "$text" | grep -q 'in one CI run on [0-9a-f]\{7,40\}'; then
+      # A member of a lot, landed by a landing session as it was: main is not
+      # in its head and its own run is the short one, both by design. What is
+      # asked is the lot's run, on the commit the text names, and of the last
+      # member that main got the tree that run passed on.
+      lot="$(echo "$text" | grep -o 'in one CI run on [0-9a-f]\{7,40\}' | head -1 | sed 's/.* //')"
+      members="$(echo "$text" | grep -o 'of this lot ([^)]*)' | head -1 | sed 's/of this lot //')"
+      full="$(git rev-parse -q --verify "$lot^{commit}" 2>/dev/null)"
+      # A lot's head is on GitHub but not under any branch once the watch's
+      # branch has been built again, and a commit like that is fetched by
+      # its whole name only: GitHub is asked for it. (Junco keeps one
+      # `WATCH:` pull request for all its watches, so every lot of its is
+      # such a commit by the next one: `!! #995 ... 154f44a is not to be
+      # had`, 10 December 2026.)
+      if [ -z "$full" ]; then
+        whole_name="$(timeout 30 gh api "repos/$R/commits/$lot" --jq .sha 2>/dev/null)"
+        [[ "$whole_name" =~ ^[0-9a-f]{40}$ ]] && timeout 60 git fetch -q origin "$whole_name" 2>/dev/null
+        full="$(git rev-parse -q --verify "${whole_name:-$lot}^{commit}" 2>/dev/null)"
+      fi
+      lruns="$(runs_of "${full:-$lot}")"; why=""
+      case "$lruns" in *failure*|*timed_out*|*cancelled*|*in_progress*|*queued*|*skipped*|"") why="the lot's run on ${lot:-a commit the text does not name}: ${lruns:-no check runs}" ;; esac
+      if echo "$text" | grep -q 'the last of this lot'; then
+        if [ -z "$full" ]; then why="${why:+$why; }the lot's commit $lot is not to be had, so the tree is not compared"
+        else
+          # What main is to have after the last member is main with the
+          # members as they were: the lot's head less what only the watch's
+          # own pull request brings (its commits, README's count). That is
+          # the lot's last `Lot: merge #N` commit. The head itself is the
+          # tree only when the watch brings nothing of its own.
+          asis="$(git log --first-parent --format='%H %s' "$full" 2>/dev/null | grep -m1 -E '^[0-9a-f]{40} Lot: merge #' | cut -d' ' -f1)"
+          if [ "$(git rev-parse "$m^{tree}")" = "$(git rev-parse "$full^{tree}")" ]; then last=", the last: main's tree after it is the tree of $lot"
+          elif [ -n "$asis" ] && [ "$(git rev-parse "$m^{tree}")" = "$(git rev-parse "$asis^{tree}")" ]; then last=", the last: main's tree after it is main with the lot's members as they were (${asis:0:7}, in $lot)"
+          else why="${why:+$why; }main's tree after it is not the tree of $lot, which the lot's run passed on, nor that of main with its members"; last=""; fi
+        fi
+      else last=""; fi
+      if [ -n "$why" ]; then echo "!! $what ${p2:0:7}: landed by $by in the lot $members: $why"; bad=1
+      else echo "ok $what ${p2:0:7}: landed by $by in the lot $members, whose run on $lot passed ($lruns)$last"; fi
+      continue
+    fi
+    # A watch's own pull request: its merge says so in the first line of its
+    # text, or the gate does. The text is what a session wrote that day. On
+    # 10 December 2026, at 20:56 UTC, the text of #1038's merge began "The
+    # landing session's own pull request for the watch of ..." (written anew
+    # for that watch, the title line left out), and at 22:29 Junco's `between`
+    # said `!! #1038 ... merged by its agent` of a watch's own pull request
+    # for which the gate had opened 22 seconds before its merge. What the
+    # gate did stands on the head: its status, which GitHub's token posts and
+    # no session's can, names the session whose watch landed that commit
+    # (tools/ci/gate.py, `description`), and the gate opens for a session's
+    # own pull request only when it is its watch's (`WATCH:` in its title).
+    # GitHub is asked for the two only where the text does not say.
+    own_watch=""; echo "$text" | sed -n 3p | grep -q -E '^(WATCH:|The watch of )' && own_watch=1
+    gated=""
+    if [ -z "$own_watch" ] && [ -z "$by" ]; then
+      gated="$(gate_said "$p2")"; gated="${gated%% now (*}"; num="${what%% *}"; num="${num#\#}"
+      if [[ "$gated" == *"'s watch lands #$num at "* ]] && [[ "$(timeout 30 gh pr view "$num" --json title --jq .title 2>/dev/null)" == WATCH:* ]]; then own_watch=2; fi
+    fi
+    runs="$(runs_of "$p2")"; why=""; meant=""; lotted=""
     if ! git merge-base --is-ancestor "$p1" "$p2"; then
       behind="$(git rev-list --count "$p2..$p1")"; base="$(git merge-base "$p1" "$p2")"
-      if quick_only "$base" "$p1"; then meant="main had $behind commit(s) that the head had not, and they change only documents and the checks that read them"
+      # A watch's own pull request after `land last`: main has its lot's
+      # members as GitHub's merges, the head has them as the lot's own, so
+      # main is never in the head by its commits, and the merge puts the
+      # head's tree on main: the tree every job passed on. Until 10 December
+      # 2026 this was read by the commits alone, and Junco's `between` said
+      # `!! #1023 ... main was not in the head (2 commits behind)` of
+      # Lander's watch, whose two members had landed a minute before.
+      if [ -n "$own_watch" ] && [ "$(git rev-parse "$m^{tree}")" = "$(git rev-parse "$p2^{tree}")" ]; then
+        lotted="main had $behind commit(s) that the head had not, GitHub's merges of what its lot landed, and the merge's tree is the head's"
+      elif quick_only "$base" "$p1"; then meant="main had $behind commit(s) that the head had not, and they change only documents and the checks that read them"
       elif quick_only "$base" "$p2"; then meant="main had $behind commit(s) that the head had not, and the pull request changes only documents and the checks that read them"
       else why="main was not in the head ($behind commits behind)"
       fi
@@ -1163,12 +1483,30 @@ between)
     fi
     own=""; [ -z "$why$meant" ] || own="$(runs_of "$m")"
     case "$meant:$own" in ?*:*failure*|?*:*timed_out*|?*:*cancelled*) why="$meant, and main's own run, the first on that tree, did not pass" ;; esac
+    # Who merged it. Not a landing session, and not a watch's own: its agent.
+    who=""
+    if [ "$own_watch" = 2 ]; then who="; a watch's own pull request, by the gate (\"$gated\") and its title: its merge's text does not say so"
+    elif [ -n "$own_watch" ]; then who="; a watch's own pull request"
+    elif [ -z "$by" ]; then
+      # The gate opened under a landing session's name and the merge is not
+      # the tool's: that session merged another's pull request by hand, or a
+      # session that is none used its name (tools/ci/gate.py: "it is no
+      # identity"). Said with the `!!`, for the landing session to read.
+      [ -z "$gated" ] || why="${why:+$why; }the gate had opened for this head (\"$gated\"), and the merge's text is not a landing session's"
+      if git show "$p2:tools/ci/check_pr.py" 2>/dev/null | grep -q '^NOBODY_MERGES = '; then
+        why="${why:+$why; }merged by its agent at $(git log -1 --format=%cd --date=format:'%H:%M:%S' "$m") UTC, and nobody merges their own pull request since 10 December 2026: its head had that rule, and its own \`merge N\` said \"do not merge\" (\`watch.sh rule N FILE\`)"
+      else
+        who="; merged by its agent, on a head older than the rule of 10 December 2026 (its own \`merge N\` still said \"ready\"): it is tried in the browser like one of a lot"
+      fi
+    fi
     if [ -n "$why" ]; then
       echo "!! $what ${p2:0:7}: $why. main's own run on ${m:0:7}: $own"; bad=1
+    elif [ -n "$lotted" ]; then
+      echo "ok $what ${p2:0:7}: $lotted; on the head: $runs$who"
     elif [ -n "$meant" ]; then
-      echo "ok $what ${p2:0:7}: $meant: \`merge N\` asks no new run for that. On the head: $runs; main's own run on ${m:0:7}: ${own:-none yet}"
+      echo "ok $what ${p2:0:7}: $meant: \`merge N\` asks no new run for that. On the head: $runs; main's own run on ${m:0:7}: ${own:-none yet}$who"
     else
-      echo "ok $what ${p2:0:7}: main in the head, the merge's tree is the head's; $runs"
+      echo "ok $what ${p2:0:7}: main in the head, the merge's tree is the head's; $runs$who"
     fi
   done
   exit $bad ;;
@@ -1282,13 +1620,26 @@ land)
     st="$(member_now "$n")"
     [ "$st" = "OPEN $full finished" ] || { echo "STOP, nothing merged: #$n is '$st', the lot holds it finished at ${full:0:7}"; exit 3; }
     takeable "$n" "$full" || { echo "STOP, nothing merged: #$n is not green on ${full:0:7}: $(runs_of "$full")"; exit 3; }
+  done < "$STATE/lot.heads"
+  # The board first (`unread_about` says why): what another wrote of a
+  # member since the lot was pushed is read and answered before the gate
+  # is asked for anything.
+  # shellcheck disable=SC2086
+  unread_about "$(cat "$STATE/lot.pushed" 2>/dev/null || stat -c %Y "$STATE/lot.head")" $nums || exit 8
+  # The gate, for the whole lot at once and before GitHub is asked: under a
+  # rule that wants its status every head is BLOCKED until it is there.
+  pairs=""
+  while read -r n sha; do pairs="$pairs $n:$(git rev-parse "origin/pr$n")"; done < "$STATE/lot.heads"
+  [ -z "$pairs" ] || gate_for $pairs || exit 6
+  while read -r n sha; do
+    full="$(git rev-parse "origin/pr$n")"
     # Asked of every one before the first is merged: a lot of which GitHub
     # merges the first and refuses the second leaves main with a tree that no
     # run passed on. An own run that is still going under a rule on main is
     # BLOCKED too: wait for it, and land again. (DIRTY is not asked for: one
     # that carries the head of the one before it can be in conflict with
     # main until that one is merged.)
-    gs="$(github_says "$n")"
+    gs="$(github_says_open "$n")"
     case "$gs" in BLOCKED|BEHIND) ruled_out "$n" "$full" "$gs"; echo "STOP, nothing merged: #$n: $WHY"; exit 6 ;; esac
     title="$(timeout 30 gh pr view "$n" --json title --jq .title)"
     if [ "$n" = "$final" ] && [ "$last" != "last" ]; then
@@ -1297,37 +1648,63 @@ land)
       printf '%s\n\n[skip ci] Landed by the landing session (%s) as it is at %s: one of this lot (%s), tested together with main %s in one CI run on %s, every job passed. CI runs on main once for the lot, with the last of its merges.\n' "$title" "$NAME" "${full:0:7}" "$all" "$main7" "${head:0:7}" > "$STATE/land/body$n.txt"
     fi
   done < "$STATE/lot.heads"
+  # The merges are the session's own commands, not this script's. Until 10
+  # December 2026 the loop that stood here ran `gh pr merge` itself, with
+  # its output in a file. A session's merge is a command of its own, the
+  # last of its chain, with its output and its status in the open (the
+  # platform's rule for every session; it is how a merge is seen to have
+  # happened), and Junco, bound by that rule, would not run `land` and
+  # said so, after it had merged a lot by hand for the same reason
+  # (#1005, #993). So this writes the lot's merges down in their order
+  # and prints the first; `merged N` after each asks GitHub what became of
+  # it and prints the next.
+  : > "$STATE/land/queue"; : > "$STATE/land/done"
   while read -r n sha; do
-    full="$(git rev-parse "origin/pr$n")"
-    if [ "$n" = "$final" ]; then
-      timeout 30 git fetch -q origin main
-      t="$(git merge-tree --write-tree origin/main "$full" | head -1)"
-      [ "$t" = "$want" ] || { echo "STOP before #$n: main with it gives ${t:0:12}, the lot's tree is ${want:0:12}"; exit 7; }
-    fi
-    # One that `squash N` named lands as one commit, with the tree a merge
-    # would have given and without its own commits (see there).
-    how="--merge"; grep -qx "$n" "$STATE/squash" 2>/dev/null && how="--squash"
-    if timeout 60 gh pr merge "$n" "$how" --match-head-commit "$full" --body-file "$STATE/land/body$n.txt" > "$STATE/land/merge$n.out" 2>&1; then
-      echo "$head $main7" > "$STATE/land/of$n"   # for `landed`: the lot it landed with
-      echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S')$([ "$how" = "--squash" ] && echo " as one commit")"
-    # An error is not always a refusal. On 30 November 2026, at 14:00:51,
-    # GitHub merged #630 and answered "502 Bad Gateway" to the command.
-    # `land` stopped as for a refusal, with half of the lot on main, a tree
-    # no run had passed on, until #634 was merged by hand. So it asks what
-    # became of the pull request before it stops.
-    elif sleep 3; [ "$(timeout 30 gh pr view "$n" --json state,headRefOid --jq '"\(.state) \(.headRefOid)"' 2>/dev/null)" = "MERGED $full" ]; then
-      echo "$head $main7" > "$STATE/land/of$n"
-      echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S'): GitHub answered an error to the merge and had made it ($(tail -1 "$STATE/land/merge$n.out" | cut -c1-80))"
-    else
-      echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/merge$n.out" | tr '\n' ' ')"; exit 4
-    fi
+    how="--merge"; grep -qx "$n" "$STATE/squash" 2>/dev/null && how="--squash"   # `squash N`: one commit, see there
+    echo "$n $(git rev-parse "origin/pr$n") $how $STATE/land/body$n.txt" >> "$STATE/land/queue"
   done < "$STATE/lot.heads"
-  cut -d' ' -f1 "$STATE/lot.heads" > "$STATE/land/last"   # for `landed` with no number: the lot that landed last
+  echo "lot $head $main7 $want" > "$STATE/land/kind"; echo "$maybe" > "$STATE/land/maybe"
+  next_merge; exit $? ;;
+
+merged)
+  # After each merge of `land` or `once`: what became of #N, and what is next.
+  n="${1:?merged N}"
+  [ -s "$STATE/land/queue" ] || { echo "merged: no lot is being landed (\`land\` or \`once N\` first)"; exit 9; }
+  read -r qn full how body <<< "$(next_of_queue)"
+  [ -n "$qn" ] || { echo "merged: every merge of this lot has been made"; exit 0; }
+  [ "$qn" = "$n" ] || { echo "merged: #$n is not the next of this lot: #$qn is"; exit 9; }
+  is=""; for i in 1 2 3; do
+    is="$(timeout 30 gh pr view "$n" --json state,headRefOid --jq '"\(.state) \(.headRefOid)"' 2>/dev/null)"
+    [ "$is" = "MERGED $full" ] && break
+    sleep "${GATE_PAUSE:-3}"
+  done
+  # Asked of GitHub whatever the command answered: on 30 November 2026 it
+  # merged #630 and answered "502 Bad Gateway".
+  [ "$is" = "MERGED $full" ] || { echo "STOP: gh pr merge $n failed: #$n is '${is:-not to be read}', and not merged at ${full:0:7}. What the command printed says why; the same command again when that is mended, or \`land\` again when the lot has to be looked at"; exit 4; }
+  read -r kind head main7 want <<< "$(cat "$STATE/land/kind")"
+  echo "$n" >> "$STATE/land/done"
+  # How long the gate stood open before the merge. On 10 December 2026 Junco's
+  # session paused between the printed merge of #995 and the merge itself:
+  # nineteen minutes, past its watch's hour, with the gate open for that head.
+  took=$(( $(date +%s) - $(cat "$STATE/land/printed" 2>/dev/null || date +%s) ))
+  [ "$took" -lt 300 ] || echo "!! the merge of #$n was run $((took / 60)) minutes after it was printed: for that long the gate stood open for its head, and anybody could have merged it. Say so on the board, with why"
+  if [ "$kind" = "once" ]; then
+    timeout 30 git fetch -q origin main
+    echo "$n" >> "$STATE/once"   # for `landed`: the run of its row is its own
+    echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S'); main $(git rev-parse --short=7 origin/main), its tree $([ "$(git rev-parse 'origin/main^{tree}')" = "$want" ] && echo "the same as that head's" || echo "DIFFERENT")"
+    exit 0
+  fi
+  echo "$head $main7" > "$STATE/land/of$n"   # for `landed`: the lot it landed with
+  echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S')$([ "$how" = "--squash" ] && echo " as one commit")"
+  if [ -n "$(next_of_queue)" ]; then next_merge; exit $?; fi
+  cut -d' ' -f1 "$STATE/land/queue" > "$STATE/land/last"   # for `landed` with no number: the lot that landed last
   timeout 30 git fetch -q origin main
   now="$(git rev-parse 'origin/main^{tree}')"
   echo "main $(git rev-parse --short=7 origin/main): its tree is $([ "$now" = "$want" ] && echo "the lot's" || echo "NOT the lot's (${now:0:12} against ${want:0:12})")"
   [ "$now" = "$want" ] || exit 7
-  [ -z "$maybe" ] || echo "ask GitHub now: \`alone\` said that it may find the watch's own pull request in conflict with main, in ${maybe}now that this lot is on main. \`tools/watch/watch.sh endcheck W\` asks it. When it says no: \`full\` with no number, and its run, before the end" ;;
+  maybe="$(cat "$STATE/land/maybe" 2>/dev/null)"
+  [ -z "$maybe" ] || echo "ask GitHub now: \`alone\` said that it may find the watch's own pull request in conflict with main, in ${maybe}now that this lot is on main. \`tools/watch/watch.sh endcheck W\` asks it. When it says no: \`full\` with no number, and its run, before the end"
+  exit 0 ;;
 
 once)
   n="$1"
@@ -1339,18 +1716,63 @@ once)
   git merge-base --is-ancestor origin/main "$full" || { echo "STOP: main is not in #$n's head"; exit 2; }
   out="$(timeout 90 python3 tools/ci/check_pr.py merge "$n" --landing 2>&1)"; echo "$out" | tail -3
   echo "$out" | grep -q '^ready' || { echo "STOP: check_pr.py does not say ready"; exit 3; }
-  gs="$(github_says "$n")"
+  # What another wrote of it since this session read it (`unread_about`).
+  unread_about "$(stat -c %Y "$STATE/read/$n" 2>/dev/null || date +%s)" "$n" || exit 8
+  gate_for "$n:$full" || exit 6
+  gs="$(github_says_open "$n")"
   case "$gs" in BLOCKED|BEHIND) ruled_out "$n" "$full" "$gs"; echo "STOP: #$n: $WHY"; exit 6 ;; esac
   title="$(timeout 30 gh pr view "$n" --json title --jq .title)"
   printf '%s\n\nLanded by the landing session (%s) as it is at %s: green on its own head with main %s in it, so its own CI run was a run on the tree this merge puts on main.\n' "$title" "$NAME" "${full:0:7}" "$(git rev-parse --short=7 origin/main)" > "$STATE/land/once$n.txt"
   want="$(git rev-parse "$full^{tree}")"
-  if timeout 60 gh pr merge "$n" --merge --match-head-commit "$full" --body-file "$STATE/land/once$n.txt" > "$STATE/land/once$n.out" 2>&1; then
-    timeout 30 git fetch -q origin main
-    echo "$n" >> "$STATE/once"   # for `landed`: the run of its row is its own
-    echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S'); main $(git rev-parse --short=7 origin/main), its tree $([ "$(git rev-parse 'origin/main^{tree}')" = "$want" ] && echo "the same as that head's" || echo "DIFFERENT")"
-  else
-    echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/once$n.out" | tr '\n' ' ')"; exit 4
-  fi ;;
+  # The merge is the session's own command (see `land`).
+  echo "$n $full --merge $STATE/land/once$n.txt" > "$STATE/land/queue"; : > "$STATE/land/done"
+  echo "once $full $(git rev-parse --short=7 origin/main) $want" > "$STATE/land/kind"; : > "$STATE/land/maybe"
+  next_merge; exit $? ;;
+
+gate)
+  # The watch's own pull request is merged by hand at the end (`gh pr merge W`):
+  # this is what `land` and `once` do before theirs.
+  [ $# -ge 1 ] || { echo "usage: tools/watch/watch.sh gate N [N...]"; exit 9; }
+  pairs=""
+  for n in "$@"; do
+    full="$(timeout 30 gh pr view "$n" --json headRefOid --jq .headRefOid 2>/dev/null)"
+    [[ "$full" =~ ^[0-9a-f]{40}$ ]] || { echo "gate: #$n could not be read: ask again"; exit 4; }
+    pairs="$pairs $n:$full"
+  done
+  gate_for $pairs; rc=$?
+  [ "$rc" -eq 0 ] || exit "$rc"
+  # The watch's own pull request: the text of its merge is written here,
+  # its title first, and the merge is printed as `land` prints a member's.
+  # `between` knows a watch's own pull request by that first line (and by
+  # the gate, since the day the line was missing: #1038, 10 December 2026;
+  # the session had written the text itself, anew at each watch's end). What
+  # the session wants said below the title is $STATE/mergebody.txt.
+  mkdir -p "$STATE/land"
+  for p in $pairs; do
+    n="${p%%:*}"; full="${p#*:}"
+    title="$(timeout 30 gh pr view "$n" --json title --jq .title 2>/dev/null)"
+    [[ "$title" == WATCH:* ]] || continue
+    { echo "$title"; echo
+      if [ -s "$STATE/mergebody.txt" ]; then
+        # The same title at the head of the session's own text is not said twice.
+        if [ "$(head -1 "$STATE/mergebody.txt")" = "$title" ]; then tail -n +2 "$STATE/mergebody.txt" | sed '1{/^$/d}'; else cat "$STATE/mergebody.txt"; fi
+      else echo "The landing session's own pull request ($NAME)."; fi
+    } > "$STATE/land/body$n.txt"
+    echo "#$n is the watch's own pull request: the text of its merge is $STATE/land/body$n.txt, its title first$([ -s "$STATE/mergebody.txt" ] && echo ", then $STATE/mergebody.txt"). After the board's line and \`off\`, as a command of its own, nothing after it:"
+    echo "  gh pr merge $n --merge --match-head-commit $full --body-file $STATE/land/body$n.txt"
+  done
+  exit 0 ;;
+
+answer)
+  # The line `land` waits for when another has written of a member of the
+  # lot (`unread_about`): "NAME: #N: read. what was read, and why #N stays".
+  # It goes into #N. `check_pr.py landed N` does not hand it to #N's agent as
+  # a note to answer (NOTICE_RE there): an agent that waits answers every
+  # note with a line of its own, `land` stops at that line, and without
+  # this the two would answer each other for as long as the lot stood.
+  n="${1:?answer N \"what was read, and why #N stays\"}"; why="${2:?answer N \"what was read, and why #N stays\"}"
+  mkdir -p "$STATE/land"; printf '%s: #%s: read. %s\n' "$NAME" "$n" "$why" > "$STATE/land/answer$n.md"
+  note "$n" "$STATE/land/answer$n.md" ;;
 
 taken)
   at="$1"; main7="$(cat "$STATE/lot.main")"; list=""
@@ -1611,7 +2033,7 @@ off)
   # The end of a watch. The hour is taken away first: a `cands` or a `lot`
   # after this would otherwise write "WATCH ON" again.
   rm -f "$STATE/end" "$STATE/end.moves" "$STATE/beat.at" "$STATE/began"
-  timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" ;;
+  timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" --name "$NAME" ;;
 
 notits)
   n="$1"
@@ -1628,6 +2050,15 @@ note)
   # another task or to close. It had the whole work in it, 736 lines, and
   # nothing here had looked. (Not asked of the board, nor of a pull request
   # that is no longer open.)
+  #
+  # And a note has a text. On 11 December 2026 the script that was to write
+  # the note on #1000 failed one line before, the file was not there, and
+  # this posted "Lander: " and nothing else on a pull request that was about
+  # to be sent back (mended by hand 35 seconds later).
+  if [ ! -s "${2:-}" ] || ! grep -q '[^[:space:]]' "$2"; then
+    echo "note: nothing is posted. ${2:-no file} is not there or has nothing in it" >&2
+    exit 3
+  fi
   if [ "$1" != "$BOARD" ] && [ -z "${WATCH_UNREAD:-}" ]; then
     h="$(timeout 30 gh pr view "$1" --json headRefOid,state --jq 'select(.state == "OPEN") | .headRefOid')"
     if [ -n "$h" ] && [ "$(cat "$STATE/read/$1" 2>/dev/null)" != "$h" ]; then

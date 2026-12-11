@@ -23,7 +23,7 @@ def cases(key='cases'):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary',default='build/927-cli')
-    parser.add_argument('--diagnostic-normalization',action='store_true',help='run the separate known dev2 normalization gap; expected to fail, not a passing floor')
+    parser.add_argument('--diagnostic-normalization',action='store_true',help='run the ten rich-font normalization contracts repaired in Phase955 (formerly a separate red diagnostic)')
     parser.add_argument('--diagnostic-context',action='store_true',help='run the separate known word-context gap; expected to fail')
     args=parser.parse_args()
     selected=cases('normalization_diagnostic' if args.diagnostic_normalization else 'word_context_diagnostic' if args.diagnostic_context else 'cases')

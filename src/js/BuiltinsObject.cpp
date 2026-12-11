@@ -30,7 +30,9 @@ JsValue require_object(const JsValue& value, const char* where) {
 
 std::vector<JsValue> array_like_to_vector(const JsValue& value) {
     if (value.is_nullish()) return {};
-    if (value.is_array()) {
+    if (value.is_array() &&
+        (!value.object_val ||
+         (!value.object_val->exotic && value.object_val->klass != ObjectClass::Arguments))) {
         // CreateListFromArrayLike reads every place, holes included, as undefined.
         return value.array_snapshot();
     }
@@ -271,7 +273,11 @@ JsValue descriptor_for(const JsValue& object, const std::string& key) {
         }
     }
     if (cell && cell->is_array) {
-        if (key == "length") {
+        // An arguments object's own `length` is an ordinary data property, the
+        // entry's value as it was written (§10.4.4.1), and a deleted one is
+        // no own property at all, so the count is not described for it.
+        const bool arguments_length = cell->klass == ObjectClass::Arguments;
+        if (key == "length" && (!arguments_length || cell->properties.find("length") != cell->properties.end())) {
             // The count, with the attributes the descriptor gave it: a
             // `{ writable: false }` definition is in the map, and the map is
             // what has the answer (finding 253).
@@ -280,7 +286,8 @@ JsValue descriptor_for(const JsValue& object, const std::string& key) {
             // elements (Phase 288), so the elements are not the count.
             auto length_entry = cell->properties.find("length");
             if (length_entry != cell->properties.end()) {
-                return data(JsValue::make_number(js_to_number(length_entry->second)),
+                return data(arguments_length ? length_entry->second
+                                             : JsValue::make_number(js_to_number(length_entry->second)),
                             (length_entry->flags & PropertyMap::Writable) != 0,
                             (length_entry->flags & PropertyMap::Enumerable) != 0,
                             (length_entry->flags & PropertyMap::Configurable) != 0);
@@ -629,16 +636,16 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
         if (should_throw) js_throw_type_error(message);
         return false;
     };
-    if (typed_array_immutable_index(object, key)) {
-        const JsValue current = object.get_property(key);
-        if (wants_accessor ||
-            (enumerable.present && !enumerable.value.is_truthy()) ||
-            (configurable.present && configurable.value.is_truthy()) ||
-            (writable.present && writable.value.is_truthy()) ||
-            (value.present && !js_same_value(value.value, current))) {
-            return refuse("Cannot redefine an immutable typed-array element");
+    if (cell && cell->exotic) {
+        bool exotic_result = false;
+        if (cell->exotic->define_own_property(
+                cell, key, wants_accessor, writable.present, writable.value.is_truthy(),
+                enumerable.present, enumerable.value.is_truthy(),
+                configurable.present, configurable.value.is_truthy(),
+                value.present, value.value, exotic_result)) {
+            if (!exotic_result) return refuse("Cannot define property: " + key);
+            return true;
         }
-        return true;
     }
 
     size_t own_index = 0;
@@ -646,7 +653,10 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
         return define_array_index_descriptor(object, key, own_index, parsed, should_throw);
     }
 
-    const bool array_length = cell && cell->is_array && key == "length";
+    // An arguments object's `length` is an ordinary property (§10.4.4.1): a
+    // definition of it is the ordinary one, which keeps the attributes it
+    // does not name.
+    const bool array_length = cell && cell->is_array && cell->klass != ObjectClass::Arguments && key == "length";
     bool has_requested_length = false;
     size_t requested_length = 0;
 
@@ -1160,9 +1170,30 @@ bool ordinary_set_with_receiver(const JsValue& target, const std::string& key,
     // computed-property setter: a writable typed-array index, for example,
     // describes an own data property, and with a distinct receiver it belongs
     // on that receiver rather than in the typed array's backing store.
+    JsObject* receiver_cell = receiver.is_object_like() ? receiver.property_cell() : nullptr;
     JsValue holder = target;
     JsValue descriptor = JsValue::make_undefined();
+    bool found_exotic_slot = false;
     for (int depth = 0; depth < kMaxPrototypeChain; ++depth) {
+        if (JsObject* hcell = holder.property_cell()) {
+            if (hcell->exotic && hcell->exotic->blocks_prototype(hcell, key)) {
+                if (hcell == receiver_cell) {
+                    switch (hcell->exotic->set(hcell, key, value)) {
+                        case JsExotic::SetResult::Handled: return true;
+                        case JsExotic::SetResult::Refused: return false;
+                        case JsExotic::SetResult::NotHandled: break;
+                    }
+                } else {
+                    if (!hcell->exotic->has(hcell, key)) return true;
+                    bool enumerable = true, writable = true;
+                    if (hcell->exotic->computed_property(hcell, key, enumerable, writable) && !writable) {
+                        return false;
+                    }
+                    found_exotic_slot = true;
+                    break;
+                }
+            }
+        }
         descriptor = descriptor_for(holder, key);
         if (!descriptor.is_undefined()) break;
         JsObject* prototype = holder.prototype_object();
@@ -1185,9 +1216,9 @@ bool ordinary_set_with_receiver(const JsValue& target, const std::string& key,
     }
 
     // If no ordinary descriptor answered, retain the host object's special
-    // [[Set]] behavior (e.g. an out-of-bounds typed-array index or a Storage
-    // key). A NotHandled result falls through to ordinary CreateDataProperty.
-    if (descriptor.is_undefined()) {
+    // [[Set]] behavior (e.g. a Storage key). A NotHandled result falls through
+    // to ordinary CreateDataProperty.
+    if (descriptor.is_undefined() && !found_exotic_slot) {
         if (JsObject* cell = target.property_cell()) {
             if (cell->exotic) {
                 switch (cell->exotic->set(cell, key, value)) {
@@ -1206,6 +1237,16 @@ bool ordinary_set_with_receiver(const JsValue& target, const std::string& key,
     if (!receiver.is_object_like()) return false;
 
     JsValue receiver_object = receiver;
+    if (JsObject* rcell = receiver_object.property_cell()) {
+        if (rcell->exotic) {
+            bool exotic_result = false;
+            if (rcell->exotic->define_own_property(
+                    rcell, key, false, false, false, false, false, false, false,
+                    true, value, exotic_result)) {
+                return exotic_result;
+            }
+        }
+    }
     const JsValue receiver_descriptor = descriptor_for(receiver_object, key);
     if (!receiver_descriptor.is_undefined()) {
         if (receiver_descriptor.has_own_property("get") ||
@@ -2375,7 +2416,21 @@ void install_object_builtins(JsIntrinsics& realm) {
                                     {"hasInstance", "@@hasInstance"},
                                     {"toPrimitive", "@@toPrimitive"},
                                     {"toStringTag", "@@toStringTag"},
-                                    {"unscopables", "@@unscopables"}}) {
+                                    {"unscopables", "@@unscopables"},
+                                    // ES2026 explicit resource management: the
+                                    // names a `using` declaration looks a
+                                    // disposer up by. `using` is not parsed
+                                    // here, so nothing reads them yet, but they
+                                    // are well-known symbols with fixed
+                                    // attributes either way (§6.1.5.1): not
+                                    // writable, not enumerable, not
+                                    // configurable. `0` is exactly those three
+                                    // (Writable, Enumerable and Configurable are
+                                    // the whole of PropertyMap's flags), so the
+                                    // property cannot afterwards be replaced or
+                                    // deleted, as the standard requires.
+                                    {"dispose", "@@dispose"},
+                                    {"asyncDispose", "@@asyncDispose"}}) {
         symbol_ctor.define_property(name, js_symbol_for_key(key, std::string("Symbol.") + name), 0);
     }
     js_define_method(symbol_ctor, "for", 1, [](Args args) {

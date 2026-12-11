@@ -45,9 +45,11 @@ measured against jsdom 31.0.0 and Chromium 158.0:
   left as written.
 - **`min(1px, 2em, 3px)`**: jsdom writes `min(1px, 2em)`, Chromium writes
   `min(1px, 2em, 3px)`. Left as written.
-- **`calc(min(10px, 2em) * 2)`**: both references write `calc(2 * min(10px, 2em))`.
-  The engine keeps the text as written. A product with a `min()` is not folded
-  yet.
+- **Products of comparison functions:** Phase 1025 canonicalizes isolated
+  products and quotients of `min()`, `max()` or `clamp()` and finite scalars,
+  folding factors and writing them first, as both references do. Sums containing
+  those products are not canonicalized, and sums of comparison functions remain
+  separate terms. See [phase 1025](../phases/1025-calc-comparison-products.md).
 - **`calc(1px - min(10px, 2em))`, `calc(2 * min(10px, 2em))`,
   `calc(min(10px, 2em) + min(1px, 2em))`**: the references write them as
   written, and the engine does too. Negative and two-function sums are not
@@ -58,7 +60,10 @@ measured against jsdom 31.0.0 and Chromium 158.0:
   by unit name, which matches every measured pair. `rem` against `px`, and
   `dvh` against `vmin`, are not measured.
 - **Division by zero** (`calc(10px / 0)`, which the references write as
-  `calc(infinity * 1px)`). Left as written.
+  `calc(infinity * 1px)`). Left as written. Phase 1057 measured the agreed forms
+  (positive zero, NaN, `px` and `%`) and found that the echo cannot change alone: the
+  stored text is laid out, and Chromium's layout of an infinite length (clamped to about
+  2^25 px, NaN as 0) is not in the engine. See [phase 1057](../phases/1057-calc-division-by-zero-measured.md).
 - **Forms both references refuse** (`calc(10px+2em)`, `calc(1px + )`,
   `calc(-(1px + 2em))`, `calc(1px + 2px) + 3px`) and `margin-left: calc(...)`
   with an unparseable value. Left as written.

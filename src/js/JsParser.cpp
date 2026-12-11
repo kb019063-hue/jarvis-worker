@@ -12,6 +12,20 @@ namespace litebird {
 
 namespace {
 
+/// Tokens that can appear as a `LabelIdentifier` (ECMA-262 §13.1), validated
+/// later by `validate_identifier` against strict/generator/async/module rules.
+bool is_label_token(JsTokenType t) {
+    return t == JsTokenType::Identifier || t == JsTokenType::Yield ||
+           t == JsTokenType::Await || t == JsTokenType::Let;
+}
+
+/// Tokens that can begin a `LexicalBinding` after `let` (ECMA-262 §14.3.1):
+/// in sloppy mode `let` starts a `LexicalDeclaration` when followed by one of
+/// these (even across a line terminator), and acts as an identifier otherwise.
+bool is_let_binding_start(JsTokenType t) {
+    return is_label_token(t) || t == JsTokenType::OpenBracket || t == JsTokenType::OpenBrace;
+}
+
 struct PendingNode {
     enum class Kind : uint8_t { Expr, Stmt, Pattern };
     Kind kind;
@@ -351,6 +365,172 @@ static bool pattern_contains_expression(const Pattern& pat) {
     return false;
 }
 
+namespace {
+
+void collect_annex_b_stmt(Stmt* stmt, std::vector<std::string>& blocking,
+                          std::vector<std::string>& out_names, bool top_level) {
+    if (!stmt) return;
+    js_check_stack();
+    auto is_blocked = [&](const std::string& name) {
+        return std::find(blocking.begin(), blocking.end(), name) != blocking.end();
+    };
+    auto add_unique = [&](const std::string& name) {
+        if (std::find(out_names.begin(), out_names.end(), name) == out_names.end()) {
+            out_names.push_back(name);
+        }
+    };
+    auto visit_scoped = [&](const std::vector<const FunctionDeclStmt*>& fns,
+                            const std::vector<LexicalDecl>& lexicals,
+                            auto&& visit_children) {
+        const size_t saved = blocking.size();
+        if (!top_level) {
+            for (const FunctionDeclStmt* cfn : fns) {
+                auto* fn_decl = const_cast<FunctionDeclStmt*>(cfn);
+                if (!fn_decl || !fn_decl->fn || fn_decl->fn->name.empty() ||
+                    fn_decl->fn->is_async || fn_decl->fn->is_generator) {
+                    continue;
+                }
+                const std::string& name = fn_decl->fn->name;
+                if (is_blocked(name)) continue;
+                bool own_clash = false;
+                for (const auto& lex : lexicals) {
+                    if (lex.name == name) {
+                        own_clash = true;
+                        break;
+                    }
+                }
+                if (!own_clash) {
+                    for (const FunctionDeclStmt* other : fns) {
+                        if (other && other->fn && other->fn->name == name &&
+                            (other->fn->is_async || other->fn->is_generator)) {
+                            own_clash = true;
+                            break;
+                        }
+                    }
+                }
+                if (own_clash) continue;
+                fn_decl->annex_b_hoist = true;
+                add_unique(name);
+            }
+            // An enclosing block's function declaration does not block a
+            // nested one: replacing either with `var F` conflicts with no
+            // lexical, so both are eligible and the inner block's install,
+            // which runs later, is the value the function scope keeps (row
+            // 93: two nested blocks of one name answer 2, not 1).
+        }
+        for (const auto& lex : lexicals) blocking.push_back(lex.name);
+        visit_children();
+        blocking.resize(saved);
+    };
+
+    switch (stmt->kind) {
+        case NodeKind::Block: {
+            auto* block = static_cast<BlockStmt*>(stmt);
+            visit_scoped(block->functions, block->lexical_decls, [&] {
+                for (const auto& child : block->statements) {
+                    collect_annex_b_stmt(child.get(), blocking, out_names, false);
+                }
+            });
+            break;
+        }
+        case NodeKind::Switch: {
+            auto* sw = static_cast<SwitchStmt*>(stmt);
+            visit_scoped(sw->functions, sw->lexical_decls, [&] {
+                for (const auto& clause : sw->cases) {
+                    for (const auto& child : clause.statements) {
+                        collect_annex_b_stmt(child.get(), blocking, out_names, false);
+                    }
+                }
+            });
+            break;
+        }
+        case NodeKind::If: {
+            auto* branch = static_cast<IfStmt*>(stmt);
+            collect_annex_b_stmt(branch->then_branch.get(), blocking, out_names, false);
+            collect_annex_b_stmt(branch->else_branch.get(), blocking, out_names, false);
+            break;
+        }
+        case NodeKind::While:
+            collect_annex_b_stmt(static_cast<WhileStmt*>(stmt)->body.get(), blocking, out_names, false);
+            break;
+        case NodeKind::DoWhile:
+            collect_annex_b_stmt(static_cast<DoWhileStmt*>(stmt)->body.get(), blocking, out_names, false);
+            break;
+        case NodeKind::With:
+            collect_annex_b_stmt(static_cast<WithStmt*>(stmt)->body.get(), blocking, out_names, false);
+            break;
+        case NodeKind::Labeled:
+            collect_annex_b_stmt(static_cast<LabeledStmt*>(stmt)->body.get(), blocking, out_names, false);
+            break;
+        case NodeKind::For: {
+            auto* loop = static_cast<ForStmt*>(stmt);
+            const size_t saved = blocking.size();
+            if (loop->init && loop->init->kind == NodeKind::VarDecl) {
+                auto* decl = static_cast<VarDeclStmt*>(loop->init.get());
+                if (decl->kind != JsDeclKind::Var) {
+                    for (const auto& d : decl->decls) {
+                        if (d.target) d.target->collect_names(blocking);
+                    }
+                }
+            }
+            collect_annex_b_stmt(loop->body.get(), blocking, out_names, false);
+            blocking.resize(saved);
+            break;
+        }
+        case NodeKind::ForEach: {
+            auto* loop = static_cast<ForEachStmt*>(stmt);
+            const size_t saved = blocking.size();
+            if (loop->declares && loop->decl_kind != JsDeclKind::Var && loop->target) {
+                loop->target->collect_names(blocking);
+            }
+            collect_annex_b_stmt(loop->body.get(), blocking, out_names, false);
+            blocking.resize(saved);
+            break;
+        }
+        case NodeKind::Try: {
+            auto* attempt = static_cast<TryStmt*>(stmt);
+            collect_annex_b_stmt(attempt->block.get(), blocking, out_names, false);
+            if (attempt->handler) {
+                const size_t saved = blocking.size();
+                // Simple identifier catch parameters do not block Annex B.3.3
+                // hoisting (Annex B.3.5 allows `catch (e) { { var e; } }`),
+                // while destructuring catch parameters are ordinary lexicals.
+                if (attempt->param && attempt->param->kind != Pattern::Kind::Identifier) {
+                    attempt->param->collect_names(blocking);
+                }
+                collect_annex_b_stmt(attempt->handler.get(), blocking, out_names, false);
+                blocking.resize(saved);
+            }
+            collect_annex_b_stmt(attempt->finalizer.get(), blocking, out_names, false);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+void collect_annex_b_for_program(Program& program) {
+    std::vector<std::string> blocking;
+    collect_annex_b_stmt(&program, blocking, program.annex_b_var_names, /*top_level=*/true);
+}
+
+void collect_annex_b_for_function(FunctionNode& fn) {
+    if (!fn.body) return;
+    std::vector<std::string> blocking;
+    // A parameter named `arguments` blocks a block-level `function
+    // arguments` (the parameter binding is the one the replacement `var`
+    // would write); nothing else does — with no such parameter the block's
+    // function installs and replaces the arguments object, which is what
+    // Chromium and Node answer (row 93: `typeof arguments` is
+    // "function", not "object").
+    for (const auto& p : fn.params) {
+        if (p.target) p.target->collect_names(blocking);
+    }
+    collect_annex_b_stmt(fn.body.get(), blocking, fn.var_names, /*top_level=*/true);
+}
+
+} // namespace
+
 std::unique_ptr<Program> JsParser::parse_program() {
     auto program = std::make_unique<Program>();
     m_has_top_level_await = false;
@@ -376,6 +556,9 @@ std::unique_ptr<Program> JsParser::parse_program() {
     m_functions.pop_back();
     if (!m_pending_cover_errors.empty()) {
         throw JsSyntaxError(m_pending_cover_errors.front().message, m_pending_cover_errors.front().line);
+    }
+    if (!program->is_strict && !m_context.is_module) {
+        collect_annex_b_for_program(*program);
     }
     return program;
 }
@@ -421,6 +604,15 @@ std::unique_ptr<Stmt> JsParser::parse_declaration_or_statement() {
             break;
         }
         case JsTokenType::Let:
+            if (!is_strict() && !is_let_binding_start(peek(1).type)) {
+                // Sloppy-mode `let` as identifier or label (`let = 1;`, `let;`, `let: ...`).
+                if (peek(1).type == JsTokenType::Colon) {
+                    goto parse_labeled;
+                }
+                result = parse_statement();
+                break;
+            }
+            [[fallthrough]];
         case JsTokenType::Const: {
             JsDeclKind kind = advance().type == JsTokenType::Const ? JsDeclKind::Const : JsDeclKind::Let;
             auto decl = parse_var_declaration(kind, false);
@@ -454,8 +646,11 @@ std::unique_ptr<Stmt> JsParser::parse_declaration_or_statement() {
             result = std::move(decl);
             break;
         }
+        case JsTokenType::Yield:
+        case JsTokenType::Await:
         case JsTokenType::Identifier: {
-            if (check_identifier("async") && peek(1).type == JsTokenType::Function && !peek(1).newline_before) {
+            if (peek().type == JsTokenType::Identifier &&
+                check_identifier("async") && peek(1).type == JsTokenType::Function && !peek(1).newline_before) {
                 advance();
                 advance();
                 auto decl = std::make_unique<FunctionDeclStmt>(parse_function(true, true));
@@ -465,6 +660,7 @@ std::unique_ptr<Stmt> JsParser::parse_declaration_or_statement() {
                 break;
             }
             if (peek(1).type == JsTokenType::Colon) {
+            parse_labeled:;
                 std::string label = advance().text;
                 validate_identifier(label, is_strict());
                 advance();
@@ -473,7 +669,7 @@ std::unique_ptr<Stmt> JsParser::parse_declaration_or_statement() {
                     if (entry.name == label) fail("Label '" + label + "' has already been declared");
                 }
                 size_t look = 0;
-                while (peek(look).type == JsTokenType::Identifier && peek(look + 1).type == JsTokenType::Colon) {
+                while (is_label_token(peek(look).type) && peek(look + 1).type == JsTokenType::Colon) {
                     look += 2;
                 }
                 const JsTokenType target_tok = peek(look).type;
@@ -726,12 +922,17 @@ void JsParser::check_scope_bindings(const BlockStmt& block, bool function_body,
     }
 }
 
-/// Whether `name` is declared as a function *twice* in this block, both of them
-/// function declarations: the one case Annex B makes legal in sloppy code.
+/// Whether `name` is declared as a *plain* function twice or more in this
+/// block: the one case Annex B.3.2 makes legal in sloppy code, where the
+/// later wins. An async function, a generator, and an async generator are
+/// lexical names there whatever the mode (§14.2.1), so any pair with one of
+/// them in it is a duplicate.
 bool JsParser::is_block_function(const BlockStmt& block, const std::string& name) const {
     size_t count = 0;
     for (const FunctionDeclStmt* fn : block.functions) {
-        if (fn && fn->fn && fn->fn->name == name) ++count;
+        if (!fn || !fn->fn || fn->fn->name != name) continue;
+        if (fn->fn->is_async || fn->fn->is_generator) return false;
+        ++count;
     }
     if (count < 2) return false;
     for (const auto& decl : block.lexical_decls) {
@@ -818,7 +1019,7 @@ std::unique_ptr<VarDeclStmt> JsParser::parse_var_declaration(JsDeclKind kind, bo
 /// never became labels in this parser, and still do not.
 std::pair<JsParser::BodyTarget, size_t> JsParser::classify_body_target() {
     size_t look = 0;
-    while (peek(look).type == JsTokenType::Identifier && peek(look + 1).type == JsTokenType::Colon) {
+    while (is_label_token(peek(look).type) && peek(look + 1).type == JsTokenType::Colon) {
         look += 2;
     }
     const size_t labels = look / 2;
@@ -851,7 +1052,22 @@ std::unique_ptr<Stmt> JsParser::parse_single_statement_body(bool is_if_body) {
     auto [target, labels] = classify_body_target();
     switch (target) {
         case BodyTarget::Function:
-            if (is_if_body && labels == 0 && !is_strict()) return parse_declaration_or_statement();
+            if (is_if_body && labels == 0 && !is_strict()) {
+                // ECMA-262 Annex B.3.4: evaluate a bare sloppy if/else
+                // FunctionDeclaration as if wrapped in a single-statement Block.
+                auto block = std::make_unique<BlockStmt>();
+                m_blocks.push_back(block.get());
+                m_scope_names.emplace_back();
+                auto stmt = parse_declaration_or_statement();
+                if (stmt) {
+                    block->line = stmt->line;
+                    block->statements.push_back(std::move(stmt));
+                }
+                check_scope_bindings(*block, /*function_body=*/false, nullptr);
+                m_scope_names.pop_back();
+                m_blocks.pop_back();
+                return block;
+            }
             fail("Function declaration cannot appear in a single-statement context");
         case BodyTarget::AsyncFunction:
             fail("Async function declaration cannot appear in a single-statement context");
@@ -962,7 +1178,7 @@ std::unique_ptr<Stmt> JsParser::parse_with_statement() {
     if (check_identifier("async") && peek(1).type == JsTokenType::Function && !peek(1).newline_before) {
         fail("Async function declaration cannot appear in a single-statement context");
     }
-    if (next == JsTokenType::Let) {
+    if (next == JsTokenType::Let && peek(1).type != JsTokenType::Colon) {
         if (is_let_decl_start(0)) {
             fail("Lexical declaration cannot appear in a single-statement context");
         }
@@ -973,7 +1189,7 @@ std::unique_ptr<Stmt> JsParser::parse_with_statement() {
     // `with ({}) label: let x = 1;`).
     {
         size_t look = 0;
-        while (peek(look).type == JsTokenType::Identifier && peek(look + 1).type == JsTokenType::Colon) {
+        while (is_label_token(peek(look).type) && peek(look + 1).type == JsTokenType::Colon) {
             look += 2;
         }
         if (look > 0) {
@@ -1025,6 +1241,9 @@ std::unique_ptr<Stmt> JsParser::parse_for_statement() {
     std::unique_ptr<Expr> init_expr;
 
     auto finish_for_each = [&](std::unique_ptr<Pattern> target, bool declares, JsDeclKind kind, bool is_of) {
+        if (is_await && !is_of) {
+            fail("for await loop must use 'of'");
+        }
         auto stmt = std::make_unique<ForEachStmt>();
         stmt->is_of = is_of;
         stmt->is_await = is_await;
@@ -1059,7 +1278,9 @@ std::unique_ptr<Stmt> JsParser::parse_for_statement() {
         return stmt;
     };
 
-    if (check(JsTokenType::Var) || check(JsTokenType::Let) || check(JsTokenType::Const)) {
+    const bool is_lexical_let =
+        check(JsTokenType::Let) && (is_strict() || is_let_binding_start(peek(1).type));
+    if (check(JsTokenType::Var) || is_lexical_let || check(JsTokenType::Const)) {
         JsTokenType token = advance().type;
         JsDeclKind kind = token == JsTokenType::Var ? JsDeclKind::Var
                         : token == JsTokenType::Const ? JsDeclKind::Const : JsDeclKind::Let;
@@ -1076,37 +1297,68 @@ std::unique_ptr<Stmt> JsParser::parse_for_statement() {
         }
         init = std::move(decl);
     } else if (!check(JsTokenType::Semicolon)) {
+        // ECMA-262 §14.7.5 lookahead restrictions on unparenthesized for-of LHS:
+        //   for ( [lookahead ∉ { let, async of }] LeftHandSideExpression of ... )
+        //   for await ( [lookahead ≠ let] LeftHandSideExpression of ... )
+        const bool starts_with_let = check(JsTokenType::Let);
+        const bool starts_async_of =
+            !is_await && check_identifier("async") &&
+            peek(1).type == JsTokenType::Identifier && !peek(1).has_escape &&
+            peek(1).text == "of";
         {
             FlagScope scope(m_no_in, true);
             init_expr = parse_expression();
         }
         if (check(JsTokenType::In) || check_identifier("of")) {
             bool is_of = advance().type != JsTokenType::In;
+            if (is_of && starts_with_let) {
+                fail("The left-hand side of a for-of loop may not start with 'let'");
+            }
+            if (is_of && starts_async_of) {
+                fail("The left-hand side of a for-of loop may not be 'async'");
+            }
             return finish_for_each(expr_to_pattern(std::move(init_expr)), false, JsDeclKind::Let, is_of);
         }
         init = std::make_unique<ExprStmt>(std::move(init_expr));
     }
 
+    if (is_await) {
+        fail("for await loop must use 'of'");
+    }
     auto stmt = std::make_unique<ForStmt>();
     consume(JsTokenType::Semicolon, "Expected ';' after for-loop initializer.");
     if (!check(JsTokenType::Semicolon)) stmt->test = parse_expression();
     consume(JsTokenType::Semicolon, "Expected ';' after for-loop condition.");
     if (!check(JsTokenType::CloseParen)) stmt->update = parse_expression();
     consume(JsTokenType::CloseParen, "Expected ')' after for-loop clauses.");
+
+    // ECMA-262 §14.7.4.1: a C-style `for (let/const x ...)` head creates its own
+    // lexical scope wrapping the body, so a `var x` inside the body is a SyntaxError.
+    std::vector<std::string> head_names;
+    const bool has_lexical_init =
+        init && init->kind == NodeKind::VarDecl &&
+        static_cast<VarDeclStmt*>(init.get())->kind != JsDeclKind::Var;
+    if (has_lexical_init) {
+        auto* var_decl = static_cast<VarDeclStmt*>(init.get());
+        for (const auto& d : var_decl->decls) {
+            if (d.target) d.target->collect_names(head_names);
+        }
+        m_scope_names.emplace_back();
+        for (const auto& name : head_names) m_scope_names.back().lexical.push_back(name);
+    }
     {
         DepthGuard loop_guard(m_functions, &FunctionContext::loop_depth);
         stmt->body = parse_single_statement_body(/*is_if_body=*/false);
     }
-
-    if (init && init->kind == NodeKind::VarDecl) {
-        auto* var_decl = static_cast<VarDeclStmt*>(init.get());
-        if (var_decl->kind != JsDeclKind::Var) {
-            stmt->has_lexical_init = true;
-            // A fresh binding per iteration only matters if a closure created
-            // inside the loop can capture it.
-            if (m_closure_count != closures_before) {
-                for (const auto& d : var_decl->decls) d.target->collect_names(stmt->per_iteration_names);
-            }
+    if (has_lexical_init) {
+        BlockStmt head;
+        check_scope_bindings(head, /*function_body=*/false, nullptr);
+        m_scope_names.pop_back();
+        stmt->has_lexical_init = true;
+        // A fresh binding per iteration only matters if a closure created
+        // inside the loop can capture it.
+        if (m_closure_count != closures_before) {
+            stmt->per_iteration_names = std::move(head_names);
         }
     }
     stmt->init = std::move(init);
@@ -1262,6 +1514,7 @@ void JsParser::parse_function_body(FunctionNode& fn) {
     fn.body = std::move(body);
     fn.is_strict = m_functions.back().strict;
     validate_function_early_errors(fn, body_use_strict);
+    if (!fn.is_strict) collect_annex_b_for_function(fn);
 }
 
 void JsParser::parse_params_and_body(FunctionNode& fn, bool allow_super_property, bool allow_super_call) {
@@ -1392,13 +1645,23 @@ std::string JsParser::parse_property_name(std::unique_ptr<Expr>& computed, bool 
         return std::string();
     }
     if (t.type == JsTokenType::Number) {
-        double value = advance().number_value;
-        return js_number_to_string(value);
+        const JsToken& tok = advance();
+        if (is_strict() && tok.is_legacy_octal) {
+            fail("Octal literals are not allowed in strict mode");
+        }
+        return js_number_to_string(tok.number_value);
     }
     if (t.type == JsTokenType::PrivateName && !allow_private) {
         fail("Private names may only be used in a class body");
     }
-    if (t.type == JsTokenType::String || t.type == JsTokenType::Identifier ||
+    if (t.type == JsTokenType::String) {
+        const JsToken& tok = advance();
+        if (is_strict() && tok.is_legacy_octal) {
+            fail("Octal escape sequences are not allowed in strict mode");
+        }
+        return tok.text;
+    }
+    if (t.type == JsTokenType::Identifier ||
         t.type == JsTokenType::PrivateName || t.is_keyword) {
         return advance().text;
     }
@@ -1886,7 +2149,8 @@ bool JsParser::is_arrow_ahead() const {
     if (!check(JsTokenType::OpenParen)) return false;
     int close = m_match[m_current];
     return close >= 0 && static_cast<size_t>(close) + 1 < m_tokens.size() &&
-           m_tokens[static_cast<size_t>(close) + 1].type == JsTokenType::Arrow;
+           m_tokens[static_cast<size_t>(close) + 1].type == JsTokenType::Arrow &&
+           !m_tokens[static_cast<size_t>(close) + 1].newline_before;
 }
 
 // Valid simple assignment targets are identifiers (excluding `this`), `a.b`, `a[b]`, and `super.b`.
@@ -1904,11 +2168,12 @@ std::unique_ptr<Expr> JsParser::parse_assignment() {
     const int line = peek().line;
 
     // Arrow functions.
+    if (is_label_token(peek().type) &&
+        peek(1).type == JsTokenType::Arrow && !peek(1).newline_before) {
+        auto fn = parse_arrow_function(false);
+        return std::make_unique<FunctionExpr>(std::move(fn));
+    }
     if (check(JsTokenType::Identifier)) {
-        if (peek(1).type == JsTokenType::Arrow && !peek(1).newline_before) {
-            auto fn = parse_arrow_function(false);
-            return std::make_unique<FunctionExpr>(std::move(fn));
-        }
         if (check_identifier("async") && !peek(1).newline_before) {
             if ((peek(1).type == JsTokenType::Identifier || peek(1).type == JsTokenType::Yield ||
                  peek(1).type == JsTokenType::Await || peek(1).type == JsTokenType::Let) &&
@@ -2311,6 +2576,10 @@ std::unique_ptr<Expr> JsParser::parse_call_or_member() {
             }
             expr = std::move(call);
         } else if (check(JsTokenType::NoSubstitutionTemplate) || check(JsTokenType::TemplateHead)) {
+            // ECMA-262 §13.3.9.1: tagged template literals are forbidden in an OptionalChain.
+            if (has_optional_link) {
+                fail("Invalid tagged template on optional chain");
+            }
             expr = parse_template(std::move(expr));
         } else {
             break;
@@ -2325,12 +2594,21 @@ std::unique_ptr<Expr> JsParser::parse_call_or_member() {
 // Called at a NoSubstitutionTemplate or TemplateHead token.
 std::unique_ptr<Expr> JsParser::parse_template(std::unique_ptr<Expr> tag) {
     std::vector<std::string> cooked;
+    std::vector<uint8_t> cooked_invalid;
     std::vector<std::string> raw;
     std::vector<std::unique_ptr<Expr>> expressions;
 
+    auto push_segment = [&](const JsToken& t) {
+        if (!tag && t.has_invalid_template_escape) {
+            fail("Invalid escape sequence in template string");
+        }
+        cooked.push_back(t.text);
+        cooked_invalid.push_back(t.has_invalid_template_escape ? 1 : 0);
+        raw.push_back(t.raw);
+    };
+
     const JsToken& first = advance();
-    cooked.push_back(first.text);
-    raw.push_back(first.raw);
+    push_segment(first);
     if (first.type == JsTokenType::TemplateHead) {
         while (true) {
             {
@@ -2338,13 +2616,9 @@ std::unique_ptr<Expr> JsParser::parse_template(std::unique_ptr<Expr> tag) {
                 expressions.push_back(parse_expression());
             }
             if (check(JsTokenType::TemplateMiddle)) {
-                const JsToken& t = advance();
-                cooked.push_back(t.text);
-                raw.push_back(t.raw);
+                push_segment(advance());
             } else if (check(JsTokenType::TemplateTail)) {
-                const JsToken& t = advance();
-                cooked.push_back(t.text);
-                raw.push_back(t.raw);
+                push_segment(advance());
                 break;
             } else {
                 fail("Expected '}' or the closing backtick in template literal.");
@@ -2356,6 +2630,7 @@ std::unique_ptr<Expr> JsParser::parse_template(std::unique_ptr<Expr> tag) {
         auto node = std::make_unique<TaggedTemplateExpr>();
         node->tag = std::move(tag);
         node->cooked = std::move(cooked);
+        node->cooked_invalid = std::move(cooked_invalid);
         node->raw = std::move(raw);
         node->expressions = std::move(expressions);
         return node;
@@ -2515,12 +2790,22 @@ std::unique_ptr<Expr> JsParser::parse_primary() {
     std::unique_ptr<Expr> result;
 
     switch (token.type) {
-        case JsTokenType::Number:
-            result = std::make_unique<LiteralExpr>(JsValue::make_number(advance().number_value));
+        case JsTokenType::Number: {
+            const JsToken& t = advance();
+            if (is_strict() && t.is_legacy_octal) {
+                fail("Octal literals are not allowed in strict mode");
+            }
+            result = std::make_unique<LiteralExpr>(JsValue::make_number(t.number_value));
             break;
-        case JsTokenType::String:
-            result = std::make_unique<LiteralExpr>(JsValue::make_string(advance().text));
+        }
+        case JsTokenType::String: {
+            const JsToken& t = advance();
+            if (is_strict() && t.is_legacy_octal) {
+                fail("Octal escape sequences are not allowed in strict mode");
+            }
+            result = std::make_unique<LiteralExpr>(JsValue::make_string(t.text));
             break;
+        }
         case JsTokenType::True:
             advance();
             result = std::make_unique<LiteralExpr>(JsValue::make_boolean(true));

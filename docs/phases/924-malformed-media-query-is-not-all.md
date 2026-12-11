@@ -17,3 +17,13 @@ Canonical `MediaList` serialization and empty comma-list alternatives remain out
 - `make wpt` — **9570/9824** subtests passed; the 254 failures were all in existing listed categories, with 0 unlisted failures. `make diff-trees` matched corrected parse5 on 1,500 random pages in each of four modes; `make diff-xml` had 0 differences across 4,000 documents and 3,000/3,000 XML round trips.
 - Chromium 158 regression trial on 71 queries from the returned-PR findings, checking `matchMedia`, media attributes, `@media` computed styles, and paint against current `main` at `879df67e`: **71/71 cases browser-aligned on the PR tree, 0 lost**. The browser comparison reports `main` wrong on 68 of 213 query/style lines and 20 of 71 paint lines; the PR tree differs on 0 lines in either group. This includes the nine earlier browser regressions and the 15 `getComputedStyle` false cases.
 - `make fuzz` could not run because `build-asan/litebird` is absent. Repository rules forbid building with `make asan` in this sandbox; CI owns that job.
+
+## Recheck after reconciling `main`
+
+Lander reported that the PR was not taken while conflicted and asked for `main` to be merged before another CI run. The branch now carries `main` at `c28f7f49`. In the overlap, `matchMedia` and media attributes retain the newer Phase 949 feature evaluator, with the parsed query's syntax-invalid result gating malformed alternatives; `@media` continues through the shared `CssParser` representation. The document viewport remains explicit across all three readers. The `screen and not (monochrome)` form is parsed as a negated feature operand, and the Phase 949 test pins its historical 1024×768 scenario explicitly while Phase 924 keeps the 800×600 default and resized-viewport coverage.
+
+- `make -j2 all` — build passed.
+- Phase 924 and Phase 949 focused suites — passed.
+- `make -j2 test` — all **980** engine suites passed, plus **114/114** cross-origin checks.
+- `check_docs.py --base FETCH_HEAD`, `check_numbers.py`, `check_pr.py --self-test` (**309/309**), and `git diff --check` — passed.
+- `make conformance`, `make js-conformance`, `make dom-conformance`, `make url-conformance`, `make xml-conformance`, and `make wpt` — completed successfully; HTML **1973/1973**, JS **1154/1158** (90/90 everyday probe), DOM **678/678**, URL **1188/1188**, XML **1718/1718**, and WPT **9570/9824**. WPT's 254 failures remain in the existing listed categories, with 0 unlisted failures.

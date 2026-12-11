@@ -1,6 +1,7 @@
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/CssText.hpp"
 #include "litebird/dom/Selector.hpp"
+#include <algorithm>
 #include <cctype>
 #include <limits>
 #include <sstream>
@@ -367,11 +368,29 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         add("pointer-events", {"auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted",
                                 "fill", "stroke", "all", "bounding-box"});
         add("user-select", {"auto", "text", "none", "contain", "all"});
+        // CSS Flexbox §3.1.1 keeps the legacy `-webkit-box-orient` as a
+        // property of its own (Phase 962): the two axis keywords name the
+        // same orientations the physical ones do, and both references take
+        // all four and nothing else.
+        add("-webkit-box-orient", {"horizontal", "vertical", "inline-axis", "block-axis"});
         add("resize", {"none", "both", "horizontal", "vertical", "block", "inline"});
         add("list-style-type", {"none", "disc", "circle", "square", "decimal", "decimal-leading-zero", "lower-roman",
                                  "upper-roman", "lower-alpha", "upper-alpha", "lower-latin", "upper-latin", "lower-greek",
                                  "georgian", "armenian", "disclosure-open", "disclosure-closed"});
         add("background-repeat", {"repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round"});
+        // `<repeat-style>` is one keyword or two (CSS Backgrounds 3 §3.4), and
+        // the two-word form is what a page writes when its axes differ — and
+        // what `round round` is, which every `background-repeat-round-*` pair
+        // states. The set holds `string_view`s, so these point at literals.
+        for (const char* pair : {"repeat no-repeat", "no-repeat repeat", "repeat repeat",
+                                 "no-repeat no-repeat", "space space", "round round",
+                                 "space repeat", "round repeat", "space no-repeat", "round no-repeat",
+                                 "repeat space", "repeat round", "no-repeat space", "no-repeat round",
+                                 "space round", "round space"}) {
+            values["background-repeat"].insert(pair);
+        }
+        // CSS Masking uses the same <repeat-style> grammar as backgrounds.
+        values["mask-repeat"] = values["background-repeat"];
         add("background-attachment", {"scroll", "fixed", "local"});
         add("background-clip", {"border-box", "padding-box", "content-box", "text"});
         add("background-origin", {"border-box", "padding-box", "content-box"});
@@ -402,22 +421,88 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     }();
 
     const std::string name = ascii_lower(css_trim_view(property));
+    if (name == "font-variant-ligatures") {
+        const std::string lower = ascii_lower(css_trim_view(value));
+        if (lower.empty()) return false;
+        if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
+            return true;
+        }
+        if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+        if (lower == "normal" || lower == "none") return true;
+        bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
+        std::size_t i = 0, count = 0;
+        while (i < lower.size()) {
+            while (i < lower.size() && css_is_space(lower[i])) ++i;
+            if (i >= lower.size()) break;
+            std::size_t j = i;
+            while (j < lower.size() && !css_is_space(lower[j])) ++j;
+            const std::string_view tok = std::string_view(lower).substr(i, j - i);
+            i = j;
+            ++count;
+            if (tok == "common-ligatures" || tok == "no-common-ligatures") {
+                if (seen_common) return false;
+                seen_common = true;
+            } else if (tok == "discretionary-ligatures" || tok == "no-discretionary-ligatures") {
+                if (seen_disc) return false;
+                seen_disc = true;
+            } else if (tok == "historical-ligatures" || tok == "no-historical-ligatures") {
+                if (seen_hist) return false;
+                seen_hist = true;
+            } else if (tok == "contextual" || tok == "no-contextual") {
+                if (seen_ctx) return false;
+                seen_ctx = true;
+            } else {
+                return false;
+            }
+        }
+        return count > 0;
+    }
     const auto found = s_keyword_values.find(name);
     if (found == s_keyword_values.end()) return true;
 
     const std::string lower = ascii_lower(css_trim_view(value));
     if (lower.empty()) return false;
+
     if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
         return true;
     }
     if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+    // `cursor` (CSS UI 4 §5.7): every entry but the last is an image, a
+    // `url()` and an optional hot spot of two numbers, and the last is a
+    // keyword of the table. The image's own text is not checked here.
+    if (name == "cursor" && lower.find("url(") != std::string::npos) {
+        const auto items = split_top_level(lower, ',');
+        if (items.empty()) return false;
+        for (std::size_t k = 0; k + 1 < items.size(); ++k) {
+            const std::string_view item = css_trim_view(items[k]);
+            if (item.size() < 4 || item.substr(0, 4) != "url(") return false;
+            const std::size_t close = item.find(')');
+            if (close == std::string_view::npos) return false;
+            std::size_t p = close + 1;
+            std::size_t numbers = 0;
+            while (p < item.size()) {
+                while (p < item.size() && item[p] == ' ') ++p;
+                if (p >= item.size()) break;
+                const std::size_t start = p;
+                while (p < item.size() && item[p] != ' ') ++p;
+                const std::string_view token = item.substr(start, p - start);
+                if (token.empty() || token.find_first_not_of("0123456789.") != std::string_view::npos) return false;
+                ++numbers;
+            }
+            if (numbers != 0 && numbers != 2) return false;
+        }
+        return found->second.count(ascii_lower(css_trim_view(items.back()))) != 0;
+    }
     // A list property (one entry per layer, CSS Backgrounds 3 §3.3, §3.7 and
     // §3.8): every entry is a keyword of its own, and an empty entry is
     // invalid.
     if (name == "background-clip" || name == "background-origin" ||
-        name == "background-repeat" || name == "background-attachment") {
+        name == "background-repeat" || name == "mask-repeat" || name == "background-attachment") {
         for (const auto item : split_top_level(lower, ',')) {
-            if (found->second.count(ascii_lower(css_trim_view(item))) == 0) return false;
+            // CSS whitespace between the two mask axes is not significant.
+            const std::string entry = name == "mask-repeat" ? collapse_unquoted_space(item)
+                                                            : ascii_lower(css_trim_view(item));
+            if (found->second.count(entry) == 0) return false;
         }
         return true;
     }
@@ -573,7 +658,8 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "top", "right", "bottom", "left", "inset", "z-index", "visibility", "opacity",
         "color", "background", "background-color", "background-image", "background-repeat",
         "background-position", "background-size",
-        "font", "font-size", "font-weight", "font-style", "font-variant", "font-family",
+        "font", "font-size", "font-weight", "font-style", "font-variant",
+        "font-variant-ligatures", "font-kerning", "font-feature-settings", "font-family",
         "line-height", "letter-spacing", "text-align", "text-decoration", "text-decoration-line",
         "text-decoration-style", "text-decoration-color", "text-decoration-thickness", "text-underline-position",
         "text-underline-offset", "text-transform", "white-space",
@@ -1847,7 +1933,12 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                            compact_arg.find(" of ") != std::string::npos) {
                     s.has_dynamic_specificity = true;
                 }
+                // CSS Shadow 1 §3.1: `:host(arg)` is a pseudo-class plus the
+                // specificity of its argument; the static count takes it here.
+                const long argument_specificity =
+                    (pseudo_name == "host" && compiled_arg) ? std::max(0L, compiled_arg->most_specific()) : 0L;
                 s.pseudo_classes.push_back({std::move(pseudo_name), std::move(compact_arg), std::move(compiled_arg), backdrop});
+                s.pseudo_classes.back().argument_specificity = argument_specificity;
             }
         } else {
             break;
@@ -1967,7 +2058,7 @@ Declaration CssParser::parse_declaration() {
     // which is the literal `!`'s to make; a quoted string keeps its source,
     // and so does a grid property's value, which GridGrammar reads from the
     // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
-    if (!is_grid_property(decl.property)) decl.value = css_decode_escapes(decl.value);
+    if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes(decl.value);
 
     if (peek() == ';') advance();
 
@@ -2036,6 +2127,7 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str, float viewp
     }
     const bool has_feature = paren_start != std::string::npos;
     std::string media_type;
+    bool negate_first_type_condition = false;
     if (prefix_words.size() == 1 && prefix_words[0] != "and" && prefix_words[0] != "or" &&
         prefix_words[0] != "not" && prefix_words[0] != "only") {
         media_type = prefix_words[0];
@@ -2044,6 +2136,14 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str, float viewp
                prefix_words[0] != "and" && prefix_words[0] != "or" &&
                prefix_words[0] != "not" && prefix_words[0] != "only") {
         media_type = prefix_words[0];
+    } else if (prefix_words.size() == 3 && prefix_words[1] == "and" && prefix_words[2] == "not" && has_feature &&
+               prefix_words[0] != "and" && prefix_words[0] != "or" &&
+               prefix_words[0] != "not" && prefix_words[0] != "only") {
+        // In MQ4 a media type can be conjoined with a negated feature group:
+        // `screen and not (monochrome)`. The `not` belongs to that operand,
+        // not to the media-type query as a whole.
+        media_type = prefix_words[0];
+        negate_first_type_condition = true;
     } else if (!prefix_words.empty()) {
         mq.syntax_invalid = true;
     } else if (only_modifier) {
@@ -2190,6 +2290,15 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str, float viewp
         std::string_view expr = css_trim_view(std::string_view(s).substr(open + 1, (i - 1) - (open + 1)));
         pos = i;
         if (expr.empty()) { mq.syntax_invalid = true; continue; }
+
+        if (negate_first_type_condition) {
+            const std::string negated = "not (" + std::string(expr) + ")";
+            MediaQuery condition = parse_single_media_query(negated, viewport_width, viewport_height);
+            if (condition.syntax_invalid) mq.syntax_invalid = true;
+            else mq.condition_and.push_back(std::move(condition));
+            negate_first_type_condition = false;
+            continue;
+        }
 
         if (expr.rfind("not ", 0) == 0 || expr.rfind("not(", 0) == 0) {
             MediaQuery condition = parse_single_media_query(expr, viewport_width, viewport_height);

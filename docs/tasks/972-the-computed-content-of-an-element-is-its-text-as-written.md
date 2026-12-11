@@ -1,0 +1,51 @@
+# The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept
+
+Found by the landing session on 8 December 2026 on the page that tried #961
+(the strings of `content`; Sanderling) after it was merged: 70 values of
+`content`, each by `setProperty`, in a `style` attribute, in a rule for
+`::before` and computed on the element, and 22 other properties that take a
+string; in Chromium 158, on `main` before #961 (`161a6a2`) and after
+(`0870c98`). 165 of 372 answers were Chromium's before and 302 after, none
+lost. What is left of `content`:
+
+| `content`, on an element | here | Chromium 158 |
+| :--- | :--- | :--- |
+| `"a" "b"`, computed | `"a" "b"` | `"ab"` |
+| `"a" attr(x)`, computed (no such attribute) | `"a" attr(x)` | `"a"` |
+| `attr(title)`, computed, the element's `title` being `T` | `attr(title)` | `"T"` |
+| `none`, computed | `none` | `normal` |
+| `url(http://a.test/x.png)`, computed | `url(http://a.test/x.png)` | `url("http://a.test/x.png")` |
+| `"a"/"alt"`, as the style keeps it | `"a"/"alt"` | `"a" / "alt"` |
+| `"a" b`, as the style keeps it | `"a" b` | nothing: the declaration is dropped |
+| a bare `a`, as the style keeps it | `a` | nothing |
+
+The last two are kept in a `style` attribute and in a rule alike (the
+rule's `cssText` has them), and computed.
+
+Phase 1036 resolves `none` on elements and computes string-only lists and
+plain lowercase ASCII `attr(name)` values (including missing attributes) on
+elements and `::before`/`::after`. The declared value is unchanged. On a
+336-line independent trial Chromium disagreements fell from 150 to 18, with
+none lost; see [phase 1036](docs/phases/1036-computed-content-strings.md).
+
+Phase 1040 computes `attr(name, "fallback")` when the fallback is one or
+more string tokens, on elements and pseudos, without changing the declaration.
+A present empty attribute still wins. The 273-line Chromium trial goes from
+199 to 113 differences, 86 mended and none lost; see
+[phase 1040](docs/phases/1040-computed-content-attr-fallback.md).
+
+Phase 1045 computes adjacent string and supported `attr()` runs around
+counter functions and quote keywords, leaving declarations unchanged. On 729
+independent Chromium answers, differences fell from 459 to 27 with none lost;
+see [phase 1045](docs/phases/1045-computed-content-mixed.md).
+
+Phase 1056 combines string and supported attribute runs around simple URL
+tokens and serializes those URLs, with 165 mended and none lost in an
+891-answer Chromium matrix; see [phase 1056](docs/phases/1056-computed-content-url.md).
+
+**Still open:** relative URLs need their parse-time base, and escaped,
+non-ASCII or whitespace-bearing URLs remain unsupported; the other rows of
+the table include slash spacing and invalid declaration rejection; also
+counter argument serialization, alternative text, replacement-element/pseudo inheritance and
+typed, non-string-fallback or escaped-name `attr()` values, and uppercase
+SVG names lost by declaration storage.

@@ -25,15 +25,45 @@ with the lines that are wrong in it. A lost line inside a case main already
 had wrong is printed as `turned`: it is told to the agent, and it is no loss.
 Without `--cases` every line is a case of its own.
 
+**A case is one thing that is asked**: one rectangle, one picture, one
+computed value, the 21 properties of one element under one rule. It is not
+everything a page reads of an element. On 10 December 2026 the landing
+session cut a page of 1,060 images into one case an image, twelve answers
+each, one of them `naturalWidth`, which this engine never has: `main` had 3
+of 1,061 cases right, so nothing could be lost by the case, and the answer
+was "LOST 0 case(s); 100 line(s) turned" for a pull request (#1006) with
+which a floated image is 0 high. Read by the line it was plain. So: every
+`turned` line is read, and it is no loss only when its case is one thing
+that `main` had wrong as a whole (a picture that shows another glyph); and
+when `main` has fewer than one case in ten right, this says that the cases
+are cut too wide and that the lines are what counts.
+
 It judges nothing but equality with the browser, and the browser is not
 followed where it is the one that deviates: that is for whoever reads the
 lines to see and to say.
 
-Status 2 when a case is lost (a line, without `--cases`), 0 otherwise.
+**Lines set apart: NAME.standard.** Where the standard and the reference
+browser part, the standard may lead (the person, 11 December 2026: "we are
+not copying chromium exactly so some part will differ. (Unless maybe it's
+risky or it breaks how we test)"; docs/rules/landing.md, "Where the standard
+leads", has the conditions and the list). That would break how this counts:
+the feature itself reads as lost, for ever, and a later change back to the
+browser's answer reads as mended. So a page may have a file NAME.standard:
+one regular expression a line (`#` begins a remark), each from that list.
+A question that one of them finds is set apart: it is counted neither as
+lost nor as mended, whichever way it changes, and a line of its own says
+how many there are and how many the pull request changes. Every other line
+is counted as before. The patterns are printed, so that a note shows what
+was set apart; a pattern that is not in the list of landing.md counts for
+nothing with whoever reads the note.
+
+Status 2 when a case is lost (a line, without `--cases`, and with it when
+the cases are cut too wide and a line turned), 0 otherwise.
 
     tools/watch/compare.py --self-test
 """
 import os
+import re
 import sys
 
 
@@ -46,6 +76,39 @@ def load(path):
             question, answer = line.split(" => ", 1)
             lines[question] = answer
     return lines
+
+
+def patterns(path):
+    """The regular expressions of NAME.standard; [] when there is no such file."""
+    if not os.path.exists(path):
+        return []
+    found = []
+    for line in open(path, errors="replace").read().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            found.append(re.compile(line))
+    return found
+
+
+def set_apart(chrome, found):
+    """(the questions counted as before, the ones a pattern finds), both as dicts of the browser's answers."""
+    apart = {q: a for q, a in chrome.items() if any(p.search(q) for p in found)}
+    return {q: a for q, a in chrome.items() if q not in apart}, apart
+
+
+def apart_line(name, apart, main, lot, found):
+    """What is said of the lines set apart: how many, and how many the pull request changes."""
+    text = ["%s: %d line(s) set apart by %s.standard, where the standard leads and not the browser (docs/rules/landing.md): "
+            "counted neither as lost nor as mended" % (os.path.basename(name), len(apart), os.path.basename(name))]
+    for p in found:
+        text.append("   apart: %s" % p.pattern)
+    differ_main = sum(1 for q in apart if main.get(q) != apart[q])
+    if lot is None:
+        text.append("   of them differ from the browser on main: %d" % differ_main)
+    else:
+        text.append("   of them differ from the browser: main %d, with it %d; the pull request changes %d"
+                    % (differ_main, sum(1 for q in apart if lot.get(q) != apart[q]), sum(1 for q in apart if lot.get(q) != main.get(q))))
+    return "\n".join(text)
 
 
 def case_of(question, sep):
@@ -97,6 +160,11 @@ def report(name, chrome, main, lot, groups, sep=None, width=170):
                 text.append("%s: %d cases; as the browser has them: main %d, with it %d; LOST %d case(s)%s"
                             % (label, one["cases"], one["right_main"], one["right_lot"], len(one["lost_cases"]),
                                "; %d line(s) turned in cases main has wrong" % len(one["turned"]) if one["turned"] else ""))
+                if too_wide(one):
+                    text.append("%s: main has %d of %d cases right: the cases are cut too wide for anything to be lost by the case. "
+                                "Count by the line (no --cases), or cut a case to one thing that is asked: each of the %d turned "
+                                "line(s) below is a loss unless its case is one thing main had wrong as a whole"
+                                % (label, one["right_main"], one["cases"], len(one["turned"])))
                 for case in one["lost_cases"]:
                     text.append("   LOST CASE %s" % case[:140])
             kinds, shown = (("LOST", one["lost"]), ("turned", one["turned"]), ("left", one["left"])), lot
@@ -107,6 +175,11 @@ def report(name, chrome, main, lot, groups, sep=None, width=170):
                 if kind in ("LOST", "turned"):
                     text.append("        main%s => %s" % (" " * max(0, min(110, len(q)) - 4), str(main.get(q))[:width]))
     return "\n".join(text)
+
+
+def too_wide(one):
+    """Lines turned, and main has fewer than one case in ten right: by such cases nothing can be lost."""
+    return bool(one.get("turned")) and one["right_main"] * 10 < one["cases"]
 
 
 def self_test():
@@ -122,6 +195,11 @@ def self_test():
     by_case = compare(cb, cm, cl, [], ": ")[0]
     by_line = compare(cb, cm, cl, [])[0]
     text = report("n", cb, cm, cl, [], ": ")
+    # Twelve images, each asked its size and a thing main never answers as the browser does; the pull request breaks every size.
+    wb = dict([("i%d: size" % i, "40 20") for i in range(12)] + [("i%d: natural" % i, "40 20") for i in range(12)])
+    wm = dict(wb, **{"i%d: natural" % i: "0 0" for i in range(12)})
+    wide_text = report("n", wb, wm, dict(wm, **{"i%d: size" % i: "40 0" for i in range(12)}), [], ": ")
+    still_text = report("n", wb, wm, wm, [], ": ")
     checks = [
         ("a line main has right and the pull request has not is lost", got[0]["lost"] == ["1 a"]),
         ("a line the pull request has right and main has not is mended", got[0]["mended"] == 1),
@@ -132,9 +210,30 @@ def self_test():
         ("by the case: the element main has right and the pull request breaks is the lost case", by_case["lost_cases"] == ["e1"] and by_case["lost"] == ["e1: q"]),
         ("by the case: a line turned in an element main already has wrong is no lost case", by_case["turned"] == ["e2: r"] and "e2" not in by_case["lost_cases"]),
         ("by the case: cases right on main 1, with it 1 (e3 mended, e1 lost)", (by_case["right_main"], by_case["right_lot"]) == (1, 1)),
+        ("cases cut too wide (#1006, 10 December: every case has one answer main never has): it says that the lines count",
+         "cases are cut too wide" in wide_text and "main has 0 of 12 cases right" in wide_text and "each of the 12 turned" in wide_text),
+        ("...and not when main has a case in ten right, or when nothing turned", "cut too wide" not in text and "cut too wide" not in still_text),
         ("by the line, the same page loses two lines", len(by_line["lost"]) == 2 and by_line["turned"] == []),
         ("the report names the lost case and says what turned", "LOST CASE e1" in text and "turned e2: r" in text and "LOST 1 case(s)" in text),
         ("a question without the separator is a case of its own", case_of("no separator here", ": ") == "no separator here"),
+    ]
+    # NAME.standard: the feature the browser lacks (f) is set apart, the helper beside it (h) is counted.
+    sb = {"f one": "threw", "f two": "threw", "h one": "1", "h two": "2", "names": "a b"}
+    sm = dict(sb, **{"h two": "no"})
+    sl = dict(sb, **{"f one": "[1]", "f two": "[2]", "h one": "broken"})
+    found = [re.compile(r"^f ")]
+    rest, apart = set_apart(sb, found)
+    counted = compare(rest, sm, sl, [])[0]
+    said = apart_line("n", apart, sm, sl, found)
+    back_rest, back_apart = set_apart(dict(sb, **{"f one": "[1]"}), found)   # the browser has it now; main too; a pull request takes it away
+    back = compare(back_rest, dict(sm, **{"f one": "[1]"}), sm, [])[0]
+    checks += [
+        ("set apart: the lines a pattern finds are counted neither as lost nor as mended", sorted(apart) == ["f one", "f two"] and "f one" not in counted["lost"]),
+        ("...the lines beside them are counted as before: one lost", counted["lost"] == ["h one"] and counted["asked"] == 3),
+        ("...and it says how many are apart, by which pattern, and how many the pull request changes",
+         "2 line(s) set apart" in said and "apart: ^f " in said and "main 0, with it 2; the pull request changes 2" in said),
+        ("...in the other direction too: a change back to what the browser lacks is no loss and no mend", back["lost"] == [] and back["mended"] == 0),
+        ("no file, no pattern: nothing is set apart", set_apart(sb, patterns("/nonexistent/n.standard")) == (sb, {})),
     ]
     for what, ok in checks:
         print("  [%s] %s" % ("ok  " if ok else "FAIL", what))
@@ -160,11 +259,19 @@ def main_():
         sys.exit("compare.py: %s.chrome and %s.main are both wanted (tools/watch/try.sh makes them)" % (name, name))
     if not chrome:
         sys.exit("compare.py: %s.chrome has no line `question => answer`: %s" % (name, open(name + ".chrome").read()[:200]))
+    found = patterns(name + ".standard")
+    chrome, apart = set_apart(chrome, found)
+    if not chrome:
+        sys.exit("compare.py: %s.standard sets every line of the page apart: nothing is left to count" % name)
     print(report(name, chrome, main, lot, groups, sep))
+    if found:
+        print(apart_line(name, apart, main, lot, found))
     lost = 0
     if lot is not None:
         for one in compare(chrome, main, lot, groups, sep):
             lost += len(one["lost_cases"])
+            if sep and too_wide(one):
+                lost += len(one["turned"])      # nothing can be lost by such cases: the lines count
     sys.exit(2 if lost else 0)
 
 

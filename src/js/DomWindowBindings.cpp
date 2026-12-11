@@ -1306,9 +1306,11 @@ JsValue document_response(Realm& r, const RequestState& state) {
     if (html) {
         // Scripts in a document made this way never run.
         std::string resolved_cs;
-        const std::string html_utf8 = HtmlParser::decode_bytes(state.response.bytes, charset, "UTF-8", &resolved_cs);
-        document = HtmlParser::parse(html_utf8, false);
+        bool encoding_certain = false;
+        document = HtmlParser::parse_document_bytes(state.response.bytes, charset, "UTF-8", false, &resolved_cs,
+                                                    &encoding_certain);
         document->set_character_set(resolved_cs);
+        document->set_encoding_confidence_certain(encoding_certain);
         for (const auto& child : document->children()) child->set_owner_document(document);
     } else {
         std::string utf8, encoding;
@@ -1833,12 +1835,16 @@ void setup_window(Iface& I) {
         // CSSOM's second argument is the pseudo-element, and it is a string
         // or nothing: null, undefined, the empty string and anything that is
         // not a string ask for the element's own style, which is what
-        // Chromium 158 answers for each of them. `::backdrop` is
-        // ASCII case-insensitive, as a pseudo-element's name is.
+        // Chromium 158 answers for each of them. A pseudo-element's name is
+        // ASCII case-insensitive, and `::before` and `::after` keep their
+        // legacy single-colon spellings (Selectors 4 §3.6.1), as this
+        // engine's own selector parser does.
         std::string pseudo_element;
         if (args.size() > 1 && !args[1].is_nullish() && args[1].type == JsType::String) {
             const std::string text = ascii_lower(to_str(args[1]));
             if (text == "::backdrop") pseudo_element = "backdrop";
+            else if (text == "::before" || text == ":before") pseudo_element = "before";
+            else if (text == "::after" || text == ":after") pseudo_element = "after";
         }
         return computed_style(r, static_cast<Element&>(*node), pseudo_element);
     });
@@ -3217,9 +3223,12 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
                 }
             }
             std::string resolved_cs;
-            const std::string html_text = HtmlParser::decode_bytes(resp.body, charset_label, fallback_cs, &resolved_cs);
+            bool encoding_certain = false;
+            const std::string html_text = HtmlParser::decode_bytes(resp.body, charset_label, fallback_cs,
+                                                                   &resolved_cs, &encoding_certain);
             new_doc->set_character_set(resolved_cs);
-            child_interp->load_page(html_text, sandbox.allow_scripts);
+            new_doc->set_encoding_confidence_certain(encoding_certain);
+            child_interp->load_page(html_text, sandbox.allow_scripts, nullptr, &resp.body, charset_label);
         }
         child_interp->notify_document_loaded();
     });

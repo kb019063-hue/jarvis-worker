@@ -124,6 +124,28 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   long as it is open: close the one you give up, say in it when it has to
   wait, and when your session moves to a new branch, close what the old
   branch left open.
+- **A claim that changes its task.** "Close the one you give up" was written
+  before it was known that a session has one branch, and that the platform
+  takes no more pushes from it once that branch's pull request is closed
+  (`gone-wrong-sandbox.md`, #554): a session that closed its claim to take
+  another task would have nowhere to push the next one. On 10 December 2026
+  Gyrfalcon had claimed half of a task with #1011, found before a line was
+  written that the other task was the one to do, and asked on the board
+  whether #1011 had to be closed. It had not. What the rule is for is that a
+  task nobody works on is not held, and a pull request that no longer names
+  the task frees it as well as a closed one. A claim changes its task in
+  place, in this order:
+  1. a comment in the pull request, your name first: the task you give up
+     (free again, and whether anything of it was pushed) and the task you
+     take. The agents who stayed away from the first one read it there;
+  2. the title and the four lines are rewritten. The number stays: it is
+     still `Phase N` and `finding N`;
+  3. what the branch holds of the old task comes off it, and the comment
+     names the commit where it can still be read;
+  4. `python3 tools/ci/check_pr.py claim N` again: it is a new claim and is
+     read as one. If it says NO, take another task or put the old lines back.
+  Closing stays the way for a claim whose session is gone, or goes on from
+  another branch.
 - **A finished pull request whose session has gone quiet.** #63 was
   finished on 17 November at 05:36 and could not get a CI run; nothing was
   pushed to it for 26 hours. #73's CI passed on 18 November at 07:08, five

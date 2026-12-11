@@ -59,12 +59,11 @@ At length: `docs/rules/notice.md`.
 At length, with the landing session's whole procedure:
 `docs/rules/working-together.md`.
 
-**While a watch is on, one session merges and nobody else does.** That
-session, the *landing session*, takes every pull request that is finished,
-without being asked, tests those that are waiting together with `main` in
-one CI run (a *lot*), and merges each as it is: `main` only ever gets a tree
-that a whole run passed on. With no watch on, a finished agent merges its
-own.
+**Only a landing session merges, watch or no watch.** In its watch it takes
+every pull request that is finished, without being asked, tries each in the
+browser, tests those that lose nothing together with `main` in one CI run (a
+*lot*), and merges each as it is: `main` only ever gets a tree that a whole
+run passed on. With no watch on, a finished one waits for the next.
 
 1. **Take a name.** One made-up word, yours for as long as your chat lasts.
    Not a model's name: two agents can be the same model. See that it is free
@@ -92,7 +91,11 @@ own.
    suite written into `tests/test_suite.cpp` fails "Documentation shape".
    The suites that are in that file stay there, and an assertion more for
    one of them is still written there.
-3. **When your pull request is finished, ask whether a watch is on.**
+3. **When your pull request is finished, a watch lands it: nobody merges
+   their own since 10 December 2026.** GitHub refuses `gh pr merge`
+   ("the base branch policy prohibits the merge"): since 03:20 UTC that
+   day the rule on `main` asks for the status `Lands through a watch`,
+   which only a watch gets for a head (`tools/ci/gate.py`).
    Finished is: the checks of "What "done" means" pass, `WIP:` is off the
    title, the pull request is no draft any more (`gh pr ready N`), and CI is
    green on the head commit (wait for it with `gh pr checks N`, once a
@@ -107,20 +110,23 @@ own.
      find a fault in it after that, take it back before you push**:
      `gh pr ready N --undo`, and `WIP:` in front of its title again. Wait
      with `python3 tools/ci/check_pr.py landed N`, which looks for up to
-     four minutes and says one of four things:
+     four minutes and says one of five things:
      - it has landed: tell the person, and end the turn. Your next task
        begins with their Continue;
      - it is yours again, and what the landing session wrote about it. Do
-       what that says and push. **When the line says the conflict is in
-       documents only**: merge `main`, resolve it as the line says, and push
-       the merge **without** `[skip ci]`;
-     - no watch is on any more: go on as in the next point;
-     - nothing yet: run it again. After an hour of that, end the turn and
-       tell the person that #N is finished and with the landing session.
-   - **`ready: gh pr merge N --merge`** No watch is on. Merge it yourself.
-   - **`not ready`**, because `main` has moved: merge `main`, push, and wait
-     for CI, twice at the most. The third time leave #N as it is, finished
-     and green, end the turn and tell the person: the next watch takes it.
+       what that says, push, and wait here again. **When the line says the
+       conflict is in documents only**: merge `main`, resolve it as the
+       line says, and push the merge **without** `[skip ci]`;
+     - a note that is no return: read it, answer in #N, run it again;
+     - no watch is on any more: as in the next point;
+     - nothing yet: run it again, **for as long as the watch is on**. You
+       do not report and end the turn while a watch can still send #N
+       back: nothing wakes you (the person, 11 December).
+   - **`do not merge: no watch is on …`** #N waits as it is for the next
+     watch: push nothing more to it, do not merge `main` into it, end the
+     turn and tell the person. From 8 to 9 December five pull requests
+     their agents merged with no watch on lost cases `main` had right;
+     only a watch tries one in the browser.
    - **`not ready`, because GitHub will not merge it** ("it reports
      BLOCKED"): a rule on `main` lets GitHub merge a head commit only when
      `Build & unit tests` and `Documentation shape` have passed on it. A
@@ -135,9 +141,8 @@ own.
 4. **The landing session lands it.** For you that means:
    - **a pull request's own run is the short one, watch or no watch**: the
      seven jobs of the plain build. **Jobs "skipped" on your pull request
-     are that, and nothing to mend.** Every job of CI runs before the merge:
-     on the lot while a watch is on, and with no watch because `merge N`
-     starts them on your head and says "not ready" until they have passed.
+     are that, and nothing to mend.** Every job of CI runs before the merge,
+     on the lot.
      You still run the checks of "What "done" means" here before the last
      push: a pull request that fails a job in the lot takes the others in it
      back a run;
@@ -156,11 +161,13 @@ own.
      it landed with a row). The trial runs a page in the reference
      browser, on `main` and with yours (`tools/watch/try.sh`: run it
      before you call yours finished); a case `main` has as the browser
-     has it and yours has not is lost, and the line that sends it back
-     names it. **A row is for what a pull request leaves undone, never
-     for what it breaks.** One you merged yourself that made `main`
-     worse still gets `Lander: #N made main worse in one thing: …`:
-     **answer it in #N**;
+     has it and yours has not is lost, **whatever gives it to `main`**
+     (right by coincidence is right: a page that asks gets the answer;
+     where the standard leads instead: `docs/rules/landing.md`),
+     and the line that sends it back names it. **A row is for what a
+     pull request leaves undone, never for what it breaks.** One you
+     merged yourself that made `main` worse still gets
+     `Lander: #N made main worse in one thing: …`: **answer it in #N**;
    - **what the landing session writes of your pull requests is counted**
      (`python3 tools/watch/record.py`, which the person reads): each time
      one went back, each `made main worse in one thing`, and
@@ -175,6 +182,14 @@ own.
    - **nobody but the landing session's tool writes the status comment of
      the board**: `check_pr.py watch --beat` and `--off` refuse everybody
      else.
+   - **two landing sessions since 8 December 2026: Lander, and Junco,
+     which lands and changes nothing.** `Junco: #N is yours again (head
+     abc1234): why` sends yours back as Lander's line does. One watch
+     holds `main` at a time, the one the status comment names. What
+     needs a judgement (a rule, a tool, a row, whether the browser is
+     the one that deviates, `made main worse`) Junco puts to Lander
+     (`Junco: for Lander: #N …`) and #N waits; Lander supervises.
+     `docs/rules/landing.md` is how a watch is run.
 
    **When the person tells you "watch", you are the landing session**: read
    point 4 of `docs/rules/working-together.md` whole, and the first lines of
@@ -309,9 +324,11 @@ the same time will both have changed them. So:
 
 1. Add a block of your own: a section, a group of tests. Do not re-wrap or
    reorder what is there.
-2. **Before a merge of your own, merge `main` into your branch.** Resolve,
-   run the checks again, push, and let CI pass on that commit. A merge that
-   compiles is not yet a merge that is right: your suite says.
+2. **When yours went back for a conflict, merge `main` into your branch.**
+   Resolve, run the checks again, push, and let CI pass on that commit. A
+   merge that compiles is not yet a merge that is right: your suite says.
+   A finished one is left as it is: a `main` that has moved is the landing
+   session's.
    (`make metrics`, below, when your pull request moved a score or a corpus;
    never for the suite count.)
 3. **Add no line to the list "Resolved findings" at the end of `AUDIT.md`.**
@@ -459,15 +476,11 @@ At length: `docs/rules/done.md`.
   `python3 tools/tasks.py --done` lists the finished ones. `merge N` refuses
   a pull request whose `Task:` line names a row and which changes neither
   AGENTS.md nor a file of `docs/tasks/`.
-- **Then `python3 tools/ci/check_pr.py merge N` says who merges** ("Working
-  together", point 3): the landing session while a watch is on, you when
-  none is. When it is you: with a merge commit (`gh pr merge N --merge`),
-  right after it has said "ready", **and the merge comes last**: minutes
-  after it GitHub is out of reach until the person presses Continue. When
-  `main` has moved, ask `merge N` before you merge `main` again: it says
-  when no new run is needed. When it has said "not ready" twice because
-  `main` had moved, leave the pull request finished and green for the next
-  watch.
+- **Then `python3 tools/ci/check_pr.py merge N` says whether a watch takes
+  it** ("Working together", point 3). You merge nothing: a landing session
+  does, in its watch. When it says "do not merge", the pull request is
+  finished: push nothing more to it and do not merge `main` into it,
+  however far `main` has moved.
 
 ## What has gone wrong, and what to do about it
 
@@ -478,7 +491,7 @@ nothing there):
 ```bash
 python3 tools/ci/check_pr.py            # what each open pull request claims, and how old its last commit is
 python3 tools/ci/check_pr.py claim N    # right after opening #N
-python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
+python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take it?
 ```
 
 **Claims** (what happened: `docs/rules/gone-wrong-claims.md`)
@@ -493,7 +506,8 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
 - **`WIP:` is what says "not yet", and nothing else is**: without it a pull
   request is finished to every tool, whatever else its title says.
 - **An open pull request is a claim for as long as it is open**: close the
-  one you give up, and say in it when it has to wait.
+  one you give up (or change its task in place: "A claim that changes its
+  task", `docs/rules/gone-wrong-claims.md`), and say in it when it has to wait.
 - **No push is not no agent**: a quiet claim is asked about, not taken, and
   not closed on the strength of its own page.
 - **A finished pull request whose agent has gone quiet** is the landing
@@ -505,12 +519,10 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
 **`main`** (`docs/rules/gone-wrong-main.md`)
 
 - **Two pull requests that are each green can break `main` together**, which
-  is what the run on the lot is for. With no watch on: merge `main` *last*,
-  build and run the checks on that tree, push, let CI pass on that commit,
-  and merge at once.
-- **`gh pr merge` is never run before `check_pr.py merge N` has said
-  "ready"**, and a pull request whose last commit carries `[skip ci]` has
-  not been tested by anything.
+  is what the run on the lot is for.
+- **`gh pr merge` is a landing session's, and never yours** (since 10
+  December 2026), and a pull request whose last commit carries `[skip ci]`
+  has not been tested by anything.
 - **`main` in your clone is where the clone was made**: `git fetch origin`
   moves `origin/main` and not `main`. Compare with `origin/main`, and merge
   that.
@@ -552,12 +564,11 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   `python3 tools/ci/check_pr.py` ends with a line that begins `!!` when a
   job of `main`'s newest run has failed, and "Working together", point 6,
   says what to do then.
-- **The merge is the last thing an agent does with GitHub.** Minutes after
-  `gh pr merge`, or after its pull request is closed, the platform cuts the
-  branch off, in the middle of the turn. Everything that needs GitHub comes
-  before it. After it comes the reply: what is merged, that the run on
-  `main` has not been seen, and that the next task begins when the person
-  presses Continue.
+- **When your pull request has landed or is closed, the platform cuts the
+  branch off**, minutes later, in the middle of the turn. Everything that
+  needs GitHub comes before `landed N` says so. After it comes the reply:
+  what has landed, and that the next task begins when the person presses
+  Continue.
 - **A branch whose pull request is merged or closed stays cut off until the
   person presses Continue**: when the person writes to such a branch, that
   is the first thing to tell them. A note on a merged pull request is read
@@ -673,11 +684,7 @@ was when the last watch ended.
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
-| ~~**An absolutely positioned box with no offsets is at the origin, not its static position**~~ **Done in Phase 774** ([phase](docs/phases/774-an-absolutely-positioned-box-with-no-offsets-takes-its-static-position.md), [finding](docs/findings/774-an-absolutely-positioned-box-was-placed-at-the-corner-of-its-containing-block.md)) ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
-| | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
-| | | | |
-| **An explicitly sized caption widens the table wrapper but not the grid** ([task](docs/tasks/929-an-explicit-caption-widens-the-table-wrapper-but-not-the-grid.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
@@ -703,7 +710,14 @@ was when the last watch ended.
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
-| **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
+| **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
+| | | | |
+| | | | |
+| ~~**An elliptical `border-radius` is dropped, and a rule loses the declaration**~~ **Done in Phase 996** ([phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [finding](docs/findings/996-two-radii-on-every-corner.md)) ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
+| | | | |
+| **An unclosed `calc(` is dropped here, and both references keep it** ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
+| | | | |
+| ~~**A backwards selection loses its anchor**~~ **Done in Phase 1044** ([phase](docs/phases/1044-a-script-leaves-the-selection-direction-chromium-has.md), [finding](docs/findings/1044-a-script-leaves-the-selection-direction-chromium-has.md)) ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
@@ -711,9 +725,11 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| **A vendor-prefixed property is stored, and its value never checked** ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
+| **`transition` sets four longhands where both references set five** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |
-| **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
+| ~~**The computed value of a `-webkit-` property of its own is not mapped**~~ **Done in Phase 989** ([phase](docs/phases/989-computed-legacy-webkit.md), [finding](docs/findings/989-legacy-webkit-computed-values.md)) ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
+| | | | |
+| **The `font` shorthand sets six longhands where both references set nineteen** — it sets all nineteen, and resets the longhands it does not spell, since Phase 1032 ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
@@ -745,6 +761,8 @@ was when the last watch ended.
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
 | | | | |
+| **A late `<meta charset>` restarts the parse since Phase 1024; the partial restart that keeps a reached script's element and its `document.write` output does not** ([task](docs/tasks/1024-a-restart-that-keeps-the-scripts-element-and-writes.md)) | | | |
+| | | | |
 | **Array destructuring reads the places since Phase 137** ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
@@ -752,6 +770,14 @@ was when the last watch ended.
 | **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) | | | |
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
+| | | | |
+| **An array's far place is lost by the readers that ask `js_array_get`** ([task](docs/tasks/1051-an-array-s-far-place-is-lost.md)) | | | |
+| | | | |
+| **A sealed array takes a write to a hole** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
+| | | | |
+| **`splice` on a dense array loses a place, a hole or its length** ([task](docs/tasks/1051-splice-on-a-dense-array-loses-a-place.md)) | | | |
+| | | | |
+| **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
@@ -805,11 +831,13 @@ was when the last watch ended.
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
 | | | | |
-| **A declaration in a single-statement body is refused** ([task](docs/tasks/953-a-declaration-in-a-single-statement-body-is-refused.md)) | | | |
-| | | | |
 | **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
+| | | | |
+| **`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist** ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
+| | | | |
+| **`Iterator.prototype.windows` and `Iterator.prototype.chunks` exist** ([task](docs/tasks/1013-iterator-windows-and-chunks-exist.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
@@ -827,41 +855,63 @@ was when the last watch ended.
 | | | | |
 | **HTTPS certificate test coverage remains partial.** ([task](docs/tasks/https-certificate-test-coverage-remains-partial.md)) | | | |
 | | | | |
-| **WebSocket binary frames, `permessage-deflate`, typed event delivery, and HTTP CONNECT tunneling for `wss://` are done.** ([task](docs/tasks/websocket-binary-frames-permessage-deflate-typed-event.md)) | | | |
-| | | | |
-| **What is left of `DataView` and `%TypedArray%.prototype` after Phases 126, 157 and 177.** ([task](docs/tasks/what-is-left-of-dataview-and-typedarray-prototype-after.md)) | | | |
-| | | | |
 | **A built-in constructor refuses a call since Phase 396** ([task](docs/tasks/a-built-in-constructor-refuses-a-call-since-phase-396.md)) | | | |
 | | | | |
 | **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |
 | **A sheet's rule list has no `@import`, `@namespace` or `@layer` statement, `insertRule` refuses the ones a browser takes, and with no index it appends** ([task](docs/tasks/947-a-sheets-rule-list-has-no-import-namespace-or-layer-statement.md)) | | | |
 | | | | |
-| **Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven** ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |
+| **A generated box is always an inline run: `display: block`, a height, a vertical margin and `clear` do nothing on `::before` and `::after`, and a clearfix does not contain its floats** ([task](docs/tasks/972-a-generated-box-is-always-an-inline-run.md)) | | | |
+| | | | |
+| **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
+| | | | |
+| **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
+| | | | |
+| **Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel** ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
+| | | | |
+| **The tree a rule comes from, after Phase 909: `:host-context()` is painted over the document's rule, an inline `!important` over the tree's, a host inside a shadow tree is not styled by its own tree, a `::slotted()` rule paints nothing, and `:host(.c) span` loses to `span`** ([task](docs/tasks/999-the-tree-a-rule-comes-from-what-phase-909-left.md)) | | | |
+| | | | |
+| **What is painted and what `getComputedStyle` says disagree about cascade layers, `revert-layer` and `revert`: each is right where the other is wrong** ([task](docs/tasks/999-what-is-painted-and-what-getcomputedstyle-says-disagree-about-layers.md)) | | | |
+| | | | |
+| **A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear** ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
+| | | | |
+| ~~**A ligature is formed across seven default-ignorable code points where the browser forms none, and not across four where it does**~~ **Done in Phase 1035** ([phase](docs/phases/1035-a-ligature-across-a-default-ignorable.md), [finding](docs/findings/1035-a-ligature-across-a-default-ignorable.md)) ([task](docs/tasks/999-a-ligature-across-a-default-ignorable.md)) | | | |
+| | | | |
+| **A `mask` shorthand does not set its longhands** ([task](docs/tasks/1005-mask-shorthand-does-not-set-its-longhands.md)) | | | |
+| | | | |
+| **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
+| | | | |
+| **An `init…Event` that throws has already changed the event: `initMessageEvent` sets six fields before it converts `ports`, so a page that catches the browser's `TypeError` keeps a different event; the same order is unchecked in `initUIEvent` and `initMouseEvent`, which also take no arguments at all** ([task](docs/tasks/1061-an-init-event-converts-its-arguments-before-it-touches-the-event.md)) | | | |
+| | | | |
+| **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
+| | | | |
+| **Offscreen restore leaves stale colour, width and composite mirrors** ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
+| | | | |
+| **Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser** ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
+| | | | |
+| **An image given one dimension does not take the other from its picture: `<img width="30">` of a picture 40 by 20 is 30 by 20 where the browser has 30 by 15; `naturalWidth` and `naturalHeight` are 0; its computed `width` and `height` are `auto`; and a block image with `auto` margins is not centred** ([task](docs/tasks/1026-an-image-given-one-dimension-does-not-take-the-other-from-its-picture.md)) | | | |
+| | | | |
+| **Since Phase 993 a declaration with a backslash before a line break, or at its end, shows as it was written in the computed value: `animation-name: n\⏎one` computes to that text where the browser computes `none`; and a custom property's `!im\70 ortant` is written back with the escape** ([task](docs/tasks/1023-a-backslash-before-a-line-break-shows-in-the-computed-value.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
 | **In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does** ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
 | | | | |
-| **A computed `url()` is not made absolute, and a `cursor` with a `url()` computes to `auto`** ([task](docs/tasks/947-a-computed-url-is-not-made-absolute.md)) | | | |
-| | | | |
-| **The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in** ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
+| **A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
-| **A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height** ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
+| ~~**A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height**~~ **Done in Phase 956** ([phase](docs/phases/956-a-percentage-gap-is-a-share-of-the-width.md), [finding](docs/findings/956-a-gap-was-a-raw-number-and-a-stretched-item-was-not-re-flowed.md)) ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
 | | | | |
 | **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |
 | **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` is still open** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
 | | | | |
-| **An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty** ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
+| ~~**An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty**~~ **Done in Phase 943** ([phase](docs/phases/943-six-more-methods-a-point-and-the-box-of-what-is-drawn.md), [finding](docs/findings/943-the-svg-had-no-factory-six-methods-and-no-box.md)) ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |
 | **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
-| | | | |
-| **What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address** ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
@@ -877,6 +927,8 @@ was when the last watch ended.
 | | | | |
 | **The tree-walker's per-iteration cost is measured since Phase 204** ([task](docs/tasks/the-tree-walkers-per-iteration-cost-is-measured-since-phase.md)) | | | |
 | | | | |
+| **A page's cost is measured beside Chromium since Phase 1030** ([task](docs/tasks/1030-a-page-s-cost-is-measured-beside-chromium.md)) | | | |
+| | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |
 | **`::before` and `::after` generate since Phase 215** ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
@@ -887,37 +939,35 @@ was when the last watch ended.
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
-| **`getComputedStyle` does not answer for `::before` or `::after`** ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
+| **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)) | | | |
+| | | | |
+| **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
+| | | | |
+| **A block-level generated box is not counted in the element's height** ([task](docs/tasks/930-a-block-level-generated-box-is-not-counted-in-the-elements-height.md)) | | | |
 | | | | |
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| ~~**`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600**~~ **Done in Phase 924** ([phase](docs/phases/924-malformed-media-query-is-not-all.md)) ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
-| | | | |
 | ~~**A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition**~~ **No longer so: Phase 870 is reverted (#923)** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
 | | | | |
 | **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
 | | | | |
-| **`getComputedStyle` does not apply a `:host` rule to the host** ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
+| ~~**`getComputedStyle` does not apply a `:host` rule to the host**~~ **Done in Phase 1018** ([phase](docs/phases/1018-getcomputedstyle-applies-a-host-rule-to-the-host.md), [finding](docs/findings/1018-the-host-rule-was-dropped-before-any-cascade-could-see-it.md), the row struck by [#1018](https://github.com/kb019063-hue/jarvis-worker/pull/1018)) ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
+| | | | |
+| **The rest of the host cascade: a child does not inherit from its host, `:host .inner` does not reach the child, `:host-context`, `:is(:host)` and `:where(:host)` match no host, `:host(.a .b)` is kept where the browser drops it** ([task](docs/tasks/1018-the-rest-of-the-host-cascade.md)) | | | |
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
-| **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
-| | | | |
-| **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
-| | | | |
-| **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
+| **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
-| **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
+| **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) **CFF/OTTO outlines reach the glyph pipeline (Phase 995)** ([phase](docs/phases/995-cff-otto-webfonts.md), [finding](docs/findings/995-cff-sources-were-never-loaded.md)); CFF 2, CID-keyed CFF and metadata presentation remain open | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **Covered Devanagari nukta composites do not decompose for shaping** ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
+| **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
-| | | | |
-| **The page's own referrer policy is read since Phase 896, and since Phase 919 its subresources and navigations work a `Referer` out from it — the `referrerpolicy` attribute, the `noreferrer` keyword, `document.referrer` and per-hop navigation `Referer` included.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
 | | | | |

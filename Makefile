@@ -197,7 +197,7 @@ DEEP_RANDOM ?= 300
 DEEP_ASAN_RANDOM ?= 150
 DEEP_ASAN_DEPTH ?= 10000
 
-.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-svg-ctm verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
+.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-svg-ctm verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core bench-pages verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
 
 all: $(TARGET)
 
@@ -554,6 +554,20 @@ BENCH_JS_MAX_RATIO ?=
 bench-js-core: $(TARGET)
 	@python3 tools/bench/bench_js_core.py $(TARGET) $(if $(BENCH_JS_MAX_RATIO),--max-ratio $(BENCH_JS_MAX_RATIO),) \
 		$(if $(BENCH_JS_BASELINE),--baseline $(BENCH_JS_BASELINE),)
+
+## Whole pages, from bytes to a painted PNG, beside Chromium on the same
+## bytes: six of the real pages tools/real_pages/ freezes (a PEP article, a
+## Git manual, a text tool, 2048, Hextris, Punycode), served to both engines
+## from one local tree. Medians of interleaved cold runs; Chromium is also
+## timed warm, for context. `BENCH_PAGES_MAX_RATIO` gates every page and fails
+## closed (a missing sample, a stopped page, no reference or an empty table is a
+## failure); leave it empty to only report, which may be partial and says so. Captures the pages into build/real-pages the first
+## time, from codeload.github.com; installs Chromium into build/reference.
+BENCH_PAGES_MAX_RATIO ?=
+BENCH_PAGES_RUNS ?= 3
+bench-pages: $(TARGET)
+	@python3 tools/bench/bench_pages.py $(TARGET) --runs $(BENCH_PAGES_RUNS) \
+		$(if $(BENCH_PAGES_MAX_RATIO),--max-ratio $(BENCH_PAGES_MAX_RATIO),)
 
 ## Explicit font required; install tools/shaping/requirements.txt in a venv.
 SHAPING_PYTHON ?= python3
@@ -940,6 +954,28 @@ diff-refusals-mutation: $(TARGET)
 refusals-selftest:
 	@python3 tools/computed/diff_refusals.py --self-test
 	@python3 tools/computed/refusals_corpus.py --vocabulary
+
+## the values a declaration gives back — `getPropertyValue` after `setProperty`,
+## after `cssText`, after the `style` attribute and after `insertRule`, plus
+## `getComputedStyle`, `length`/`item`, the priority and a `cssText` fixed point.
+## Shorthands that must be reordered (`columns`), split (`grid-area`, `overflow`),
+## normalised (`0` to `0px`, `RED` to `rgb()`) or promoted (`flex: 1` to `1 1 0%`),
+## and two-axis `border-radius`. Graded only where jsdom and Chromium agree; the
+## ledger holds 200 answers in one cause and may only fall (the `columns` shorthand
+## was closed by Phase 983, the two-axis `border-radius` by Phase 996).
+.PHONY: diff-values diff-values-write diff-values-mutation values-selftest
+diff-values: $(TARGET)
+	@python3 tools/computed/diff_values.py --binary $(TARGET)
+
+diff-values-write: $(TARGET)
+	@python3 tools/computed/diff_values.py --binary $(TARGET) --write
+
+diff-values-mutation: $(TARGET)
+	@python3 tools/computed/diff_values.py --binary $(TARGET) --mutation
+
+values-selftest:
+	@python3 tools/computed/diff_values.py --self-test
+	@python3 tools/computed/values_corpus.py --vocabulary
 
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
@@ -1435,7 +1471,7 @@ clean:
 
 help:
 	@echo "Promise iterator check: make verify-promise-iterators (34 async cases, 3-second limit)"
-	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, fuzz-network, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, clean"
+	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, fuzz-network, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, bench-pages, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, clean"
 	@echo "One suite alone: make suite SUITE=NAME (the word in TEST), or SUITE=tests/suites/N-yours.cpp; make asan-suite SUITE=... in the sanitizer build"
 	@echo "Not on a machine with less than 8 GB, a sandbox: asan, asan-unit, deep, and the suites' binary of a sanitizer build with CI's flags. CI runs them before every merge (tools/ci/enough_memory.sh)"
 	@echo "Parts of asan-core, which CI runs as jobs side by side: asan-build, asan-unit, asan-verify, asan-js, asan-dom, asan-xml, asan-wpt, asan-xml-generated, asan-fuzz"

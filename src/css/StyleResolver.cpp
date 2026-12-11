@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "litebird/css/StyleResolver.hpp"
 #include <unordered_set>
 #include <algorithm>
@@ -342,6 +343,15 @@ std::vector<std::string> split_top_level_commas(std::string_view value) {
     return items;
 }
 
+/// One axis keyword of `background-repeat` (CSS Backgrounds 3 §3.4).
+bool parse_background_repeat_axis(std::string_view token, BackgroundRepeatAxis& out) {
+    if (token == "repeat") { out = BackgroundRepeatAxis::Repeat; return true; }
+    if (token == "space") { out = BackgroundRepeatAxis::Space; return true; }
+    if (token == "round") { out = BackgroundRepeatAxis::Round; return true; }
+    if (token == "no-repeat") { out = BackgroundRepeatAxis::NoRepeat; return true; }
+    return false;
+}
+
 bool parse_background_repeat(std::string_view val_lower, BackgroundRepeat& out) {
     // A single keyword, or the two-token form that means one-axis tiling.
     if (val_lower == "repeat") { out = BackgroundRepeat::Repeat; return true; }
@@ -356,6 +366,70 @@ bool parse_background_repeat(std::string_view val_lower, BackgroundRepeat& out) 
     if (first == "repeat" && second == "no-repeat") { out = BackgroundRepeat::RepeatX; return true; }
     if (first == "no-repeat" && second == "repeat") { out = BackgroundRepeat::RepeatY; return true; }
     return false;
+}
+
+/// The two axes `background-repeat` was written as (CSS Backgrounds 3 §3.4).
+///
+/// `repeat-x` and `repeat-y` are the shorthands for a pair, not axis words of
+/// their own: `repeat-x` is `repeat no-repeat`, horizontal first. A single
+/// keyword gives both axes the same value.
+bool parse_background_repeat_axes(std::string_view val_lower, BackgroundRepeatAxes& out) {
+    if (val_lower == "repeat-x") {
+        out = {BackgroundRepeatAxis::Repeat, BackgroundRepeatAxis::NoRepeat};
+        return true;
+    }
+    if (val_lower == "repeat-y") {
+        out = {BackgroundRepeatAxis::NoRepeat, BackgroundRepeatAxis::Repeat};
+        return true;
+    }
+    BackgroundRepeatAxis both{};
+    if (parse_background_repeat_axis(val_lower, both) && val_lower != "repeat-x" &&
+        val_lower != "repeat-y") {
+        out = {both, both};
+        return true;
+    }
+    const size_t space = val_lower.find_first_of(" \t\n\r\f");
+    if (space == std::string_view::npos) return false;
+    const std::string_view first = css_trim_view(val_lower.substr(0, space));
+    const std::string_view second = css_trim_view(val_lower.substr(space));
+    BackgroundRepeatAxis x{}, y{};
+    if (!parse_background_repeat_axis(first, x)) return false;
+    // A single trailing keyword is the horizontal one, and the vertical axis
+    // takes the same value (CSS Backgrounds 3 §3.4: "if two values are
+    // given ... if only one is given, the second is assumed to be the same").
+    if (second.empty()) { out = {x, x}; return true; }
+    if (!parse_background_repeat_axis(second, y)) return false;
+    out = {x, y};
+    return true;
+}
+
+/// The one value CSSOM's computed `background-repeat` keeps for a pair of axes
+/// (CSS Backgrounds 3 §3.4; Chromium 158 reads them all back this way).
+///
+///     repeat repeat       repeat        no-repeat no-repeat   no-repeat
+///     space space         space         round round           round
+///     repeat no-repeat    repeat-x      no-repeat repeat      repeat-y
+///
+/// `space repeat` and `round no-repeat` take a value the four older keywords
+/// cannot spell, and are the pair itself; that is not a loss, only the axis
+/// enum's smaller alphabet, and so is every pair with `space` or `round` on an
+/// axis. The landing session measured the two that `main` and this disagreed
+/// on (8 December 2026): `repeat repeat` computes `repeat`, not the pair, and a
+/// list is as long as the list of images.
+BackgroundRepeat collapse_repeat(const BackgroundRepeatAxes& axes) {
+    if (axes.x == axes.y) {
+        if (axes.x == BackgroundRepeatAxis::NoRepeat) return BackgroundRepeat::NoRepeat;
+        if (axes.x == BackgroundRepeatAxis::Repeat) return BackgroundRepeat::Repeat;
+        return BackgroundRepeat::Repeat;   // `space space` / `round round`: no enum spelling
+    }
+    if (axes.x == BackgroundRepeatAxis::Repeat && axes.y == BackgroundRepeatAxis::NoRepeat) {
+        return BackgroundRepeat::RepeatX;
+    }
+    if (axes.x == BackgroundRepeatAxis::NoRepeat && axes.y == BackgroundRepeatAxis::Repeat) {
+        return BackgroundRepeat::RepeatY;
+    }
+    // `space` or `round` on one axis: not one of the four older values.
+    return BackgroundRepeat::Repeat;
 }
 
 /// One component of `background-position` (or `background-size`). A keyword
@@ -403,7 +477,72 @@ bool parse_background_position(std::string_view val, BackgroundComponent& x, Bac
         tokens.push_back(s.substr(0, space));
         s = css_trim_view(s.substr(space));
     }
-    if (tokens.empty() || tokens.size() > 2) return false;
+    if (tokens.empty() || tokens.size() > 4) return false;
+    // CSS Backgrounds 3 §3.6's three- and four-value grammar (Phase 952): each
+    // offset follows the edge keyword it is measured from — `right 25px bottom
+    // 25%` is 25px in from the right edge and 25% up from the bottom. The two
+    // axes may be written in either order, so each edge keyword is read where
+    // its axis places them, not by position.
+    if (tokens.size() >= 3) {
+        struct Edge { const char* word; bool horizontal; bool far; };
+        static const Edge edges[] = {{"left", true, false}, {"right", true, true},
+                                     {"top", false, false}, {"bottom", false, true}};
+        bool have_x = false, have_y = false;
+        BackgroundComponent vx{}, vy{};
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            const Edge* edge = nullptr;
+            for (const Edge& e : edges) {
+                if (tokens[i] == e.word) { edge = &e; break; }
+            }
+            if (edge) {
+                if (edge->horizontal) {
+                    if (have_x) return false;
+                    // The offset after the edge keyword, if there is one and it
+                    // is not the other axis's edge keyword.
+                    vx = BackgroundComponent{edge->far ? 100.0f : 0.0f, true, false};
+                    if (i + 1 < tokens.size()) {
+                        BackgroundComponent offset{};
+                        bool is_edge = false;
+                        for (const Edge& other : edges) if (tokens[i + 1] == other.word) is_edge = true;
+                        if (!is_edge && tokens[i + 1] != "center") {
+                            if (!parse_background_component(tokens[i + 1], offset) || offset.auto_size) return false;
+                            // Measured in from the edge: `right 25px` is 25px
+                            // back from 100%, and `left 25px` is 25px forward
+                            // from 0%.
+                            vx = offset;
+                            vx.far_edge = edge->far;
+                            ++i;
+                        }
+                    }
+                    have_x = true;
+                } else {
+                    if (have_y) return false;
+                    vy = BackgroundComponent{edge->far ? 100.0f : 0.0f, true, false};
+                    if (i + 1 < tokens.size()) {
+                        BackgroundComponent offset{};
+                        bool is_edge = false;
+                        for (const Edge& other : edges) if (tokens[i + 1] == other.word) is_edge = true;
+                        if (!is_edge && tokens[i + 1] != "center") {
+                            if (!parse_background_component(tokens[i + 1], offset) || offset.auto_size) return false;
+                            vy = offset;
+                            vy.far_edge = edge->far;
+                            ++i;
+                        }
+                    }
+                    have_y = true;
+                }
+                continue;
+            }
+            if (tokens[i] == "center") continue;
+            // A bare value where an edge keyword was expected belongs to the
+            // axis that has none yet (the `x y` form with an edge on one axis).
+            return false;
+        }
+        if (!have_x && !have_y) return false;
+        x = have_x ? vx : BackgroundComponent{50.0f, true, false};
+        y = have_y ? vy : BackgroundComponent{50.0f, true, false};
+        return true;
+    }
     // `top`/`bottom` name the y axis: if the first token is one of them and
     // there are two tokens, they arrive y-first.
     BackgroundComponent first{}, second{};
@@ -1029,6 +1168,129 @@ bool parse_timing_function(std::string_view val, TimingFunction& out) {
     return false;
 }
 
+bool parse_font_variant_ligatures(std::string_view val, uint8_t& out) {
+    std::string_view trimmed = css_trim_view(val);
+    if (trimmed.empty()) return false;
+    if (ascii_iequals(trimmed, "normal")) {
+        out = FontVariantLigatures::Normal;
+        return true;
+    }
+    if (ascii_iequals(trimmed, "none")) {
+        out = FontVariantLigatures::None;
+        return true;
+    }
+    uint8_t mask = FontVariantLigatures::Normal;
+    bool seen_common = false;
+    bool seen_discretionary = false;
+    bool seen_historical = false;
+    bool seen_contextual = false;
+    std::size_t i = 0;
+    while (i < trimmed.size()) {
+        while (i < trimmed.size() && std::isspace(static_cast<unsigned char>(trimmed[i]))) ++i;
+        if (i >= trimmed.size()) break;
+        std::size_t j = i;
+        while (j < trimmed.size() && !std::isspace(static_cast<unsigned char>(trimmed[j]))) ++j;
+        const std::string_view tok = trimmed.substr(i, j - i);
+        i = j;
+        if (ascii_iequals(tok, "common-ligatures")) {
+            if (seen_common) return false;
+            seen_common = true;
+            mask |= FontVariantLigatures::Common;
+        } else if (ascii_iequals(tok, "no-common-ligatures")) {
+            if (seen_common) return false;
+            seen_common = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Common);
+        } else if (ascii_iequals(tok, "discretionary-ligatures")) {
+            if (seen_discretionary) return false;
+            seen_discretionary = true;
+            mask |= FontVariantLigatures::Discretionary;
+        } else if (ascii_iequals(tok, "no-discretionary-ligatures")) {
+            if (seen_discretionary) return false;
+            seen_discretionary = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Discretionary);
+        } else if (ascii_iequals(tok, "historical-ligatures")) {
+            if (seen_historical) return false;
+            seen_historical = true;
+            mask |= FontVariantLigatures::Historical;
+        } else if (ascii_iequals(tok, "no-historical-ligatures")) {
+            if (seen_historical) return false;
+            seen_historical = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Historical);
+        } else if (ascii_iequals(tok, "contextual")) {
+            if (seen_contextual) return false;
+            seen_contextual = true;
+            mask |= FontVariantLigatures::Contextual;
+        } else if (ascii_iequals(tok, "no-contextual")) {
+            if (seen_contextual) return false;
+            seen_contextual = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Contextual);
+        } else {
+            return false;
+        }
+    }
+    if (!seen_common && !seen_discretionary && !seen_historical && !seen_contextual) return false;
+    out = mask;
+    return true;
+}
+
+bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uint8_t& out_disable) {
+    std::string_view trimmed = css_trim_view(val);
+    if (trimmed.empty()) return false;
+    if (ascii_iequals(trimmed, "normal")) {
+        out_enable = 0u;
+        out_disable = 0u;
+        return true;
+    }
+    uint8_t en = 0u;
+    uint8_t dis = 0u;
+    std::size_t pos = 0;
+    while (pos < trimmed.size()) {
+        std::size_t comma = trimmed.find(',', pos);
+        if (comma == std::string_view::npos) comma = trimmed.size();
+        std::string_view item = css_trim_view(trimmed.substr(pos, comma - pos));
+        pos = comma + 1u;
+        if (item.empty()) return false;
+        const char q = item.front();
+        if (q != '"' && q != '\'') return false;
+        const std::size_t qend = item.find(q, 1);
+        if (qend == std::string_view::npos) return false;
+        const std::string_view tag = item.substr(1, qend - 1);
+        if (tag.size() != 4u) return false;
+        const std::string_view rest = css_trim_view(item.substr(qend + 1));
+        bool enabled = true;
+        if (!rest.empty()) {
+            if (ascii_iequals(rest, "0") || ascii_iequals(rest, "off")) enabled = false;
+            else if (ascii_iequals(rest, "1") || ascii_iequals(rest, "on")) enabled = true;
+            else {
+                // Any positive integer > 0 enables, negative is invalid.
+                std::size_t idx = 0;
+                while (idx < rest.size() && std::isdigit(static_cast<unsigned char>(rest[idx]))) ++idx;
+                if (idx != rest.size() || rest.empty()) return false;
+                bool all_zero = true;
+                for (char ch : rest) if (ch != '0') { all_zero = false; break; }
+                enabled = !all_zero;
+            }
+        }
+        uint8_t bit = 0u;
+        if (tag == "liga" || tag == "clig") bit = FontVariantLigatures::Common;
+        else if (tag == "calt") bit = FontVariantLigatures::Contextual;
+        else if (tag == "dlig") bit = FontVariantLigatures::Discretionary;
+        else if (tag == "hlig") bit = FontVariantLigatures::Historical;
+        if (bit != 0u) {
+            if (enabled) {
+                en |= bit;
+                dis &= static_cast<uint8_t>(~bit);
+            } else {
+                dis |= bit;
+                en &= static_cast<uint8_t>(~bit);
+            }
+        }
+    }
+    out_enable = en;
+    out_disable = dis;
+    return true;
+}
+
 } // namespace
 
 std::size_t ComputedStyle::hash() const {
@@ -1091,6 +1353,7 @@ std::size_t ComputedStyle::hash() const {
     // `font-kerning` measure to different widths, so they must not share a
     // cached style any more than they may share a cache of measured text.
     hash_combine(h, static_cast<std::size_t>(font_kerning));
+    hash_combine(h, static_cast<std::size_t>(ligature_flags()));
     if (!font_family.empty()) hash_combine(h, std::hash<std::string>{}(font_family));
     hash_combine(h, hash_float(line_height));
     hash_combine(h, hash_float(line_height_number));
@@ -1213,6 +1476,8 @@ std::size_t ComputedStyle::hash() const {
     if (!grid_template_columns.empty() || !grid_template_rows.empty() ||
         !grid_col_track_defs.empty() || !grid_row_track_defs.empty() ||
         grid_column_gap != 0.0f || grid_row_gap != 0.0f || grid_auto_fit_columns ||
+        gap_percent != kNoPercent || grid_column_gap_percent != kNoPercent ||
+        grid_row_gap_percent != kNoPercent ||
         !grid_auto_rows.empty() || !grid_auto_columns.empty() ||
         !grid_named_areas.empty() || !grid_area_name.empty() ||
         grid_row_start != 0 || grid_row_end != 0 ||
@@ -1225,6 +1490,9 @@ std::size_t ComputedStyle::hash() const {
         for (float v : grid_template_rows) hash_combine(h, hash_float(v));
         hash_combine(h, hash_float(grid_column_gap));
         hash_combine(h, hash_float(grid_row_gap));
+        hash_combine(h, hash_float(gap_percent));
+        hash_combine(h, hash_float(grid_column_gap_percent));
+        hash_combine(h, hash_float(grid_row_gap_percent));
         hash_combine(h, grid_col_track_defs.size());
         for (const auto& d : grid_col_track_defs) {
             hash_combine(h, hash_float(d.min_px));
@@ -1395,6 +1663,9 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // said it was.
     s.font_style = key->font_style;
     s.font_kerning = key->font_kerning;
+    s.font_variant_ligatures = key->font_variant_ligatures;
+    s.font_feature_lig_enable = key->font_feature_lig_enable;
+    s.font_feature_lig_disable = key->font_feature_lig_disable;
     s.line_height = key->line_height;
     s.line_height_number = key->line_height_number;
     s.text_align = key->text_align;
@@ -2384,6 +2655,22 @@ bool StyleResolver::match_selector_impl(const std::shared_ptr<Element>& element,
     return false;
 }
 
+/// The percentage a gap declaration names, or `kNoPercent` when it is a
+/// length. `parse_length` leaves a percentage's raw number behind — it has
+/// no containing block to resolve it against — and the layout stage
+/// resolves this one against the content box in the gap's own axis (Box
+/// Alignment 3 §8.3; row 89, where `gap: 5%` of a 400px container is 20px).
+static float gap_percent_of(std::string_view val) {
+    std::string text(css_trim_view(val));
+    if (text.empty() || text.back() != '%') return kNoPercent;
+    text.pop_back();
+    try {
+        return std::stof(text);
+    } catch (...) {
+        return kNoPercent;
+    }
+}
+
 float StyleResolver::parse_length(std::string_view val, float default_val) const {
     val = css_trim_view(val);
     if (val.empty() || val == "auto" || val == "none" || val == "normal") return default_val;
@@ -3083,10 +3370,47 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         return true;
     }
 
-    // border-radius collapses to the single radius the renderer supports.
+    // `border-radius` keeps two radii per corner (CSS Backgrounds 3 §5.3): the
+    // corners' horizontal radii before the slash and their vertical ones after
+    // it, each list given to the four corners as `margin` gives its sides. The
+    // longhands carry the corner's pair — `50%`, or `50% 25%` when the corner
+    // is elliptical — and the shorthand itself keeps the first horizontal
+    // radius, which is the one radius the renderer can paint (Phase 996).
     if (prop == "border-radius") {
         auto tokens = split_tokens(trim(val));
-        if (!tokens.empty()) out.emplace_back("border-radius", tokens[0]);
+        if (tokens.empty()) return false;
+        const std::size_t slash = val.find('/');
+        if (slash != std::string::npos && val.find('/', slash + 1) != std::string::npos) return false;
+        const auto list = [&](std::string_view text, std::vector<std::string>& corners) {
+            auto values = split_tokens(trim(text));
+            if (values.empty() || values.size() > 4) return false;
+            const std::string& first = values[0];
+            const std::string& second = values.size() > 1 ? values[1] : first;
+            const std::string& third = values.size() > 2 ? values[2] : first;
+            const std::string& fourth = values.size() > 3 ? values[3] : second;
+            corners = {first, second, third, fourth};
+            return true;
+        };
+        std::vector<std::string> horizontal, vertical;
+        const bool horizontal_ok = slash == std::string::npos
+                                       ? list(trim(val), horizontal)
+                                       : list(css_trim_view(std::string_view(val).substr(0, slash)), horizontal);
+        if (!horizontal_ok) return false;
+        if (slash == std::string::npos) {
+            vertical = horizontal;
+        } else if (!list(css_trim_view(std::string_view(val).substr(slash + 1)), vertical)) {
+            return false;
+        }
+        static const char* const kRadiusLonghands[4] = {
+            "border-top-left-radius", "border-top-right-radius",
+            "border-bottom-right-radius", "border-bottom-left-radius"};
+        for (int corner = 0; corner < 4; ++corner) {
+            out.emplace_back(kRadiusLonghands[corner],
+                             horizontal[corner] == vertical[corner]
+                                 ? horizontal[corner]
+                                 : horizontal[corner] + " " + vertical[corner]);
+        }
+        out.emplace_back("border-radius", tokens[0]);
         return true;
     }
 
@@ -3199,8 +3523,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                     continue;
                 }
                 if (lower == "no-repeat" || lower == "repeat" || lower == "repeat-x" ||
-                    lower == "repeat-y") {
-                    piece_repeat = lower;
+                    lower == "repeat-y" || lower == "space" || lower == "round") {
+                    // Two keywords make one <repeat-style> (`round round`,
+                    // `space no-repeat`), so a second one is appended to the
+                    // piece rather than replacing the first (Phase 952).
+                    if (piece_repeat.empty()) piece_repeat = lower;
+                    else if (piece_repeat.find(' ') == std::string::npos) piece_repeat += ' ' + lower;
                     continue;
                 }
                 if (lower == "cover" || lower == "contain") {
@@ -3326,7 +3654,11 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         for (const std::string& value : found_repeats) {
             if (value.empty()) continue;
             BackgroundRepeat repeat;
-            if (!parse_background_repeat(value, repeat)) return false;
+            BackgroundRepeatAxes axes{};
+            // Both grammars, so that `space` and `round` are accepted by the
+            // shorthand where the older four values already were (Phase 952).
+            if (!parse_background_repeat(value, repeat) &&
+                !parse_background_repeat_axes(value, axes)) return false;
         }
         for (const std::string& value : found_attachments) {
             if (value.empty()) continue;
@@ -3435,6 +3767,69 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         // kerns again, which is what the specification says and not what
         // inheritance would do if the shorthand were only a bag of longhands.
         out.emplace_back("font-kerning", "auto");
+        out.emplace_back("font-variant-ligatures", "normal");
+        return true;
+    }
+
+    if (prop == "font-variant") {
+        std::string lowered;
+        for (char c : trim(val)) {
+            lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+        if (lowered == "none") {
+            out.emplace_back("font-variant-ligatures", "none");
+            return true;
+        }
+        if (lowered == "normal") {
+            out.emplace_back("font-variant-ligatures", "normal");
+            return true;
+        }
+        std::string lig_tokens;
+        bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
+        const auto tokens = split_tokens(lowered);
+        if (tokens.empty()) return false;
+        for (const auto& tok : tokens) {
+            if (tok == "common-ligatures" || tok == "no-common-ligatures") {
+                if (seen_common) return false;
+                seen_common = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "discretionary-ligatures" || tok == "no-discretionary-ligatures") {
+                if (seen_disc) return false;
+                seen_disc = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "historical-ligatures" || tok == "no-historical-ligatures") {
+                if (seen_hist) return false;
+                seen_hist = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "contextual" || tok == "no-contextual") {
+                if (seen_ctx) return false;
+                seen_ctx = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "normal" || tok == "none") {
+                return false;
+            } else if (tok == "small-caps" || tok == "all-small-caps" || tok == "petite-caps" ||
+                       tok == "all-petite-caps" || tok == "unicase" || tok == "titling-caps" ||
+                       tok == "historical-forms" || tok == "lining-nums" || tok == "oldstyle-nums" ||
+                       tok == "proportional-nums" || tok == "tabular-nums" ||
+                       tok == "diagonal-fractions" || tok == "stacked-fractions" ||
+                       tok == "ordinal" || tok == "slashed-zero" || tok == "jis78" ||
+                       tok == "jis83" || tok == "jis90" || tok == "jis04" ||
+                       tok == "simplified" || tok == "traditional" || tok == "full-width" ||
+                       tok == "proportional-width" || tok == "ruby" || tok == "sub" ||
+                       tok == "super" || tok == "text" || tok == "emoji" || tok == "unicode" ||
+                       tok.rfind("stylistic(", 0) == 0 || tok.rfind("styleset(", 0) == 0 ||
+                       tok.rfind("character-variant(", 0) == 0 || tok.rfind("swash(", 0) == 0 ||
+                       tok.rfind("ornaments(", 0) == 0 || tok.rfind("annotation(", 0) == 0) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        out.emplace_back("font-variant-ligatures", lig_tokens.empty() ? "normal" : lig_tokens);
         return true;
     }
 
@@ -3954,7 +4349,7 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "outline-width", "outline-style", "outline-color", "outline-offset",
         "box-shadow",
         "color", "font-family", "font-size", "font-weight", "font-style",
-        "font-kerning", "font-variant", "font-stretch", "font-feature-settings",
+        "font-kerning", "font-variant", "font-variant-ligatures", "font-stretch", "font-feature-settings",
         "line-height", "letter-spacing", "word-spacing", "text-align",
         "text-align-last", "text-decoration-line", "text-decoration-color",
         "text-decoration-style", "text-decoration-thickness",
@@ -4500,13 +4895,20 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.grid_row_gap = parse_length(part1, 0.0f);
             style.grid_column_gap = parse_length(part2, 0.0f);
             style.gap = style.grid_row_gap;
+            style.grid_row_gap_percent = gap_percent_of(part1);
+            style.grid_column_gap_percent = gap_percent_of(part2);
+            style.gap_percent = style.grid_row_gap_percent;
         } else {
             style.gap = style.grid_column_gap = style.grid_row_gap = parse_length(val, 0.0f);
+            style.gap_percent = style.grid_column_gap_percent =
+                style.grid_row_gap_percent = gap_percent_of(val);
         }
     } else if (prop == "column-gap" || prop == "grid-column-gap") {
         style.grid_column_gap = parse_length(val, 0.0f);
+        style.grid_column_gap_percent = gap_percent_of(val);
     } else if (prop == "row-gap" || prop == "grid-row-gap") {
         style.grid_row_gap = parse_length(val, 0.0f);
+        style.grid_row_gap_percent = gap_percent_of(val);
     } else if (prop == "flex-grow") {
         try { style.flex_grow = std::stof(val); } catch (...) {}
     } else if (prop == "flex-shrink") {
@@ -4626,15 +5028,33 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // count, and an entry the grammar refuses drops the whole declaration.
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_repeat_layers.assign(1, BackgroundRepeat::Repeat);
+            style.background_repeat_axes_layers.assign(1, BackgroundRepeatAxes{});
         } else if (val_lower != "inherit") {
             bool valid = true;
             std::vector<BackgroundRepeat> layers;
+            std::vector<BackgroundRepeatAxes> axes_layers;
             for (const auto& item : split_top_level_commas(val_lower)) {
                 BackgroundRepeat repeat;
-                if (parse_background_repeat(item, repeat)) layers.push_back(repeat);
-                else { valid = false; break; }
+                BackgroundRepeatAxes axes{};
+                // `space` and `round` have no single-axis spelling in the older
+                // enum, so the pair is what is stored and the fold is a view
+                // of it: parse the pair, then derive the collapse from it.
+                if (!parse_background_repeat_axes(item, axes)) { valid = false; break; }
+                repeat = collapse_repeat(axes);
+                layers.push_back(repeat);
+                axes_layers.push_back(axes);
             }
-            if (valid && !layers.empty()) style.background_repeat_layers = std::move(layers);
+            // The two lists are matched up entry by entry and the shorter one
+            // is cycled (CSS Backgrounds 3 §3.4), so a list is never a reason
+            // to refuse the declaration and the stored list is kept whole: the
+            // list of images may still be on its way. Trimming it here would
+            // read the declarations out of order; CSSOM trims when the value is
+            // read back, not when it is set (Chromium 158, by the landing
+            // session on 8 December 2026).
+            if (valid && !layers.empty()) {
+                style.background_repeat_layers = std::move(layers);
+                style.background_repeat_axes_layers = std::move(axes_layers);
+            }
         }
     } else if (prop == "background-attachment") {
         // One entry per layer (Phase 832); the list repeats across the layer
@@ -5178,11 +5598,37 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "none") style.font_kerning = FontKerning::None;
         else if (val_lower == "normal") style.font_kerning = FontKerning::Normal;
         else if (val_lower == "auto") style.font_kerning = FontKerning::Auto;
+    } else if (prop == "font-variant-ligatures") {
+        if (val_lower == "initial") {
+            style.font_variant_ligatures = FontVariantLigatures::Normal;
+        } else if (val_lower != "inherit" && val_lower != "unset") {
+            uint8_t parsed = FontVariantLigatures::Normal;
+            if (parse_font_variant_ligatures(val_lower, parsed)) {
+                style.font_variant_ligatures = parsed;
+            }
+        }
+    } else if (prop == "font-feature-settings") {
+        if (val_lower == "initial") {
+            style.font_feature_lig_enable = 0u;
+            style.font_feature_lig_disable = 0u;
+        } else if (val_lower != "inherit" && val_lower != "unset") {
+            uint8_t en = 0u, dis = 0u;
+            if (parse_font_feature_ligatures(val_lower, en, dis)) {
+                style.font_feature_lig_enable = en;
+                style.font_feature_lig_disable = dis;
+            }
+        }
     } else if (prop == "font-family") {
         // Stored as written. `font-family` was on the list of known properties
         // for a long time and nothing ever read the value back — it is read
         // now, by FontRenderer, at the point a string is measured and drawn.
-        style.font_family = val;
+        // `initial` resets to default (empty), while `inherit`/`unset` keep
+        // the inherited value (or the copy restored by `all`).
+        if (val_lower == "initial") {
+            style.font_family.clear();
+        } else if (val_lower != "inherit" && val_lower != "unset") {
+            style.font_family = val;
+        }
     } else if (prop == "text-align") {
         parse_text_align(val_lower, style.text_align);
     } else if (prop == "text-indent") {
@@ -6382,6 +6828,8 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
             for (const auto& pc : part.pseudo_classes) {
                 // `:where()` adds nothing, and the static count already says so.
                 if (!pc.compiled_arg || pc.name == "where") continue;
+                // `:host()`'s argument is in part.specificity() already (Shadow 1 §3.1).
+                if (pc.name == "host") continue;
                 const long packed = pc.compiled_arg->most_specific();
                 if (packed < 0) continue;
                 // The class the static count gave the pseudo-class goes for
@@ -6520,6 +6968,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_weight = parent_style->font_weight;
         style.font_style = parent_style->font_style;
         style.font_kerning = parent_style->font_kerning;
+        style.font_variant_ligatures = parent_style->font_variant_ligatures;
+        style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
+        style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         style.text_align = parent_style->text_align;
         style.text_indent = parent_style->text_indent;
@@ -6563,6 +7014,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         Specificity spec;
         int order;
         const Declaration* decl;
+        // True for a `:host` rule of the element's own shadow tree (CSS Scoping 1
+        // §3.3): the tree context is compared before the tier and the layer.
+        bool from_host_tree{false};
     };
     std::vector<MatchedRule> matched;
 
@@ -6646,7 +7100,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                         Specificity spec;
                         if (match_selector_impl(element, sel, &spec)) {
                             for (const auto& decl : rule.declarations) {
-                                matched.push_back({decl.important ? 4 : 2, 0, spec, order++, &decl});
+                                matched.push_back({decl.important ? 4 : 2, 0, spec, order++, &decl, true});
                             }
                         }
                     }
@@ -6655,8 +7109,22 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
     }
 
-    // Stable sort by cascade tier, layer order, specificity, then source order
+    // Stable sort by origin and importance, tree context, cascade tier (layer),
+    // layer order, specificity, then source order. Context comes before the
+    // layer and specificity (CSS Cascade 5 §6.1, CSS Scoping 1 §3.3): for normal
+    // declarations the outer tree wins, for !important the inner tree wins. The
+    // host rules are the only ones with from_host_tree set, so every other rule
+    // compares as it always did.
     std::stable_sort(matched.begin(), matched.end(), [](const MatchedRule& a, const MatchedRule& b) {
+        auto bucket = [](int tier) { return tier == 0 ? 0 : (tier >= 4 ? 2 : 1); };
+        const int ba = bucket(a.tier), bb = bucket(b.tier);
+        if (ba != bb) return ba < bb;
+        if (a.from_host_tree != b.from_host_tree) {
+            const bool important = ba == 2;
+            const int ra = important ? (a.from_host_tree ? 1 : 0) : (a.from_host_tree ? 0 : 1);
+            const int rb = important ? (b.from_host_tree ? 1 : 0) : (b.from_host_tree ? 0 : 1);
+            return ra < rb;
+        }
         if (a.tier != b.tier) return a.tier < b.tier;
         if (a.layer_key != b.layer_key) return a.layer_key < b.layer_key;
         if (a.spec == b.spec) return a.order < b.order;
@@ -6783,6 +7251,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // the landing session's third point).
     const Color inherited_color = style.color;
     const float inherited_font_size = style.font_size;
+    const std::string inherited_font_family = style.font_family;
+    const FontKerning inherited_font_kerning = style.font_kerning;
+    const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
+    const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
+    const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
     for (const auto* declaration : font_decls) {
         std::string value = declaration->value;
         if (value.find("var(") != std::string::npos) {
@@ -6983,7 +7456,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             auto inherited = [](const char* name) {
                 static const std::unordered_set<std::string> s_inherited = {
                     "color", "font-size", "font-family", "font-weight", "font-style",
-                    "font-variant", "font-stretch", "line-height", "letter-spacing",
+                    "font-kerning", "font-variant", "font-variant-ligatures",
+                    "font-feature-settings", "font-stretch", "line-height", "letter-spacing",
                     "word-spacing", "text-align", "text-transform", "text-indent",
                     "white-space", "visibility", "cursor", "direction", "quotes",
                     "list-style-type", "list-style-position", "list-style-image",
@@ -7022,6 +7496,13 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     if (longhand == "font-size") style.font_size = inherited_font_size;
                     else if (longhand == "color") style.color = inherited_color;
                     else if (longhand == "color-scheme") style.dark_color_scheme = inherited_dark_color_scheme;
+                    else if (longhand == "font-family") style.font_family = inherited_font_family;
+                    else if (longhand == "font-kerning") style.font_kerning = inherited_font_kerning;
+                    else if (longhand == "font-variant-ligatures") style.font_variant_ligatures = inherited_font_variant_ligatures;
+                    else if (longhand == "font-feature-settings") {
+                        style.font_feature_lig_enable = inherited_font_feature_lig_enable;
+                        style.font_feature_lig_disable = inherited_font_feature_lig_disable;
+                    }
                     else apply_longhand(style, longhand, value);
                     continue;
                 }

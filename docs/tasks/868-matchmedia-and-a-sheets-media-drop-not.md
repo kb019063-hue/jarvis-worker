@@ -7,6 +7,35 @@ know as matching. The parser's `@media` rules and what is painted are right.
 Measured on 6 December 2026 by the landing session on `main` at `e145cf2`
 (the same with #864), against jsdom 31.0.0, a screen 800 px wide:
 
+**Phase 949** ([phase](../phases/949-matchmedia-honours-not-only-and-refuses-the-unknown.md),
+[finding](../findings/949-not-was-read-as-nothing-and-everything-unknown-matched.md)) mends the evaluator:
+Media Queries 4 §3 in `evaluate_media_query` — the comma list any-of, `only` a modifier, `not` negating the
+whole of a type query and the first group of a condition query, `and` before `or`, a query that does not parse
+`not all` even under `not` (`not not screen` false, `screen screen` false, `screen or print` false), an unknown
+media type valid and matching nothing (`not bogus` true), an unknown feature or a value that does not fit its
+grammar the third answer that cannot match, and the feature table a browser answers — resolution and the
+`-webkit` pixel-ratio family, ratios, the device width, the boolean `(width)`, the usual-value features
+(`display-mode`, `scripting`, `update`, `overflow-block`, `color-gamut`, `dynamic-range`, `forced-colors`,
+`prefers-contrast`, `grid`, `monochrome`, `min-color`, `pointer: none`), the level-4 `or`, nesting, range and
+`calc()` forms — with the landing session's table of the trues kept true, which the reverted Phase 870 had
+answered false. The rule-list differential asks `not` and an unknown type among the sheet `media` attributes
+too. The landing watch sent the phase back twice and both matrices are mended: a query whose text ends
+inside a parenthesis is closed where the text ends (`screen and (min-width: 100px`, `((color)`), and the
+second matrix's 22 — an exact width or height and a range (`(width: 800px)`, `(100px < width < 900px)`), a
+`vw` length, `=` in the range form, `not` before the false `(monochrome)` in its six shapes (`screen and not
+(monochrome)` among them), an unclosed `not (…` or `calc(`, and a CSS comment anywhere whitespace stands —
+which also moved the window the evaluator asks: it is the page's own viewport now, the start-up screen only
+where there is no realm, so `matchMedia`, a sheet's `media` and the parser's `@media` ask the same window.
+`tests/suites/949-matchmedia-honours-not-only-and-refuses-the-unknown.cpp` holds both tables, the malformed
+queries, the keep-true list, the sheets read through the cascade, and the 22 on a page 800 by 600.
+
+**Still open since Phase 949:**
+
+- the canonical `MediaList` serialisation and the empty-alternative reads of the parsing row's task
+  ([915-a-malformed-media-query-matches](915-a-malformed-media-query-matches.md)).
+
+What was open before, as measured:
+
 | the query | `matchMedia(q).matches` here | by the standard |
 | :--- | :--- | :--- |
 | `not all` | `true` | `false` |

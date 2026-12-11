@@ -1,4 +1,4 @@
-# web-platform-tests/wpt at d4717eda0cb87a9e36c0e15b11f0f43f266321f3 (master):
+# web-platform-tests/wpt at d4717eda0cb87a9e36c0e15b11f0f43f266321f3 (d4717eda0cb87a9e36c0e15b11f0f43f266321f3):
 # the Git blob id of each file copied here, as that commit has it.
 # tools/reftests/run_reftests.py checks every file against this before it runs,
 # so a vendored test cannot be edited into passing. tools/reftests/vendor.py wrote it.
@@ -10,6 +10,7 @@
 022e64620896a2aea6ad224a18bc4bee58774a2a  css-backgrounds/background-image-table-cells-straddling-no-repeat.html
 0256f66bc532c944e5273b485206372d588bd004  css-backgrounds/background-color-root-propagation-002.html
 0285af8ba2aa478795d1bca862c1198a1667ce65  css-color/display-p3-006.html
+0289b0394131fd1e1ae6fec71a49e42522b9bfcd  css-backgrounds/support/aqua-yellow-37x37.png
 02a35950bc67e9a5a22cb0eebe44f7c12e4c0647  css-backgrounds/reference/css3-background-size-contain-ref.html
 02eb39ffffb69a6626492aa8df1be7e72b5db175  css-color/predefined-005.html
 035609e8a46aea92633b7b71f9bc40ba58a13569  css-color/t32-opacity-offscreen-with-alpha-c.xht
@@ -36,6 +37,7 @@
 0c7623315ce0ff5dc7b2549f042eb50d91a4b895  css-color/oklch-005.html
 0c90f877874316689e55623a69b1776646bef12d  css-color/hex-001.html
 0d2f49c2e226b88ba413f4f8bf776bb4781c2f9b  css-color/color-mix-currentcolor-nested-for-color-property-ref.html
+0d67afdd308459f7b3469dc0c277498a6fc7bed4  css-backgrounds/support/red.png
 0d8f30d74f81e16d9fa0a3baf81306b14df0eac1  css-backgrounds/reference/background-image-with-border-radius-fidelity-ref.html
 0debc25b2bb1335b2619b2f592cf5c7135c27ca2  css-backgrounds/background-size-034.html
 0e26ab5bb0b601f7cfe7b19c8d8bbb8a40878d41  css-backgrounds/reference/background-origin-004-ref.html
@@ -57,6 +59,7 @@
 12d359397beb9a43299fadde455a18cbfb799dba  css-backgrounds/reference/background-origin-005-ref.html
 12d594d1a340f864b0de6d0bf54ce8047c63464d  css-color/lch-l-over-100-1.html
 1329b6058c8dca0b5f1034bfdc4d2b8fbd746a9d  css-color/rec2020-gamma-004-ref.html
+1333efafd32b65f88a984d3c0bebe3a88b7ca556  css-backgrounds/support/pattern-rr-rg-200x200.png
 133d5241b9f6d7ab19c07a98db894037ffa30a68  css-backgrounds/reference/background-size-026-ref.xht
 136fdf45690afe724b9b443a9c918695bdc8ac86  css-color/t44-currentcolor-background-b-ref.html
 14011859851b1234674bbdf6374670c674b56968  css-backgrounds/box-shadow-calc.html
@@ -97,6 +100,7 @@
 1c65a30a74b4ae8940d45eee10991bf85486f5e5  css-backgrounds/css3-background-size-contain.html
 1cd6684c710343f6ee967c2fe2bcc561a0efd5eb  css-color/background-color-hsl-004.html
 1dc7a8616969aa4f77e896c1ed0ea2d87e7127bc  css-color/rec2020-gamma-009.html
+1e90474cebb84d29b2ad22e922e2151eee1aa30b  css-backgrounds/resources/green50x1.png
 1f08e1729c00386bd8f1e3f1727c4da1257ebd15  css-color/t32-opacity-basic-0.0-a.xht
 1f6d079700cb8ded587e86a9878aa0f261052886  css-color/greentext-ref.html
 1fa8c487011cbdbfb4056a638bd7200a5c833f98  css-color/oklch-005-ref.html
@@ -114,9 +118,11 @@
 243c5ddaca44d9f0170b413f0e2f2028c24bfa63  css-color/hsl-011.html
 244321ea69d2d89dc1bd306fb78048ca322421c1  css-color/oklab-l-almost-0-ref.html
 24536aaa0c3824b510c04a92dc2be8faa5c47ed8  css-backgrounds/box-shadow-svg-root-fixed-position-ref.html
+2474cc0f5ae4f8de4e84c66a48abc536df58fefb  css-backgrounds/support/pattern-rg-rr-200x200.png
 24c476b7c75c042b9a92c72a57184fdf833e64df  css-color/a98rgb-004.html
 250e4c245baa686f799acbdbdd8eaced6385958e  css-backgrounds/background-color-body-propagation-008.html
 25b54c2e2cb5a1b8debcfa150fbae1f1f65fa2fa  css-color/hsl-clamp-negative-saturation.html
+263102bf8aade13ccfb5e7b1c8f375e3f7a61a7b  css-backgrounds/support/500x500-red-with-green-center.png
 26ac9c5b6e31715e651084fc53ddd5fde0e57b84  css-backgrounds/background-repeat-space-6.html
 27939f510910e2dd8d976b80eca9b88df2d2a672  css-color/color-mix-percents-02.html
 27d818e817ec255fcc8126caff035ede6025db14  css-color/predefined-009.html
@@ -160,6 +166,7 @@
 3214f2d8143cda12ecdcf8df00016e678cf2de52  css-color/border-left-color.xht
 32158493df0409621ee8150f517eeed6119f8ca7  css-backgrounds/background-image-gradient-currentcolor-conic-repaint-ref.html
 328400d03bf6bb0cb9128e2eafa75ce398769d0e  css-backgrounds/reference/background-clip-border-area-and-blend-mode-ref.html
+329491802f2fccfa565491fc316e0f06e0a849e3  css-backgrounds/support/orange_color.png
 33a82517ae7f68bc45e59239cb1c7a1cc1dfb09a  css-color/hsl-clamp-negative-saturation-ref.html
 34463bc6ebb0d16d05897bb4f75343e975f43c22  css-color/yellowsquare-ref.html
 348a8a80c6c777c3563b9ddac92ad696ace9406c  css-color/hsl-006.html
@@ -209,12 +216,14 @@
 4223a511df5fa75901e01aa2758d567d7c0ce7ae  css-color/xyz-d50-003-ref.html
 425ef9a63621ef635fc3e800ee92a59dd32978d0  css-color/color-mix-percents-01.html
 426b85466058342c57aeb8adc2a4291279cb9fef  css-backgrounds/background-clip-005.html
+42f8a2100b241aebf5c62e5057a51a933e6ff4d6  css-backgrounds/support/aqua-yellow-32x32.png
 435041b5fa9b0f003adb893e96550765f7effc3c  css-color/t425-hsla-basic-a.xht
 4360def17f597aa12d2173692373b8150dc013fa  css-backgrounds/reference/background-attachment-fixed-block-002-ref.html
 43ac1d39a34dddbb9c5b01a1c661a1fab8c1751a  css-color/t421-rgb-hex3-expand-b-ref.html
 43e0d1c0652dd9549416c1e4442e2d426a059289  css-backgrounds/background-image-gradient-currentcolor-visited-ref.html
 44db3f56017f3408dc750ac48b07c644d0f05db2  css-backgrounds/reference/background-image-centered-with-border-radius-ref.html
 4521554c034b7e184438f3947bec306be55f74f1  css-backgrounds/background-origin-005.html
+4540a11478baaeaa40bf8797bfa0d0e382d13777  css-backgrounds/resources/green1x50.png
 457e88d405d8f840e4b238dfa39b2a80676481f6  css-color/lch-006.html
 45b11138e3ef7821caa1f0efac985e2e323c753d  css-color/rgb-006.html
 45ff24dfeebdb711952ccb53d60550654c9b7d01  css-backgrounds/background-image-gradient-currentcolor-radial-repaint-ref.html
@@ -273,6 +282,7 @@
 5783dfe863f4ec415d82ea8dc9357d6c480c51d8  css-backgrounds/reference/background-paint-order-001-ref.html
 578fcdc79a6379b0a1979bee20e57c844fb0489a  css-backgrounds/background-size-010.html
 579b57a0683315e2316fc42ba2f8bd064739b27c  css-color/rgba-005.html
+57bf3ddc5213d06e0975de38f330ffb7c441b268  css-backgrounds/support/100x100-red.png
 580307ba0736edc113f594f2ae0dfe039d4f7a8d  css-color/color-001.html
 58117583ee0a2aca2477b210c49dc339fdbe51fa  css-color/oklch-004-ref.html
 5835c8543bd8853daef2b91ff6f72ccdd95a21bf  css-backgrounds/reference/css3-background-clip-ref.html
@@ -280,6 +290,7 @@
 58864c362727cf09f03719ff2221bf712e50cfae  css-color/light-dark-image-none-ref.html
 5920d305e53a968ca58764e99db86e8a85d04e68  css-color/t32-opacity-offscreen-multiple-boxes-1-c.xht
 5994edfb0e0885cc3f29613cb25d1eeda9254dc0  css-backgrounds/background-clip-008.html
+599fbd302891e949999aed25678c83c907abda40  css-backgrounds/support/pattern-rr-gr-200x200.png
 59a375b75d3ff874a32fec5c7dec9809eaf68d20  css-color/t421-rgb-func-no-mixed-f.xht
 59eac2b367764b855952c152de3bce8c627e548f  css-color/oklch-l-over-1-2.html
 5ad90529c886999cd32ec02ecd0808bc67505ff4  css-color/relative-currentcolor-rgb-01.html
@@ -299,6 +310,7 @@
 5e9178f9da80bfb5939cc91c593c25dffbf94872  css-color/relative-rec2020-ref.html
 5fc0fbfe2895179bed2b9bc0ec596c88ed0ca769  css-color/rgb-003.html
 5fdf0ab15b4edadf3abd0e778c04fb8bff0e9b29  css-color/oklab-007.html
+5fe3651bd530ef3f310c0dd725d8ddcdc4ccec88  css-backgrounds/support/pattern-gr-rr-200x200.png
 60504ec62a3d356131046c14203c8c4bb9ec672f  css-color/t32-opacity-clamping-1.0-b.xht
 60585ea91ae15a1e04b48af9ebb008d1926fbb17  css-color/t424-hsl-h-rotating-b-ref.html
 60659721fb10e716a13c05c951df26c72641acde  css-backgrounds/box-shadow-overlapping-002.html
@@ -454,6 +466,7 @@
 8c583fcda019c89916184f0b8899b0a01e30af0b  css-color/hsla-007.html
 8c5f24bcf7e47c07e6cd1dc268b8ecbc3dce8cd7  css-color/prophoto-rgb-004-ref.html
 8ca324b8bc6c1bfd67da13718e1a6fbd2bf09d43  css-color/t422-rgba-func-no-mixed-f-ref.html
+8ce354cfb755921397b1e3fcb78cb6be07ef5c7a  css-backgrounds/support/green-1000x10.png
 8cf6103ea01dbe2d3766fe28c592b67a19672d49  css-color/display-p3-linear-004-ref.html
 8d4c3f785c8e84ffa121128cda96269574e27e73  css-backgrounds/background-attachment-fixed-inside-transform-1-ref.html
 8d6c85116648e4cbeebc983532c720d9f7196a7e  css-color/rgba-008.html
@@ -482,6 +495,7 @@
 96b80aed7b81769158a10829beef193fd4b0f888  css-backgrounds/box-shadow-radius-001-ref.html
 973cd9c756ffad8f13822311392678cd2c406518  css-color/relative-currentcolor-prophoto-01.html
 979171f6e66d934c05453c4974f0858e4d005bdd  css-backgrounds/background-attachment-350.html
+97a94592dd597b75d164592f54d5db2d2023011c  css-backgrounds/support/green-60x60-red-5px-border.png
 97b690b956e6bed8bb6212ab96e895017fd59163  css-backgrounds/box-shadow-overlapping-004.html
 97beda239b0671ce36daa047a05701e762fad196  css-backgrounds/css3-background-clip.html
 982550f8743afd8a5d217b309311fa983a2dd59d  css-color/display-p3-linear-002.html
@@ -540,6 +554,7 @@ a5e487b3e12125d25416da4461253ffc4d9b36ea  css-backgrounds/background-image-large
 a66c6ebce36ecdb2fb4d3307edf66141287918d8  css-color/deprecated-sameas-CanvasText-ref.html
 a6896d54fe5150bfe0815141c1d3dfb0c5e45486  css-color/t32-opacity-zorder-c.xht
 a69159609b1ec8040f144c5878e3830a1fc05652  css-backgrounds/background-image-gradient-interpolation-repaint-ref.html
+a6eda0a121822909a888902ed4bee16a0f92fe88  css-backgrounds/resources/green-right.png
 a6fd494660b6f1072d68211862b7bfd14fd345c5  css-backgrounds/local-attachment-content-box-scroll-ref.html
 a704cd4f93bb012525bdb2639aba7322bbd18ebd  css-backgrounds/reference/order-of-images-ref.html
 a710a0b62513969e8a7479a81fef70d09d87d956  css-color/t422-rgba-a0.6-a.xht
@@ -612,6 +627,7 @@ b824200a06bcd4c27b05e19ae9da12ff96176a0b  css-color/t421-rgb-values-meaning-b-re
 b866dd55c1ed5c82802f7b7445f52c9e82fb76d7  css-color/t41-html4-keywords-a.xht
 b912624b50b94d4ef6e8175d507e4f11cf740504  css-backgrounds/background-attachment-fixed-border-radius-offset-ref.html
 b974af96bfff98e253c0155b3d8cece26e057f47  css-color/t422-rgba-a1.0-a.xht
+b98ca0ba0a03c580ac339e4a3653539cfa8edc71  css-backgrounds/support/1x1-green.png
 ba6954e3653d969c3612ab7006a27a5ab550e341  css-color/t424-hsl-values-b-5-ref.html
 ba80a7b063ca560aa6f7ca36dd59f303423a67e0  css-backgrounds/color-mix-currentcolor-background-repaint-parent.html
 ba9b8b9622fd499d70debde938c8c26881714add  css-color/color-mix-currentcolor-001-ref.html
@@ -647,6 +663,7 @@ c171befe6428ffcd19c82761f0389a04cbdd3dbc  css-color/oklch-l-almost-0.html
 c1dc3f078803c5676b027aea4b9f412554f68fb3  css-backgrounds/css3-background-origin-padding-box.html
 c28db83c3057aa075f156b7a1b55d77a76d518bd  css-color/hsl-010-ref.html
 c2cd4d550472defab2facbe25c87f0321858c1f5  css-color/body-opacity-0-to-1-stacking-context.html
+c372de1dbd264ede31344915236b9420147586e4  css-backgrounds/support/40px-wide-20px-tall-green-rect.png
 c37dfd91afa06f9701d4c924ffc051554e2e035f  css-color/t421-rgb-func-int-a.xht
 c3b2633a0a9af9814818f9e671c9f5c7db978524  css-color/hsla-001.html
 c403f244f94495543f82899018bdbb89481a2464  css-color/oklab-004.html
@@ -658,6 +675,7 @@ c6e746c1dec3f8efe8b78fdf2f786c47fb2d4d2a  css-backgrounds/css3-box-shadow.html
 c71e428aa2a88250fa5a09304885143fe6b9ae29  css-color/oklab-007-ref.html
 c734723541d10f7ab0c2d2b18995c70ba1aff8ec  css-color/oklch-l-over-1-1.html
 c76e7bafeabda981cfbadff69cab032ca0444efb  css-color/t424-hsl-values-b-11.html
+c7fd6eee5c276eb1dd0dc2c03cc88eb98e7dde98  css-backgrounds/support/green-10x1000.png
 c80d4a1543c522adc1d02ed004c997dd97578cdc  css-backgrounds/reference/background-size-025-ref.xht
 c824d7c0795f6b0b3209215b258ec7f9e3e2ba96  css-backgrounds/background-size-026.html
 c85bad25e39351b3dfb78e6cfbac5fb583dd0098  css-color/t422-rgba-func-int-a.xht
@@ -682,6 +700,7 @@ cbe3440e3894e79223d4f647397a32da60411420  css-backgrounds/background-attachment-
 cca349781b7d2a96d9056c732900841e975112b5  css-color/rgba-007.html
 cca64344bdba1b3857877ecd46eb26158195e167  css-color/t422-rgba-func-int-a-ref.html
 ccc209a02d281b9aa05b590ca9292328e2f60f12  css-backgrounds/reference/box-shadow-042-ref.html
+ccd41cf751c7ef0ccd855d8b6ac9484baaf943d3  css-color/support/swapped.icc
 cd26c49dc105749e81884f0b6d551676a3e97a7d  css-color/t43-svg-keywords-a-ref.html
 cd9810fe395e1f09bf2b98bf997443b2126ceb65  css-color/t422-rgba-clamping-a0.0-b.xht
 cdb0b9d9fc20e864c1c81b261661b84ac8bca0df  css-backgrounds/box-shadow-currentcolor.html
@@ -710,6 +729,7 @@ d3ad9c4c15dd0ef58ae303c60cf6106b43c3a617  css-color/currentcolor-003.html
 d4078f30e474a3c752dd528d05a7bf79181a4954  css-color/rgb-004.html
 d5e5cda1f16809b1d8c0a22572ae2a316d3a30cb  css-color/xyz-d65-003.html
 d61bac9feddf1013aa2db92cba8d258a523de446  css-backgrounds/reference/background-image-cover-zoomed-1-ref.html
+d63fb9ef70b35e23ce97198ffc3e3d542b536abd  css-backgrounds/support/orange-intrinsic-none.svg
 d690703ade58beacb3af8ccda68f94f207576a70  css-backgrounds/background-size-020.html
 d6b0c96642f2552a75fb2be54b3bb3a3d49730dd  css-color/support/009900-sRGB.png
 d701c2b813588279981be599f70ac2c59f00099e  css-backgrounds/background-size-018.html
@@ -719,6 +739,7 @@ d7c83b0766fee7bf62156254ee824ed4864cf2a5  css-color/lab-004-ref.html
 d7e674c4ba9e37a635ee62de1c7069b82170a377  css-color/composited-filters-under-opacity.html
 d8680884bfcd3be39fa94a7cfc3da80584419cfa  css-color/t423-transparent-1-a.xht
 d88025218ef3571b1858945ce4018df322ea6c6a  css-backgrounds/local-attachment-flex-column-reverse-scroll.html
+d8bd022f08265e46078284e1525989d0980d3d85  css-backgrounds/support/blue_color.png
 d947445321da29d5658fb957cb45c83e8cca2424  css-color/oklab-004-ref.html
 d94c0ffbc7a57a17a6f1bd72b7478c21ae792093  css-backgrounds/background-origin-004.html
 d9d3ca11842a35b59d1f3f38886cf1f3e866242d  css-backgrounds/background-repeat-space-5-ref.html
@@ -737,6 +758,7 @@ dcae3f050633965cf8463de35052ea2e9916efbc  css-backgrounds/box-shadow-overlapping
 dd89391c4e58ac4054f7dde10e6d6bc8d36909fd  css-backgrounds/background-image-003.html
 ddb2977ec80097d9db116e2fae576a50de1312e2  css-color/xyz-d65-004.html
 ddcce29e7483066a65daa07dc1f76ed64a7d2f7f  css-color/color-mix-currentcolor-nested-for-color-property.html
+ddd4e75698bb756c09b7ce097d3d50108659c334  css-backgrounds/support/black_color.png
 ddfa9100cbef6094375df8b40eeb9673e690d4f7  css-color/blacktext-ref.html
 de5060e5b86b248b477462475f03a4373651889b  css-backgrounds/box-shadow-border-radius-001.html
 deaf50957b1079e5a3f953edb76ac5dbc413cc69  css-color/t32-opacity-zorder-c-ref.html
@@ -758,6 +780,7 @@ e3603e9a9019e2dd5c4d693a934418d257e0f5f7  css-color/hwb-005.html
 e369eccd07f3c7c4146b1a419d5b110ff6d0eb7c  css-backgrounds/child-move-reveals-parent-background.html
 e406acc67a3992015bd091afb283bebd84b790b1  css-backgrounds/box-shadow-040.html
 e44cecd8f5c391c051c37cac86cc705cb85bf892  css-backgrounds/background-repeat-round-3-ref.html
+e45bbbe5c5760d905db4bf015b5b7faa27467c7f  css-backgrounds/resources/green-100.png
 e504ecca7dd9105240157f4842eafd0b14260202  css-backgrounds/background-position-xy-three-four-values-passthru.html
 e52aa26ef209dccb54f0362ca4a30964904ce7b0  css-backgrounds/table-cell-background-local.html
 e58df81b415dd7784c0a6f5eaebfb4aa3913b8f1  css-backgrounds/background-size-031.html
@@ -794,6 +817,7 @@ ed2b21b14837553598fc940d6db4e939fd278e2c  css-backgrounds/background-clip-paddin
 edaabd175e98fdd90efee93424b544ed077fd52b  css-backgrounds/background-attachment-local-block-002.html
 edc236f5eeaf15ed2d02cab6c2006bb825e3593a  css-backgrounds/reference/background-size-028-ref.xht
 edd79b88be2a71fc6054e7e866c8cabe03948a89  css-backgrounds/inset-box-shadow-stacking-context-scroll.html
+edd853b1796f377b5a8b5eb125ed343f61295b0d  css-backgrounds/resources/green-bottom.png
 ede419096ff1faedd91b4f712e238a76101ca081  css-backgrounds/background-color-body-propagation-004.html
 ee25fd250ed7c569473413bc80529e6e41f36e09  css-backgrounds/background-attachment-margin-root-001-ref.html
 ee3f5a45eec5f30d1b408ccbb53380e9110c268f  css-color/hex-002.html
@@ -820,6 +844,7 @@ f4c2b7c18e21149150af15b0bce6cae8ee629861  css-backgrounds/background-repeat-spac
 f5027783466f74b3d6e3251341155e8a342c13a3  css-color/rec2020-gamma-007.html
 f52cd963ad25238bafc2081b7024aa5375614f5a  css-backgrounds/background-image-centered-ref.html
 f56a68a5dcefa29bf7d6a5849804a98e40694da4  css-color/hwb-003.html
+f578ae72533c7746c8a4d2f6eef32a8137ee1f4b  css-backgrounds/resources/blue-100.png
 f5840512136347e96fdb35242671221b57a5c476  css-backgrounds/background-repeat-space-3.html
 f5a1f8191367994ae30b5f6b2824de4e96037329  css-color/rec2020-gamma-005-ref.html
 f630740fae145f992bd99752e5196234ee93cf7f  css-color/background-color-hsl-004-ref.html

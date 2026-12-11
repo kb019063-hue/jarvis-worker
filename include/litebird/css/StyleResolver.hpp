@@ -202,12 +202,37 @@ enum class BoxSizing : uint8_t {
 
 /// CSS `background-repeat` (CSS Backgrounds 3 §3.4). The two-token forms that
 /// mean one-axis tiling (`repeat no-repeat`, `no-repeat repeat`) fold into the
-/// axis keywords; the general two-axis grammar is the row's remaining item.
+/// axis keywords. Phase 952 adds the per-axis pair, because `space` and
+/// `round` are not one of the four older values and the two axes may differ:
+/// `repeat space` is not `repeat-x`. `background_repeat_axes` holds the pair
+/// `background-repeat` was written as, and `BackgroundRepeat` is what the four
+/// values that fold into one axis collapse to, kept for the readers that ask
+/// only "does this axis tile".
 enum class BackgroundRepeat : uint8_t {
     Repeat,
     RepeatX,
     RepeatY,
     NoRepeat
+};
+
+/// One axis of `background-repeat`: `Repeat` stands tiles side by side,
+/// `Space` shares the free space out between them as gaps, `Round` stretches
+/// them so that a whole number fits with no gap (CSS Backgrounds 3 §3.4).
+enum class BackgroundRepeatAxis : uint8_t {
+    Repeat,
+    Space,
+    Round,
+    NoRepeat
+};
+
+/// The two axes a layer's `background-repeat` was written as, in CSS order
+/// (horizontal first). `repeat` is `{Repeat, Repeat}`, `repeat-x` is
+/// `{Repeat, NoRepeat}` — the fold the older enum does — and `space round` is
+/// `{Space, Round}`, which no single value of the older enum can say.
+struct BackgroundRepeatAxes {
+    BackgroundRepeatAxis x{BackgroundRepeatAxis::Repeat};
+    BackgroundRepeatAxis y{BackgroundRepeatAxis::Repeat};
+    bool operator==(const BackgroundRepeatAxes& other) const = default;
 };
 
 /// CSS Backgrounds 3 §3.5: whether a layer's background scrolls with the
@@ -255,6 +280,11 @@ struct BackgroundComponent {
     float value{0.0f};
     bool percent{true};
     bool auto_size{false};
+    /// Set by the three- and four-value `background-position` grammar (Phase
+    /// 952): the offset is measured *in from* the far edge, so `right 25px`
+    /// is `far_edge` with a `25px` value. The near-edge form leaves it false
+    /// and the value is the position itself, as it has always been.
+    bool far_edge{false};
 
     /// The style pool interns by value, so the struct must compare.
     bool operator==(const BackgroundComponent&) const = default;
@@ -290,6 +320,16 @@ enum class FontKerning : uint8_t {
     Auto,
     Normal,
     None
+};
+
+/// CSS `font-variant-ligatures`: bitmask matching `TrueTypeFont::LigatureFlags`.
+struct FontVariantLigatures {
+    static constexpr uint8_t None = 0u;
+    static constexpr uint8_t Common = 1u << 0;        // `liga`, `clig`
+    static constexpr uint8_t Contextual = 1u << 1;    // `calt`
+    static constexpr uint8_t Discretionary = 1u << 2; // `dlig`
+    static constexpr uint8_t Historical = 1u << 3;    // `hlig`
+    static constexpr uint8_t Normal = Common | Contextual;
 };
 
 enum class TextAlign : uint8_t {
@@ -547,7 +587,9 @@ struct ComputedStyle {
     std::vector<BackgroundSizeLayer> background_size_layers{BackgroundSizeLayer{}};
     /// `background-repeat` as a list, one entry per layer; `repeat` is the
     /// initial.
-    std::vector<BackgroundRepeat> background_repeat_layers{BackgroundRepeat::Repeat};    /// `background-attachment` as a list, one entry per layer (Phase 832);
+    std::vector<BackgroundRepeat> background_repeat_layers{BackgroundRepeat::Repeat};    /// the same, per axis, so `space` and `round` have somewhere to go (Phase 952)
+    std::vector<BackgroundRepeatAxes> background_repeat_axes_layers{BackgroundRepeatAxes{}};
+    /// `background-attachment` as a list, one entry per layer (Phase 832);
     /// `scroll` is the initial. A `fixed` layer positions and sizes its tiles
     /// against the viewport — the display list's viewport rect, the root box's
     /// border box — while its painting area stays the box's own clip.
@@ -611,6 +653,17 @@ struct ComputedStyle {
 
     /// Whether the pair adjustments of the face are applied to this text.
     bool kerning_enabled() const { return font_kerning != FontKerning::None; }
+
+    /// CSS `font-variant-ligatures` and `font-feature-settings` ligature toggles.
+    /// Inherited, matching the rest of the font group (`Normal` = Common | Contextual).
+    uint8_t font_variant_ligatures{FontVariantLigatures::Normal};
+    uint8_t font_feature_lig_enable{0u};
+    uint8_t font_feature_lig_disable{0u};
+
+    uint8_t ligature_flags() const {
+        return static_cast<uint8_t>((font_variant_ligatures | font_feature_lig_enable) &
+                                    ~font_feature_lig_disable);
+    }
     /// The `font-family` list exactly as it was written — quotes, commas and
     /// all. It is not resolved here: which file on the host answers to a name
     /// is the font layer's business, and layout is where it is asked, once per
@@ -822,6 +875,11 @@ struct ComputedStyle {
     AlignItems justify_items{AlignItems::Stretch};
     AlignSelf justify_self{AlignSelf::Auto};
     float gap{0.0f};
+    // A percentage gap keeps its number here (`kNoPercent` when the value
+    // was a length): `parse_length` has no containing block to resolve it
+    // against, and the layout stage resolves it against the content box in
+    // the gap's own axis (Box Alignment 3 §8.3).
+    float gap_percent{kNoPercent};
     float flex_grow{0.0f};
     float flex_shrink{1.0f};
     float flex_basis{-1.0f}; // -1 indicates auto
@@ -831,6 +889,8 @@ struct ComputedStyle {
     std::vector<float> grid_template_rows;
     float grid_column_gap{0.0f};
     float grid_row_gap{0.0f};
+    float grid_column_gap_percent{kNoPercent};
+    float grid_row_gap_percent{kNoPercent};
 
     // Modern Grid Track definition (minmax, auto-fit/auto-fill, repeat)
     struct GridTrackDef {

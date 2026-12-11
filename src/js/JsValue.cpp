@@ -160,6 +160,8 @@ const JsValue& JsValue::bound_target() const {
     return *m_extra->bound_target;
 }
 
+bool JsValue::has_bound_target() const { return m_extra && m_extra->bound_target != nullptr; }
+
 void JsValue::set_bound_target(const JsValue& target) { mutable_extra().bound_target = std::make_shared<JsValue>(target); }
 
 void JsValue::set_function_params(std::vector<std::string> v) { mutable_function_data().params = std::move(v); }
@@ -401,6 +403,10 @@ bool function_has_implicit_property(const JsValue& fn, const std::string& name) 
 bool lookup_chain(JsObject* start, const std::string& name, const JsValue& receiver, JsValue& out) {
     int guard = 0;
     for (JsObject* obj = start; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
+        if (obj->exotic) {
+            if (obj->exotic->get(obj, name, out)) return true;
+            if (obj->exotic->blocks_prototype(obj, name)) return false;
+        }
         auto it = obj->properties.find(name);
         if (it != obj->properties.end()) {
             out = read_entry(*it, receiver);
@@ -421,7 +427,7 @@ bool lookup_chain(JsObject* start, const std::string& name, const JsValue& recei
             // chain, so a read has to reach it. The walk stops here whichever
             // object asked, because `length` on the array is where the
             // standard's lookup ends.
-            if (name == "length") {
+            if (name == "length" && (obj->klass != ObjectClass::Arguments || obj->properties.find("length") != obj->properties.end())) {
                 // The count, not the storage: a length that names places
                 // nothing was written to holds no elements at all (see the
                 // grow branch in `set_property`), so the entry is the length
@@ -955,7 +961,11 @@ std::vector<JsValue> JsValue::array_snapshot() const {
     // written to holds no elements (Phase 288), and those places are still
     // places the iterator produces -- `[...a]` on five holes is five
     // `undefined`, not an empty array.
-    const size_t length = static_cast<size_t>(js_to_number(get_property("length")));
+    // ToLength of the length: a negative or NaN one (an arguments object's
+    // `length` can be set to -1, and deleted, §10.4.4.1) is no place at all.
+    const double declared_length = js_to_number(get_property("length"));
+    const size_t length = declared_length > 0
+        ? static_cast<size_t>(std::min(declared_length, 9007199254740991.0)) : 0;
     out.reserve(length);
     if (js_array_holes_read_undefined(*this)) {
         for (size_t i = 0; i < length; ++i) out.push_back(array_element(i));
@@ -1098,8 +1108,25 @@ static bool is_wrapped_string_index(const JsObject* cell, const std::string& nam
 }
 
 bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValue& value, const JsValue& receiver) {
+    JsObject* receiver_cell = receiver.is_object_like() ? receiver.property_cell(false) : nullptr;
     int guard = 0;
     for (JsObject* obj = start; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
+        if (obj->exotic && obj->exotic->blocks_prototype(obj, name)) {
+            if (obj == receiver_cell) {
+                switch (obj->exotic->set(obj, name, value)) {
+                    case JsExotic::SetResult::Handled: return true;
+                    case JsExotic::SetResult::Refused: return false;
+                    case JsExotic::SetResult::NotHandled: break;
+                }
+            } else {
+                if (!obj->exotic->has(obj, name)) return true;
+                bool enumerable = true, writable = true;
+                if (obj->exotic->computed_property(obj, name, enumerable, writable) && !writable) {
+                    return false;
+                }
+                break;
+            }
+        }
         auto it = obj->properties.find(name);
         if (it != obj->properties.end()) {
             if (it->flags & PropertyMap::Accessor) {
@@ -1139,6 +1166,15 @@ bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValu
     JsValue target = receiver;
     JsObject* cell = target.property_cell(true);
     if (!cell) return false;
+
+    if (cell->exotic) {
+        bool exotic_result = false;
+        if (cell->exotic->define_own_property(
+                cell, name, false, false, false, false, false, false, false,
+                true, value, exotic_result)) {
+            return exotic_result;
+        }
+    }
 
     if (auto existing = cell->properties.find(name); existing != cell->properties.end()) {
         if (existing->flags & PropertyMap::Accessor) return false;
@@ -1208,7 +1244,7 @@ bool JsValue::has_own_property(const std::string& name) const {
             return std::find(exposed.begin(), exposed.end(), name) != exposed.end();
         }
         if (cell->is_array) {
-            if (name == "length") return true;
+            if (name == "length" && (cell->klass != ObjectClass::Arguments || cell->properties.find("length") != cell->properties.end())) return true;
             if (parse_array_index(name, index)) {
                 // Dense elements carry no attributes. A place in the vector
                 // is own unless it is a hole; properties with explicit
@@ -1243,6 +1279,9 @@ bool JsValue::has_own_property(const std::string& name) const {
 
 bool JsValue::has_property(const std::string& name) const {
     if (has_own_property(name)) return true;
+    if (object_val && object_val->exotic && object_val->exotic->blocks_prototype(object_val, name)) {
+        return false;
+    }
     if (object_val && object_val->is_array && (name == "@@iterator" || name == "Symbol.iterator")) return true;
     JsObject* proto = nullptr;
     const auto& intrinsics = JsIntrinsics::get();
@@ -1258,13 +1297,17 @@ bool JsValue::has_property(const std::string& name) const {
     // store them itself because %Function.prototype% carries the pair as real
     // accessors (Phase 269), not because of anything here.
     for (JsObject* obj = proto; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
+        if (obj->exotic) {
+            if (obj->exotic->has(obj, name)) return true;
+            if (obj->exotic->blocks_prototype(obj, name)) return false;
+        }
         if (obj->properties.find(name) != obj->properties.end()) return true;
         if (obj->is_array) {
             // `length` and the indices are both kept in `array_elements` and
             // not in the property map, so `HasProperty` has to answer for
             // both — the same two answers `lookup_chain` gives a read
             // (finding 138).
-            if (name == "length") return true;
+            if (name == "length" && (obj->klass != ObjectClass::Arguments || obj->properties.find("length") != obj->properties.end())) return true;
             size_t index = 0;
             if (parse_array_index(name, index) && index < obj->array_elements.size()
                 && !(obj->array_holes && obj->array_holes->empty_slot(index))) return true;
@@ -1295,7 +1338,9 @@ bool JsValue::delete_property(const std::string& name) {
         // `length` of an array is not an element and not in the property map:
         // it is computed, and it is not configurable, so [[Delete]] answers
         // false and a strict-mode delete is a TypeError.
-        if (cell->is_array && name == "length") return false;
+        // An arguments object's `length` is configurable (§10.4.4.1), so it is
+        // an entry that a delete removes like any other.
+        if (cell->is_array && name == "length" && cell->klass != ObjectClass::Arguments) return false;
         size_t index = 0;
         if (cell->is_array && parse_array_index(name, index)) {
             // An index can also be in the property map: `Object.defineProperty`
@@ -1769,7 +1814,7 @@ JsValue JsValue::get_property(const std::string& name) const {
         }
 
         if (obj->is_array) {
-            if (name == "length") {
+            if (name == "length" && (obj->klass != ObjectClass::Arguments || obj->properties.find("length") != obj->properties.end())) {
                 // `length` is the element count until a descriptor says
                 // otherwise: `Object.defineProperty(a, "length",
                 // { writable: false })` keeps the count and its attributes in
@@ -1894,12 +1939,30 @@ bool set_through_prototype(const JsValue& receiver, const std::string& name, con
     // count of them is the same one the hole-read question keeps (above), so
     // an ordinary program — whose maps hold no index at all — pays one
     // relaxed load per element write and no walk.
-    if (g_index_named_keys.load(std::memory_order_relaxed) == 0) return false;
     const JsObject* cell = receiver.object_val.get();
     if (cell == nullptr || cell->prototype == nullptr) return false;
+    const auto& intrinsics = JsIntrinsics::get();
+    if (g_index_named_keys.load(std::memory_order_relaxed) == 0 &&
+        cell->prototype == intrinsics.array_proto &&
+        intrinsics.array_proto &&
+        intrinsics.array_proto->prototype == intrinsics.object_proto) {
+        return false;
+    }
     int guard = 0;
     for (JsObject* proto = cell->prototype; proto && guard < kMaxPrototypeChain;
          proto = proto->prototype, ++guard) {
+        if (proto->exotic && proto->exotic->blocks_prototype(proto, name)) {
+            if (!proto->exotic->has(proto, name)) {
+                handled = true;
+                return true;
+            }
+            bool enumerable = true, writable = true;
+            if (proto->exotic->computed_property(proto, name, enumerable, writable) && !writable) {
+                handled = true;
+                return false;
+            }
+            return false;
+        }
         const auto found = proto->properties.find(name);
         if (found == proto->properties.end()) continue;
         if (found->flags & PropertyMap::Accessor) {
@@ -2024,6 +2087,15 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 if (obj->frozen) return false;
                 if (const auto entry = obj->properties.find("length"); entry != obj->properties.end()) {
                     if (!(entry->flags & PropertyMap::Writable)) return false;
+                }
+                // An arguments object's `length` is an ordinary data property
+                // (§10.4.4.1): the write stores the value, as given, and moves
+                // no place.
+                if (obj->klass == ObjectClass::Arguments) {
+                    auto& arguments_length = obj->properties.entry("length");
+                    arguments_length.second = val;
+                    arguments_length.flags = PropertyMap::Writable | PropertyMap::Configurable;
+                    return true;
                 }
                 // ArraySetLength requires two conversions of the original
                 // value, even when the first numeric result is not a length.
@@ -2183,7 +2255,9 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                             length_now = std::max(length_now, static_cast<size_t>(js_to_number(entry->second)));
                             if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
                         }
-                        if (index >= length_now && !length_writable) return false;
+                        // An arguments object's length is not an array's: a read-only
+                        // one does not refuse a place past it (§10.4.4.1).
+                        if (index >= length_now && !length_writable && obj->klass != ObjectClass::Arguments) return false;
                     }
                     // The places it skips over are holes, and a hole is not
                     // storage (Phase 288). Writing just past the elements
@@ -2220,9 +2294,12 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 // the vector already raised it. An entry that agrees with the
                 // count goes, so there is only ever one answer.
                 {
+                    // An arguments object's count is not raised by a place (§10.4.4.1).
                     const double wanted = static_cast<double>(index + 1);
                     auto entry = obj->properties.find("length");
-                    if (entry != obj->properties.end()) {
+                    if (obj->klass == ObjectClass::Arguments) {
+                        // the count stays: no entry is raised, and none made
+                    } else if (entry != obj->properties.end()) {
                         if (js_to_number(entry->second) < wanted) {
                             entry->second = JsValue::make_number(wanted);
                         }
@@ -2275,6 +2352,14 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         // `p` has `ro` as `{value:1}` should not create `o.ro`).
         int guard = 0;
         for (JsObject* proto = obj->prototype; proto && guard < kMaxPrototypeChain; proto = proto->prototype, ++guard) {
+            if (proto->exotic && proto->exotic->blocks_prototype(proto, name)) {
+                if (!proto->exotic->has(proto, name)) return true;
+                bool enumerable = true, writable = true;
+                if (proto->exotic->computed_property(proto, name, enumerable, writable) && !writable) {
+                    return false;
+                }
+                break;
+            }
             auto pit = proto->properties.find(name);
             if (pit == proto->properties.end()) continue;
             if (pit->flags & PropertyMap::Accessor) {
@@ -2365,7 +2450,7 @@ bool JsValue::create_data_property(const std::string& name, JsValue val) {
             length_now = std::max(length_now, static_cast<size_t>(js_to_number(length_entry->second)));
             if (!(length_entry->flags & PropertyMap::Writable)) length_writable = false;
         }
-        if (index >= length_now && !length_writable) return false;
+        if (index >= length_now && !length_writable && cell->klass != ObjectClass::Arguments) return false;
 
         if (cell->exotic && cell->exotic->owns_place(cell, name)) {
             define_property(name, std::move(val), PropertyMap::Default);
@@ -2396,6 +2481,10 @@ bool JsValue::create_data_property(const std::string& name, JsValue val) {
             entry.flags = PropertyMap::Default;
         }
 
+        // An arguments object's length is the count of arguments (§10.4.4.1),
+        // and nothing in §10.4.4 raises it: a place written past it is a
+        // place of its own, and the count stays where it is.
+        if (cell->klass == ObjectClass::Arguments) return true;
         const double wanted = static_cast<double>(index + 1);
         auto current_length = cell->properties.find("length");
         if (current_length != cell->properties.end()) {

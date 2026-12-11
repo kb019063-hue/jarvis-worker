@@ -141,13 +141,99 @@ float before or after text in an inline-block and a float host of auto width
 (12 cases, 0 and 9); and the same in blocks of a set width (10 cases, 0 and
 0).
 
+### The third change, 11 December
+
+The landing session sent the pull request back a second time on 10 December
+2026 at 04:01 UTC: on a page of 4,368 hosts — sixteen kinds of host, a table
+cell, a block with a float in it and an empty inline-block among them — the
+head `0fce365` lost 33 cases that `main` has as Chromium has them. Six
+things were wrong, each on plain elements as much as through a generated
+box.
+
+- **Raw text in a flex container was a flex item of its own, laid out as a
+  bare text box.** Its height was the font's 1.25em whatever `line-height`
+  said — `display: flex; line-height: 40px` with `content: "x"` was `20px`
+  where Chromium has `40px` — and it had no line box for an ancestor
+  `inline-block` to take its baseline from, which stood on its bottom margin
+  edge instead (CSS 2.1 §10.8.1). `normalize_flex_children` in
+  `src/layout/LayoutTree.cpp` now wraps each run of such text in an
+  anonymous block container flex item (CSS Flexbox 1 §4), which is laid out
+  as line boxes at the container's used `line-height`.
+- **A percentage width counted as a length in the intrinsic sizes.**
+  `resolve_percentages` has already turned the percentage into pixels
+  against the width the box was last laid out in, so a flex item holding
+  `<div style="width:100%">x</div>host` had a max-content width of `300px`
+  where Chromium has `38.53px`, the word. A new `definite_width` in
+  `src/layout/FloatTableLayout.cpp` has the intrinsic sizes treat a
+  percentage as `auto` (CSS Intrinsic and Extrinsic Sizing 3 §4.1).
+- **An `inline-block` of `width: auto` took the widest of the lines it had
+  wrapped.** The shrink-to-fit width is `min(max-content, max(min-content,
+  available))` (CSS 2.1 §10.3.9): an `inline-block` of six `xxxxxxxx` words
+  in a `300px` block is `300px` wide and `60px` high in Chromium, where the
+  widest line made it `250.45px` wide and the word `host` fitted beside it.
+  `layout_inline_formatting_context` now measures the two intrinsic sizes.
+- **A relative offset counted where the flow did not have it.** `position:
+  relative` is a paint-time shift (CSS 2.1 §9.4.3): the baseline of an
+  inline-block is that of its last line box in the normal flow, and the
+  border box an inline element reports is the union of its fragments and its
+  block-level children where the flow put them. `relative_offset_x` and
+  `relative_offset_y` on `LayoutBox` record the shift the parent applied and
+  are taken off in both places. They sit in the padding after `dimensions`,
+  and the eight flags of the box are one-bit bit-fields, so that `LayoutBox`
+  is `392` bytes again (it was `400`, and `tests/suites/423` keeps it under
+  `400`).
+- **A float ended the inline run it stood in.** `normalize_block_children`
+  now keeps a float where it is, as it keeps an out-of-flow box, so that the
+  inline formatting context lays the run out around it.
+- **A block's top and bottom margins collapsed in a vertical writing mode.**
+  In `writing-mode: vertical-rl` the two are the inline-start and
+  inline-end margins (CSS Writing Modes 3 §7.1), and margins on the inline
+  axis do not collapse (CSS 2.1 §8.3.1): a generated box with `margin: 5px 0`
+  moved its host down to `5` where Chromium has `0`.
+
+On the landing session's page `main` differs from Chromium in 13,182 lines
+of 34,944 and this branch in 4,690 — 8,492 mended, none lost and none turned,
+and the cases as Chromium 14,182 → 18,784 of 21,840. A page widened as that
+session asked, to 21 kinds of host and 6,174 hosts — a host in a flex row,
+in a grid cell, with `writing-mode`, with `box-sizing`, a generated box with
+`position: fixed`, a float inside an inline host — has `main` differing in
+18,892 lines of 49,392 and this branch in 8,230, none lost and none turned
+(cases 20,070 → 25,798 of 30,870). The lines that differ from Chromium, by
+kind of host:
+
+| the host | `main` | here |
+| :--- | :--- | :--- |
+| div text | 674 | 96 |
+| div padded and bordered | 656 | 96 |
+| inline-block | 906 | 174 |
+| inline-block padded | 906 | 166 |
+| float left | 854 | 160 |
+| absolute | 486 | 148 |
+| table-cell | 914 | 160 |
+| grid | 578 | 126 |
+| inline-flex | 799 | 591 |
+| overflow hidden | 698 | 82 |
+| line-height 30 | 674 | 96 |
+| min-height 40 | 1172 | 462 |
+| div with a float child | 872 | 474 |
+| span in a padded block | 854 | 368 |
+| button | 1518 | 1324 |
+| empty inline-block | 915 | 440 |
+| flex row | 816 | 216 |
+| grid cell | 698 | 138 |
+| writing-mode vertical-rl | 1639 | 1639 |
+| div border-box | 1178 | 538 |
+| span with a float child | 1085 | 736 |
+
+What is left in them is named in §4: the rows under the task's.
+
 ## 3. Verification
 
 `tests/suites/990-a-block-level-generated-box-is-in-the-elements-flow.cpp`
-holds 76 elements to Chromium 158: the element's rectangle against its
+holds 86 elements to Chromium 158: the element's rectangle against its
 parent's and its computed height, the computed `display` and used `width`
 and `height` of its `::before` and of its `::after`, and the element's
-`textContent` and child count — 1064 answers, of which 53 boxes are
+`textContent` and child count — 1204 answers, of which 59 boxes are
 Chromium's whole row. The rows cover the block box before and after the
 children, its height, margin, padding, border, width, percentage width and
 height, `box-sizing`, auto margins, a negative margin, wrapping, `clear`,
@@ -159,7 +245,13 @@ parents that are inline, inline-block, flex, grid and `list-item`. The `v`
 rows, added on 10 December, are the hosts the landing session asked for: a
 generated box that floats in an `inline-block` host, a generated box in a
 host that has padding and a border of its own, a table cell, a floated host
-and a grid item.
+and a grid item. The `w` rows, added on 11 December, are the ten hosts and
+rules of the 33 cases the landing check lost: a flex generated box at
+`line-height: 30px` in a table cell and in a block, an inline-block generated
+box in a block that has a float, a flex and a block generated box in an empty
+inline-block, a percentage width in the intrinsic width of a flex item, a
+lifted block in an inline host, an inline-block generated box that holds six
+words, and a float between the words of a host. Each was wrong at `0fce365`.
 
 Before the change the first probe page's 30 rows all differed from Chromium;
 after it 20 do, and none for a reason of the generated box: the measure of
@@ -168,15 +260,16 @@ layout that plain elements show as well (§4).
 
 The landing session's page of 2,100 cases and the page of 1,530 cases with
 the hosts it asked for are in §2: no case is lost on either, where a case is
-lost when `main` is as Chromium and this branch is not.
+lost when `main` is as Chromium and this branch is not. Nor on the two pages
+of 11 December, of 21,840 and 30,870 cases.
 
 The suites of the phases behind the generated box pass unchanged — 930 (402
-answers), 364, 385 and 799 — and `make test` is 944 suites with the
+answers), 364, 385 and 799 — and `make test` is 955 suites with the
 cross-origin suite's 114 checks, on the merge of `main` and on the head this
 pull request ends on. On that head the gates that could see a layout change
 are where `main` has them, one pair of reftests excepted:
 
-- `make reference-diff`: 34 pages, 293 boxes graded, 0 disagree;
+- `make reference-diff`: 35 pages, 308 boxes graded, 0 disagree;
 - `make reftests`: 502 pairs, 363 agree and 139 disagree, and the ledger's
   139 are exactly those of this run. `background-color-body-propagation-010`
   was among the ledger's 140 and is deleted from it: the `body::before` of
@@ -205,7 +298,7 @@ beside the element's text.
 
 ## 4. What is still open
 
-Eleven things the probes of this phase found and it did not do, each a row
+Eighteen things the probes of this phase found and it did not do, each a row
 under the task's in `AGENTS.md`, with a file in `docs/tasks/`:
 
 - **An inline generated box collapses the text that `white-space: pre`
@@ -221,10 +314,10 @@ under the task's in `AGENTS.md`, with a file in `docs/tasks/`:
   (`990-a-block-box-of-inline-content-takes-no-min-or-max-height.md`):
   `min-height: 20px` on such a box is `24px` against `32px`, a
   `border-box` height of `30px` with `padding: 5px` is `40px` against `30px`.
-- **A flex or grid container lays its raw text out at `line-height: normal`**
+- **A grid container lays its raw text out at `line-height: normal`**
   (`990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md`):
   `12.5px` against `12px`, and `12.5px` against `30px` under
-  `line-height: 30px`.
+  `line-height: 30px`. A flex container did too, and is mended (§2).
 - **An inline box's rectangle is as tall as its line-height, where Chromium
   158 gives the font's own height**
   (`990-an-inline-boxs-rectangle-is-a-line-height-tall.md`): `12px` against
@@ -257,8 +350,41 @@ under the task's in `AGENTS.md`, with a file in `docs/tasks/`:
   laid out** (`990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md`):
   a cell is `20px` high against `22px` while its computed padding is `1px`
   in both.
+- **An inline generated box takes no padding, border or margin**
+  (`990-an-inline-generated-box-takes-no-padding-border-or-margin.md`): an
+  inline `::before` with `padding: 4px; border: 1px solid` in an
+  `inline-block` host makes it `38.53px` wide against `48.53px`, where a real
+  `span` with the same padding and border is counted in both.
+- **An inline generated box in a grid or flex container is not blockified**
+  (`990-an-inline-generated-box-in-a-grid-or-flex-container-is-not-blockified.md`):
+  `height: 10px` on it gives a grid host `20px` against `30px`, and
+  `margin: 5px 0` with `height: 30px` in an `inline-flex` host `20px` against
+  `40px`.
+- **An `inline-flex` or `inline-grid` box is laid out as a block-level box**
+  (`990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md`):
+  `display: inline-flex` with `content: "x"` is `300px` wide against `6.03px`.
+- **A flex item's block child is laid out at the flex container's width**
+  (`990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md`): the
+  child is `300px` wide where the item is `38.53px`, and a float in an item
+  is not contained in its height (`20px` against `25px`).
+- **A table box's `height` is not laid out**
+  (`990-a-table-box-takes-no-height.md`): an empty table with `height: 10px`
+  is `300px` by `0px` against `0px` by `10px`, and one with the text `x`
+  `10px` high against `20px`.
+- **`font: inherit` on a `button` is not applied by the layout**
+  (`990-font-inherit-on-a-button-is-not-applied-by-the-layout.md`): the
+  button stays `29.33px` by `15px` against `38.53px` by `20px`, while
+  `getComputedStyle` says `monospace 16px/20px` in both.
+- **The layout does not read `writing-mode`**
+  (`990-the-layout-does-not-read-writing-mode.md`): a `vertical-rl` block is
+  `300px` by `20px` where Chromium has `20px` by `48.17px`, and 1,639 of the
+  widened page's lines are wrong on `main` as here. This pull request mends
+  the margins of §2 and nothing else of it.
 
 Each is wrong on plain elements as much as through a generated box: the
-pages of the probes that hold no pseudo-element show the same numbers. The
-measure of a letter is the font's own `6.02051px` against Chromium's
-`6.03125px`, and is not a row.
+pages of the probes that hold no pseudo-element show the same numbers. Two
+of the new ones are not: the padding and border of an inline generated box,
+which a real `span` shows in both engines, and an inline generated box in a
+grid or flex container, where a real `span` is not blockified either (Phase
+980's row is the rectangle of such an item). The measure of a letter is the font's own `6.02051px` against
+Chromium's `6.03125px`, and is not a row.

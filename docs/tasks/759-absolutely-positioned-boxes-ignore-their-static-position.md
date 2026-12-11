@@ -25,6 +25,15 @@ below is still 15px out, a plain `<div style="margin-top:16px">` in its place
 being exact — an absolutely positioned box with `width:auto` that does not
 shrink to fit, and an out-of-flow box inside an inline formatting context.
 
+**The first of those three is done**
+([Phase 1070](../phases/1070-a-paragraphs-top-margin-is-its-own-em.md),
+[finding 1070](../findings/1070-the-ua-sheet-gave-a-paragraph-half-its-margin.md)):
+`p` is `margin: 1em 0` now, resolved against the paragraph's own font size. The
+"15px out" above was 8px when it was measured — the page has moved since this
+row was written — and the repro below now puts the paragraph at `y=16`, which is
+Chromium's answer. The two that remain are `width:auto` shrink-to-fit and the
+out-of-flow box in an inline formatting context (row 3, #1041).
+
 Repro:
 
     <body style="margin:8px"><p>Some text here</p>

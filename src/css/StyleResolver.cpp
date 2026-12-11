@@ -1774,8 +1774,15 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             font-weight: 700;
             margin: 10px 0;
         }
+        /* HTML's Rendering section gives `p` `margin-block: 1em`, resolved
+           against the element's own font size: 16px at the default text size,
+           and 10px inside a `font-size:10px` block, which is what Chromium
+           answers. The old fixed `8px` was half the default and, because a
+           paragraph's top margin collapses up through `body` and `html`, put
+           every box on a page that begins with a paragraph 8px too high
+           (Phase 1070). */
         p {
-            margin: 8px 0;
+            margin: 1em 0;
         }
         dialog p {
             margin: 16px 0;

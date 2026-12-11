@@ -712,12 +712,6 @@ was when the last watch ended.
 | **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
 | | | | |
-| ~~**An elliptical `border-radius` is dropped, and a rule loses the declaration**~~ **Done in Phase 996** ([phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [finding](docs/findings/996-two-radii-on-every-corner.md)) ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
-| | | | |
-| ~~**An unclosed `calc(` is dropped here, and both references keep it**~~ **Done in Phase 998** ([phase](docs/phases/998-recovering-length-calculations-at-eof.md), [finding](docs/findings/998-eof-recovery-must-keep-token-boundaries.md)) ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
-| | | | |
-| ~~**A backwards selection loses its anchor**~~ **Done in Phase 1044** ([phase](docs/phases/1044-a-script-leaves-the-selection-direction-chromium-has.md), [finding](docs/findings/1044-a-script-leaves-the-selection-direction-chromium-has.md)) ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
-| | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
 | **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
@@ -775,8 +769,6 @@ was when the last watch ended.
 | ~~**A sealed array takes a write to a hole**~~ **Done in Phase 1069** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
 | | | | |
 | **A sealed array cannot shrink across an absent tail index** ([task](docs/tasks/1069-a-sealed-array-cannot-shrink-across-a-hole.md)) | | | |
-| | | | |
-| ~~**`splice` on a dense array loses a place, a hole or its length**~~ **Done in Phase 1072** ([phase](docs/phases/1072-splice-on-a-dense-array-keeps-its-places.md), [finding](docs/findings/1072-the-dense-path-of-splice-moved-its-holes-from-the-wrong-place.md)) ([task](docs/tasks/1051-splice-on-a-dense-array-loses-a-place.md)) | | | |
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
@@ -877,8 +869,6 @@ was when the last watch ended.
 | **What is painted and what `getComputedStyle` says disagree about cascade layers, `revert-layer` and `revert`: each is right where the other is wrong** ([task](docs/tasks/999-what-is-painted-and-what-getcomputedstyle-says-disagree-about-layers.md)) | | | |
 | | | | |
 | **A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear** ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
-| | | | |
-| ~~**A ligature is formed across seven default-ignorable code points where the browser forms none, and not across four where it does**~~ **Done in Phase 1035** ([phase](docs/phases/1035-a-ligature-across-a-default-ignorable.md), [finding](docs/findings/1035-a-ligature-across-a-default-ignorable.md)) ([task](docs/tasks/999-a-ligature-across-a-default-ignorable.md)) | | | |
 | | | | |
 | **A `mask` shorthand does not set its longhands** ([task](docs/tasks/1005-mask-shorthand-does-not-set-its-longhands.md)) | | | |
 | | | | |

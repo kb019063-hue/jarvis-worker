@@ -83,15 +83,32 @@ TEST(offscreen_restores_its_paint) {
     js.eval("x.restore();");
     assert(js.eval("x.fillStyle===x.strokeStyle && x.fillStyle.marker===73 && x.fillStyle instanceof CanvasGradient").is_truthy());
     assert(js.eval("(function(){try{structuredClone(x.fillStyle);return false;}catch(e){return e.name==='DataCloneError';}})()").is_truthy());
+    // Borrowed save/restore operate on the receiver, not their source object.
+    js.eval(R"JS(
+        var a=fresh(true),b=fresh(true),ga=a.createLinearGradient(0,0,8,0),gb=b.createLinearGradient(0,0,8,0);
+        ga.addColorStop(0,'red');gb.addColorStop(0,'blue');
+        a.fillStyle=ga;b.fillStyle=gb;a.save();b.save();a.fillStyle='#000000';b.fillStyle='#000000';
+        a.restore.call(b);
+    )JS");
+    assert(js.eval("a.fillStyle!==ga && b.fillStyle===gb").is_truthy());
+    for (const char* method : {"save", "restore"}) {
+        for (const char* receiver : {"undefined", "null", "{}", "12", "fresh(false)", "Object.create(a)"}) {
+            assert(js.eval(std::string("(function(){try{a.") + method + ".call(" + receiver +
+                           ");return false;}catch(e){return e.name==='TypeError';}})()").is_truthy());
+            assert(js.eval("a.fillStyle!==ga").is_truthy());
+        }
+    }
+    js.eval("a.restore();a.save.call(b);b.fillStyle='#000000';b.restore();");
+    assert(js.eval("a.fillStyle===ga && b.fillStyle===gb").is_truthy());
     auto native = js.eval("x").canvas_context();
     std::weak_ptr<CanvasRenderingContext2D> weak = native;
     native.reset();
-    js.eval("var retainedRestore=x.restore;x=null;");
+    js.eval("var retainedRestore=x.restore;retainedRestore.call(x);x=null;");
     Heap::default_heap().collect_garbage();
-    assert(!weak.expired());
-    js.eval("retainedRestore();retainedRestore=null;");
-    Heap::default_heap().collect_garbage();
+    // A retained method is not an opaque owner of its construction context.
     assert(weak.expired());
+    assert(js.eval("(function(){try{retainedRestore();return false;}catch(e){return e.name==='TypeError';}})()").is_truthy());
+    js.eval("retainedRestore=null;");
     {
         JsInterpreter worker;
         assert(worker.eval(R"JS(

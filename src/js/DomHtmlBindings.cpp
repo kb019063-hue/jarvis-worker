@@ -3334,12 +3334,15 @@ struct OffscreenPaintMirrors : JsExotic {
     }
 };
 
-void install_offscreen_canvas_save_restore(Realm& r, JsValue object,
-        const std::shared_ptr<CanvasRenderingContext2D>& context) {
+void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
     auto mirrors = std::make_shared<OffscreenPaintMirrors>();
     object.property_cell()->exotic = mirrors;
-    JsValue save = make_function(r, "save", 0,
-        [context, mirrors](Realm&, Args) {
+    object.set_property("save", make_function(r, "save", 0,
+        [](Realm& r, Args) {
+            JsValue self = JsValue::current_this();
+            auto* mirrors = state_of<OffscreenPaintMirrors>(self);
+            auto context = self.canvas_context();
+            if (!mirrors || !context) throw_dom(r, "TypeError", "OffscreenCanvasRenderingContext2D.save: invalid receiver");
             const size_t depth = context->dbg_stack();
             mirrors->saved.resize(depth); // a resize/reset may have cleared it
             context->save();
@@ -3347,15 +3350,16 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object,
             std::array<JsValue, 2> frame = {context->fill_paint, context->stroke_paint};
             mirrors->saved.push_back(std::move(frame));
             return undefined();
-        });
-    save.set_payload_captured({object});
-    object.set_property("save", save);
-    JsValue restore = make_function(r, "restore", 0,
-        [context, mirrors](Realm&, Args) {
+        }));
+    object.set_property("restore", make_function(r, "restore", 0,
+        [](Realm& r, Args) {
+            JsValue self = JsValue::current_this();
+            auto* mirrors = state_of<OffscreenPaintMirrors>(self);
+            auto context = self.canvas_context();
+            if (!mirrors || !context) throw_dom(r, "TypeError", "OffscreenCanvasRenderingContext2D.restore: invalid receiver");
             const size_t depth = context->dbg_stack();
             mirrors->saved.resize(depth);
             if (!depth) return undefined(); // an empty restore is a true no-op
-            JsValue self = JsValue::current_captured()[0];
             auto frame = std::move(mirrors->saved.back());
             mirrors->saved.pop_back();
             context->restore();
@@ -3375,9 +3379,7 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object,
                 own->second = std::move(frame[i]);
             }
             return undefined();
-        });
-    restore.set_payload_captured({object});
-    object.set_property("restore", restore);
+        }));
 }
 
 // --- WebGL 1.0 / 2.0 WebIDL bindings (Khronos WebGL 1.0 §5 / 2.0 §3) --------
@@ -4861,7 +4863,7 @@ void setup_offscreen_canvas(Iface& I) {
                 install_canvas_gradient_factories(r, object);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
-                install_offscreen_canvas_save_restore(r, object, st.context);
+                install_offscreen_canvas_save_restore(r, object);
                 st.context_obj = object;
             } else {
                 const bool is_gl2 = (type == "webgl2");

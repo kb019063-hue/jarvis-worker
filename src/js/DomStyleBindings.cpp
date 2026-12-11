@@ -19,6 +19,7 @@
 
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/dom/Selector.hpp"
+#include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/common/Color.hpp"
 #include "litebird/css/DocumentStyles.hpp"
@@ -6085,7 +6086,8 @@ bool media_query_matches(const std::string& query, float viewport_width, float v
 /// Whether a `@media` rule's query holds for this window, read once per
 /// window: a sheet's block is asked about by every element the cascade
 /// computes, and its text does not change between them.
-void compute_block(Realm& realm, const Element& element, Block& block, const Node* root, std::string_view pseudo_element);
+void compute_block(Realm& realm, const Element& element, Block& block, const Node* root,
+                   std::string_view pseudo_element, const Element* tree_host = nullptr);
 bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px, const Block* own);
 const Element* parent_element_of(const Element& el, std::shared_ptr<Node>& keep);
 const Element* parent_element_of(const Node& n, std::shared_ptr<Node>& keep);
@@ -6181,9 +6183,15 @@ private:
 /// itself; `::backdrop` has no parent to inherit from, and the UA sheet's
 /// rules for it apply only while the element is in the top layer.
 void compute_block(Realm& realm, const Element& element, Block& block, const Node* root = nullptr,
-                   std::string_view pseudo_element = {}) {
+                   std::string_view pseudo_element = {}, const Element* tree_host_in) {
     ReadScope scope;
     if (!root) root = tree_root_of(element);
+    // The tree context `:host` is judged in for every rule of this block.
+    // Derived once here: a walk that climbs (an inherited property, a
+    // container query) passes its tracked answer on, and asking about an
+    // element two hundred thousand levels down must not take the square of
+    // that.
+    const Element* const tree_host = tree_host_in ? tree_host_in : tree_host_of(element);
     StyleRead* read = active_read;
     const StyleRead::BlockKey key{&element, root, std::string(pseudo_element)};
     if (read) {
@@ -6267,8 +6275,9 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // subject names it, and matches the originating element by
                 // the rest.
                 const long specificity = pseudo_element.empty()
-                                             ? rule->selector.matching_specificity(element)
-                                             : rule->selector.matching_specificity_for_pseudo(element, pseudo_element);
+                                             ? rule->selector.matching_specificity(element, nullptr, tree_host, true)
+                                             : rule->selector.matching_specificity_for_pseudo(element, pseudo_element,
+                                                                                              nullptr, tree_host, true);
                 if (specificity < 0) continue;
                 for (const auto& declaration : rule->declarations) {
                     matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
@@ -6752,6 +6761,12 @@ double relative_font_size(const std::string& lower, double parent, double root) 
 
 const Element* parent_element_of(const Element& element, std::shared_ptr<Node>& keep) {
     keep = element.parent();
+    if (keep && !keep->is_element()) {
+        if (const auto* shadow = dynamic_cast<const ShadowRoot*>(keep.get())) {
+            if (auto host = shadow->host()) return host.get();
+        }
+        return nullptr;
+    }
     return keep && keep->is_element() ? static_cast<const Element*>(keep.get()) : nullptr;
 }
 
@@ -6791,7 +6806,6 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
     Block scratch;
     std::shared_ptr<Node> keep;
     std::shared_ptr<Node> next;
-    const Node* top = tree_root_of(element);
     // What one block says about `font-size`, as the next link of the chain:
     // true when the chain ends there.
     const auto link = [&](const Block& source, const Element& at) -> bool {
@@ -6855,8 +6869,19 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
         // originating element's size (CSS Pseudo-Elements 4 §4.1).
         done = link(*own, element);
     }
+    // Each ancestor is computed against its own tree root: the walk crosses
+    // the shadow boundary now — a tree child inherits from its host — and
+    // the host's block is the document's to compute, not the tree's. The
+    // root is tracked, not re-walked for every step: one tree until the
+    // `keep` node `parent_element_of` left is the shadow root it crossed.
+    const Node* walked_root = nullptr;
+    const Element* walked_host = tree_host_of(element);
     for (const Element* at = &element; !done && at; at = parent_element_of(*at, next), keep = next) {
-        compute_block(realm, *at, scratch, top);
+        if (!walked_root || (keep && dynamic_cast<const ShadowRoot*>(keep.get()))) {
+            walked_root = tree_root_of(*at);
+            walked_host = tree_host_of(*at);
+        }
+        compute_block(realm, *at, scratch, walked_root, {}, walked_host);
         done = link(scratch, *at);
     }
     double root = -1;
@@ -6886,7 +6911,6 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     }
     std::shared_ptr<Node> keep;
     std::shared_ptr<Node> next;
-    const Node* top = tree_root_of(element);
     // What one block says about `font-weight`, as the next step of the walk:
     // true when the walk ends there.
     const auto step = [&](const Block& source, const Element& at) -> bool {
@@ -6929,8 +6953,14 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
         // originating element, which the walk below starts at.
         done = step(*own, element);
     }
+    const Node* walked_root = nullptr;
+    const Element* walked_host = tree_host_of(element);
     for (const Element* at = &element; !done && at; at = parent_element_of(*at, next), keep = next) {
-        compute_block(realm, *at, scratch, top);
+        if (!walked_root || (keep && dynamic_cast<const ShadowRoot*>(keep.get()))) {
+            walked_root = tree_root_of(*at);
+            walked_host = tree_host_of(*at);
+        }
+        compute_block(realm, *at, scratch, walked_root, {}, walked_host);
         done = step(scratch, *at);
     }
     for (auto it = steps.rbegin(); it != steps.rend(); ++it) {
@@ -7206,7 +7236,6 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
     // what cannot be evaluated never applies.
     const ContainerPrelude prelude = parse_container_prelude(rule.container_text);
     if (!prelude.valid) return false;
-    const Node* top = tree_root_of(element);
     std::shared_ptr<Node> keep;
     for (const auto& q : prelude.conditions) {
         // A condition with a query asks for a query container that is valid
@@ -7214,9 +7243,15 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
         // one this engine cannot evaluate: the condition is unknown, and an
         // `or` beside an operand that is true does not make it true.
         if (q.has_condition && !container_condition_known(q.condition)) continue;
+        const Node* walked_root = nullptr;
+        const Element* walked_host = tree_host_of(element);
         for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
             Block block;
-            compute_block(realm, *at, block, top);
+            if (!walked_root || (keep && dynamic_cast<const ShadowRoot*>(keep.get()))) {
+                walked_root = tree_root_of(*at);
+                walked_host = tree_host_of(*at);
+            }
+            compute_block(realm, *at, block, walked_root, {}, walked_host);
             if (!q.has_condition) {
                 // A name alone: any ancestor that has the name answers it,
                 // whatever its `container-type`.
@@ -7817,11 +7852,22 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // element, which is the element itself, asked for its own block.
         kind = 2;
         std::shared_ptr<Node> next;
-        const Node* top = tree_root_of(element);
+        // Each ancestor is computed against its own tree root: the walk
+        // crosses the shadow boundary now — a tree child inherits from its
+        // host — and the host's block is the document's to compute, not the
+        // tree's (a tree's `:root` rule must not reach it). The root is
+        // tracked, not re-walked for every step: one tree until the `keep`
+        // node is the shadow root the step crossed.
+        const Node* walked_root = nullptr;
+        const Element* walked_host = tree_host_of(element);
         for (const Element* at = block.generated ? &element : parent_element_of(element, next); at;
              at = parent_element_of(*at, next)) {
             keep = next;
-            compute_block(realm, *at, above, top);
+            if (!walked_root || (keep && dynamic_cast<const ShadowRoot*>(keep.get()))) {
+                walked_root = tree_root_of(*at);
+                walked_host = tree_host_of(*at);
+            }
+            compute_block(realm, *at, above, walked_root, {}, walked_host);
             found = declared_in(above, name, value);
             if (found == Found::Unknown) return std::string();
             if (found == Found::Yes) {
@@ -8742,15 +8788,20 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
 /// layout as it was *last run*; this says whether the layout the insets came
 /// from is still the layout the page has.
 bool cascade_keeps_box_out_of_flow(Realm& realm, const Element& element) {
-    const Node* top = tree_root_of(element);
     Block scratch;
-    compute_block(realm, element, scratch, top);
+    compute_block(realm, element, scratch, tree_root_of(element));
     const std::string position =
         ascii_lower(trim(computed_longhand(realm, element, scratch, "position", 0)));
     if (position != "absolute" && position != "fixed") return false;
     std::shared_ptr<Node> keep;
+    const Node* walked_root = nullptr;
+    const Element* walked_host = tree_host_of(element);
     for (const Element* at = &element; at; at = parent_element_of(*at, keep)) {
-        compute_block(realm, *at, scratch, top);
+        if (!walked_root || (keep && dynamic_cast<const ShadowRoot*>(keep.get()))) {
+            walked_root = tree_root_of(*at);
+            walked_host = tree_host_of(*at);
+        }
+        compute_block(realm, *at, scratch, walked_root, {}, walked_host);
         if (ascii_lower(trim(computed_longhand(realm, *at, scratch, "display", 0))) == "none")
             return false;
     }

@@ -60,18 +60,27 @@ apart. The paint path gives a page one animation frame; after that a frame
 callback is not pending work, so an endless animation stops keeping the loop
 alive. This is a count, so it is the same place on every machine.
 
-**What never yields is stopped by a count that is far above any page that
-ends.** A page that only ever re-arms itself at zero delay still runs, and
-nothing can tell it from a page that waits 30 ms by asking the clock — the
-first is endless, the second is finite, and turn for turn they are the same
-page. So the paint path gives a page **40,000 turns** of always-due work, and
-an endless page stops there. Counted, so the place is the same on every
-machine and the page's picture is too. The count is set by what finite pages
-need: the longest chain either landing set has is 1,500 turns, a poll of 30 ms
-in zero timeouts is about 2,000 turns, three thousand timeouts set at once is
-3,000, and 40,000 is an order of magnitude above all of them — so a page that
-ends cannot reach it, whatever the machine does, while an endless page reaches
-it in a second and a half.
+**What never yields is stopped by two limits, and it takes both.** A page that
+only ever re-arms itself at zero delay still runs, and nothing can tell it from
+a page that waits 30 ms by asking the clock: the first is endless, the second
+is finite, and turn for turn they are the same page. Either limit alone cuts a
+page that ends, which is how the first two attempts at this one went:
+
+- a **count** (1,024, then 40,000 turns) does not cut a page that waits by
+  polling — but the turns a 30 ms poll takes are the machine's business, and
+  40,000 of them was reached inside 20 ms on the CI runner, cutting a test
+  page that had done nothing wrong;
+- **real time** (250 ms) does not cut a page that polls — but it cut
+  `verify-worker-terminal-error-safety`'s page, which waits on twelve 25 ms
+  fetches in zero-delay timeouts: 300 ms of real time in about thirty turns.
+
+So the paint path requires **20,000 turns and 250 ms** of work that is always
+due at once. A page that polls the clock for 30 ms runs the turns and not the
+time; a page waiting on a slow fetch runs the time and not the turns; a page
+that ends in either way is safe on both, and only a page that never ends does
+both. The price is stated: an endless page stops at whichever of the two is
+later, so its picture is not the same on every machine — though on this one it
+lands in the same place (`20,001` turns) every run, the two being close.
 
 Three lines on standard error say which limit ended a settle (wall, frames,
 turns), and `tools/bench/bench_pages.py` reads them apart.
@@ -93,19 +102,19 @@ budget, a second animation frame), and no page whose answer varies between
 runs. As pictures, three runs each: `main` 18 of 22, this 19 of 22.
 
 **The endless page**: a page that logs and re-arms a zero-delay timeout forever
-is cut at **40,001 turns in 1.5 s**, the same answer in every run (1.4 MB of
-log to build, dump and paint), where `main` stops at the 10 s wall limit —
-5.6–6.0 s on this machine, 10.15 s on the slower one that measured finding
-1030.
+is cut at **20,001 turns in 0.66–0.72 s** — the same answer in every run — where
+`main` stops at the 10 s wall limit: 5.6–6.0 s on this machine, 10.15 s on the
+slower one that measured finding 1030.
 
 ## What it does not fix
 
 A picture's `load` before the budget, a 100 ms timer, and a second animation
 frame are still not waited for — on `main` as here. Steady-state animation is
-not measured, and there is no flag that asks for a number of frames. The turn
-limit is a guess at where an endless page should stop — a finite page that
-needed more than 40,000 turns of always-due work before it ended would be cut
-by it, and nothing in the engine can tell that page from one that never ends.
+not measured, and there is no flag that asks for a number of frames. The pair of
+limits is a guess at where an endless page should stop: a finite page that
+needed more than 20,000 turns of always-due work *and* 250 ms of it before it
+ended would be cut too, and nothing in the engine can tell that page from one
+that never ends.
 
 ## Reproduce
 

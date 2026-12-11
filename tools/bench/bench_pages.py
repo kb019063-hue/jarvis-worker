@@ -33,12 +33,12 @@ times painting, it does not grade pixels, and `tools/real_pages/` records that
 the engine's frames are not pixel-identical to the reference's.
 
 A page that animates is painted at the first frame it reaches: the engine gives
-a page one animation frame and 40,000 turns of work that is due at once, both
-counted, so the page stops at the same place on a slow machine and a fast one.
-The turn limit is far above what a page that ends needs -- a page that waits
-30 ms by asking the clock takes about two thousand turns -- because it is there
-for a page whose callbacks never yield. It says which limit ended it on stderr,
-and is named under the table. Its number is that frame against Chromium's screenshot after the load
+a page one animation frame, counted, so the page stops at the same place on a
+slow machine and a fast one. Work that is always due at once is stopped only
+when it has both run 20,000 turns and taken 250 ms -- a page that waits 30 ms by
+asking the clock runs the turns but not the time, a page waiting on a slow fetch
+runs the time but not the turns, and only a page that never yields does both.
+It says which limit ended it on stderr, and is named under the table. Its number is that frame against Chromium's screenshot after the load
 event, which is a few frames later in the same intro -- a comparison of opening
 a page, not of the same paint. A page the engine's 10 s *wall* limit stops is
 different: it was never opened, and gets no ratio.
@@ -187,8 +187,8 @@ def chromium_run(node: str, reference: Path, url: str, runs: int, out_dir: Path,
 # and not a load the page had finished.
 WALL_STOP = "the event loop was stopped after"
 # The two lines a settle that ran out of the work it was given says: one
-# animation frame's worth (a page that animates) and 40,000 turns of work that
-# is always due at once (a page that never yields).
+# animation frame's worth (a page that animates) and the turns-and-time pair
+# that stops work which is always due at once (a page that never yields).
 CUT_OFF = ("the page was painted after", "the page's callbacks were cut off")
 
 
@@ -260,8 +260,8 @@ def self_test() -> int:
         failures.append("a page the wall limit stopped fails the gate")
     if not gate_problems([], 1.5):
         failures.append("a gate over an empty table fails")
-    if engine_end("litebird: the page's callbacks were cut off after 40000 turns of work that was "
-                  "always due at once with more still due") != "cut-off":
+    if engine_end("litebird: the page's callbacks were cut off after 20000 turns and 250 ms of work "
+                  "that was always due at once with more still due") != "cut-off":
         failures.append("a turn-limit line is read as a page that never yields, not as a wall stop")
     if engine_end("litebird: the page was painted after 1 animation frame(s)") != "cut-off":
         failures.append("a frame-limit line is read as a first frame, not as a wall stop")

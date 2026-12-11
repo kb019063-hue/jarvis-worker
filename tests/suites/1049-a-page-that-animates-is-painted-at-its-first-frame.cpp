@@ -1,10 +1,11 @@
 // Phase 1049, finding 1049: a page is painted after a counted number of
-// animation frames and a counted number of turns of work that is always due at
-// once, and the settle budget is spent only by time the loop skipped waiting,
-// never by time a callback took. Nothing a finite page does is cut: a chain of
-// fifteen hundred turns finishes, and a page that waits for the clock in a loop
-// of zero-delay timeouts finishes too. What the limits stop is work that would
-// never yield at all, at the same turn on every machine.
+// animation frames, and the settle budget is spent only by time the loop
+// skipped waiting, never by time a callback took. Nothing a finite page does
+// is cut: a chain of fifteen hundred turns finishes, and a page that waits for
+// the clock in a loop of zero-delay timeouts finishes too. What stops work
+// that would never yield is two limits, and it takes both of them -- many
+// turns is a page that waits by polling the clock, real time is a page that
+// waits on a slow fetch, and either alone cuts a page that ends.
 TEST(a_page_that_animates_is_painted_at_its_first_frame) {
     using namespace litebird;
     using Clock = std::chrono::steady_clock;
@@ -94,7 +95,7 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         loop.set_timeout(again, 0);
         const auto began = Clock::now();
         loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                            std::nullopt, size_t{40000});
+                            std::nullopt, size_t{20000}, std::chrono::milliseconds(250));
         assert(seen == 1500);
         assert(!loop.has_pending_tasks());
         assert(Clock::now() - began < std::chrono::seconds(2));
@@ -117,15 +118,15 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         };
         loop.set_timeout(poll, 0);
         loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                            std::nullopt, size_t{40000});
+                            std::nullopt, size_t{20000}, std::chrono::milliseconds(250));
         assert(done);
         assert(!loop.has_pending_tasks());
     }
 
-    // A page that never yields is still stopped, long before the wall limit,
-    // and at the same turn every run: the turn limit is the only one that can
-    // tell a page that never ends from a page that waits, without reading a
-    // clock the page's own speed would move.
+    // A page that never yields is stopped at the turn it was given, long
+    // before the wall limit. The time half of the pair is met at once here (a
+    // limit of zero), so what this holds is the count: the same turn every
+    // run, whatever the machine's clock does.
     {
         EventLoop loop;
         int rounds = 0;
@@ -137,7 +138,7 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         loop.set_timeout(again, 0);
         const auto began = Clock::now();
         loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(10),
-                            std::nullopt, size_t{2000});
+                            std::nullopt, size_t{2000}, std::chrono::milliseconds(0));
         const auto spent = Clock::now() - began;
         assert(spent < std::chrono::seconds(3));            // not the 10 s wall limit
         assert(loop.has_pending_tasks());                   // it was still running

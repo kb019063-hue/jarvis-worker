@@ -123,21 +123,22 @@ public:
     /// requestAnimationFrame callback is no longer work, and the loop ends
     /// when nothing else is due (an endless animation is painted at the frame
     /// it reached). This is a count, so it is the same on every machine.
-    /// `max_turns_at_once` is how many turns of work that is due at once the
-    /// loop may run without waiting at all: a chain of zero-delay timeouts, or
-    /// of MessageChannel slices, that never yields ends there. It is a count,
-    /// not a clock, so an endless page stops at the same turn everywhere -- and
-    /// it is deliberately far more than any page that ends needs, because a
-    /// page that waits 30 ms by asking the clock in a loop of zero-delay
-    /// timeouts is finite and its turns are the machine's business (finding
-    /// 1049).
+    /// `max_turns_at_once` and `max_spinning` bound work that is always due at
+    /// once -- a chain of zero-delay timeouts, or of MessageChannel slices,
+    /// that never yields. Both must be reached: a page that waits 30 ms by
+    /// asking the clock in a loop of zero-delay timeouts runs tens of
+    /// thousands of turns in a few milliseconds, and a page that waits on a
+    /// slow fetch runs a few turns in hundreds of milliseconds, so a limit of
+    /// either kind alone cuts one of them, and only a page that does both is a
+    /// page that never ends (finding 1049).
     ///
     /// The budget is time the loop **skipped** waiting, never time a callback
     /// spent running, so a slow callback cannot eat a page's settle.
     size_t run_until_idle(std::chrono::milliseconds budget, size_t max_callbacks = 100000,
                           std::chrono::milliseconds wall_limit = std::chrono::seconds(10),
                           std::optional<size_t> max_frames = std::nullopt,
-                          std::optional<size_t> max_turns_at_once = std::nullopt);
+                          std::optional<size_t> max_turns_at_once = std::nullopt,
+                          std::optional<std::chrono::milliseconds> max_spinning = std::nullopt);
 
     /// Waits for the next timer: by skipping the clock when `allow_skip` is set
     /// (see run_until_idle), otherwise by sleeping briefly.

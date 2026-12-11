@@ -104,6 +104,11 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("st.sheet.cssRules[0].style.getPropertyPriority('--x')").to_string() == "important");
     page.js.eval(R"JS(s.cssText='--x: a\\(b !important')JS");
     assert(page.js.eval("s.getPropertyPriority('--x')").to_string() == "important");
+    // Adoption must not reparse decoded CSSOM text as an open function and
+    // accidentally swallow a following rule.
+    page.js.eval(R"JS(var u=document.createElement('div'); u.id='u'; document.body.appendChild(u); var sh=new CSSStyleSheet(); sh.replaceSync('#e { font-family: a\\(b !important } #u { color: rgb(9,9,9) }'); document.adoptedStyleSheets=[sh])JS");
+    assert(page.js.eval("getComputedStyle(u).color").to_string() == "rgb(9, 9, 9)");
+    page.js.eval("document.adoptedStyleSheets=[]; u.remove()");
     page.js.eval("st.textContent='#e { margin-left: calc( + 1px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string().empty());
     page.js.eval("st.textContent='#e { margin-left: calc(1px + var(--x, 2px)'");

@@ -4081,6 +4081,10 @@ struct ParsedSheet {
     }
 };
 
+// The live CSSOM sheet for an adoption record. Its serialized text remains
+// the fallback when the sheet object has gone away.
+std::unordered_map<const Document::AdoptedStyleSheet*, std::weak_ptr<ParsedSheet>> s_adopted_sheets;
+
 uint64_t sheet_generation(const std::shared_ptr<ParsedSheet>& sheet) {
     return sheet ? sheet->generation : 0;
 }
@@ -5956,6 +5960,16 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         if (const auto* found = dynamic_cast<const Document*>(root)) {
             for (const auto& adopted : found->adopted_sheets()) {
                 if (!adopted || adopted->text.empty()) continue;
+                // Do not round-trip a live CSSOM sheet through cssText: a
+                // decoded escaped parenthesis can become an apparent open
+                // function and make reparsing swallow the following rule.
+                auto live = s_adopted_sheets.find(adopted.get());
+                if (live != s_adopted_sheets.end()) {
+                    if (auto sheet = live->second.lock()) {
+                        collect(*sheet, 2);
+                        continue;
+                    }
+                }
                 StylePart& style_part = realm.part<StylePart>();
                 auto& cached_sheet = style_part.adopted_parsed[adopted.get()];
                 if (!cached_sheet || cached_sheet->generation != adopted->generation) {
@@ -9355,10 +9369,6 @@ void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sh
     found->second->text = sheet_css_text(realm, sheet);
     ++found->second->generation;
 }
-
-/// The live sheet whose adoption record is `record`, so a list index can be
-/// answered with the sheet object it is, not a copy of it.
-std::unordered_map<const Document::AdoptedStyleSheet*, std::weak_ptr<ParsedSheet>> s_adopted_sheets;
 
 bool AdoptedSheetListState::get(JsObject*, const std::string& name, JsValue& out) {
     std::size_t index = 0;

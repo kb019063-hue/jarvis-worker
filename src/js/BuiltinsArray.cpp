@@ -137,6 +137,14 @@ size_t array_result_length(size_t length, const char* method) {
 /// patience, not a page.
 constexpr size_t kMaxWalkedIndices = 1u << 24;
 
+/// The number of iterations from which a loop that asks about every index is
+/// worth replacing by a walk of the places that are there. Looking at the
+/// chain and listing the places costs about as much as asking about a handful
+/// of indices, so a shorter loop is left as the standard writes it. (The
+/// methods that move every place of a length have no such choice: their loop
+/// is the length, and `few_places` has a floor of its own for them.)
+constexpr size_t kFewSteps = 16;
+
 /// The largest string `join` will build (512 MiB). A `length` whose *minimum*
 /// result — every place empty and only the separators — already exceeds it is
 /// a RangeError, which is what V8 and SpiderMonkey answer for
@@ -735,11 +743,11 @@ static bool places_may_be_bounded(const JsValue& object) {
 /// receiver that holds a place at nearly every index is asked about every
 /// index at the same cost either way, and sorting its places first would only
 /// add to that; so the receiver's own storage — its elements and its property
-/// map — has to be an eighth of the length or less, and a length below 64 is
-/// not worth the look at the chain at all.
+/// map — has to be an eighth of the length or less, and a length below
+/// `kFewSteps` is not worth the look at the chain at all.
 static bool few_places(const JsValue& object, size_t limit, std::vector<size_t>& places) {
     places.clear();
-    if (limit < 64) return false;
+    if (limit < kFewSteps) return false;
     const JsObject* cell = object.object_val.get();
     if (cell == nullptr) return false;
     if ((cell->properties.size() + cell->array_elements.size()) * 8 > limit) return false;
@@ -809,6 +817,33 @@ static bool plain_array(const JsValue& value) {
     return cell != nullptr && cell->is_array && !cell->exotic && !cell->lookup_fallback &&
            !cell->assign_hook && !cell->own_keys_hook && !cell->own_property_hook &&
            !cell->has_legacy_getters;
+}
+
+/// True when `fill` may write its places into the element vector of `array`,
+/// one after another, instead of asking `Set` for each one.
+///
+/// `Set` on a place of an array that is not frozen writes the element, or the
+/// property-map entry when the index has one (an accessor, or a data property
+/// with attributes of its own). So the receiver has to be one whose every
+/// place is an element or nothing: a plain array with no index in its property
+/// map, whose chain cannot answer for an index, that can still be written to,
+/// and whose `length` can be too (a place at or past the length moves it, and
+/// `fill` never writes one: its range is inside the length).
+///
+/// What that saves is the string key and the lookup every `Set` makes. The
+/// answer is the same either way, and as long: `fill` gives a value to every
+/// place in its range, so it costs what its range costs.
+static bool fill_may_write_elements(const JsValue& array) {
+    const JsObject* cell = array.object_val.get();
+    if (cell == nullptr || !cell->is_array) return false;
+    if (cell->frozen || cell->sealed || !cell->extensible) return false;
+    if (!places_may_be_bounded(array)) return false;
+    for (const auto& entry : cell->properties) {
+        if (hidden_key(entry.first)) continue;
+        size_t index = 0;
+        if (as_array_index(entry.first, index)) return false;
+    }
+    return !read_only_own(array, "length");
 }
 
 /// A new array of `length` places, every one of them a hole: what `splice`
@@ -2110,7 +2145,19 @@ void install_array_builtins(JsIntrinsics& realm) {
         const size_t length = length_of(source);
         if (length > 4294967295u) js_throw_range_error("Invalid array length");
         std::vector<JsValue> copy(length, JsValue::make_undefined());
-        for (size_t k = 0; k < length; ++k) copy[k] = get_place(source, length - 1 - k);
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // The answer has a place for every index, so it costs what the
+            // length costs; but only the places the source has are read, in
+            // the standard's order, which is from the last one down. A place
+            // that is not there reads as the `undefined` the answer was made
+            // with.
+            for (size_t i = places.size(); i > 0; --i) {
+                copy[length - 1 - places[i - 1]] = get_place(source, places[i - 1]);
+            }
+        } else {
+            for (size_t k = 0; k < length; ++k) copy[k] = get_place(source, length - 1 - k);
+        }
         return JsValue::make_array(copy);
     });
     js_define_method(ap, "sort", 1, [](Args args) {
@@ -2181,8 +2228,15 @@ void install_array_builtins(JsIntrinsics& realm) {
         const size_t length = length_of(source);
         if (length > 4294967295u) js_throw_range_error("Invalid array length");
         std::vector<JsValue> items;
-        for (size_t k = 0; k < length; ++k) {
-            if (has_place(source, k)) items.push_back(get_place(source, k));
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // The places that are there are the ones read, in order; the
+            // answer still gets a place for every index below.
+            for (size_t place : places) items.push_back(get_place(source, place));
+        } else {
+            for (size_t k = 0; k < length; ++k) {
+                if (has_place(source, k)) items.push_back(get_place(source, k));
+            }
         }
         std::vector<bool> holes(items.size(), false);
         sort_values(items, holes, comparator);
@@ -2211,9 +2265,20 @@ void install_array_builtins(JsIntrinsics& realm) {
             return JsValue::make_array(copy);
         }
         std::vector<JsValue> copy(length, JsValue::make_undefined());
-        for (size_t k = 0; k < length; ++k) {
-            copy[k] = (k == at) ? js_arg(args, 1) : get_place(source, k);
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // The answer has a place for every index, so it costs what the
+            // length costs; but only the places the source has are read, and
+            // the index that is replaced is not one of them.
+            for (size_t place : places) {
+                if (place != at) copy[place] = get_place(source, place);
+            }
+        } else {
+            for (size_t k = 0; k < length; ++k) {
+                copy[k] = (k == at) ? js_arg(args, 1) : get_place(source, k);
+            }
         }
+        copy[at] = js_arg(args, 1);
         return JsValue::make_array(copy);
     });
     js_define_method(ap, "fill", 1, [](Args args) {
@@ -2229,6 +2294,24 @@ void install_array_builtins(JsIntrinsics& realm) {
             for (size_t i = begin; i < end; ++i) {
                 elements[i] = js_arg(args, 0);
                 array.clear_array_hole(i);       // fill writes every place it covers
+            }
+            return array;
+        }
+        if (end - begin >= kFewSteps && fill_may_write_elements(array)) {
+            // The same writes the loop below makes, without a key for each:
+            // the places it reaches that the vector does not hold yet are
+            // made, the ones before them stay the holes they were, and every
+            // place in the range becomes an element with the value.
+            auto& elements = elements_of(array);
+            const JsValue& value = js_arg(args, 0);
+            const size_t stored = elements.size();
+            if (end > stored) {
+                elements.resize(end, JsValue::make_undefined());
+                for (size_t i = stored; i < begin; ++i) array.set_array_hole(i);
+            }
+            for (size_t i = begin; i < end; ++i) {
+                elements[i] = value;
+                array.clear_array_hole(i);
             }
             return array;
         }
@@ -2266,7 +2349,7 @@ void install_array_builtins(JsIntrinsics& realm) {
             return array;
         }
         std::vector<size_t> places;
-        if (few_places(array, length, places)) {
+        if (count >= kFewSteps && few_places(array, length, places)) {
             // §23.1.3.4 steps 15-17: the loop is at k, from 0 to count - 1;
             // its source is from + k and its target to + k, ascending when it
             // copies forwards and descending when it copies backwards, which
@@ -2358,8 +2441,15 @@ void install_array_builtins(JsIntrinsics& realm) {
         const size_t length = length_of(source);
         if (length > 4294967295u) js_throw_range_error("Invalid array length");
         std::vector<JsValue> items;
-        for (size_t k = 0; k < length; ++k) {
-            if (has_place(source, k)) items.push_back(get_place(source, k));
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // The places that are there are the ones read, in order; the
+            // answer still gets a place for every index below.
+            for (size_t place : places) items.push_back(get_place(source, place));
+        } else {
+            for (size_t k = 0; k < length; ++k) {
+                if (has_place(source, k)) items.push_back(get_place(source, k));
+            }
         }
         std::vector<bool> holes(items.size(), false);
         sort_values(items, holes, comparator);
@@ -2388,9 +2478,20 @@ void install_array_builtins(JsIntrinsics& realm) {
             return JsValue::make_array(copy);
         }
         std::vector<JsValue> copy(length, JsValue::make_undefined());
-        for (size_t k = 0; k < length; ++k) {
-            copy[k] = (k == at) ? js_arg(args, 1) : get_place(source, k);
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // The answer has a place for every index, so it costs what the
+            // length costs; but only the places the source has are read, and
+            // the index that is replaced is not one of them.
+            for (size_t place : places) {
+                if (place != at) copy[place] = get_place(source, place);
+            }
+        } else {
+            for (size_t k = 0; k < length; ++k) {
+                copy[k] = (k == at) ? js_arg(args, 1) : get_place(source, k);
+            }
         }
+        copy[at] = js_arg(args, 1);
         return JsValue::make_array(copy);
     });
     js_define_method(ap, "fill", 1, [](Args args) {
@@ -2406,6 +2507,24 @@ void install_array_builtins(JsIntrinsics& realm) {
             for (size_t i = begin; i < end; ++i) {
                 elements[i] = js_arg(args, 0);
                 array.clear_array_hole(i);       // fill writes every place it covers
+            }
+            return array;
+        }
+        if (end - begin >= kFewSteps && fill_may_write_elements(array)) {
+            // The same writes the loop below makes, without a key for each:
+            // the places it reaches that the vector does not hold yet are
+            // made, the ones before them stay the holes they were, and every
+            // place in the range becomes an element with the value.
+            auto& elements = elements_of(array);
+            const JsValue& value = js_arg(args, 0);
+            const size_t stored = elements.size();
+            if (end > stored) {
+                elements.resize(end, JsValue::make_undefined());
+                for (size_t i = stored; i < begin; ++i) array.set_array_hole(i);
+            }
+            for (size_t i = begin; i < end; ++i) {
+                elements[i] = value;
+                array.clear_array_hole(i);
             }
             return array;
         }

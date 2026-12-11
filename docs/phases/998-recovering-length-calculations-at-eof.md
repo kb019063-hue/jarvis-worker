@@ -35,6 +35,20 @@ strings, or comments as delimiters, and does not rewrite custom properties.
 A sign at the start of an operand must be adjacent to its number: `+1px` is a
 signed dimension, but `+ 1px` is a delimiter and a dimension. This check is
 also restricted to EOF recovery, rather than changing closed-value behavior.
+An escaped function name is recognized before the rest of its source can be
+decoded: the bounded recovery rejects escapes in its arguments rather than
+turning `\\2b ` into an operator. The old deferred-variable path remains in
+place for values it already accepted; it is not new support for EOF `var()`.
+
+Unclosed stylesheet rules retain their raw source for the bounded calculation
+check, but ordinary declarations still receive the same comment separators as
+closed rules. Open calculations in shorthands keep their old comment handling,
+including when preceded by another component. Priority detection skips escaped
+parentheses: `a\\(b !important` has top-level priority, not an open function.
+When an adopted sheet's CSSOM serialization has decoded an escaped opening
+delimiter, its internal reparse closes any remaining components at that rule's
+boundary; otherwise they can swallow a following rule. Public `cssText` is not
+rewritten by that internal safeguard.
 
 ## Measurement
 
@@ -77,6 +91,22 @@ separated signs, exponents, nested functions and operators: 926 mended and
 **zero lost**. The three earlier pages also have zero losses against that
 baseline. The focused suite includes invalid writes, signed-number controls,
 a nested operand, cssText and stylesheet parsing.
+
+A later return found escaped function and argument tokens, plus comments and
+priority outside calc. The preserved generators
+`tools/computed/calc_eof_wide_probe.py` and
+`tools/computed/calc_eof_comments_probe.py` reproduce the 15,661-line and
+8,142-line pages. On this change combined with main `10e357f3`, Chromium 158
+reports **zero lost** on both (243 mended on the former). Their `--closed` and
+`--wide` controls have 16,261 and 12,294 lines, also zero lost. Further
+`--vars` and `--tokens` whole-sheet controls from
+`tools/computed/calc_eof_sheet_probe.py` grade 14,365 and 1,009 lines with
+zero lost; `tools/computed/calc_eof_adopted_probe.py` checks 492 serialization,
+computed-style and layout answers through three adopted-sheet doors, also
+zero lost. The prior `eof`, `eof2`, delimiter, 1,800-answer and sign pages
+still hold on this combined baseline. Existing limitations include deferred
+variable serialization and computed layout differences; these checks do not
+claim to fix them.
 
 `make diff-values` passes on the combined tree: 200 cases, 5,626 graded answers
 and zero disagreements. Main had 200 lines after Phase 996 fixed the 402

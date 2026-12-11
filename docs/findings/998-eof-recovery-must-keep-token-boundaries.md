@@ -48,5 +48,20 @@ a numeric token, while leaving the shared closed-calc parser unchanged. The
 1,800-line return page and a 9,600-line sign-and-nesting page both have zero
 losses on the change combined with main `d71ee55`, against Chromium 158.
 
+The next return found three further boundaries: an escaped name could hide an
+open calc until *after* its arguments were decoded; an unclosed sheet rule
+passed comments to the declaration parser where they were removed without the
+separator the old rule scanner had supplied; and a raw depth counter mistook
+an escaped `(` for a function when reading priority. The fix recognizes the
+function-name token before decoding its arguments, supplies the old separators
+for ordinary rule declarations, and scans escapes when deciding priority. It
+keeps pre-existing variable-substitution paths and comment handling inside
+open shorthand calculations. An extra adoption control also exposed decoded
+escaped parentheses in serialized internal sheet text swallowing a following
+rule; that internal reparse is bounded without changing public CSSOM text.
+The 15,661-line and 8,142-line return pages and expanded controls are zero-loss
+against main `10e357f3` and Chromium 158. The old deferred-variable behavior,
+and unrelated CSSOM and layout differences, remain outside this fix.
+
 Phase: `docs/phases/998-recovering-length-calculations-at-eof.md`.
 Task: `docs/tasks/973-an-unclosed-calc-is-dropped.md`.

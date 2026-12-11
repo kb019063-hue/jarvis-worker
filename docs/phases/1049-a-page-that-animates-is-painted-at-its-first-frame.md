@@ -67,6 +67,11 @@ Chromium warm median **160.8 ms**. Hextris's engine runs were 347.0, 349.8 and
 byte-identical PNGs (md5 `77a32c8c…` each time), so the frame that is timed is
 one frame and not whichever one it happened to reach.
 
+A second sample of three runs on the same tree, taken on a busier machine,
+moved every millisecond up by about a tenth and left the ratios where they
+were: Hextris **400.6 ms** against **1,431.2 ms**, **0.28×** again; median
+**0.23×**, worst **0.47×**; floor 28.0 ms.
+
 Two things are honest about that 0.28× and belong beside it:
 
 - **Our frame is earlier in the page's own intro.** Both engines paint the

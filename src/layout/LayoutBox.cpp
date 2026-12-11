@@ -3067,7 +3067,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             line.rect.width = width;
             float max_h = s.effective_line_height();
             const float strut_baseline = text_baseline(s);
-            float ascent = strut_baseline;
+            // The strut's ascent is its baseline, but never more than its own
+            // line height: `line-height: 0` over a face whose baseline sits
+            // 12.4 into the em still has a **zero**-tall strut, and letting the
+            // 12.4 stand made every line holding a `width="30"` picture 0.54
+            // tall for the strut's sake (Chromium makes it 15 — the picture's
+            // own height — where this made 15.54, and put the picture 0.54
+            // down).
+            float ascent = std::min(strut_baseline, std::max(0.0f, s.effective_line_height()));
             float descent = std::max(0.0f, s.effective_line_height() - strut_baseline);
             for (const auto& f : line.fragments) {
                 // CSS 2.1, 10.8.1: the line box's height is at least the

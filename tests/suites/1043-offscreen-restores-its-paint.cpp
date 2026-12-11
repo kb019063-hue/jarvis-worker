@@ -5,9 +5,92 @@ TEST(offscreen_restores_its_paint) {
     js.eval(R"JS(
         var o=new OffscreenCanvas(8,8), x=o.getContext('2d');
         var g=x.createLinearGradient(0,0,8,0);
-        g.addColorStop(0,'red');g.addColorStop(1,'blue');
+        g.addColorStop(0,'red');g.addColorStop(1,'red');
         x.fillStyle=g;x.strokeStyle=g;x.save();
         x.fillStyle='white';x.strokeStyle='black';x.restore();
     )JS");
     assert(js.eval("x.fillStyle===g && x.strokeStyle===g").is_truthy());
+    js.eval(R"JS(
+        function fresh(off) {
+            var c=off?new OffscreenCanvas(8,8):document.createElement('canvas');
+            c.width=8;c.height=8;return c.getContext('2d');
+        }
+        var source=fresh(false);source.fillStyle='#ff0000';source.fillRect(0,0,8,8);
+        var pattern=source.createPattern(source.canvas,'repeat');
+    )JS");
+    for (bool offscreen : {false, true}) {
+        for (const char* factory : {"x.createLinearGradient(0,0,8,0)",
+                                    "x.createRadialGradient(4,4,0,4,4,4)",
+                                    "x.createConicGradient(0,4,4)", "pattern"}) {
+            js.eval(std::string("x=fresh(") + (offscreen ? "true" : "false") + ");g=" + factory +
+                    ";if(g!==pattern){g.addColorStop(0,'red');g.addColorStop(1,'red');}");
+            js.eval("x.fillStyle=g;x.strokeStyle=g;x.save();x.fillStyle='#000000';x.strokeStyle='#ffffff';x.restore();");
+            assert(js.eval("x.fillStyle===g && x.strokeStyle===g").is_truthy());
+            js.eval("x.fillRect(0,0,8,8);");
+            assert(js.eval("Array.prototype.join.call(x.getImageData(2,2,1,1).data,',')").to_string() == "255,0,0,255");
+            js.eval("x.clearRect(0,0,8,8);x.lineWidth=4;x.strokeRect(2,2,4,4);");
+            assert(js.eval("Array.prototype.join.call(x.getImageData(2,2,1,1).data,',')").to_string() == "255,0,0,255");
+            js.eval("x.save();x.fillStyle='#0000ff';x.save();x.fillStyle='#00ff00';x.restore();");
+            if (offscreen) assert(js.eval("x.fillStyle==='#0000ff'").is_truthy());
+            js.eval("x.restore();x.restore();");
+            assert(js.eval("x.fillStyle===g && x.strokeStyle===g").is_truthy());
+            // Resizing clears both stacks, including a same-value assignment.
+            js.eval("x.save();x.fillStyle='#000000';x.canvas.width=8;x.restore();");
+            assert(js.eval("x.fillStyle==='#000000' && x.strokeStyle==='#000000'").is_truthy());
+            assert(js.eval("x.getImageData(2,2,1,1).data[3]===0").is_truthy());
+        }
+    }
+    // Reusing the HTML synchronizer made these native colours opaque. A
+    // mirror write must not go back through the canvas style setter.
+    for (const char* save : {"", "x.save();"}) {
+        js.eval(std::string("x=fresh(true);x.fillStyle='rgba(255, 0, 0, 0.5)';") +
+                "x.strokeStyle='rgba(255, 0, 0, 0.5)';" + save + "x.restore();x.fillRect(0,0,8,8);");
+        assert(js.eval("x.fillStyle").to_string() == "rgba(255, 0, 0, 0.5)");
+        assert(js.eval("x.strokeStyle").to_string() == "rgba(255, 0, 0, 0.5)");
+        assert(js.eval("x.getImageData(2,2,1,1).data[3]").to_number() == 128);
+    }
+    for (const char* definition : {
+             "{value:'author',writable:true,configurable:true}",
+             "{get:function(){return 'author';},set:function(){calls++;},configurable:true}",
+             "{value:'author',writable:false,configurable:false}"}) {
+        js.eval(std::string("x=fresh(true);x.fillStyle=g;x.strokeStyle=g;x.save();var calls=0;Object.defineProperty(x,'fillStyle',") + definition +
+                ");Object.defineProperty(x,'strokeStyle'," + definition + ");x.restore();");
+        assert(js.eval("x.fillStyle==='author' && x.strokeStyle==='author' && calls===0").is_truthy());
+    }
+    js.eval("x=fresh(true);x.fillStyle=g;x.save();Object.defineProperty(x,'fillStyle',{value:'author',configurable:true});delete x.fillStyle;x.restore();");
+    assert(js.eval("x.fillStyle===g").is_truthy());
+    // The native stack's bounded push and empty-pop rules govern the mirrors.
+    js.eval("x=fresh(true);x.fillStyle=g;for(var i=0;i<256;i++)x.save();x.fillStyle='#0000ff';x.save();x.fillStyle='#00ff00';x.restore();");
+    assert(js.eval("x.fillStyle===g").is_truthy());
+    js.eval("for(var i=0;i<256;i++)x.restore();");
+    assert(js.eval("x.fillStyle===g").is_truthy());
+    // Only the saved state retains this branded object across collection.
+    js.eval(R"JS(
+        x=fresh(true);
+        (function(){var paint=x.createLinearGradient(0,0,8,0);paint.marker=73;
+            paint.addColorStop(0,'red');paint.addColorStop(1,'red');
+            x.fillStyle=paint;x.strokeStyle=paint;x.save();
+            x.fillStyle='#000000';x.strokeStyle='#000000';})();
+    )JS");
+    Heap::default_heap().collect_garbage();
+    js.eval("x.restore();");
+    assert(js.eval("x.fillStyle===x.strokeStyle && x.fillStyle.marker===73 && x.fillStyle instanceof CanvasGradient").is_truthy());
+    assert(js.eval("(function(){try{structuredClone(x.fillStyle);return false;}catch(e){return e.name==='DataCloneError';}})()").is_truthy());
+    auto native = js.eval("x").canvas_context();
+    std::weak_ptr<CanvasRenderingContext2D> weak = native;
+    native.reset();
+    js.eval("var retainedRestore=x.restore;x=null;");
+    Heap::default_heap().collect_garbage();
+    assert(!weak.expired());
+    js.eval("retainedRestore();retainedRestore=null;");
+    Heap::default_heap().collect_garbage();
+    assert(weak.expired());
+    {
+        JsInterpreter worker;
+        assert(worker.eval(R"JS(
+            var x=new OffscreenCanvas(8,8).getContext('2d'),g=x.createLinearGradient(0,0,8,0);
+            g.addColorStop(0,'red');g.addColorStop(1,'red');x.fillStyle=g;x.save();
+            x.fillStyle='black';x.restore();x.fillStyle===g;
+        )JS").is_truthy());
+    }
 }

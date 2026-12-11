@@ -3304,6 +3304,90 @@ void install_canvas_save_restore(Realm& r, JsValue context_object,
     context_object.set_property("restore", restore);
 }
 
+// Offscreen contexts used to expose the renderer's bare save/restore methods.
+// Keep their JS mirror stack alongside the native stack, rather than calling
+// setters after restore: a setter would mutate the paint just restored (and
+// to_hex() would turn a translucent colour opaque). Explicit author-defined
+// own properties are shadows, not engine mirrors, and must survive restore.
+struct OffscreenPaintMirrors : JsExotic {
+    static constexpr std::array<const char*, 4> names = {
+        "fillStyle", "strokeStyle", "lineWidth", "globalCompositeOperation"};
+    std::array<bool, 4> author_defined{};
+    std::vector<std::array<JsValue, 4>> saved;
+
+    Definition defining(JsObject*, const std::string& name, const PropertyDefinition&) override {
+        for (size_t i = 0; i < names.size(); ++i)
+            if (name == names[i]) author_defined[i] = true;
+        return Definition::NotMine;
+    }
+    SetResult set(JsObject* self, const std::string& name, const JsValue&) override {
+        // A deleted shadow followed by assignment is an engine mirror again.
+        if (!self->properties.count(name)) {
+            for (size_t i = 0; i < names.size(); ++i)
+                if (name == names[i]) author_defined[i] = false;
+        }
+        return SetResult::NotHandled;
+    }
+    void trace(Heap& heap) override {
+        for (const auto& frame : saved)
+            for (const auto& value : frame) heap.mark_value(value);
+    }
+};
+
+void install_offscreen_canvas_save_restore(Realm& r, JsValue object,
+        const std::shared_ptr<CanvasRenderingContext2D>& context) {
+    auto mirrors = std::make_shared<OffscreenPaintMirrors>();
+    object.property_cell()->exotic = mirrors;
+    JsValue save = make_function(r, "save", 0,
+        [context, mirrors](Realm&, Args) {
+            JsValue self = JsValue::current_captured()[0];
+            const size_t depth = context->dbg_stack();
+            mirrors->saved.resize(depth); // a resize/reset may have cleared it
+            context->save();
+            if (context->dbg_stack() == depth) return undefined(); // stack cap
+            std::array<JsValue, 4> frame = {
+                context->fill_paint.is_undefined() ? str(context->fill_style.to_hex()) : context->fill_paint,
+                context->stroke_paint.is_undefined() ? str(context->stroke_style.to_hex()) : context->stroke_paint,
+                num(context->line_width), str(context->global_composite_operation)};
+            auto& properties = self.property_cell()->properties;
+            for (size_t i = 0; i < frame.size(); ++i) {
+                auto own = properties.find(OffscreenPaintMirrors::names[i]);
+                if (own != properties.end() && !mirrors->author_defined[i] &&
+                    !(own->flags & PropertyMap::Accessor) &&
+                    !(i == 0 && !context->fill_paint.is_undefined()) &&
+                    !(i == 1 && !context->stroke_paint.is_undefined()))
+                    frame[i] = own->second;
+            }
+            mirrors->saved.push_back(std::move(frame));
+            return undefined();
+        });
+    save.set_payload_captured({object});
+    object.set_property("save", save);
+    JsValue restore = make_function(r, "restore", 0,
+        [context, mirrors](Realm&, Args) {
+            const size_t depth = context->dbg_stack();
+            mirrors->saved.resize(depth);
+            if (!depth) return undefined(); // an empty restore is a true no-op
+            JsValue self = JsValue::current_captured()[0];
+            auto frame = std::move(mirrors->saved.back());
+            mirrors->saved.pop_back();
+            context->restore();
+            auto& properties = self.property_cell()->properties;
+            for (size_t i = 0; i < frame.size(); ++i) {
+                const char* name = OffscreenPaintMirrors::names[i];
+                auto own = properties.find(name);
+                if (own != properties.end() &&
+                    (mirrors->author_defined[i] || own->flags != PropertyMap::Default)) continue;
+                // Direct mirror write, not [[Set]]: no author setter and no
+                // second parse/mutation of the renderer's restored colour.
+                properties[name] = std::move(frame[i]);
+            }
+            return undefined();
+        });
+    restore.set_payload_captured({object});
+    object.set_property("restore", restore);
+}
+
 // --- WebGL 1.0 / 2.0 WebIDL bindings (Khronos WebGL 1.0 §5 / 2.0 §3) --------
 
 struct WebGLHandleState : JsExotic {
@@ -4746,6 +4830,11 @@ void setup_offscreen_canvas(Iface& I) {
             st.context->reset_drawing_state();
             if (st.context_obj.is_object_like()) {
                 sync_canvas_2d_reset_properties(st.context_obj, *st.context);
+                if (auto mirrors = std::dynamic_pointer_cast<OffscreenPaintMirrors>(
+                        st.context_obj.property_cell()->exotic)) {
+                    mirrors->saved.clear();
+                    mirrors->author_defined.fill(false);
+                }
             }
         }
     };
@@ -4780,7 +4869,7 @@ void setup_offscreen_canvas(Iface& I) {
                 install_canvas_gradient_factories(r, object);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
-                install_canvas_save_restore(r, object, st.context);
+                install_offscreen_canvas_save_restore(r, object, st.context);
                 st.context_obj = object;
             } else {
                 const bool is_gl2 = (type == "webgl2");

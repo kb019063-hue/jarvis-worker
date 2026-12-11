@@ -46,6 +46,10 @@ TEST(unclosed_calc_at_eof) {
     value("s.cssText='width/*:*/: calc(1px'", "calc(1px)");
     value("s.setProperty('width','calc(1px + \\\\28 2px')", "");
     value("s.cssText='width: calc(1px + \\\\28 2px'", "");
+    // Escaping the function name must not make escaped argument tokens into
+    // operators during the decision whether this is an EOF calculation.
+    value(R"JS(s.setProperty('width','c\\61 lc(1px + \\2b 2px'))JS", "");
+    value(R"JS(s.cssText='width: c\\61 lc(1px + \\2b 2px')JS", "");
     value("s.setProperty('width','calc(1px /* unfinished')", "calc(1px)");
     // Invalid writes cannot remove or overwrite the previous declaration.
     page.js.eval("s.width='10px'; s.setProperty('width','calc(1px +')");
@@ -78,6 +82,18 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
     page.js.eval("st.textContent='#e { margin-left: calc(1px + 2px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string() == "calc(3px)");
+    // Raw source at rule EOF must not join comment-separated tokens in other
+    // declarations, including the property name.
+    page.js.eval("st.textContent='#e { margin: 1px/**/2px'");
+    assert(page.js.eval("st.sheet.cssRules[0].style.margin").to_string() == "1px 2px");
+    page.js.eval("st.textContent='#e { width: 1/**/px'");
+    assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
+    page.js.eval("st.textContent='#e { wid/**/th: 5px'");
+    assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
+    page.js.eval(R"JS(st.textContent='#e { --x: a\\(b !important')JS");
+    assert(page.js.eval("st.sheet.cssRules[0].style.getPropertyPriority('--x')").to_string() == "important");
+    page.js.eval(R"JS(s.cssText='--x: a\\(b !important')JS");
+    assert(page.js.eval("s.getPropertyPriority('--x')").to_string() == "important");
     page.js.eval("st.textContent='#e { margin-left: calc( + 1px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.marginLeft").to_string().empty());
     page.js.eval("st.textContent='#e { margin-left: calc(1px +/**/2px'");

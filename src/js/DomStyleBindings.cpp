@@ -303,12 +303,26 @@ enum class EofMath { NotApplicable, Rejected, Accepted };
 // real block, or join two separate tokens into a dimension.
 bool unclosed_calc_source(const std::string& source) {
     const std::string text = trim(source);
-    if (ascii_lower(text).compare(0, 5, "calc(") != 0) return false;
+    // Decode the function name alone, never its arguments. An escaped name
+    // can still spell calc, but an escaped argument is not an operator token.
+    std::size_t end = 0;
+    std::string name;
+    while (end < text.size()) {
+        if (text[end] == '\\') css_consume_escape(text, end, name);
+        else if (css_is_ident_char(text[end])) name += text[end++];
+        else break;
+    }
+    if (ascii_lower(name) != "calc" || end >= text.size() || text[end] != '(') return false;
     int depth = 0;
     char quote = 0;
-    for (std::size_t i = 0; i < text.size(); ++i) {
+    for (std::size_t i = end; i < text.size(); ++i) {
         const char c = text[i];
-        if (c == '\\') { if (i + 1 < text.size()) ++i; continue; }
+        if (c == '\\') {
+            std::string ignored;
+            css_consume_escape(text, i, ignored);
+            --i; // the loop's increment advances to the next token
+            continue;
+        }
         if (quote) { if (c == quote) quote = 0; continue; }
         if (c == '"' || c == '\'') { quote = c; continue; }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
@@ -3733,7 +3747,31 @@ bool math_has_stray_brace(const std::string& text) {
     return false;
 }
 
-std::vector<RawDeclaration> parse_declarations(const std::string& text, bool check_stray_math_braces = false) {
+// The parser's splitting depth predates EOF recovery and counts escaped
+// parentheses. Priority needs the actual tokens instead: an escaped `(` is
+// part of an identifier and cannot put !important inside a function.
+bool priority_bang_at_top_level(const std::string& value, std::size_t bang) {
+    int depth = 0;
+    char quote = 0;
+    for (std::size_t i = 0; i < bang;) {
+        const char c = value[i];
+        if (c == '\\') {
+            std::string ignored;
+            css_consume_escape(value, i, ignored);
+            if (i > bang) return false;
+            continue;
+        }
+        ++i;
+        if (quote) { if (c == quote) quote = 0; continue; }
+        if (c == '"' || c == '\'') { quote = c; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')' && depth > 0) --depth;
+    }
+    return depth == 0 && !quote;
+}
+
+std::vector<RawDeclaration> parse_declarations(const std::string& text, bool check_stray_math_braces = false,
+                                               bool rule_comments_as_space = false) {
     std::vector<RawDeclaration> out;
     std::string current;
     int depth = 0;
@@ -3762,7 +3800,8 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             const auto bang = declaration.value.rfind('!');
             // A bang inside a function still open at EOF is part of its
             // arguments, not the declaration's top-level priority.
-            if (depth == 0 && !open_calc && bang != std::string::npos && ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
+            if (!open_calc && bang != std::string::npos && priority_bang_at_top_level(declaration.value, bang) &&
+                ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
             }
@@ -3797,6 +3836,10 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
         }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
             const auto end = text.find("*/", i + 2);
+            // An unfinished rule retains source for calc validation, but the
+            // rest of its declarations must see the same comment separator
+            // the rule scanner supplied before EOF recovery was added.
+            if (rule_comments_as_space) current += ' ';
             if (end == std::string::npos) break;
             i = end + 1;
             continue;
@@ -4164,7 +4207,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         auto rule = std::make_shared<SheetRule>();
         if (!SelectorList::parse(prelude, rule->selector)) continue;
         rule->selector_text = prelude;
-        rule->declarations = parse_declarations(body, stray_brace);
+        rule->declarations = parse_declarations(body, stray_brace, !closed);
         filter_invalid_keyword_declarations(rule->declarations);
         out.push_back(std::move(rule));
     }

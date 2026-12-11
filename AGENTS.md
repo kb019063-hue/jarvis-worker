@@ -773,6 +773,14 @@ was when the last watch ended.
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
+| **An array's far place is lost by the readers that ask `js_array_get`** ([task](docs/tasks/1051-an-array-s-far-place-is-lost.md)) | | | |
+| | | | |
+| **A sealed array takes a write to a hole** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
+| | | | |
+| **`splice` on a dense array loses a place, a hole or its length** ([task](docs/tasks/1051-splice-on-a-dense-array-loses-a-place.md)) | | | |
+| | | | |
+| **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
+| | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |

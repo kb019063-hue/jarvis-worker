@@ -108,6 +108,18 @@ public:
     /// resolved `width` is the computed value for one of those (CSS 2.1
     /// §10.3.1 leaves its width to its content), which is what browsers do.
     bool layout_box_from_fragments() const { return m_layout_from_fragments; }
+
+    /// The used `left`, `top`, `right` and `bottom` the layout solved for an
+    /// out-of-flow box, or `false` when this element has no such box.
+    bool used_insets(std::array<float, 4>& out) const {
+        if (!m_rare || !m_rare->has_used_insets) return false;
+        out = m_rare->used_insets;
+        return true;
+    }
+    void set_used_insets(float left, float top, float right, float bottom) {
+        rare().used_insets = {left, top, right, bottom};
+        rare().has_used_insets = true;
+    }
     void clear_layout_box() {
         m_bounding_box = Rect();
         m_has_layout_box = false;
@@ -115,6 +127,7 @@ public:
         if (m_rare) {
             m_rare->layout_border = EdgeSizes();
             m_rare->layout_padding = EdgeSizes();
+            m_rare->has_used_insets = false;
         }
     }
     void set_layout_box(const Rect& border_box, const EdgeSizes& border = EdgeSizes(),
@@ -455,6 +468,15 @@ public:
         /// style layer, when its style names any and they decoded
         /// (Phase 662, Phase 808).
         std::vector<std::shared_ptr<ImageData>> background_images;
+        /// The used insets (left, top, right, bottom) of a box the layout
+        /// placed out of flow, as `resolve_out_of_flow_positions` solved them.
+        /// CSSOM's resolved value for `top`, `right`, `bottom` and `left` is
+        /// the *used* length and not the computed `auto`, so `getComputedStyle`
+        /// reads them back rather than re-deriving them. A browser reads back
+        /// the containing block's remainder on the far edge, which is why the
+        /// four are kept rather than only the two that were written.
+        std::array<float, 4> used_insets{};
+        bool has_used_insets{false};
     };
     /// Mutable so a const method can arm what an element rarely has (the
     /// pointee is not const even through the const element).

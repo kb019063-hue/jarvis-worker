@@ -3658,7 +3658,43 @@ struct RawDeclaration {
     bool important{false};
 };
 
-std::vector<RawDeclaration> parse_declarations(const std::string& text) {
+// A `}` token inside a calc() does not close the surrounding rule, but it
+// does not belong to the calc grammar either. This guard is used only when
+// the rule scanner encountered such a token: the legacy closed-function
+// fallback otherwise keeps some unparseable calculations verbatim.
+bool math_has_stray_brace(const std::string& text) {
+    const std::string lower = ascii_lower(text);
+    int parens = 0, math_depth = 0, curlies = 0;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\\') { if (i + 1 < text.size()) ++i; continue; }
+        if (quote) { if (c == quote) quote = 0; continue; }
+        if (c == '"' || c == '\'') { quote = c; continue; }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+            continue;
+        }
+        if (c == '(') {
+            ++parens;
+            if (!math_depth && i >= 4 && lower.compare(i - 4, 4, "calc") == 0 &&
+                (i == 4 || !css_is_ident_char(text[i - 5]))) math_depth = parens;
+        } else if (c == ')') {
+            if (math_depth == parens) math_depth = 0;
+            if (parens > 0) --parens;
+        } else if (c == '{') {
+            ++curlies;
+        } else if (c == '}') {
+            if (curlies > 0) --curlies;
+            else if (math_depth) return true;
+        }
+    }
+    return false;
+}
+
+std::vector<RawDeclaration> parse_declarations(const std::string& text, bool check_stray_math_braces = false) {
     std::vector<RawDeclaration> out;
     std::string current;
     int depth = 0;
@@ -3678,6 +3714,10 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             const std::string source_value = source_colon == std::string::npos ? std::string() : trim(source.substr(source_colon + 1));
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
             const bool open_calc = eof_length_math_property(declaration.name) && unclosed_calc_source(source_value);
+            if (check_stray_math_braces && !is_custom_property(declaration.name) && math_has_stray_brace(source_value)) {
+                current.clear();
+                return;
+            }
             if (open_calc) declaration.value = source_value;
             // "!important", in any case, with or without space after the "!".
             const auto bang = declaration.value.rfind('!');
@@ -4030,6 +4070,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         int parens = 0;
         int brackets = 0;
         bool closed = false;
+        bool stray_brace = false;
         char quote = 0;
         while (at < css.size()) {
             const char c = css[at++];
@@ -4068,6 +4109,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 // that value, not the end of the surrounding rule. Only EOF
                 // may recover an open function.
                 if (depth == 1 && (parens > 0 || brackets > 0)) {
+                    stray_brace = true;
                     body += c;
                 } else if (--depth == 0) {
                     closed = true;
@@ -4083,7 +4125,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         auto rule = std::make_shared<SheetRule>();
         if (!SelectorList::parse(prelude, rule->selector)) continue;
         rule->selector_text = prelude;
-        rule->declarations = parse_declarations(body);
+        rule->declarations = parse_declarations(body, stray_brace);
         filter_invalid_keyword_declarations(rule->declarations);
         out.push_back(std::move(rule));
     }

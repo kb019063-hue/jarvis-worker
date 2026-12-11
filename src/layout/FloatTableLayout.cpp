@@ -409,6 +409,16 @@ void LayoutBox::band_at(const std::vector<FloatBand>& bands, float y, float& lef
     }
 }
 
+// Whether `box` stacks its items in one column, so that its intrinsic inline
+// size is the widest item's: a grid container (CSS Grid 1 §11.1) and a column
+// flex container (CSS Flexbox 1 §9.9.1).
+static bool items_in_column(const LayoutBox& box) {
+    if (box.box_type == BoxType::GridNode) return true;
+    if (box.box_type != BoxType::FlexNode) return false;
+    const ComputedStyle& s = *box.style;
+    return s.flex_direction != FlexDirection::Row && s.flex_direction != FlexDirection::RowReverse;
+}
+
 float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
     if (stack_is_exhausted()) return fallback;
     const ComputedStyle& bs = *box.style;
@@ -462,8 +472,40 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         return constrained_outer_width((wraps ? largest : total) + edges);
     }
 
+    // A grid container and a column flex container put each item in a cell of
+    // its own: the floor is the widest item's, where the walk below would add
+    // inline-level items up as a line (CSS Grid 1 §11.1, CSS Flexbox 1
+    // §9.9.1). `float` has no effect on a grid item or on a flex item (CSS
+    // Grid 1 §4, CSS Flexbox 1 §4), so a floated child is an item as well and
+    // not a float on a line.
+    if (items_in_column(box)) {
+        float widest = 0.0f;
+        for (const auto& child : box.children) {
+            if (!child || child->style->is_out_of_flow()) continue;
+            const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
+                                                             : min_content_width(*child, 0.0f);
+            widest = std::max(widest, base + child->style->margin.left + child->style->margin.right);
+        }
+        return constrained_outer_width(widest + edges);
+    }
+
     float widest = 0.0f;
     bool has_inline_text = false;
+
+    // A float of a set width is read from its style, for `min_content_width`
+    // adds the margins of its laid-out dimensions and a second pass over a
+    // laid-out tree would count them twice.
+    auto float_floor = [](const LayoutBox& floated) {
+        const ComputedStyle& fs = *floated.style;
+        const float margins = fs.margin.left + fs.margin.right;
+        if (!definite_width(fs)) return min_content_width(floated, 0.0f) + margins;
+        const float edges = horizontal_spacing(floated);
+        const float adjustment = fs.box_sizing == BoxSizing::BorderBox ? 0.0f : edges;
+        float outer = fs.width + adjustment;
+        if (fs.max_width >= 0) outer = std::min(outer, fs.max_width + adjustment);
+        if (fs.min_width >= 0) outer = std::max(outer, fs.min_width + adjustment);
+        return std::max(edges, outer) + margins;
+    };
 
     // Inline content wraps at word boundaries, so the floor is the widest word.
     // Out-of-flow children contribute nothing to intrinsic sizes; an atomic
@@ -493,20 +535,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         // Chromium 158 gives `<div style="float:left">host<i style="float:
         // left;width:40px;margin-left:7px"></i></div>` in a 30px box a width
         // of 85.53px, the float beside the word, where the word alone is
-        // 38.53px. A float of a set width is read from its style here, for
-        // `min_content_width` adds the margins of its laid-out dimensions and
-        // a second pass over a laid-out tree would count them twice.
-        auto float_floor = [](const LayoutBox& floated) {
-            const ComputedStyle& fs = *floated.style;
-            const float margins = fs.margin.left + fs.margin.right;
-            if (!definite_width(fs)) return min_content_width(floated, 0.0f) + margins;
-            const float edges = horizontal_spacing(floated);
-            const float adjustment = fs.box_sizing == BoxSizing::BorderBox ? 0.0f : edges;
-            float outer = fs.width + adjustment;
-            if (fs.max_width >= 0) outer = std::min(outer, fs.max_width + adjustment);
-            if (fs.min_width >= 0) outer = std::max(outer, fs.min_width + adjustment);
-            return std::max(edges, outer) + margins;
-        };
+        // 38.53px.
         float pending_floats = 0.0f;   // on the next line this box makes
         float run_line = 0.0f;         // the line of the content before, with the floats on it
         bool after_run = false;        // a run of inline content precedes
@@ -672,6 +701,27 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
         }
         if (count > 1) total += gap * static_cast<float>(count - 1);
         return constrained_outer_width(total + edges);
+    }
+
+    // A grid container and a column flex container put each item in a cell of
+    // its own: the preferred width is the widest item's, where the walk below
+    // would add inline-level items up as a line (CSS Grid 1 §11.1, CSS Flexbox
+    // 1 §9.9.1). `float` has no effect on a grid item or on a flex item (CSS
+    // Grid 1 §4, CSS Flexbox 1 §4), so a floated child is an item as well and
+    // not a float on a line. Chromium 158 gives a `display: grid` host with a
+    // `::before` of `display: block; float: left; width: 40px` in a flex
+    // container a width of 46px, the item and the host's padding and border,
+    // where the float beside the first item made it 55.63px; and one with an
+    // `inline-block` `::before` of `width: 18px; margin: 3px` 30px, where the
+    // item beside the first item made it 40px.
+    if (items_in_column(box)) {
+        float widest = 0.0f;
+        for (const auto& child : box.children) {
+            if (!child || child->style->is_out_of_flow()) continue;
+            widest = std::max(widest, max_content_width(*child, 0.0f) +
+                                       child->style->margin.left + child->style->margin.right);
+        }
+        return constrained_outer_width(widest + edges);
     }
 
     std::function<void(const LayoutBox&)> append_inline;

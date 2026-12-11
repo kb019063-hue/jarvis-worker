@@ -931,13 +931,17 @@ was when the last watch ended.
 | | | | |
 | ~~**A block-level generated box is not counted in the element's height**~~ **Done in Phase 990** ([phase](docs/phases/990-a-block-level-generated-box-is-in-the-elements-flow.md), [finding](docs/findings/990-a-generated-box-was-a-text-box-whatever-its-display.md)) ([task](docs/tasks/930-a-block-level-generated-box-is-not-counted-in-the-elements-height.md)) | | | |
 | | | | |
+| **The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th** ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
+| | | | |
 | **An inline generated box takes no padding, border or margin: it is laid out as its text alone** ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
-| **An inline generated box in a grid or flex container is not blockified: its `height`, margins and padding are not applied** ([task](docs/tasks/990-an-inline-generated-box-in-a-grid-or-flex-container-is-not-blockified.md)) | | | |
+| ~~**An inline generated box in a grid or flex container is not blockified: its `height`, margins and padding are not applied**~~ **Done in Phase 990** ([phase](docs/phases/990-a-block-level-generated-box-is-in-the-elements-flow.md), [finding](docs/findings/990-a-generated-box-was-a-text-box-whatever-its-display.md)) ([task](docs/tasks/990-an-inline-generated-box-in-a-grid-or-flex-container-is-not-blockified.md)) | | | |
 | | | | |
 | **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
 | | | | |
 | **A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height** ([task](docs/tasks/990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md)) | | | |
+| | | | |
+| **A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it** ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
 | | | | |
 | **A table box's `height` is not laid out: an empty table with `height: 10px` is `0px` high, and one with a line is `10px` where Chromium has `20px`** ([task](docs/tasks/990-a-table-box-takes-no-height.md)) | | | |
 | | | | |

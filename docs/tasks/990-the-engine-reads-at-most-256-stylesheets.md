@@ -1,0 +1,34 @@
+# The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th
+
+**Still open:** a page with 300 `<style>` elements, one rule each — `#h0
+{height:50px}` to `#h299 {height:50px}` over `div {height:20px}` — gives every
+`div` a height of 50px in Chromium 158.0.8127.0 and the first 255 of them here;
+the 256th and those after it are 20px high, in `getComputedStyle` as in the
+layout. `kMaxTotalSheets = 256` in `DocumentStyles::build_resolver`
+(`src/css/DocumentStyles.cpp`) stops the walk of the document at the 256th
+sheet, and the adopted sheets after it. The constant has stood since Phase 36,
+and no test or document names it. Measured on 11 December 2026 on this pull
+request's head and on `main`.
+
+It matters to a page that tries a phase: the landing session's page of 11
+December puts one `<style>` element a case, so its cases after the 255th have
+no generated box in either engine. 341 of the 596 lines this pull request
+leaves wrong on that page are those cases, and are as wrong on `main`.
+
+## Files
+
+`src/css/DocumentStyles.cpp` (`build_resolver`, `kMaxTotalSheets`),
+`tests/suites/`
+
+## Described in
+
+HTML, the `style` element (a document may have any number of them);
+`docs/phases/990-a-block-level-generated-box-is-in-the-elements-flow.md`, §4
+
+## Note
+
+Found on 11 December while the pages of this phase were widened: a page with
+one `<style>` a case laid out no generated box after its 255th case, which a
+page with one `<style>` for all of them did. A layout that parses every sheet
+of a document at once may want a bound of its own; Chromium has none, and the
+page of 300 sheets above is read in full by it.

@@ -56,10 +56,24 @@ branch is as Chromium in 18,784 of that page's 21,840 cases with none lost
 (`main`: 14,182), and in 25,798 of 30,870 on a page widened to 21 kinds of
 host (`main`: 20,070).
 
+**Sent back a third time, and what changed then:** the landing session sent
+the pull request back again on 11 December 2026 at 06:55 UTC: on a page of
+440 hosts the head `88f5ed5` lost 9 readings that `main` has as Chromium has
+them — a flex host and an inline-flex host whose `::after` is `display:
+inline` with padding and a border were 26px high where both have 32px. An
+inline generated box in a flex container was not blockified into an item of
+its own, and an empty one was not generated; a grid container and a column
+flex container took the sum of their items for their intrinsic width. With
+the three mended the branch is as Chromium in 2,045 of that page's 2,641
+lines with none lost (`main`: 1,786), in 23,586 of 28,981 on a page of 4,830
+hosts with both pseudo-elements (`main`: 19,095) and in 11,318 of 18,401 on
+a page of 2,300 plain elements in the place of the generated box (`main`:
+11,157).
+
 **Measured:** the four numbers of the row are Chromium's — `24px`, `42px`,
 `29px`, `12px`, against `12px`, `12px`, `12px` and `21.7119px` on the merge
 base `a7a3bcee`. `tests/suites/990-a-block-level-generated-box-is-in-the-elements-flow.cpp`
-holds 86 elements to Chromium 158 with 1204 answers, 59 of the boxes over
+holds 99 elements to Chromium 158 with 1386 answers, 60 of the boxes over
 their whole row; the first probe page's 30 rows all differed before the
 change and 20 do after it, none for a reason of the generated box. The
 suites 930 (402 answers), 364, 385 and 799 pass unchanged, `make test` is
@@ -69,6 +83,6 @@ pull request ends on `make reference-diff` has 0 of 308 boxes disagreeing,
 pair fewer than `main`'s 140, which the change fixed — `make wpt` 9570/9824
 with 0 unlisted, the four computed-style ledgers exact (13, 7, 7 and 0
 disagreements) and `make diff-selectors` 0 of 5542; the suite passes in the
-sanitizer build as well. What the probes found beside the task is seventeen
+sanitizer build as well. What the probes found beside the task is nineteen
 rows under the task's, each wrong on plain elements as much as through a
-generated box.
+generated box but one.

@@ -10,7 +10,10 @@ alone. A real `<span style="padding:4px;border:1px solid #000"></span>` in the
 same host is counted (`48.53px` in both), and `getComputedStyle(h, "::before")`
 answers `inline`, `auto`, `auto`, `4px` and `1px` in both. Measured on 11
 December 2026 on this pull request's head and on `main`, in
-`font: 16px/20px monospace`.
+`font: 16px/20px monospace`. In a flex or grid container the box is blockified
+into an item, which has its padding and border, since the fourth change of
+Phase 990; what is open is the inline box of a block or inline-block host, and
+an inline box with no text in it, which is not generated at all there.
 
 ## Files
 

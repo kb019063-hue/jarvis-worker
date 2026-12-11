@@ -227,13 +227,76 @@ kind of host:
 
 What is left in them is named in §4: the rows under the task's.
 
+### The fourth change, 11 December
+
+The landing session sent the pull request back a third time on 11 December
+2026 at 06:55 UTC: on a page of 440 hosts — five outer layouts, eleven host
+layouts, eight `::after` rules — the head `88f5ed5` lost 9 readings that
+`main` has as Chromium 158 has them. A flex host and an inline-flex host
+whose `::after` is `display: inline; content: "X"; padding: 2px; border: 1px
+solid` were 26px high where Chromium and `main` have 32px. Two things were
+wrong.
+
+- **An inline generated box in a flex or grid container was not blockified.**
+  In a flex container it joined the anonymous item that holds its element's
+  text and took the container's style, so that its own padding and border
+  were dropped: the item was a 20px line and the host 26px, where Chromium
+  blockifies the box into an item of its own — 26px, and a 20px line box
+  under it — and the host is 32px (CSS Display 3 §2.7, CSS Flexbox 1 §4).
+  `blockified_generated_box` in `src/layout/LayoutTree.cpp` makes the item: a
+  block box with the pseudo-element's own style and its text as an inline
+  text node inside it. `normalize_grid_children` does the same in a grid
+  container, where the box was an item of its own already but a bare text
+  run that took none of its style: `line-height: 40px` on it was a 20px item
+  in a grid host whose `line-height` is 20px, where Chromium gives the host
+  99px. An inline box with no text in it is not generated, and in a flex or
+  grid container it is generated as the empty block box it is blockified
+  into: `content: ""; display: inline; height: 10px` in a grid host gives
+  Chromium 69px, where no box at all gave 59px. The engine already answered
+  `block` for the computed `display` of such a box; the layout now says the
+  same. An inline *element* that is an item is untouched: that is Phase 980's
+  row.
+- **A grid container and a column flex container took the sum of their
+  items for their intrinsic width.** Each item has a cell of its own, so the
+  intrinsic inline size is the widest item's (CSS Grid 1 §11.1, CSS Flexbox
+  1 §9.9.1), and `float` has no effect on an item: a floated child is an
+  item as well. The walk below `items_in_column` in
+  `src/layout/FloatTableLayout.cpp` added inline-level items up as a line and
+  put a float beside the first item, so that a `display: grid` host in a
+  flex container with a `::before` of `display: block; float: left; width:
+  40px` was 55.63px wide where Chromium has 46px, and one with an
+  `inline-block` `::before` of `width: 18px; margin: 3px` 40px where
+  Chromium has 30px.
+
+On the landing session's page `main` differs from Chromium in 855 lines of
+2,641 and this branch in 596 — 259 mended, none lost. 341 of the 596 are the
+page's last 185 cases, which have no generated box in `main` or here: the
+engine reads at most 256 stylesheets, and that page has one `<style>` element
+a case (§4). On two pages of this change's own — 4,830 hosts with a
+`::before` or an `::after` of 23 kinds in five outer layouts and 21 host
+layouts, and 2,300 controls, a plain `span` in the place of the generated
+box, in ten host layouts — `main` differs in 9,886 lines of 28,981 and
+7,244 of 18,401, and this branch in 5,395 and 7,083: 4,491 and 161 mended,
+none lost.
+
+No line of the controls is further from Chromium than `main`'s. On the hosts
+page 329 lines are, of the 5,395 that both get wrong, and each is a line
+`main` gets wrong as well:
+
+| the lines | what they are |
+| :--- | :--- |
+| 213 | an `inline-flex` generated box: the engine's `Display` has no `inline-flex`, so the box is a block-level flex box of its own where `main` has a text run and Chromium an atomic inline (§4) |
+| 75 | a block generated box with `width: 40%` in a host that is itself an item: the host is laid out at the width it was measured at and the percentage is not resolved again (§4) |
+| 3 | the same host with `justify-content: flex-end`, whose items are justified in the container's width (§4) |
+| 38 | a block-level generated box in a `display: inline` host, where the inline box is not split around it (§4) |
+
 ## 3. Verification
 
 `tests/suites/990-a-block-level-generated-box-is-in-the-elements-flow.cpp`
-holds 86 elements to Chromium 158: the element's rectangle against its
+holds 99 elements to Chromium 158: the element's rectangle against its
 parent's and its computed height, the computed `display` and used `width`
 and `height` of its `::before` and of its `::after`, and the element's
-`textContent` and child count — 1204 answers, of which 59 boxes are
+`textContent` and child count — 1386 answers, of which 60 boxes are
 Chromium's whole row. The rows cover the block box before and after the
 children, its height, margin, padding, border, width, percentage width and
 height, `box-sizing`, auto margins, a negative margin, wrapping, `clear`,
@@ -252,6 +315,17 @@ box in a block that has a float, a flex and a block generated box in an empty
 inline-block, a percentage width in the intrinsic width of a flex item, a
 lifted block in an inline host, an inline-block generated box that holds six
 words, and a float between the words of a host. Each was wrong at `0fce365`.
+The `x` rows, added on 11 December, are the nine readings the landing check
+lost a third time and the readings beside them: a flex host and an
+inline-flex host whose `::after` is `display: inline` with padding and a
+border (`x1`, `x2`), an inline `::before` with a `height` and with a
+`line-height` in a flex host (`x3`, `x4`), a floated block `::before` in a
+grid host, in a column flex host and in a row flex host that are flex items
+(`x5`, `x6`, `x10`), an `inline-block` `::before` in a grid host that is a
+flex item (`x7`), two plain elements in the place of the generated box (`x8`,
+`x9`), and a grid host whose inline `::before` has a `line-height`, a
+`height` and an empty `content` (`x11` to `x13`). Each was wrong at
+`88f5ed5`.
 
 Before the change the first probe page's 30 rows all differed from Chromium;
 after it 20 do, and none for a reason of the generated box: the measure of
@@ -261,7 +335,9 @@ layout that plain elements show as well (§4).
 The landing session's page of 2,100 cases and the page of 1,530 cases with
 the hosts it asked for are in §2: no case is lost on either, where a case is
 lost when `main` is as Chromium and this branch is not. Nor on the two pages
-of 11 December, of 21,840 and 30,870 cases.
+of 11 December, of 21,840 and 30,870 cases, nor on the page of 440 hosts of
+11 December and the two pages of the fourth change, of 4,830 hosts and 2,300
+controls.
 
 The suites of the phases behind the generated box pass unchanged — 930 (402
 answers), 364, 385 and 799 — and `make test` is 955 suites with the
@@ -298,7 +374,7 @@ beside the element's text.
 
 ## 4. What is still open
 
-Eighteen things the probes of this phase found and it did not do, each a row
+Nineteen things the probes of this phase found and it did not do, each a row
 under the task's in `AGENTS.md`, with a file in `docs/tasks/`:
 
 - **An inline generated box collapses the text that `white-space: pre`
@@ -354,19 +430,31 @@ under the task's in `AGENTS.md`, with a file in `docs/tasks/`:
   (`990-an-inline-generated-box-takes-no-padding-border-or-margin.md`): an
   inline `::before` with `padding: 4px; border: 1px solid` in an
   `inline-block` host makes it `38.53px` wide against `48.53px`, where a real
-  `span` with the same padding and border is counted in both.
-- **An inline generated box in a grid or flex container is not blockified**
-  (`990-an-inline-generated-box-in-a-grid-or-flex-container-is-not-blockified.md`):
-  `height: 10px` on it gives a grid host `20px` against `30px`, and
-  `margin: 5px 0` with `height: 30px` in an `inline-flex` host `20px` against
-  `40px`.
+  `span` with the same padding and border is counted in both. In a flex or
+  grid container the box is blockified into an item, which has them (§2).
 - **An `inline-flex` or `inline-grid` box is laid out as a block-level box**
   (`990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md`):
   `display: inline-flex` with `content: "x"` is `300px` wide against `6.03px`.
+  A generated box with `display: inline-flex` is a block-level flex box of
+  its own where `main` has a text run: in a block host it is `85px` high
+  against Chromium's `65px` and `main`'s `59px`, and it is 213 of the 329
+  lines of the hosts page that are further from Chromium than `main`'s.
 - **A flex item's block child is laid out at the flex container's width**
   (`990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md`): the
   child is `300px` wide where the item is `38.53px`, and a float in an item
-  is not contained in its height (`20px` against `25px`).
+  is not contained in its height (`20px` against `25px`). A child with
+  `width: 40%` is laid out at 40% of the container's width, and a host with
+  `justify-content: flex-end` justifies its items in that width.
+- **A grid item's block child is laid out at its shrink-to-fit width**
+  (`990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md`):
+  an `inline-block` host that is a grid item lays a block child with
+  `width: 40%` out at 40% of the 54.16px it shrinks to and not of the 154px
+  it is stretched to: the child is `27.67px` by `66px` against `67.59px` by
+  `26px`, and the host `125px` high against `85px`.
+- **The engine reads at most 256 stylesheets**
+  (`990-the-engine-reads-at-most-256-stylesheets.md`): a page with 300
+  `<style>` elements has no rule, and no generated box, after the 256th;
+  Chromium has no such limit.
 - **A table box's `height` is not laid out**
   (`990-a-table-box-takes-no-height.md`): an empty table with `height: 10px`
   is `300px` by `0px` against `0px` by `10px`, and one with the text `x`
@@ -382,9 +470,9 @@ under the task's in `AGENTS.md`, with a file in `docs/tasks/`:
   the margins of §2 and nothing else of it.
 
 Each is wrong on plain elements as much as through a generated box: the
-pages of the probes that hold no pseudo-element show the same numbers. Two
-of the new ones are not: the padding and border of an inline generated box,
-which a real `span` shows in both engines, and an inline generated box in a
-grid or flex container, where a real `span` is not blockified either (Phase
+pages of the probes that hold no pseudo-element show the same numbers. One
+of the new ones is not: the padding and border of an inline generated box,
+which a real `span` shows in both engines. An inline generated box in a grid
+or flex container is blockified since §2, where a real `span` is not (Phase
 980's row is the rectangle of such an item). The measure of a letter is the font's own `6.02051px` against
 Chromium's `6.03125px`, and is not a row.

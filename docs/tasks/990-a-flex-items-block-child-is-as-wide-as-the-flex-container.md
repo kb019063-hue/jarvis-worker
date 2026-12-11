@@ -11,7 +11,15 @@ December 2026 on this pull request's head and on `main`.
 
 A child with `width: 100%` took the container's width too, and does not since
 this pull request (`definite_width` in `src/layout/FloatTableLayout.cpp`); a
-child with `width: auto` still does.
+child with `width: auto` still does, and so does a child with a percentage
+between: `<div style="display:flex"><div id=i style="display:flex;padding:2px;border:1px solid"><div id=d style="width:40%;padding:3px">X X X</div>a…</div></div>`
+in a block 160px wide gives an item `100.45px` by `52px` in Chromium, and
+`100.43px` by `32px` here — the item is as wide as Chromium's, and its child
+was laid out at 40% of the container's 154px (`67.6px`, one line) where
+Chromium has 40% of the item's 94.45px (`43.78px`, two lines). A host with
+`justify-content: flex-end` justifies its items in the container's width as
+well, so that they stand outside the host's own box. Measured on 11 December
+2026 on this pull request's head.
 
 ## Files
 

@@ -28,8 +28,8 @@ box is a box of its own in its originating element's flow, before the
 element's children for `::before` and after them for `::after`, and the
 element's height counts it; an `inline-block` one is an atomic inline with
 its own size; an inline one is the text box of Phase 215, as it was. The
-four numbers above are Chromium's, and the suite of the phase holds 86
-elements to it with 1204 answers.
+four numbers above are Chromium's, and the suite of the phase holds 99
+elements to it with 1386 answers.
 
 **Still open:** nothing of it. What the probes of Phase 990 found beside it
 is in the rows under this one, each wrong on plain elements as much as
@@ -45,12 +45,13 @@ line; a float inside an inline box is not laid out; the widest word is
 estimated at 0.55em a character; a line box that holds an atomic inline is
 taller than Chromium's; a table wraps a block-level child and its raw text
 in one anonymous cell; a table cell's 1px padding is answered and not laid
-out; an inline generated box takes no padding, border or margin; an inline
-generated box in a grid or flex container is not blockified; an
+out; an inline generated box takes no padding, border or margin; an
 `inline-flex` or `inline-grid` box is laid out as a block-level box; a flex
 item's block child is laid out at the flex container's width, and a float
-in an item is not contained in its height; a table box's `height` is not
-laid out; and `font: inherit` on a `button` is not applied by the layout.
+in an item is not contained in its height; a grid item's block child is laid
+out at its shrink-to-fit width; the engine reads at most 256 stylesheets; a
+table box's `height` is not laid out; and `font: inherit` on a `button` is
+not applied by the layout.
 
 ## Files
 

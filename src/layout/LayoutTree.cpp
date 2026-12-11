@@ -534,6 +534,28 @@ void normalize_block_children(
     }
 }
 
+// CSS Display 3 §2.7: the display type of a flex or grid item is blockified,
+// so an inline-level box that is a child of a flex or grid container is a
+// block-level item with its own style, and its width, height, margins,
+// padding and border are the item's (CSS Flexbox 1 §4, CSS Grid 1 §4). An
+// inline generated box is a run of text in the tree, which is what it is in
+// an inline formatting context and not what it is here. Chromium 158 gives a
+// `display: flex` host whose `::after` is `display: inline; content: "X";
+// padding: 2px; border: 1px solid` a 32px border box: a 26px item, a 20px
+// line box under the padding and border of the item. The run wrapped in an
+// anonymous item took the container's style and none of its own, and the host
+// came out 26px.
+std::shared_ptr<LayoutBox> blockified_generated_box(const std::shared_ptr<LayoutBox>& run,
+                                                    ComputedStylePool& pool) {
+    ComputedStyle item_style = *run->style;
+    item_style.display = Display::Block;
+    SharedComputedStyle interned = pool.intern(std::move(item_style));
+    auto item = LayoutBox::create_block(nullptr, interned);
+    item->append_child(LayoutBox::create_text(nullptr, run->text,
+                                              pool.inherited_only(interned, Display::Inline)));
+    return item;
+}
+
 // CSS Flexbox 1 §4: each in-flow child of a flex container becomes a flex
 // item, and each contiguous sequence of child text runs is wrapped in an
 // anonymous block container flex item. Without the wrapper a text run was an
@@ -544,7 +566,9 @@ void normalize_block_children(
 // inline-block to take its baseline from (CSS 2.1 §10.8.1: 24.46px for a
 // line where the browser has 20px). The wrapper is a block container, so the
 // run is laid out as the line boxes it is. An inline element child is left
-// as the item it was; only text runs are wrapped here.
+// as the item it was; only text runs are wrapped here. A generated inline box
+// is not a text run of its element: it is an item, blockified by the function
+// above.
 void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
     if (!box || box->box_type != BoxType::FlexNode || box->children.empty()) return;
 
@@ -562,6 +586,14 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
             normalized.push_back(ch);
             continue;
         }
+        if (!ch->node && ch->style->is_inline()) {
+            // A generated inline box: an item of its own, not a run of its
+            // element's text.
+            current_anon = nullptr;
+            normalized.push_back(blockified_generated_box(ch, pool));
+            changed = true;
+            continue;
+        }
         if (!current_anon) {
             if (!anon_style) anon_style = pool.inherited_only(box->style, Display::Block);
             current_anon = LayoutBox::create_anonymous(anon_style);
@@ -573,6 +605,33 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
 
     if (!changed) return;
     box->children = std::move(normalized);
+    for (auto& ch : box->children) {
+        ch->parent = box;
+    }
+}
+
+// CSS Grid 1 §4: each in-flow child of a grid container becomes a grid item,
+// and the display type of a grid item is blockified (CSS Display 3 §2.7), as
+// it is in a flex container. An inline generated box was laid out as the bare
+// text run it is in the tree, an item of its own that took none of the box's
+// own style: `display: inline; content: "X"; line-height: 40px` was a 20px
+// item in a grid host whose `line-height` is 20px, where Chromium 158 gives
+// the host 99px: a 40px item, a 20px one, a 13px one and a 20px one under
+// its padding and border. The engine already answers `block` for the
+// computed `display` of such a box; this lays it out as one.
+void normalize_grid_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
+    if (!box || box->box_type != BoxType::GridNode || box->children.empty()) return;
+
+    bool changed = false;
+    for (auto& ch : box->children) {
+        if (!ch || !ch->style || ch->node || ch->box_type != BoxType::TextNode) continue;
+        if (ch->style->is_out_of_flow() || !ch->style->is_inline()) continue;
+        // A generated inline box: an item of its own, with its own style.
+        ch = blockified_generated_box(ch, pool);
+        ch->parent = box;
+        changed = true;
+    }
+    if (!changed) return;
     for (auto& ch : box->children) {
         ch->parent = box;
     }
@@ -1262,7 +1321,26 @@ void LayoutTree::build_boxes(
                 }
                 const bool has_text = !final_content.empty();
                 if (pseudo.is_inline()) {
-                    if (!has_text) return nullptr;
+                    if (!has_text) {
+                        // An inline box with no text in it is not generated.
+                        // In a flex or grid container the box is blockified
+                        // (CSS Display 3 §2.7), and a block-level box is
+                        // generated with no text in it, as the engine's
+                        // computed `display` for it already says: Chromium
+                        // 158 gives a `display: grid` host with
+                        // `::before { content: ""; display: inline; height:
+                        // 10px }` a height of 69px, a 10px item over the
+                        // 20px, 13px and 20px of its other items, where no
+                        // box at all gives 59px; and in a flex host it puts
+                        // a `padding: 4px; border: 1px solid` one, 10px
+                        // wide, before the first item of the host's text.
+                        if (box->box_type != BoxType::FlexNode && box->box_type != BoxType::GridNode) {
+                            return nullptr;
+                        }
+                        ComputedStyle item_style = pseudo;
+                        item_style.display = Display::Block;
+                        return LayoutBox::create_block(nullptr, pool.intern(std::move(item_style)));
+                    }
                     SharedComputedStyle run_style = pool.intern(pseudo);
                     return LayoutBox::create_text(nullptr, collapse_whitespace(final_content),
                                                   std::move(run_style));
@@ -1295,6 +1373,7 @@ void LayoutTree::build_boxes(
                 drop_collapsible_whitespace(own);
                 normalize_table_children(own, pool);
                 normalize_flex_children(own, pool);
+                normalize_grid_children(own, pool);
                 return own;
             };
             if (auto before = generated_box(1)) box->append_child(std::move(before));
@@ -1343,6 +1422,7 @@ void LayoutTree::build_boxes(
         normalize_table_children(box, pool);
         normalize_block_children(box, box->style, pool);
         normalize_flex_children(box, pool);
+        normalize_grid_children(box, pool);
 
         if (tag == "img" || tag == "canvas" || tag == "svg" || (!element->is_foreign() && tag == "iframe")) {
             populate_special_element_box(element, box, pool);

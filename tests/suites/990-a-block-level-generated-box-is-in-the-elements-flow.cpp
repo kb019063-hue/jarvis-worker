@@ -8,10 +8,10 @@
 //
 // The oracle is Chromium 158.0.8127.0, measured on 9 December 2026 with the
 // install `make diff-selectors` uses (`build/reference`), and again on 10
-// December for the `v` and `w` rows. The page is 86
-// elements in blocks 300px wide with `font: 10px/12px monospace`; a row is
-// `t`, `l`, `w`, `h`, the element's rectangle against its parent's, `wh`, the
-// parent's height, `cs`, the element's computed height, the computed
+// December for the `v` and `w` rows, and on 11 December for the `x` rows. The
+// page is 99 elements in blocks 300px wide with `font: 10px/12px monospace`; a
+// row is `t`, `l`, `w`, `h`, the element's rectangle against its parent's,
+// `wh`, the parent's height, `cs`, the element's computed height, the computed
 // `display` and used `width`/`height` of its `::before` (`bd`, `bw`, `bh`)
 // and of its `::after` (`ad`, `aw`, `ah`), and `text` and `kids`, the
 // element's `textContent` and child count, which no box of the layout touches.
@@ -45,6 +45,29 @@
 // inline host (`w7`; `main` 24.082px wide, Chromium 290px), an inline-block
 // generated box that holds six words (`w9`; `main` 24px, Chromium 36px), and
 // a float between the words of a host (`r1`; `main` 24px, Chromium 12px).
+//
+// The `x` rows are the hosts and the rules of the 9 readings a landing check
+// lost on 11 December 2026 on a page of 440 hosts, and of the readings beside
+// them: a flex host (`x1`) and an inline-flex host (`x2`) whose `::after` is
+// `display: inline` with padding and a border (the host `24.5px` high at
+// `main`, Chromium 24px), an inline `::before` with a `height` (`x3`) and
+// with a `line-height` (`x4`) in a flex host, a floated block `::before` in a
+// grid host (`x5`) and in a column flex host (`x6`) that is a flex item, an
+// `inline-block` `::before` in a grid host that is a flex item (`x7`), and
+// the same float in a row flex host (`x10`); each was wrong at the pull
+// request's head `88f5ed5`. `x8` and `x9` are plain elements in the place of
+// the generated box, the controls: a `span` with padding and a border in a
+// flex host is `24.5px` high here and at `main`, where Chromium has 24px (an
+// inline element that is a flex item is not blockified, row 980), and one
+// with a `width` in a column flex host is as wide as Chromium's and `main`'s
+// is not (`27px` against `42px`). `x11` and `x12` are a grid host whose inline
+// `::before` has a `line-height` and a `height`: `main` lays the box out as
+// bare text and the host is `62.5px` high, where Chromium has `83px` and
+// `53px`. `x13` is a grid host whose inline `::before` has an empty `content`
+// and a `height`: the box is generated with no text in it, and `main` has no
+// box at all (`44px` against `53px`). `x5`, `x7`, `x11`, `x12` and `x13` are
+// `>` on the height for the grid's raw text, as `u7` is, and `x8` and `x9`
+// for the span's text box.
 TEST(a_block_level_generated_box_is_in_the_elements_flow) {
     using namespace litebird;
 
@@ -141,6 +164,19 @@ body { margin: 0; font: 10px/12px monospace; }
 #w8::before { content: "x"; display: flex; line-height: 30px }
 #w9::before { content: "xxxxxxxx xxxxxxxx xxxxxxxx xxxxxxxx xxxxxxxx xxxxxxxx"; display: inline-block; vertical-align: top }
 #r1::before { content: ""; display: inline-block; width: 5px; height: 6px }
+.xh { padding: 2px; border: 1px solid }
+.xc { display: block; width: 17px; height: 9px; margin: 2px }
+#x1::after { content: "X"; display: inline; padding: 2px; border: 1px solid }
+#x2::after { content: "X"; display: inline; padding: 2px; border: 1px solid }
+#x3::before { content: "X"; display: inline; height: 10px }
+#x4::before { content: "X"; display: inline; line-height: 40px }
+#x5::before { content: "X"; display: block; float: left; width: 40px; height: 11px }
+#x6::before { content: "X"; display: block; float: left; width: 40px; height: 11px }
+#x7::before { content: "X"; display: inline-block; width: 18px; height: 11px; margin: 3px }
+#x10::before { content: "X"; display: block; float: left; width: 40px; height: 11px }
+#x11::before { content: "X"; display: inline; line-height: 40px }
+#x12::before { content: "X"; display: inline; height: 10px }
+#x13::before { content: ""; display: inline; height: 10px }
 </style>
 <div class="c"><div id="s1">one</div></div>
 <div class="c"><div id="s2">one</div></div>
@@ -228,9 +264,22 @@ body { margin: 0; font: 10px/12px monospace; }
 <div class="c"><div id="w8">one</div></div>
 <div class="c"><div id="w9">one</div></div>
 <div class="c"><div id="r1">a<i style="float:left;width:10px;height:25px"></i>b</div></div>
+<div class="c"><div style="display:flex"><div id="x1" class="xh" style="display:flex">a<span class="xc"></span>b</div></div></div>
+<div class="c"><div style="display:inline-flex"><div id="x2" class="xh" style="display:inline-flex">a<span class="xc"></span>b</div></div></div>
+<div class="c"><div style="display:flex"><div id="x3" class="xh" style="display:flex">a<span class="xc"></span>b</div></div></div>
+<div class="c"><div style="display:flex"><div id="x4" class="xh" style="display:flex">a<span class="xc"></span>b</div></div></div>
+<div class="c"><div style="display:flex"><div id="x5" class="xh" style="display:grid">a<span class="xc"></span>b</div></div></div>
+<div class="c"><div style="display:flex"><div id="x6" class="xh" style="display:flex;flex-direction:column">a<span class="xc"></span>b</div></div></div>
+<div class="c"><div style="display:flex"><div id="x7" class="xh" style="display:grid">a<span class="xc"></span>b</div></div></div>
+<div class="c"><div style="display:flex"><div id="x8" class="xh" style="display:flex">a<span class="xc"></span>b<span style="padding:2px;border:1px solid">X</span></div></div></div>
+<div class="c"><div style="display:flex"><div id="x9" class="xh" style="display:flex;flex-direction:column">a<span class="xc"></span>b<span style="display:inline;padding:2px;border:1px solid;width:30px">X</span></div></div></div>
+<div class="c"><div style="display:flex"><div id="x10" class="xh" style="display:flex">a<span class="xc"></span>b</div></div></div>
+<div class="c"><div id="x11" class="xh" style="display:grid">a<span class="xc"></span>b</div></div>
+<div class="c"><div id="x12" class="xh" style="display:grid">a<span class="xc"></span>b</div></div>
+<div class="c"><div id="x13" class="xh" style="display:grid">a<span class="xc"></span>b</div></div>
 )HTML";
     const char* const MEASURE = R"JS((function () {
-  var ids = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12', 's13', 's14', 's15', 's16', 's17', 's18', 's19', 's20', 's21', 's22', 's23', 's24', 's25', 's26', 's28', 's30', 's31', 's32', 't2', 't4', 't5', 't6', 't7', 't8', 't9', 't10', 't11', 't12', 't13', 't15', 't18', 't19', 't23', 't24', 't25', 't26', 't27', 't28', 't30', 'u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 's33', 'v1', 'v2', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8', 'w9', 'r1'];
+  var ids = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12', 's13', 's14', 's15', 's16', 's17', 's18', 's19', 's20', 's21', 's22', 's23', 's24', 's25', 's26', 's28', 's30', 's31', 's32', 't2', 't4', 't5', 't6', 't7', 't8', 't9', 't10', 't11', 't12', 't13', 't15', 't18', 't19', 't23', 't24', 't25', 't26', 't27', 't28', 't30', 'u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 's33', 'v1', 'v2', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8', 'w9', 'r1', 'x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'x7', 'x8', 'x9', 'x10', 'x11', 'x12', 'x13'];
   var out = [];
   function n(v) { return String(Math.round(v * 1000) / 1000); }
   for (var i = 0; i < ids.length; i++) {
@@ -338,6 +387,19 @@ body { margin: 0; font: 10px/12px monospace; }
         "w8:t=0,l=0,w=300,h=42,wh=42,cs=42px,bd=flex,bw=300px,bh=30px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "w9:t=0,l=0,w=300,h=36,wh=36,cs=36px,bd=inline-block,bw=300px,bh=24px,ad=inline,aw=auto,ah=auto,text=one,kids=1",
         "r1:t=0,l=0,w=300,h=12,wh=12,cs=12px,bd=inline-block,bw=5px,bh=6px,ad=inline,aw=auto,ah=auto,text=ab,kids=3",
+        "x1:t=0,l=0,w=*,h=24,wh=24,cs=18px,bd=block,bw=auto,bh=auto,ad=block,aw=*,ah=12px,text=ab,kids=3",
+        "x2:t=0,l=0,w=*,h=24,wh=24,cs=18px,bd=block,bw=auto,bh=auto,ad=block,aw=*,ah=12px,text=ab,kids=3",
+        "x3:t=0,l=0,w=*,h=19,wh=19,cs=13px,bd=block,bw=*,bh=10px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x4:t=0,l=0,w=*,h=46,wh=46,cs=40px,bd=block,bw=*,bh=40px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x5:t=0,l=0,w=46,h=>54,wh=>54,cs=*,bd=block,bw=40px,bh=11px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x6:t=0,l=0,w=46,h=54,wh=54,cs=48px,bd=block,bw=40px,bh=11px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x7:t=0,l=0,w=30,h=>60,wh=>60,cs=*,bd=block,bw=18px,bh=11px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x8:t=0,l=0,w=*,h=>24,wh=>24,cs=*,bd=block,bw=auto,bh=auto,ad=block,aw=auto,ah=auto,text=abX,kids=4",
+        "x9:t=0,l=0,w=42,h=>61,wh=>61,cs=*,bd=block,bw=auto,bh=auto,ad=block,aw=auto,ah=auto,text=abX,kids=4",
+        "x10:t=0,l=0,w=*,h=19,wh=19,cs=13px,bd=block,bw=40px,bh=11px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x11:t=0,l=0,w=300,h=>83,wh=>83,cs=*,bd=block,bw=294px,bh=40px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x12:t=0,l=0,w=300,h=>53,wh=>53,cs=*,bd=block,bw=294px,bh=10px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x13:t=0,l=0,w=300,h=>53,wh=>53,cs=*,bd=block,bw=294px,bh=10px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
     };
 
     // A document that holds this page and nothing else: the page `TestPage`

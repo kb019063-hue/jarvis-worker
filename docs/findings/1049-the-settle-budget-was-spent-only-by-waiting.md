@@ -1,86 +1,76 @@
-# The settle budget was spent only by waiting
+# The settle was timed, not counted
 
 ## What was wrong
 
-A one-shot host — `litebird --render-png page.html`, the command every real
-page in `tools/real_pages/` is opened with — lets a page settle before it
-paints: `notify_document_loaded`, then `EventLoop::run_until_idle(16 ms)`. The
-budget is the point where the page is painted whether or not its timers have
-gone quiet.
+`litebird --render-png page.html` — how every real page in
+`tools/real_pages/` is opened — lets a page settle before it paints: the load
+event, then `EventLoop::run_until_idle(16 ms)`. Two defects lived in that.
 
-`run_until_idle` charged that budget for the time it **skipped** forward to
-the next timer and for nothing else. The loop was:
+**A page that never goes quiet could not be painted.** The budget was charged
+only for the loop time it *skipped* to reach the next timer. A frame callback
+that draws for 38 ms and re-arms `requestAnimationFrame` for 16 ms leaves the
+next frame already due, because real time has passed it; the loop skipped
+nothing, spent no budget, and ran to the 10 s wall limit. Hextris:
+**10,303.3 ms**, the limit printed as a page load (finding 1030).
 
-```
-tick(now)
-if (!has_pending_tasks()) break
-wait = time_until_next()
-if (wait == 0) continue                    // more work is due right now
-if (spent + wait > budget) break           // the next timer lies beyond it
-skip_time(wait)
-```
-
-`spent` is `current - start` measured on the loop's clock, real time plus
-skips. When a callback takes longer than the delay it is scheduled with — a
-frame that draws for 38 ms and re-arms `requestAnimationFrame` for 16 ms, which
-is what Hextris does — the next frame is already due when the callback ends.
-The loop took the `wait == 0` branch, skipped nothing, made no progress on its
-budget, and asked again. It left through the 100,000-callback cap or the 10 s
-wall limit, whichever came first, and on Hextris it was the wall limit:
-**10,303.3 ms** for a page whose first frame was ready long before.
-
-Nothing said so in the exit status; finding 1030 found the ten seconds printed
-as a page load and taught the benchmark to withhold the ratio. The engine was
-still unable to paint a page that never goes quiet.
+**Charging the budget against real time cut finite work.** The first mend to
+`main` did that, and the landing session's 22 pages showed it: 8 lost — chains
+of zero-delay timeouts painted at `0 1 2` where the browser and `main` had
+`0 … 29 done`, `MessageChannel` slices, `postMessage` to self, a slow frame
+whose `done` never ran — and on 4 of the 8 the answer changed between runs,
+because 16 ms of real time is not a fixed amount of work.
 
 ## What changed
 
-The budget is now charged before the "due right now" branch, against time
-spent rather than time skipped:
+The settle is counted, and the clock its timers are compared on is not the
+real one.
 
-```
-tick(now)
-if (!has_pending_tasks()) break
-spent = current - start
-if (spent >= budget) break                 // the budget is spent, working or waiting
-wait = time_until_next()
-if (wait == 0) continue
-if (spent + wait > budget) break
-skip_time(wait)
-```
+- `EventLoop::schedule_now()` is the clock timers are scheduled and compared
+  on. In a one-shot host that skips time it is the loop's own clock, moved
+  only by `skip_time`; `now()` (what `performance.now()` and `Date` read)
+  stays real, so a callback that burns 40 ms still burns 40 ms — it just does
+  not drag the timer timeline 40 ms forward.
+- `requestAnimationFrame` schedules through `set_animation_frame`, and `turn()`
+  counts those callbacks apart. A host can give a page `max_frames` frames;
+  after that a frame callback is not pending work, so an endless animation
+  stops keeping the loop alive, while work that is due at once still runs.
+- `max_rounds_at_once` bounds turns of work that is due at once (1,024 in the
+  paint path): a page whose only work is to re-arm itself at zero delay stops
+  at the same turn on every machine instead of at the wall limit.
+- Three different lines on standard error say which limit ended a settle (wall,
+  frames, turns). `tools/bench/bench_pages.py` reads the wall stop and the
+  counted stops apart.
 
-and the CLI says which limit ended the settle. A wall stop keeps its old line;
-a budget spent with work still due prints "the page's callbacks were cut off
-after a budget of 16 ms with work still due (--virtual-time-budget=MS allows
-more); what was painted is the frame it had reached". Both are printed
-only when a callback was due at the stop, so a page with a timer five seconds
-out stays silent.
+## What it is worth
 
-## What it costs, and what it does not fix
+- 22 pages, `--dump-dom`, six runs, Chromium 158: `main` agrees on 18, this on
+  19, and the three left (a picture's `load`, a 100 ms timer beyond the budget,
+  a second frame) are wrong on `main` too. One page `main` had wrong is mended:
+  `slow-timeout-then-a-1ms-timeout` now says `slow done`, as the browser does,
+  because a 1 ms timer after a 40 ms callback is 1 ms away in loop time.
+- The same pages as pictures (three runs): `main` 18 of 22, this 19 of 22.
+- An endless zero-delay chain: `main` 10.15 s and three different answers in
+  three runs; this 1.06 s at 1,024 turns, one answer in six runs.
+- The six benchmark pages are all timed, Hextris at **295.3 ms** (**0.29×**
+  Chromium cold), one frame, one picture.
 
-A page whose post-load work legitimately runs longer than the budget is now cut
-at the budget instead of running on: a 16 ms budget means 16 ms of settling,
-where before a slow chain of zero-delay timers could run for ten seconds. That
-is the change of meaning, and it is the point — the budget was documented as
-time and behaved as a number of skips. Pages whose work is genuinely longer
-need `--virtual-time-budget=MS` said out loud, and `--run-script` and `--run-js`
-already pass 60 s.
+## What it does not fix
 
-It does not make the steady state of an animation measurable: the engine still
-has no "run for N frames" mode, and a frame rate is not something this loop can
-report.
+A picture's `load` before the budget, a 100 ms timer, and a second animation
+frame are still not waited for — on `main` as here. Steady-state animation is
+not measured, and there is no flag that asks for a number of frames.
 
 ## Reproduce
 
 ```
 make -j2 all
-python3 tools/real_pages/capture.py /tmp/real-sites
-./build/litebird --render-png /tmp/hex.png --map-origin=http://bench.test=/tmp/real-sites \
-    --url=http://bench.test/hex/index.html /tmp/real-sites/hex/index.html
+python3 tools/real_pages/capture.py build/real-pages
+./build/litebird --render-png /tmp/hex.png --map-origin=http://bench.test=build/real-pages \
+    --url=http://bench.test/hex/index.html build/real-pages/hex/index.html
 ```
 
-prints the cut-off line and returns in **391 ms** with a title screen in
-`/tmp/hex.png`; on `main` it returns after **10,399 ms** with the wall-limit
-line. Three runs write the same PNG (md5 `77a32c8c…`). The suite
+prints "the page was painted after 1 animation frame(s)" and writes one PNG
+(md5 `77a32c8c…`) in about 300 ms; `main` stops the same page at the 10 s wall
+limit. The suite
 `tests/suites/1049-a-page-that-animates-is-painted-at-its-first-frame.cpp`
-fails on `main` and passes with this change.
+holds the counted limits without an engine.

@@ -49,25 +49,38 @@ void print_banner() {
 /// nothing did: a web-platform-test whose load handlers took 11 seconds in a
 /// sanitizer build on a busy machine ended with no result and no message.
 ///
-/// Which limit it was matters, so the two lines differ. A page that animates
-/// spends its budget, not the wall limit (finding 1049): it is painted at the
-/// frame it reached, and the line says the page was still running. A line
-/// about the wall limit means the page never got that far.
-void run_page_loop(litebird::EventLoop& loop, std::chrono::milliseconds budget, int wall_limit_seconds) {
+/// The settle a page gets before it is painted also has two counted limits
+/// (finding 1049): `max_frames` animation frames, and `max_rounds_at_once`
+/// turns of work that is due at once and never lets the clock move. They are
+/// counts, not times, so a page is painted at the same place on a slow
+/// machine and a fast one. Which limit ended the settle is said, because it
+/// means different things: a frame limit is a page that animates and was
+/// painted where it got to, a round limit is a page whose callbacks never
+/// yield, and the wall limit is a page that never got that far.
+void run_page_loop(litebird::EventLoop& loop, std::chrono::milliseconds budget, int wall_limit_seconds,
+                   std::optional<size_t> max_frames = std::nullopt,
+                   std::optional<size_t> max_rounds_at_once = std::nullopt) {
     const auto wall_limit = std::chrono::seconds(wall_limit_seconds);
     const auto began = std::chrono::steady_clock::now();
-    loop.run_until_idle(budget, 100000, wall_limit);
+    const size_t frames_before = loop.animation_frames_run();
+    loop.run_until_idle(budget, 100000, wall_limit, max_frames, max_rounds_at_once);
+    const size_t frames_run = loop.animation_frames_run() - frames_before;
     if (!loop.has_pending_tasks()) return;
-    const auto wait = loop.time_until_next();
+    const auto wait = loop.time_until_next(loop.schedule_now());
+    if (max_frames && frames_run >= *max_frames) {
+        std::cerr << "litebird: the page was painted after " << frames_run
+                  << " animation frame(s); the rest of the animation was not run (an animation "
+                     "that never ends is painted where it got to)\n";
+        return;
+    }
     if (!wait || wait->count() > 0) return;      // what is left is a timer that is not due yet
     if (std::chrono::steady_clock::now() - began >= wall_limit) {
         std::cerr << "litebird: the event loop was stopped after " << wall_limit_seconds
                   << " s of real time with callbacks still due (--wall-limit=SECONDS allows more)\n";
         return;
     }
-    std::cerr << "litebird: the page's callbacks were cut off after a budget of " << budget.count()
-              << " ms with work still due (--virtual-time-budget=MS allows more); "
-                 "what was painted is the frame it had reached\n";
+    std::cerr << "litebird: the page's callbacks were cut off after " << (max_rounds_at_once ? *max_rounds_at_once : 0)
+              << " turns of work that was due at once with more still due; it never yields\n";
 }
 
 void print_help(const char* prog) {
@@ -78,9 +91,10 @@ void print_help(const char* prog) {
     std::cout << "  --dump-dom-webplatform Dump DOM in WPT/html5lib tree-dump format\n";
     std::cout << "  --fragment-context=C   Parse input as a fragment with context element C\n";
     std::cout << "  --scripting=off        Disable the scripting flag while parsing\n";
-    std::cout << "  --virtual-time-budget=MS  Time the page gets to settle before it is rendered,\n";
-    std::cout << "                         waiting or working (default 16: one frame). A page still\n";
-    std::cout << "                         animating is cut off there and painted where it got to\n";
+    std::cout << "  --virtual-time-budget=MS  Let the page's timers run for MS of virtual time\n";
+    std::cout << "                         before it is rendered (default 16: one frame). A page\n";
+    std::cout << "                         that never ends is painted after one frame, or after\n";
+    std::cout << "                         1024 turns of work that is always due at once\n";
     std::cout << "  --dump-css             Dump parsed CSS stylesheets & rules\n";
     std::cout << "  --dump-layout          Dump computed Layout Box tree\n";
     std::cout << "  --dump-paint           Dump display list paint commands\n";
@@ -575,7 +589,11 @@ int main(int argc, char* argv[]) {
     // animation frame have run by the time a browser first paints, so they
     // run here too. Timers further out than the budget stay pending.
     js_engine.notify_document_loaded();
-    run_page_loop(page_loop, std::chrono::milliseconds(virtual_time_budget_ms), wall_limit_seconds);
+    // A page is painted once, so it is given one animation frame and 1024
+    // turns of work that is due at once: enough for everything a browser
+    // finishes before its first picture, and a place for an endless page to
+    // stop that is the same on every machine (finding 1049).
+    run_page_loop(page_loop, std::chrono::milliseconds(virtual_time_budget_ms), wall_limit_seconds, 1, 1024);
 
     // 3. CSS Parsing & Style Resolution: all <style>, <link rel="stylesheet">,
     // and @import sheets in document tree order.

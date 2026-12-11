@@ -52,6 +52,11 @@ std::chrono::steady_clock::time_point EventLoop::now() const {
     return std::chrono::steady_clock::now() + m_clock_skew;
 }
 
+std::chrono::steady_clock::time_point EventLoop::schedule_now() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return (m_time_skipping ? m_virtual_epoch : std::chrono::steady_clock::now()) + m_clock_skew;
+}
+
 std::chrono::milliseconds EventLoop::clock_skew() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_clock_skew;
@@ -67,7 +72,8 @@ uint32_t EventLoop::set_timeout(TimerCallback cb, int delay_ms, std::vector<JsRo
     uint32_t id = m_next_id++;
     TimerTask task;
     task.id = id;
-    task.trigger_time = std::chrono::steady_clock::now() + m_clock_skew + std::chrono::milliseconds(std::max(0, delay_ms));
+    task.trigger_time = (m_time_skipping ? m_virtual_epoch : std::chrono::steady_clock::now()) + m_clock_skew +
+                        std::chrono::milliseconds(std::max(0, delay_ms));
     task.is_interval = false;
     task.callback = std::move(cb);
     task.sequence = m_next_sequence++;
@@ -76,13 +82,35 @@ uint32_t EventLoop::set_timeout(TimerCallback cb, int delay_ms, std::vector<JsRo
     return id;
 }
 
+uint32_t EventLoop::set_animation_frame(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    uint32_t id = m_next_id++;
+    TimerTask task;
+    task.id = id;
+    task.trigger_time = (m_time_skipping ? m_virtual_epoch : std::chrono::steady_clock::now()) + m_clock_skew +
+                        std::chrono::milliseconds(std::max(0, delay_ms));
+    task.is_interval = false;
+    task.is_frame = true;
+    task.callback = std::move(cb);
+    task.sequence = m_next_sequence++;
+    task.roots = std::move(roots);
+    m_timers.push_back(std::move(task));
+    return id;
+}
+
+size_t EventLoop::animation_frames_run() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_animation_frames_run;
+}
+
 uint32_t EventLoop::set_interval(TimerCallback cb, int interval_ms, std::vector<JsRootSet> roots) {
     std::lock_guard<std::mutex> lock(m_mutex);
     uint32_t id = m_next_id++;
     int delay = std::max(1, interval_ms);
     TimerTask task;
     task.id = id;
-    task.trigger_time = std::chrono::steady_clock::now() + m_clock_skew + std::chrono::milliseconds(delay);
+    task.trigger_time = (m_time_skipping ? m_virtual_epoch : std::chrono::steady_clock::now()) + m_clock_skew +
+                        std::chrono::milliseconds(delay);
     task.interval = std::chrono::milliseconds(delay);
     task.is_interval = true;
     task.callback = std::move(cb);
@@ -212,7 +240,7 @@ size_t EventLoop::tick(std::chrono::steady_clock::time_point now) {
 }
 
 size_t EventLoop::spin_once() {
-    return turn(now(), true);
+    return turn(schedule_now(), true);
 }
 
 size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
@@ -284,6 +312,10 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
             }
         }
         if (!still_active || !dt.callback) continue;
+        if (dt.is_frame) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            ++m_animation_frames_run;
+        }
         QueuedCallback callback{dt.callback, dt.roots};
         run_callback(callback);
         executed_count++;
@@ -307,11 +339,13 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
     return executed_count;
 }
 
-bool EventLoop::has_pending_tasks() const {
+bool EventLoop::has_pending_tasks(bool ignore_frames) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_task_queue.empty() || !m_microtask_queue.empty()) return true;
     for (const auto& t : m_timers) {
-        if (!t.cancelled && !t.consumed) return true;
+        if (t.cancelled || t.consumed) continue;
+        if (ignore_frames && t.is_frame) continue;
+        return true;
     }
     return false;
 }
@@ -325,7 +359,8 @@ size_t EventLoop::active_timer_count() const {
     return count;
 }
 
-std::optional<std::chrono::milliseconds> EventLoop::time_until_next(std::chrono::steady_clock::time_point now) const {
+std::optional<std::chrono::milliseconds> EventLoop::time_until_next(std::chrono::steady_clock::time_point now,
+                                                                  bool ignore_frames) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_task_queue.empty() || !m_microtask_queue.empty()) {
         return std::chrono::milliseconds(0);
@@ -334,6 +369,7 @@ std::optional<std::chrono::milliseconds> EventLoop::time_until_next(std::chrono:
     std::optional<std::chrono::milliseconds> min_delay;
     for (const auto& t : m_timers) {
         if (t.cancelled || t.consumed) continue;
+        if (ignore_frames && t.is_frame) continue;
         if (t.trigger_time <= now) {
             return std::chrono::milliseconds(0);
         }
@@ -347,7 +383,7 @@ std::optional<std::chrono::milliseconds> EventLoop::time_until_next(std::chrono:
 }
 
 void EventLoop::wait_for_work(bool allow_skip) {
-    auto wait = time_until_next(now());
+    auto wait = time_until_next(schedule_now());
     if (wait && wait->count() > 0 && (allow_skip || m_time_skipping)) {
         skip_time(*wait);
         return;
@@ -356,24 +392,35 @@ void EventLoop::wait_for_work(bool allow_skip) {
 }
 
 size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_callbacks,
-                                 std::chrono::milliseconds wall_limit) {
-    const auto start = now();
+                                 std::chrono::milliseconds wall_limit,
+                                 std::optional<size_t> max_frames,
+                                 std::optional<size_t> max_rounds_at_once) {
+    const auto start = schedule_now();
     const auto wall_deadline = std::chrono::steady_clock::now() + wall_limit;
     size_t executed = 0;
+    const size_t frames_before = animation_frames_run();
+    size_t rounds_at_once = 0;      // turns that ran without the loop's clock moving
     while (executed < max_callbacks && std::chrono::steady_clock::now() < wall_deadline) {
-        executed += tick(now());
-        if (!has_pending_tasks()) break;
-        const auto current = now();
-        // The budget is time spent, not only time waited. A callback slower
-        // than the delay it was scheduled with leaves the next one due at
-        // once; a loop that counted only its skips never spent its budget on
-        // such a page and ran to the wall limit instead (finding 1049, the
-        // page that animates). Waiting still spends it below.
-        const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(current - start);
-        if (spent >= budget) break;
-        auto wait = time_until_next(current);
+        executed += tick(schedule_now());
+        // The page has had the frames it was given: a requestAnimationFrame
+        // callback is no longer work, so an animation that never ends is
+        // painted where it reached instead of keeping the loop alive. What is
+        // still pending at once -- a zero-delay timeout, a MessageChannel
+        // slice -- still runs, as it would in a browser.
+        const bool frames_spent = max_frames && animation_frames_run() - frames_before >= *max_frames;
+        if (!has_pending_tasks(frames_spent)) break;
+        const auto current = schedule_now();
+        auto wait = time_until_next(current, frames_spent);
         if (!wait) break;
-        if (wait->count() <= 0) continue;                // more work is due right now
+        if (wait->count() <= 0) {
+            // Work is due at once, and always will be if the page only ever
+            // re-arms itself that way. The count is of turns, not of
+            // milliseconds, so the place it stops is the same on every machine.
+            if (max_rounds_at_once && ++rounds_at_once > *max_rounds_at_once) break;
+            continue;                                    // more work is due right now
+        }
+        rounds_at_once = 0;
+        const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(current - start);
         if (spent + *wait > budget) break;               // the next timer lies beyond the budget
         skip_time(*wait);
     }

@@ -2,113 +2,136 @@
 
 ## What was wrong
 
-The one-shot host settles a page before it paints it: the page's timers,
-microtasks and animation frames run on a loop whose clock can jump forward,
-and `--virtual-time-budget=MS` (16 ms, one frame, by default) is what bounds
-that settling. `EventLoop::run_until_idle` spent that budget on the time it
-**skipped** — and only on that. A callback that takes longer than the delay it
-was scheduled with leaves the next one due the moment it ends, so the loop
-found `wait == 0`, skipped nothing, and asked again. The budget never
-expended, `spent + wait > budget` was never reached, and the loop ran to its
-100,000-callback cap or to the 10 s wall limit.
+Two things in the settle, and the second was found by the landing session
+after the first fix.
 
-Hextris does exactly that: its frame callback re-arms with
-`requestAnimationFrame` before it draws, and drawing it takes ~38 ms on this
-machine against the 16 ms it asked for. So the engine spent ten seconds
-loading a page whose first frame was ready in a fraction of that — 10,303.3 ms
-in finding 1030's table, ten seconds of *limit* printed as a page load, with
-`stopped` the only thing that kept the ratio out of the report.
+**The settle could not end a page that never went quiet.** `litebird` renders
+a page by running its callbacks until it is idle or until a 16 ms *budget* of
+loop time is spent, then painting. That budget was charged only for the time
+the loop **skipped** forward to the next timer. A frame that draws for 38 ms
+and re-arms `requestAnimationFrame` for 16 ms leaves the next frame already
+due (real time has passed it), so the loop skipped nothing, spent no budget,
+and ran to its 100,000-callback cap or the 10 s wall limit. Hextris did
+exactly that: **10,303.3 ms** of wall limit printed as a page load, in finding
+1030's table.
 
-[finding 1030](../findings/1030-a-page-that-animates-spends-the-wall-limit.md)
-wrote the half that could be seen without changing the engine: the benchmark
-now withholds a ratio it cannot stand behind. This phase is the engine half.
+**The first mend charged the budget against real time, and that cut finite
+work.** Stopping a page after 16 ms of real settling paints a page whose
+callbacks have already taken 16 ms with work still due at once: a chain of
+zero-delay timeouts, a `MessageChannel` slice, a `postMessage` to itself. The
+landing session measured it on 22 everyday pages (Lander, 11 December): **8 of
+them lost** — `timeout-chain-of-30-each-3ms` painted at `0 1 2` where the
+browser and `main` had `0 … 29 done`, `slow-first-frame-then-a-zero-timeout`
+painted as `frame` without its `done`, and so on — and on **4 of the 8 the
+answer was not the same twice** (`0 1`, `0 1 2`, `0 1 2 3` for one page),
+because how far a page gets in 16 ms of real time depends on the machine. A
+reference picture of such a page would pass and fail by turns.
 
 ## What changed
 
-`src/js/EventLoop.cpp`: `run_until_idle` measures the budget against the time
-the loop has spent, not against the time it has skipped. The check is taken
-before the "more work is due right now" branch, so a callback that outlives
-its own delay spends budget like any other. Waiting still spends it: a page
-whose next timer is 200 ms away still ends the settle at 16 ms.
+The settle is now **counted, never timed**, and the loop's timers run on a
+clock that real time cannot move.
 
-`src/main.cpp`: the two limits now say different things. The wall limit keeps
-its line ("the event loop was stopped after 10 s of real time …"); a budget
-that ends the page with work still due says so instead — "the page's callbacks
-were cut off after a budget of 16 ms with work still due; what was painted is
-the frame it had reached". Both are printed only when a callback was due at
-the moment of the stop, so a page with a timer five seconds out says nothing:
-that is the budget working as designed.
+1. **`EventLoop::schedule_now()`**: the clock timers are scheduled and
+   compared on. It is the real clock, except in a one-shot host that skips
+   time (`set_time_skipping`, which `--render-png`, `--dump-dom`,
+   `--run-script` and `--run-js` all set), where it starts where the loop did
+   and moves only by `skip_time`. A callback's own duration therefore cannot
+   make the next timer overdue. `now()` — what `performance.now()`,
+   `Date` and the `requestAnimationFrame` timestamp read — stays real, so
+   `burn(ms)` burns.
+2. **A frame is a timer of its own kind.** `requestAnimationFrame` schedules
+   through `EventLoop::set_animation_frame`, and `turn()` counts those
+   callbacks apart (`animation_frames_run()`). `run_until_idle` takes
+   `max_frames`: once a page has had them, a frame callback is no longer work,
+   so an animation that never ends stops being the reason the loop stays. Work
+   that is due at once — a zero-delay timeout, a `MessageChannel` slice — is
+   still work and still runs, as it does in a browser.
+3. **`max_rounds_at_once`**: how many turns of work that is due at once may
+   run with the loop's clock not moving. A page that only ever re-arms itself
+   at zero delay stops there instead of at the wall limit: 1,024 turns, the
+   same on every machine.
+4. The paint path passes `1` frame and `1,024` turns; `--run-script` and
+   `--run-js` pass neither and behave as they did.
+5. **The lines on standard error say which limit ended the settle** — the wall
+   limit as before, "the page was painted after N animation frame(s)", or
+   "the callbacks were cut off after 1024 turns of work that was due at once".
+   `tools/bench/bench_pages.py` reads them apart: a wall stop is still a page
+   that was not opened and gets no ratio; a counted stop gets its ratio and is
+   named under the table.
 
-`tools/bench/bench_pages.py` reads the two apart. A wall stop is still a page
-that was not opened and gets no ratio; a cut-off is a page that animates, gets
-its ratio, and is named under the table as painted at the first frame it
-reached. Two self-test checks pin the reading (15 in all, `--self-test`).
+## What it is worth
 
-## The numbers
+**The 22 pages Lander generated, by `--dump-dom` (six runs each).** The
+browser is Chromium 158; `main` is `10e357f3`.
 
-`python3 tools/real_pages/capture.py /tmp/real-sites`, then
-`python3 tools/bench/bench_pages.py build/litebird --sites /tmp/real-sites --runs 3`,
-on the tree of this pull request, Chromium 158.0.0, 2 vCPU, 800×600,
-medians of three interleaved runs:
+| | pages that agree with the browser | pages that differ | answers that vary between runs |
+| :--- | ---: | ---: | ---: |
+| `main` | 18 | 4 | 1 |
+| this phase | 19 | 3 | 0 |
+| the first, real-time mend | 14 | 8 | 4 |
 
-| page | HTML | engine | Chromium cold | ratio | Chromium warm |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| `pep-0008` | 121,592 B | 272.7 ms | 587.4 ms | 0.46× | 182.1 ms |
-| `git-add` | 54,503 B | 143.1 ms | 320.6 ms | 0.45× | 150.2 ms |
-| `byte-counter` | 1,202 B | 67.3 ms | 470.3 ms | 0.14× | 147.6 ms |
-| `2048` | 3,988 B | 44.2 ms | 403.4 ms | 0.11× | 171.4 ms |
-| `hextris` | 11,710 B | **349.8 ms** | 1,257.0 ms | **0.28×** | 710.5 ms |
-| `punycode` | 992 B | 68.6 ms | 378.9 ms | 0.18× | 134.4 ms |
+The three that still differ — a picture's `load` in `#log`, a 100 ms timer (both
+outside the 16 ms budget), and a second animation frame — are wrong on `main`
+too, and are not this phase's. The phase **mends one page `main` had wrong**:
+`slow-timeout-then-a-1ms-timeout` says `slow done` where `main` says `slow`,
+because a 1 ms timer set after a 40 ms callback is now 1 ms away in loop time
+rather than 40 ms in the past.
 
-Total **945.7 ms** over six pages, engine floor (a one-paragraph page through
-the same command) **24.4 ms**, median ratio **0.23×**, worst **0.46×**,
-Chromium warm median **160.8 ms**. Hextris's engine runs were 347.0, 349.8 and
-401.6 ms; three runs of the same page through the same command are
-byte-identical PNGs (md5 `77a32c8c…` each time), so the frame that is timed is
-one frame and not whichever one it happened to reach.
+**The pictures**: each page rendered by `--render-png` against the same page
+with its `#log` written out and no script, three runs. `main` agrees on 18 of
+22, this phase on 19, with the same three left over.
 
-A second sample of three runs on the same tree, taken on a busier machine,
-moved every millisecond up by about a tenth and left the ratios where they
-were: Hextris **400.6 ms** against **1,431.2 ms**, **0.28×** again; median
-**0.23×**, worst **0.47×**; floor 28.0 ms.
+**The endless shapes.** A page that logs and re-arms a zero-delay timeout
+forever: `main` stops it at the 10 s wall limit, **10.15 s**, with three
+different answers in three runs; this phase stops it after **1.06 s** at 1,024
+turns, one answer in six runs, and says so. A page whose animation frame burns
+1 ms was already fine on `main` (the frame re-arms 15 ms into the future); the
+one that was not is a frame that outlives its interval.
 
-Two things are honest about that 0.28× and belong beside it:
+**The pages of `make bench-pages`**, medians of three interleaved runs on this
+tree, Chromium 158.0.0, 800×600:
 
-- **Our frame is earlier in the page's own intro.** Both engines paint the
-  Hextris title screen — the wordmark, the hexagon, `HIGH SCORE 0`, the
-  badges — and ours has the wordmark fainter and no "Play!" under the hexagon,
-  because it is the first frame and Chromium's screenshot is taken after the
-  load event, several frames later. The two are not the same paint;
-  `tools/real_pages/` records 0 exact matches in 19 comparable frames.
-- **Chromium's number is mostly Chromium.** It starts a browser per run: its
-  warm median over these pages is 160.8 ms, and Hextris's 710.5 ms warm is the
-  page's own start-up (jQuery, sound, its own layout) plus the screenshot. The
-  engine's 349.8 ms includes its 24.4 ms floor. The ratio is a like-for-like
-  measure of *opening a page in a fresh process*, which is what the target
-  times; it is not a measure of either engine's JavaScript.
+| page | engine | Chromium cold | ratio | warm |
+| :--- | ---: | ---: | ---: | ---: |
+| `pep-0008` | 224.6 ms | 511.2 ms | 0.44× | 193.3 ms |
+| `git-add` | 130.6 ms | 312.7 ms | 0.42× | 132.7 ms |
+| `byte-counter` | 57.0 ms | 427.4 ms | 0.13× | 134.6 ms |
+| `2048` | 41.4 ms | 364.2 ms | 0.11× | 185.9 ms |
+| `hextris` | **295.3 ms** | 1,019.0 ms | **0.29×** | 602.1 ms |
+| `punycode` | 63.1 ms | 356.4 ms | 0.18× | 131.6 ms |
+
+Total **812.0 ms** over six pages, floor **25.5 ms**, median **0.23×**, worst
+**0.44×**. Hextris's PNG is byte-identical across runs (md5 `77a32c8c…`,
+four runs); so are the two endless pages' answers. Both `hextris` and `2048`
+are named under the table as painted at their first frame — `2048` always was
+on `main`, its frame being one inside the budget.
+
+The honest limit of that 0.29× is unchanged from finding 1030: our Hextris
+frame is the title screen *before* its intro has finished (the wordmark is
+fainter; "Play!" is not drawn), Chromium's is taken after the load event, and
+Chromium's number is mostly its own start-up (warm median 160.2 ms).
 
 ## What is still open
 
-Hextris is now timed, but a page that animates is still timed only to its
-first frame: a benchmark of *steady-state* animation (frames per second, the
-cost of one more frame) does not exist, and there is no flag that asks for N
-frames — the budget is what stops the page, so `--virtual-time-budget` is both
-the settle time and the paint deadline. A per-stage split (parse,
-style, layout, paint, PNG) would say which part of a page's milliseconds is
-which; today the target reports the whole and the floor. There is still no CI
-gate on the ratios.
+A page that animates is timed to its first frame and no further: there is no
+steady-state measurement (frames per second, the cost of one more frame) and no
+flag for a number of frames. A picture's `load` before the budget, a timer
+beyond the budget, and a second frame are still not waited for — on `main` as
+here. A per-stage split (parse, style, layout, paint, PNG) would say where a
+page's milliseconds go. There is no CI gate on the ratios.
 
 ## Reproduce
 
 ```
 make -j2 all
-python3 tools/real_pages/capture.py /tmp/real-sites
-python3 tools/bench/bench_pages.py build/litebird --sites /tmp/real-sites --runs 3 --only hextris
+python3 tools/real_pages/capture.py build/real-pages
+python3 tools/bench/bench_pages.py build/litebird --sites build/real-pages --runs 3 --only hextris
 ```
 
-prints `hextris 11710 349.8ms 1257.0ms 0.28x` and, under the table, "painted at
-the first frame it reached, with callbacks still due: hextris". On `main`
-before this phase the same command prints `stopped` and the engine's wall-limit
-line after **10,303.3 ms**. The suite,
-`make suite SUITE=tests/suites/1049-a-page-that-animates-is-painted-at-its-first-frame.cpp`,
-fails on `main` at `executed >= 1 && executed <= 3` and passes here.
+prints `hextris 11710 295.3ms 1019.0ms 0.29x` and "painted at the first frame it
+reached, the animation not run further: hextris"; three runs write one PNG.
+`make suite SUITE=tests/suites/1049-a-page-that-animates-is-painted-at-its-first-frame.cpp`
+checks the counted limits without an engine: one frame whatever the machine,
+zero-delay work behind that frame kept, 40 turns of chain finished, an endless
+chain stopped at the same turn twice, and a 100 ms timer still not run.

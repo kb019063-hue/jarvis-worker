@@ -32,10 +32,11 @@ Chromium did, cold. It does **not** say the page looks the same: this target
 times painting, it does not grade pixels, and `tools/real_pages/` records that
 the engine's frames are not pixel-identical to the reference's.
 
-A page that animates is painted at the first frame it reaches: the engine's
-settle budget is time, so a page whose frame outlives the 16 ms it re-arms for
-is stopped with callbacks still due, says so on stderr, and is named under the
-table. Its number is that frame against Chromium's screenshot after the load
+A page that animates is painted at the first frame it reaches: the engine gives
+a page one animation frame and 1024 turns of work that is due at once, both
+counted rather than timed, so the page stops at the same place on a slow
+machine and a fast one. It says which limit ended it on stderr, and is named
+under the table. Its number is that frame against Chromium's screenshot after the load
 event, which is a few frames later in the same intro -- a comparison of opening
 a page, not of the same paint. A page the engine's 10 s *wall* limit stops is
 different: it was never opened, and gets no ratio.
@@ -183,14 +184,17 @@ def chromium_run(node: str, reference: Path, url: str, runs: int, out_dir: Path,
 # is reported -- and named in a line of its own, because it is a first frame
 # and not a load the page had finished.
 WALL_STOP = "the event loop was stopped after"
-CUT_OFF = "the page's callbacks were cut off"
+# The two lines a settle that ran out of the work it was given says: one
+# animation frame's worth (a page that animates) and 1024 turns of work that is
+# due at once (a page that never yields).
+CUT_OFF = ("the page was painted after", "the page's callbacks were cut off")
 
 
 def engine_end(stderr: str) -> str:
-    """Which of the engine's two limits ended a run: `wall`, `cut-off` or neither."""
+    """Which of the engine's limits ended a run: `wall`, `cut-off` or neither."""
     if WALL_STOP in stderr:
         return "wall"
-    if CUT_OFF in stderr:
+    if any(line in stderr for line in CUT_OFF):
         return "cut-off"
     return ""
 
@@ -254,8 +258,10 @@ def self_test() -> int:
         failures.append("a page the wall limit stopped fails the gate")
     if not gate_problems([], 1.5):
         failures.append("a gate over an empty table fails")
-    if engine_end("litebird: the page's callbacks were cut off after 16 ms of virtual time") != "cut-off":
-        failures.append("a cut-off line is read as a first frame, not as a wall stop")
+    if engine_end("litebird: the page's callbacks were cut off after 1024 turns") != "cut-off":
+        failures.append("a turn-limit line is read as a page that never yields, not as a wall stop")
+    if engine_end("litebird: the page was painted after 1 animation frame(s)") != "cut-off":
+        failures.append("a frame-limit line is read as a first frame, not as a wall stop")
     if engine_end("litebird: the event loop was stopped after 10 s of real time") != "wall":
         failures.append("a wall-limit line is read as a wall stop")
     if engine_end("") != "":
@@ -264,7 +270,7 @@ def self_test() -> int:
         print(f"FAIL: {line}", file=sys.stderr)
     if failures:
         return 1
-    print("self-test: 15 checks pass")
+    print("self-test: 16 checks pass")
     return 0
 
 
@@ -444,7 +450,7 @@ def main() -> int:
             print(f"not compared (the engine's 10 s wall limit stopped them): {', '.join(stopped)}")
         cut_off = [r["page"] for r in rows if r["engine_callbacks_cut_off"]]
         if cut_off:
-            print(f"painted at the first frame it reached, with callbacks still due: {', '.join(cut_off)}")
+            print(f"painted at the first frame it reached, the animation not run further: {', '.join(cut_off)}")
         partial = [r for r in rows if r["ratio"] and not r["comparison_complete"]]
         if partial:
             print(f"* the ratio is over fewer than the {args.runs} Chromium samples asked for")

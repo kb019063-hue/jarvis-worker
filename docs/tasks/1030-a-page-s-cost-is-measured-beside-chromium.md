@@ -11,33 +11,35 @@ bytes are served to Chromium 158 from a loopback server, timed cold (a fresh
 browser process per run, as the engine is) and warm (one browser, a fresh page
 per run, for context only). Medians of three interleaved runs on
 the tree of Phase 1049, which is also where Hextris stopped being a page the
-engine could not time at all: the settle budget now ends a page that animates
-at the frame it reached instead of at the 10 s wall limit
+engine could not time at all: a page is given one animation frame and 1,024
+turns of work that is due at once, both counted rather than timed, instead of
+running to the 10 s wall limit
 ([phase](../phases/1049-a-page-that-animates-is-painted-at-its-first-frame.md),
 [finding](../findings/1049-the-settle-budget-was-spent-only-by-waiting.md)).
 
 | page | HTML | engine | Chromium cold | ratio | Chromium warm |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `pep-0008` | 121,592 B | 272.7 ms | 587.4 ms | 0.46× | 182.1 ms |
-| `git-add` | 54,503 B | 143.1 ms | 320.6 ms | 0.45× | 150.2 ms |
-| `byte-counter` | 1,202 B | 67.3 ms | 470.3 ms | 0.14× | 147.6 ms |
-| `2048` | 3,988 B | 44.2 ms | 403.4 ms | 0.11× | 171.4 ms |
-| `hextris` | 11,710 B | 349.8 ms | 1,257.0 ms | 0.28× | 710.5 ms |
-| `punycode` | 992 B | 68.6 ms | 378.9 ms | 0.18× | 134.4 ms |
+| `pep-0008` | 121,592 B | 224.6 ms | 511.2 ms | 0.44× | 193.3 ms |
+| `git-add` | 54,503 B | 130.6 ms | 312.7 ms | 0.42× | 132.7 ms |
+| `byte-counter` | 1,202 B | 57.0 ms | 427.4 ms | 0.13× | 134.6 ms |
+| `2048` | 3,988 B | 41.4 ms | 364.2 ms | 0.11× | 185.9 ms |
+| `hextris` | 11,710 B | 295.3 ms | 1,019.0 ms | 0.29× | 602.1 ms |
+| `punycode` | 992 B | 63.1 ms | 356.4 ms | 0.18× | 131.6 ms |
 
 The engine's own floor — a one-paragraph page through the same command — is
-**24.4 ms**, so most of a small page's number is the process, not the page.
-Chromium's warm median over the six pages is **160.8 ms**; the
+**25.5 ms**, so most of a small page's number is the process, not the page.
+Chromium's warm median over the six pages is **160.2 ms**; the
 difference between a page's cold and warm numbers is the browser's start-up,
 not the page's work. The ratios are **not** a claim that the frames agree:
 `tools/real_pages/` records 0 exact matches in 19 comparable frames, and this
 target times painting, it does not grade pixels.
 
 **Still open:** a page that animates is timed to its **first frame** and no
-further. Hextris is painted after 349.8 ms and named under the table as painted
-with callbacks still due; a steady-state measurement (frames per second, the
-cost of one more frame) does not exist, and there is no mode that runs a page
-for a number of frames. The first frame is also earlier in a page's own intro
+further. Hextris is painted after 295.3 ms, once per run the same picture, and
+named under the table as painted at the first frame it reached — as is 2048,
+whose frame was always the only one inside the budget. A steady-state
+measurement (frames per second, the cost of one more frame) does not exist, and
+there is no mode that runs a page for a number of frames. The first frame is also earlier in a page's own intro
 than Chromium's post-load screenshot — the Hextris wordmark is fainter and its
 "Play!" is not drawn yet — so a reader must not read the 0.28× as the same
 paint. A per-stage split (parse, style, layout, paint, PNG) would say which

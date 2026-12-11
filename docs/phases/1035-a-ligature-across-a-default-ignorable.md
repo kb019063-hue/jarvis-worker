@@ -111,15 +111,15 @@ UAX #9 RTL/`U+2067` bidi runs.
 ## Verification
 
 All checks below ran on the current workspace merged onto `origin/main` at
-`dfa8f4d9` (after `#1032`):
+`10e357f38` (including `#1032` and `#1003`):
 
 - `make -j"$(nproc)"`: exited `0`.
-- `make test`: **969/969** engine test suites passed plus **114/114**
+- `make test`: **973/973** engine test suites passed plus **114/114**
   cross-origin checks.
 - `ASAN_OPTIONS=detect_leaks=0 python3 tools/ci/one_suite.py ./build-asan/test_suite ...`:
   passed cleanly under AddressSanitizer + UndefinedBehaviorSanitizer across
-  12 suites (`1035`, `1032`, `417`, `467`, `468`, `796`, `871`, `888`, `890`,
-  `912`, `977`, `1034`).
+  13 suites (`1035`, `1032`, `888`, `1003`, `417`, `467`, `468`, `796`, `871`,
+  `890`, `912`, `977`, `1034`).
 - `make shaping-oracle-self-test`: passed.
 - `make bidi-conformance`: **861,948/861,948** (`100.0%`).
 - `make render-conformance`: **77/78** + **41/41** reftests (exact ledger),
@@ -133,12 +133,12 @@ All checks below ran on the current workspace merged onto `origin/main` at
 - `make js-conformance dom-conformance url-conformance xml-conformance`:
   `js` **1,154/1,158** (`99.7%`); `dom` **678/678** (`100.0%`); `url`
   **1,188/1,188** (`100.0%`); `xml` **1,718/1,718** (`100.0%`).
-- Chromium 158 comparison (`tools/watch/try.sh`) against `origin/main` (`dfa8f4d9`):
+- Chromium 158 comparison (`tools/watch/try.sh`) against `origin/main` (`10e357f38`):
   - `lig` (18,460 lines): **10,342** differing on `main`, **9,563** with #1035
     (**779 mended, LOST 0**).
   - `font` (20,970 lines): **4,602** differing on `main`, **4,524** with #1035
     (**78 mended, LOST 0**).
-  - `fsh2` (57,873 lines): **9,156** differing on `main`, **8,796** with #1035
+  - `fsh2` (57,873 lines): **9,122** differing on `main`, **8,762** with #1035
     (**360 mended, LOST 0**).
   - `sup_lig` (66-line probe for `font-variant-ligatures` / `font-feature-settings`
     / `font-kerning` / `font-variant`): **40** differing on `main`, **37**

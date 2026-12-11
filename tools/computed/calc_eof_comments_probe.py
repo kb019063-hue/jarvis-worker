@@ -3,6 +3,7 @@
 declaration: what rules there are, their text, what two boxes compute; (2) `!important` after an escaped parenthesis,
 through every door a declaration comes in by. python3 gen_eofc.py; tools/watch/try.sh /path/eofc"""
 import json
+import sys
 # (property, token, token, what the browser does): 'two' = two tokens, a value; 'not' = not a value (joined, it would be one)
 PAIRS = [('margin', '1px', '2px', 'two'), ('padding', '1px', '2px', 'two'), ('margin', '3px', '4px 5px', 'two'), ('font', '12px', 'serif', 'two'), ('border', '1px', 'solid', 'two'),
          ('outline', '2px', 'solid', 'two'), ('font-family', 'a', 'b', 'two'), ('flex', '1', '2', 'two'), ('columns', '2', '100px', 'two'), ('border-radius', '1px', '2px', 'two'),
@@ -16,6 +17,11 @@ FORMS = [('the last rule', '#t { @D@'), ('closed', '#t { @D@ }'), ('a rule befor
          ('a declaration after it', '#t { @D@; min-height: 7px'), ('a declaration before it', '#t { min-height: 7px; @D@'), ('important', '#t { @D@ !important'), ('a semicolon', '#t { @D@;'),
          ('a newline', '#t { @D@\n'), ('a comment left open', '#t { @D@ /* open'), ('in @layer', '@layer a { #t { @D@'), ('in @supports', '@supports (display: block) { #t { @D@'),
          ('in @media, closed', '@media all { #t { @D@ } }')]
+if '--wide' in sys.argv:
+    PAIRS += [('margin', '1px', '-2px', 'two'), ('content', '"a/**/b"', '"c"', 'two'),
+              ('background-image', 'url(a/**/b)', '', 'two'), ('font-family', 'a', '"b"', 'two'),
+              ('width', 'calc(1px +', '2px)', 'two'), ('width', 'calc(1px+', '2px)', 'not')]
+    NAMES += [('wid/*:*/th', '5px'), ('/*:*/width', '5px')]
 sheets = []
 for p, a, b, kind in PAIRS:
     for c in ('/**/', '/* ; */', '/* } */', ' /**/ '):
@@ -29,6 +35,13 @@ for n, v in NAMES:
 BANG = [('font-family', 'a\\(b'), ('--x', 'a\\(b'), ('--x', '\\('), ('background-image', 'url(a\\(b)'), ('content', 'counter(a\\()'), ('animation-name', 'a\\('), ('grid-area', 'a\\('),
         ('counter-reset', 'a\\( 2'), ('will-change', 'a\\('), ('transition-property', 'a\\('), ('font-family', 'a\\(b\\)'), ('font-family', 'a\\)b'), ('--x', '(a)'), ('--x', 'a\\28 b'),
         ('font-family', 'a\\28 b'), ('width', '5px'), ('content', '"("'), ('content', '"\\\\("'), ('--x', '"a" \\('), ('font-family', '\\(')]
+if '--wide' in sys.argv:
+    BANG += [('--x', v) for v in (r'a\(b\)', r'a\\(b)', r'a\29 b',
+             '"unclosed (', '"closed ("', 'var(--x, (a))', 'var(--x, (a)',
+             'calc(1px + 2px)', 'calc(1px + 2px', r'url(a\(b)',
+             'url("(")', '/* ( */ a', 'a /* ( */', '"!important"')]
+    BANG += [('width', v) for v in ('calc(1px + 2px)', 'calc(1px + 2px',
+             r'c\61 lc(1px + \2b 2px', r'c\61 lc(1px + \2b 2px)')]
 open('eofc.html', 'w').write('<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}</style></head><body><div id="host" style="width:400px;font-size:16px;--u:8px"></div></body></html>\n')
 open('eofc.js', 'w').write('function OUT(s) { console.log(s); }\nvar SHEETS = ' + json.dumps(sheets) + ';\nvar BANG = ' + json.dumps(BANG) + r''';
 var READ = ["width", "height", "min-height", "margin-top", "margin-right", "margin-left", "padding-top", "padding-left", "top", "left", "color", "content", "transform", "font-size", "font-family", "line-height", "opacity", "z-index", "display",

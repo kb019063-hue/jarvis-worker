@@ -1,4 +1,4 @@
-import json,html
+import json,html,sys
 from pathlib import Path
 vals = []
 for f in ('calc','CALC','c\\61 lc','min','max','clamp'):
@@ -6,6 +6,12 @@ for f in ('calc','CALC','c\\61 lc','min','max','clamp'):
   for sep in (' + ',' - ',' * ',' / ','/**/+/**/',' +/**/ ',' + \\2b '):
    vals.append(f+'('+a+sep+'2px')
 vals += ['calc(1px + var(--x, 2px', 'calc(1px + var(--missing, 2px', 'calc(1px + (2px', 'calc(1px + [2px', 'calc(1px + {2px', 'calc(1px + "2px', 'calc(1px + /* unterminated', 'calc(1px + 2px !important', 'calc(1px + 2px; color: red']
+if '--closed' in sys.argv:
+ vals = [v + ')' for v in vals]
+ vals += ['calc(1px + 2px)', 'calc(+1px)', 'calc( + 1px)', 'calc(1px + -2px)',
+          r'c\61 lc(1px + \2b 2px)', r'calc(1px + \2b 2px)',
+          'calc(1px/**/+/**/2px)', 'calc(1px +/**/2px)',
+          'calc(1px + var(--x, 2px))', 'calc((1px + 2px))']
 props=['width','margin-left','opacity','font-size','padding-left'];cases=[dict(v=v,prop=x) for x in props for v in vals];p=Path('.');h=['<!doctype html><html><head><style>body{--x:5px;--empty:;font-size:16px}</style>']
 for i,c in enumerate(cases):h.append('<style id="s%d">#e%d{%s:%s</style>'%(i,i,c['prop'],html.escape(c['v'])))
 h.append('</head><body>')

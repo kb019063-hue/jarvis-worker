@@ -622,6 +622,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_family = fs.font_family;
                 cmd.font_italic = fs.font_style != FontStyle::Normal;
                 cmd.font_kerning = fs.kerning_enabled();
+                cmd.font_ligatures = fs.ligature_flags();
                 cmd.is_rtl_visual = frag.is_rtl_visual;
                 out.push_back(std::move(cmd));
             }
@@ -646,6 +647,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_family = s.font_family;
                 cmd.font_italic = s.font_style != FontStyle::Normal;
                 cmd.font_kerning = s.kerning_enabled();
+                cmd.font_ligatures = s.ligature_flags();
                 out.push_back(std::move(cmd));
             }
         } else if (!box->text.empty()) {
@@ -658,6 +660,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
             cmd.font_family = s.font_family;
             cmd.font_italic = s.font_style != FontStyle::Normal;
             cmd.font_kerning = s.kerning_enabled();
+            cmd.font_ligatures = s.ligature_flags();
             out.push_back(std::move(cmd));
         }
         return;
@@ -1265,6 +1268,7 @@ if (!box->line_boxes.empty()) {
                 text_cmd.font_family = fs.font_family;
                 text_cmd.font_italic = fs.font_style != FontStyle::Normal;
                 text_cmd.font_kerning = fs.kerning_enabled();
+                text_cmd.font_ligatures = fs.ligature_flags();
                 text_cmd.is_rtl_visual = frag.is_rtl_visual;
                 list.add(text_cmd);
             }
@@ -1314,6 +1318,7 @@ if (box->box_type == BoxType::TextNode) {
             cmd.font_family = s.font_family;
             cmd.font_italic = s.font_style != FontStyle::Normal;
             cmd.font_kerning = s.kerning_enabled();
+            cmd.font_ligatures = s.ligature_flags();
             list.add(cmd);
             // A text node outside an inline formatting context used to get no
             // decoration at all; it is one line, so the line is the node's.
@@ -1329,7 +1334,8 @@ if (box->box_type == BoxType::TextNode) {
         cmd.font_weight = s.font_weight;
         cmd.font_family = s.font_family;
         cmd.font_italic = s.font_style != FontStyle::Normal;
-            cmd.font_kerning = s.kerning_enabled();
+        cmd.font_kerning = s.kerning_enabled();
+        cmd.font_ligatures = s.ligature_flags();
         list.add(cmd);
         emit_text_decoration(
             s,

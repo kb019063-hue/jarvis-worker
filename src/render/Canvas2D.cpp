@@ -1,6 +1,7 @@
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/render/FontRenderer.hpp"
+#include "litebird/text/Bidi.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/Node.hpp"
 #include "litebird/dom/Document.hpp"
@@ -796,17 +797,171 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     const bool kern = font_kerning == "none" ? false
         : font_kerning == "normal" ? true
         : text_rendering != "optimizeSpeed";
-    // `visual_rtl` is deliberately left at its default `true` and is *not* driven
-    // by `direction`. Before Phase 417 the shaper already ordered RTL **script**
-    // runs (Hebrew, Arabic) visually, whatever the context said; passing
-    // `direction` through would have turned that ordering off for every page that
-    // had not set `direction`, which is all of them. `direction` is an inline
-    // direction for `start`/`end`, not a switch for the script's own ordering.
-    std::vector<FontRenderer::ShapedGlyph> shaped =
-        (size_px > 0.0f && !text.empty())
-            ? FontRenderer::instance().shape_text(text, size_px, parsed.weight, parsed.family, italic,
-                                                  kern, true, false, width_class)
-            : std::vector<FontRenderer::ShapedGlyph>{};
+    // Canvas plain text breaks shaping runs on Blink's
+    // `TreatAsZeroWidthSpaceInComplexScript` set (`00AD`, `180E`, `200B`, `200E`,
+    // `200F`, `202A..202E`, `FEFF`) and on UAX #9 bidi run boundaries when
+    // RTL characters or `U+2067` (RLI) are present (`A\u2066B`, `A\u2068B`,
+    // `A\u2069B` stay in one LTR run, while `A\u2067B` and `\u0644\u2066\u0627`
+    // split). Standalone RTL script runs still shape logically and reorder
+    // clusters visually regardless of `ctx.direction` (`417`).
+    auto shape_canvas_runs = [&]() -> std::vector<FontRenderer::ShapedGlyph> {
+        if (size_px <= 0.0f || text.empty()) return {};
+        auto is_canvas_run_separator = [](uint32_t cp) {
+            return cp == 0x00ADu || cp == 0x180Eu || cp == 0x200Bu ||
+                   cp == 0x200Eu || cp == 0x200Fu ||
+                   (cp >= 0x202Au && cp <= 0x202Eu) || cp == 0xFEFFu;
+        };
+        std::u32string cps;
+        std::vector<uint32_t> byte_starts;
+        std::vector<uint32_t> byte_ends;
+        cps.reserve(text.size());
+        byte_starts.reserve(text.size());
+        byte_ends.reserve(text.size());
+        bool has_non_ascii = false;
+        bool has_sep = false;
+        bool has_rli = false;
+        for (std::size_t pos = 0; pos < text.size();) {
+            const uint32_t start_off = static_cast<uint32_t>(pos);
+            const unsigned char lead = static_cast<unsigned char>(text[pos]);
+            uint32_t cp = lead;
+            std::size_t extra = 0;
+            if (lead >= 0xF0) { cp = lead & 0x07u; extra = 3; }
+            else if (lead >= 0xE0) { cp = lead & 0x0Fu; extra = 2; }
+            else if (lead >= 0xC0) { cp = lead & 0x1Fu; extra = 1; }
+            for (std::size_t k = 0; k < extra && pos + 1 < text.size(); ++k) {
+                cp = (cp << 6) | (static_cast<unsigned char>(text[++pos]) & 0x3Fu);
+            }
+            ++pos;
+            if (cp >= 0x80u) has_non_ascii = true;
+            if (is_canvas_run_separator(cp)) has_sep = true;
+            if (cp == 0x2067u) has_rli = true;
+            cps.push_back(static_cast<char32_t>(cp));
+            byte_starts.push_back(start_off);
+            byte_ends.push_back(static_cast<uint32_t>(pos));
+        }
+        if (!has_non_ascii && !has_sep) {
+            return FontRenderer::instance().shape_text(
+                text, size_px, parsed.weight, parsed.family, italic, kern, true, false, width_class);
+        }
+
+        const int base_level = text_direction_is_rtl() ? 1 : 0;
+        const BidiParagraph para = bidi_paragraph(cps, base_level, base_level);
+        bool use_bidi_runs = has_rli;
+        if (!use_bidi_runs) {
+            for (std::size_t k = 0; k < cps.size(); ++k) {
+                if (!para.removed[k] && (para.levels[k] % 2 == 1)) {
+                    use_bidi_runs = true;
+                    break;
+                }
+            }
+        }
+
+        struct CanvasRun {
+            std::size_t start_cp;
+            std::size_t end_cp;
+            uint8_t level;
+        };
+        std::vector<CanvasRun> runs;
+        if (!use_bidi_runs) {
+            std::size_t seg_start = 0;
+            while (seg_start < cps.size()) {
+                while (seg_start < cps.size() && is_canvas_run_separator(cps[seg_start])) ++seg_start;
+                if (seg_start >= cps.size()) break;
+                std::size_t seg_end = seg_start + 1u;
+                while (seg_end < cps.size() && !is_canvas_run_separator(cps[seg_end])) ++seg_end;
+                runs.push_back(CanvasRun{seg_start, seg_end, 0u});
+                seg_start = seg_end;
+            }
+        } else {
+            std::size_t idx = 0;
+            while (idx < cps.size()) {
+                while (idx < cps.size() && is_canvas_run_separator(cps[idx])) ++idx;
+                if (idx >= cps.size()) break;
+                uint8_t run_level = para.removed[idx] ? static_cast<uint8_t>(para.base_level) : para.levels[idx];
+                bool have_level = !para.removed[idx];
+                const std::size_t run_start = idx;
+                ++idx;
+                while (idx < cps.size() && !is_canvas_run_separator(cps[idx])) {
+                    if (!para.removed[idx]) {
+                        if (!have_level) {
+                            run_level = para.levels[idx];
+                            have_level = true;
+                        } else if (para.levels[idx] != run_level) {
+                            break;
+                        }
+                    }
+                    ++idx;
+                }
+                runs.push_back(CanvasRun{run_start, idx, run_level});
+            }
+            if (runs.size() > 1u) {
+                uint8_t max_level = 0;
+                uint8_t min_odd = 255;
+                for (const CanvasRun& r : runs) {
+                    max_level = std::max(max_level, r.level);
+                    if (r.level % 2 == 1) min_odd = std::min(min_odd, r.level);
+                }
+                if (min_odd <= max_level) {
+                    for (uint8_t lv = max_level; lv >= min_odd; --lv) {
+                        std::size_t i = 0;
+                        while (i < runs.size()) {
+                            if (runs[i].level < lv) {
+                                ++i;
+                                continue;
+                            }
+                            std::size_t j = i + 1u;
+                            while (j < runs.size() && runs[j].level >= lv) ++j;
+                            std::reverse(runs.begin() + static_cast<std::ptrdiff_t>(i),
+                                         runs.begin() + static_cast<std::ptrdiff_t>(j));
+                            i = j;
+                        }
+                    }
+                }
+            }
+        }
+
+        auto shape_canvas_run = [&](std::size_t cp0, std::size_t cp1, uint32_t b0, uint32_t b1,
+                                  bool vis_rtl) -> std::vector<FontRenderer::ShapedGlyph> {
+            if (!vis_rtl) {
+                const std::string_view slice(text.data() + b0, b1 - b0);
+                return FontRenderer::instance().shape_text(
+                    slice, size_px, parsed.weight, parsed.family, italic, kern, false, false,
+                    width_class);
+            }
+            // Bidi odd-level runs pass codepoints in visual (reversed) order with
+            // `pre_reversed=true` so FontRenderer restores logical order for RTL
+            // scripts while breaking logical ligatures across RTL overrides (`RLO`).
+            std::string rev;
+            rev.reserve(b1 - b0);
+            for (std::size_t idx = cp1; idx > cp0; --idx) {
+                const std::size_t ci = idx - 1u;
+                rev.append(text.data() + byte_starts[ci], byte_ends[ci] - byte_starts[ci]);
+            }
+            return FontRenderer::instance().shape_text(
+                rev, size_px, parsed.weight, parsed.family, italic, kern, true, true, width_class);
+        };
+
+        if (runs.size() == 1u && runs[0].start_cp == 0u && runs[0].end_cp == cps.size()) {
+            const bool vis_rtl = (runs[0].level % 2 == 1);
+            return shape_canvas_run(0u, cps.size(), 0u, static_cast<uint32_t>(text.size()), vis_rtl);
+        }
+
+        std::vector<FontRenderer::ShapedGlyph> combined;
+        for (const CanvasRun& r : runs) {
+            const uint32_t b0 = byte_starts[r.start_cp];
+            const uint32_t b1 = byte_ends[r.end_cp - 1u];
+            const bool vis_rtl = (r.level % 2 == 1);
+            std::vector<FontRenderer::ShapedGlyph> part =
+                shape_canvas_run(r.start_cp, r.end_cp, b0, b1, vis_rtl);
+            for (FontRenderer::ShapedGlyph& sg : part) {
+                if (!vis_rtl) sg.cluster += b0;
+                else sg.cluster = b0;
+                combined.push_back(std::move(sg));
+            }
+        }
+        return combined;
+    };
+    std::vector<FontRenderer::ShapedGlyph> shaped = shape_canvas_runs();
     // And the spacing, after shaping and before anything is measured: one call
     // for both, which is what keeps `measureText` and the painter in step.
     apply_text_spacing(shaped, text, letter_spacing_px, word_spacing_px);

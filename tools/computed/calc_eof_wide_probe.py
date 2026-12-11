@@ -6,7 +6,13 @@ for f in ('calc','CALC','c\\61 lc','min','max','clamp'):
   for sep in (' + ',' - ',' * ',' / ','/**/+/**/',' +/**/ ',' + \\2b '):
    vals.append(f+'('+a+sep+'2px')
 vals += ['calc(1px + var(--x, 2px', 'calc(1px + var(--missing, 2px', 'calc(1px + (2px', 'calc(1px + [2px', 'calc(1px + {2px', 'calc(1px + "2px', 'calc(1px + /* unterminated', 'calc(1px + 2px !important', 'calc(1px + 2px; color: red']
-if '--closed' in sys.argv:
+if '--vars' in sys.argv:
+ vals = [f + '(' + operand for f in ('calc', 'CALC', r'c\61 lc') for operand in (
+     'var(--x)', 'var(--missing, 2px)', '1px + var(--x)', '1px + var(--missing, 2px)',
+     '1px + var(--missing, calc(2px + 3px))', '1px + var(--x) + 2px',
+     r'1px + var(--x, \32 px)', '1px + var(--x, 2px', 'var(--x, /*comment*/ 2px)',
+     'var(--x, [a])', 'var(--x, {a})', 'var(--x, "a")', 'var(--x, 2px) !important')]
+elif '--closed' in sys.argv:
  vals = [v + ')' for v in vals]
  vals += ['calc(1px + 2px)', 'calc(+1px)', 'calc( + 1px)', 'calc(1px + -2px)',
           r'c\61 lc(1px + \2b 2px)', r'calc(1px + \2b 2px)',

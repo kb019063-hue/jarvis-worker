@@ -1317,9 +1317,11 @@ JsValue document_response(Realm& r, const RequestState& state) {
     if (html) {
         // Scripts in a document made this way never run.
         std::string resolved_cs;
-        const std::string html_utf8 = HtmlParser::decode_bytes(state.response.bytes, charset, "UTF-8", &resolved_cs);
-        document = HtmlParser::parse(html_utf8, false);
+        bool encoding_certain = false;
+        document = HtmlParser::parse_document_bytes(state.response.bytes, charset, "UTF-8", false, &resolved_cs,
+                                                    &encoding_certain);
         document->set_character_set(resolved_cs);
+        document->set_encoding_confidence_certain(encoding_certain);
         for (const auto& child : document->children()) child->set_owner_document(document);
     } else {
         std::string utf8, encoding;
@@ -3230,9 +3232,12 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
                 }
             }
             std::string resolved_cs;
-            const std::string html_text = HtmlParser::decode_bytes(resp.body, charset_label, fallback_cs, &resolved_cs);
+            bool encoding_certain = false;
+            const std::string html_text = HtmlParser::decode_bytes(resp.body, charset_label, fallback_cs,
+                                                                   &resolved_cs, &encoding_certain);
             new_doc->set_character_set(resolved_cs);
-            child_interp->load_page(html_text, sandbox.allow_scripts);
+            new_doc->set_encoding_confidence_certain(encoding_certain);
+            child_interp->load_page(html_text, sandbox.allow_scripts, nullptr, &resp.body, charset_label);
         }
         child_interp->notify_document_loaded();
     });

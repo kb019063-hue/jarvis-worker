@@ -59,6 +59,18 @@ its own (in the browser it is on each event); `EventTarget.prototype` has
 `MouseEvent.prototype` 22 of 26, `KeyboardEvent.prototype` 17 of 18,
 `DOMException.prototype` 26 of 29, `ImageData.prototype` 5 of 6.
 
+**The event half is done in Phase 1050** ([phase](../phases/1050-the-event-interfaces-keep-their-members.md),
+[finding](../findings/1050-two-doors-for-one-value-and-four-missing-names.md)),
+measured against Chromium 158: `isTrusted` is off `Event.prototype` (22 names,
+the browser's 22), `MessageEvent.prototype` is 8 of 8 (`initMessageEvent`,
+`userActivation`), `UIEvent.prototype` 7 of 7 (`pseudoTarget`,
+`sourceCapabilities`), `MouseEvent.prototype` 24 of 26 (`fromElement`,
+`toElement`), `KeyboardEvent.prototype` 17 of 18 (`initKeyboardEvent` still
+open), `EventTarget.prototype` 4 of 5 (`when` still open),
+`DOMException.prototype` 26 of 29 and `ImageData.prototype` 5 of 6 —
+the last two in `src/js/DomBindings.cpp`, which #924 and #1024 already
+change, so they were not done in passing.
+
 Beside it, eight lines about a canvas that are wrong on `main` and with
 #1001: a `for … in` over a context finds 68 names (the browser 74);
 `getContext('bitmaprenderer')` is `null`; a context has no

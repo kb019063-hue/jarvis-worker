@@ -192,7 +192,12 @@ recorded on the branch) and the three fixes above:
 - `check_suites.py`: 0. `check_docs.py --base origin/main`: 0 (the clone is complete now, so
   `origin/main` shares the branch's base). `make check-numbers`: 0 (the README's computed-style row
   says 2 disagree, the ledger's count, and the merge kept `main`'s other rows).
-- ASan and fuzz: see the last line of this section.
+- `make -j2 asan-suite SUITE=tests/suites/1010-var-is-answered-as-substituted.cpp`: PASSED, no
+  sanitizer report. `make asan-fuzz` (the fuzz parts with the sanitizer build, run alone): exit 0,
+  0 findings in the parser (400 mutations), the pipeline (400 runs), the XML fuzz (600 mutations of
+  3,074 documents) and the network fuzz (57 curated, 150 mutations).
+- CI on `62376595` (the code of this phase, before this record): every job that ran passed; the
+  sanitizer jobs are CI's own and were skipped in that run.
 
 ## Status of the row
 

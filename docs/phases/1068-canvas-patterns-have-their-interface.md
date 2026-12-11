@@ -1,4 +1,4 @@
-# Phase 1068 (WIP): CanvasPattern objects have their interface
+# Phase 1068: CanvasPattern objects have their interface
 
 ## What was wrong
 
@@ -10,20 +10,22 @@ Baseline is `f5b9dbd3c415947c50e886871badd756f3a47916`.
 
 ## What changed
 
-Engine/suite source `ad034414` installs the nonconstructible realm-local
+Engine/suite source `ef8920bf` installs the nonconstructible realm-local
 interface, prototype/tag/method descriptors, intrinsic nonserializable host
 state, and a shared receiver-checked method using the existing native pattern
 payload. Window, documentless globals and classic/module-worker `self` expose
 it. Matrix dictionaries read/convert members in WebIDL order, validate aliases,
 and commit only after conversion. Unrestricted doubles saturate at the float
-renderer boundary. Source/repetition factory behavior is unchanged.
+renderer boundary; NaN narrows to zero after unrestricted alias validation. Source/repetition factory behavior is unchanged.
 
 A bounded pattern-nearest-sampling repair is necessary: wrap floating tile
 coordinates before narrowing to integer texels, avoiding out-of-range casts.
 A repeated axis that overflows through finite inverse coefficients stays on
 its seam without discarding the other finite axis. NaN inverse matrices
-produce transparent samples. Filtering, mip selection, compositing, general
-matrix inversion and non-repeating edge behavior are unchanged.
+produce transparent samples. A zero-determinant pattern is transparent instead
+of falling through the general inverse identity fallback. Filtering, mip
+selection, compositing, general matrix inversion and non-repeating edge
+behavior are otherwise unchanged.
 
 The initial native regression genuinely failed on the missing constructor,
 then passed. Expanded coverage includes shape/brands, all repetitions,
@@ -45,8 +47,24 @@ The native suite now guards those edge samples.
 The remaining **12 Chromium disagreements** are exactly equidistant
 nearest-neighbour choices under shear `{c:1}`:
 `matrix/{0,1,2}/10/pixel/{11,12,13,14}` in `1068-matrix-pixels.js`.
-The repaired page has 582 mended, 12 LOST under strict browser grading.
-**No waiver is assumed. Lander judgment is pending before readiness.**
+The repaired page retains 12 LOST under strict browser grading.
+
+A further **2296-line four-colour** page (committed as
+`1068-four-color-pixels.{html,js}`) found another **192 real regressions**
+hidden by the first tile's vertically constant colours. NaN off-diagonal and
+translation scalars must narrow to zero; a NaN diagonal then makes a zero-area
+pattern, not the identity fallback. Those are repaired in `ef8920bf` and
+native-guarded. The stronger page has **1098 mended, 12 LOST**; its 48 exact
+ties all pass `check_1068_nearest.py --primary-quad build/TRIAL/probe.lot`.
+
+**No waiver is assumed.** Lander's comment 7627478009 instructs ready/handoff
+without a `.standard` file, then his own twin/verifier/wider transforms before
+a decision. The requested pattern is **`^matrix/[012]/10/pixel/`**, all 48
+exact ties in either direction (not only the 12 current disagreements), on
+`1068-matrix-pixels`; its other **1483 lines remain strict**. The four-colour
+page retains the same tie IDs; its other **2248 lines remain strict**. Neither
+page removes or counts ties as improvements. Lander alone may approve and
+record a standards exception.
 
 Independent proof: `1068-nearest-twins.{html,js}` and
 `check_1068_nearest.py`. For shear `[1 1 0; 0 1 0]`, exact rational inverse
@@ -66,9 +84,9 @@ python3 tests/canvas/check_1068_nearest.py build/1068-twins.chrome build/1068-tw
 
 ## Independent scripts and real PNG
 
-On source `ad034414`, the own script scores **73/188 main, 183/188 candidate;
-110 mended, zero LOST**. The smoothing cross-product asks each pixel
-independently for low/medium/high: **4591 lines, 2094 mended, zero LOST**.
+On source `ef8920bf`, the own script scores **73/188 main, 185/188 candidate;
+112 mended, zero LOST**. The smoothing cross-product asks each pixel
+independently for low/medium/high: **4591 lines, 2382 mended, zero LOST**.
 The actual whole 800x600 PNG is **464640/480000 main, 480000/480000 candidate**:
 15360 mended pixels, zero LOST, tolerance zero. These are pixels of one page,
 not 15360 independent tests. The last two opaque control rows remain
@@ -87,8 +105,8 @@ WATCH_SANDBOX="$PWD" WATCH_STATE="$PWD/build/1068-watch" TRY_LOT="$PWD/build/lit
 
 ## Broader acceptance
 
-Engine/suite source `ad034414`: canonical pushed focused ASan/UBSan own suite
-passes with no report (`build/1068-asan.log`). The final full native run passes
+Engine/suite source `ef8920bf`: canonical pushed focused ASan/UBSan own suite
+passes with no report (`build/1068-final-asan.log`). The final full native run passes
 **979 suites +114 cross-origin checks**. Eight broad targets pass without
 floor/expectation changes: HTML 1973/1973; JS 1154/1158 (everyday 90/90); DOM
 678/678 (everyday 68/68); URL 1188/1188; XML 1718/1718; WPT 9570/9824 with
@@ -113,7 +131,7 @@ on both binaries**. Exact old browser/main/candidate controls all hold:
 Logs: `build/1068-{test,conformance,js-conformance,dom-conformance,
 url-conformance,xml-conformance,wpt,diff-trees,diff-xml,strict,strict-body,
 jsdom-main,jsdom-candidate}.log`, `build/1068-control-*.log`, aggregate
-`build/1068-accept.log`. Reproduce sequentially after the focused suite:
+`build/1068-final-accept.log`. Reproduce sequentially after the focused suite:
 
 ```sh
 make -j2 asan-suite SUITE=tests/suites/1068-canvas-patterns-have-their-interface.cpp
@@ -128,26 +146,33 @@ python3 tools/conformance/compare_with_jsdom.py --binary build/litebird tests/ca
 ## Exclusive fuzz and isolated costs
 
 Exclusive `PYTHONPATH=build/1068-python-deps make fuzz` passes all seven lanes
-on source `ad034414`: 400 parser mutations, 400 pipeline runs, 1927 XML
+on source `ef8920bf`: 400 parser mutations, 400 pipeline runs, 1927 XML
 round-trip documents plus 600 mutations, 2400 media cases, 5009 colour inputs,
 Brotli 53 valid/49 capped/6 invalid/2000 mutation inputs, and network 57
 curated+150 mutations with 4/4 planted controls caught. Zero findings/crashes
-(`build/1068-fuzz.log`). Nothing else ran beside fuzz or the following timings.
+(`build/1068-final-fuzz.log`). Nothing else ran beside fuzz or the following timings.
 
 Nine interleaved measured rounds after warmup, identical main-copy control
-(`build/1068-cost.log`; baseline `f5b9dbd`, candidate engine `ad034414`):
+(`build/1068-final-cost.log`; candidate engine `ef8920bf`). The archived
+main binary was rebuilt from then-current `origin/main`, not necessarily the
+original branch-base tree `f5b9dbd`; its exact source commit was not retained.
+Do not treat these as same-source microbenchmarks. Binary SHA-256 identifies
+the reproducible local comparison: main/copy
+`d0df4029414af3363c29568b15047be51b7df6c2ee1bb81a99debde354dcaf4f`,
+candidate `0119e96ad91acd0bc3663866d4acfe52c8676525e85c1041f0dfc109d437830b`.
+The comparisons are:
 
 | Workload | Main | Main copy | Candidate | Candidate vs main |
 | --- | ---: | ---: | ---: | ---: |
-| 8000 pattern creations | 0.058351 s | 0.058364 s | 0.049394 s | -15.35% |
-| 40000 matrix-dictionary/reset pairs | 0.061279 s | 0.059762 s | 0.081022 s | +32.22% |
-| 200 nearest-pattern 64x64 fills | 0.054705 s | 0.055139 s | 0.079131 s | +44.65% |
+| 8000 pattern creations | 0.058006 s | 0.057837 s | 0.048663 s | -16.11% |
+| 40000 matrix-dictionary/reset pairs | 0.059625 s | 0.059705 s | 0.081963 s | +37.46% |
+| 200 nearest-pattern 64x64 fills | 0.055153 s | 0.054660 s | 0.081291 s | +47.39% |
 
-All peak-RSS medians are **34416 KiB**. Copy drift is +0.02%/-2.47%/+0.79%.
+All peak-RSS medians are **34460 KiB**. Copy drift is -0.29%/+0.13%/-0.89%.
 Removing per-pattern captured functions reduces creation cost in this fixture.
 The dictionary workload now performs real conversion/update rather than main's
-no-op; it costs about **0.494 microseconds per pair** more, not like-for-like
-work. The safe floating wrap has a real raster cost: about **29.8 ns/pixel**
+no-op; it costs about **0.558 microseconds per pair** more, not like-for-like
+work. The safe floating wrap has a real raster cost: about **31.9 ns/pixel**
 above main over 819200 pixels. This is a correctness improvement with measured
 overhead, not a general renderer speedup. Tiny bitmaps and bounded batches
 with `gc()` keep allocation bounded. The driver verifies identical main-copy
@@ -158,14 +183,14 @@ hashes, records all three SHA-256 hashes and prints every raw measurement.
 python3 tests/canvas/cost_1068.py --main build/1068-main --candidate build/litebird
 ```
 
-Final green CI and the tie judgment are still pending; none of the successful
+Final green head CI and the tie judgment are still pending; none of the successful
 gates silently accepts the 12 remaining differences. The exact independent
 nearest verifier also rejects a deliberately substituted green texel.
 
 ## Still open
 
 Other interface-task members, source/repetition factory conversions, missing
-offscreen `createPattern`, singular/noninvertible sampling, non-repeating edge
+offscreen `createPattern`, other singular/noninvertible sampling, non-repeating edge
 sampling and general context matrix/mirror/setter semantics remain open. This
 is not a general rasterization or matrix-inversion repair. The task is not
 closed. Only a landing session merges; after handoff the agent waits through

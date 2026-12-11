@@ -260,4 +260,76 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
                 explicit_parent->dimensions.content.x + 7.0f));
     assert(near(explicit_block->dimensions.border_box().y,
                 explicit_parent->dimensions.content.y + 9.0f));
+
+    // An inline out-of-flow marker must not make the IFC return before its
+    // min-height is applied. The same constraint also repairs the existing
+    // empty-inline case; the border-box case keeps the padding adjustment.
+    Page min_heights = build(R"html(
+        <body style="margin:0">
+          <div style="height:100px;padding-top:10px">
+            <div id="positioned-only" style="position:relative;width:200px;min-height:15px;max-height:10px;font-size:0;line-height:20px">
+              <span id="only-box" style="position:absolute;width:10px;height:10px"></span>
+            </div>
+            <div id="after-positioned-only" style="height:5px"></div>
+            <div id="block-min-max" style="width:200px;min-height:15px;max-height:10px"></div>
+            <div id="after-block-min-max" style="height:5px"></div>
+          </div>
+          <div id="empty-inline" style="width:200px;min-height:15px;font-size:0;line-height:20px"><span></span></div>
+          <div id="border-box" style="width:200px;min-height:15px;box-sizing:border-box;padding-top:4px;font-size:0;line-height:20px">
+            <span style="position:absolute;width:10px;height:10px"></span>
+          </div>
+        </body>
+    )html");
+    const auto positioned_only = find_by_id(find_by_id, min_heights.root, "positioned-only");
+    const auto only_box = find_by_id(find_by_id, min_heights.root, "only-box");
+    const auto after_positioned_only = find_by_id(find_by_id, min_heights.root,
+                                                  "after-positioned-only");
+    const auto block_min_max = find_by_id(find_by_id, min_heights.root, "block-min-max");
+    const auto after_block_min_max = find_by_id(find_by_id, min_heights.root,
+                                                "after-block-min-max");
+    const auto empty_inline = find_by_id(find_by_id, min_heights.root, "empty-inline");
+    const auto border_box = find_by_id(find_by_id, min_heights.root, "border-box");
+    assert(positioned_only && only_box && after_positioned_only && block_min_max &&
+           after_block_min_max && empty_inline && border_box);
+    assert(positioned_only->line_boxes.empty());
+    assert(near(positioned_only->dimensions.content.height, 15.0f));
+    assert(near(after_positioned_only->dimensions.border_box().y, 25.0f));
+    assert(near(after_positioned_only->dimensions.border_box().y,
+                positioned_only->dimensions.border_box().bottom()));
+    assert(near(block_min_max->dimensions.content.height, 15.0f));
+    assert(near(after_block_min_max->dimensions.border_box().y,
+                block_min_max->dimensions.border_box().bottom()));
+    assert(near(empty_inline->dimensions.content.height, 15.0f));
+    assert(near(border_box->dimensions.border_box().height, 15.0f));
+
+    // A declared float on an absolute inline-level box computes to none. It
+    // leaves a zero-width marker after the preceding block: neither the box
+    // nor its float may move to the container top or take width from the line.
+    Page floated_target = build(R"html(
+        <body style="margin:0">
+          <div id="container" style="position:relative;width:200px;font-size:0;line-height:20px">
+            <span style="display:inline-block;width:40px;height:10px"></span>
+            <div style="height:7px"></div>
+            <div id="target" style="position:absolute;display:inline-block;width:10px;height:10px;float:left"></div>
+            <span id="word-after" style="display:inline-block;width:40px;height:10px"></span>
+            <span id="word-next" style="display:inline-block;width:40px;height:10px"></span>
+          </div>
+        </body>
+    )html");
+    const auto container = find_by_id(find_by_id, floated_target.root, "container");
+    const auto target = find_by_id(find_by_id, floated_target.root, "target");
+    const auto word_after = find_by_id(find_by_id, floated_target.root, "word-after");
+    const auto word_next = find_by_id(find_by_id, floated_target.root, "word-next");
+    assert(container && target && word_after && word_next);
+    assert(target->style->is_out_of_flow());
+    assert(target->style->out_of_flow_was_inline_level);
+    assert(target->style->display == Display::Block);
+    assert(target->style->float_type == FloatType::None);
+    assert(!target->style->is_floated());
+    const Rect container_content = container->dimensions.content;
+    assert(near(target->dimensions.border_box().x, container_content.x));
+    assert(near(target->dimensions.border_box().y, container_content.y + 27.0f));
+    assert(near(word_after->dimensions.border_box().x, container_content.x));
+    assert(near(word_next->dimensions.border_box().x, container_content.x + 40.0f));
+    assert(near(word_next->dimensions.border_box().y, word_after->dimensions.border_box().y));
 }

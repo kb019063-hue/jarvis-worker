@@ -11,21 +11,39 @@ records the remaining fix: the inline pass retains a zero-width marker for an
 originally inline-level box at its insertion point, and the out-of-flow pass
 uses that line position when an inset on that axis is `auto`.
 
-**Scoped status: done in Phase 1041.** The inline pass resolves an inline-level
-marker after the line's alignment, bidi placement and float intrusion are known.
-It also handles an inline-level out-of-flow child that is the only inline child
-when a local or inherited float band reaches its empty line. A block-level
-out-of-flow box in block flow keeps the existing block cursor. In an IFC it uses
-a separate zero-width marker: x stays at the block-start, while y is at the line
-start or below the line when in-flow inline content precedes it. Neither
-`text-align`, `text-indent` nor float intrusion moves that static x. Explicit
-insets and the existing block-flow cursor are preserved.
+**Implementation status: Phase 1041 candidate; Lander acceptance pending.**
+The inline pass resolves an inline-level marker after the line's alignment,
+bidi placement and float intrusion are known. It also handles an inline-level
+out-of-flow child that is the only inline child when a local or inherited float
+band reaches its empty line. A block-level out-of-flow box in block flow keeps
+the existing block cursor. In an IFC it uses a separate zero-width marker: x
+stays at the block-start, while y is at the line start or below the line when
+in-flow inline content precedes it. Neither `text-align`, `text-indent` nor
+float intrusion moves that static x. Explicit insets and the existing
+block-flow cursor are preserved.
+
+The IFC path applies max-height and then min-height before returning; min-height
+wins if it exceeds max-height. This preserves a positioned wrapper's
+`min-height` even when its only inline child is the marker, as well as the
+existing empty-inline case. The regression with `min-height:15px` and
+`max-height:10px` keeps the wrapper 15px high and puts the following block at
+y=25; a second control checks the ordinary block path. Absolute/fixed boxes
+also compute `float` to `none`, so a declared float cannot move the positioned
+box to the container top or reserve line width.
 
 The full Lander-generated page (7,604 cases, 30,417 output lines), against
-Chromium 158 and `main` `dfa8f4d92`, reports 2,258 mended and **LOST 0**:
+Chromium 158 and current `main` `c28f7f49`, reports 2,258 mended and **LOST 0**:
 1,452 inline-level and 806 block-level. Inline cases: main matches 712/3,516,
 this branch 2,164/3,516. Block-level cases: main matches 974/4,088, this branch
 1,780/4,088. The nested-float propagation boundary below remains unchanged.
+
+The two follow-up generators from Lander's comment #7625864937 also ran against
+current `main` `c28f7f49` and Chromium 158: the `mh` page (2,731 lines) reports
+560 main differences, none with the corrected min/max ordering, 560 mended and
+**LOST 0**. Each min-height/max-height conflict measures 15px and leaves the
+following block at y=25. `oof2` (15,306 lines) reports 5,936 main differences,
+3,861 with the fix, 2,075 mended and **LOST 0**. These are local comparisons;
+they do not constitute Lander's acceptance of the corrected head.
 
 **Boundary, not claimed fixed:** the earlier `alone` probe follows a float
 inside a preceding nested block. Chromium keeps that float's exclusion active
@@ -80,7 +98,10 @@ is recorded separately. Its write-up and suite are linked below.
 - `tests/suites/1041-out-of-flow-inline-static-position.cpp`: inline and nested
   inline cases, wrapping, a tall line ended by `<br>`, float intrusion,
   block-level alignment/indent/float controls, `inline-flex`, explicit insets,
-  moved ancestors and DOM geometry.
+  moved ancestors and DOM geometry; a min-over-max 15px wrapper and following
+  block at y=25, the ordinary block constraint path, empty IFC min-height, and
+  a positioned target whose declared float cannot change its static position
+  or line width.
 - `tests/layout/1041-inline-static-position.html` and `.js`: the six-question
   Chromium comparison page, including an explicit-inset control.
 - `tests/layout/1041-block-level-static-position.html` and `.js`: controls for

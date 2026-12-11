@@ -760,6 +760,30 @@ void LayoutBox::layout_block(float containing_width) {
 
     if (establishes_ifc()) {
         layout_inline_formatting_context(containing_width);
+
+        // Inline formatting contexts return before the ordinary block-height
+        // path below. Apply its min/max constraints here too, including when
+        // the only child is an empty inline box or an out-of-flow marker and
+        // the inline pass produced no line boxes. Otherwise `min-height` is
+        // silently lost and the following block moves up by that amount.
+        const float ifc_v_padding_border = dimensions.border.top + dimensions.border.bottom +
+                                           dimensions.padding.top + dimensions.padding.bottom;
+        // The minimum wins if the specified minimum exceeds the maximum.
+        // Clamp to max-height first, then min-height, matching the ordinary
+        // block path and CSS's over-constrained min/max rule.
+        if (s.max_height >= 0.0f) {
+            const float max_h = (s.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, s.max_height - ifc_v_padding_border)
+                                    : s.max_height;
+            dimensions.content.height = std::min(dimensions.content.height, max_h);
+        }
+        if (s.min_height >= 0.0f) {
+            const float min_h = (s.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, s.min_height - ifc_v_padding_border)
+                                    : s.min_height;
+            dimensions.content.height = std::max(dimensions.content.height, min_h);
+        }
+
         // An element with only empty inline children that produce no line boxes
         // (e.g. `<div><span></span></div>`) still self-collapses per CSS 2.1 §8.3.1.
         if (can_self_collapse_base && line_boxes.empty() && dimensions.content.height <= 0.0f) {
@@ -1169,15 +1193,17 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.height = std::max(dimensions.content.height, std::max(0.0f, lowest_float));
     }
 
-    if (s.min_height >= 0.0f) {
-        float min_h = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_height - v_padding_border) : s.min_height;
-        dimensions.content.height = std::max(dimensions.content.height, min_h);
-    }
+    // As for inline formatting contexts above, min-height wins when it is
+    // larger than max-height: apply the maximum first and the minimum last.
     if (s.max_height >= 0.0f) {
         float max_h = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_height - v_padding_border) : s.max_height;
         dimensions.content.height = std::min(dimensions.content.height, max_h);
+    }
+    if (s.min_height >= 0.0f) {
+        float min_h = (s.box_sizing == BoxSizing::BorderBox) ?
+            std::max(0.0f, s.min_height - v_padding_border) : s.min_height;
+        dimensions.content.height = std::max(dimensions.content.height, min_h);
     }
 }
 

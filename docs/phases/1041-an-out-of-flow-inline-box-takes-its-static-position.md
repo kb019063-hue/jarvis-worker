@@ -67,6 +67,25 @@ locate its zero-width hypothetical line against a local or inherited float band.
 A block-level out-of-flow child by itself does not make the parent an IFC, so
 its existing block cursor remains intact.
 
+**An IFC applies min/max-height constraints even when it creates no line.**
+`layout_block` used to return from its IFC path before the ordinary block-height
+clamps. Apply the max-height and then min-height clamps before that return,
+including the border-box padding adjustment; min-height therefore wins when it
+exceeds max-height, as it does in the ordinary block path too. This preserves
+the height of a positioned wrapper whose only inline child is the zero-width
+marker, and repairs the existing empty-inline IFC case as well; it does not
+synthesize a line or change the marker's static position. The regression case
+uses `min-height:15px; max-height:10px`: the wrapper stays 15px high and its
+following block starts at y=25. A second control exercises the ordinary block
+path's same min-over-max rule.
+
+**A positioned box's float computes to none.** The style resolver now clears
+`float` for absolute and fixed boxes after the cascade, as CSS 2.1 §9.7
+requires. A `float:left` or `float:right` on an out-of-flow inline-level child
+therefore cannot send the child through float placement or consume line width;
+the original inline-level marker stays in the source-order run. The box still
+uses the line/block static point when the relevant inset is `auto`.
+
 ## Verification
 
 - `make -j2 suite SUITE=tests/suites/1041-out-of-flow-inline-static-position.cpp`:
@@ -75,11 +94,15 @@ its existing block cursor remains intact.
   after a collapsed space, a tall line ended by `<br>`, a float-wrapped
   anonymous run, an out-of-flow inline child alone on a float-intruded empty
   line, block-level boxes with alignment/indent/words/floats, an `inline-flex`
-  control, and DOM geometry.
+  control, and DOM geometry. It also covers an IFC with
+  `min-height:15px;max-height:10px` (15px height; following block at y=25), the
+  ordinary block path's min-over-max rule, min-height with no fragments, the
+  empty-inline and border-box controls, and a positioned box whose declared
+  float must neither relocate it nor consume line width.
 - `make -j2 suite SUITE=tests/suites/774-absolutely-positioned-boxes-with-no-offsets-take-their-static-position.cpp`:
   the existing block-flow static-position suite passed.
 - `make -j2 all`: build complete. `sizeof(LayoutBox)` is 392 bytes.
-- With the current `origin/main` baseline `dfa8f4d92` in
+- With current `origin/main` baseline `c28f7f49` in
   `$WATCH_STATE/pm/litebird`, run
   `WATCH_SANDBOX=$PWD WATCH_STATE=/tmp/auralis-watch/current-inline TRY_LOT=build/litebird bash tools/watch/try.sh tests/layout/1041-inline-static-position`.
   Chromium 158 and the candidate answer all six position questions alike;
@@ -95,12 +118,21 @@ its existing block cursor remains intact.
   float; after inline content it is at the line end (`0,20`); an `inline-flex`
   box uses the centered line position (`80,0`); explicit insets stay `7,9`.
 - The full Lander-generated `oof` page (7,604 cases, 30,417 output lines),
-  compared with Chromium 158 and `main` `dfa8f4d92`, reports **2,258 mended,
+  compared with Chromium 158 and `main` `c28f7f49`, reports **2,258 mended,
   LOST 0** (main differs on 13,724 lines; this branch differs on 11,466). Of
   these, 1,452 are inline-level and 806 are block-level. Among 3,516
   inline/inline-block/inline-flex cases, main matches 712 and this branch 2,164;
   in 4,088 block-level cases, main matches 974 and this branch 1,780. No cases
   are lost, and the documented nested-float propagation boundary remains.
+- Re-running the generators Lander supplied in comment #7625864937 against
+  Chromium 158, `main` `c28f7f49`, and the isolated candidate with the corrected
+  min/max ordering: `mh` (2,731 lines) differs on 560 lines on main and **0**
+  with the fix; **560 mended, LOST 0**. This includes the min-height/max-height
+  conflicts, all at 15px with the following block at y=25. `oof2` (15,306
+  lines) differs on 5,936 lines on main and 3,861 with the fix; **2,075 mended,
+  LOST 0**. The remaining `oof2` differences include pre-existing main
+  mismatches; this records local line comparisons, not Lander's acceptance of
+  the head.
 - The focused empty-line comparison is
   `WATCH_SANDBOX=$PWD WATCH_STATE=/tmp/auralis-watch/current-empty TRY_LOT=build/litebird bash tools/watch/try.sh tests/layout/1041-empty-inline-static-position`.
   Chromium gives `(0,0)` with no float, `(60,0)` for a float in the same block
@@ -109,10 +141,12 @@ its existing block cursor remains intact.
   same-context float cases, leaving **1 difference, 0 LOST**: a float nested
   inside the preceding child block still gives Chromium `(60,0)` and main and
   the candidate `(0,0)`. The reason and scope boundary are below.
-- On the merged candidate, `make -j2 test` passed **969/969 engine suites**
-  plus **114/114** cross-origin checks. The 1041 suite also passed under
-  AddressSanitizer and UndefinedBehaviorSanitizer; the existing Phase 774
-  block-flow suite passed.
+- On the isolated candidate of current `main` plus this fix, `make -j2 test`
+  passed **980/980 engine suites** plus **114/114** cross-origin checks. The
+  focused 1041 suite and the existing Phase 774 block-flow suite passed; the
+  1041 suite passed under AddressSanitizer and UndefinedBehaviorSanitizer.
+  The current local checkout also passed **969/969** engine suites and
+  **114/114** cross-origin checks.
 - `python3 tools/ci/check_suites.py`,
   `python3 tools/ci/check_docs.py --base origin/main`, and `git diff --check`
   passed. Earlier broader task lanes (before the final block-level marker) were:

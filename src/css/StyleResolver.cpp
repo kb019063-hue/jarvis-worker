@@ -7380,6 +7380,14 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // on an out-of-flow box; clear the cascade's temporary display hint for
     // normal-flow boxes and floats.
     if (!style.is_out_of_flow()) style.out_of_flow_was_inline_level = false;
+
+    // CSS 2.1 §9.7: float computes to `none` for an absolutely or fixedly
+    // positioned box. Retain that computed value as well as keeping it out of
+    // the float placement pass: a declared float on an inline-level positioned
+    // child must not move it to the containing block's top or consume line
+    // width instead of leaving the static-position marker in its source run.
+    if (style.is_out_of_flow()) style.float_type = FloatType::None;
+
     if ((style.is_out_of_flow() || style.is_floated()) &&
         (style.display == Display::Inline || style.display == Display::InlineBlock)) {
         if (style.is_out_of_flow()) style.out_of_flow_was_inline_level = true;

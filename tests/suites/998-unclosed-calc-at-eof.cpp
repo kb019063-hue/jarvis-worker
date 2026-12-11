@@ -82,7 +82,7 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("st.sheet.cssRules[0].style.paddingLeft").to_string().empty());
     // Escapes can form the function name without making escaped punctuation
     // into a delimiter. This must take the same invalid-value path.
-    page.js.eval(R"JS(st.textContent='#e { width: c\\\\61 lc(1px + 2px } ) } #u { color: red }')JS");
+    page.js.eval(R"JS(st.textContent='#e { width: c\\61 lc(1px + 2px } ) } #u { color: red }')JS");
     assert(page.js.eval("st.sheet.cssRules.length").to_string() == "2");
     assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
     page.js.eval("st.textContent='#e { --x: calc(1px + {2px}) }'");

@@ -110,16 +110,18 @@ run passed on. With no watch on, a finished one waits for the next.
      find a fault in it after that, take it back before you push**:
      `gh pr ready N --undo`, and `WIP:` in front of its title again. Wait
      with `python3 tools/ci/check_pr.py landed N`, which looks for up to
-     four minutes and says one of four things:
+     four minutes and says one of five things:
      - it has landed: tell the person, and end the turn. Your next task
        begins with their Continue;
      - it is yours again, and what the landing session wrote about it. Do
-       what that says and push. **When the line says the conflict is in
-       documents only**: merge `main`, resolve it as the line says, and push
-       the merge **without** `[skip ci]`;
+       what that says, push, and wait here again. **When the line says the
+       conflict is in documents only**: merge `main`, resolve it as the
+       line says, and push the merge **without** `[skip ci]`;
+     - a note that is no return: read it, answer in #N, run it again;
      - no watch is on any more: as in the next point;
-     - nothing yet: run it again. After an hour of that, end the turn and
-       tell the person that #N is finished and with the landing session.
+     - nothing yet: run it again, **for as long as the watch is on**. You
+       do not report and end the turn while a watch can still send #N
+       back: nothing wakes you (the person, 11 December).
    - **`do not merge: no watch is on …`** #N waits as it is for the next
      watch: push nothing more to it, do not merge `main` into it, end the
      turn and tell the person. From 8 to 9 December five pull requests
@@ -160,7 +162,8 @@ run passed on. With no watch on, a finished one waits for the next.
      browser, on `main` and with yours (`tools/watch/try.sh`: run it
      before you call yours finished); a case `main` has as the browser
      has it and yours has not is lost, **whatever gives it to `main`**
-     (right by coincidence is right: a page that asks gets the answer),
+     (right by coincidence is right: a page that asks gets the answer;
+     where the standard leads instead: `docs/rules/landing.md`),
      and the line that sends it back names it. **A row is for what a
      pull request leaves undone, never for what it breaks.** One you
      merged yourself that made `main` worse still gets

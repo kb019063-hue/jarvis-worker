@@ -221,11 +221,91 @@ std::vector<const EventClass*> class_chain(const std::string& name) {
     return {chain.rbegin(), chain.rend()};
 }
 
+// A `Window?` argument's own test: the realm's window and nothing else, a
+// document included (the browser's answer for `initUIEvent(…, document, …)`
+// is a TypeError, measured on Chromium 158).
+static bool is_window(Realm& realm, const JsValue& value) {
+    return value.is_object_like() && realm.window.is_object() &&
+           value.object_val == realm.window.object_val;
+}
+
+// A `MessagePort`, or nothing: the transfer list's own test for one
+// (`MessagePortState`, include/litebird/js/JsOps.hpp), because a port is made
+// by the transfer list and by nothing a page can write.
+bool is_message_port(const JsValue& value) {
+    if (!value.is_object_like() || !value.object_val || !value.object_val->exotic) return false;
+    return static_cast<bool>(std::dynamic_pointer_cast<MessagePortState>(value.object_val->exotic));
+}
+
+// `sequence<MessagePort>`, converted as WebIDL converts it and refused in the
+// browser's own sentences (measured on Chromium 158; findings 1050 and 1061):
+// `undefined` is the empty sequence, anything that is not an object *cannot be
+// converted to a sequence*, an object with no callable `Symbol.iterator` *must
+// have a callable @@iterator property*, and an entry that is not a port is
+// *Failed to convert value to 'MessagePort'*. `who` is the sentence before
+// those, which is the caller's: the method names itself and the constructor
+// names the property it was reading.
+std::vector<JsValue> convert_ports(const JsValue& list, const std::string& who) {
+    std::vector<JsValue> ports;
+    if (list.is_undefined()) return ports;
+    if (!list.is_object_like() || list.is_nullish()) {
+        js_throw_type_error(who + "The provided value cannot be converted to a sequence.");
+    }
+    if (!list.get_property(kIteratorKey).is_callable()) {
+        js_throw_type_error(who + "The object must have a callable @@iterator property.");
+    }
+    for (const JsValue& entry : js_iterable_to_vector(list)) {
+        if (!is_message_port(entry)) js_throw_type_error(who + "Failed to convert value to 'MessagePort'.");
+        ports.push_back(entry);
+    }
+    return ports;
+}
+
+// `FrozenArray<MessagePort>` is an array that is **frozen**, not one a page
+// may write: on Chromium 158 `Object.isFrozen(e.ports)` is true, `push`, an
+// index write and `length = 0` each throw a TypeError, `defineProperty` on it
+// throws, and the getter answers the same object every read ([SameObject],
+// finding 1076). A cell's `frozen`, `sealed` and `extensible` are what
+// `Object.freeze` sets on one (JsValue's account of ECMA-262 §7.3.15); the
+// array is made here rather than passed through that method, which is a
+// builtin the page can replace. Everything else about it is an ordinary
+// array: `Array.isArray` is true and its own name is `length`.
+JsValue frozen_ports(std::vector<JsValue> ports) {
+    JsValue array = JsValue::make_array(std::move(ports));
+    if (JsObject* cell = array.property_cell()) {
+        cell->frozen = true;
+        cell->sealed = true;
+        cell->extensible = false;
+    }
+    return array;
+}
+
+// `MessageEventSource?` is a window or a `MessagePort`, and Chromium 158 says
+// so in two sentences that are not interchangeable (measured, finding 1076):
+// something that is not an event target at all — a plain object, a number, a
+// string, a symbol — is *Failed to read the 'source' property from
+// 'MessageEventInit': Failed to convert value to 'EventTarget'*, and an event
+// target that is neither the window nor a port — a document, a div — is *The
+// optional 'source' property is neither a Window nor MessagePort*. A document
+// is taken by `initMessageEvent`'s own `source` and refused here; that is the
+// browser's inconsistency, measured both ways (findings 1061 and 1076), and
+// this engine keeps each where the browser has it.
+JsValue convert_message_source(Realm& realm, const JsValue& value) {
+    const std::string prefix = "Failed to construct 'MessageEvent': ";
+    if (value.is_nullish()) return null();
+    if (is_message_port(value) || is_window(realm, value)) return value;
+    if (!is_event_target(realm, value)) {
+        js_throw_type_error(prefix + "Failed to read the 'source' property from 'MessageEventInit': "
+                                     "Failed to convert value to 'EventTarget'.");
+    }
+    js_throw_type_error(prefix + "The optional 'source' property is neither a Window nor MessagePort.");
+}
+
 void fill_defaults(EventState& state, const std::string& iface) {
     for (const EventClass* cls : class_chain(iface)) {
         for (const auto& def : cls->fields) state.set_field(def.name, default_of(def));
     }
-    if (iface == "MessageEvent") state.set_field("ports", JsValue::make_array());
+    if (iface == "MessageEvent") state.set_field("ports", frozen_ports({}));
 }
 
 JsValue new_event(Realm& realm, const std::string& iface, const JsValue* derived) {
@@ -249,11 +329,24 @@ JsValue new_event(Realm& realm, const std::string& iface, const JsValue* derived
 }
 
 JsValue construct_event(Realm& realm, const InterfaceDef& def, Args args, const JsValue* derived) {
-    require_args(args, 1, (std::string(def.name) + " constructor").c_str());
+    // The two sentences every event constructor shares, in the browser's words
+    // rather than this file's (measured on Chromium 158, finding 1076):
+    // `require_args` says `Failed to execute 'MessageEvent constructor': 1
+    // argument required, but only 0 present.` and the browser says `Failed to
+    // construct 'MessageEvent': …`; and a second argument that is neither
+    // nullish nor an object is refused by naming the dictionary —
+    // `MessageEventInit`, `MouseEventInit`, and so on for each class — where
+    // this engine said only "the init argument is not an object".
+    const std::string name = def.name;
+    if (args.empty()) {
+        js_throw_type_error("Failed to construct '" + name +
+                            "': 1 argument required, but only 0 present.");
+    }
     const std::string type = to_str(args[0]);
     const JsValue& init = js_arg(args, 1);
     if (!init.is_nullish() && !init.is_object_like()) {
-        js_throw_type_error(std::string("Failed to construct '") + def.name + "': the init argument is not an object.");
+        js_throw_type_error("Failed to construct '" + name + "': The provided value is not of type '" +
+                            name + "Init'.");
     }
     JsValue event = new_event(realm, def.name, derived);
     EventState& state = *state_of<EventState>(event);
@@ -262,11 +355,42 @@ JsValue construct_event(Realm& realm, const InterfaceDef& def, Args args, const 
         state.bubbles = to_bool(init.get_property("bubbles"));
         state.cancelable = to_bool(init.get_property("cancelable"));
         state.composed = to_bool(init.get_property("composed"));
+        // HTML §10.2.8's dictionary is not read in the order it lists its
+        // members. Chromium 158 converts `lastEventId` before `origin`, and
+        // `ports` before `source` (measured, finding 1076), and a page whose
+        // two properties both fail to convert sees the first of those two
+        // errors; `data` is `any` and cannot fail, so it is read here with
+        // the rest.
+        const bool message = name == "MessageEvent";
         for (const EventClass* cls : class_chain(def.name)) {
             for (const auto& field : cls->fields) {
+                if (message) {
+                    const std::string name = field.name;
+                    if (name == "lastEventId" || name == "origin" || name == "source" ||
+                        name == "ports") {
+                        continue;
+                    }
+                }
                 JsValue value = init.get_property(field.name);
                 if (!value.is_undefined()) state.set_field(field.name, convert_field(field, value));
             }
+        }
+        if (message) {
+            JsValue last = init.get_property("lastEventId");
+            const std::string last_event_id = last.is_undefined() ? std::string() : to_str(last);
+            JsValue origin = init.get_property("origin");
+            const std::string origin_text = origin.is_undefined() ? std::string() : to_str(origin);
+            JsValue list = init.get_property("ports");
+            std::vector<JsValue> ports =
+                convert_ports(list, "Failed to construct 'MessageEvent': Failed to read the 'ports' "
+                                    "property from 'MessageEventInit': ");
+            JsValue source_value = init.get_property("source");
+            JsValue source =
+                source_value.is_undefined() ? null() : convert_message_source(realm, source_value);
+            state.set_field("lastEventId", str(last_event_id));
+            state.set_field("origin", str(origin_text));
+            state.set_field("ports", frozen_ports(std::move(ports)));
+            state.set_field("source", source);
         }
     }
     return event;
@@ -362,14 +486,6 @@ void setup_event(Iface& I) {
         state.target = JsValue();
         return undefined();
     });
-}
-
-// A `Window?` argument's own test: the realm's window and nothing else, a
-// document included (the browser's answer for `initUIEvent(…, document, …)`
-// is a TypeError, measured on Chromium 158).
-static bool is_window(Realm& realm, const JsValue& value) {
-    return value.is_object_like() && realm.window.is_object() &&
-           value.object_val == realm.window.object_val;
 }
 
 JsValue field_value(const char* name) {
@@ -576,47 +692,13 @@ void setup_event_class(Iface& I) {
                     "Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of "
                     "type 'EventTarget'.");
             }
-            // `sequence<MessagePort>`, so an entry that is not a port is the
-            // browser's TypeError, not a value kept: the transfer list's own
-            // test for a port is the one this uses (JsOps.hpp,
-            // `MessagePortState`), because a port is made by the transfer
-            // list and by nothing a page can write.
-            // What WebIDL does to the eighth argument, in the words the
-            // browser says it in (measured, Chromium 158): `undefined` is the
-            // empty sequence, anything that is not an object is *cannot be
-            // converted to a sequence*, an object with no callable
-            // `Symbol.iterator` is *must have a callable @@iterator*, and an
-            // entry that is not a `MessagePort` is the conversion's own
-            // TypeError. A string is refused with the first of them: a
-            // sequence is converted from an object, not from anything
-            // iterable.
-            std::vector<JsValue> ports;
-            JsValue list = js_arg(args, 7);
-            if (!list.is_undefined()) {
-                if (!list.is_object_like() || list.is_nullish()) {
-                    js_throw_type_error(
-                        "Failed to execute 'initMessageEvent' on 'MessageEvent': The provided value "
-                        "cannot be converted to a sequence.");
-                }
-                JsValue method = list.get_property(kIteratorKey);
-                if (!method.is_callable()) {
-                    js_throw_type_error(
-                        "Failed to execute 'initMessageEvent' on 'MessageEvent': The object must have a "
-                        "callable @@iterator property.");
-                }
-                for (const JsValue& entry : js_iterable_to_vector(list)) {
-                    std::shared_ptr<MessagePortState> port;
-                    if (entry.is_object_like() && entry.object_val && entry.object_val->exotic) {
-                        port = std::dynamic_pointer_cast<MessagePortState>(entry.object_val->exotic);
-                    }
-                    if (!port) {
-                        js_throw_type_error(
-                            "Failed to execute 'initMessageEvent' on 'MessageEvent': Failed to convert "
-                            "value to 'MessagePort'.");
-                    }
-                    ports.push_back(entry);
-                }
-            }
+            // The `ports` argument is a `sequence<MessagePort>` and the
+            // list it becomes is frozen (`convert_ports` and `frozen_ports`
+            // above say what the browser makes of each and why finding 1076
+            // made the array one a page cannot write).
+            std::vector<JsValue> ports = convert_ports(
+                js_arg(args, 7),
+                "Failed to execute 'initMessageEvent' on 'MessageEvent': ");
             // The dispatching rule is the operation's own first step, so it
             // is asked after the conversions: Chromium throws for a bad
             // argument even on an event that is being dispatched, and sets
@@ -633,7 +715,7 @@ void setup_event_class(Iface& I) {
             state.set_field("origin", str(origin));
             state.set_field("lastEventId", str(last_event_id));
             state.set_field("source", source.is_undefined() ? JsValue(null()) : source);
-            state.set_field("ports", JsValue::make_array(ports));
+            state.set_field("ports", frozen_ports(std::move(ports)));
             state.initialized = true;
             return undefined();
         });

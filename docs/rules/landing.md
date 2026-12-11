@@ -151,7 +151,8 @@ name first). What that asks of the landing session:
   note is posted before the next pull request is tried, not at the end
   of a round. The agent is there now.
 - **A finished pull request that this watch will not reach is told so**
-  as soon as that is known, in #N: its agent stops waiting for nothing.
+  as soon as that is known, in #N. Its agent waits on all the same, for
+  an hour after the watch has ended: the next watch may take it.
 - **The freshest first, among those that are equal otherwise**: one
   whose agent has written in the last quarter of an hour is tried before
   one that has stood since yesterday, whose agent is gone.
@@ -164,11 +165,29 @@ name first). What that asks of the landing session:
   each kind, and a dozen agents waiting a whole watch at a look a minute
   would take more than half of what the watch itself lands with.
 
-With no watch on, nothing changes: #N waits as it is, its agent ends the
-turn and says so. **The person's part**: a watch that is on while the
-agents work, or begun before they are woken, is what lets them be there
+**A watch that ends does not end the wait** (the person, 11 December,
+15:00 UTC: "right now I'm still telling an AI agent to check what lander
+has told it"). Until that hour `landed N` sent every agent away the
+minute a status comment said OFF, and the next watch, which that day
+began two or three minutes later three times out of five, sent pull
+requests back to nobody (`docs/rules/working-together.md`, point 3, has
+the hours). Since then an agent waits on for an hour after the last
+watch ended, `landed N` says until when, and with no watch on for an
+hour #N waits as it is, its agent ends the turn and says so. What that
+asks of the landing session:
+
+- **The OFF line is written when the watch has ended, and not before
+  its last verdict is posted**: the hour is counted from its minute.
+- **A watch that follows within the hour finds the agents there**: it
+  begins with the pull requests that were finished or sent back in the
+  hour before, the freshest first.
+
+**The person's part**: a watch that begins within an hour of the last
+one's end, or before the agents are woken, is what lets them be there
 for it; and the report of a watch names the agents to wake, each with
-its pull request.
+its pull request. An agent that is woken begins with
+`python3 tools/ci/check_pr.py`, which says what was written to it: the
+person's word need not.
 
 ## A watch, in order
 
@@ -305,8 +324,8 @@ one of the three is in doubt it goes to the person.
 | since | what | the standard, and the second measure | the page, and its pattern |
 | :--- | :--- | :--- | :--- |
 | #1013, 11 December | `Iterator.prototype.chunks` and `windows`, which Chromium 158 has not | ECMAScript (iterator chunking, Stage 4); test262 `built-ins/Iterator/prototype/chunks` and `windows`, 82 tests: 9 pass without it, 82 with it | `iter` (the note 7604594448 in #1013): `chunks\|windows` and `^iter Object\.getOwnPropertyNames\(Iterator\.prototype\)` |
-| #1024, 11 December | a `meta` that names an encoding, met by the tree builder outside the head and past the first 1,024 bytes while the encoding is tentative, changes it; Chromium 158 takes a late `meta` in the head only | HTML, "change the encoding" (a `meta` in the body is processed by the rules of the head); the browser on the twin page, with the same `meta` in the head at the same distance: 369 of 369 lines, and 44 lengths computed from the bytes (`twin.py`, in the note 7611651756 in #1024) | `enc` (the note 7599848407 in #1024): the ten encoding answers of the pages named in `enc.standard` (in the note 7611651756) |
-| #922, decided 11 December, not landed | `CSS.supports` and `@supports` answer for what this engine does, not for Chromium's list | CSS Conditional: a feature query asks the user agent about itself. The second measure is the engine: `CSS.supports(p, v)`, `@supports (p: v)` and whether a rule keeps the declaration `p: v` agree line by line; where this engine and Chromium both keep a declaration, Chromium measures as before | written when #922 is tried on a page that asks all three |
+| #1024, 11 December; grown with #1058 the same day | a `meta` that names an encoding, met by the tree builder outside the head and past the first 1,024 bytes while the encoding is tentative and before any script has run, changes it; Chromium 158 takes a late `meta` in the head only. Once a script has run, and for a `meta` that a script writes, the browser measures and the `meta` is refused: the standard would begin the page again and run the script twice, and a page read in two encodings is none of its roads (taken only where every byte read so far reads the same in both) | HTML, "change the encoding" (a `meta` in the body is processed by the rules of the head); the browser on the twin page, with the same `meta` in the head at the same distance: 369 of 369 lines, and 44 lengths computed from the bytes (`twin.py`, in the note 7611651756 in #1024); with a script after the `meta`, 18 of 18 lines and 2 lengths (the note 7631430270 in #1058) | `enc` (the note 7599848407 in #1024): the ten encoding answers of the pages named in `enc.standard` (in the note 7631430270 in #1058, which replaces the one of 7611651756) |
+| #922, decided 11 December, not landed | `CSS.supports` and `@supports` answer for what this engine does, not for Chromium's list | CSS Conditional: a feature query asks the user agent about itself. The second measure is the engine: `CSS.supports(p, v)`, `@supports (p: v)` and whether a rule keeps the declaration `p: v` agree line by line; where this engine and Chromium both keep a declaration, Chromium measures as before | `sup3` (the note 7614265987 in #922; 741 property names × 16 values): the questions `sup3.standard` names, those that end in `CSS.supports, two arguments`, `CSS.supports, a condition`, `@supports in a sheet` and `@supports in a sheet, as getComputedStyle says`. `judge3.py`, in the same note, reads them against what a rule keeps: 11,856 of 11,856 pairs agree at head `542c1ce` (on `main`: none). What a rule and `setProperty` keep is measured by the browser, and #922 went back on 22 such lines |
 
 Earlier and smaller, each said in its pull request: a `td` under
 `all: revert`; `(hover)` with no pointer; `removeProperty` of a

@@ -188,7 +188,7 @@ phase had introduced and two rules the suite never asked:
                        differ   mended   LOST
 main (53da8c9)         8,404      —        —
 #1006, before          7,156    1,348      100
-#1006, after           5,514    2,908       18
+#1006, after           3,007    5,401        4
 ```
 
 - **A floated image with no declared height was 0 high.** Every `<img>` is an
@@ -222,13 +222,19 @@ because the working tree's numbers being right says nothing about the branch's.
 
 ## Still open
 
-Eighteen of Lander's 12,721 answers, none of them the float: five are a
-baseline (an inline-block image 0.54 low in its line where Chromium says 0,
-with the box the right size in all three engines), three are a float's
-`max-width` with `border-box` edges, two a `width:300px;max-width:100%` that is
-290 and 190 where the browser says 300 and 200, one a table cell's height, and
-`padding:10%` on an inline image still counts the padding in `offsetWidth`
-where the browser counts the content. A replaced element's baseline is its
-bottom **margin** edge (§10.8.1); trying that mended 241 answers and lost 50,
-so it is a row of its own. `object-fit` and `object-position` still paint
-nothing differently.
+Four of Lander's 12,721 answers, and none of them is the float:
+
+- a table cell's `height` for a picture with `width: 100%` reads 200px where
+  Chromium says 20px;
+- `display: inline-block` around a picture with `width: 10px; min-width: 50%`
+  is 220 by 100 where Chromium makes it 30 by 20 — a **share** in a
+  shrink-to-fit container is a two-pass question, since the width the share is
+  of is the width the container settles on, and the container settles on it
+  from the picture;
+- the same row inside a float reads 30 by 25.54 where the browser says 30 by 20;
+- a floated picture with `width: 300px; max-width: 100%` and `border-box` edges
+  reads 190px where Chromium says 200px.
+
+A replaced element's baseline is its bottom **margin** edge (§10.8.1). Trying
+that mended 241 answers and lost 50, so it is a row of its own rather than part
+of this one. `object-fit` and `object-position` still paint nothing differently.

@@ -123,9 +123,24 @@ into the style; now that the style says `auto`, the box type has to be asked.
 
 ## Still open
 
-Eighteen answers of Lander's 12,721, listed on #1006 with their shapes. None is
-the float. Five are a baseline: an inline-block image sits 0.54 low in its line
-where Chromium puts it at 0, and the box is the right size in all three
-engines. A replaced element's baseline is the bottom of its **margin** box
-(§10.8.1), and trying that mended 241 answers and lost 50, so it is a finding
-of its own and not this one.
+Four answers of Lander's 12,721, listed on #1006 with their shapes: a table
+cell's height, a share in a shrink-to-fit container (twice), and a float's
+`max-width: 100%` with `border-box` edges.
+
+A replaced element's baseline is the bottom of its **margin** box (§10.8.1),
+and trying that mended 241 answers and lost 50, so it is a finding of its own
+and not this one.
+
+## What the page found that the suite could not
+
+Two rules came out of it that no line of row 132 asks, and they are the reason
+the mend took as long as it did:
+
+- **A replaced element's baseline is not optional.** `line-height: 0` over a
+  face whose baseline sits 12.4 into the em still has a zero-tall strut, and
+  taking the baseline as the strut's ascent made every line holding a sized
+  picture 0.54 taller than the picture.
+- **`img.width` and `img.height` are not the box.** Chromium answers the used
+  **content box**, except that a picture laid out at its own intrinsic size
+  answers that size instead. The two coincide wherever no edge is in play,
+  which is why answering the border box survived so long.

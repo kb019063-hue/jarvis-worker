@@ -835,6 +835,8 @@ was when the last watch ended.
 | | | | |
 | **`Iterator.prototype.windows` and `Iterator.prototype.chunks` exist** ([task](docs/tasks/1013-iterator-windows-and-chunks-exist.md)) | | | |
 | | | | |
+| **`Iterator.prototype[Symbol.dispose]` exists** ([task](docs/tasks/1062-iterator-prototype-symbol-dispose-exists.md)) | | | |
+| | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |

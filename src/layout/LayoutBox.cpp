@@ -3527,9 +3527,56 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             if (bs.has_left) x += inset.left;
             else if (bs.has_right) x = (cb.x + cb.width) - inset.right - margin_right -
                                        d.border.right - d.padding.right - d.content.width;
-            else if (at_static) x = static_parent->dimensions.content.x + margin_left +
-                                    d.border.left + d.padding.left;
+            else if (at_static) {
+                // The static position of an out-of-flow box is its block-start
+                // edge. Across a vertical writing mode the block axis runs
+                // horizontally, so that edge is the right one for
+                // `vertical-rl` and the left one for `vertical-lr`; the line
+                // start of a horizontal block is the left one, as before.
+                const std::string& writing_mode = static_parent->style->writing_mode;
+                if (writing_mode == "vertical-rl") {
+                    x = (cb.x + cb.width) - margin_right - d.border.right - d.padding.right -
+                        d.content.width;
+                } else if (writing_mode == "vertical-lr") {
+                    x = cb.x + margin_left + d.border.left + d.padding.left;
+                } else {
+                    x = static_parent->dimensions.content.x + margin_left +
+                        d.border.left + d.padding.left;
+                }
+            }
             box->shift_position(x - box->dimensions.content.x, y - box->dimensions.content.y);
+
+            // The inset each edge *used*, for CSSOM's resolved value. **A
+            // declared inset is answered as declared** -- the length, or the
+            // percentage resolved against the containing block -- and only an
+            // `auto` one is answered from where the box lies. So of two
+            // opposite insets that are both declared, the second does *not*
+            // become the distance that is left: `top:10px; bottom:20px` on a
+            // box 20 high in a block 220 high reports `bottom: 20px`, not
+            // `190px`, because the page wrote it. A box over-constrained in
+            // both axes therefore reports both of its declarations, and the
+            // layout's own resolution is not what CSSOM asks for here.
+            const BoxDimensions& used = box->dimensions;
+            const float measured_left =
+                box->dimensions.content.x - used.padding.left - used.border.left - cb.x - used.margin.left;
+            const float measured_top =
+                box->dimensions.content.y - used.padding.top - used.border.top - cb.y - used.margin.top;
+            const float used_left = bs.has_left ? inset.left : measured_left;
+            const float used_top = bs.has_top ? inset.top : measured_top;
+            // A declared `right`/`bottom` keeps its declaration even though the
+            // box was placed from the opposite edge; only an `auto` one is the
+            // containing block's remainder.
+            const float measured_right = cb.width - used_left -
+                (used.content.width + used.padding.left + used.padding.right +
+                 used.border.left + used.border.right);
+            const float measured_bottom = cb.height - used_top -
+                (used.content.height + used.padding.top + used.padding.bottom +
+                 used.border.top + used.border.bottom);
+            const float used_right = bs.has_right ? inset.right : measured_right;
+            const float used_bottom = bs.has_bottom ? inset.bottom : measured_bottom;
+            if (box->node && box->node->is_element()) {
+                box->node->as_element()->set_used_insets(used_left, used_top, used_right, used_bottom);
+            }
         }
 
         std::shared_ptr<LayoutBox> next_positioned = positioned_ancestor;

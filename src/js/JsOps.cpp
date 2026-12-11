@@ -931,6 +931,15 @@ JsValue js_call(const JsValue& fn, const JsValue& this_val, const std::vector<Js
 
 bool js_is_constructor(const JsValue& value) {
     if (!value.is_function()) return false;
+    // §10.2.3: a bound function is a constructor exactly when its target is
+    // one, and it is the only function whose answer is another function's.
+    // Asked here first, because the payload below answers for the bound
+    // wrapper itself -- a native function -- and would say yes to a bound
+    // arrow, which has no [[Construct]] at all. `bind` keeps the target for
+    // `instanceof` (Extra::bound_target), so it is there to ask.
+    if (value.has_bound_target()) {
+        return js_is_constructor(value.bound_target());
+    }
     const JsValue::FunctionData* fd = value.function_data();
     if (fd && fd->node) return fd->is_constructor;
     // A built-in is taken to be a constructor unless it is marked otherwise.
@@ -1817,7 +1826,13 @@ void visit_elements(const JsValue& array, const std::function<bool(const JsValue
     // written to holds no elements (Phase 288) and still yields them. It is
     // asked again each step, because `visit` runs script and the array can
     // grow underneath it -- `for (x of a) a.push(4)` sees the 4.
-    for (size_t i = 0; i < static_cast<size_t>(js_to_number(array.get_property("length"))); ++i) {
+    // ToLength of the length, asked each step (see above): a negative or NaN
+    // length, which an arguments object can hold, is no place at all.
+    const auto length_now = [&array]() -> size_t {
+        const double declared = js_to_number(array.get_property("length"));
+        return declared > 0 ? static_cast<size_t>(std::min(declared, 9007199254740991.0)) : 0;
+    };
+    for (size_t i = 0; i < length_now(); ++i) {
         // The array iterator reads every place, so a hole is yielded too:
         // `[...a]` and `for (x of a)` see a value there. It is what `a[i]`
         // reads, which is `undefined` unless the index has an accessor of

@@ -100,14 +100,17 @@ case "${a[0]:-} ${a[1]:-}" in
     [ -f "$W/gate" ] || { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }
     cat > "$W/dispatched"
     case "$(cat "$W/gate")" in
-      open) for pair in $(jq -r .client_payload.heads "$W/dispatched"); do : > "$W/status.${pair#*:}"; done ;;
+      # What the gate writes on a head (tools/ci/gate.py, `description`): the status file holds it.
+      open) for pair in $(jq -r .client_payload.heads "$W/dispatched"); do
+              sha="${pair#*:}"; echo "$(jq -r .client_payload.name "$W/dispatched")'s watch lands #${pair%%:*} at ${sha:0:7} now (12:00:00 UTC). Nobody else merges it." > "$W/status.$sha"
+            done ;;
       refuse) : > "$W/gaterun" ;;
     esac ;;
   "api "*)
     case "${a[1]}" in
       */commits/*/statuses*)
         sha="$(echo "${a[1]}" | sed -E 's#.*/commits/([0-9a-f]+)/statuses.*#\1#')"
-        if [ -f "$W/status.$sha" ]; then echo '[{"context":"Lands through a watch","state":"success"}]'; else echo '[]'; fi | say ;;
+        if [ -f "$W/status.$sha" ]; then jq -n --arg said "$(cat "$W/status.$sha")" '[{context: "Lands through a watch", state: "success", description: $said}]'; else echo '[]'; fi | say ;;
       */rules/branches/main)
         if [ -f "$W/rule" ]; then echo '[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Build & unit tests"},{"context":"Documentation shape"},{"context":"Lands through a watch"}]}}]'
         else echo '[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Build & unit tests"},{"context":"Documentation shape"}]}}]'; fi | say ;;
@@ -116,6 +119,12 @@ case "${a[0]:-} ${a[1]:-}" in
         else echo '{"workflow_runs":[]}'; fi | say ;;
       */actions/runs/77/jobs) echo '{"jobs":[{"id":5}]}' | say ;;
       */check-runs/5/annotations) echo '[{"annotation_level":"warning","message":"Node.js 20 is deprecated."},{"annotation_level":"failure","title":"The gate stays shut","message":"#8 is a draft"}]' | say ;;
+      */issues/*/comments\?since=*)
+        # What was written in #N ($W/comments.N, a list as the API gives it; 1 is the board) since an hour;
+        # with $W/unreadable GitHub does not answer.
+        [ ! -f "$W/unreadable" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+        n="$(echo "${a[1]}" | sed -E 's#.*/issues/([0-9]+)/comments.*#\1#')"
+        if [ -f "$W/comments.$n" ]; then cat "$W/comments.$n"; else echo '[]'; fi | say ;;
       */commits/*/check-runs*)
         sha="$(echo "${a[1]}" | sed -E 's#.*/commits/([0-9a-f]+)/check-runs.*#\1#')"
         if [ -f "$W/checks.$sha" ]; then cat "$W/checks.$sha"; else echo '{"check_runs":[]}'; fi | say ;;
@@ -269,6 +278,40 @@ same "the lot's head was pushed 200 seconds ago and has no run: \`lot\` says tha
      "$(cd "$W/clone" && "$script" lot 2>&1 | grep -c 'no run 3 min [0-9]* s after the push: GitHub is late with it. Wait for it')" "1"
 echo $(( $(date +%s) - 20 )) > "$W/state/lot.pushed"
 same "...and nothing of the kind 20 seconds after the push" "$(cd "$W/clone" && "$script" lot 2>&1 | grep -c 'GitHub is late')" "0"
+
+# What another wrote of a member while the lot was in test. On 11 December
+# 2026 two of three landed sixteen and seven minutes after the other landing
+# session had written on the board that each loses lines main has right:
+# `land` asked the gate and GitHub and not the board.
+wrote() {  # wrote WHERE "text" [SECONDS]: a comment in #WHERE (1 is the board), SECONDS from now (10)
+  local f="$W/comments.$1"
+  [ -f "$f" ] || echo '[]' > "$f"
+  jq --arg b "$2" --arg at "$(date -u -d "+${3:-10} seconds" '+%Y-%m-%dT%H:%M:%SZ')" '. + [{id: (length + 100), created_at: $at, body: $b}]' "$f" > "$f.new" && mv "$f.new" "$f"
+}
+world && wrote 1 "Junco: URGENT for Lander, please stop the lot before landing #8: 56 lines lost of 13,825"
+try "another session wrote of #8 on the board after the lot was pushed, and it has no answer: nothing merged, and the line is shown" 8 "56 lines lost of 13,825" "" before
+world && wrote 1 "Junco: URGENT for Lander, please stop the lot before landing #8: 56 lines lost of 13,825" \
+  && wrote 1 "Lander: #8: I read comment 100 and ran its page: the 56 are lines main has wrong too. It stays in the lot" 20
+try "...the landing session wrote after it, on the board, a line that names #8: the lot lands" 0 "its tree is the lot's" "7 8" lot
+world && wrote 1 "Junco: stop #7 please" && wrote 7 "Lander: I read the line on the board and ran the page; it stays" 20
+try "...or in the pull request itself, where every line is about it" 0 "its tree is the lot's" "7 8" lot
+world && wrote 8 "A8: read the note; nothing in it for me to do" && (cd "$W/clone" && "$script" answer 8 "A8's line is an acknowledgment; #8 stays" > /dev/null 2>&1) \
+  && wrote 8 "$(cat "$W/state/land/answer8.md")" 20
+try "...\`answer N\` writes that line: \"Lander: #8: read. why it stays\"" 0 "its tree is the lot's" "7 8" lot
+same "...in these words" "$(cat "$W/state/land/answer8.md")" "Lander: #8: read. A8's line is an acknowledgment; #8 stays"
+world && wrote 8 "A8: I found a fault in this after all. Please wait with it"
+try "a comment in #8 itself, by its agent: nothing merged" 8 "I found a fault in this after all" "" before
+world && wrote 1 "Junco: #9 loses 3 lines; #80 and #18 hold, and #78 too"
+try "a line that names other pull requests (#9, #80, #18, #78) is about neither #7 nor #8: the lot lands" 0 "its tree is the lot's" "7 8" lot
+world && wrote 1 "Junco: stop #7 please" && wrote 1 "Lander: lot of 12:00 UTC: #7 (\`abc1234\`), #8 (\`def5678\`) with \`main\` \`1234567\`, one CI run." 20 \
+  && wrote 7 "Lander: #7 is taken, as it is at head \`abc1234\`. Push nothing more to it" 20
+try "what \`taken\` wrote by itself, on the board and in #7, is no answer" 8 "stop #7 please" "" before
+world && wrote 1 "Lander: #7 stays, I have read everything" 5 && wrote 1 "Junco: stop #7 please" 10
+try "an answer that is older than the line is none" 8 "stop #7 please" "" before
+world && wrote 1 "Lander: #7 and #8 hold, both tried again on main as it is now" 10
+try "the landing session's own lines stop nothing" 0 "its tree is the lot's" "7 8" lot
+world && touch "$W/unreadable"
+try "what was written cannot be read: nothing merged, and it says to ask again" 8 "could not be read" "" before
 
 # A member that is not what the lot holds any more.
 world && pr 8 isDraft true
@@ -668,6 +711,46 @@ betweentry "a watch's own pull request after \`land last\` (#1023, 10 December, 
     "ok #9 " "GitHub's merges of what its lot landed, and the merge's tree is the head's; on the head: completed/success x18; a watch's own pull request"
 own_merged another
 betweentry "...and when main got something else before it was merged, so that the merge's tree is not the head's: !!" 1 "!! #9 " "main was not in the head (3 commits behind)"
+
+# A watch's own pull request whose merge's text does not say that it is one.
+# On 10 December 2026 #1038's began "The landing session's own pull request
+# for the watch of ...": the session had written the text anew and left the
+# title line out, and `between` said "!! #1038 ... merged by its agent". What
+# the gate did is on the head, and the title is GitHub's to say.
+own_merged_plainly() {  # own_merged_plainly [nogate]: as own_merged, the merge's text beginning with other words; the gate had opened for #9, or had not
+  world && SINCE="$(git -C "$W/origin.git" rev-parse refs/heads/main)" \
+    && land_all last > /dev/null 2>&1 && (cd "$W/clone" && "$script" push > /dev/null 2>&1) && own_pr && pr 9 isDraft false || return 1
+  [ -n "${1:-}" ] || echo "Lander's watch lands #9 at ${LOT:0:7} now (20:55:58 UTC). Nobody else merges it." > "$W/status.$LOT"
+  printf "Merge pull request #9 from the watch's branch\n\nThe landing session's own pull request for the watch of that day.\n" > "$W/body.txt"
+  (cd "$W/clone" && gh pr merge 9 --match-head-commit "$LOT" --body-file "$W/body.txt") && checks "$(git -C "$W/origin.git" rev-parse refs/heads/main)" whole
+}
+own_merged_plainly
+betweentry "a watch's own pull request whose merge's text does not say so (#1038, 10 December, called !! then): the gate's status on its head and its title say it: ok" 0 \
+    "ok #9 " "a watch's own pull request, by the gate (\"Lander's watch lands #9 at ${LOT:0:7}\") and its title: its merge's text does not say so"
+own_merged_plainly nogate
+betweentry "...and with no status of the gate on its head it is read as it was: !!" 1 "!! #9 " "main was not in the head (2 commits behind)"
+between_world && rule_pr 9 && echo "Lander's watch lands #9 at $(jq -r .headRefOid "$W/pr9.json" | cut -c1-7) now (20:55:58 UTC). Nobody else merges it." > "$W/status.$(jq -r .headRefOid "$W/pr9.json")" \
+  && merged_by_its_agent 9
+betweentry "a pull request that is no watch's own, merged by its agent after the gate had opened for it under a landing session's name: !!, and what the gate wrote is said" 1 \
+    "!! #9 " "the gate had opened for this head (\"Lander's watch lands #9 at $(jq -r .headRefOid "$W/pr9.json" | cut -c1-7)\"), and the merge's text is not a landing session's; merged by its agent"
+# `gate W` writes the text of that merge itself, the title first, and prints the merge.
+world && SINCE="$(git -C "$W/origin.git" rev-parse refs/heads/main)" && land_all last > /dev/null 2>&1 && (cd "$W/clone" && "$script" push > /dev/null 2>&1) \
+  && own_pr && pr 9 isDraft false && gate open && touch "$W/rule" && printf 'WATCH: a watch\n\nwhat this watch did\n' > "$W/state/mergebody.txt"
+same "\`gate 9\`, the watch's own pull request: the gate opens, and the merge is printed with the text the tool wrote" \
+     "$(cd "$W/clone" && "$script" gate 9 2>&1 | sed -n '1p;$p' | sed -E 's/, [0-9]+ s after it was asked for//')" \
+     "$(printf 'the gate: open for #9 %s\n  gh pr merge 9 --merge --match-head-commit %s --body-file %s' "${LOT:0:7}" "$LOT" "$W/state/land/body9.txt")"
+same "...the text: the title first and said once, then what the session wrote" "$(cat "$W/state/land/body9.txt")" "$(printf 'WATCH: a watch\n\nwhat this watch did')"
+{ echo "Merge pull request #9 from the watch's branch"; echo; cat "$W/state/land/body9.txt"; } > "$W/body.txt"   # GitHub puts its own line first
+(cd "$W/clone" && gh pr merge 9 --match-head-commit "$LOT" --body-file "$W/body.txt") && checks "$(git -C "$W/origin.git" rev-parse refs/heads/main)" whole
+: > "$W/calls"
+betweentry "...and merged with that text, \`between\` knows it by the text" 0 "ok #9 " "on the head: completed/success x18; a watch's own pull request"
+same "...without asking GitHub for the gate's status or the title" "$(grep -c -E 'statuses|pr view 9 --json title' "$W/calls")" "0"
+world && land_all last > /dev/null 2>&1 && (cd "$W/clone" && "$script" push > /dev/null 2>&1) && own_pr && pr 9 isDraft false && gate open && touch "$W/rule"
+same "...with no text of the session's: the title and one line that says whose it is" \
+     "$(cd "$W/clone" && "$script" gate 9 > /dev/null 2>&1; cat "$W/state/land/body9.txt")" "$(printf "WATCH: a watch\n\nThe landing session's own pull request (Lander).")"
+world && gate open && touch "$W/rule"
+same "...and \`gate 7\`, for one that is no watch's own, writes no text and prints no merge" \
+     "$(cd "$W/clone" && "$script" gate 7 2>&1 | grep -c 'gh pr merge'; ls "$W/state/land/body7.txt" 2>/dev/null | wc -l)" "$(printf '0\n0')"
 
 # The hour of a watch (`hour`, which `start` asks first): said once, moved
 # once. No GitHub is asked.

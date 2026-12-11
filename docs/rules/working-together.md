@@ -146,7 +146,7 @@ within the hour, and the first lot was started again four times.
      look puts it out of its lot, and nothing of it is merged; a push
      alone may come a second after the merge. Wait with
      `python3 tools/ci/check_pr.py landed N`, which looks for up to four
-     minutes and says one of four things:
+     minutes and says one of five things:
      - it has landed: tell the person, and end the turn. Your next task
        begins with their Continue;
      - it is yours again, and what the landing session wrote about it: it
@@ -162,8 +162,28 @@ within the hour, and the first lot was started again four times.
        rule the person set on `main`: "it reports BLOCKED", below);
      - no watch is on any more: #N waits for the next one, as in the next
        point;
-     - nothing yet: run it again. After an hour of that, end the turn and
-       tell the person that #N is finished and with the landing session.
+     - a note that is no return (exit 4): something was written about
+       #N, in #N or on the board, since your last word there: what a
+       trial found beside another's watch, a question, "merge `main`",
+       a `holds` that asks something for the next slice. Read it whole,
+       do what it asks (when that is a push: take #N back first, as
+       above), answer in #N in one line with your name first, and run
+       it again. The lines stay until you have answered, and your line
+       tells the landing session that somebody is there;
+     - nothing yet: run it again, **for as long as the watch is on**.
+       Until 11 December 2026 this said "after an hour of that, end the
+       turn". The person that day: agents "leave the pr open and ready
+       for the lander to merge and then report to the user. Because of
+       this, they miss comments or sent backs unless the user sends a
+       message to wake them"; while a watch is active "they shouldn't
+       stop and report to user until they confirm lander approves and
+       will merge. This way, they can mend their fixes and read
+       comments." In that night's two watches seven pull requests went
+       back or were asked to merge `main` (#1012, #1000, #1044, #1035,
+       #1041, #1042, #1007), and two hours later six of them stood as
+       they had gone back. So the watch's end ends the wait (the third
+       answer above), not an hour of yours; `--wait 1500` makes one
+       call of it 25 minutes long.
    - **`do not merge: no watch is on …`** #N is finished, and the next
      watch takes it as it is: push nothing more to it, do not merge `main`
      into it, however far `main` has moved, end the turn and tell the
@@ -265,9 +285,10 @@ within the hour, and the first lot was started again four times.
      carried, if it can be (below), or it waits for the person, who learns
      of it from the report at the end. **And there is no wait for one
      whose agent is known to be gone**: it wrote on the board or in #N
-     that it leaves #N to the watch, or #N was finished more than an hour
-     before the watch began (an agent waits with `landed N` for an hour
-     at the most, point 3). Until 6 December 2026 the wait was half an
+     that it leaves #N to the watch, or #N was finished before the watch
+     began with no watch on (its agent was told to end the turn, point
+     3; one that finished while a watch was on waits for as long as it
+     is on, since 11 December 2026). Until 6 December 2026 the wait was half an
      hour for every one of them; the person left the length to the
      landing session that day. A watch is an hour to an hour and a half
      and builds its last lot twenty minutes before its hour, and a

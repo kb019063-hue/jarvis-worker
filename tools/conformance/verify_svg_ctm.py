@@ -57,7 +57,8 @@ HTML = '''<!doctype html><svg id="s" width="200" height="100" viewBox="0 0 20 10
 <svg id="slice" width="400" height="100" viewBox="0 0 100 100" preserveAspectRatio="xMaxYMax slice"><g id="sliceg"><rect width="1" height="1"/></g></svg>
 <svg id="offset" width="200" height="100" viewBox="10 20 20 10"><g id="offsetg"><rect width="1" height="1"/></g></svg>
 <svg id="turns" width="1000" height="1000"></svg>
-<svg id="no" width="200" height="100" viewBox="0 0 100 50"><svg id="ni" x="10" y="10" width="50" height="25" viewBox="0 0 10 5"><rect id="nr" width="1" height="1"/><g id="ng" transform="translate(2,3)"><rect id="ntr" width="1" height="1"/></g></svg></svg>'''
+<svg id="no" width="200" height="100" viewBox="0 0 100 50"><svg id="ni" x="10" y="10" width="50" height="25" viewBox="0 0 10 5"><rect id="nr" width="1" height="1"/><g id="ng" transform="translate(2,3)"><rect id="ntr" width="1" height="1"/></g></svg></svg>
+<svg id="po" width="100" height="100"><svg id="pi" x="30" y="40" width="17" height="17"><rect id="pr" x="1" y="2" width="10" height="10"/><rect id="prr" x="1" y="2" width="10" height="10" transform="rotate(45)"/><g id="pg" transform="translate(5,6)"><rect width="4" height="4"/></g></svg><rect id="pd" x="5" y="5" width="4" height="4" style="display:none"/><rect id="pda" x="5" y="12" width="4" height="4" display="none"/><g style="display:none"><rect id="pdg" x="5" y="20" width="4" height="4"/></g><defs><rect id="pdefs" x="6" y="6" width="3" height="3"/></defs><rect id="pvis" x="50" y="10" width="6" height="6" style="visibility:hidden"/><g id="pempty"></g><circle id="pr0" cx="70" cy="70" r="0"/><polygon id="pp1" points="80,80"/><image id="pimg" x="85" y="5" width="7" height="8"/><switch id="psw"><rect x="90" y="80" width="5" height="5"/></switch></svg>'''
 
 SCRIPT = r'''
 // The selector oracle's driver injects `OUT` and collects `name | hits=` lines;
@@ -222,6 +223,280 @@ P('method returns a fresh matrix', function () { var m = freshM(); return m.tran
 P('method result is an SVGMatrix', function () { return freshM().inverse().constructor.name; });
 P('singular inverse', function () { return m6(freshM().scale(0).inverse()); });
 P('multiply a plain object', function () { return m6(freshM().multiply({a: 2, b: 0, c: 0, d: 2, e: 5, f: 5})); });
+
+// The six operations SVGMatrix still lacked (Phase 943), the point and the
+// matrix a page creates, DOMMatrix itself, and the box getBoundingClientRect
+// answers for geometry inside a nested viewport. The rectangle probes are
+// residuals from the outer <svg>'s own box, so what is compared is the
+// geometry and not where either engine's layout put the block.
+P('method scaleNonUniform', function () { return m6(freshM().scaleNonUniform(2, 3)); });
+P('method flipX', function () { return m6(freshM().flipX()); });
+P('method flipY', function () { return m6(freshM().flipY()); });
+P('method skewX', function () { return m6(freshM().skewX(30)); });
+P('method skewY', function () { return m6(freshM().skewY(30)); });
+P('method rotateFromVector', function () { return m6(freshM().rotateFromVector(0, 1)); });
+P('method rotateFromVector diagonal', function () { return m6(freshM().rotateFromVector(3, 4)); });
+P('method rotateFromVector zero', function () { return m6(freshM().rotateFromVector(0, 0)); });
+P('method flipX length', function () { return freshM().flipX.length; });
+P('method scaleNonUniform length', function () { return freshM().scaleNonUniform.length; });
+P('method skewX length', function () { return freshM().skewX.length; });
+P('method rotateFromVector length', function () { return freshM().rotateFromVector.length; });
+P('createSVGMatrix', function () {
+  var m = document.createElementNS(SVG_NS, 'svg').createSVGMatrix();
+  return [m.constructor.name, m.a, m.b, m.c, m.d, m.e, m.f, m instanceof SVGMatrix];
+});
+P('createSVGMatrix is fresh', function () {
+  var s = document.createElementNS(SVG_NS, 'svg');
+  return s.createSVGMatrix() === s.createSVGMatrix();
+});
+P('createSVGPoint', function () {
+  var p = document.createElementNS(SVG_NS, 'svg').createSVGPoint();
+  return [typeof p, p.constructor.name, p.x, p.y];
+});
+P('point matrixTransform', function () {
+  var s = document.getElementById('po');
+  var p = s.createSVGPoint();
+  p.x = 3; p.y = 4;
+  var m = s.createSVGMatrix();
+  m.a = 2; m.d = 2; m.e = 10; m.f = 20;
+  var r = p.matrixTransform(m);
+  return [r.constructor.name, r.x, r.y];
+});
+P('point matrixTransform identity', function () {
+  var p = document.getElementById('po').createSVGPoint();
+  p.x = 7; p.y = 8;
+  var r = p.matrixTransform(document.getElementById('po').createSVGMatrix());
+  return [r.x, r.y];
+});
+P('point is writable', function () {
+  var p = document.getElementById('po').createSVGPoint();
+  p.x = 1; p.y = 2; p.x = 5;
+  return [p.x, p.y];
+});
+P('DOMMatrix typeof', function () { return typeof DOMMatrix; });
+P('DOMMatrix identity', function () {
+  var m = new DOMMatrix();
+  return [m.a, m.b, m.c, m.d, m.e, m.f, m.is2D];
+});
+P('DOMMatrix from six', function () {
+  var m = new DOMMatrix([1, 2, 3, 4, 5, 6]);
+  return [m.a, m.b, m.c, m.d, m.e, m.f];
+});
+P('DOMMatrix fromMatrix', function () {
+  var m = DOMMatrix.fromMatrix({a: 2, b: 0, c: 0, d: 2, e: 5, f: 6});
+  return [m.a, m.b, m.c, m.d, m.e, m.f, m instanceof DOMMatrix];
+});
+P('DOMMatrix translate', function () {
+  var m = new DOMMatrix([1, 0, 0, 1, 0, 0]).translate(1, 2);
+  return [m.a, m.b, m.c, m.d, m.e, m.f, m instanceof DOMMatrix];
+});
+function gbr(id) { return document.getElementById(id).getBoundingClientRect(); }
+P('gbr rect residual', function () {
+  var b = gbr('po'), r = gbr('pr');
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+P('gbr nested svg residual', function () {
+  var b = gbr('po'), r = gbr('pi');
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+P('gbr rotated residual', function () {
+  var b = gbr('po'), r = gbr('prr');
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+P('gbr in g residual', function () {
+  var b = gbr('po'), r = gbr('pg');
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+P('gbr outer size', function () {
+  var r = gbr('po');
+  return [Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+function gbra(id) { var r = gbr(id);
+  return [Math.round(r.x * 100) / 100, Math.round(r.y * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100]; }
+// What is not rendered has no box (the landing session's trial of #943):
+// display none in the style, in the attribute, or on an ancestor, and what
+// stands in <defs> -- Chromium 158 answers 0 0 0 0 for all four, while
+// visibility: hidden keeps its box.
+P('gbr display none', function () { return gbra('pd'); });
+P('gbr display attr', function () { return gbra('pda'); });
+P('gbr hidden ancestor', function () { return gbra('pdg'); });
+P('gbr in defs', function () { return gbra('pdefs'); });
+P('gbr visibility hidden', function () {
+  var b = gbr('po'), r = gbr('pvis');
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+
+// getBBox next to getBoundingClientRect, from the landing session's second
+// send-back of #943: display: none empties getBBox in the attribute as in
+// the style, a <g>'s own display never counts (a rect in a hidden <g>
+// still measures), the containers answer their content when asked
+// directly, degenerate geometry keeps its place, and an empty <g>'s screen
+// box is the viewport's origin on the page rather than the document's.
+function bbox(id) {
+  var b = document.getElementById(id).getBBox();
+  return [Math.round(b.x * 100) / 100, Math.round(b.y * 100) / 100,
+          Math.round(b.width * 100) / 100, Math.round(b.height * 100) / 100];
+}
+function gbrres(id) {
+  var b = gbr('po'), r = gbr(id);
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+}
+P('bbox display none', function () { return bbox('pd'); });
+P('bbox display attr', function () { return bbox('pda'); });
+P('bbox hidden g child', function () { return bbox('pdg'); });
+P('bbox in defs', function () { return bbox('pdefs'); });
+P('bbox visibility hidden', function () { return bbox('pvis'); });
+P('bbox empty g', function () { return bbox('pempty'); });
+P('bbox r0 circle', function () { return bbox('pr0'); });
+P('bbox one point polygon', function () { return bbox('pp1'); });
+P('bbox image', function () { return bbox('pimg'); });
+P('bbox switch', function () { return bbox('psw'); });
+P('gbr empty g residual', function () { return gbrres('pempty'); });
+P('gbr r0 circle residual', function () { return gbrres('pr0'); });
+P('gbr one point polygon residual', function () { return gbrres('pp1'); });
+P('gbr image residual', function () { return gbrres('pimg'); });
+P('gbr switch residual', function () { return gbrres('psw'); });
+
+// No argument is a TypeError, not an absent slot: `multiply()` read past an
+// empty argument list and ended the engine (exit 139) where Chromium 158
+// throws. A wrong kind of argument throws everywhere; too many arguments
+// are ignored; the members take a finite double on SVGMatrix and an
+// unrestricted one on DOMMatrix.
+function thr(f) { try { f(); return 'no throw'; } catch (e) { return e.name; } }
+P('multiply no argument', function () { return thr(function () { freshM().multiply(); }); });
+P('multiply wrong kind', function () { return thr(function () { freshM().multiply('x'); }); });
+P('multiply null', function () { return thr(function () { freshM().multiply(null); }); });
+P('multiply undefined', function () { return thr(function () { freshM().multiply(undefined); }); });
+P('multiply too many', function () { return m6(freshM().multiply(freshM(), 5, 9)); });
+P('translate no argument', function () { return thr(function () { freshM().translate(); }); });
+P('scale no argument', function () { return thr(function () { freshM().scale(); }); });
+P('rotate no argument', function () { return thr(function () { freshM().rotate(); }); });
+P('skewX no argument', function () { return thr(function () { freshM().skewX(); }); });
+P('rotateFromVector no argument', function () { return thr(function () { freshM().rotateFromVector(); }); });
+P('scaleNonUniform no argument', function () { return thr(function () { freshM().scaleNonUniform(); }); });
+P('inverse too many', function () { return m6(freshM().inverse(1, 2)); });
+P('translate too many', function () { return m6(freshM().translate(1, 2, 9)); });
+P('matrixTransform no argument', function () {
+  var s = document.getElementById('po');
+  return thr(function () { s.createSVGPoint().matrixTransform(); });
+});
+P('matrixTransform null', function () {
+  var s = document.getElementById('po');
+  return thr(function () { s.createSVGPoint().matrixTransform(null); });
+});
+P('matrixTransform wrong kind', function () {
+  var s = document.getElementById('po');
+  return thr(function () { s.createSVGPoint().matrixTransform(5); });
+});
+P('matrixTransform too many', function () {
+  var s = document.getElementById('po');
+  var p = s.createSVGPoint(); p.x = 3; p.y = 4;
+  var q = p.matrixTransform(s.createSVGMatrix(), 5);
+  return [q.x, q.y];
+});
+P('member set a non-finite', function () { return thr(function () { freshM().a = 'x'; }); });
+P('member set a NaN', function () { return thr(function () { freshM().a = NaN; }); });
+P('member set a Infinity', function () { return thr(function () { freshM().a = Infinity; }); });
+P('member set a numeric string', function () { var m = freshM(); m.a = '5'; return m.a; });
+P('member set a null', function () { var m = freshM(); m.a = null; return m.a; });
+P('member set a true', function () { var m = freshM(); m.a = true; return m.a; });
+P('point member set non-finite', function () {
+  var s = document.getElementById('po');
+  return thr(function () { var p = s.createSVGPoint(); p.x = 'a'; });
+});
+P('point member set numeric string', function () {
+  var p = document.getElementById('po').createSVGPoint();
+  p.x = '5'; return p.x;
+});
+P('DOMMatrix member set NaN', function () {
+  var m = new DOMMatrix(); m.a = NaN; return String(m.a);
+});
+
+// The third send-back of #943: one place makes a finite float or throws,
+// and every method reads through it — `scale("x")`, `scale(NaN)`,
+// `rotate({})` are the TypeError, while a numeric string, `null` and
+// `true` convert, and DOMMatrix, unrestricted, keeps the NaN.
+P('scale non-finite string', function () { return thr(function () { freshM().scale('x'); }); });
+P('scale NaN', function () { return thr(function () { freshM().scale(NaN); }); });
+P('scale Infinity', function () { return thr(function () { freshM().scale(Infinity); }); });
+P('scale object', function () { return thr(function () { freshM().scale({}); }); });
+P('rotate undefined', function () { return thr(function () { freshM().rotate(undefined); }); });
+P('rotate two matrices', function () { return thr(function () { freshM().rotate(freshM(), freshM()); }); });
+P('skewX empty object', function () { return thr(function () { freshM().skewX({}); }); });
+P('skewY Infinity', function () { return thr(function () { freshM().skewY(Infinity); }); });
+P('translate two matrices', function () { return thr(function () { freshM().translate(freshM(), freshM()); }); });
+P('scaleNonUniform two matrices', function () { return thr(function () { freshM().scaleNonUniform(freshM(), freshM()); }); });
+P('rotateFromVector two matrices', function () { return thr(function () { freshM().rotateFromVector(freshM(), freshM()); }); });
+P('scale numeric string', function () { return m6(freshM().scale('5')); });
+P('scale null', function () { return m6(freshM().scale(null)); });
+P('scale true', function () { return m6(freshM().scale(true)); });
+P('rotate numeric string', function () { return m6(freshM().rotate('90')); });
+
+// The fourth send-back: an argument is a float, and the check is made
+// after the narrowing — 1e39 is a finite double that is no finite float,
+// and Chromium 158 throws for it in every method and in the point's
+// members, while what fits a float still converts.
+P('translate float overflow', function () { return thr(function () { freshM().translate(1e39, 1); }); });
+P('scale float overflow', function () { return thr(function () { freshM().scale(1e39); }); });
+P('scaleNonUniform float overflow', function () { return thr(function () { freshM().scaleNonUniform(1, 1e39); }); });
+P('rotate float overflow', function () { return thr(function () { freshM().rotate(1e39); }); });
+P('rotateFromVector float overflow', function () { return thr(function () { freshM().rotateFromVector(1e39, 1); }); });
+P('skewX float overflow', function () { return thr(function () { freshM().skewX(1e39); }); });
+P('skewY float overflow', function () { return thr(function () { freshM().skewY(1e39); }); });
+P('point x float overflow', function () {
+  var s = document.getElementById('po');
+  return thr(function () { var p = s.createSVGPoint(); p.x = 1e39; });
+});
+P('point y float overflow', function () {
+  var s = document.getElementById('po');
+  return thr(function () { var p = s.createSVGPoint(); p.y = 1e39; });
+});
+P('scale largest float', function () {
+  var m = document.getElementById('po').createSVGMatrix().scale(3e38);
+  return isFinite(m.a);
+});
+P('scale tiny', function () { return m6(freshM().scale(1e-50)); });
+P('point x largest float', function () {
+  var p = document.getElementById('po').createSVGPoint();
+  p.x = 3e38; return p.x;
+});
+P('point x tiny', function () {
+  var p = document.getElementById('po').createSVGPoint();
+  p.x = 1e-50; return p.x;
+});
+
+// The fifth send-back: the browser tests the number before it narrows
+// it — whatever is larger in size than the largest float throws, also
+// where rounding would bring it down to that float (3.4028235e38 is a
+// double a little above FLT_MAX and Chromium 158 still throws), while
+// the largest float itself is taken.
+P('scale above the largest float', function () { return thr(function () { freshM().scale(3.4028235e38); }); });
+P('scale string above the largest float', function () { return thr(function () { freshM().scale('3.4028235e38'); }); });
+P('scale the last double under the midpoint', function () { return thr(function () { freshM().scale(3.4028235677973362e38); }); });
+P('scale minus the last double under the midpoint', function () { return thr(function () { freshM().scale(-3.4028235677973362e38); }); });
+P('scale the midpoint', function () { return thr(function () { freshM().scale(3.4028235677973366e38); }); });
+P('translate above the largest float', function () { return thr(function () { freshM().translate(3.4028235e38, 1); }); });
+P('point x above the largest float', function () {
+  var s = document.getElementById('po');
+  return thr(function () { var p = s.createSVGPoint(); p.x = 3.4028235e38; });
+});
+P('the largest float itself', function () {
+  var m = document.getElementById('po').createSVGMatrix().scale(3.4028234663852886e38);
+  return String(m.a);
+});
+P('the second argument is not converted when the first throws', function () {
+  var n = 0;
+  var vo = { valueOf: function () { n++; return 1; } };
+  try { freshM().translate(3.4028235e38, vo); } catch (e) {}
+  return n;
+});
 '''
 
 def main():

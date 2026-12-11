@@ -2,7 +2,7 @@
 
 ## What was measured
 
-The fourteenth differential, `make diff-vars`: 200 pages, 43 questions, **2,981 graded
+The fourteenth differential, `make diff-vars`: 200 pages, 47 questions, **2,981 graded
 answers**, of which **2,068** disagreed on the build before this phase and **0** after.
 Both references (jsdom 31.0.0 and Chromium 158.0.0) agree with each other on every one of
 them, so there is no expectation to record and nothing to re-record.
@@ -87,6 +87,23 @@ trial, and its causes were the two implementations meeting:
 file has one substitution rather than two. At the merge, the landing session's pages read
 **LOST 0 on both** — `var` 3,628 differing on `main` and 2,588 with this branch (1,040
 mended), `var2` 6,609 and 6,157 (452 mended) — and the corpus 0 of 2,981.
+
+## The fifth trial: a failure, and a value
+
+The third pair of pages (`var4` 1,823 lines, new; `var3` 6,558) found 26 lines, and all of
+them were the same confusion in the reader: a failure it could not tell from a value.
+
+| answers | question | was | now |
+| ---: | :--- | :--- | :--- |
+| 11 | an empty fallback | `--x: var(--z,)` was "nothing to substitute", so `--y: a var(--x) b` was empty and an own empty `--a` fell back to the parent's | `a  b`, and the element's own empty value |
+| 5 | a cycle | `--a: var(--b, 1px); --b: var(--a, 2px)` gave `1px` and `2px`, `--a: var(--a, 1px)` gave `1px`, and `--a: var(--a)` over an inherited `9px` gave `9px` | nothing for every member of the cycle — while `margin-left: var(--a, 4px)` on a cyclic `--a` still takes its `4px`, which is what a fallback is for |
+| 10 | a sign the page wrote | `calc(var(--a)- 1px)` was mended into `calc(5px - 1px)` (4px); the separator between spliced tokens was inserted in front of the page's own `-` | `calc(5px- 1px)`: no subtraction, the declaration invalid, `0px` and the inherited 16px |
+
+The rule the three share: the substitution must know the difference between *a name it
+cannot resolve* (fallback), *a name whose value is the guaranteed-invalid value* (fallback),
+*an empty value* (substitutes nothing, and is a value), and *a cycle* (nothing for every
+property in it, no fallback inside it). And it must not repair the page's own token stream
+where it splices its own tokens in.
 
 ## The lesson
 

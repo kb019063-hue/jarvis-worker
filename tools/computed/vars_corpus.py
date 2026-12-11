@@ -177,6 +177,19 @@ READS: list[tuple[str, str]] = [
     ("sign-in-a-calc", "var e = mk(); e.style.setProperty('--a', V + '3px');"
                        " e.style.setProperty('margin-left', 'calc(1px +var(--a))');"
                        " return comp(e, 'margin-left');"),
+    # A cycle is invalid at computed-value time for every property in it, and
+    # that is not the same as an empty one: `--a: var(--b, 1px); --b: var(--a,
+    # 2px)` gives nothing for both, and a reference *to* a cyclic name is the
+    # guaranteed-invalid value, which is what a fallback is for. An empty
+    # fallback is a value like any other, so `var(--z,)` sets `--x` to nothing.
+    ("empty-fallback-value", "var e = mk(); e.setAttribute('style', '--x: var(--z,); --y: a var(--x) b');"
+                             " return comp(e, '--y');"),
+    ("cycle-with-fallbacks", "var e = mk(); e.setAttribute('style', '--a: var(--b, 1px); --b: var(--a, 2px)');"
+                             " return comp(e, '--a') + '|' + comp(e, '--b');"),
+    ("cycle-fallback-used", "var e = mk(); e.setAttribute('style', '--a: var(--a); margin-left: var(--a, 4px)');"
+                            " return comp(e, 'margin-left') + '|' + comp(e, '--a');"),
+    ("minus-after-a-substitution", "var e = mk(); e.setAttribute('style', '--a: 5px;"
+                                   " margin-left: calc(var(--a)- 1px)'); return comp(e, 'margin-left');"),
     ("upper-var", "var e = mk(); e.style.setProperty('--a', V);"
                   " e.style.setProperty('--x', 'VAR(--a)'); return comp(e, '--x');"),
     ("upper-name", "var e = mk(); e.style.setProperty('--a', V);"

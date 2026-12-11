@@ -7581,7 +7581,8 @@ enum class Found { No, Yes, Unknown };
 // and used by it: a `var()` in `font-size`, or in a `font` that was never taken
 // apart, is substituted before the size is read.
 bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
-                     const std::string& text, int depth, std::string& out, bool parsed = true);
+                     const std::string& text, int depth, std::string& out, bool parsed = true,
+                     bool in_custom = false);
 bool math_syntax_ok(const std::string& text);
 Found declared_value(Realm& realm, const Element& subject, const Block& block,
                      const std::string& name, int depth, std::string& value);
@@ -8099,19 +8100,28 @@ bool inside_math_function(const std::string& text) {
     return false;
 }
 
+// The custom properties being resolved, outermost first, and how many times a
+// cycle has been found. A cycle is not a missing name: CSS Variables 1 §3 makes
+// every member of a cycle invalid at computed-value time, whatever fallback it
+// was written with, so the reader has to know that a failure it sees was a
+// cycle and not an undefined name -- only the latter takes the fallback.
+thread_local std::vector<std::string> g_var_names;
+thread_local int g_var_cycles = 0;
+
 /// Substitute every `var()` in `text`, in place. False when a reference cannot be
 /// substituted, which is the invalid-at-computed-value-time case. `parsed` says
 /// whether the text this becomes is read as a property's value -- a space keeps
 /// two tokens apart there -- or kept as a custom property's token stream, which
 /// is written back as it stands.
 bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
-                     const std::string& text, int depth, std::string& out, bool parsed) {
+                     const std::string& text, int depth, std::string& out, bool parsed, bool in_custom) {
     out.clear();
     std::size_t at = 0;
     // Every piece of the answer goes through `app`, substitution or not, so a
     // token boundary is watched wherever one falls: a `var()` that follows a
     // substituted token is as much a place two tokens could run together as a
     // letter written after the `)`.
+    if (g_var_names.empty()) g_var_cycles = 0;   // an outermost substitution
     const auto app = [&](const std::string& piece) {
         if (piece.empty()) return;
         // A sign left at the end of the text and the number a substitution brings
@@ -8127,7 +8137,15 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
             out += piece;
             return;
         }
-        if (would_merge(out, piece.front())) {
+        // A sign written in the page and met by a substitution is not the same
+        // thing for a value that is parsed: `calc(var(--a)- 1px)` with
+        // `--a: 5px` is `calc(5px- 1px)`, whose `-` has no space before it, and
+        // the declaration is refused. A space put there would mend the page's own
+        // error into `calc(5px - 1px)` (Chromium 158 keeps it invalid). A custom
+        // property's stream is serialized with the comment instead, which keeps
+        // the two tokens apart and is not whitespace.
+        const bool page_sign = parsed && (piece.front() == '-' || piece.front() == '+');
+        if (!page_sign && would_merge(out, piece.front())) {
             // A custom property's token stream is written back as it stands, and
             // both references keep two tokens from lexing as one with a comment:
             // `--a: 1; --x: var(--a)px` reads `1/**/px`. A value that is parsed
@@ -8193,17 +8211,44 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
                 defined = true;                     // `--x: ` substitutes nothing
             } else if (state == Custom::Value) {
                 // The value may hold a reference of its own, so it is
-                // substituted in turn; one that cannot be is the
-                // guaranteed-invalid value, which a fallback is for.
-                defined = substitute_vars(realm, subject, block, raw, depth + 1, replacement);
+                // substituted in turn. A cycle -- a name already being resolved
+                // above this one -- is the guaranteed-invalid value for every
+                // member of it (§3), and the reference that closes it does not
+                // take its fallback: `--a: var(--b, 1px); --b: var(--a, 2px)`
+                // gives nothing for either, as both references have them.
+                for (const auto& above : g_var_names) {
+                    if (above == name) {
+                        ++g_var_cycles;
+                        return false;
+                    }
+                }
+                g_var_names.push_back(name);
+                const int cycles_before = g_var_cycles;
+                defined = substitute_vars(realm, subject, block, raw, depth + 1, replacement, parsed, in_custom);
+                g_var_names.pop_back();
+                if (g_var_cycles > cycles_before) {
+                    replacement.clear();
+                    // A cycle makes every custom property in it invalid at
+                    // computed-value time (§3) -- the empty stream, not a
+                    // value -- and the fallbacks written inside the cycle do
+                    // not rescue it, so this failure is fatal while a custom
+                    // property's own value is being read. Asked from another
+                    // property, the name is the guaranteed-invalid value, which
+                    // is exactly what a fallback is for: `margin: var(--a, 5px)`
+                    // with `--a` in a cycle is `5px`.
+                    if (in_custom) return false;
+                    defined = false;
+                }
                 if (!defined) replacement.clear();
             }
         }
         if (!defined) {
             if (comma == std::string::npos) return false;   // nothing to substitute, no fallback
+            // An empty fallback is a value like any other: `var(--z,)` with no
+            // `--z` substitutes nothing at all, and `--y: a var(--x) b` is
+            // `a  b` while `--x` is set to the empty stream (§2 and §3).
             const std::string fallback = trim(inner.substr(comma + 1));
-            if (trim(fallback).empty()) return false;       // `var(--x, )` substitutes nothing
-            if (!substitute_vars(realm, subject, block, fallback, depth + 1, replacement)) return false;
+            if (!substitute_vars(realm, subject, block, fallback, depth + 1, replacement, parsed, in_custom)) return false;
         }
         app(replacement);
         at = close + 1;
@@ -8236,8 +8281,17 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
             // is `1 ` and `--x: var(--a) var(--a)` one space, as Chromium 158
             // has them. The declaration's own edges were trimmed where it was
             // stored; nothing after a substitution is.
-            if (substitute_vars(realm, subject, block, value, depth, substituted, false)) {
+            if (substitute_vars(realm, subject, block, value, depth, substituted, false, true)) {
                 value = substituted;
+                return Found::Yes;
+            }
+            if (g_var_cycles > 0) {
+                // A declaration of this element is in a cycle: the property is
+                // invalid at computed-value time, which for a custom property is
+                // the empty stream and *not* the parent's value -- `--a: var(--a)`
+                // over an inherited `--a: 9px` is nothing, as both references
+                // have it (§3).
+                value.clear();
                 return Found::Yes;
             }
         } else if (substitute_vars(realm, subject, block, value, depth, substituted, true) &&
@@ -8387,7 +8441,14 @@ bool math_syntax_ok(const std::string& text) {
             else if (c == ')' && --parens == 0) break;
         }
         if (close >= text.size()) return false;   // unclosed
-        if (!math_expression_ok(text.substr(open + length, close - open - length))) return false;
+        const std::string body = text.substr(open + length, close - open - length);
+        if (!math_expression_ok(body)) return false;
+        // A `+` or `-` is an operator only with a space on each side (CSS
+        // Values 4 §10.1), and a substitution can put one where the author did
+        // not: `calc(var(--a)- 1px)` with `--a: 5px` is `calc(5px- 1px)`, which
+        // is no subtraction -- the declaration is invalid at computed-value
+        // time, as Chromium 158 has it, not 4px.
+        if (!litebird::calc_detail::operator_spacing_ok(body)) return false;
         at = close + 1;
     }
     return true;
@@ -8720,7 +8781,7 @@ bool substitute_var_functions(Realm& realm, const Element& element, const Block&
     // one that knows where a token begins and ends (`#var(`, `1var(`, a string
     // holding `var(`), what a custom property's stream may hold, and where the
     // tokens of a substitution must not run into their neighbour.
-    return substitute_vars(realm, element, block, value, depth, out, merge_is_invalid);
+    return substitute_vars(realm, element, block, value, depth, out, merge_is_invalid, !merge_is_invalid);
 }
 
 
@@ -8750,7 +8811,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // is what both references answer of a cycle.
         if (ascii_lower(value).find("var(") == std::string::npos) return value;
         std::string substituted;
-        if (!substitute_vars(realm, subject, block, value, depth, substituted, false)) return std::string();
+        if (!substitute_vars(realm, subject, block, value, depth, substituted, false, true)) return std::string();
         return substituted;
     }
     const std::string lower = ascii_lower(value);
@@ -9290,9 +9351,11 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // takes one length, not two). An empty value is no value for a property
         // other than a custom one.
         std::string checked;
+        const bool well_formed = !is_custom_property(name) && math_syntax_ok(substituted);
         if (valid && is_custom_property(name)) {
             value = substituted;
-        } else if (valid && !trim(substituted).empty() && normalize_value(name, substituted, checked, true)) {
+        } else if (valid && well_formed && !trim(substituted).empty() &&
+                   normalize_value(name, substituted, checked, true)) {
             value = checked;
         } else {
             // Invalid at computed-value time: an inherited property takes the

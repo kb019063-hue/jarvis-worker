@@ -18,7 +18,7 @@ measured.
 ## The oracle
 
 `make diff-vars` — the fourteenth differential, and the third that asks what a declaration
-gives **back**. `tools/computed/vars_corpus.py` holds 43 questions, two fields each: a
+gives **back**. `tools/computed/vars_corpus.py` holds 47 questions, two fields each: a
 custom property read with `getPropertyValue('--name')`, and the longhand it was written
 into read with `getComputedStyle`. Every question builds its own element, so no answer
 depends on another's declaration.
@@ -41,6 +41,9 @@ depends on another's declaration.
 | `empty-leaves-a-space`, `two-empties-keep-a-space` | a substitution that gives nothing leaves the whitespace where it was: `--a: ; --x: 1 var(--a)` is `1 `, and two empty references one space |
 | `percent-after-a-name`, `percent-after-a-number` | a spliced token is a token of its own: `%` beside a name or a dimension stays apart (`e3%`, `10px%`), and beside a number makes a percentage (`10/**/%`) |
 | `sign-before-a-number`, `sign-in-a-calc` | a `+` left by a substitution before a number is no sign attached to it: `margin-left: var(--a)var(--b)` with `--a: +` is no value, and inside a `calc()` the missing whitespace refuses the declaration |
+| `empty-fallback-value` | an empty fallback is a value: `--x: var(--z,)` and `--y: a var(--x) b` is `a  b` |
+| `cycle-with-fallbacks`, `cycle-fallback-used` | a cycle is invalid for every property in it, fallbacks inside it included, and a reference *to* a cyclic name takes its fallback |
+| `minus-after-a-substitution` | `calc(var(--a)- 1px)` is no subtraction: the `-` has no space before it, and the declaration is refused |
 | `in-a-shorthand`, `in-a-font`, `in-a-calc`, `invalid-value` | `margin: var(--m)` with a two-component `--m`, `font: var(--f)`, `calc(var(--x) * 2)`, a value the grammar will not take |
 | `cycle`, `unsettled-important` | `--a: var(--b); --b: var(--a)`, and an `!important` on one side of a pair |
 
@@ -235,6 +238,48 @@ At the merge, against `main` `c215a2e8` and the window the harness sets up:
 The corpus at the merge: 200 pages, 2,981 graded answers, **0 disagreements**, 0 excluded;
 mutation 200 of 200 moved; self-test 5 of 5; `diff-computed` 2 (row 962's `transition`),
 `diff-values` 200, `diff-style-api` 0 and `diff-declarations` 0, every ledger exact.
+
+## The fourth send-back: a cycle, an empty fallback, and a sign the page wrote
+
+The landing session's third pair of pages (`var4` 1,823 lines, new; `var3` 6,558,
+#1010's page of signs inside math functions) found 26 lines in three causes, all three of
+them the same question asked of the substitution: *what is a failure, and what is a value?*
+
+**An empty fallback is a value** (11 lines). `var(--z,)` with no `--z` substitutes nothing
+at all, so `--x: var(--z,)` is a *set* custom property holding the empty stream, and
+`--y: a var(--x) b` is `a  b`; a property that is set to nothing does not inherit either,
+so an element whose own `--a` is `var(--none,)` keeps its own empty `--a` over the
+parent's. The reader had refused an empty fallback as "nothing to substitute", which turned
+a value into a missing one.
+
+**A cycle is not a missing name** (5 lines). CSS Variables 1 §3 makes every custom property
+in a cycle invalid at computed-value time — `--a: var(--b, 1px); --b: var(--a, 2px)` gives
+nothing for both, `--a: var(--a, 1px)` gives nothing, and `--a: var(--a)` over an inherited
+`--a: 9px` gives nothing rather than `9px` — and the fallbacks written *inside* the cycle do
+not rescue it. A reference *to* a cyclic name is, however, the guaranteed-invalid value,
+which is exactly what a fallback is for: `margin-left: var(--a, 4px)` with `--a: var(--a)`
+is `4px`. The reader now keeps the names it is resolving; a repeat is a cycle, fatal while a
+custom property's own value is being read (the property then computes to the empty stream,
+and does not inherit), and an undefined name when another property asks for it.
+
+**A sign the page wrote is not a sign a substitution brought** (10 lines). `calc(var(--a)-
+1px)` with `--a: 5px` is `calc(5px- 1px)`: the `-` has no space before it, which is no
+subtraction, and the declaration is invalid at computed-value time — `margin-left` 0px,
+`font-size` the inherited 16px. The separator this lane puts between tokens must not be
+inserted in front of a `-` or a `+` the page itself wrote in a value that is parsed: that
+would mend the page's own error into `calc(5px - 1px)`. A custom property's stream still
+gets its `/**/` there, which is serialization rather than whitespace. `math_syntax_ok` now
+also asks `calc_detail::operator_spacing_ok` of every math function it reads, so the shape
+is checked wherever a substitution reached.
+
+At this send-back, against `main` `a223d7b` and the same harness:
+
+| page | lines | `main` differs | with this branch | mended | LOST |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `var4` | 1,823 | 182 | 114 | 68 | **0** |
+| `var3` | 6,558 | 1,276 | 1,212 | 64 | **0** |
+| `var` | 30,297 | 3,628 | 2,610 | 1,018 | **0** |
+| `var2` | 28,081 | 6,609 | 6,157 | 452 | **0** |
 
 ## Files
 

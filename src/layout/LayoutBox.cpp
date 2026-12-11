@@ -3655,7 +3655,15 @@ void LayoutBox::layout_image(float containing_width) {
     // way round let a `max-width` below the `min-width` shrink the box under
     // the floor the page asked for.
     if (max_width_c >= 0.0f) {
-        const float max_w = (s.box_sizing == BoxSizing::BorderBox)
+        // A **length** under `border-box` is an outer number and its edges come
+        // off here (Chromium 158: `min-width: 100px` with 5px of padding and a
+        // border each side is a 100px outer box). A **share** has already been
+        // resolved against the content width by `resolve_percentages`, so it
+        // is a content number and taking edges off it subtracted them twice —
+        // `max-width: 100%` on a floated picture came out 180 wide where
+        // Chromium makes it 190.
+        const bool max_is_share = s.max_width_percent >= 0.0f;
+        const float max_w = (s.box_sizing == BoxSizing::BorderBox && !max_is_share)
                                 ? std::max(0.0f, max_width_c - h_pb)
                                 : max_width_c;
         const float before_max = w;
@@ -3665,12 +3673,21 @@ void LayoutBox::layout_image(float containing_width) {
         // 20 picture in a 200px block is 200 wide and **100** high in Chromium
         // 158, not the 150 the ratio of the declared 300 gives. A ratio answer
         // is the height of the used width, and the used width is this one.
-        if (ratio_applies && height_is_content && w != before_max && image && image->width > 0) {
-            h = w * static_cast<float>(image->height) / static_cast<float>(image->width);
+        if (ratio_applies && w != before_max && image && image->width > 0) {
+            // The ratio is of the **content** width. A `border-box`
+            // declaration's height carries its edges too, and the `box-sizing`
+            // step below takes them out again — which is what the ratio branch
+            // above did when it set `height_is_content`.
+            const float ratio_w = height_is_content ? w : std::max(0.0f, w - h_pb);
+            h = ratio_w * static_cast<float>(image->height) / static_cast<float>(image->width);
+            if (!height_is_content) h += v_pb;
         }
     }
     if (min_width >= 0.0f) {
-        const float min_w = (s.box_sizing == BoxSizing::BorderBox)
+        // A length is an outer number under `border-box`; a share is not (see
+        // the maximum above).
+        const bool min_is_share = s.min_width_percent >= 0.0f;
+        const float min_w = (s.box_sizing == BoxSizing::BorderBox && !min_is_share)
                                 ? std::max(0.0f, min_width - h_pb)
                                 : min_width;
         const float before_min = w;
@@ -3713,6 +3730,7 @@ void LayoutBox::layout_image(float containing_width) {
         // declaration behind it.
         if (!height_is_content && (height_from_style || width_from_style)) h = std::max(0.0f, h - v_pb);
     }
+    if (getenv("DBGIMG")) fprintf(stderr, "DBG image img w=%f h=%f maxw_c=%f min_w=%f h_pb=%f v_pb=%f bs=%d declared_w=%f\n", (double)w, (double)h, (double)max_width_c, (double)min_width, (double)h_pb, (double)v_pb, (int)s.box_sizing, (double)declared_w);
     dimensions.content.width = w;
     dimensions.content.height = h;
 }

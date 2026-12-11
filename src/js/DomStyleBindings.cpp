@@ -71,8 +71,11 @@ const std::unordered_set<std::string>& known_properties() {
         "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
         "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
         "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
-        "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
-        "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
+        "font-kerning", "font-language-override", "font-optical-sizing", "font-size", "font-size-adjust",
+        "font-stretch", "font-style", "font-variant", "font-variant-alternates", "font-variant-caps",
+        "font-variant-east-asian", "font-variant-emoji", "font-variant-ligatures", "font-variant-numeric",
+        "font-variant-position", "font-variation-settings", "font-weight",
+        "gap", "grid", "grid-area", "grid-auto-columns",
         "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
         "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
         "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",
@@ -457,6 +460,291 @@ struct PropertyRule {
     /// `ValueKind::Keyword` uses the shared CSS parser table.
     std::vector<const char*> keywords;
 };
+
+// -----------------------------------------------------------------------
+// The `font` and `font-variant` shorthands (CSS Fonts 4 §6.2 and §6.11).
+// Both references write `font` as nineteen longhands: the seven
+// `font-variant-*` longhands stand where `font-variant` stood, and every
+// longhand the shorthand covers but does not write takes its reset value
+// (Phase 1032, finding 1032). The seven are kept in the order the two
+// references serialize `font-variant` in — ligatures, alternates, caps,
+// numeric, east-asian, position, emoji — which is also the order the
+// expanded cssText lists them in when both references list them.
+// -----------------------------------------------------------------------
+
+const std::vector<std::string>& font_variant_longhands() {
+    static const std::vector<std::string> s_list = {
+        "font-variant-ligatures", "font-variant-alternates", "font-variant-caps",
+        "font-variant-numeric", "font-variant-east-asian", "font-variant-position",
+        "font-variant-emoji"};
+    return s_list;
+}
+
+const std::vector<std::string>& font_longhands() {
+    static const std::vector<std::string> s_list = [] {
+        std::vector<std::string> list = {"font-style"};
+        const auto& variant = font_variant_longhands();
+        list.insert(list.end(), variant.begin(), variant.end());
+        for (const char* name : {"font-weight", "font-stretch", "font-size", "line-height",
+                                 "font-family", "font-feature-settings", "font-kerning",
+                                 "font-language-override", "font-optical-sizing",
+                                 "font-size-adjust", "font-variation-settings"}) {
+            list.push_back(name);
+        }
+        return list;
+    }();
+    return s_list;
+}
+
+// The reset values: what a `font` shorthand gives a covered longhand it does
+// not write (CSS Fonts 4 §6.2's `<system-font>`-free reset table). The two
+// references answer these.
+const std::string& font_reset_of(const std::string& longhand) {
+    static const std::unordered_map<std::string, std::string> s_table = {
+        {"font-style", "normal"}, {"font-variant-ligatures", "normal"},
+        {"font-variant-alternates", "normal"}, {"font-variant-caps", "normal"},
+        {"font-variant-numeric", "normal"}, {"font-variant-east-asian", "normal"},
+        {"font-variant-position", "normal"}, {"font-variant-emoji", "normal"},
+        {"font-weight", "normal"}, {"font-stretch", "normal"},
+        {"font-feature-settings", "normal"}, {"font-kerning", "auto"},
+        {"font-language-override", "normal"}, {"font-optical-sizing", "auto"},
+        {"font-size-adjust", "none"}, {"font-variation-settings", "normal"},
+    };
+    static const std::string s_fallback = "normal";
+    auto found = s_table.find(longhand);
+    return found == s_table.end() ? s_fallback : found->second;
+}
+
+// The six system fonts of CSS Fonts 4 §6.2: `caption`, `icon`, `menu`,
+// `message-box`, `small-caption` and `status-bar`, the whole value of `font`.
+// `status` is not one (both references refuse it), and `-webkit-control` is
+// Blink's alone (jsdom 31 refuses it), so this engine refuses it too and a
+// suite says so.
+bool is_system_font_keyword(const std::string& lower) {
+    return lower == "menu" || lower == "caption" || lower == "icon" ||
+           lower == "message-box" || lower == "small-caption" || lower == "status-bar";
+}
+
+
+// Whether a `font` family slot holds a family list: comma-separated items,
+// each a quoted string, a generic family alone, or a run of custom idents --
+// which may themselves be words like `bold` (`font: 12px bold` is a family
+// `bold`, weight `normal`), but not a bare CSS-wide keyword or `default`,
+// and a generic family takes no words beside it (`serif italic` refuses the
+// whole `font` in Chromium 158).
+bool font_family_list_ok(const std::string& text) {
+    static const std::unordered_set<std::string> s_generics = {
+        "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
+        "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong",
+    };
+    std::size_t start = 0;
+    bool any = false;
+    while (start <= text.size()) {
+        const std::size_t comma = text.find(',', start);
+        const std::string item = trim(text.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+        if (item.empty()) return false;
+        any = true;
+        if (item.front() == '"' || item.front() == '\'') {
+            if (item.size() < 2 || item.back() != item.front()) return false;
+        } else {
+            const std::vector<std::string> words = split_components(item);
+            for (std::size_t i = 0; i < words.size(); ++i) {
+                const std::string w = ascii_lower(words[i]);
+                if (w.empty() || (w[0] >= '0' && w[0] <= '9') || w[0] == '#' ||
+                    is_global_keyword(w) || w == "default") return false;
+                if (s_generics.count(w) != 0 && words.size() > 1) return false;
+                for (const char c : words[i]) {
+                    const bool ident = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                       (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '\\';
+                    if (!ident) return false;
+                }
+            }
+        }
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    return any;
+}
+
+bool is_font_stretch_keyword(const std::string& lower) {
+    return lower == "ultra-condensed" || lower == "extra-condensed" || lower == "condensed" ||
+           lower == "semi-condensed" || lower == "semi-expanded" || lower == "expanded" ||
+           lower == "extra-expanded" || lower == "ultra-expanded";
+}
+
+bool is_css_angle(const std::string& word) {
+    std::size_t at = 0;
+    double number = 0;
+    if (!parse_css_number(word, at, number) || at >= word.size()) return false;
+    const std::string unit = ascii_lower(word.substr(at));
+    return unit == "deg" || unit == "grad" || unit == "rad" || unit == "turn";
+}
+
+// The words of `font-variant`'s grammar (§6.11), each landing in one of the
+// seven longhands. A longhand takes every word that names it, in the order
+// written. `normal` stands alone and answers 7 (any slot); the functionals
+// (`stylistic(a)` and friends) reach the alternates by their own parse.
+// False on a word nothing claims.
+bool font_variant_word(const std::string& lower, std::size_t& index) {
+    static const std::vector<std::pair<const char*, std::size_t>> s_words = {
+        {"normal", 7},
+        {"none", 0}, {"common-ligatures", 0}, {"no-common-ligatures", 0},
+        {"discretionary-ligatures", 0}, {"no-discretionary-ligatures", 0},
+        {"historical-ligatures", 0}, {"no-historical-ligatures", 0},
+        {"contextual", 0}, {"no-contextual", 0},
+        {"no-contextual-alt", 0},
+        {"only-common-ligatures", 0}, {"only-discretionary-ligatures", 0},
+        {"only-historical-ligatures", 0}, {"only-contextual-alt", 0},
+        {"historical-forms", 1},
+        {"stylistic", 1}, {"styleset", 1}, {"character-variant", 1}, {"swash", 1},
+        {"ornaments", 1}, {"annotation", 1},
+        {"small-caps", 2}, {"all-small-caps", 2}, {"petite-caps", 2},
+        {"all-petite-caps", 2}, {"unicase", 2}, {"titling-caps", 2},
+        {"lining-nums", 3}, {"oldstyle-nums", 3}, {"proportional-nums", 3},
+        {"tabular-nums", 3}, {"diagonal-fractions", 3}, {"stacked-fractions", 3},
+        {"ordinal", 3}, {"slashed-zero", 3},
+        {"jis78", 4}, {"jis83", 4}, {"jis90", 4}, {"jis04", 4},
+        {"simplified", 4}, {"traditional", 4}, {"full-width", 4},
+        {"proportional-width", 4}, {"ruby", 4},
+        {"sub", 5}, {"super", 5},
+        {"text", 6}, {"emoji", 6}, {"unicode", 6},
+    };
+    for (const auto& [word, where] : s_words) {
+        if (lower == word) { index = where; return true; }
+    }
+    return false;
+}
+
+// The conflict groups inside one longhand: two words of one group, a repeat
+// of any word, or `normal`/`none` beside anything else, refuse the whole
+// value (Chromium 158 and jsdom 31 agree; `none` belongs to the ligatures
+// alone). Functionals of the alternates are listed, not grouped: several may
+// stand together, and `historical-forms` serializes last of them.
+int font_variant_group(std::size_t slot, const std::string& lower) {
+    if (slot == 0) {
+        if (lower == "none") return 0;
+        if (lower == "common-ligatures" || lower == "no-common-ligatures" ||
+            lower == "only-common-ligatures") return 1;
+        if (lower == "discretionary-ligatures" || lower == "no-discretionary-ligatures" ||
+            lower == "only-discretionary-ligatures") return 2;
+        if (lower == "historical-ligatures" || lower == "no-historical-ligatures" ||
+            lower == "only-historical-ligatures") return 3;
+        return 4; // contextual, no-contextual, and the -alt spellings
+    }
+    if (slot == 1) {
+        // Each functional is a group of its own (`stylistic(a) styleset(b)`
+        // stands together); `historical-forms` is one more.
+        if (lower == "historical-forms") return 7;
+        if (lower.rfind("stylistic(", 0) == 0) return 1;
+        if (lower.rfind("styleset(", 0) == 0) return 2;
+        if (lower.rfind("character-variant(", 0) == 0) return 3;
+        if (lower.rfind("swash(", 0) == 0) return 4;
+        if (lower.rfind("ornaments(", 0) == 0) return 5;
+        return 6; // annotation()
+    }
+    if (slot == 3) {
+        if (lower == "lining-nums" || lower == "oldstyle-nums") return 1;
+        if (lower == "proportional-nums" || lower == "tabular-nums") return 2;
+        if (lower == "diagonal-fractions") return 3;
+        if (lower == "stacked-fractions") return 4;
+        if (lower == "ordinal") return 5;
+        return 6; // slashed-zero
+    }
+    if (slot == 4) {
+        if (lower == "full-width" || lower == "proportional-width") return 2;
+        if (lower == "ruby") return 3;
+        return 1; // the jis forms, simplified and traditional
+    }
+    return 1; // caps, position and emoji: one word per slot anyway
+}
+
+// One `font-variant` value (or one of the seven longhands' values, when
+// `want` is not -1) parsed into the seven slots. False on a word nothing
+// claims, on `normal` or `none` beside another word, on two words of one
+// conflict group, and on a repeat. The slots keep the order written, the
+// alternates' `historical-forms` last (Chromium 158 serializes it so).
+bool font_variant_parse(const std::string& text, long want, std::vector<std::string>& slots) {
+    slots.assign(7, "normal");
+    std::vector<int> groups(7, 0);
+    const std::vector<std::string> parts = split_components(ascii_lower(trim(text)));
+    if (parts.empty()) return false;
+    bool seen_real = false;
+    for (const auto& part : parts) {
+        std::size_t index = 0;
+        if (part == "normal" || part == "none") {
+            if (seen_real || parts.size() > 1) return false;
+            if (part == "none" && want != -1 && want != 0) return false;
+            if (part == "none") slots[0] = "none";
+            return want == -1 || want == static_cast<long>(0) || part == "normal";
+        }
+        bool takes = font_variant_word(part, index);
+        if (!takes && part.find('(') != std::string::npos && part.back() == ')' &&
+            (want == -1 || want == 1)) {
+            // <feature-value-name> and the integer forms of §6.11: the
+            // alternates' functionals, one argument of their own.
+            for (const char* fn : {"stylistic", "styleset", "character-variant", "swash",
+                                   "ornaments", "annotation"}) {
+                if (part.rfind(std::string(fn) + "(", 0) == 0) { takes = true; index = 1; break; }
+            }
+        }
+        if (!takes || index == 7) return false;
+        if (want != -1 && index != static_cast<std::size_t>(want)) return false;
+        const int group = font_variant_group(index, part);
+        const int bit = 1 << group;
+        if (groups[index] & bit) return false;
+        groups[index] |= bit;
+        std::string& slot = slots[index];
+        static const std::string kHist = "historical-forms";
+        if (index == 1 && part != kHist && slot != "normal" &&
+            (slot == kHist || slot.size() > kHist.size() + 1 &&
+             slot.compare(slot.size() - kHist.size() - 1, kHist.size() + 1, " " + kHist) == 0)) {
+            // historical-forms serializes last of the alternates.
+            if (slot == kHist) slot = part + " " + kHist;
+            else slot = slot.substr(0, slot.size() - kHist.size() - 1) + " " + part + " " + kHist;
+        } else {
+            if (slot == "normal") slot = part;
+            else slot += " " + part;
+        }
+        seen_real = true;
+    }
+    return true;
+}
+
+// What the seven longhands read back as one `font-variant` value: the words
+// of the longhands that are not `normal`, in grammar order; `normal` when
+// they all are; and `""` when any longhand is not there at all (the two
+// references answer `""` for the shorthand of a block that holds only one
+// sub-longhand).
+std::string font_variant_text(const std::vector<std::string>& variant) {
+    if (variant.size() != 7) return std::string();
+    for (const auto& word : variant) {
+        if (word.empty()) return std::string();
+    }
+    std::string out;
+    for (const auto& word : variant) {
+        if (word == "normal") continue;
+        if (!out.empty()) out += ' ';
+        out += word;
+    }
+    return out.empty() ? "normal" : out;
+}
+
+// The `font` shorthand's text from its longhands: the prefix slots in grammar
+// order ([style || variant || weight || stretch]), then size, then the
+// line-height after a slash when it is not `normal`, then the family.
+std::string font_text(const std::string& style, const std::string& variant,
+                      const std::string& weight, const std::string& stretch,
+                      const std::string& size, const std::string& line,
+                      const std::string& family) {
+    std::string out;
+    if (style != "normal") out += style + " ";
+    if (variant != "normal") out += variant + " ";
+    if (weight != "normal") out += weight + " ";
+    if (stretch != "normal") out += stretch + " ";
+    out += size;
+    if (line != "normal") out += " / " + line;
+    return out + " " + family;
+}
 
 const std::unordered_map<std::string, PropertyRule>& property_rules() {
     static const std::unordered_map<std::string, PropertyRule> s_rules = [] {
@@ -1588,6 +1876,81 @@ bool computed_content_text(const Element& element, const std::string& value, std
     return true;
 }
 
+// Resolve adjacent string/attr runs around counters and quote keywords. Only
+// this complete, bounded grammar is rewritten: URLs, slash alternatives,
+// unknown tokens and unresolvable attr() expressions retain their old value.
+bool computed_content_mixed(const Element& element, const std::string& value, std::string& out) {
+    std::string result, strings;
+    bool separator = false;
+    auto append = [&](const std::string& token) {
+        if (!result.empty()) result += ' ';
+        result += token;
+    };
+    auto flush = [&]() {
+        if (strings.empty()) return true;
+        std::string combined;
+        if (!computed_content_text(element, strings, combined)) return false;
+        append(combined);
+        strings.clear();
+        return true;
+    };
+    // Find an entire function, respecting quoted parentheses and escapes.
+    auto function_end = [&](std::size_t open, std::size_t& end) {
+        std::size_t depth = 0;
+        char quote = 0;
+        for (std::size_t i = open; i < value.size(); ++i) {
+            char c = value[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < value.size()) ++i;
+                else if (c == quote) quote = 0;
+            } else if (c == '\'' || c == '"') quote = c;
+            else if (c == '(') { if (++depth > 64) return false; }
+            else if (c == ')') {
+                if (!depth) return false;
+                if (--depth == 0) { end = i + 1; return true; }
+            } else if (c == '\\') return false; // escaped identifiers are not this grammar
+        }
+        return false;
+    };
+    std::size_t at = 0;
+    while (at < value.size()) {
+        while (at < value.size() && is_ascii_space(value[at])) ++at;
+        if (at == value.size()) break;
+        const std::size_t start = at;
+        if (value[at] == '\'' || value[at] == '"') {
+            const char quote = value[at++];
+            while (at < value.size()) {
+                const char c = value[at++];
+                if (c == quote) break;
+                if (c == '\\' && at < value.size()) ++at;
+            }
+        } else if (value.compare(at, 5, "attr(") == 0) {
+            if (!function_end(at + 4, at)) return false;
+        } else {
+            bool counter = false;
+            std::size_t open = at;
+            if (value.compare(at, 8, "counter(") == 0) { counter = true; open = at + 7; }
+            else if (value.compare(at, 9, "counters(") == 0) { counter = true; open = at + 8; }
+            if (counter) {
+                if (!function_end(open, at) || trim(value.substr(open + 1, at - open - 2)).empty()) return false;
+            } else {
+                while (at < value.size() && ((value[at] >= 'a' && value[at] <= 'z') || value[at] == '-')) ++at;
+                const std::string token = value.substr(start, at - start);
+                if (!one_of(token, {"open-quote", "close-quote", "no-open-quote", "no-close-quote"})) return false;
+            }
+            if (!flush()) return false;
+            append(value.substr(start, at - start));
+            separator = true;
+            continue;
+        }
+        if (!strings.empty()) strings += ' ';
+        strings += value.substr(start, at - start);
+    }
+    if (!separator || !flush()) return false;
+    out = std::move(result);
+    return true;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
@@ -1621,6 +1984,65 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     if (is_function_value(lower, "var")) {
         out = value;
+        return true;
+    }
+    // The seven `font-variant-*` longhands take the words of §6.11's grammar
+    // that name them, in the order written (Phase 1032; the vocabulary and
+    // the conflict rules, Phase 1032's mend). `none` belongs to the
+    // ligatures longhand alone, `normal` stands alone, and two words of one
+    // conflict group (`lining-nums oldstyle-nums`) refuse the value.
+    if (property.rfind("font-variant-", 0) == 0 && property != "font-variant") {
+        long want = -1;
+        const auto& names = font_variant_longhands();
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            if (names[i] == property) { want = static_cast<long>(i); break; }
+        }
+        if (want >= 0) {
+            std::vector<std::string> slots;
+            if (!font_variant_parse(text, want, slots)) return false;
+            out = slots[static_cast<std::size_t>(want)];
+            return true;
+        }
+    }
+    if (property == "font-optical-sizing") {
+        if (lower != "auto" && lower != "none") return false;
+        out = lower;
+        return true;
+    }
+    if (property == "font-language-override") {
+        if (lower == "normal") { out = lower; return true; }
+        // <string> of at most three characters: `"ENG "` is the `"ENG"` of
+        // Chromium 158 (the content is trimmed, and one longer refuses).
+        const std::string t = trim(value);
+        if (t.size() >= 2 && ((t.front() == '"' && t.back() == '"') || (t.front() == '\'' && t.back() == '\''))) {
+            const std::string content = trim(t.substr(1, t.size() - 2));
+            if (content.size() > 3) return false;
+            out = "\"" + content + "\"";
+            return true;
+        }
+        return false;
+    }
+    if (property == "font-variation-settings") {
+        // `normal`, or a comma-separated list of a four-character tag and its
+        // number (§6.5): `"wght"` alone, `wght 500` unquoted, a three-letter
+        // tag and `nonsense` are refused by Chromium 158 and by main.
+        if (lower == "normal") { out = lower; return true; }
+        std::vector<std::string> entries;
+        for (const auto& item : split_top_level_commas(value)) {
+            const std::string one = trim(item);
+            if (one.size() < 2 || one.front() != '"') return false;
+            const std::size_t close = one.find('"', 1);
+            if (close == std::string::npos) return false;
+            const std::string tag = one.substr(1, close - 1);
+            if (tag.size() != 4) return false;
+            const std::string rest = trim(one.substr(close + 1));
+            std::size_t at = 0;
+            double number = 0;
+            if (rest.empty() || !parse_css_number(rest, at, number) || at != rest.size()) return false;
+            entries.push_back("\"" + tag + "\" " + rest);
+        }
+        if (entries.empty()) return false;
+        out = join_strings(entries, ", ");
         return true;
     }
     if (property == "transition-behavior") {
@@ -2029,7 +2451,8 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"columns", {"column-count", "column-width"}},
         {"flex", {"flex-grow", "flex-shrink", "flex-basis"}},
         {"flex-flow", {"flex-direction", "flex-wrap"}},
-        {"font", {"font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"}},
+        {"font", font_longhands()},
+        {"font-variant", font_variant_longhands()},
         {"list-style", {"list-style-position", "list-style-image", "list-style-type"}},
         {"text-decoration", {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"}},
         {"outline", {"outline-width", "outline-style", "outline-color"}},
@@ -2439,24 +2862,64 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         return true;
     }
 
-    if (name == "font") {
-        std::string style = "normal", variant = "normal", weight = "normal";
+    if (name == "font" || name == "font-variant") {
+        // `font-variant`: every word lands in the one longhand that names it
+        // (§6.11's grammar order is the seven's order), and the longhands the
+        // words do not name take `normal`. `none` is the ligatures slot's.
+        std::vector<std::string> variant(7, "normal");
+        if (name == "font-variant") {
+            if (!font_variant_parse(trim(text), -1, variant)) return false;
+            const auto& names = font_variant_longhands();
+            for (std::size_t i = 0; i < names.size(); ++i) out.emplace_back(names[i], variant[i]);
+            return true;
+        }
+        // `font`: a system font is the whole value (§6.2), else the prefix
+        // slots in any order, then size[/line-height], then a required family.
+        if (parts.size() == 1) {
+            const std::string system = ascii_lower(parts[0]);
+            if (!is_system_font_keyword(system)) return false;
+            // A system font is kept under its own name; none of the nineteen
+            // longhands is declared, and each reads "" (Chromium 158, which
+            // the landing sieve grades; jsdom 31 writes the six implicit
+            // resets — a split no lane grades).
+            for (const auto& longhand : font_longhands()) out.emplace_back(longhand, std::string());
+            return true;
+        }
+        std::string style = "normal", weight = "normal", stretch = "normal";
+        variant.assign(7, "normal");
+        int filled = 0; // style 1, variant 2, weight 4, stretch 8: once each
         std::size_t at = 0;
         for (; at < parts.size(); ++at) {
             const std::string pl = ascii_lower(parts[at]);
             if (pl == "normal") continue;
-            if (pl == "italic" || pl == "oblique") style = pl;
-            else if (pl == "small-caps") variant = pl;
-            else if (pl == "bold" || pl == "bolder" || pl == "lighter") weight = pl;
+            int bit = 0;
+            if (pl == "italic") { bit = 1; style = pl; }
+            else if (pl == "oblique") {
+                bit = 1;
+                style = pl;
+                std::size_t angles = 0;
+                while (at + 1 + angles < parts.size() && angles < 2 &&
+                       is_css_angle(parts[at + 1 + angles])) {
+                    style += ' ' + ascii_lower(parts[at + 1 + angles]);
+                    ++angles;
+                }
+                at += angles;
+            } else if (pl == "small-caps") { bit = 2; variant[2] = pl; }
+            else if (pl == "bold" || pl == "bolder" || pl == "lighter") { bit = 4; weight = pl; }
+            else if (is_font_stretch_keyword(pl)) { bit = 8; stretch = pl; }
             else {
                 std::size_t nat = 0;
                 double wnum = 0;
-                if (parse_css_number(pl, nat, wnum) && nat == pl.size() && wnum >= 1 && wnum <= 1000) {
+                const bool plain = pl.find_first_not_of("0123456789.+-eE") == std::string::npos;
+                if (plain && parse_css_number(pl, nat, wnum) && nat == pl.size() && wnum >= 1 && wnum <= 1000) {
+                    bit = 4;
                     weight = format_number(wnum);
                 } else {
                     break;
                 }
             }
+            if (filled & bit) return false;
+            filled |= bit;
         }
         if (at >= parts.size()) return false;
         std::string raw_size = parts[at++];
@@ -2487,13 +2950,21 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
             if (!family.empty()) family += ' ';
             family += parts[at];
         }
+        if (!font_family_list_ok(family)) return false;
         family = canonicalize_css_value("font-family", family);
         out.emplace_back("font-style", style);
-        out.emplace_back("font-variant", variant);
+        for (std::size_t i = 0; i < variant.size(); ++i) {
+            out.emplace_back(font_variant_longhands()[i], variant[i]);
+        }
         out.emplace_back("font-weight", weight);
+        out.emplace_back("font-stretch", stretch);
         out.emplace_back("font-size", norm_size);
         out.emplace_back("line-height", norm_line);
         out.emplace_back("font-family", family);
+        for (const char* hidden : {"font-feature-settings", "font-kerning", "font-language-override",
+                                   "font-optical-sizing", "font-size-adjust", "font-variation-settings"}) {
+            out.emplace_back(hidden, font_reset_of(hidden));
+        }
         return true;
     }
 
@@ -2824,14 +3295,52 @@ public:
             if (values[0] == "row") return values[1];
             return values[0] + " " + values[1];
         }
+        if (name == "font-variant") {
+            // A system font's shorthand leaves the seven present but empty;
+            // the aggregate of that shape is `normal` in both references
+            // (their cssText writes `font-variant: normal;` beside the other
+            // longhands' `name: ;`), while a longhand that is not there at
+            // all still answers `""`.
+            if (std::all_of(values.begin(), values.end(),
+                            [](const std::string& part) { return part.empty(); })) return "normal";
+            return font_variant_text(values);
+        }
         if (name == "font") {
-            std::string out;
-            if (values[0] != "normal") out += values[0] + " ";
-            if (values[1] != "normal") out += values[1] + " ";
-            if (values[2] != "normal") out += values[2] + " ";
-            out += values[3];
-            if (values[4] != "normal") out += " / " + values[4];
-            return out + " " + values[5];
+            // A system font is kept under its own name: answer that, while
+            // every longhand the shorthand would cover is still undeclared.
+            // One of them written (`font: caption; font-size: 20px`, or a
+            // longhand with `!important` the shorthand could not reset) and
+            // the block is no longer the one `font`: `""`, as both references
+            // answer.
+            if (const Entry* marker = block.find("font")) {
+                if (!marker->value.empty() && is_system_font_keyword(ascii_lower(marker->value))) {
+                    for (const auto& entry : block.entries) {
+                        if (entry.name == "font" || entry.value.empty()) continue;
+                        if (covered_by("font", entry.name)) return std::string();
+                    }
+                    return marker->value;
+                }
+            }
+            const std::vector<std::string> variant(values.begin() + 1, values.begin() + 8);
+            const std::string variant_text = font_variant_text(variant);
+            if (variant_text.empty()) return std::string();
+            // The variant slot of the shorthand takes `normal` or `small-caps`
+            // and nothing else (§6.2's `<font-variant-css2>`): any other
+            // variant value cannot be written in `font` and the block is left
+            // expanded, as both references leave it.
+            if (variant_text != "normal" && variant_text != "small-caps") return std::string();
+            // The six longhands the shorthand cannot spell out are written
+            // back only at their reset values; at any other value the block
+            // cannot be one `font` and is left expanded.
+            for (std::size_t i = 13; i <= 18; ++i) {
+                if (values[i] != font_reset_of(font_longhands()[i])) return std::string();
+            }
+            for (std::size_t i : {std::size_t(0), std::size_t(8), std::size_t(9), std::size_t(10),
+                                  std::size_t(11), std::size_t(12)}) {
+                if (values[i].empty()) return std::string();
+            }
+            return font_text(values[0], variant_text, values[8], values[9], values[10],
+                             values[11], values[12]);
         }
         if (name == "list-style") {
             if (values[0] == "outside" && values[1] == "none" && values[2] == "disc") return "disc";
@@ -2906,7 +3415,13 @@ public:
     std::string get(const std::string& name, bool inline_mode = false) const {
         if (inline_mode) {
             if (const InlineShorthandDef* def = find_inline_shorthand(name)) {
-                if (const Entry* pending = find(name); pending && !pending->value.empty()) {
+                if (const Entry* pending = find(name); pending && !pending->value.empty() &&
+                    !is_system_font_keyword(ascii_lower(pending->value))) {
+                    // A kept-whole value (a var() the grammar could not look
+                    // through) reads back as written. A system font is the
+                    // shorthand's own answer and takes the coverage check
+                    // `serialize_inline` gives it (`font: menu` beside
+                    // `font-family: monospace !important` reads `""`).
                     return pending->value;
                 }
                 return serialize_inline(*def, *this);
@@ -2934,14 +3449,17 @@ public:
             std::vector<std::string> values;
             values.reserve(parts->size());
             bool all_known = true;
+            bool all_empty_present = name == "font-variant";
             for (const auto& longhand : *parts) {
                 const Entry* entry = find(longhand);
+                if (all_empty_present && (!entry || !entry->value.empty())) all_empty_present = false;
                 if (!entry || entry->value.empty()) {
                     all_known = false;
                     break;
                 }
                 values.push_back(entry->value);
             }
+            if (all_empty_present) return "normal";
             if (all_known) {
                 const std::string assembled = put_together(name, values);
                 if (!assembled.empty()) return assembled;
@@ -3131,6 +3649,13 @@ public:
                 // references answer `''` and leave the longhands listed (Phase 981).
                 // The marker is implicit, so it is never listed itself.
                 if (name == "columns") store(name, std::string(), important, true);
+                // A system font keeps its value under its own name: the
+                // nineteen longhands answer "" where the references answer "",
+                // and `font` reads back as the keyword (Phase 1032).
+                if (name == "font") {
+                    const std::string system = ascii_lower(trim(text));
+                    if (is_system_font_keyword(system)) store(name, system, important, true);
+                }
                 return true;
             }
         }
@@ -3452,6 +3977,7 @@ private:
         return false;
     }
 
+   public:
     void store(const std::string& name, const std::string& value, bool important, bool implicit) {
         const std::size_t cascade_order = next_cascade_order++;
         if (Entry* existing = find(name)) {
@@ -3463,6 +3989,8 @@ private:
         }
         entries.push_back({name, value, important, implicit, cascade_order});
     }
+
+   private:
 
     // Splits "a / b / c" into its lines (the lines never contain "/").
     static std::vector<std::string> split_slashes(const std::string& text) {
@@ -3752,7 +4280,7 @@ struct SheetRule;
 using SheetRulePtr = std::shared_ptr<SheetRule>;
 
 struct SheetRule {
-    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace };
+    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace, Namespace };
 
     Kind kind{Kind::Style};
     /// A style rule: what `selectorText` reads, and the rule the cascade
@@ -3766,6 +4294,11 @@ struct SheetRule {
     std::string media_text;
     /// A `CSSContainerRule`: its query, as written (the prelude after `@container`).
     std::string container_text;
+    /// A `CSSNamespaceRule`: the namespace it declares (CSSOM §6.2). The
+    /// rule is a rule of the sheet — `cssRules` counts it — and the
+    /// cascade matches nothing against it.
+    std::string namespace_uri;
+    std::string namespace_prefix;
     /// A `CSSKeyframesRule`: the name it declares. A `CSSKeyframeRule`: the
     /// selectors it was written with, `0%` or `50%, 100%`.
     std::string keyframes_name;
@@ -3790,6 +4323,7 @@ struct SheetRule {
     mutable float cached_height{0.0f};
 
     bool is_font_face() const { return kind == Kind::FontFace; }
+    bool is_namespace() const { return kind == Kind::Namespace; }
     bool is_media() const { return kind == Kind::Media; }
     bool is_container() const { return kind == Kind::Container; }
     bool is_keyframes() const { return kind == Kind::Keyframes; }
@@ -3810,6 +4344,10 @@ struct SheetRule {
 
 struct ParsedSheet {
     std::vector<SheetRulePtr> rules;
+    /// The sheet's `@namespace` declarations (CSS Namespaces 1 §3): the
+    /// default namespace and the prefix map its selectors are qualified
+    /// with as they are parsed.
+    SelectorNamespaces namespaces;
     /// Bumped by every CSSOM write, so a style object knows to read again.
     uint64_t generation{0};
     /// The number the next rule of this sheet gets.
@@ -3867,7 +4405,112 @@ void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
 /// that ends the block. `at` is on the `{` that opened it.
 void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out);
 
-void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out, bool nested) {
+/// The prelude of one `@namespace` rule, after the keyword: the prefix —
+/// empty for the default — and the namespace URI, which is a `<url>` or a
+/// `<string>` (CSS Namespaces 1 §3). False when it is neither, which makes
+/// the at-rule invalid. `url` is looked for before a prefix is read: the
+/// unprefixed `@namespace url(...)` must not be read as a prefix `url`.
+bool parse_namespace_prelude(std::string_view prelude, std::string& prefix, std::string& uri) {
+    std::size_t p = 0;
+    const auto skip_ws = [&] { while (p < prelude.size() && is_ascii_space(prelude[p])) ++p; };
+    const auto read_uri = [&]() -> std::pair<std::string, bool> {
+        if (p < prelude.size() && (prelude[p] == '"' || prelude[p] == '\'')) {
+            const char quote = prelude[p++];
+            std::string out;
+            while (p < prelude.size() && prelude[p] != quote) {
+                if (prelude[p] == '\\' && p + 1 < prelude.size()) ++p;
+                if (p < prelude.size()) out += prelude[p++];
+            }
+            if (p < prelude.size()) ++p;   // the closing quote
+            return {out, !out.empty()};
+        }
+        if (p + 4 <= prelude.size() && ascii_lower(std::string(prelude.substr(p, 4))) == "url(") {
+            p += 4;
+            skip_ws();
+            std::string out;
+            if (p < prelude.size() && (prelude[p] == '"' || prelude[p] == '\'')) {
+                const char quote = prelude[p++];
+                while (p < prelude.size() && prelude[p] != quote) {
+                    if (prelude[p] == '\\' && p + 1 < prelude.size()) ++p;
+                    if (p < prelude.size()) out += prelude[p++];
+                }
+                if (p < prelude.size()) ++p;
+            } else {
+                while (p < prelude.size() && prelude[p] != ')') out += prelude[p++];
+            }
+            if (p < prelude.size() && prelude[p] == ')') ++p;
+            return {out, !out.empty()};
+        }
+        return {std::string(), false};
+    };
+    skip_ws();
+    if (p < prelude.size() && (prelude[p] == '"' || prelude[p] == '\'')) {
+        uri = read_uri().first;
+        return !uri.empty();
+    }
+    const bool has_prefix = !(p + 4 <= prelude.size() && ascii_lower(std::string(prelude.substr(p, 4))) == "url(");
+    if (has_prefix) {
+        while (p < prelude.size() &&
+               (std::isalnum(static_cast<unsigned char>(prelude[p])) || prelude[p] == '-' || prelude[p] == '_')) {
+            prefix += prelude[p++];
+        }
+        skip_ws();
+    }
+    uri = read_uri().first;
+    return !uri.empty();
+}
+
+/// The `@namespace` declarations of one stylesheet's text (CSS Namespaces
+/// 1 §3): the default namespace and the prefix map its selectors are
+/// written against. They hold for the sheet wherever they appear, so the
+/// scan runs before any rule is parsed and qualifies the rules as they are
+/// parsed. Only a declaration at the top level counts; one inside a block
+/// is invalid and is ignored, as the second default is.
+SelectorNamespaces scan_namespaces(const std::string& css) {
+    SelectorNamespaces ns;
+    const auto skip_string = [&css](std::size_t p, std::string* out) {
+        const char quote = css[p++];
+        while (p < css.size() && css[p] != quote) {
+            if (css[p] == '\\' && p + 1 < css.size()) ++p;
+            if (out && p < css.size()) *out += css[p];
+            ++p;
+        }
+        return p + 1 < css.size() || (p < css.size() && css[p] == quote) ? p + 1 : css.size();
+    };
+    int depth = 0;
+    std::size_t at = 0;
+    while (at < css.size()) {
+        const char c = css[at];
+        if (c == '/' && at + 1 < css.size() && css[at + 1] == '*') {
+            const auto end = css.find("*/", at + 2);
+            at = end == std::string::npos ? css.size() : end + 2;
+            continue;
+        }
+        if (c == '"' || c == '\'') { at = skip_string(at, nullptr); continue; }
+        if (c == '{') { ++depth; ++at; continue; }
+        if (c == '}') { if (depth > 0) --depth; ++at; continue; }
+        if (c == '@' && depth == 0 && ascii_lower(css.substr(at, 10)) == "@namespace") {
+            const auto semi = css.find(';', at);
+            const std::size_t stop = semi == std::string::npos ? css.size() : semi;
+            std::string prefix, uri;
+            const std::string prelude = css.substr(at + 10, stop - (at + 10));
+            if (parse_namespace_prelude(prelude, prefix, uri)) {
+                if (prefix.empty()) {
+                    if (!ns.has_default) { ns.has_default = true; ns.default_uri = uri; }
+                } else {
+                    ns.prefixes[prefix] = uri;
+                }
+            }
+            at = stop < css.size() ? stop + 1 : css.size();
+            continue;
+        }
+        ++at;
+    }
+    return ns;
+}
+
+void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out, bool nested,
+                 const SelectorNamespaces* ns = nullptr) {
     while (at < css.size()) {
         // The prelude: up to "{", ";" or the "}" that ends the block we are in.
         std::string prelude;
@@ -3886,6 +4529,23 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             }
             if (c == ';') {
                 ++at;
+                // A `@namespace` rule is a rule of the sheet (CSSOM §6.2):
+                // `cssRules` counts it — the browser's sheet of one
+                // namespace declaration and one dropped style rule answers
+                // 1 — and the cascade matches nothing against it, as it
+                // matches nothing against a `@font-face`. An invalid
+                // prelude is no rule, as the browser drops it.
+                const std::string statement = trim(prelude);
+                if (statement.size() >= 10 && ascii_lower(statement.substr(0, 10)) == "@namespace") {
+                    std::string prefix, uri;
+                    if (parse_namespace_prelude(std::string_view(statement).substr(10), prefix, uri)) {
+                        auto rule = std::make_shared<SheetRule>();
+                        rule->kind = SheetRule::Kind::Namespace;
+                        rule->namespace_prefix = prefix;
+                        rule->namespace_uri = uri;
+                        out.push_back(std::move(rule));
+                    }
+                }
                 prelude.clear();
                 continue;
             }
@@ -3962,16 +4622,16 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Media;
                 rule->media_text = trim(prelude.substr(6));
-                parse_rules(css, at, rule->children, true);
+                parse_rules(css, at, rule->children, true, ns);
                 out.push_back(std::move(rule));
             } else if (is_container) {
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Container;
                 rule->container_text = trim(prelude.substr(10));
-                parse_rules(css, at, rule->children, true);
+                parse_rules(css, at, rule->children, true, ns);
                 out.push_back(std::move(rule));
             } else if (applies) {
-                parse_rules(css, at, out, true);
+                parse_rules(css, at, out, true, ns);
             } else {
                 // Skip the block of a rule that is not understood.
                 int depth = 1;
@@ -4012,7 +4672,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             } else body += c;
         }
         auto rule = std::make_shared<SheetRule>();
-        if (!SelectorList::parse(prelude, rule->selector)) continue;
+        if (!SelectorList::parse(prelude, rule->selector, ns)) continue;
         rule->selector_text = prelude;
         rule->declarations = parse_declarations(body);
         filter_invalid_keyword_declarations(rule->declarations);
@@ -4190,7 +4850,7 @@ bool media_text_matches(const std::string& text);
 
 /// Parses `text` as one rule for `insertRule`: a style rule, or an `@media`
 /// rule and the rules in its block. False when it is not one.
-bool parse_inserted_rule(const std::string& text, SheetRulePtr& out);
+bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const SelectorNamespaces* ns = nullptr);
 
 /// Gives every rule of `list` its own number from the sheet's counter, and
 /// leaves the ones that already have one alone.
@@ -4276,7 +4936,8 @@ std::shared_ptr<ParsedSheet> sheet_for(Realm& realm, const std::string& css) {
     if (found != part.sheets.end()) return found->second;
     auto sheet = std::make_shared<ParsedSheet>();
     std::size_t at = 0;
-    parse_rules(css, at, sheet->rules, false);
+    sheet->namespaces = scan_namespaces(css);
+    parse_rules(css, at, sheet->rules, false, &sheet->namespaces);
     sheet->number_rules();
     if (part.sheets.size() >= 64) part.sheets.clear();
     part.sheets[css] = sheet;
@@ -4332,7 +4993,8 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
         entry.sheet = std::make_shared<ParsedSheet>();
         entry.owner = shared(element);
         std::size_t at = 0;
-        parse_rules(sheet_text_of(element), at, entry.sheet->rules, false);
+        entry.sheet->namespaces = scan_namespaces(sheet_text_of(element));
+        parse_rules(sheet_text_of(element), at, entry.sheet->rules, false, &entry.sheet->namespaces);
         entry.sheet->number_rules();
         // The sheet's MediaList starts as the element's `media` attribute
         // (CSSOM §6.4.1), and from then on it is the list's to write: a
@@ -4353,7 +5015,8 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
     if (text != entry.source) {
         std::vector<SheetRulePtr> parsed;
         std::size_t at = 0;
-        parse_rules(text, at, parsed, false);
+        entry.sheet->namespaces = scan_namespaces(text);
+        parse_rules(text, at, parsed, false, &entry.sheet->namespaces);
         std::vector<SheetRulePtr> kept;
         for (auto& rule : entry.sheet->rules) {
             if (!rule || rule->from_text) continue; // it came from the text that has gone
@@ -4564,12 +5227,15 @@ std::string user_agent_value(const Element& element, const std::string& name) {
 bool is_inherited(const std::string& property) {
     static const std::unordered_set<std::string> s_inherited = {
         "visibility", "color", "cursor", "direction", "font", "font-family", "font-size", "font-style",
-        "font-variant", "font-weight", "letter-spacing", "line-height", "list-style", "list-style-image",
+        "font-variant", "font-variant-alternates", "font-variant-caps", "font-variant-east-asian",
+        "font-variant-emoji", "font-variant-ligatures", "font-variant-numeric", "font-variant-position",
+        "font-variation-settings", "font-weight", "letter-spacing", "line-height", "list-style", "list-style-image",
         "list-style-position", "list-style-type", "pointer-events", "quotes", "text-align", "text-indent",
         "text-transform", "white-space", "word-spacing", "word-break", "overflow-wrap", "border-collapse",
         "border-spacing", "caption-side", "tab-size", "writing-mode", "text-rendering", "caret-color",
         "accent-color", "fill", "stroke", "text-shadow", "hyphens", "empty-cells", "orphans", "widows",
-        "text-align-last", "font-kerning", "font-variant-ligatures", "font-feature-settings", "font-stretch", "color-scheme",
+        "text-align-last", "font-feature-settings", "font-kerning", "font-language-override",
+        "font-optical-sizing", "font-size-adjust", "font-stretch", "color-scheme",
         "-webkit-text-fill-color", "-webkit-tap-highlight-color",
     };
     return is_custom_property(property) || s_inherited.count(property) != 0;
@@ -4605,8 +5271,15 @@ const char* initial_value(const std::string& property) {
         {"display", "inline"}, {"empty-cells", "show"}, {"fill", "rgb(0, 0, 0)"}, {"fill-opacity", "1"},
         {"filter", "none"}, {"flex-basis", "auto"}, {"flex-direction", "row"}, {"flex-grow", "0"},
         {"flex-shrink", "1"}, {"flex-wrap", "nowrap"}, {"float", "none"}, {"font-family", "serif"},
-        {"font-feature-settings", "normal"}, {"font-kerning", "auto"}, {"font-size", "medium"}, {"font-stretch", "100%"}, {"font-style", "normal"},
-        {"font-variant", "normal"}, {"font-variant-ligatures", "normal"}, {"font-weight", "normal"}, {"grid-auto-columns", "auto"},
+        {"font-feature-settings", "normal"},
+        {"font-kerning", "auto"}, {"font-language-override", "normal"}, {"font-optical-sizing", "auto"},
+        {"font-palette", "normal"}, {"font-synthesis", "weight style small-caps"},
+        {"font-size", "medium"}, {"font-size-adjust", "none"}, {"font-stretch", "100%"}, {"font-style", "normal"},
+        {"font-variant", "normal"}, {"font-variant-alternates", "normal"}, {"font-variant-caps", "normal"},
+        {"font-variant-east-asian", "normal"}, {"font-variant-emoji", "normal"},
+        {"font-variant-ligatures", "normal"}, {"font-variant-numeric", "normal"},
+        {"font-variant-position", "normal"}, {"font-variation-settings", "normal"},
+        {"font-weight", "normal"}, {"grid-auto-columns", "auto"},
         {"grid-auto-flow", "row"}, {"grid-auto-rows", "auto"}, {"grid-column-end", "auto"},
         {"grid-column-start", "auto"}, {"grid-row-end", "auto"}, {"grid-row-start", "auto"},
         {"grid-template-areas", "none"}, {"grid-template-columns", "none"}, {"grid-template-rows", "none"},
@@ -4730,7 +5403,8 @@ const std::vector<std::string>* parts_of(const std::string& name) {
           "border-bottom-left-radius"}},
         {"flex", {"flex-grow", "flex-shrink", "flex-basis"}},
         {"flex-flow", {"flex-direction", "flex-wrap"}},
-        {"font", {"font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"}},
+        {"font", font_longhands()},
+        {"font-variant", font_variant_longhands()},
         {"list-style", {"list-style-position", "list-style-image", "list-style-type"}},
         {"text-decoration", {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"}},
         {"outline", {"outline-color", "outline-style", "outline-width"}},
@@ -4967,54 +5641,16 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         }
         return true;
     }
-    // font: [style, variant, weight in any order] size[/line-height] family
-    std::string style = "normal", variant = "normal", weight = "normal";
-    std::size_t at = 0;
-    for (; at < parts.size(); ++at) {
-        const std::string word = ascii_lower(parts[at]);
-        if (word == "normal") continue;
-        if (word == "italic" || word == "oblique") style = word;
-        else if (word == "small-caps") variant = word;
-        else if (word == "bold" || word == "bolder" || word == "lighter" || is_plain_number(word)) weight = word;
-        else break;
+    // `font` and `font-variant`: the same parsers the inline path uses —
+    // nineteen longhands with their resets, and the seven of `font-variant`
+    // (Phase 1032). A system font parses too and its longhands answer "".
+    {
+        const InlineShorthandDef* def = find_inline_shorthand(name);
+        std::vector<std::pair<std::string, std::string>> expanded;
+        if (!def || !expand_inline_shorthand(*def, value, expanded)) return false;
+        out = std::move(expanded);
+        return true;
     }
-    if (at >= parts.size()) return false;
-    std::string size = parts[at++];
-    std::string line = "normal";
-    const auto slash = size.find('/');
-    if (slash != std::string::npos) {
-        line = size.substr(slash + 1);
-        size = size.substr(0, slash);
-    } else if (at < parts.size() && parts[at][0] == '/') {
-        line = parts[at++].substr(1);
-    } else {
-        line.clear();
-    }
-    if (slash != std::string::npos || !line.empty() || (at > 0 && parts[at - 1] == "/")) {
-        // "12px/ 1.5" and "12px / 1.5": the height is the next part.
-        if (line.empty()) {
-            if (at >= parts.size()) return false;
-            line = parts[at++];
-        }
-    } else {
-        line = "normal";
-    }
-    // A family is required, which is also what tells `font: caption` apart.
-    if (size.empty() || at >= parts.size()) return false;
-    std::string family;
-    for (; at < parts.size(); ++at) {
-        if (!family.empty()) family += ' ';
-        family += parts[at];
-    }
-    out.emplace_back("font-style", style);
-    out.emplace_back("font-variant", variant);
-    out.emplace_back("font-weight", weight);
-    out.emplace_back("font-size", size);
-    out.emplace_back("line-height", line);
-    out.emplace_back("font-family", family);
-    out.emplace_back("font-kerning", "auto");
-    out.emplace_back("font-variant-ligatures", "normal");
-    return true;
 }
 
 // take_apart is decompose minus the properties the shorthand table takes
@@ -5056,14 +5692,21 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         }
         return v[0] + " " + v[1] + " " + v[2] + " " + v[3];
     }
+    if (name == "font-variant") {
+        return font_variant_text(v);
+    }
     if (name == "font") {
+        const std::vector<std::string> variant(v.begin() + 1, v.begin() + 8);
+        const std::string variant_text = font_variant_text(variant);
+        if (variant_text.empty()) return std::string();
         std::string out;
         if (v[0] != "normal") out += v[0] + " ";
-        if (v[1] != "normal") out += v[1] + " ";
-        if (v[2] != "400") out += v[2] + " ";
-        out += v[3];
-        if (v[4] != "normal") out += " / " + v[4];
-        return out + " " + v[5];
+        if (variant_text != "normal") out += variant_text + " ";
+        if (v[8] != "400" && v[8] != "normal") out += v[8] + " ";
+        if (v[9] != "normal" && v[9] != "100%") out += v[9] + " ";
+        out += v[10];
+        if (v[11] != "normal") out += " / " + v[11];
+        return out + " " + v[12];
     }
     std::string out;
     for (const auto& part : v) {
@@ -5130,6 +5773,11 @@ struct Matched {
     int layer{0};
     long specificity{0};
     const RawDeclaration* declaration{nullptr};
+    /// True for a `:host` rule of the element's own shadow tree (CSS
+    /// Scoping 1 §3.3): at an equal layer the tree context is compared
+    /// before the specificity, the outer tree winning the normal
+    /// declarations and the inner tree the `!important` ones.
+    bool from_host_tree{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -5634,7 +6282,8 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             part.defaults = std::make_shared<ParsedSheet>();
             const std::string css = kElementDefaults;
             std::size_t at = 0;
-            parse_rules(css, at, part.defaults->rules, false);
+            part.defaults->namespaces = scan_namespaces(css);
+            parse_rules(css, at, part.defaults->rules, false, &part.defaults->namespaces);
         }
         collect(*part.defaults, 0);
     }
@@ -5691,12 +6340,78 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 if (!cached_sheet || cached_sheet->generation != adopted->generation) {
                     cached_sheet = std::make_shared<ParsedSheet>();
                     std::size_t at = 0;
-                    parse_rules(adopted->text, at, cached_sheet->rules, false);
+                    cached_sheet->namespaces = scan_namespaces(adopted->text);
+                    parse_rules(adopted->text, at, cached_sheet->rules, false, &cached_sheet->namespaces);
                     cached_sheet->number_rules();
                     cached_sheet->generation = adopted->generation;
                 }
                 collect(*cached_sheet, 2);
             }
+        }
+    }
+
+    // The host element's own shadow tree speaks about it with `:host` rules
+    // (CSS Scoping 1 §3.2): the sheet a script put in the tree the element
+    // roots — a `<style>` in it, a `<link rel=stylesheet>` — is collected
+    // here, and only the selectors that name `:host` are matched, through
+    // `matching_specificity_for_host`. A rule of the shadow tree that names
+    // nothing of the host (`span { ... }`) styles the tree's own contents,
+    // not the host. The tree context the cascade compares before the
+    // specificity (CSS Scoping 1 §3.3) rides on `from_host_tree`: at an
+    // equal layer a normal declaration of the document beats one of the
+    // tree, an `!important` one of the tree beats one of the document, and
+    // the specificity settles rules of one tree against each other — which
+    // is why the host rules are pushed at the document's own layers and not
+    // ones of their own.
+    if (pseudo_element.empty() && !element.is_foreign()) {
+        if (const auto& shadow = element.shadow_root()) {
+            std::function<void(const std::vector<SheetRulePtr>&, int)> walk_host =
+                [&](const std::vector<SheetRulePtr>& rules, int layer) {
+                    for (const auto& rule : rules) {
+                        if (!rule) continue;
+                        if (rule->is_media()) {
+                            if (media_rule_matches(*rule, viewport_width, viewport_height)) walk_host(rule->children, layer);
+                            continue;
+                        }
+                        if (rule->is_container()) {
+                            if (container_rule_matches(realm, *rule, element)) walk_host(rule->children, layer);
+                            continue;
+                        }
+                        if (!rule->is_style_or_media()) continue;
+                        const long specificity = rule->selector.matching_specificity_for_host(element);
+                        if (specificity < 0) continue;
+                        for (const auto& declaration : rule->declarations) {
+                            matched.push_back({declaration.important ? 5 : 1, specificity, &declaration, true});
+                        }
+                    }
+                };
+            for_each_descendant(*shadow, [&](Node& node) {
+                Element* owner = nullptr;
+                if (is_html_element(node, "style")) {
+                    owner = &static_cast<Element&>(node);
+                } else if (is_html_element(node, "link")) {
+                    auto& link = static_cast<Element&>(node);
+                    if (DocumentStyles::is_stylesheet_rel(link.get_attribute("rel"))) owner = &link;
+                }
+                if (!owner) return true;
+                std::shared_ptr<ParsedSheet> sheet = sheet_of(realm, *owner);
+                if (!sheet) return true;
+                if (part.is_disabled(sheet.get())) return true;
+                // The owner's `media` attribute feeds the sheet's list, the
+                // way the document's sheets get it above (Phase 864), so a
+                // sheet under a query the window refuses is out of the
+                // cascade here too.
+                if (auto found = part.sheet_objects.find(owner); found != part.sheet_objects.end() && found->second.sheet) {
+                    const std::string attr = owner->get_attribute("media");
+                    if (attr != found->second.media_attr_seen) {
+                        found->second.sheet->media_text = attr;
+                        found->second.media_attr_seen = attr;
+                    }
+                }
+                if (!media_text_matches(sheet->media_text)) return true;
+                walk_host(sheet->rules, 1);
+                return true;
+            });
         }
     }
     std::vector<RawDeclaration> inline_declarations;
@@ -5709,7 +6424,17 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
     std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {
-        return a.layer != b.layer ? a.layer < b.layer : a.specificity < b.specificity;
+        if (a.layer != b.layer) return a.layer < b.layer;
+        if (a.from_host_tree != b.from_host_tree) {
+            // CSS Scoping 1 §3.3, at an equal layer: for a normal
+            // declaration the outer tree wins, for an `!important` one the
+            // inner tree wins — the host-tree rule sorts first in the one
+            // case and last in the other, and every other comparison is as
+            // it was.
+            const bool important = a.layer >= 3;
+            return important ? b.from_host_tree : a.from_host_tree;
+        }
+        return a.specificity < b.specificity;
     });
 
     for (const auto& entry : matched) {
@@ -5783,7 +6508,15 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
         Parts parts;
         if (take_apart(declaration.name, declaration.value, parts)) {
-            for (const auto& [name, value] : parts) block.set(name, value, declaration.important);
+            for (const auto& [name, value] : parts) {
+                // A system font's expansion answers `""` for all nineteen;
+                // `set()` would refuse those and leave the earlier
+                // declarations standing, so they are stored the way the
+                // inline block stores them (a computed `line-height` then
+                // reads the reset `normal`, not a parent's number).
+                if (value.empty()) block.store(name, value, declaration.important, true);
+                else block.set(name, value, declaration.important);
+            }
             // An earlier one that was kept whole has been replaced.
             block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
                                                [&](const Entry& kept) { return kept.name == declaration.name; }),
@@ -6995,6 +7728,16 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 
     std::string value;
     Found found = declared_in(block, name, value);
+    if (name == "line-height" && found != Found::Yes) {
+        // A system font's shorthand resets `line-height` to `normal`: the
+        // entry it leaves is present but empty (the `""` both references
+        // read back), and the computed value is the reset, not a parent's
+        // number resolved down (Junco's page: 40px/44px answered where the
+        // browser and main read `normal`).
+        if (const Entry* own = block.find("line-height")) {
+            if (own->value.empty()) return "normal";
+        }
+    }
     if (one_of(name, {"top", "right", "bottom", "left", "inset-block-start", "inset-block-end",
                       "inset-inline-start", "inset-inline-end"})) {
         // A logical inset and its physical side are two spellings of one
@@ -7132,7 +7875,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         if (block.generated && keyword == "normal") return "none";
         if (!block.generated && keyword == "none") return "normal";
         std::string text;
-        if (computed_content_text(*from, value, text)) return text;
+        if (computed_content_text(*from, value, text) || computed_content_mixed(*from, value, text)) return text;
     }
     if (name == "mask-repeat") {
         // Explicit inherit takes the parent's computed list, not its authored
@@ -8054,6 +8797,55 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
 // declared. Non-replaced inline boxes keep the computed value too (CSS 2.1
 // §10.3.1 leaves their width to the content), which is what a browser
 // reports.
+/// Whether the cascade, as it stands this instant, makes the element's box out
+/// of flow: its computed `position` is `absolute` or `fixed` and neither it nor
+/// any ancestor computes `display: none`. The stored used insets describe the
+/// layout as it was *last run*; this says whether the layout the insets came
+/// from is still the layout the page has.
+bool cascade_keeps_box_out_of_flow(Realm& realm, const Element& element) {
+    const Node* top = tree_root_of(element);
+    Block scratch;
+    compute_block(realm, element, scratch, top);
+    const std::string position =
+        ascii_lower(trim(computed_longhand(realm, element, scratch, "position", 0)));
+    if (position != "absolute" && position != "fixed") return false;
+    std::shared_ptr<Node> keep;
+    for (const Element* at = &element; at; at = parent_element_of(*at, keep)) {
+        compute_block(realm, *at, scratch, top);
+        if (ascii_lower(trim(computed_longhand(realm, *at, scratch, "display", 0))) == "none")
+            return false;
+    }
+    return true;
+}
+
+/// The used `left`, `top`, `right` and `bottom` of an element the layout
+/// placed out of flow. `false` when it has no such box: a box still in the
+/// flow keeps CSSOM's computed `auto`, which is what a browser reads too.
+bool used_insets_of(Realm& realm, const Element& element, const Block& block,
+                    std::array<float, 4>& out) {
+    // A pseudo-element's box is not the element's box. `::backdrop`, `::before`
+    // and `::after` are laid out by rules of their own and the element keeps no
+    // used inset for them, so CSSOM's computed value is the answer here, as it
+    // is for `width` and `height` (`used_content_size`'s `orphan` above).
+    if (block.orphan || block.generated) return false;
+    if (!element.is_connected()) return false;
+    if (element.is_foreign()) return false;
+    if (auto document = element.owner_document()) document->ensure_layout();
+    if (!element.has_layout_box()) return false;
+    // The box the layout placed is the box that is out of flow *now*, and the
+    // stored insets are that box's. A change that puts the box back in flow --
+    // `position` going `static`, the element or an ancestor gaining the
+    // `hidden` attribute, a `display:none` rule from an inserted sheet -- can
+    // reach the cascade without reaching the layout: `ensure_layout` above
+    // runs on `tree_version`, and neither a stylesheet edit nor `hidden` on a
+    // different element moves it. Reading the stored insets then would answer
+    // a layout the page has already left (`top:10px` where the cascade now
+    // says `auto`); the cascade is the answer, as it is for a box the layout
+    // never placed. Ask it first.
+    if (!cascade_keeps_box_out_of_flow(realm, element)) return false;
+    return element.used_insets(out);
+}
+
 bool used_content_size(Realm& realm, const Element& element, const Block& block, bool horizontal, float& out) {
     if (block.generated) {
         // A `::before` or `::after` box has a size of its own, which the
@@ -8143,6 +8935,19 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
     // `left`, `margin-*`, `padding-*`) still answer their computed value; the
     // widths above are the ones a page reaches for first, and the ones the
     // DOM corpus could not ask.
+    // The four insets of an out-of-flow box are CSSOM resolved values too: the
+    // *used* length the layout solved, `auto` only where no layout placed the
+    // box.
+    if (depth == 0 && (name == "left" || name == "top" || name == "right" || name == "bottom")) {
+        std::array<float, 4> insets{};
+        if (used_insets_of(realm, element, block, insets)) {
+            const int at = name == "left" ? 0 : name == "top" ? 1 : name == "right" ? 2 : 3;
+            return px_text(insets[static_cast<std::size_t>(at)]);
+        }
+        // No layout placed the box: CSSOM keeps the computed value, and for an
+        // inset that is `auto` unless one was written.
+        return computed_longhand(realm, element, block, name, depth + 1);
+    }
     if (depth == 0 && (name == "width" || name == "height")) {
         const std::string computed = computed_longhand(realm, element, block, name, depth + 1);
         // A value that is still a `calc()` after the cascade is left as text,
@@ -8236,6 +9041,22 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
             return result;
         }
         return put_together(name, values);
+    }
+    if (name == "font-stretch") {
+        // CSS Fonts 4 §2.2: the computed value of `font-stretch` is a
+        // percentage; the nine keywords map to one. The `font` aggregate
+        // reads its part through `computed_longhand` and keeps the keyword
+        // (`font: condensed 12px serif` computes to `condensed 12px serif`
+        // with `font-stretch` `75%`), so the map is here and not in
+        // `resolved()`.
+        const std::string value = computed_longhand(realm, element, block, name, depth);
+        static const std::unordered_map<std::string, const char*> s_percent = {
+            {"ultra-condensed", "50%"}, {"extra-condensed", "62.5%"}, {"condensed", "75%"},
+            {"semi-condensed", "87.5%"}, {"normal", "100%"}, {"semi-expanded", "112.5%"},
+            {"expanded", "125%"}, {"extra-expanded", "150%"}, {"ultra-expanded", "200%"},
+        };
+        const auto found = s_percent.find(ascii_lower(value));
+        return found == s_percent.end() ? value : std::string(found->second);
     }
     return computed_longhand(realm, element, block, name, depth);
 }
@@ -8774,6 +9595,12 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         const std::string block = rule_block_text(realm, state);
         return block.empty() ? "@font-face { }" : "@font-face { " + block + " }";
     }
+    if (state.rule->is_namespace()) {
+        // What Chromium 158 serializes: the URI is written a quoted string.
+        return state.rule->namespace_prefix.empty()
+                   ? "@namespace url(\"" + state.rule->namespace_uri + "\");"
+                   : "@namespace " + state.rule->namespace_prefix + " url(\"" + state.rule->namespace_uri + "\");";
+    }
     if (state.rule->is_keyframes()) {
         std::string inner;
         for (const auto& frame : state.rule->children) {
@@ -8897,7 +9724,7 @@ bool recognized_import_rule(const std::string& text) {
 
 // `insertRule` consumes one complete rule, including an EOF-closed block.
 // Comments and strings are tokens, so their braces are not block delimiters.
-bool parse_inserted_rule(const std::string& text, SheetRulePtr& out) {
+bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const SelectorNamespaces* ns) {
     const std::string trimmed = trim(text);
     if (trimmed.empty()) return false;
 
@@ -8955,7 +9782,7 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out) {
 
     std::size_t at = 0;
     std::vector<SheetRulePtr> rules;
-    parse_rules(trimmed, at, rules, false);
+    parse_rules(trimmed, at, rules, false, ns);
     while (at < trimmed.size() && is_ascii_space(trimmed[at])) ++at;
     if (rules.size() != 1 || at != trimmed.size()) return false;
     const SheetRulePtr& rule = rules.front();
@@ -9032,6 +9859,7 @@ JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr
     }
     auto shared_state = std::make_shared<RuleState>(state);
     const char* interface_name = rule->is_media()            ? "CSSMediaRule"
+                                 : rule->is_namespace()      ? "CSSNamespaceRule"
                                  : rule->is_keyframes()      ? "CSSKeyframesRule"
                                  : rule->is_keyframe()       ? "CSSKeyframeRule"
                                  : rule->is_font_face()      ? "CSSFontFaceRule"
@@ -9260,7 +10088,7 @@ void setup_style_rule(Iface& I) {
             if (!state.rule) return;
             const std::string text = trim(to_str(value));
             SelectorList parsed;
-            if (!SelectorList::parse(text, parsed)) {
+            if (!SelectorList::parse(text, parsed, state.sheet ? &state.sheet->namespaces : nullptr)) {
                 throw_dom(realm, "SyntaxError",
                           "Failed to set the 'selectorText' property on 'CSSStyleRule': '" + text +
                               "' is not a valid selector list.");
@@ -9289,6 +10117,21 @@ void setup_font_face_rule(Iface& I) {
         return cached(JsValue::current_this(), "fontFaceStyle", [&]() {
             return make_rule_style(realm, std::make_shared<RuleState>(state));
         });
+    });
+}
+
+void setup_namespace_rule(Iface& I) {
+    I.getter("type", [](Realm&) {
+        this_state<RuleState>("CSSNamespaceRule");
+        return num(10);
+    });
+    I.getter("namespaceURI", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSNamespaceRule");
+        return str(state.rule ? state.rule->namespace_uri : std::string());
+    });
+    I.getter("prefix", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSNamespaceRule");
+        return str(state.rule ? state.rule->namespace_prefix : std::string());
     });
 }
 
@@ -9367,7 +10210,7 @@ void setup_media_rule(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSMediaRule': an @import rule cannot be nested.");
         }
         SheetRulePtr rule;
-        if (!parse_inserted_rule(text, rule)) {
+        if (!parse_inserted_rule(text, rule, state.sheet ? &state.sheet->namespaces : nullptr)) {
             throw_dom(realm, "SyntaxError",
                       "Failed to execute 'insertRule' on 'CSSMediaRule': the rule '" + text +
                           "' is not a valid style rule.");
@@ -9672,7 +10515,7 @@ void setup_style_sheet(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must precede other rules.");
         }
         SheetRulePtr rule;
-        if (!parse_inserted_rule(text, rule)) {
+        if (!parse_inserted_rule(text, rule, state.sheet ? &state.sheet->namespaces : nullptr)) {
             throw_dom(realm, "SyntaxError",
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': the rule '" + text +
                           "' is not a valid style rule.");
@@ -9691,7 +10534,8 @@ void setup_style_sheet(Iface& I) {
         SheetState& state = this_state<SheetState>("CSSStyleSheet");
         auto parsed = std::make_shared<ParsedSheet>();
         std::size_t at = 0;
-        parse_rules(to_str(args[0]), at, parsed->rules, false);
+        state.sheet->namespaces = scan_namespaces(to_str(args[0]));
+        parse_rules(to_str(args[0]), at, parsed->rules, false, &state.sheet->namespaces);
         parsed->number_rules();
         state.sheet->rules = std::move(parsed->rules);
         state.sheet->next_rule_id = parsed->next_rule_id;
@@ -9875,6 +10719,7 @@ void register_style_interfaces() {
     register_interface({"CSSRule", nullptr, setup_rule, nullptr, 0, nullptr});
     register_interface({"CSSStyleRule", "CSSRule", setup_style_rule, nullptr, 0, nullptr});
     register_interface({"CSSFontFaceRule", "CSSRule", setup_font_face_rule, nullptr, 0, nullptr});
+    register_interface({"CSSNamespaceRule", "CSSRule", setup_namespace_rule, nullptr, 0, nullptr});
     register_interface({"CSSMediaRule", "CSSRule", setup_media_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframesRule", "CSSRule", setup_keyframes_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframeRule", "CSSRule", setup_keyframe_rule, nullptr, 0, nullptr});

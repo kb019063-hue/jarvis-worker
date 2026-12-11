@@ -3139,6 +3139,13 @@ public:
             return values[0] + " " + values[1];
         }
         if (name == "font-variant") {
+            // A system font's shorthand leaves the seven present but empty;
+            // the aggregate of that shape is `normal` in both references
+            // (their cssText writes `font-variant: normal;` beside the other
+            // longhands' `name: ;`), while a longhand that is not there at
+            // all still answers `""`.
+            if (std::all_of(values.begin(), values.end(),
+                            [](const std::string& part) { return part.empty(); })) return "normal";
             return font_variant_text(values);
         }
         if (name == "font") {
@@ -3285,14 +3292,17 @@ public:
             std::vector<std::string> values;
             values.reserve(parts->size());
             bool all_known = true;
+            bool all_empty_present = name == "font-variant";
             for (const auto& longhand : *parts) {
                 const Entry* entry = find(longhand);
+                if (all_empty_present && (!entry || !entry->value.empty())) all_empty_present = false;
                 if (!entry || entry->value.empty()) {
                     all_known = false;
                     break;
                 }
                 values.push_back(entry->value);
             }
+            if (all_empty_present) return "normal";
             if (all_known) {
                 const std::string assembled = put_together(name, values);
                 if (!assembled.empty()) return assembled;
@@ -3810,6 +3820,7 @@ private:
         return false;
     }
 
+   public:
     void store(const std::string& name, const std::string& value, bool important, bool implicit) {
         const std::size_t cascade_order = next_cascade_order++;
         if (Entry* existing = find(name)) {
@@ -3821,6 +3832,8 @@ private:
         }
         entries.push_back({name, value, important, implicit, cascade_order});
     }
+
+   private:
 
     // Splits "a / b / c" into its lines (the lines never contain "/").
     static std::vector<std::string> split_slashes(const std::string& text) {
@@ -4966,7 +4979,9 @@ const char* initial_value(const std::string& property) {
         {"display", "inline"}, {"empty-cells", "show"}, {"fill", "rgb(0, 0, 0)"}, {"fill-opacity", "1"},
         {"filter", "none"}, {"flex-basis", "auto"}, {"flex-direction", "row"}, {"flex-grow", "0"},
         {"flex-shrink", "1"}, {"flex-wrap", "nowrap"}, {"float", "none"}, {"font-family", "serif"},
+        {"font-feature-settings", "normal"},
         {"font-kerning", "auto"}, {"font-language-override", "normal"}, {"font-optical-sizing", "auto"},
+        {"font-palette", "normal"}, {"font-synthesis", "weight style small-caps"},
         {"font-size", "medium"}, {"font-size-adjust", "none"}, {"font-stretch", "100%"}, {"font-style", "normal"},
         {"font-variant", "normal"}, {"font-variant-alternates", "normal"}, {"font-variant-caps", "normal"},
         {"font-variant-east-asian", "normal"}, {"font-variant-emoji", "normal"},
@@ -6119,7 +6134,15 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
         Parts parts;
         if (take_apart(declaration.name, declaration.value, parts)) {
-            for (const auto& [name, value] : parts) block.set(name, value, declaration.important);
+            for (const auto& [name, value] : parts) {
+                // A system font's expansion answers `""` for all nineteen;
+                // `set()` would refuse those and leave the earlier
+                // declarations standing, so they are stored the way the
+                // inline block stores them (a computed `line-height` then
+                // reads the reset `normal`, not a parent's number).
+                if (value.empty()) block.store(name, value, declaration.important, true);
+                else block.set(name, value, declaration.important);
+            }
             // An earlier one that was kept whole has been replaced.
             block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
                                                [&](const Entry& kept) { return kept.name == declaration.name; }),
@@ -7331,6 +7354,16 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 
     std::string value;
     Found found = declared_in(block, name, value);
+    if (name == "line-height" && found != Found::Yes) {
+        // A system font's shorthand resets `line-height` to `normal`: the
+        // entry it leaves is present but empty (the `""` both references
+        // read back), and the computed value is the reset, not a parent's
+        // number resolved down (Junco's page: 40px/44px answered where the
+        // browser and main read `normal`).
+        if (const Entry* own = block.find("line-height")) {
+            if (own->value.empty()) return "normal";
+        }
+    }
     if (one_of(name, {"top", "right", "bottom", "left", "inset-block-start", "inset-block-end",
                       "inset-inline-start", "inset-inline-end"})) {
         // A logical inset and its physical side are two spellings of one

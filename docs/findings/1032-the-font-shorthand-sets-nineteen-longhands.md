@@ -85,6 +85,40 @@ The trial (`tools/watch/try.sh` over the page) reports 20,970 lines, main
 differing on 11,903, the branch on 4,611, mending 7,292 of main's 6,137
 surviving lines and losing none.
 
+## The second mend (Junco's page and the Lander's second)
+
+Junco's 330-case page (18,480 lines, five doors, a parent with a numeric
+`line-height`) and the Lander's second page (26 other shorthands and 25
+font longhands around 15 values of `font`, 57,873 lines) returned the
+branch with 90 and 2 lines lost. The three laws they exposed:
+
+- A system font's shorthand resets `line-height` to `normal`: the entry it
+  leaves reads `""` (the declared read) and the computed value is the
+  reset, not a parent's number resolved down (40px/44px answered where the
+  browser and main read `normal`). The cause was twofold: `compute_block`'s
+  apply loop fed the nineteen empty parts to `set()`, which refuses an
+  empty value and left the earlier declarations standing, and the computed
+  `line-height` walked to the parent. The loop now stores empty parts the
+  way the inline block stores them.
+- A system font's `font-variant` aggregate is `normal`: the seven longhands
+  it leaves are present but empty, and that shape aggregates to `normal`
+  in both references (their cssText writes `font-variant: normal;` beside
+  the other longhands' `name: ;`), where a longhand not there at all still
+  answers `""`.
+- The computed `font` after `font: initial` was the empty string because
+  `font-feature-settings` (and `font-palette`, `font-synthesis`) had no
+  initial value in the table and answered `""`, which emptied the
+  aggregate. `font-feature-settings: normal` is in the table now: `font:
+  initial; font-family: serif` computes to `16px serif`, and the same
+  aggregate reads through `unset` and `revert-layer`.
+
+The three pages now report 20,970 lines with 7,301 mended and none lost,
+18,480 with 7,017 mended and none lost, and 57,873 with 20,115 mended and
+none lost; the requested probe of the computed `font` after every CSS-wide
+keyword alone and with each of 25 longhands after it (8,311 lines) mends
+3,288 and loses none. `font-palette` and `font-synthesis` computed answers
+remain the uncounted debt both references' answers diverge on.
+
 ## The evidence
 
 `tests/computed/style-ledger.txt` and

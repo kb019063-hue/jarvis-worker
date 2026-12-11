@@ -426,4 +426,62 @@ TEST(the_font_shorthand_sets_nineteen_longhands) {
             "  + e.style.getPropertyValue('font-size') + ']';";
         assert(ask(body) == "font=[caption] size=[]");
     }
+
+    {
+        // The second mend (Junco's page and the Lander's second): a system
+        // font's shorthand resets `line-height` to `normal` — the entry it
+        // leaves reads `""` and the computed value is the reset, not a
+        // parent's number resolved down (a parent's `line-height: 2` would
+        // answer 40px where the browser and main read `normal`).
+        const std::string body =
+            "var host = document.createElement('div'); document.body.appendChild(host);"
+            " host.setAttribute('style', 'line-height: 2');"
+            " var e = document.createElement('div'); host.appendChild(e);"
+            " e.setAttribute('style', 'font-variant: normal; font-weight: 900;"
+            "  font-size: 22px; font-style: italic; font: caption');"
+            " var f = document.createElement('div'); host.appendChild(f);"
+            " f.setAttribute('style', 'font: 12px serif');"
+            " var g = document.createElement('div'); host.appendChild(g);"
+            " g.setAttribute('style', 'line-height: 4');"
+            " return 'sys=[' + getComputedStyle(e).getPropertyValue('line-height') + ']'"
+            "  + ' plain=[' + getComputedStyle(f).getPropertyValue('line-height') + ']'"
+            "  + ' own=[' + getComputedStyle(g).getPropertyValue('line-height') + ']';";
+        assert(ask(body) == "sys=[normal] plain=[normal] own=[64px]");
+    }
+    {
+        // A system font's `font-variant` aggregate is `normal`: the seven
+        // longhands it leaves are present but empty (each reads `""`) and
+        // that shape aggregates to `normal` in both references, where a
+        // longhand that is not there at all still answers `""`.
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " e.setAttribute('style', 'font-variant: small-caps tabular-nums; font: menu');"
+            " var m = document.createElement('div'); document.body.appendChild(m);"
+            " m.setAttribute('style', 'font-variant-ligatures: none; font-variant: small-caps');"
+            " return 'sysfv=[' + e.style.getPropertyValue('font-variant') + ']'"
+            "  + ' six=[' + m.style.getPropertyValue('font-variant') + ']';";
+        assert(ask(body) == "sysfv=[normal] six=[small-caps]");
+    }
+    {
+        // The computed `font` after `font: initial` is expressible again:
+        // `font-feature-settings` and its companions had no initial value in
+        // the table and answered `""`, which emptied the aggregate (`""`
+        // where the browser and main read `16px serif`). The same aggregate
+        // reads through `unset` and `revert-layer`.
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " e.setAttribute('style', 'font: initial; font-family: serif');"
+            " var f = document.createElement('div'); document.body.appendChild(f);"
+            " f.setAttribute('style', 'font: unset; font-family: serif');"
+            " var g = document.createElement('div'); document.body.appendChild(g);"
+            " g.setAttribute('style', 'font: revert-layer; font-size: 20px');"
+            " var h = document.createElement('div'); document.body.appendChild(h);"
+            " h.setAttribute('style', 'font-feature-settings: initial');"
+            " return 'initial=[' + getComputedStyle(e).getPropertyValue('font') + ']'"
+            "  + ' unset=[' + getComputedStyle(f).getPropertyValue('font') + ']'"
+            "  + ' revertlayer=[' + getComputedStyle(g).getPropertyValue('font') + ']'"
+            "  + ' fs=[' + getComputedStyle(h).getPropertyValue('font-feature-settings') + ']';";
+        assert(ask(body) ==
+               "initial=[16px serif] unset=[16px serif] revertlayer=[20px serif] fs=[normal]");
+    }
 }

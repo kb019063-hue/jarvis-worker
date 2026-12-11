@@ -30,6 +30,9 @@ and parse-time base; it remains open.
   lost; URL probe 66, 39 to 36, 3 mended, zero lost; controls 81, 35 to 32,
   3 mended, zero lost; base mutation 15, 15 to 15, zero lost. The no-base
   static-declaration probe has 4 lines, zero differences before and after.
+  The URL edge probe asks 90 lines: 41 to 34, seven mended and none lost.
+  Previous 1045 mixed matrix/controls and 1040/1036 matrices show zero lost
+  across 1,473 answers.
 * `python3 tools/conformance/compare_with_jsdom.py tests/computed/1056-content-matrix.html tests/computed/1056-content-matrix.js`:
   jsdom 31 agrees on 372/891 answers; it differs on pseudo-element support
   and string grouping, so Chromium is the reference for this slice.
@@ -41,3 +44,9 @@ in URLs; slash alternatives and their computed text; non-URL images, typed or
 non-string attr fallbacks, counter argument serialization and escaped names;
 invalid declaration rejection and actual image/counter painting. Declaration
 grammar is separately claimed by #922.
+
+Full local verification also passed: focused ASan/UBSan, 973 engine suites,
+114 cross-origin checks, the HTML/JS/DOM/URL/XML conformance targets, WPT
+(9,570/9,824, zero unlisted failures), tree and XML differential checks,
+fuzzing, and all six CSSOM differential targets. The documented existing
+CSSOM ledgers remain exact.

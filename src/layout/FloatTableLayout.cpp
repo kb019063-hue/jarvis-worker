@@ -487,6 +487,27 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
 float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
     if (stack_is_exhausted()) return fallback;
     const ComputedStyle& bs = *box.style;
+    // A replaced element's max-content width is the size it will be laid out
+    // at, which comes from the picture and the declaration rather than from
+    // any child: a 40 by 20 picture with `height: 60px` is 120 wide, and a
+    // float holding one is 140 with its markers where this asked the box's
+    // *previous* width and got 40, 60, and wrapped the picture onto a line of
+    // its own. `layout_image` has not run when a float asks.
+    if (box.box_type == BoxType::ImageNode) {
+        const float intrinsic_w = box.image ? static_cast<float>(box.image->width) : 0.0f;
+        const float intrinsic_h = box.image ? static_cast<float>(box.image->height) : 0.0f;
+        const bool width_from_style = bs.width >= 0.0f || bs.width_percent >= 0.0f;
+        const bool height_from_style = bs.height >= 0.0f || bs.height_percent >= 0.0f;
+        float w = intrinsic_w;
+        if (width_from_style && bs.width >= 0.0f) {
+            w = bs.width;
+        } else if (height_from_style && bs.height >= 0.0f && intrinsic_h > 0.0f) {
+            // §10.4: one declared dimension gives the other from the ratio.
+            w = bs.height * intrinsic_w / intrinsic_h;
+        }
+        return w + bs.padding.left + bs.padding.right +
+               bs.border_width.left + bs.border_width.right;
+    }
 
     float line_width = 0.0f;
     float widest_line = 0.0f;

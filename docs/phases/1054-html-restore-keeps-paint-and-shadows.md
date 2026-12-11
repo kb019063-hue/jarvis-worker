@@ -72,13 +72,85 @@ existing bound-method owner lifetime/release. Ordinary foreign-receiver and
 prototype cases are checked against browser/main/candidate, not blessed as
 correct native expectations.
 
-## Broader acceptance and costs
+## Broader acceptance
 
-Pending while this PR remains draft: canonical focused sanitizer, full native
-run, eight broad gates, old gradient/interface controls, surrounding jsdom
-controls, strict surrounding PNG comparisons, exclusive fuzz, isolated
-main/copy/candidate nine-round costs and ready-head CI. No success is claimed
-for a pending check.
+Engine/suite source `1bf1454`: canonical focused ASan/UBSan own suite passes
+with no sanitizer report (`build/1054-asan.log`). Full ordinary native run
+passes **969 suites plus 114 cross-origin checks**. All eight broad targets
+pass: HTML 1973/1973; JS 1154/1158 (everyday 90/90); DOM 678/678 (everyday
+68/68); URL 1188/1188; XML 1718/1718; WPT 9570/9824, 254 listed failures and
+zero unlisted; four 1500-page corrected parse5 tree differentials with zero
+differences; XML 4000-document differential and 3000-tree round trip, zero
+differences. No floor or expected answer changed.
+
+Strict surrounding PNG comparison: **78+41 pages, zero different, zero
+errors, tolerance zero**. Independent surrounding-DOM jsdom controls remain
+**80/80 on both binaries**. Existing exact browser/main/candidate controls:
+
+| Committed page | Lines | Mended | LOST |
+| --- | ---: | ---: | ---: |
+| `1043-restore-controls` | 385 | 8 | 0 |
+| `1043-receiver-edges` (offscreen) | 169 | 0 | 0 |
+| `1043-restored-paint` | 369 | 7 | 0 |
+| `1054-html-receivers` | 169 | 5 | 0 |
+| `1054-prototype-controls` | 4 | 0 | 0 |
+| `1037-gradient` (interface/clone) | 505 | 0 | 0 |
+| `1001-canvas-owner` | 134 | 0 | 0 |
+
+All end markers are reached. The four-line prototype trial deliberately
+retains main's one wrong invalid-receiver answer; no new loss is waived.
+Logs: `build/1054-{test,conformance,js-conformance,dom-conformance,
+url-conformance,xml-conformance,wpt,diff-trees,diff-xml,strict,strict-body,
+jsdom-main,jsdom-candidate}.log`, `build/1054-control-*.log` and the aggregate
+`build/1054-accept.log`.
+
+Commands after the focused suite (run heavy jobs sequentially):
+
+```sh
+export PYTHONPATH="$PWD/build/1054-python-deps"
+for target in test conformance js-conformance dom-conformance url-conformance xml-conformance wpt diff-trees diff-xml; do make -j2 "$target" || break; done
+make diff-render BEFORE=build/1054-main AFTER=build/litebird
+make diff-render BEFORE=build/1054-main AFTER=build/litebird DIFF_RENDER_ARGS='--suite tests/render/body-origin.json'
+# jsdom@31.0.0 in build/jsdom, for each of the two binaries:
+python3 tools/conformance/compare_with_jsdom.py --binary build/litebird tests/canvas/1054-cost.html tests/canvas/1001-owner-dom-control.js
+mkdir -p build/1054-controls-final/pm
+ln -sf "$PWD/build/1054-main" build/1054-controls-final/pm/litebird
+# Copy each named .html/.js page to build/1054-controls-final/PAGE, then:
+WATCH_SANDBOX="$PWD" WATCH_STATE="$PWD/build/1054-controls-final" TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh build/1054-controls-final/PAGE
+```
+
+## Fuzz and isolated costs
+
+Exclusive `PYTHONPATH=build/1054-python-deps make fuzz` passes all seven lanes
+on engine source `1bf1454`: 400 parser mutations, 400 pipeline runs, 1927 XML
+round-trip documents plus 600 mutations, 2400 media cases, 5009 colour inputs,
+Brotli 53 valid/49 capped/6 invalid/2000 mutation inputs, and network 57
+curated+150 mutations with 4/4 planted controls caught. Zero findings/crashes
+(`build/1054-fuzz.log`). Nothing else ran beside fuzz or the following timing.
+
+Nine interleaved measured rounds after warmup, with an identical main-copy
+control (`build/1054-cost.log`; main `dfa8f4d`, candidate engine `1bf1454`):
+
+| Workload | Main | Main copy | Candidate | Candidate vs main |
+| --- | ---: | ---: | ---: | ---: |
+| 8000 HTML context creations | 0.502949 s | 0.525347 s | 0.536035 s | +6.58% |
+| 40000 save/change/restore cycles | 0.137933 s | 0.140469 s | 0.184370 s | +33.67% |
+
+All peak-RSS medians are **34316 KiB**. Copy drift is +4.45%/+1.84%.
+Creation includes the additional mirror observer and restore wrapper. Restore
+has a real cost in this tiny non-rasterizing fixture: about **1.16 microseconds
+per cycle** above main, including prototype checks and mirror synchronization.
+This is a correctness change with measured overhead, not a speedup. Tiny
+bitmaps and bounded batches with `gc()` avoid unbounded allocation.
+
+```sh
+# Run alone, after all other processes have exited:
+python3 tests/canvas/cost_1054.py --main build/1054-main --candidate build/litebird
+```
+
+The raw timing log records SHA-256 for all three binaries and every sample;
+the identical main-copy hash is checked by the driver. Final ready-head CI
+is required before landing; only the landing session merges.
 
 ## Still open
 

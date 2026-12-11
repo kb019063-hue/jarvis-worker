@@ -52,6 +52,7 @@ def main():
     for label, suffix in [('browser', 'chrome'), ('main', 'main'), ('candidate', 'lot')]:
         text = page.with_suffix('.' + suffix).read_text()
         answers[label] = dict(line.split(' => ', 1) for line in text.splitlines() if ' => ' in line)
+        assert answers[label].get('the end') == 'reached', (label, 'incomplete script')
         (directory / f'{label}.log').write_text(text)
     score(answers['browser'], answers['main'], answers['candidate'], 'scripts')
     for label, binary in [('main', args.main.resolve()), ('candidate', args.candidate.resolve())]:

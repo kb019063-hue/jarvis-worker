@@ -3147,24 +3147,59 @@ JsValue canvas_to_blob(Realm& r, Element& el, Args args) {
     return undefined();
 }
 
-/// §4.12.5.1's `createPattern(image, repetition)`, bound here because the
-/// `CanvasPattern` it answers is a script object and only this file makes
-/// those.
-///
-/// **What this phase answers, and what it does not.** The method exists, takes
-/// the two arguments, and answers `null` in each of the two cases the standard
-/// makes `null`: an unrecognised `repetition`, which is step 2 (the step's
-/// wording is "throw" in older drafts and "return null" in HTML's current
-/// text), and an image this engine cannot read. It does **not** yet paint the
-/// tile when it is assigned to `fillStyle`: a pattern colour is sampled through
-/// the paint the rasteriser keeps, and a `CanvasPattern` value has no slot
-/// there — `fillStyle` accepts a `CanvasGradient` and a colour, and a pattern
-/// needs a third kind. That is a separate change to `JsValue`'s canvas paint
-/// and to `rasterize_paths`, and it is named in the finding rather than
-/// half-done here. A page that gets a `CanvasPattern` from this method and
-/// assigns it gets the same silent no-op it got from the method being
-/// `undefined`, and now a pattern object to inspect — which is the smaller
-/// lie, but it is still not the whole method.
+// A pattern is intrinsically nonserializable even after its own properties
+// or prototype are changed. Its raster payload stays in JsValue, not in an
+// opaque closure which could retain the original pattern or its canvas.
+struct CanvasPatternState : JsExotic {};
+
+void setup_canvas_pattern(Iface& I) {
+    I.method("setTransform", 0, [](Realm&, Args args) {
+        auto pattern = JsValue::current_this().canvas_pattern_value();
+        if (!pattern) throw_illegal_invocation("CanvasPattern");
+        const JsValue init = args.empty() ? undefined() : args[0];
+        if (!init.is_nullish() && !init.is_object_like())
+            js_throw_type_error("CanvasPattern.setTransform: parameter 1 is not a dictionary.");
+        // WebIDL dictionary conversion reads and converts each member in
+        // lexicographic order, including aliases, before the geometry fixup.
+        static constexpr const char* names[] = {
+            "a", "b", "c", "d", "e", "f", "m11", "m12", "m21", "m22", "m41", "m42"};
+        std::array<double, 12> values{};
+        std::array<bool, 12> present{};
+        if (!init.is_nullish()) {
+            for (size_t i = 0; i < values.size(); ++i) {
+                JsValue value = init.get_property(names[i]);
+                if (!value.is_undefined()) {
+                    present[i] = true;
+                    values[i] = to_double(value);
+                }
+            }
+        }
+        for (size_t i = 0; i < 6; ++i) {
+            if (present[i] && present[i + 6] && values[i] != values[i + 6] &&
+                !(std::isnan(values[i]) && std::isnan(values[i + 6])))
+                js_throw_type_error("CanvasPattern.setTransform: conflicting matrix aliases.");
+            if (!present[i]) values[i] = present[i + 6] ? values[i + 6] : (i == 0 || i == 3 ? 1 : 0);
+        }
+        // DOMMatrix2DInit has unrestricted doubles. Saturate at the renderer's
+        // float boundary (including infinities), rather than making infinity a
+        // no-op or introducing infinite coefficients through a narrowing cast.
+        // At this graphics-scalar boundary NaN becomes zero, as in the
+        // browser's saturated scalar conversion; alias validation above still
+        // compares the unrestricted values before this narrowing.
+        auto scalar = [](double value) {
+            if (std::isnan(value)) return 0.0f;
+            const double limit = std::numeric_limits<float>::max();
+            return static_cast<float>(std::clamp(value, -limit, limit));
+        };
+        pattern->transform = TransformMatrix2D{
+            scalar(values[0]), scalar(values[1]), scalar(values[2]),
+            scalar(values[3]), scalar(values[4]), scalar(values[5])};
+        return undefined();
+    });
+}
+
+// Keep source/repetition conversion and the renderer's snapshot/sampling
+// unchanged; only the returned object's interface changes here.
 void install_canvas_create_pattern(Realm& r, JsValue context_object,
                                    const std::shared_ptr<CanvasRenderingContext2D>& context) {
     auto get_ctx = [context]() -> CanvasRenderingContext2D* { return context.get(); };
@@ -3179,29 +3214,8 @@ void install_canvas_create_pattern(Realm& r, JsValue context_object,
             const std::string repetition = args[1].to_string();
             auto pattern = get_ctx()->create_pattern(source.pixels, repetition);
             if (!pattern) return null();
-            JsValue object = JsValue::make_object();
-            // The object carries the pattern as its payload, which is how
-            // `fillStyle` recognises it: `JsValue::set_property` looks for
-            // `canvas_pattern_value()` beside `canvas_gradient_value()`.
+            JsValue object = r.make("CanvasPattern", std::make_shared<CanvasPatternState>());
             object.set_canvas_pattern_value(pattern);
-            object.set_property("setTransform", make_function(r, "setTransform", 0,
-                [pattern, &r](Realm&, Args set_args) {
-                    // §4.12.5.1: no argument (or null) clears it; six numbers
-                    // are the matrix in column order, which is the same order
-                    // `setTransform` on the context takes.
-                    if (set_args.empty() || set_args[0].is_nullish()) {
-                        pattern->transform = TransformMatrix2D::identity();
-                    } else if (set_args.size() >= 6) {
-                        pattern->transform = TransformMatrix2D{
-                            static_cast<float>(set_args[0].to_number()),
-                            static_cast<float>(set_args[1].to_number()),
-                            static_cast<float>(set_args[2].to_number()),
-                            static_cast<float>(set_args[3].to_number()),
-                            static_cast<float>(set_args[4].to_number()),
-                            static_cast<float>(set_args[5].to_number())};
-                    }
-                    return undefined();
-                }));
             return object;
         }));
 }
@@ -5659,6 +5673,7 @@ void register_html_interfaces() {
     register_interface({"HTMLImageElement", "HTMLElement", setup_image, element_ctor, 0, nullptr});
     register_interface({"HTMLScriptElement", "HTMLElement", setup_script, element_ctor, 0, nullptr});
     register_interface({"CanvasGradient", nullptr, setup_canvas_gradient, nullptr, 0, nullptr});
+    register_interface({"CanvasPattern", nullptr, setup_canvas_pattern, nullptr, 0, nullptr});
     register_interface({"TextMetrics", nullptr, setup_text_metrics, nullptr, 0, nullptr});
     register_interface({"CanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});
     register_interface({"OffscreenCanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});

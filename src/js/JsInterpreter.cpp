@@ -1201,6 +1201,7 @@ void JsInterpreter::init_builtins() {
         m_global_env->define("Path2D", dom_realm.ctor("Path2D"));
         m_global_env->define("ImageData", dom_realm.ctor("ImageData"));
         m_global_env->define("CanvasGradient", dom_realm.ctor("CanvasGradient"));
+        m_global_env->define("CanvasPattern", dom_realm.ctor("CanvasPattern"));
         m_global_env->define("TextMetrics", dom_realm.ctor("TextMetrics"));
         // The event family of a DedicatedWorkerGlobalScope: the base pair every
         // event-target interface inherits (`WebSocket.prototype` reaches

@@ -1,3 +1,5 @@
+// Phase 1068: use DOMMatrix2DInit, not the old nonstandard six-number pattern overload.
+// All sampling/paint expectations below are unchanged.
 // Phase 280, finding 285: four methods the 2D context did not have.
 //
 // HTML §4.12.5.1 gives `CanvasRenderingContext2D` `reset()`,
@@ -169,8 +171,8 @@ TEST(the_2d_context_resets_tests_points_on_a_stroke_and_makes_patterns_and_conic
     // A source that is not an image is `null` too.
     assert(js.eval("g.createPattern({}, 'repeat') === null").to_string() == "true");
     assert(js.eval("g.createPattern(null, 'repeat') === null").to_string() == "true");
-    // `setTransform` accepts nothing (clearing it), or six numbers.
-    js.eval("pat.setTransform(1, 0, 0, 1, 5, 5); pat.setTransform();"
+    // `setTransform` accepts nothing (clearing it), or a matrix dictionary.
+    js.eval("pat.setTransform({a:1,b:0,c:0,d:1,e:5,f:5}); pat.setTransform();"
             "pat.setTransform(null); pat.setTransform();");
     assert(js.eval("typeof pat.setTransform").to_string() == "function");
 }

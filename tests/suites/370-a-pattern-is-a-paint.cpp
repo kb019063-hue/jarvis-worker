@@ -1,3 +1,5 @@
+// Phase 1068: use DOMMatrix2DInit, not the old nonstandard six-number pattern overload.
+// All sampling/paint expectations below are unchanged.
 // Phase 370, finding 370: a `CanvasPattern` is a paint.
 //
 // Phase 280 (#346) added `createPattern()` and named this as the half it did not
@@ -98,7 +100,7 @@ TEST(a_canvas_pattern_paints_and_its_repetition_rule_places_the_tile) {
     // --- Part 3: `setTransform` moves the tile. A translation of 2 puts the
     // tile's red half at x=2..3 instead of x=0..1, which a pattern that ignored
     // the matrix could not do.
-    js.eval("var p2 = g.createPattern(t, 'repeat'); p2.setTransform(1, 0, 0, 1, 2, 0);");
+    js.eval("var p2 = g.createPattern(t, 'repeat'); p2.setTransform({a:1,b:0,c:0,d:1,e:2,f:0});");
     fill_with_style(js, "g.fillStyle = p2;");
     assert(px(js, 0, 0) == "0,255,0");     // the tile's green, pushed left of the origin
     assert(px(js, 1, 0) == "0,255,0");

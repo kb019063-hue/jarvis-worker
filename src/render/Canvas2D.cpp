@@ -2521,12 +2521,39 @@ Color CanvasPattern::sample_at_device(float x, float y,
     // magnified tile was never filtered at all (Phase 752, finding 752);
     // until Phase 764 the CTM was not applied to the tile at all, so a
     // scaled fill drew more, smaller tiles where the browsers magnify.
+    // A collapsed pattern placement has no area to sample. The general
+    // matrix inverse uses identity as its singular fallback, which must not
+    // turn a zero-scale pattern into an untransformed opaque tile.
+    if (transform.determinant() == 0) return Color(0, 0, 0, 0);
     const Point p = inverse_placement.map_point(x, y);
     x = p.x;
     y = p.y;
     const float fw = std::hypot(inverse_placement.a, inverse_placement.b);
     const float fh = std::hypot(inverse_placement.c, inverse_placement.d);
-    if (!smooth) return sample_at(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
+    if (!smooth) {
+        // Wrap continuous coordinates before narrowing to an integer texel.
+        // An unrestricted pattern matrix can put a sample outside int range;
+        // integer conversion there is undefined, and a tiny negative coordinate
+        // can round onto the repeat seam when translated back into the tile.
+        if (std::isnan(inverse_placement.a) || std::isnan(inverse_placement.b) ||
+            std::isnan(inverse_placement.c) || std::isnan(inverse_placement.d) ||
+            std::isnan(inverse_placement.e) || std::isnan(inverse_placement.f))
+            return Color(0, 0, 0, 0);
+        auto texel = [](float coordinate, int extent, bool repeat) {
+            if (extent <= 0 || std::isnan(coordinate)) return 0;
+            if (!repeat) return static_cast<int>(std::floor(std::clamp(
+                coordinate, 0.0f, static_cast<float>(extent - 1))));
+            // Finite inverse coefficients may still overflow one mapped
+            // axis. Keep that repeated axis on its seam, without discarding
+            // the other (still finite) axis or narrowing infinity to int.
+            if (!std::isfinite(coordinate)) return 0;
+            float wrapped = std::fmod(coordinate, static_cast<float>(extent));
+            if (wrapped < 0) wrapped += static_cast<float>(extent);
+            return static_cast<int>(std::floor(wrapped)) % extent;
+        };
+        return sample_at(texel(x, width, repetition == "repeat" || repetition == "repeat-x"),
+                         texel(y, height, repetition == "repeat" || repetition == "repeat-y"));
+    }
     // A tile drawn at 1:1 is its own pixels, whatever the quality says —
     // which is what §4.12.5.1's half-pixel placement is for — and a pattern
     // has no destination rectangle to read a magnification off, so this is

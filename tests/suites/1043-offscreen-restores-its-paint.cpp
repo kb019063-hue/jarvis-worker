@@ -93,4 +93,35 @@ TEST(offscreen_restores_its_paint) {
             x.fillStyle='black';x.restore();x.fillStyle===g;
         )JS").is_truthy());
     }
+    const uint32_t previous_agent = Heap::current_agent();
+    Heap::enter_new_agent();
+    {
+        TestPage worker_page;
+        auto& wjs = worker_page.js;
+        wjs.eval(R"JS(
+            var paintSource="var x=new OffscreenCanvas(8,8).getContext('2d'),g=x.createLinearGradient(0,0,8,0);"+
+                "g.addColorStop(0,'red');g.addColorStop(1,'red');x.fillStyle=g;x.strokeStyle=g;x.save();"+
+                "x.fillStyle='black';x.strokeStyle='black';x.restore();x.fillRect(0,0,8,8);"+
+                "postMessage(String(x.fillStyle===g && x.strokeStyle===g && x.getImageData(2,2,1,1).data[0]===255));";
+        )JS");
+        for (const char* options : {"", ", {type:'module'}"}) {
+            wjs.eval(std::string("var reply='',error='';var worker=new Worker('data:text/javascript,'+encodeURIComponent(paintSource)") + options +
+                     ");worker.onmessage=function(e){reply=e.data;};worker.onerror=function(e){error=e.message;};");
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (std::chrono::steady_clock::now() < deadline && wjs.eval("reply===''&&error===''").is_truthy()) {
+                EventLoop::default_loop().tick();
+                EventLoop::default_loop().run_microtasks();
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            assert(wjs.eval("error").to_string().empty());
+            assert(wjs.eval("reply").to_string() == "true");
+            wjs.eval("worker.terminate();worker=null;");
+            WorkerObject::shutdown_all_workers();
+            EventLoop::default_loop().run_until_idle(std::chrono::seconds(1));
+            Heap::default_heap().collect_garbage();
+        }
+    }
+    Heap::default_heap().collect_garbage();
+    Heap::set_current_agent(previous_agent);
+
 }

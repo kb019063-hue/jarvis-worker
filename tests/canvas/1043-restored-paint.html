@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style></head><body><canvas id="out" width="256" height="160"></canvas><script>
+(function(){
+ var screen=document.getElementById('out').getContext('2d');
+ var tile=document.createElement('canvas');tile.width=4;tile.height=4;
+ var tc=tile.getContext('2d');tc.fillStyle='#00cc66';tc.fillRect(0,0,4,4);
+ for(var owner=0;owner<2;owner++)for(var kind=0;kind<4;kind++)for(var stroke=0;stroke<2;stroke++){
+  var c=owner?new OffscreenCanvas(32,32):document.createElement('canvas');c.width=32;c.height=32;
+  var ctx=c.getContext('2d');
+  var paint=kind===0?ctx.createLinearGradient(0,0,32,0):kind===1?ctx.createRadialGradient(16,16,0,16,16,32):kind===2?ctx.createConicGradient(0,16,16):tc.createPattern(tile,'repeat');
+  if(kind<3){paint.addColorStop(0,'#00cc66');paint.addColorStop(1,'#00cc66');}
+  var name=stroke?'strokeStyle':'fillStyle';ctx[name]=paint;ctx.save();ctx[name]='#ffffff';ctx.restore();
+  var cell=owner*8+kind*2+stroke, left=(cell%8)*32, top=Math.floor(cell/8)*32;
+  screen.fillStyle=ctx[name]===paint?'#00cc66':'#ff0000';screen.fillRect(left,top,32,32);
+  if(stroke){ctx.lineWidth=32;ctx.beginPath();ctx.moveTo(0,16);ctx.lineTo(32,16);ctx.stroke();}
+  else ctx.fillRect(0,0,32,32);
+  screen.drawImage(c,left,top+64);
+ }
+ // Translucent native paint must survive both a saved and an empty restore.
+ for(var empty=0;empty<2;empty++){
+  var c=new OffscreenCanvas(32,32),ctx=c.getContext('2d');
+  ctx.fillStyle='rgba(255, 0, 0, 0.5)';if(!empty)ctx.save();ctx.restore();ctx.fillRect(0,0,32,32);
+  screen.drawImage(c,empty*32,128);
+ }
+})();
+</script></body></html>

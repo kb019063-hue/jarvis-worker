@@ -3340,24 +3340,20 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object,
     object.property_cell()->exotic = mirrors;
     JsValue save = make_function(r, "save", 0,
         [context, mirrors](Realm&, Args) {
-            JsValue self = JsValue::current_captured()[0];
             const size_t depth = context->dbg_stack();
             mirrors->saved.resize(depth); // a resize/reset may have cleared it
             context->save();
             if (context->dbg_stack() == depth) return undefined(); // stack cap
+            auto colour = [](Color c) {
+                if (c.a == 255) return str(c.to_hex());
+                CssColor css = CssColor::from_srgb8(c);
+                css.from_8bit_alpha = true;
+                return str(css.serialize_computed());
+            };
             std::array<JsValue, 4> frame = {
-                context->fill_paint.is_undefined() ? str(context->fill_style.to_hex()) : context->fill_paint,
-                context->stroke_paint.is_undefined() ? str(context->stroke_style.to_hex()) : context->stroke_paint,
+                context->fill_paint.is_undefined() ? colour(context->fill_style) : context->fill_paint,
+                context->stroke_paint.is_undefined() ? colour(context->stroke_style) : context->stroke_paint,
                 num(context->line_width), str(context->global_composite_operation)};
-            auto& properties = self.property_cell()->properties;
-            for (size_t i = 0; i < frame.size(); ++i) {
-                auto own = properties.find(OffscreenPaintMirrors::names[i]);
-                if (own != properties.end() && !mirrors->author_defined[i] &&
-                    !(own->flags & PropertyMap::Accessor) &&
-                    !(i == 0 && !context->fill_paint.is_undefined()) &&
-                    !(i == 1 && !context->stroke_paint.is_undefined()))
-                    frame[i] = own->second;
-            }
             mirrors->saved.push_back(std::move(frame));
             return undefined();
         });

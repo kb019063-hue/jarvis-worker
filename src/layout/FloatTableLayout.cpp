@@ -512,9 +512,13 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         }
         // A length `min-width` widens the box before the ratio is asked, so
         // `min-width: 100px` on a 40 by 20 picture is 100 by 50 in Chromium —
-        // 100 as the width, and the ratio of 100 as the height.
-        if (bs.min_width >= 0.0f && w < bs.min_width) w = bs.min_width;
+        // 100 as the width, and the ratio of 100 as the height. The maximum is
+        // asked **first** and the minimum last, because when the minimum is
+        // the larger of the two the minimum wins (the same order
+        // `layout_image` uses): `min-width: 80px; max-width: 40px` is 80 wide
+        // and the float holding it is 100, not 60.
         if (bs.max_width >= 0.0f && w > bs.max_width) w = bs.max_width;
+        if (bs.min_width >= 0.0f && w < bs.min_width) w = bs.min_width;
 
         // The edges are part of the box a float measures, and `bs.padding` is
         // the **resolved** one: `resolve_percentages` writes its answer back

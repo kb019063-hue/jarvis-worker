@@ -745,8 +745,19 @@ public:
     /// notify_document_loaded(). `scripting` is the parser's scripting flag
     /// (<noscript>). `before` is called with each script's text just before
     /// it runs.
+    ///
+    /// When `source_bytes` is given (with the transport label the caller's
+    /// §13.2.3.1 determination used), the load carries HTML §13.2.6.5's one
+    /// change-the-encoding restart: a `<meta>` the prescan window never
+    /// reached names another encoding, no script element has been reached,
+    /// and the parse asked for the change — the document is emptied, the
+    /// bytes re-decoded with the asked encoding and the page parsed once
+    /// more. The transport label comes first in the restart's own
+    /// determination, so a header keeps authority over a late meta.
     void load_page(std::string_view html, bool scripting = true,
-                   const std::function<void(const std::string& source)>& before = nullptr);
+                   const std::function<void(const std::string& source)>& before = nullptr,
+                   const std::string* source_bytes = nullptr,
+                   std::string_view transport_charset = {});
 
     /// Parses an XML / XHTML / SVG document into `m_document` and, when
     /// `scripting` is true, executes classic `<script>` elements in tree order
@@ -858,6 +869,9 @@ private:
     /// cases the parser cannot know -- a symbol key's description, an
     /// accessor's `get `/`set ` -- are written down here instead.
     void name_function(JsValue& fn, const std::string& name) const;
+    /// §10.2.9 SetFunctionName: `name_function`, and `name` defined with the
+    /// language's attributes (not writable, not enumerable, configurable).
+    void set_method_name(JsValue& fn, const std::string& name) const;
 
     JsValue make_function(const std::shared_ptr<FunctionNode>& node, const EnvPtr& env,
                           const std::string& name_hint = std::string());
@@ -934,8 +948,14 @@ private:
     /// `name_hint` is the binding a `ClassExpression` is being evaluated for
     /// (`var A = class {}`), which names an anonymous class the way NamedEvaluation
     /// names an anonymous function; empty when nothing names it.
+    /// `name_hint` is what the class is called when it wrote no name; with
+    /// `name_from_definition` it is §12.2.6.8's key -- the class was written as
+    /// the value of a property, and that name is defined over what the class
+    /// has of its own -- where otherwise it is a binding's name and an own
+    /// `name` is left alone.
     JsValue define_class(const std::shared_ptr<ClassNode>& cls, const EnvPtr& env,
-                         const std::string& name_hint = std::string());
+                         const std::string& name_hint = std::string(),
+                         bool name_from_definition = false);
     void initialize_fields(const JsValue& ctor, const JsValue& instance);
     /// The slot a private name stands for in the class that declared it, looked
     /// up the way the language scopes it: from the code that mentions it, out
@@ -1000,7 +1020,8 @@ private:
     void eval_into(const Expr* expr, const EnvPtr& env, JsValue& out);
     [[gnu::noinline]] void eval_other_into(const Expr* expr, const EnvPtr& env, JsValue& out);
     [[gnu::noinline]] void lookup_identifier_into(const std::string& name, const EnvPtr& env, JsValue& out);
-    JsValue evaluate_named(const Expr* expr, const EnvPtr& env, const std::string& name_hint);
+    JsValue evaluate_named(const Expr* expr, const EnvPtr& env, const std::string& name_hint,
+                           bool name_from_definition = false);
     // The expression dispatcher is the frame every nested expression pays for,
     // and a JS call chain nests it several times over. Anything that keeps a
     // large local (a `Reference`, a vector) alive lives here, out of line, so

@@ -469,6 +469,16 @@ public:
         return js;
     }
 
+    /// The same, with the raw source bytes the decoded `html` came from: the
+    /// load then carries the §13.2.6.5 restart, so a late `<meta charset>`
+    /// re-decodes and re-parses the page (the default labels match a
+    /// transport-less load: the bytes are read as UTF-8 first).
+    litebird::JsInterpreter& load(const std::string& html, const std::string& source_bytes) {
+        js.load_page(html, true, nullptr, &source_bytes);
+        js.notify_document_loaded();
+        return js;
+    }
+
     litebird::Document& document() { return *m_doc; }
 
     /// The document, declared before `js` so that it outlives it: members are
@@ -20589,16 +20599,14 @@ std::string ascii_upper_name(const std::string& name) {
     return out;
 }
 
-/// What the standard says a tag's attributes are: in the order written, the
-/// first of each ASCII-lower-cased name kept with its value, every later one
-/// dropped. A set, not the tokenizer's own scan or index.
-WrittenAttributes first_attribute_wins(const WrittenAttributes& written) {
+/// What the tokenizer keeps of a tag's attributes: in the order written,
+/// every name ASCII-lower-cased, repeats of a name and all. The element
+/// keeps the first of each name when the attributes reach the DOM, and the
+/// change-the-encoding rule of §13.2.6.5 reads the last. A list, not the
+/// tokenizer's own scan or index.
+WrittenAttributes as_written(const WrittenAttributes& written) {
     WrittenAttributes kept;
-    std::set<std::string> names;
-    for (const auto& [name, value] : written) {
-        std::string lowered = ascii_lower_name(name);
-        if (names.insert(lowered).second) kept.emplace_back(std::move(lowered), value);
-    }
+    for (const auto& [name, value] : written) kept.emplace_back(ascii_lower_name(name), value);
     return kept;
 }
 
@@ -20614,33 +20622,39 @@ std::string write_attribute(const std::string& name, const std::string& value, u
 
 } // namespace
 
-TEST(tokenizer_repeated_attribute_names_keep_the_first) {
+TEST(tokenizer_repeated_attribute_names_stay_on_the_token) {
     using namespace litebird;
 
-    // Every spelling of a duplicate: the first one wins, the name is
-    // lower-cased before the comparison, and the order is the order of the
-    // first occurrences. These tags are all below the size where the
-    // tokenizer builds an index, so this is the short-tag path.
+    // Every spelling of a duplicate: the token keeps what was written, the
+    // name is lower-cased, and the order is the order written. The first of
+    // each name wins where the attributes reach the element (the DOM block
+    // below), and the change-the-encoding rule reads the last of them — that
+    // is why the repeats stay (Phase 1024: the browser reads the second
+    // `charset` of a `<meta charset="koi8-r" charset="windows-1252">`).
+    // These tags are all small, where keeping every attribute is plainly
+    // cheap.
     struct Case { const char* markup; WrittenAttributes expected; bool self_closing; };
     const Case cases[] = {
-        {"<div a=1 A=2 a=3 b=4 B=5>", {{"a", "1"}, {"b", "4"}}, false},
-        {"<div a=\"first\" a a='third' a=fourth>", {{"a", "first"}}, false},
-        {"<div a a=\"later\">", {{"a", ""}}, false},
-        {"<div TITLE=\"x\" title=\"y\">", {{"title", "x"}}, false},
+        {"<div a=1 A=2 a=3 b=4 B=5>", {{"a", "1"}, {"a", "2"}, {"a", "3"}, {"b", "4"}, {"b", "5"}}, false},
+        {"<div a=\"first\" a a='third' a=fourth>", {{"a", "first"}, {"a", ""}, {"a", "third"}, {"a", "fourth"}}, false},
+        {"<div a a=\"later\">", {{"a", ""}, {"a", "later"}}, false},
+        {"<div TITLE=\"x\" title=\"y\">", {{"title", "x"}, {"title", "y"}}, false},
         // "=" starts a name, and after a name a "=" still opens that name's
-        // value: <div bare =q=1> is one attribute "bare" with the value "q=1".
-        {"<div =x=y =X=z =a =a=\"later\">", {{"=x", "y"}, {"=a", "a=\"later\""}}, false},
+        // value: <div bare =q=1> is one attribute "bare" with the value "q=1",
+        // and the valueless =a takes =a="later" as its own value before it is
+        // ever flushed, so it is one attribute and not two.
+        {"<div =x=y =X=z =a =a=\"later\">", {{"=x", "y"}, {"=x", "z"}, {"=a", "a=\"later\""}}, false},
         {"<div bare =q=1>", {{"bare", "q=1"}}, false},
         {"<div bare / =q=1>", {{"bare", ""}, {"=q", "1"}}, false},
-        {"<div a=\"&amp;&quot;&#65;\" a=\"&lt;\">", {{"a", "&\"A"}}, false},
+        {"<div a=\"&amp;&quot;&#65;\" a=\"&lt;\">", {{"a", "&\"A"}, {"a", "<"}}, false},
         // Case folding is ASCII-only: Ä and ä are two different names.
-        {"<div \xC3\x84=1 \xC3\xA4=2 \xC3\x84=3>", {{"\xC3\x84", "1"}, {"\xC3\xA4", "2"}}, false},
-        {"<div a-b=1 A-B=2 a:b=3 A:B=4>", {{"a-b", "1"}, {"a:b", "3"}}, false},
-        {"<div a=1 / a=2 />", {{"a", "1"}}, true},
-        {"<div a=\"x>y\" a=z>", {{"a", "x>y"}}, false},
-        {"<div a=\"x\"  a='y'\tb='z'\nB='w'>", {{"a", "x"}, {"b", "z"}}, false},
-        {"<input disabled DISABLED type=text TYPE=hidden>", {{"disabled", ""}, {"type", "text"}}, false},
-        {"<div a=\"\" a=\"full\">", {{"a", ""}}, false},
+        {"<div \xC3\x84=1 \xC3\xA4=2 \xC3\x84=3>", {{"\xC3\x84", "1"}, {"\xC3\xA4", "2"}, {"\xC3\x84", "3"}}, false},
+        {"<div a-b=1 A-B=2 a:b=3 A:B=4>", {{"a-b", "1"}, {"a-b", "2"}, {"a:b", "3"}, {"a:b", "4"}}, false},
+        {"<div a=1 / a=2 />", {{"a", "1"}, {"a", "2"}}, true},
+        {"<div a=\"x>y\" a=z>", {{"a", "x>y"}, {"a", "z"}}, false},
+        {"<div a=\"x\"  a='y'\tb='z'\nB='w'>", {{"a", "x"}, {"a", "y"}, {"b", "z"}, {"b", "w"}}, false},
+        {"<input disabled DISABLED type=text TYPE=hidden>", {{"disabled", ""}, {"disabled", ""}, {"type", "text"}, {"type", "hidden"}}, false},
+        {"<div a=\"\" a=\"full\">", {{"a", ""}, {"a", "full"}}, false},
         {"<div a=1 b=2>", {{"a", "1"}, {"b", "2"}}, false},
     };
     for (const Case& one : cases) {
@@ -20655,13 +20669,13 @@ TEST(tokenizer_repeated_attribute_names_keep_the_first) {
     const HtmlToken end = first_tag_token("</div a=1 A=2 b=3>");
     assert(end.type == HtmlTokenType::EndTag);
     assert(end.name == "div");
-    assert((end.attributes == WrittenAttributes{{"a", "1"}, {"b", "3"}}));
+    assert((end.attributes == WrittenAttributes{{"a", "1"}, {"a", "2"}, {"b", "3"}}));
     assert(first_tag_token("<div a=1 a=2").type == HtmlTokenType::EndOfFile);
     assert(first_tag_token("<div a=1 a=2 ").type == HtmlTokenType::EndOfFile);
 
-    // Around the size where the index is built, and around every growth of
-    // the attribute vector after it: a duplicate of the first and of the
-    // last name, in the other case, must still be dropped.
+    // Around every growth of the attribute vector from 1 to 257: a duplicate
+    // of the first and of the last name, in the other case, still lands on
+    // the token in the order written.
     for (int n : {1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257}) {
         WrittenAttributes written;
         std::string markup = "<div";
@@ -20685,8 +20699,8 @@ TEST(tokenizer_repeated_attribute_names_keep_the_first) {
         markup += ">x</div>";
         const HtmlToken token = first_tag_token(markup);
         assert(token.type == HtmlTokenType::StartTag);
-        assert(token.attributes == first_attribute_wins(written));
-        assert(token.attributes.size() == static_cast<std::size_t>(n));
+        assert(token.attributes == as_written(written));
+        assert(token.attributes.size() == static_cast<std::size_t>(n) + 2);
     }
 
     // Random tags against the model: names short and long, ASCII and not,
@@ -20725,7 +20739,7 @@ TEST(tokenizer_repeated_attribute_names_keep_the_first) {
         markup += ">";
         const HtmlToken token = first_tag_token(markup);
         assert(token.type == (end_tag ? HtmlTokenType::EndTag : HtmlTokenType::StartTag));
-        assert(token.attributes == first_attribute_wins(written));
+        assert(token.attributes == as_written(written));
     }
 
     // The same shapes through the parser and the DOM, which is where a page
@@ -20745,9 +20759,11 @@ TEST(tokenizer_duplicate_attribute_check_is_linear) {
 
     // One element with 50,000 attributes took about 2.9 s in the parser when
     // every name was compared with every accepted attribute: the square of
-    // the count. These are generous wall-clock regression guards, not
-    // microbenchmarks; the reproducible comparison against an older binary
-    // is tools/bench/bench_tokenizer_attributes.py / make
+    // the count. That comparison is gone — the token keeps every attribute
+    // as written and the element keeps the first of each name — so these
+    // are wall-clock guards on the same shapes, not microbenchmarks; the
+    // reproducible comparison against an older binary is
+    // tools/bench/bench_tokenizer_attributes.py / make
     // bench-tokenizer-attributes.
     constexpr int kWide = 50000;
 
@@ -20766,24 +20782,25 @@ TEST(tokenizer_duplicate_attribute_check_is_linear) {
     assert(distinct_seconds < 2.0);
 
     // Half of them repeats, in the other case and with names longer than
-    // std::string's buffer: the index must survive the vector growing under
-    // it, and must still drop the second value of every name.
+    // std::string's buffer: keeping them all must stay fast whatever the
+    // vector does under it. A fourth of them are valueless (form 3), and the
+    // written record must say so — the dedup this suite once guarded dropped
+    // the repeat and so hid what the markup said.
     std::string repeated = "<div";
     WrittenAttributes written;
     for (int i = 0; i < kWide; ++i) {
         const std::string name = "attribute-" + std::to_string(i / 2) + "-" + std::string(40, 'n');
         const bool second = (i % 2 != 0);
-        const std::string value = second ? "dup" + std::to_string(i) : "v" + std::to_string(i / 2);
+        const std::string value = (i % 4 == 3) ? "" : second ? "dup" + std::to_string(i) : "v" + std::to_string(i / 2);
         written.emplace_back(second ? ascii_upper_name(name) : name, value);
         repeated += " " + write_attribute(written.back().first, value, static_cast<unsigned>(i));
     }
     repeated += ">x</div>";
-    const WrittenAttributes expected = first_attribute_wins(written);
     start = std::chrono::steady_clock::now();
     const HtmlToken folded = first_tag_token(repeated);
     const double repeated_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    assert(folded.attributes == expected);
-    assert(folded.attributes.size() == static_cast<std::size_t>(kWide / 2));
+    assert(folded.attributes == as_written(written));
+    assert(folded.attributes.size() == static_cast<std::size_t>(kWide));
     assert(repeated_seconds < 2.0);
 
     // An end tag pays the same check; the tree builder drops its attributes
@@ -20810,7 +20827,7 @@ TEST(tokenizer_duplicate_attribute_check_is_linear) {
         const HtmlToken token = tokenizer.next_token();
         if (token.type == HtmlTokenType::EndOfFile) break;
         if (token.type != HtmlTokenType::StartTag) continue;
-        assert((token.attributes == WrittenAttributes{{"a0", "0"}, {"a1", "1"}, {"a2", "2"}}));
+        assert((token.attributes == WrittenAttributes{{"a0", "0"}, {"a1", "1"}, {"a2", "2"}, {"a0", "dup"}}));
         ++tags;
     }
     const double small_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -21982,11 +21999,14 @@ TEST(canvas_text_filltext_stroketext_measuretext_and_font_state) {
     assert(interp.eval("baselineAfterInvalid").to_string() == "middle");
     assert(interp.eval("w").to_number() > 0.0);
     assert(interp.eval("wide").to_number() > interp.eval("narrow").to_number());
-    assert(interp.eval("boxRight").to_number() > 0.0);
-    assert(interp.eval("boxLeft").to_number() <= interp.eval("boxRight").to_number());
+    // Right alignment measures both sides from the alignment point; for this
+    // run the right edge falls just left of the point, so left is greater.
+    assert(interp.eval("boxLeft").to_number() > interp.eval("boxRight").to_number());
     assert(interp.eval("boxAsc").to_number() >= 0.0);
     assert(interp.eval("fontAsc").to_number() > 0.0);
-    assert(interp.eval("alphaBase").to_number() == 0.0);
+    // The context still has textBaseline="middle" here, so the alphabetic
+    // baseline is a nonzero distance from the alignment point.
+    assert(interp.eval("alphaBase").to_number() != 0.0);
     assert(interp.eval("emptyW").to_number() == 0.0);
 
     auto canvas_el = doc->get_element_by_id("c");
@@ -37081,7 +37101,7 @@ int main() {
     RUN_TEST(attribute_list_front_removal_is_linear_in_practice);
 
     // Phase 39: the HTML tokenizer's repeated attribute names.
-    RUN_TEST(tokenizer_repeated_attribute_names_keep_the_first);
+    RUN_TEST(tokenizer_repeated_attribute_names_stay_on_the_token);
     RUN_TEST(tokenizer_duplicate_attribute_check_is_linear);
 
     // Phase 33: page resource loads are origin-aware.

@@ -65,6 +65,18 @@ public:
     using ScriptHandler = std::function<void(const std::shared_ptr<Element>& script)>;
     void set_script_handler(ScriptHandler handler) { m_script_handler = std::move(handler); }
 
+    /// HTML §13.2.6.5: the encoding a `<meta>` element the prescan window
+    /// never reached asked the document to change to, named canonically —
+    /// empty when none asked, when the parse is a fragment's, when a script
+    /// element has been reached (`m_script_ran`: a fresh parse cannot keep
+    /// what a script has already done, so the change would break what the
+    /// parse got right — the partial restart that keeps them is the
+    /// follow-up task), or when a change was already asked for.
+    const std::string& pending_encoding_change() const {
+        static const std::string kNone;
+        return m_script_ran ? kNone : m_pending_encoding_change;
+    }
+
     /// How deep the parser nests elements: <html> is at depth 1, and nothing
     /// the parser attaches is deeper than this. An element that would be is
     /// attached to the nearest ancestor that can still take it, so it becomes
@@ -131,6 +143,10 @@ private:
     void process_before_head(const HtmlToken&);
     void process_in_head(const HtmlToken&);
     void process_in_head_noscript(const HtmlToken&);
+    /// HTML §13.2.6.5: a `<meta>` element was inserted; if its attributes
+    /// name an encoding that is not the document's, ask for the change (once
+    /// per parse; never in a fragment).
+    void process_meta_encoding(const std::vector<std::pair<std::string, std::string>>& attributes);
     void process_after_head(const HtmlToken&);
     void process_in_body(const HtmlToken&);
     void process_text(const HtmlToken&);
@@ -362,6 +378,10 @@ private:
     bool m_skip_next_newline{false};
     bool m_saw_selectedcontent{false};
     bool m_script_ran{false};
+    /// HTML §13.2.6.5: the encoding a `<meta>` asked for, and the
+    /// cannot-change flag that keeps the change to one per parse.
+    std::string m_pending_encoding_change;
+    bool m_cannot_change_encoding{false};
     std::unordered_map<const Element*, SelectState> m_select_states;
 };
 

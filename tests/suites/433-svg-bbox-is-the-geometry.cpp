@@ -167,11 +167,11 @@ TEST(svg_get_bbox_is_the_geometry_drawn) {
              "document.getElementById('s').removeChild(outer);out") == "10,10,5,5,0,0,5,5");
 
     // --- The interface table still decides who has the member. ---
-    // SVG 2 §4.4.2 puts getBBox on SVGGraphicsElement, so a `defs` -- an
-    // SVGElement, not a graphics one -- does not have it. A browser gives every
-    // SVG element object the member; this engine follows the table, and
-    // Phase 374's suite asserts the same split.
+    // SVG 2 §4.4.2 puts getBBox on SVGGraphicsElement. A `<defs>` is one:
+    // Phase 943 corrected the reading this suite was written under, on the
+    // landing session's trial of #943, where Chromium 158 answered
+    // `defs.getBBox` a function and `clipPath`'s a TypeError.
     assert(S("typeof document.createElementNS('http://www.w3.org/2000/svg','g').getBBox") == "function");
-    assert(S("typeof document.createElementNS('http://www.w3.org/2000/svg','defs').getBBox") == "undefined");
+    assert(S("typeof document.createElementNS('http://www.w3.org/2000/svg','defs').getBBox") == "function");
     assert(S("typeof document.createElement('div').getBBox") == "undefined");
 }

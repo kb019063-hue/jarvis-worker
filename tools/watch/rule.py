@@ -2,6 +2,7 @@
 """What rule GitHub has on `main`, read back, and whether it is the one asked for.
 
     python3 tools/watch/rule.py              asks GitHub, prints what is there and what to change
+    python3 tools/watch/rule.py --gate       how the person adds the gate to the rule, and takes it out
     python3 tools/watch/rule.py --self-test  the verdict on made-up answers; needs no network
 
 Status 0: a rule that wants the two checks is in force, and nothing in it
@@ -55,6 +56,32 @@ import sys
 
 REPO = "repos/{owner}/{repo}"      # `gh api` fills the two in from the clone
 WANTED = {"Build & unit tests", "Documentation shape"}
+# The gate (tools/ci/gate.py): a third thing the rule can ask for since 10
+# December 2026, a commit status that no run of a pull request gives and that
+# a watch gets for a head right before it lands it. With it GitHub refuses a
+# merge that is not a watch's. It is the person's to add, as the rule was;
+# `--gate` says where, and how it is taken out again. The person added it on
+# 10 December 2026 at 03:20 UTC (the ruleset's `updated_at`), with GitHub
+# Actions as its source, and this has said "with the gate" since.
+GATE = "Lands through a watch"
+HOW_GATE = """The gate: so that GitHub merges a head for a watch only (tools/ci/gate.py).
+
+To add it (the ruleset form; a minute):
+    Settings, Rules, Rulesets, the ruleset that holds main (it is called "Rules")
+    under "Require status checks to pass": Add checks
+        type  Lands through a watch
+        and pick it from the list. GitHub offers a name that some commit has had in the last
+        seven days, with its source: "GitHub Actions". (If the list does not offer it, type the
+        whole name and take it as typed: "any source" will do, no session's token can post it.)
+    leave "Require branches to be up to date before merging" unticked
+    Save changes (at the bottom)
+
+From that minute `gh pr merge` is refused for every head that no watch has opened the gate for,
+with the check's name, and `python3 tools/watch/rule.py` says "with the gate".
+
+To take it out again (if a watch says the gate stays shut for a lot whose run passed):
+    the same place, the x beside "Lands through a watch", Save changes.
+Nothing else hangs on it: the watches ask for the status whether the rule wants it or not."""
 MAIN = ("~DEFAULT_BRANCH", "refs/heads/main")
 ASKED = ("deletion", "non_fast_forward", "required_status_checks")    # the three kinds of rule the form ends with
 ACTIVE = ("active", "enabled")      # the API's word is "active"; its documentation's example of the list says "enabled"
@@ -101,7 +128,7 @@ def rule_faults(called: str, rule: dict) -> tuple[list[str], set[str] | None]:
     names: set[str] | None = None
     if kind == "required_status_checks":
         names = {str(check.get("context")) for check in parameters.get("required_status_checks") or [] if isinstance(check, dict)}
-        missing, extra = sorted(WANTED - names), sorted(names - WANTED)
+        missing, extra = sorted(WANTED - names), sorted(names - WANTED - {GATE})
         if missing:
             faults.append(f"{called}: of the two checks, {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} "
                           "not required. Under \"Require status checks to pass\": Add checks, type the name, pick it")
@@ -220,6 +247,14 @@ def verdict(branch: dict | None, rulesets: list | None, details: dict, applied: 
     return there, wrong, in_force
 
 
+def gate_asked(applied: list | None) -> bool:
+    """Whether a rule that holds main now asks for the gate's status."""
+    return any(isinstance(rule, dict) and rule.get("type") == "required_status_checks"
+               and any(isinstance(check, dict) and check.get("context") == GATE
+                       for check in (rule.get("parameters") or {}).get("required_status_checks") or [])
+               for rule in applied or [])
+
+
 def ask(path: str):
     try:
         done = subprocess.run(("gh", "api", f"{REPO}/{path}"), capture_output=True, text=True, timeout=40)
@@ -249,7 +284,13 @@ def report() -> int:
         if unread:
             print("\nin force: both checks are required on main. What else the ruleset holds could not be read")
             return 3
-        print("\nin force, and as asked for: a head commit is merged into main only when both checks have passed on it")
+        if gate_asked(applied):
+            print("\nin force, and as asked for, with the gate: a head commit is merged into main only when both checks "
+                  f"have passed on it and a watch has opened the gate for it (the status \"{GATE}\")")
+        else:
+            print("\nin force, and as asked for: a head commit is merged into main only when both checks have passed on it. "
+                  "The gate is not in the rule: GitHub merges such a head for anybody (`python3 tools/watch/rule.py --gate` "
+                  "says how the person adds it)")
         return 0
     print("\nin force, with the above to change" if in_force else "\nNOT in force: nothing stops a merge with no CI run yet")
     return 3
@@ -352,6 +393,15 @@ def self_test() -> int:
          verdict({"protected": False, "protection": off}, listed, {28289311: untargeted}, [])[1:],
          (["the ruleset \"Rules\" does not target main. Under \"Target branches\": Add target, Include default branch"], False)),
     ]
+    cases += [
+        ("the gate as a third check: asked for, nothing to change",
+         asked(ruleset(rules=plain + [required(False, *sorted(WANTED), GATE)])), (0, True)),
+        ("...the gate without one of the two checks is not the rule asked for",
+         asked(ruleset(rules=plain + [required(False, "Build & unit tests", GATE)])), (1, False)),
+        ("whether the rules that hold main ask for the gate",
+         [gate_asked([{"type": "deletion"}, required(False, *sorted(WANTED), GATE)]), gate_asked([required(False, *sorted(WANTED))]),
+          gate_asked([]), gate_asked(None)], [True, False, False, False]),
+    ]
     failed = 0
     for name, got, wanted in cases:
         ok = got == wanted
@@ -362,4 +412,7 @@ def self_test() -> int:
 
 
 if __name__ == "__main__":
+    if "--gate" in sys.argv[1:]:
+        print(HOW_GATE)
+        sys.exit(0)
     sys.exit(self_test() if "--self-test" in sys.argv[1:] else report())

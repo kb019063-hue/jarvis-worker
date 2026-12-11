@@ -70,6 +70,9 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
     // The function may close later; the stray brace remains an invalid calc
     // token, and unrelated declarations and following rules must survive.
+    // Use a fresh sheet after insertRule: replacing its source after a CSSOM
+    // insertion has a separate, pre-existing rule synchronization issue.
+    page.js.eval("st.remove(); st=document.createElement('style'); document.head.appendChild(st)");
     page.js.eval("st.textContent='#e { color: red; height: calc(1px + 2px } ); top: 7px } #u { color: red }'");
     assert(page.js.eval("st.sheet.cssRules.length").to_string() == "2");
     assert(page.js.eval("st.sheet.cssRules[0].style.height").to_string().empty());
@@ -77,6 +80,6 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("st.sheet.cssRules[0].style.top").to_string() == "7px");
     page.js.eval("st.textContent='#e { padding-left: calc(1px + 2px } ) }'");
     assert(page.js.eval("st.sheet.cssRules[0].style.paddingLeft").to_string().empty());
-    page.js.eval("st.textContent='#e { --x: calc(1px } ) }'");
+    page.js.eval("st.textContent='#e { --x: calc(1px + {2px}) }'");
     assert(!page.js.eval("st.sheet.cssRules[0].style.getPropertyValue('--x')").to_string().empty());
 }

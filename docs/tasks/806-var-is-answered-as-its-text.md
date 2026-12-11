@@ -22,6 +22,7 @@ An element's own empty custom property over an inherited one (`--a: ; font-size:
 `--a: 99px`) was wrong on `d2bdb83` and is fixed in this phase (found by review, Lander; `16px` as Chromium 158).
 A sign with whitespace after it (`calc( + 1px)`, `calc(1px * - 2)`, `max(1px, - 2px)`) was taken as a
 term in `margin-top` and `font-size`; it is refused now, as Chromium 158 refuses it (found by review of `9cdb682`).
+After the merge with `main` (`10e357f`), Lander's `var` and `var2` pages found three more shapes of this read, all fixed in this phase: a `calc()` that names a custom property (`calc(var(--a) * 2)`) was dropped by the sign refusal of `5db83ec`, a `#var(` is a hash token, and the substituted tokens of a `var()` do not join the tokens after its `)`. Both pages read LOST 0 against `main` on this tree.
 
 **Still open:** a `var()` in a shorthand is not decomposed after substitution. `border-radius: var(--v)`
 with `--v: 5px` reads `5px` from `border-radius`, but `border-top-left-radius` reads empty where both

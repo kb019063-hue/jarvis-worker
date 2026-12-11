@@ -39,6 +39,18 @@ did not cover. Both are in `1ebde4d` (PR #988's squash). Fixed in Phase 1010: th
 followed by its number, and a `calc()` the parser refuses is no length. Not fixed: a layout
 `min()` width with such a sign, which the layout still uses (recorded in the phase).
 
+A fourth defect, made by this branch and found by Lander's `var` and `var2` pages after the
+merge with `main` (`10e357f`): the refusal of the third defect, in `5db83ec`, took
+`calc(var(--a) * 2)` for a sign with no number after it, because the `-` of the custom property
+name `--a` reads as a unary sign. The declared `width` was then dropped (`var` lost 708 lines
+against `main`). `git log -S "operator_spacing_ok(lower)"` finds it in `5db83ec` and in no
+commit before it; it never reached `main`. Fixed in Phase 1010: the refusal waits for the
+substituted text while a `var()` or `env()` is unresolved. Two more shapes were found by the
+same pages: `#var(--a)` is a hash token, not a `var()` (`var2` lost 22 lines of `--x`), and the
+substituted tokens of a `var()` do not join the tokens written after its `)` (`calc(1px +
+var(--a)px)` with `--a: 1` is invalid, `var2` lost 4). Both `var` and `var2` read LOST 0 after
+these fixes (the phase has the numbers).
+
 ## The number
 
 ```

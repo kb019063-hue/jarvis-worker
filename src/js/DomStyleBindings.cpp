@@ -308,7 +308,12 @@ bool normalize_length(const std::string& text, std::string& out) {
             // is no value of a length (`margin-top: calc( + 1px)`), and the
             // declaration is invalid, as Chromium 158 has it. (Depth is not
             // asked here: a calc() nested past the parser's limit keeps its text.)
-            if (!litebird::calc_detail::operator_spacing_ok(lower)) return false;
+            // A var() or env() not yet replaced is not a number: the `-` of a
+            // custom property's name (`calc(var(--a) * 2)`) is no sign, so the
+            // check waits for the substituted text, which the computed value
+            // is checked by.
+            const bool unresolved = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
+            if (!unresolved && !litebird::calc_detail::operator_spacing_ok(lower)) return false;
             out = text;
         }
         return true;
@@ -7541,7 +7546,7 @@ double root_font_size(Realm& realm, const Element& element) {
 // to the first that does not depend on its parent, and then back down: a
 // loop, because the chain is as long as the tree is deep.
 bool substitute_var_functions(Realm& realm, const Element& element, const Block& block,
-                              const std::string& value, int depth, std::string& out);
+                              const std::string& value, int depth, std::string& out, bool merge_is_invalid = true);
 std::string substituted_declared_text(Realm& realm, const Element& at, const Block& source, const std::string& text);
 
 double font_size_px(Realm& realm, const Element& element, const Block* own = nullptr) {
@@ -8139,11 +8144,19 @@ bool custom_property_is_set(Realm& realm, const Element& element, const Block& b
 // every `var()` replaced. False when a reference is not set and has no
 // fallback, which makes the value invalid at computed-value time.
 bool substitute_var_functions(Realm& realm, const Element& element, const Block& block,
-                              const std::string& value, int depth, std::string& out) {
+                              const std::string& value, int depth, std::string& out, bool merge_is_invalid) {
     if (depth > 12) return false;
     const std::string lower = ascii_lower(value);
+    // A var( that follows an ident, digit or `#` is part of another token
+    // (`1var(`, `#var(`), not a function, so it is not replaced (CSS Syntax 3 §4).
     auto is_ident = [](char c) {
-        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '#';
+    };
+    // The substituted tokens do not join the tokens written after the `)`: a
+    // word, number, `%`, `#` or `.` there is a token of its own (CSS Variables 1 §3),
+    // so `calc(1px + var(--a)px)` with `--a: 1` is invalid, as Chromium 158 has it.
+    auto joins_next = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '%' || c == '#' || c == '.';
     };
     out.clear();
     std::size_t pos = 0;
@@ -8196,14 +8209,17 @@ bool substitute_var_functions(Realm& realm, const Element& element, const Block&
                                               custom_property_is_set(realm, element, block, name));
         std::string replaced;
         if (is_set) {
-            if (!substitute_var_functions(realm, element, block, text, depth + 1, replaced)) return false;
+            if (!substitute_var_functions(realm, element, block, text, depth + 1, replaced, merge_is_invalid)) return false;
         } else if (comma != std::string::npos) {
             if (!substitute_var_functions(realm, element, block,
-                                          trim(value.substr(comma + 1, close - comma - 1)), depth + 1, replaced))
+                                          trim(value.substr(comma + 1, close - comma - 1)), depth + 1, replaced,
+                                          merge_is_invalid))
                 return false;
         } else {
             return false;
         }
+        if (merge_is_invalid && close + 1 < value.size() && joins_next(value[close + 1]) && !trim(replaced).empty())
+            return false;
         out += replaced;
         pos = close + 1;
     }
@@ -8741,7 +8757,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // property takes its initial value.
     if (ascii_lower(value).find("var(") != std::string::npos) {
         std::string substituted;
-        const bool valid = substitute_var_functions(realm, *from, *from_block, value, depth + 1, substituted);
+        const bool valid = substitute_var_functions(realm, *from, *from_block, value, depth + 1, substituted,
+                                                    !is_custom_property(name));
         // The substituted text is a value of the property like any other, so
         // it is checked by the grammar a script's write is checked by (a margin
         // takes one length, not two). An empty value is no value for a property

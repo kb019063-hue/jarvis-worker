@@ -42,6 +42,10 @@ TEST(var_is_answered_as_substituted) {
                  "<div id=calcmax style='margin-top: max(1px, - 2px)'></div>"
                  "<div id=sizesign style='font-size: calc( + 1px)'></div>"
                  "<div id=ownsum style='--a: 99px'><div id=ownsumempty style='--a: ; font-size: calc(var(--a, 1px) + 1px)'></div></div>"
+                 "<div id=hashvar style='--a: 10px; --x: #var(--a)'></div>"
+                 "<div id=calcvar style='--a: 2px; margin-top: calc(var(--a) * 2)'></div>"
+                 "<div id=joinsize style='--a: 1; font-size: calc(1px + var(--a)px)'></div>"
+                 "<div id=joinfallback style='--a: 1; font-size: var(--a)var(--b, 2px)'></div>"
                  "</body>");
     js.notify_document_loaded();
     js.eval(R"JS(
@@ -85,6 +89,14 @@ TEST(var_is_answered_as_substituted) {
         ok('a sign with a space in max()', at('calcmax', 'margin-top'), '0px');
         ok('font-size: calc( + 1px) is invalid', at('sizesign', 'font-size'), '16px');
         ok('own empty custom property in calc()', at('ownsumempty', 'font-size'), '16px');
+        // A `#` before var( makes a hash token, so the var is not replaced.
+        ok('a var() after # is no function', at('hashvar', '--x'), '#var(--a)');
+        // A calc() that names a custom property is a calc(), whatever the `-` of its name.
+        ok('calc with a var() in margin', at('calcvar', 'margin-top'), '4px');
+        // Substituted tokens do not join the tokens after the `)`: `1` and `px`
+        // are two tokens, so the declaration is invalid (Chromium 158).
+        ok('a var() joined to px is invalid', at('joinsize', 'font-size'), '16px');
+        ok('a var() joined to a second var() is invalid', at('joinfallback', 'font-size'), '16px');
     )JS");
     assert(js.eval("failures.join('; ')").to_string().empty());
 }

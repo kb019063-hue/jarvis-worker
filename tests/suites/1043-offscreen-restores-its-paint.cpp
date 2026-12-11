@@ -49,6 +49,10 @@ TEST(offscreen_restores_its_paint) {
         assert(js.eval("x.strokeStyle").to_string() == "rgba(255, 0, 0, 0.5)");
         assert(js.eval("x.getImageData(2,2,1,1).data[3]").to_number() == 128);
     }
+    js.eval("x=fresh(true);x.fillStyle='red';x.save();x.fillStyle='#ff0000';x.restore();");
+    assert(js.eval("x.fillStyle==='#ff0000'").is_truthy());
+    js.eval("x.fillStyle='rgba(10, 20, 30, 0.123)';x.save();x.fillStyle='#ffffff';x.restore();");
+    assert(js.eval("x.fillStyle==='rgba(10, 20, 30, 0.12)'").is_truthy());
     for (const char* definition : {
              "{value:'author',writable:true,configurable:true}",
              "{get:function(){return 'author';},set:function(){calls++;},configurable:true}",
@@ -58,7 +62,7 @@ TEST(offscreen_restores_its_paint) {
         assert(js.eval("x.fillStyle==='author' && x.strokeStyle==='author' && calls===0").is_truthy());
     }
     js.eval("x=fresh(true);x.fillStyle=g;x.save();Object.defineProperty(x,'fillStyle',{value:'author',configurable:true});delete x.fillStyle;x.restore();");
-    assert(js.eval("x.fillStyle===g").is_truthy());
+    assert(js.eval("x.fillStyle===g && !Object.prototype.hasOwnProperty.call(x,'fillStyle')").is_truthy());
     // The native stack's bounded push and empty-pop rules govern the mirrors.
     js.eval("x=fresh(true);x.fillStyle=g;for(var i=0;i<256;i++)x.save();x.fillStyle='#0000ff';x.save();x.fillStyle='#00ff00';x.restore();");
     assert(js.eval("x.fillStyle===g").is_truthy());

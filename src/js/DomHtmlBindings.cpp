@@ -3372,11 +3372,12 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object,
             for (size_t i = 0; i < frame.size(); ++i) {
                 const char* name = OffscreenPaintMirrors::names[i];
                 auto own = properties.find(name);
-                if (own != properties.end() &&
-                    (mirrors->author_defined[i] || own->flags != PropertyMap::Default)) continue;
+                if (own == properties.end() || mirrors->author_defined[i] ||
+                    own->flags != PropertyMap::Default) continue;
                 // Direct mirror write, not [[Set]]: no author setter and no
                 // second parse/mutation of the renderer's restored colour.
-                properties[name] = std::move(frame[i]);
+                // An absent own slot stays absent; the live getter answers it.
+                own->second = std::move(frame[i]);
             }
             return undefined();
         });

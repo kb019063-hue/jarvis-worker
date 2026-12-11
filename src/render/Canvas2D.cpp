@@ -2238,6 +2238,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         const int destination_premultiplied[3] = {
             premultiplied(dst.r, da), premultiplied(dst.g, da), premultiplied(dst.b, da)};
 
+
         // The blend, at the source alpha the colour, `globalAlpha` and the
         // **shape's own coverage** make. A shape's coverage is applied to the
         // source *before* it is blended -- it is how much of the pixel the
@@ -2273,20 +2274,41 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         const int sa = round_byte(source_alpha * 255.0f);
         const uint8_t blend_source[3] = {colour_as_drawn.r, colour_as_drawn.g, colour_as_drawn.b};
         int blend_premultiplied[3] = {0, 0, 0};
+        // The blend's value before it becomes a byte. A pixel the clip covers in
+        // part is rounded **once**, at the end of the clip's lerp, not twice --
+        // and that is measured, not assumed: a triangle's half-covered pixel
+        // under a half-covered clip is an exact 12.75 of green, and Chromium
+        // reads it 32, which is `round(12.75 * 0.5)` and not
+        // `round(round(12.75) * 0.5)`. This is the same principle the source
+        // reached for the blend itself: carry the fraction, round at the end.
+        float blend_exact[3] = {0.0f, 0.0f, 0.0f};
         for (int c3 = 0; c3 < 3; ++c3) {
             if (shape_coverage != 255) {
                 const float blended = static_cast<float>(blend_source[c3]) * source_alpha +
                                       static_cast<float>(destination_premultiplied[c3]) *
                                           (1.0f - source_alpha);
+                blend_exact[c3] = blended;
                 blend_premultiplied[c3] = round_byte(blended);
             } else {
                 const int source = round_byte(static_cast<float>(blend_source[c3]) * source_alpha);
                 const int kept = (destination_premultiplied[c3] * (255 - sa) + 127) / 255;
                 blend_premultiplied[c3] = std::clamp(source + kept, 0, 255);
+                // The byte split above is what the pixel keeps when the shape
+                // covers it whole; a clip that covers it in part still wants
+                // the *unrounded* sum, because the clip's lerp rounds once and
+                // a rounding taken before it cannot be undone. Both are kept.
+                // The destination in that sum is its premultiplied byte: taking
+                // it unrounded instead was measured and is worse on the whole
+                // page (it trades 15 lines for 54).
+                blend_exact[c3] = static_cast<float>(blend_source[c3]) * source_alpha +
+                                  static_cast<float>(destination_premultiplied[c3]) *
+                                      (1.0f - source_alpha);
             }
         }
+        const float blend_alpha_exact =
+            source_alpha * 255.0f + static_cast<float>(da) * (1.0f - source_alpha);
         const int blend_alpha = shape_coverage != 255
-            ? round_byte(source_alpha * 255.0f + static_cast<float>(da) * (1.0f - source_alpha))
+            ? round_byte(blend_alpha_exact)
             : std::clamp(sa + (da * (255 - sa) + 127) / 255, 0, 255);
 
         // The clip, over the whole blend.
@@ -2294,11 +2316,11 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         int out_channel[3] = {blend_premultiplied[0], blend_premultiplied[1], blend_premultiplied[2]};
         if (clip_factor < 1.0f) {
             out_a = static_cast<int>(std::clamp(
-                std::lround(static_cast<float>(blend_alpha) * clip_factor + static_cast<float>(da) * (1.0f - clip_factor)),
+                std::lround(blend_alpha_exact * clip_factor + static_cast<float>(da) * (1.0f - clip_factor)),
                 0l, 255l));
             for (int c3 = 0; c3 < 3; ++c3) {
                 out_channel[c3] = static_cast<int>(std::clamp(
-                    std::lround(static_cast<float>(blend_premultiplied[c3]) * clip_factor +
+                    std::lround(blend_exact[c3] * clip_factor +
                                 static_cast<float>(destination_premultiplied[c3]) * (1.0f - clip_factor)),
                     0l, 255l));
             }

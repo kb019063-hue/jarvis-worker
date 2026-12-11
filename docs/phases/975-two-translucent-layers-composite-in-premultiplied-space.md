@@ -378,3 +378,39 @@ The two differential pages are unchanged by this round -- 1,414 / 401 / 88 on th
 2,196-line page -- because neither contains an SVG arc. What changed is that
 `make render-conformance` passes: 77 of 78 pages match their reference pixels,
 with the one recorded `KNOWN` failure accounted for.
+
+## The seventh round: the clip's lerp rounds once, not twice
+
+The 88 lost lines Junco measured on the page of 10 December are **18 distinct
+pixel points**, not 88 defects -- 46 of them came from one case. Reading the
+alpha and colour at each point separately, the largest group had the alpha right
+in both engines and only the colour off by a little, which is the signature of a
+rounding taken too early.
+
+**The clip's lerp was rounding twice where the browser rounds once.** A triangle's
+half-covered pixel under a half-covered clip is an exact `12.75` of green; the
+clip can only take it to `6.4`, and `round(12.75 * 0.5)` is 6 where
+`round(round(12.75) * 0.5)` is 7. Chromium reads 32 and the twice-rounded 7 reads
+37. The same was true of the alpha: the clip lerped the *byte* 96 rather than the
+exact 96.0, which is invisible there but not on every pixel.
+
+The fix carries the blend's value as a float beside its byte, and lets the clip
+lerp round once from that. Measured on the page: **LOST 88 to 48**, and then the
+alpha half of the same change took it to 56 lost with total right answers
+**1,455** where it had been 1,415 and `main` has 1,102.
+
+Two things were measured and **not** kept, both recorded so they are not tried
+again:
+
+- taking the destination's channels as the store's bytes rather than its
+  premultiplied value. It is tempting -- a layer drawn `rgba(200,100,50,0.5)`
+  keeps 200 in the store, and dividing its premultiplied 100 back by 128/255
+  gives 199, which is one short of the colour the page named -- but on the whole
+  page it loses 199 lines for 48 gained.
+- carrying the destination unrounded into the blend sum. It trades 15 lines mended
+  for 54 broken.
+
+What remains is 56 lines across 18 points, and they are not one rule: the
+translucent-over-translucent triangles and quadratics want a destination the
+store cannot hold, and the clipped ones want a clip share that varies with the
+`globalAlpha` the page happens to use. This phase does not claim them.

@@ -23,7 +23,10 @@ descriptors are unchanged. No array method is special-cased.
   Chromium 158 and Node 22.22.3 agree on 352 lines: differences fall from 66
   to 0, 66 mended and none lost. The independent neighbour matrix
   `tests/array/1069-array-neighbours` has 3,276 lines, 615 to 169 differences,
-  446 mended and none lost; Node agrees with Chromium on every line.
+  446 mended and none lost; Node agrees with Chromium on every line. The
+  `1069-array-receivers` matrix checks 896 combinations of keys, descriptors,
+  closed states and `Reflect.set` receivers: 11 to 0 differences, all
+  mended, none lost; Node again agrees with Chromium on every line.
 
 ## Still open
 
@@ -31,3 +34,18 @@ Sealed length shrinking over absent tail indices is incorrectly refused (new
 [task](../tasks/1069-a-sealed-array-cannot-shrink-across-a-hole.md)). Other
 array method/length and frozen sort discrepancies in the neighbour matrix
 are unchanged; `splice`'s dense-path holes and length are a separate task.
+
+The test262 differential (`python3 tools/conformance/run_test262.py --jobs 2
+--binary before=/tmp/1069-watch/pm/litebird --binary after=build/litebird
+built-ins/Array/prototype/fill built-ins/Array/prototype/sort
+built-ins/Array/prototype/copyWithin built-ins/Array/prototype/reverse
+built-ins/Object/seal built-ins/Object/freeze built-ins/Object/preventExtensions
+built-ins/Reflect/set language/expressions/assignment`) ran 823 tests:
+791 pass on both sides, none lost.
+
+Local verification passed: focused ASan/UBSan, all 979 engine suites and
+114 cross-origin checks, HTML/JS/DOM/URL/XML conformance, WPT (9,570/9,824;
+zero unlisted failures), tree/XML differentials, fuzz, and six CSSOM
+differential targets. The jsdom differential agrees on all 352 lines of the
+closed-array matrix (`tools/conformance/compare_with_jsdom.py` with its HTML
+and JS paths).

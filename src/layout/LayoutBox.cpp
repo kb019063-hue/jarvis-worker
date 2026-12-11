@@ -2536,7 +2536,7 @@ void LayoutBox::layout_text(float containing_width) {
 }
 
 struct InlineItem {
-    enum class Type { Text, Space, LineBreak };
+    enum class Type { Text, Space, LineBreak, OutOfFlow };
     Type type{Type::Text};
     std::string text;
     float width{0.0f};
@@ -2559,7 +2559,22 @@ static void collect_items(
 ) {
     if (!box) return;
     if (stack_is_exhausted()) return;   // inline boxes nested too deeply to follow
-    if (box->style->is_out_of_flow() || box->style->is_floated()) return;
+    if (box->style->is_out_of_flow()) {
+        // An out-of-flow box among text takes no room on the line, but the line
+        // still says where the box would have gone: CSS 2.1 §10.3.7 and §10.6.4
+        // place a box that states no inline offset at its *static position*,
+        // which for an inline-level box is the inline cursor it reaches. The
+        // item carries the box and no advance, and the line builder records the
+        // cursor when it gets there; without it the box is placed at the corner
+        // of its containing block (the row this was written for).
+        InlineItem placeholder;
+        placeholder.type = InlineItem::Type::OutOfFlow;
+        placeholder.style = box->style;
+        placeholder.source_box = box;
+        items.push_back(std::move(placeholder));
+        return;
+    }
+    if (box->style->is_floated()) return;
 
     if (box->box_type == BoxType::TextNode) {
         const SharedComputedStyle& effective_style = box->style;
@@ -3021,6 +3036,23 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     };
 
     for (auto& item : items) {
+        if (item.type == InlineItem::Type::OutOfFlow) {
+            // Where the box would have gone had it been in the flow: the cursor
+            // it has reached on the line it is on, with no advance of its own.
+            // Recorded on the box rather than a fragment, because the box is
+            // laid out by the out-of-flow pass, not by this line.
+            if (item.source_box) {
+                // `current_x` runs from the line's content edge; a float in
+                // scope pushes the line's start out by `line_left`, and the
+                // static position is where the box would have been drawn, so
+                // the intrusion is part of it.
+                item.source_box->set_static_offset_x(current_x + line_left);
+                if (item.source_box->static_offset_y < 0.0f) {
+                    item.source_box->static_offset_y = line_top;
+                }
+            }
+            continue;
+        }
         if (item.type == InlineItem::Type::LineBreak) {
             if (!current_line.fragments.empty()) {
                 finish_line(current_line, current_x);
@@ -3348,6 +3380,11 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             // block's padding box starts at the parent's border edge.
             const auto static_parent = box->parent.lock();
             const bool at_static = static_parent && box->static_offset_y >= 0.0f;
+            // An out-of-flow box among text also recorded its inline cursor,
+            // which the block-level record never has (`static_offset_x()` is
+            // negative there). Inline start and block start are physical here,
+            // so the cursor is the x and the line's top the y.
+            const bool at_static_inline = at_static && box->static_offset_x() >= 0.0f;
             // §10.3.7: when `left`, `right` and the width all have values, auto
             // margins absorb what is left of the containing block. With an
             // auto width the width itself absorbed it and auto margins are 0;
@@ -3379,7 +3416,12 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             if (bs.has_left) x += inset.left;
             else if (bs.has_right) x = (cb.x + cb.width) - inset.right - margin_right -
                                        d.border.right - d.padding.right - d.content.width;
-            else if (at_static) {
+            else if (at_static_inline) {
+                // The inline cursor of the line the box sits on (§10.3.7), with
+                // the box's own margin, border and padding after it.
+                x = static_parent->dimensions.content.x + box->static_offset_x() +
+                    margin_left + d.border.left + d.padding.left;
+            } else if (at_static) {
                 // The static position of an out-of-flow box is its block-start
                 // edge. Across a vertical writing mode the block axis runs
                 // horizontally, so that edge is the right one for

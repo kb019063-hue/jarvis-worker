@@ -8,6 +8,7 @@
 #include <vector>
 #include <memory>
 #include <string>
+#include <cmath>
 #include <iostream>
 
 namespace litebird {
@@ -219,6 +220,28 @@ public:
     /// position was ever recorded for this box, and the containing block's
     /// corner is then the answer, as it always was.
     float static_offset_y{-1.0f};
+    /// The other half of the static position, CSS 2.1 §10.3.7: the inline
+    /// cursor the box reached, for an inline-level out-of-flow box among text,
+    /// whose place is where its hypothetical inline box would start and not the
+    /// containing block's corner.
+    ///
+    /// It is stored in `inherited_bands_offset_y` rather than in a field of its
+    /// own because `sizeof(LayoutBox)` has no byte to spare (`< 400`,
+    /// tests/suites/423) and the two are provably disjoint: the only write to
+    /// that field is the block pass, and an out-of-flow child leaves that pass
+    /// at its `is_out_of_flow()` branch before the write; the only read is a
+    /// box reading its *own* offset while laying out its children, which an
+    /// out-of-flow box never does with this record. The cursor is stored
+    /// *negated* so that a negative slot means "an inline record" and a
+    /// non-negative one is the band offset it always was — an offset is never
+    /// negative, and the default `0` still reads as "no band offset". Precision
+    /// is untouched: the negation is exact for every float including -0.
+    float static_offset_x() const {
+        return inherited_bands_offset_y < 0.0f || std::signbit(inherited_bands_offset_y)
+                   ? -inherited_bands_offset_y
+                   : -1.0f;
+    }
+    void set_static_offset_x(float x) { inherited_bands_offset_y = -x - 0.0f; }
     float inherited_bands_offset_y{0.0f};
     Color canvas_background{Color::transparent()};
 

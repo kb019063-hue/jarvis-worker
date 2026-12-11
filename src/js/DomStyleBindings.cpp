@@ -11473,8 +11473,13 @@ void setup_style_sheet(Iface& I) {
         const std::string text = trim(to_str(args[0]));
         // CSSOM: the index is optional and defaults to 0, so a rule with no
         // index goes first, as Chromium 158 and jsdom 31 put it (Phase 1075).
+        // Bridge: an @import with no index keeps the end of the sheet, where
+        // it was refused by position before. This engine does not store
+        // @import or @layer statements (task 947), so at 0 it could not tell
+        // that the browser refuses one in front of an @layer statement.
         std::size_t index = 0;
         if (args.size() > 1 && !args[1].is_undefined()) index = to_ulong(args[1]);
+        else if (recognized_import_rule(text)) index = state.sheet->rules.size();
         if (index > state.sheet->rules.size()) {
             throw_dom(realm, "IndexSizeError",
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': the index (" + std::to_string(index) +

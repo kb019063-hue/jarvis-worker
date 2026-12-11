@@ -26,6 +26,10 @@ TEST(insert_rule_without_an_index_goes_first) {
     js.eval("sheet.insertRule('@media all { a { color: red } }', 0); var group = sheet.cssRules[0];");
     assert(js.eval("group.insertRule('b{color:red}')").to_string() == "0");
     assert(js.eval("group.cssRules[0].selectorText").to_string() == "b");
+    // An @import with no index keeps the end of the sheet, so the browser's
+    // refusal by position (an @import after a style rule) is unchanged.
+    assert(js.eval("(function () { try { sheet.insertRule('@import url(x.css);'); return 'ok'; } catch (e) { return e.name; } })()").to_string() == "HierarchyRequestError");
+    assert(js.eval("(function () { try { sheet.insertRule('@import url(x.css);', undefined); return 'ok'; } catch (e) { return e.name; } })()").to_string() == "HierarchyRequestError");
     // An empty sheet: the one rule is at 0 either way.
     js.eval("var empty = new CSSStyleSheet();");
     assert(js.eval("empty.insertRule('p{}')").to_string() == "0");

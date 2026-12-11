@@ -25,6 +25,21 @@ goes first. Chromium 158 and jsdom 31 both put it first:
 number of rules. An explicit index is read as before, and the `IndexSizeError`
 for an index past the end is unchanged.
 
+**A bridge for `@import`.** An `@import` text with no index (or `undefined`)
+keeps the end of the sheet, as before this phase. The engine does not store
+`@import` or `@layer` statements (task 947), so at index 0 it cannot tell that
+the browser refuses an `@import` in front of an `@layer` statement. The Lander's
+page (`ins`, 9,167 lines on `main` `c215a2e`) found two lines lost to the new
+default for exactly that: a sheet of `@layer a; @import …; #T { }` with the
+`@import` and no index, which the browser refuses with `HierarchyRequestError`.
+With the bridge those two lines are main's again, and the other lines of the
+page keep the change: 118 mended, 0 lost.
+
+**A known gap, unchanged from `main`.** On a sheet of one style rule, the browser
+takes an `@import` at index 0 (returns 0); this engine refuses it with
+`HierarchyRequestError` with no index, as `main` did, and with `SyntaxError` at
+index 0 as before. Storing the statements is the rest of task 947.
+
 ## Measurement
 
 The table above, against the engine built from this branch, Chromium 158 and
@@ -34,4 +49,6 @@ jsdom 31, with the same page: all four rows agree with both references.
 
 `tests/suites/1075-insert-rule-without-an-index-goes-first.cpp`: no index on a
 sheet of one rule, two no-index inserts in a row, an explicit index, an index past
-the end, a no-index insert into a group rule, and into an empty constructed sheet.
+the end, a no-index insert into a group rule, an `@import` with no index and with
+`undefined` after a style rule (`HierarchyRequestError`, as before), and an empty
+constructed sheet.

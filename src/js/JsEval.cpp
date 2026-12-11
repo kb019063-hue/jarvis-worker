@@ -1836,6 +1836,15 @@ JsValue JsInterpreter::make_arguments_object(const FunctionNode& node, const JsV
                                              const std::vector<JsValue>& args, const EnvPtr& env) {
     JsValue arguments = JsValue::make_array(args);
     arguments.object_val->klass = ObjectClass::Arguments;
+    // §10.4.4.1 step 7: an own `length` that is the count of arguments passed,
+    // writable and configurable and not enumerable. It is an entry of the
+    // property map, so the count is what the object answers, and no write of a
+    // place past it raises it (JsValue's set paths test the class).
+    {
+        auto& length_entry = arguments.object_val->properties.entry("length");
+        length_entry.second = JsValue::make_number(static_cast<double>(args.size()));
+        length_entry.flags = PropertyMap::Writable | PropertyMap::Configurable;
+    }
     // §10.4.4: an arguments object's [[Prototype]] is
     // %Object.prototype%, not %Array.prototype% — it is an ordinary
     // object that happens to have index properties and a `length`,

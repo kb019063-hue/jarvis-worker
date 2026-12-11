@@ -4910,12 +4910,40 @@ struct RawDeclaration {
     bool important{false};
 };
 
+// A declaration's name half is an identifier (CSS Syntax 3 §4.1.2):
+// anything else is a piece of a value that the block structure ran into,
+// and the browser has no such declaration. `#u { color` out of a block that
+// ran long is not a property (the eof2 sheets, #1007).
+bool valid_declaration_name(const std::string& name) {
+    if (name.empty()) return false;
+    const char first = name[0];
+    const bool first_ok = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') ||
+                          first == '_' || first == '-';
+    if (!first_ok) return false;
+    for (const char c : name) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
 std::vector<RawDeclaration> parse_declarations(const std::string& text) {
     std::vector<RawDeclaration> out;
     std::string current;
-    int depth = 0;
+    // The `(`, `[` and `{` the declaration being read still has open. A `;`
+    // ends the declaration only when none is open — a `;` inside a `{` block
+    // is part of a custom property's value, as the browser reads
+    // `--x: {a; top: 7px } #u { \u2026 }` whole — a `}` closes a `{` block and
+    // stays in the value, and a `}` under anything else ends the declaration:
+    // which is how `--x: calc(1px + 2px }` keeps `calc(1px + 2px`, the
+    // calc's `(` still open at the end (the eof2 sheets, #1007).
+    std::vector<char> open;
+    // A closer with nothing of its own kind on top: `calc(1px + [2px)` has
+    // its `)` under a `[`, and the browser drops the declaration.
+    bool unmatched = false;
     char quote = 0;
-    auto finish = [&]() {
+    auto finish = [&](bool at_brace) {
         const auto colon = css_find_colon(current);
         if (colon != std::string::npos) {
             RawDeclaration declaration;
@@ -4945,13 +4973,23 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             }
             // An empty value is invalid for every property but a custom one:
             // CSS Variables 1 §2 allows any token sequence, including none,
-            // so `--x: ` is a declaration (Phase 888).
-            if (!declaration.name.empty() &&
-                (!declaration.value.empty() || is_custom_property(declaration.name))) {
+            // so `--x: ` is a declaration (Phase 888). A custom property keeps
+            // any sequence the parser reads — an unclosed `(` at the end is
+            // closed and kept — except one whose closers do not fit: a `)`
+            // under a `[`, or a `}` under a `[` at the value's end. The
+            // browser drops those, and keeps `--x: calc(1px + 2px }` as
+            // `calc(1px + 2px` (the eof2 sheets, #1007).
+            const bool closed = !unmatched &&
+                                !(at_brace && !open.empty() && open.back() == '[');
+            if (valid_declaration_name(declaration.name) &&
+                (!declaration.value.empty() || is_custom_property(declaration.name)) &&
+                (!is_custom_property(declaration.name) || closed)) {
                 out.push_back(std::move(declaration));
             }
         }
         current.clear();
+        open.clear();
+        unmatched = false;
     };
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
@@ -4971,18 +5009,50 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             quote = c;
             current += c;
         } else if (c == '(') {
-            ++depth;
+            open.push_back('(');
             current += c;
         } else if (c == ')') {
-            if (depth > 0) --depth;
+            if (!open.empty() && open.back() == '(') open.pop_back();
+            else unmatched = true;
             current += c;
-        } else if (c == ';' && depth == 0) {
-            finish();
+        } else if (c == '[') {
+            open.push_back('[');
+            current += c;
+        } else if (c == ']') {
+            if (!open.empty() && open.back() == '[') open.pop_back();
+            else unmatched = true;
+            current += c;
+        } else if (c == '{') {
+            open.push_back('{');
+            current += c;
+        } else if (c == '}') {
+            if (!open.empty() && open.back() == '{') {
+                // The `{` block's own closer: part of the value.
+                open.pop_back();
+                current += c;
+            } else {
+                // Not a block's closer: the declaration ends here, without it.
+                const auto colon = css_find_colon(current);
+                const std::string name_part =
+                    colon == std::string::npos ? std::string() : trim(current.substr(0, colon));
+                const bool custom = name_part.compare(0, 2, "--") == 0;
+                const bool inside = !open.empty() && (open.back() == '(' || open.back() == '[');
+                finish(true);
+                // A normal declaration still open at the `}` takes the rest
+                // of the block with it: the browser reads
+                // `width: calc(1px + 2px }; top: 7px` as no declaration at
+                // all, `top: 7px` swallowed by the calc that never closed
+                // (the eof2 sheets, #1007). A custom property's value ended
+                // at the `}`, so what follows is a declaration again.
+                if (inside && !custom) break;
+            }
+        } else if (c == ';' && open.empty()) {
+            finish(false);
         } else {
             current += c;
         }
     }
-    finish();
+    finish(false);
     return out;
 }
 
@@ -5363,9 +5433,9 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 // A font-face is a declaration block, not a selector or a
                 // grouping rule. Quoted braces do not close its block.
                 std::string body;
-                int depth = 1;
+                std::vector<char> open(1, '{');
                 char quote = 0;
-                while (at < css.size() && depth > 0) {
+                while (at < css.size()) {
                     char c = css[at++];
                     if (quote) {
                         body += c;
@@ -5379,9 +5449,23 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                     } else if (c == '"' || c == '\'') {
                         quote = c; body += c;
                     } else if (c == '{') {
-                        ++depth; body += c;
+                        open.push_back('{'); body += c;
+                    } else if (c == '(') {
+                        open.push_back('('); body += c;
+                    } else if (c == '[') {
+                        open.push_back('['); body += c;
+                    } else if (c == ')') {
+                        if (!open.empty() && open.back() == '(') open.pop_back();
+                        body += c;
+                    } else if (c == ']') {
+                        if (!open.empty() && open.back() == '[') open.pop_back();
+                        body += c;
                     } else if (c == '}') {
-                        if (--depth) body += c;
+                        if (!open.empty() && open.back() == '{') {
+                            open.pop_back();
+                            if (open.empty()) break;
+                        }
+                        body += c;
                     } else body += c;
                 }
                 auto rule = std::make_shared<SheetRule>();
@@ -5444,18 +5528,37 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             } else if (applies) {
                 parse_rules(css, at, out, true, ns);
             } else {
-                // Skip the block of a rule that is not understood.
-                int depth = 1;
-                while (at < css.size() && depth > 0) {
-                    if (css[at] == '{') ++depth;
-                    else if (css[at] == '}') --depth;
-                    ++at;
+                // Skip the block of a rule that is not understood, by
+                // the rule a style rule's block is read by: a `}` under
+                // an open `(` or `[` does not end it.
+                std::vector<char> open(1, '{');
+                while (at < css.size()) {
+                    const char c = css[at++];
+                    if (c == '{') open.push_back('{');
+                    else if (c == '(') open.push_back('(');
+                    else if (c == '[') open.push_back('[');
+                    else if (c == ')') {
+                        if (!open.empty() && open.back() == '(') open.pop_back();
+                    } else if (c == ']') {
+                        if (!open.empty() && open.back() == '[') open.pop_back();
+                    } else if (c == '}') {
+                        if (!open.empty() && open.back() == '{') {
+                            open.pop_back();
+                            if (open.empty()) break;
+                        }
+                    }
                 }
             }
             continue;
         }
         std::string body;
-        int depth = 1;
+        // A `}` ends the rule's block only when no `(` or `[` opened
+        // inside it is still open. In `#t { width: calc(1px + {2px) } }`
+        // the `)` sits inside the calc's `{` block, so it closes nothing:
+        // the calc's `(` stays open through both `}`s, the block runs on,
+        // and the whole rest of the sheet is part of that declaration —
+        // how the browser reads it (the eof2 sheets, #1007).
+        std::vector<char> open(1, '{');
         char quote = 0;
         while (at < css.size()) {
             const char c = css[at++];
@@ -5475,10 +5578,27 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 body += c;
                 body += css[at++];
             } else if (c == '{') {
-                ++depth;
+                open.push_back('{');
+                body += c;
+            } else if (c == '(') {
+                open.push_back('(');
+                body += c;
+            } else if (c == '[') {
+                open.push_back('[');
+                body += c;
+            } else if (c == ')') {
+                if (!open.empty() && open.back() == '(') open.pop_back();
+                body += c;
+            } else if (c == ']') {
+                if (!open.empty() && open.back() == '[') open.pop_back();
                 body += c;
             } else if (c == '}') {
-                if (--depth == 0) break;
+                // Only a `{` on top may close; a `}` under an open `(`
+                // or `[` is a token of what is being read, not the end.
+                if (!open.empty() && open.back() == '{') {
+                    open.pop_back();
+                    if (open.empty()) break;
+                }
                 body += c;
             } else body += c;
         }
@@ -5521,12 +5641,28 @@ void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<
         }
         if (!opened) return;
         std::string body;
-        int depth = 1;
+        // The frame's block ends by the same rule as a style rule's: a
+        // `}` under an open `(` or `[` is a token of a declaration, not
+        // the frame's end.
+        std::vector<char> open(1, '{');
         while (at < css.size()) {
             const char c = css[at++];
-            if (c == '{') ++depth;
-            else if (c == '}' && --depth == 0) break;
-            body += c;
+            if (c == '{') open.push_back('{');
+            else if (c == '(') open.push_back('(');
+            else if (c == '[') open.push_back('[');
+            else if (c == ')') {
+                if (!open.empty() && open.back() == '(') open.pop_back();
+                body += c;
+            } else if (c == ']') {
+                if (!open.empty() && open.back() == '[') open.pop_back();
+                body += c;
+            } else if (c == '}') {
+                if (!open.empty() && open.back() == '{') {
+                    open.pop_back();
+                    if (open.empty()) break;
+                }
+                body += c;
+            } else body += c;
         }
         auto frame = std::make_shared<SheetRule>();
         frame->kind = SheetRule::Kind::Keyframe;

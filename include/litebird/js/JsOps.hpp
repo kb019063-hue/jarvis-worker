@@ -586,6 +586,43 @@ struct JsIntrinsics {
     /// object is needed; see DomBindings.hpp. Null until then.
     void* dom_realm{nullptr};
 
+    /// Annex B.2.5's legacy `RegExp` statics — `RegExp.input`/`$_`,
+    /// `lastMatch`/`$&`, `lastParen`/`$+`, `leftContext`/``$` ``,
+    /// `rightContext`/`$'` and `$1`–`$9`.
+    ///
+    /// The standard keeps them in internal slots of the `%RegExp%` constructor
+    /// (B.2.5.1's `[[RegExpInput]]` and the rest), one per realm: that is what
+    /// makes `desc.get.call(otherRegExp)` a TypeError, and why a second realm
+    /// starts with the empty strings again. Here they live beside the realm
+    /// rather than on a `Program`, because a match updates them whether or not
+    /// the expression that made it has a cell a collector reaches.
+    ///
+    /// `legacy_match` is the whole `Exec` result's `[[RegExpMatcher]]` data:
+    /// the subject the last successful match ran on, the index it ended at,
+    /// and every capture's span. §22.2.7.2's `UpdateLegacyStaticProperties`
+    /// is the writer (BuiltinsRegExp.cpp) and B.2.5.2 the readers.
+    struct LegacyRegExpStatics {
+        /// `[[RegExpInput]]`: the subject of the last match that *succeeded*.
+        /// A failed attempt leaves it alone, as Node v22.22.3 does.
+        JsString input;
+
+        bool matched{false};
+        /// The subject of the last successful match, and its `[[Match]]` ends.
+        /// Kept apart from `input` because B.2.5.2.5/2.6 slice the subject of
+        /// the match itself, and the two are the same string unless a script
+        /// has written `input` by hand since.
+        JsString subject;
+        size_t match_start{0};
+        size_t match_end{0};
+        /// `[start, end)` per group, group 0 first; a negative start is a group
+        /// that did not participate, which reads back as `""`.
+        std::vector<std::pair<long, long>> captures;
+    };
+    /// Shared with every `Program` this realm's `%RegExp%` compiles, so that a
+    /// pattern that outlives its realm (a worker's cell read after teardown)
+    /// finds the state gone rather than dangling.
+    std::shared_ptr<LegacyRegExpStatics> legacy{std::make_shared<LegacyRegExpStatics>()};
+
     /// Allocates the prototype objects. The library itself is added by install().
     JsIntrinsics();
     ~JsIntrinsics();

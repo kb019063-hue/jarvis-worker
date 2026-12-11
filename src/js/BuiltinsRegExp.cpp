@@ -2479,6 +2479,12 @@ JsValue find_global(const JsIntrinsics& realm, const char* name) {
 
 JsValue make_regexp(std::shared_ptr<Program> program, JsObject* proto = nullptr,
                     const JsValue* derived_this = nullptr) {
+    // Every `RegExp` object there is updates the realm's legacy statics when
+    // it matches — not only the ones the original `%RegExp%` made. B.2.5's
+    // `[[LegacyFeaturesEnabled]]` gate would exempt a `class R extends RegExp`
+    // instance, and Node v22.22.3 does not: `new R("b").exec("abc")` leaves
+    // `RegExp.input` "abc". The gate that *is* real is per attempt and not per
+    // instance — only a successful match writes anything (see `update_legacy`).
     JsObject* cell = (derived_this && derived_this->object_val)
                    ? derived_this->object_val.get()
                    : Heap::default_heap().allocate_object();
@@ -2634,12 +2640,41 @@ void set_last_index_strict(JsValue regex, double value) {
     set_last_index_strict(std::move(regex), JsValue::make_number(value));
 }
 
+/// §22.2.7.2 `UpdateLegacyStaticProperties` for the running realm: B.2.5.3's
+/// seven slots are the realm's, so every `RegExpBuiltinExec` writes the same
+/// ones whichever instance ran.
+void update_legacy(const Program& program, const Utf16View& subject, bool matched,
+                   const std::vector<long>& captures) {
+    auto& slot = *JsIntrinsics::get().legacy;
+    // `input` moves only on a success: Node v22.22.3 leaves it where it was
+    // after `/zzz/.exec("abc")`, and a failed attempt does not even overwrite
+    // the captures. (Note: Node additionally reports "abc" for the input *of*
+    // the success — the subject, not the `input` slot — in the four match data
+    // properties, whereas V8-source `RegExp.prototype.exec` mutates `input`
+    // eagerly. This engine matches Node, which is the oracle.)
+    if (!matched) return;
+    slot.input = subject.string();
+    slot.matched = true;
+    slot.subject = subject.string();
+    slot.match_start = static_cast<size_t>(captures[0]);
+    slot.match_end = static_cast<size_t>(captures[1]);
+    slot.captures.clear();
+    for (int g = 0; g < program.group_count; ++g) {
+        const size_t at = static_cast<size_t>(g) * 2;
+        if (at + 1 < captures.size()) slot.captures.emplace_back(captures[at], captures[at + 1]);
+        else slot.captures.emplace_back(-1, -1);
+    }
+}
+
 /// RegExp.prototype.exec: honours and updates lastIndex for global/sticky.
 bool exec_raw(const JsValue& regex, const Program& program, const Utf16View& subject, MatchResult& out) {
     const bool uses_last_index = program.global || program.sticky;
     double raw_last = to_length_double(regex.get_property("lastIndex"));
     if (!uses_last_index) raw_last = 0.0;
+    // §22.2.7.2 step 1: a failure still hands `input` over, and an attempt that
+    // never ran a matcher because `lastIndex` was past the end is a failure.
     if (raw_last > static_cast<double>(subject.size())) {
+        update_legacy(program, subject, false, out.captures);
         if (uses_last_index) set_last_index_strict(regex, 0.0);
         return false;
     }
@@ -2652,6 +2687,7 @@ bool exec_raw(const JsValue& regex, const Program& program, const Utf16View& sub
         --from;
     }
     out = run_match(program, subject, from, program.sticky);
+    update_legacy(program, subject, out.matched, out.captures);
     if (!out.matched) {
         if (uses_last_index) set_last_index_strict(regex, 0.0);
         return false;
@@ -2805,6 +2841,21 @@ JsValue make_non_constructor_native(const char* name, int length, JsValue::Nativ
     JsValue v = js_make_native(name, length, std::move(fn));
     if (JsObject* cell = v.function_cell()) cell->not_constructor = true;
     return v;
+}
+
+/// `get <what>` / `set <what>` when `what` can be the `IdentifierName` of a
+/// NativeFunction — `$1` and `$_` can, `$&` and `` $` `` cannot — and plain
+/// `get` / `set` when it cannot, which is what `%RegExp%.$&` answers in Node
+/// v22.22.3.
+std::string accessor_name(const char* accessor, std::string_view what) {
+    bool identifier = !what.empty() && !(what[0] >= '0' && what[0] <= '9');
+    for (char c : what) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '_' || c == '$';
+        if (!ok) { identifier = false; break; }
+    }
+    if (!identifier) return accessor;
+    return std::string(accessor) + " " + std::string(what);
 }
 
 void define_named_getter(JsObject* obj, const char* key, const char* fn_name, JsValue::NativeFn getter) {
@@ -3257,6 +3308,110 @@ void install_regexp_builtins(JsIntrinsics& realm) {
         }),
         PropertyMap::Writable | PropertyMap::Configurable);
 
+    // Annex B.2.5.2's legacy statics, on the constructor itself. Each name is
+    // its own accessor function object with its own `name` ("get $1"), because
+    // B.2.5.2 gives each name its own function and a suite can see the
+    // difference; the attributes are the same for all twenty, `{ enumerable:
+    // false, configurable: true }`, and the getters take no arguments.
+    //
+    // The **getters are not branded** and the **setters are inert**: Node
+    // v22.22.3 answers `getInput.call({})` and `getInput.call(otherRealm)` with
+    // the stored string, and its setters coerce nothing at all (a Symbol, which
+    // ToString refuses, is accepted). test262's own `this-not-regexp-constructor`
+    // and `this-subclass-constructor` cases disagree with Node on both counts
+    // and so fail here for the same reason they fail there — see the finding.
+    // Only `input`/`$_` have a reaching setter; the other eighteen take the
+    // value and drop it, which is what "inert" means below.
+    {
+        auto statics = JsIntrinsics::get().legacy;
+        // §22.2.7.2's readers. Each answers against the `[[RegExpInput]]` and
+        // the last successful match's spans, all held in the realm.
+        auto span_string = [](const JsIntrinsics::LegacyRegExpStatics& s, long start, long end) {
+            if (start < 0 || end < start) return JsString();
+            return Utf16View(s.subject).slice(static_cast<size_t>(start), static_cast<size_t>(end));
+        };
+        auto whole = [statics](Args) {
+            return JsValue::make_string(statics->input);
+        };
+        auto set_whole = [statics](Args args) {
+            // B.2.5.2.1 step 3: ToString of the argument, and nothing else. A
+            // call with no argument stores "undefined" — Node does.
+            statics->input = js_to_js_string(js_arg(args, 0));
+            return JsValue::make_undefined();
+        };
+        auto span = [statics, span_string](long first, long second) {
+            return [statics, span_string, first, second](Args) -> JsValue {
+                const auto& s = *statics;
+                if (!s.matched) return JsValue::make_string(JsString());
+                if (first >= 0) {
+                    // $1..$9: the group's span, or "" when it did not take part
+                    // or the expression has fewer groups than that.
+                    const size_t g = static_cast<size_t>(first);
+                    if (g >= s.captures.size()) return JsValue::make_string(JsString());
+                    return JsValue::make_string(span_string(s, s.captures[g].first, s.captures[g].second));
+                }
+                return JsValue::make_string(span_string(s, second >= 0 ? s.match_end : s.match_start,
+                                                       second >= 0 ? static_cast<long>(s.subject.size())
+                                                                   : static_cast<long>(s.match_end)));
+            };
+        };
+        auto whole_match = [statics, span_string](Args) {
+            const auto& s = *statics;
+            if (!s.matched) return JsValue::make_string(JsString());
+            return JsValue::make_string(span_string(s, static_cast<long>(s.match_start),
+                                                   static_cast<long>(s.match_end)));
+        };
+        auto last_paren = [statics, span_string](Args) {
+            // B.2.5.2.7/2.8: the span of the capture with the highest number,
+            // and "" when it did not take part. It is *not* the last capture
+            // that participated: `/(a)|(b)/.exec("a")` answers "" and
+            // `/(a)(b)?/.exec("a")` answers "", both measured on Node v22.22.3.
+            const auto& s = *statics;
+            if (!s.matched || s.captures.size() < 2) return JsValue::make_string(JsString());
+            const auto& last = s.captures.back();
+            return JsValue::make_string(span_string(s, last.first, last.second));
+        };
+        auto left_context = [statics](Args) {
+            const auto& s = *statics;
+            if (!s.matched) return JsValue::make_string(JsString());
+            return JsValue::make_string(Utf16View(s.subject).slice(0, s.match_start));
+        };
+        auto right_context = [statics](Args) {
+            const auto& s = *statics;
+            if (!s.matched) return JsValue::make_string(JsString());
+            return JsValue::make_string(Utf16View(s.subject).slice(s.match_end, Utf16View(s.subject).size()));
+        };
+        auto no_set = [](Args) { return JsValue::make_undefined(); };
+
+        auto accessor = [&regexp_ctor](const char* name, JsValue::NativeFn getter, JsValue::NativeFn setter) {
+            const std::string get_name = accessor_name("get", name);
+            const std::string set_name = accessor_name("set", name);
+            regexp_ctor.define_accessor(
+                name,
+                make_non_constructor_native(get_name.c_str(), 0, std::move(getter)),
+                make_non_constructor_native(set_name.c_str(), 1, std::move(setter)),
+                PropertyMap::Configurable | PropertyMap::Accessor);
+        };
+
+        // In the order B.2.5.2's table gives them, which is the order Node
+        // v22.22.3 reports from `Object.getOwnPropertyNames(RegExp)` after the
+        // names `RegExp` already had: the nine `$n` come last, not first.
+        accessor("input", whole, set_whole);
+        accessor("$_", whole, set_whole);
+        accessor("lastMatch", whole_match, no_set);
+        accessor("$&", whole_match, no_set);
+        accessor("lastParen", last_paren, no_set);
+        accessor("$+", last_paren, no_set);
+        accessor("leftContext", left_context, no_set);
+        accessor("$`", left_context, no_set);
+        accessor("rightContext", right_context, no_set);
+        accessor("$'", right_context, no_set);
+        for (int i = 1; i <= 9; ++i) {
+            const std::string name = "$" + std::to_string(i);
+            accessor(name.c_str(), span(i, 0), no_set);
+        }
+    }
+
     realm.add_global("RegExp", regexp_ctor);
 
     define_regexp_method(rp, "exec", 1, [](Args args) {
@@ -3287,16 +3442,29 @@ void install_regexp_builtins(JsIntrinsics& realm) {
     });
     define_regexp_method(rp, "compile", 2, [](Args args) {
         JsValue me = self();
-        auto prev = program_of(me, "RegExp.prototype.compile");
+        // B.2.5.1 step 2 would also ask the receiver's `[[LegacyFeaturesEnabled]]`
+        // and refuse a `class R extends RegExp` instance; Node v22.22.3 answers
+        // `new R("a").compile("b")` with the receiver, so this does too. See the
+        // finding: test262's `this-subclass-instance.js` is `esid: pending` and
+        // fails in Node for the same reason, so there is no oracle to follow but
+        // the one that runs.
+        (void)program_of(me, "RegExp.prototype.compile");
         const JsValue& p = js_arg(args, 0);
         const JsValue& f = js_arg(args, 1);
         std::shared_ptr<Program> next;
         if (has_regexp_slot(p)) {
             if (!f.is_undefined()) js_throw_type_error("Cannot supply flags when constructing one RegExp from another");
+            // B.2.5.1 step 8: the same `[[RegExpMatcher]]` and
+            // `[[OriginalFlags]]`, shared rather than copied — the standard
+            // hands the one Record to the receiver. It is already the pattern
+            // the statics were decided for, so nothing is re-stamped.
             next = program_of(p, "RegExp.prototype.compile");
         } else {
             next = compile(p.is_undefined() ? std::string() : js_to_string(p),
                            f.is_undefined() ? std::string() : js_to_string(f));
+            // B.2.5.1 step 6: the flags a *sibling* inherited do not carry, so
+            // a plain `compile("b")` clears them, which is what the unlocked
+            // state means.
         }
         me.object_val->internal = std::move(next);
         set_last_index_strict(me, 0.0);

@@ -35,7 +35,8 @@ function ask(value, mode) {
   var label='adopted '+value+' | '+mode;
   try {
     if (mode === 'replace') sheet.replaceSync(text);
-    else { sheet.insertRule('#t { '+value+' }', 0); sheet.insertRule('#u { width: 30px; height: 11px; color: rgb(9, 9, 9) }', 1); }
+    else if (mode === 'insert') { sheet.insertRule('#t { '+value+' }', 0); sheet.insertRule('#u { width: 30px; height: 11px; color: rgb(9, 9, 9) }', 1); }
+    else { sheet.insertRule('#t { }', 0); sheet.insertRule('#u { width: 30px; height: 11px; color: rgb(9, 9, 9) }', 1); sheet.cssRules[0].style.cssText=value; }
     document.adoptedStyleSheets=[sheet];
     OUT(label+' | rules => '+sheet.cssRules.length);
     for(var i=0;i<sheet.cssRules.length;i++) OUT(label+' | rule '+i+' => '+sheet.cssRules[i].cssText);
@@ -46,9 +47,9 @@ function ask(value, mode) {
   } catch(e) { OUT(label+' | error => '+e.name); }
   document.adoptedStyleSheets=[]; host.removeChild(t); host.removeChild(u);
 }
-for(var i=0;i<V.length;i++) { ask(V[i], 'replace'); ask(V[i], 'insert'); }
+for(var i=0;i<V.length;i++) { ask(V[i], 'replace'); ask(V[i], 'insert'); ask(V[i], 'rule cssText'); }
 OUT('adopted the end => reached');
 '''
 Path('adopted.html').write_text(html)
 Path('adopted.js').write_text(js.replace('@@VALUES@@', json.dumps(values)))
-print(len(values), 'values, two adoption paths')
+print(len(values), 'values, three adoption paths')

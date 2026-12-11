@@ -202,6 +202,12 @@ struct SelectorParser {
     bool parse_list(SelectorList& out, bool relative, char closing, bool allows_pseudo_element = false) {
         if (++depth > 64) return false;
         out.m_relative = relative;
+        // Every list of the selector — the rule's own and the argument of
+        // an `:is()`, `:where()`, `:not()` or `:host()` — is marked when the
+        // sheet it belongs to declares a default namespace, which the host
+        // judgment asks of a functional argument (CSS Namespaces 1 §4, as
+        // the browser answers it).
+        if (namespaces && namespaces->has_default) out.m_parsed_under_default_namespace = true;
         for (;;) {
             Complex complex;
             if (!parse_complex(complex, relative)) return false;
@@ -618,6 +624,7 @@ struct SelectorParser {
 
 bool SelectorList::parse(std::string_view text, SelectorList& out, const SelectorNamespaces* namespaces) {
     out.m_selectors.clear();
+    out.m_parsed_under_default_namespace = namespaces && namespaces->has_default;
     SelectorParser parser{text};
     parser.namespaces = namespaces;
     return parser.parse_list(out, false, '\0') && !out.m_selectors.empty();
@@ -1219,6 +1226,24 @@ long SelectorList::matching_specificity(const Element& element, const Node* scop
 // compound answers yes only when every part of it does, and `names` is true
 // when a `:host`-family part anywhere under it has its own argument match
 // the element's own features.
+/// Whether a `:host`-family part stands anywhere under the list — the
+/// question the default-namespace refusal asks of a functional argument.
+bool list_names_host(const SelectorList& list) {
+    for (const auto& complex : list.m_selectors) {
+        for (const auto& compound : complex.compounds) {
+            for (const auto& pseudo : compound.pseudos) {
+                if (pseudo.kind == selector_detail::Pseudo::Host) return true;
+                if ((pseudo.kind == selector_detail::Pseudo::Is ||
+                     pseudo.kind == selector_detail::Pseudo::Not) &&
+                    pseudo.list && list_names_host(*pseudo.list)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 int SelectorList::host_question_compound(const selector_detail::Compound& compound,
                                          const Element& element, bool& names) {
     if (!compound.pseudo_element.empty()) return 0;
@@ -1254,6 +1279,14 @@ int SelectorList::host_question_compound(const selector_detail::Compound& compou
         } else if (pseudo.kind == selector_detail::Pseudo::Is ||
                    pseudo.kind == selector_detail::Pseudo::Not) {
             if (!pseudo.list) return 0;
+            // A sheet with a default namespace refuses `:host` inside a
+            // functional argument — its `:is(:host)` styles nothing even
+            // where the host is of the default namespace, the one place the
+            // gate would pass it (the watch's fifth page, Chromium 158).
+            if (pseudo.list->m_parsed_under_default_namespace &&
+                list_names_host(*pseudo.list)) {
+                return 0;
+            }
             const int branch = host_question(*pseudo.list, element, names);
             if (branch == 0) return 0;
             const bool yes = pseudo.kind == selector_detail::Pseudo::Not ? branch == 1 : branch == 2;

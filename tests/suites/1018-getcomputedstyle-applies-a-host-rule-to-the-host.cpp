@@ -96,6 +96,15 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         "treex('h51', '@namespace url(http://www.w3.org/2000/svg); span{color:rgb(4,5,6)}');"
         "treex('h52', '@namespace url(http://www.w3.org/1999/xhtml); span{color:rgb(4,5,6)}');"
         "treex('h53', '@namespace url(http://www.w3.org/2000/svg); :is(:host){color:rgb(1,2,3)}');"
+        "treex('h54', '@namespace url(http://www.w3.org/1999/xhtml); :is(:host){color:rgb(1,2,3)}');"
+        "treex('h55', '@namespace url(http://www.w3.org/1999/xhtml); :is(:host(.a), .b){color:rgb(1,2,3)}');"
+        "treex('h56', '@namespace url(http://www.w3.org/1999/xhtml); :where(:host(.a)){color:rgb(1,2,3)}');"
+        "treex('h57', '@namespace s url(http://www.w3.org/2000/svg); :is(:host){color:rgb(1,2,3)}');"
+        "treex('h59', '@namespace url(http://www.w3.org/1999/xhtml); :host(.c){color:rgb(1,2,3)}');"
+        "treex('h60', '@namespace url(http://www.w3.org/2000/svg); :host(:has(i)){color:rgb(1,2,3)}');"
+        "treex('h61', '@namespace s url(http://www.w3.org/2000/svg); :host(s|x-a){color:rgb(1,2,3)}');"
+        "treex('h62', '@namespace url(http://www.w3.org/1999/xhtml); :host(s|x-a){color:rgb(1,2,3)}');"
+        "treex('h63', '@namespace url(http://www.w3.org/1999/xhtml); :host:is(.c){color:rgb(1,2,3)}');"
         "</script></body></html>");
     js.notify_document_loaded();
     js.eval(R"JS(
@@ -223,6 +232,31 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         ok('the default namespace gates a general compound', innercolor('h51'), 'rgb(0, 0, 0)');
         ok('and passes when the element is of it', innercolor('h52'), 'rgb(4, 5, 6)');
         ok('is of host is gated by the default namespace', color('h53'), 'rgb(0, 0, 0)');
+
+        // ---- the watch's fifth take: the gate reaches the functional
+        // arguments, and the @namespace rule is a rule of the sheet. Under
+        // an HTML default namespace the host IS of the default namespace,
+        // yet the browser styles nothing through `:is(:host)` — a `:host`
+        // inside a functional argument of a sheet with a default namespace
+        // is no question about the host at all. A prefix-only declaration
+        // refuses nothing, and the `@namespace` rule itself is counted by
+        // `cssRules`. ----
+        ok('is of host is refused under an html default too', color('h54'), 'rgb(0, 0, 0)');
+        ok('is of a host question and a plain branch is refused', color('h55'), 'rgb(0, 0, 0)');
+        ok('where of a host question is refused', color('h56'), 'rgb(0, 0, 0)');
+        ok('a prefix-only declaration refuses nothing', color('h57'), 'rgb(1, 2, 3)');
+        ok('the gate on the argument passes when the host is of it', color('h58'), 'rgb(1, 2, 3)');
+        var sheet59 = document.getElementById('h59').shadowRoot.querySelector('style');
+        ok('the namespace rule is counted with the style rule', sheet59.sheet.cssRules.length, 2);
+        var sheet61 = document.getElementById('h60').shadowRoot.querySelector('style');
+        ok('the namespace rule is counted when the style rule is dropped', sheet61.sheet.cssRules.length, 1);
+        ok('host of a declared-prefixed type is kept and asks the argument', sheet61.sheet.cssRules.length, 1);
+        var sheet62 = document.getElementById('h61').shadowRoot.querySelector('style');
+        ok('a declared prefix keeps the rule', sheet62.sheet.cssRules.length, 2);
+        ok('host of a type of another namespace is nothing', color('h61'), 'rgb(0, 0, 0)');
+        var sheet62 = document.getElementById('h62').shadowRoot.querySelector('style');
+        ok('an undeclared prefix drops the rule', sheet62.sheet.cssRules.length, 1);
+        ok('an is beside the host refuses under a default namespace too', color('h63'), 'rgb(0, 0, 0)');
         // A `:host` rule of the document styles nothing: the host is matched
         // from its own tree, and the document has none of it. The head's
         // `:host` is !important on purpose — had it matched, it would have

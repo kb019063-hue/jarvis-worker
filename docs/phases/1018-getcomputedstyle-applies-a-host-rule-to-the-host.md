@@ -108,7 +108,20 @@ it, in the computed path, at parse time.
   the gate sits in the compound match and in the host judgment with the
   `:host` exemption. The layout resolver has its own parse and is
   untouched, as before. The page answers **mended 4,455, LOST 0** of
-  23,630 on 5,401 hosts.
+  23,630 on 5,401 hosts. The fifth take, a separate namespace page (four
+  declarations × 32 selectors, 768 answers), took the branch back once
+  more on two doors, and both close on what the browser answers:
+  **a `:host` inside a functional argument of a sheet with a default
+  namespace is no question about the host** — `:is(:host)` styles nothing
+  under an HTML default namespace too, the one place the gate would pass
+  it, while a prefix-only declaration refuses nothing — and **the
+  `@namespace` rule is a rule of the sheet**: a `CSSNamespaceRule` now
+  sits in `cssRules` (type 10, `namespaceURI` and `prefix`, a cssText
+  that writes the URI a quoted string), so a sheet of one namespace
+  declaration and one dropped style rule counts 1 as the browser's does
+  and a valid sheet counts 2. The page answers **mended 207, LOST 0** and
+  the wide one **mended 4,602, LOST 0** of 23,630 — the counting mend
+  brought the sheet's `rules in the sheet` lines over as well.
 - **the shadow tree's sheet joins the host's cascade**
   (`src/js/DomStyleBindings.cpp`): `compute_block`, after the document's and the
   adopted sheets, walks the element's own `shadow_root()` for `<style>` elements and
@@ -155,7 +168,9 @@ where it was — `querySelector(':host')` and a shadow-root query both `null`,
   head, `tests/suites/1018-getcomputedstyle-applies-a-host-rule-to-the-host.cpp`
   new among them — the row's table line by line, the meanings above, and the
   four takes of the landing watch pinned (rows h18–h22 the first, h23–h29 the
-  second, h30–h42 the third, h43–h53 the fourth).
+  second, h30–h42 the third, h43–h53 the fourth, h54–h63 the fifth — the
+  functional-argument refusal under both default namespaces and none, the
+  prefix-only declaration, and the three rule counts).
 - **Corpora:** DOM `678/678` (`100.0%`), JS `1154/1158` (`99.7%`, 0 crashes, 0
   timeouts) — the numbers main had before the phase, moved by nothing.
 - **Paint:** unchanged. The layout resolver has its own selector parse and its own

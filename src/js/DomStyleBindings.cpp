@@ -3670,7 +3670,7 @@ struct SheetRule;
 using SheetRulePtr = std::shared_ptr<SheetRule>;
 
 struct SheetRule {
-    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace };
+    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace, Namespace };
 
     Kind kind{Kind::Style};
     /// A style rule: what `selectorText` reads, and the rule the cascade
@@ -3684,6 +3684,11 @@ struct SheetRule {
     std::string media_text;
     /// A `CSSContainerRule`: its query, as written (the prelude after `@container`).
     std::string container_text;
+    /// A `CSSNamespaceRule`: the namespace it declares (CSSOM §6.2). The
+    /// rule is a rule of the sheet — `cssRules` counts it — and the
+    /// cascade matches nothing against it.
+    std::string namespace_uri;
+    std::string namespace_prefix;
     /// A `CSSKeyframesRule`: the name it declares. A `CSSKeyframeRule`: the
     /// selectors it was written with, `0%` or `50%, 100%`.
     std::string keyframes_name;
@@ -3708,6 +3713,7 @@ struct SheetRule {
     mutable float cached_height{0.0f};
 
     bool is_font_face() const { return kind == Kind::FontFace; }
+    bool is_namespace() const { return kind == Kind::Namespace; }
     bool is_media() const { return kind == Kind::Media; }
     bool is_container() const { return kind == Kind::Container; }
     bool is_keyframes() const { return kind == Kind::Keyframes; }
@@ -3789,6 +3795,61 @@ void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
 /// that ends the block. `at` is on the `{` that opened it.
 void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out);
 
+/// The prelude of one `@namespace` rule, after the keyword: the prefix —
+/// empty for the default — and the namespace URI, which is a `<url>` or a
+/// `<string>` (CSS Namespaces 1 §3). False when it is neither, which makes
+/// the at-rule invalid. `url` is looked for before a prefix is read: the
+/// unprefixed `@namespace url(...)` must not be read as a prefix `url`.
+bool parse_namespace_prelude(std::string_view prelude, std::string& prefix, std::string& uri) {
+    std::size_t p = 0;
+    const auto skip_ws = [&] { while (p < prelude.size() && is_ascii_space(prelude[p])) ++p; };
+    const auto read_uri = [&]() -> std::pair<std::string, bool> {
+        if (p < prelude.size() && (prelude[p] == '"' || prelude[p] == '\'')) {
+            const char quote = prelude[p++];
+            std::string out;
+            while (p < prelude.size() && prelude[p] != quote) {
+                if (prelude[p] == '\\' && p + 1 < prelude.size()) ++p;
+                if (p < prelude.size()) out += prelude[p++];
+            }
+            if (p < prelude.size()) ++p;   // the closing quote
+            return {out, !out.empty()};
+        }
+        if (p + 4 <= prelude.size() && ascii_lower(std::string(prelude.substr(p, 4))) == "url(") {
+            p += 4;
+            skip_ws();
+            std::string out;
+            if (p < prelude.size() && (prelude[p] == '"' || prelude[p] == '\'')) {
+                const char quote = prelude[p++];
+                while (p < prelude.size() && prelude[p] != quote) {
+                    if (prelude[p] == '\\' && p + 1 < prelude.size()) ++p;
+                    if (p < prelude.size()) out += prelude[p++];
+                }
+                if (p < prelude.size()) ++p;
+            } else {
+                while (p < prelude.size() && prelude[p] != ')') out += prelude[p++];
+            }
+            if (p < prelude.size() && prelude[p] == ')') ++p;
+            return {out, !out.empty()};
+        }
+        return {std::string(), false};
+    };
+    skip_ws();
+    if (p < prelude.size() && (prelude[p] == '"' || prelude[p] == '\'')) {
+        uri = read_uri().first;
+        return !uri.empty();
+    }
+    const bool has_prefix = !(p + 4 <= prelude.size() && ascii_lower(std::string(prelude.substr(p, 4))) == "url(");
+    if (has_prefix) {
+        while (p < prelude.size() &&
+               (std::isalnum(static_cast<unsigned char>(prelude[p])) || prelude[p] == '-' || prelude[p] == '_')) {
+            prefix += prelude[p++];
+        }
+        skip_ws();
+    }
+    uri = read_uri().first;
+    return !uri.empty();
+}
+
 /// The `@namespace` declarations of one stylesheet's text (CSS Namespaces
 /// 1 §3): the default namespace and the prefix map its selectors are
 /// written against. They hold for the sheet wherever they appear, so the
@@ -3819,60 +3880,18 @@ SelectorNamespaces scan_namespaces(const std::string& css) {
         if (c == '{') { ++depth; ++at; continue; }
         if (c == '}') { if (depth > 0) --depth; ++at; continue; }
         if (c == '@' && depth == 0 && ascii_lower(css.substr(at, 10)) == "@namespace") {
-            std::size_t p = at + 10;
-            const auto skip_ws = [&] { while (p < css.size() && is_ascii_space(css[p])) ++p; };
-            const auto read_uri = [&]() {
-                // <url> or <string>, the two of a `@namespace` prelude.
-                if (p < css.size() && (css[p] == '"' || css[p] == '\'')) {
-                    std::string uri;
-                    p = skip_string(p, &uri);
-                    return std::pair<std::string, bool>{uri, !uri.empty()};
-                }
-                if (p + 4 <= css.size() && ascii_lower(css.substr(p, 4)) == "url(") {
-                    p += 4;
-                    skip_ws();
-                    std::string uri;
-                    if (p < css.size() && (css[p] == '"' || css[p] == '\'')) {
-                        p = skip_string(p, &uri);
-                    } else {
-                        while (p < css.size() && css[p] != ')') uri += css[p++];
-                    }
-                    const auto close = css.find(')', p);
-                    if (close == std::string::npos) return std::pair<std::string, bool>{std::string(), false};
-                    p = close + 1;
-                    return std::pair<std::string, bool>{uri, !uri.empty()};
-                }
-                return std::pair<std::string, bool>{std::string(), false};
-            };
-            skip_ws();
-            std::string prefix;
-            std::string uri;
-            bool ok = false;
-            if (p < css.size() && (css[p] == '"' || css[p] == '\'')) {
-                // No prefix: the default namespace, as a string.
-                std::tie(uri, ok) = read_uri();
-            } else {
-                // The rest is either `url(` — no prefix — or the prefix
-                // before it. `url` read as a prefix is the case that makes
-                // the order matter.
-                const bool has_prefix = !(p + 4 <= css.size() && ascii_lower(css.substr(p, 4)) == "url(");
-                if (has_prefix) {
-                    while (p < css.size() && (std::isalnum(static_cast<unsigned char>(css[p])) || css[p] == '-' || css[p] == '_')) {
-                        prefix += css[p++];
-                    }
-                    skip_ws();
-                }
-                std::tie(uri, ok) = read_uri();
-            }
-            const auto semi = css.find(';', p);
-            at = semi == std::string::npos ? css.size() : semi + 1;
-            if (ok && !uri.empty()) {
+            const auto semi = css.find(';', at);
+            const std::size_t stop = semi == std::string::npos ? css.size() : semi;
+            std::string prefix, uri;
+            const std::string prelude = css.substr(at + 10, stop - (at + 10));
+            if (parse_namespace_prelude(prelude, prefix, uri)) {
                 if (prefix.empty()) {
                     if (!ns.has_default) { ns.has_default = true; ns.default_uri = uri; }
                 } else {
                     ns.prefixes[prefix] = uri;
                 }
             }
+            at = stop < css.size() ? stop + 1 : css.size();
             continue;
         }
         ++at;
@@ -3900,6 +3919,23 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             }
             if (c == ';') {
                 ++at;
+                // A `@namespace` rule is a rule of the sheet (CSSOM §6.2):
+                // `cssRules` counts it — the browser's sheet of one
+                // namespace declaration and one dropped style rule answers
+                // 1 — and the cascade matches nothing against it, as it
+                // matches nothing against a `@font-face`. An invalid
+                // prelude is no rule, as the browser drops it.
+                const std::string statement = trim(prelude);
+                if (statement.size() >= 10 && ascii_lower(statement.substr(0, 10)) == "@namespace") {
+                    std::string prefix, uri;
+                    if (parse_namespace_prelude(std::string_view(statement).substr(10), prefix, uri)) {
+                        auto rule = std::make_shared<SheetRule>();
+                        rule->kind = SheetRule::Kind::Namespace;
+                        rule->namespace_prefix = prefix;
+                        rule->namespace_uri = uri;
+                        out.push_back(std::move(rule));
+                    }
+                }
                 prelude.clear();
                 continue;
             }
@@ -8804,6 +8840,12 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         const std::string block = rule_block_text(realm, state);
         return block.empty() ? "@font-face { }" : "@font-face { " + block + " }";
     }
+    if (state.rule->is_namespace()) {
+        // What Chromium 158 serializes: the URI is written a quoted string.
+        return state.rule->namespace_prefix.empty()
+                   ? "@namespace url(\"" + state.rule->namespace_uri + "\");"
+                   : "@namespace " + state.rule->namespace_prefix + " url(\"" + state.rule->namespace_uri + "\");";
+    }
     if (state.rule->is_keyframes()) {
         std::string inner;
         for (const auto& frame : state.rule->children) {
@@ -9062,6 +9104,7 @@ JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr
     }
     auto shared_state = std::make_shared<RuleState>(state);
     const char* interface_name = rule->is_media()            ? "CSSMediaRule"
+                                 : rule->is_namespace()      ? "CSSNamespaceRule"
                                  : rule->is_keyframes()      ? "CSSKeyframesRule"
                                  : rule->is_keyframe()       ? "CSSKeyframeRule"
                                  : rule->is_font_face()      ? "CSSFontFaceRule"
@@ -9319,6 +9362,21 @@ void setup_font_face_rule(Iface& I) {
         return cached(JsValue::current_this(), "fontFaceStyle", [&]() {
             return make_rule_style(realm, std::make_shared<RuleState>(state));
         });
+    });
+}
+
+void setup_namespace_rule(Iface& I) {
+    I.getter("type", [](Realm&) {
+        this_state<RuleState>("CSSNamespaceRule");
+        return num(10);
+    });
+    I.getter("namespaceURI", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSNamespaceRule");
+        return str(state.rule ? state.rule->namespace_uri : std::string());
+    });
+    I.getter("prefix", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSNamespaceRule");
+        return str(state.rule ? state.rule->namespace_prefix : std::string());
     });
 }
 
@@ -9906,6 +9964,7 @@ void register_style_interfaces() {
     register_interface({"CSSRule", nullptr, setup_rule, nullptr, 0, nullptr});
     register_interface({"CSSStyleRule", "CSSRule", setup_style_rule, nullptr, 0, nullptr});
     register_interface({"CSSFontFaceRule", "CSSRule", setup_font_face_rule, nullptr, 0, nullptr});
+    register_interface({"CSSNamespaceRule", "CSSRule", setup_namespace_rule, nullptr, 0, nullptr});
     register_interface({"CSSMediaRule", "CSSRule", setup_media_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframesRule", "CSSRule", setup_keyframes_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframeRule", "CSSRule", setup_keyframe_rule, nullptr, 0, nullptr});

@@ -226,8 +226,15 @@ private:
     friend struct SelectorParser;
     friend struct SelectorMatcher;
     friend struct SelectorSpecificity;
+    friend bool list_names_host(const SelectorList&);
     std::vector<selector_detail::Complex> m_selectors;
     bool m_relative{false};     // the list of a :has()
+    /// True when the list was parsed for a sheet that declares a default
+    /// namespace: the browser refuses `:host` inside a functional argument
+    /// of such a sheet (`:is(:host)` styles nothing under a default svg or
+    /// xhtml namespace, though the host is of the xhtml one), which the
+    /// host judgment asks the list's flag for (the watch's fifth probe).
+    bool m_parsed_under_default_namespace{false};
 };
 
 /// Serialize attribute values for CSSStyleRule without changing the stored selector.

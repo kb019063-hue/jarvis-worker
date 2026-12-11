@@ -51,7 +51,12 @@ empty argument and a combinator list are no selectors and their rules are droppe
 rather than declared: the browser gates every compound of a sheet that
 declares a default namespace by it — classes, ids and attributes included —
 an explicit namespace form overrides it, and the one compound exempt is the
-one whose own part is `:host`. The page answers **mended 4,455, LOST 0**.
+one whose own part is `:host`. The fifth page took it back once more: a
+`:host` inside a functional argument is no question under a default
+namespace even where the host is of it, and the `@namespace` rule is itself
+a rule of the sheet — a `CSSNamespaceRule` in `cssRules`. Both pages answer
+**LOST 0** (the wide one 4,602 mended of 23,630, the namespace one 207 of
+768).
 What it still finds around the mend is
 [another row](../tasks/1018-the-rest-of-the-host-cascade.md).
 

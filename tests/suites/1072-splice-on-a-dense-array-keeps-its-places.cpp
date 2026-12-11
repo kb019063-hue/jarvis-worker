@@ -79,6 +79,19 @@ TEST(splice_on_a_dense_array_keeps_its_places) {
                 a.splice(3, 1, 'X');
                 return show(a);
             });
+            // A hole the removed range starts above, dropped from the head: the
+            // hole shifts down to where the removed place was.
+            run('head-hole', function () {
+                var a = [1, , 3, 4];
+                a.splice(0, 1);
+                return show(a) + ' 0in=' + (0 in a);
+            });
+            // A hole the inserted places go around: it stays where it is.
+            run('grow-around-hole', function () {
+                var b = [1, , 4];
+                b.splice(1, 0, 'X');
+                return show(b);
+            });
             return out.join('\n');
         })()
     )JS").to_string();
@@ -88,5 +101,7 @@ drop-three [2 0:1 1:5]
 length-grow len=41 41in=false
 length-shrink len=38
 dense-no-hole [5 0:1 1:X 2:Y 3:4 4:5] removed=[2 0:2 1:3]
-hole-outside-range [5 0:1 2:3 3:X 4:5])EXPECTED");
+hole-outside-range [5 0:1 2:3 3:X 4:5]
+head-hole [3 1:3 2:4] 0in=false
+grow-around-hole [4 0:1 1:X 3:4])EXPECTED");
 }

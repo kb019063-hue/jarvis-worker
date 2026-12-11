@@ -38,9 +38,11 @@ The dense path had two defects, both in `src/js/BuiltinsArray.cpp`:
 ## Oracle
 
 `tests/suites/1072-splice-on-a-dense-array-keeps-its-places.cpp` holds the five
-programs the task names, each answered as Node v22.22.3 has it, and two
-controls: a dense array with no hole, and one whose hole is outside the removed
-range (it must not move). The five answer the standard's way on the fixed code
+programs the task names, each answered as Node v22.22.3 has it, and four
+controls: a dense array with no hole, one whose hole is outside the removed
+range (it must not move), one whose hole the removed range starts above (the
+hole shifts down to where the removed place was), and one the inserted places
+go around (the hole stays). The five answer the standard's way on the fixed code
 and differently on the old — the suite fails at its first assertion when either
 defect is put back.
 

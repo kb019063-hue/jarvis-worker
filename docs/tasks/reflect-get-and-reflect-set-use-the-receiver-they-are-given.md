@@ -4,7 +4,7 @@
 
 **Closed in Phase 462** ([`docs/phases/462-reflect-set-defines-on-receiver.md`](docs/phases/462-reflect-set-defines-on-receiver.md), [finding 462](docs/findings/462-reflect-set-could-not-define-on-receiver.md)): the receiver-aware path resolves the target descriptor through its prototype chain, calls an inherited setter with the receiver, refuses non-writable data, updates an existing writable receiver data property without changing its attributes, or creates a default own data property without invoking an inherited receiver setter. Creation checks the receiver, not target extensibility; omitted and explicitly `undefined` receivers are distinguished, and typed-array indices keep their exotic behavior. The thread-local setter scope is removed. The standalone Phase 462 suite has 20 Node v22.22.3-derived assertions.
 
-**Still open:** Proxy is absent; `Symbol.dispose`/`asyncDispose` remain deliberately deferred with `using`, which the engine does not parse.
+**Still open:** Proxy is absent. ~~`Symbol.dispose`/`asyncDispose` remain deliberately deferred with `using`~~ **The two symbols are done in Phase 1011** ([phase](../phases/1011-the-well-known-dispose-symbols-exist.md), [finding](../findings/1011-the-two-symbols-were-the-half-that-needed-no-parsing.md)): they are well-known symbols of their own (§6.1.5.1), not surface that waits for `using`, so they were installed beside `Symbol.unscopables` with the attributes the standard gives them. `using` itself is still not parsed, and nothing in the engine disposes through them yet.
 
 ## Files
 

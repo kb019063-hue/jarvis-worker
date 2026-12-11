@@ -14,7 +14,7 @@ not.
 `js_array_get` (`src/js/JsValue.cpp`) answers an element from the vector. For
 a hole or a place past the end it asks `js_array_holes_read_undefined` whether
 anything can answer for the index, and answers `undefined` when that says no.
-The first lines of that function were these:
+Its test of the array's own properties was this:
 
 ```cpp
     // Its own: an index is in the property map only after define_accessor.
@@ -27,10 +27,11 @@ index and never at the array's own map, so it said yes and `js_array_get`
 answered `undefined`.
 
 Who asks `js_array_get`: the array iterator (`for…of`, spread, `Array.from`,
-`values`, `entries`), `JSON.stringify`, `pop`, `shift`, `reverse`, `sort`,
-`copyWithin`, and the methods that copy (`toReversed`, `toSorted`,
-`toSpliced`, `with`) through `get_place`. `main` at `2fb16a65` against Node
-v22.22.3, on `var a = [1, 2, 3]; a[70000] = 'far'; a.length = 200000`:
+`values`, `entries`), `JSON.stringify`, `pop`, `shift`, and every method that
+moves or copies places — `unshift`, `splice`, `reverse`, `sort`, `copyWithin`,
+`toReversed`, `toSorted`, `toSpliced`, `with`, `slice` — through `get_place`,
+which is `js_array_get` for an ordinary array. `main` at `2fb16a65` against
+Node v22.22.3, on `var a = [1, 2, 3]; a[70000] = 'far'; a.length = 200000`:
 
 | the program | Node | `main` |
 | :--- | :--- | :--- |
@@ -46,10 +47,10 @@ The methods that move places moved the far place as `undefined`. `shift`'s
 walk already visits the far place and writes what it reads one place down, so
 after it `Object.keys` was `0, 1, 69999` — Node's keys — with `a[69999]` an
 own property holding `undefined`. The methods that read by name — `a[i]`, `in`,
-`Object.keys`, the descriptor,
-`indexOf`, `includes`, `for…in`, `slice`, `map`, `forEach`, `filter`, `find`,
-`reduce`, `join`, `toString` — were right, which is why the defect was not
-seen: no test read a far place through the iterator.
+`Object.keys`, the descriptor, `indexOf`, `includes`, `for…in`, `slice`, `map`,
+`forEach`, `filter`, `find`, `reduce`, `join`, `toString` — were right, which
+is why the defect was not seen: no test read a far place through the
+iterator.
 
 ## The change
 
@@ -138,16 +139,20 @@ keys).
 
 ## How it was verified
 
+The `main` of this section is the build of `main` at `2fb16a65`, the commit
+this branch merged when it was claimed. #1069 landed on `main` afterwards
+(`9ed249f7`), the branch merges it, and the targets below ran on that merge.
+
 - **The suite.** `make suite SUITE=an_arrays_far_place_is_read_by_every_reader`
   prints `1 suite(s) passed, each alone`. It holds 105 lines of answers that
   are Node's: the readers, the methods that move places, a hole among the
   elements beside a far place, two far places, a place in the dense gap, the
   place deleted or cut off by `length`, a far place with attributes of its
   own, an index on the prototype as well, and a plain object, which is
-untouched. With
-  `main`'s `JsValue.cpp`, `JsValue.hpp` and `JsOps.hpp` in place of this
-  phase's, the same suite fails on the assertion (`status 1`, signal 6): 43 of
-  the 105 lines are wrong there.
+  untouched. With the three files of `main` at `2fb16a65` (`JsValue.cpp`,
+  `JsValue.hpp`, `JsOps.hpp`) in place of this phase's, the same suite fails
+  on the assertion (`status 1`, signal 6): 43 of the 105 lines are wrong
+  there.
 - **A differential fuzzer**, kept in `/tmp` and not in the tree. It builds an
   array with a few elements, holes among them, up to three far places, a place
   in the dense gap, a length that may be shorter than a place, and sometimes
@@ -173,15 +178,15 @@ untouched. With
   b.splice(39, 1, 'A', 'B')` leaves `b.length` 40 where Node has 41. The
   other two are `unshift` on an array whose `length` is an entry of its own
   property map, which is the row "`push`, `pop`, `shift` and `unshift` leave
-  an array's `length` behind", filed under this one. Without a far
-  place the two builds answer alike on all 6,000 cases.
-- **The ten targets and the two document checks**, on the plain build at
-  `a1ddf7cb` plus this write-up: `make test` (981 suites, and 114 cross-origin
-  checks), `make conformance` (1973/1973), `make js-conformance` (1154/1158),
-  `make dom-conformance` (678/678), `make url-conformance` (1188/1188, setters
-  284/284), `make xml-conformance` (1718/1718), `make wpt` (9570/9824 in 190
-  files, 254 fail as listed), `make diff-trees`, `make diff-xml` (0 differ),
-  `python3 tools/ci/check_suites.py` and
+  an array's `length` behind", filed under this one. Without a far place the
+  two builds answer alike on all 6,000 cases.
+- **The ten targets and the two document checks**, on the plain build of the
+  merge `1616b860` with this write-up: `make test` (982 suites, and 114
+  cross-origin checks), `make conformance` (1973/1973), `make js-conformance`
+  (1154/1158), `make dom-conformance` (678/678), `make url-conformance`
+  (1188/1188, setters 284/284), `make xml-conformance` (1718/1718), `make wpt`
+  (9570/9824 in 190 files, 254 fail as listed), `make diff-trees`, `make
+  diff-xml` (0 differ), `python3 tools/ci/check_suites.py` and
   `python3 tools/ci/check_docs.py --base origin/main`. `make fuzz` wants the
   sanitizer build; its parts on the plain build (`fuzz_parser.py`,
   `fuzz_pipeline.py`, `fuzz_xml.py`, `fuzz-media`, `fuzz-color`,

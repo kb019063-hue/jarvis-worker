@@ -292,7 +292,17 @@ void setup_event(Iface& I) {
     I.getter("cancelable", [](Realm&) { return boolean(this_event().cancelable); });
     I.getter("composed", [](Realm&) { return boolean(this_event().composed); });
     I.getter("defaultPrevented", [](Realm&) { return boolean(this_event().canceled); });
-    I.getter("isTrusted", [](Realm&) { return boolean(this_event().trusted); });
+    // `isTrusted` is not a member of `Event.prototype`: DOM §2.2 makes it
+    // [LegacyUnforgeable], so it is an own accessor of every event and nothing
+    // is on the prototype. Chromium 158 answers
+    // `Object.getOwnPropertyDescriptor(Event.prototype, "isTrusted")` with
+    // undefined and `Object.getOwnPropertyNames(Event.prototype)` with 22
+    // names; this engine answered 23, one of them `isTrusted`, and finding
+    // 946 had already put the own accessor on each event. Two doors to one
+    // value is still one door too many: a script that asks the prototype gets
+    // `undefined` in the browser and a getter here, and a class that extends
+    // Event and reads `super.isTrusted` sees a value the browser does not
+    // offer (Phase 1050).
     I.getter("timeStamp", [](Realm&) { return num(this_event().time_stamp); });
     I.accessor("cancelBubble",
         [](Realm&) { return boolean(this_event().stop_propagation); },
@@ -370,6 +380,17 @@ void setup_event_class(Iface& I) {
     }
     const std::string name = cls->name;
     if (name == "UIEvent") {
+        // Two members of the browser's `UIEvent.prototype` that this engine
+        // did not have at all. Neither names a value the engine can make:
+        // `sourceCapabilities` is an `InputDeviceCapabilities` only an input
+        // event the browser itself dispatched carries, and `pseudoTarget` is
+        // Chromium's own handle on the element a pseudo-class was matched
+        // against. Chromium 158 answers `null` for both on a constructed
+        // event, so an event a page can build is what this answers too; the
+        // difference is that `'sourceCapabilities' in uiEvent` was false and
+        // is true (Phase 1050).
+        I.getter("pseudoTarget", [](Realm&) { return null(); });
+        I.getter("sourceCapabilities", [](Realm&) { return null(); });
         I.getter("which", [](Realm&) {
             EventState& state = this_event();
             if (JsValue* key_code = state.field("keyCode")) return *key_code;
@@ -394,6 +415,27 @@ void setup_event_class(Iface& I) {
         I.getter("y", [](Realm&) { return field_value("clientY"); });
         I.getter("offsetX", [](Realm&) { return field_value("clientX"); });
         I.getter("offsetY", [](Realm&) { return field_value("clientY"); });
+        // UI Events §3.5's two legacy aliases, which read the same
+        // `relatedTarget` from two sides: `fromElement` is the target the
+        // pointer left and `toElement` the one it entered. Measured on
+        // Chromium 158 with `relatedTarget: document.body`:
+        //   mouseover/click/mousemove -> from body, to null
+        //   mouseout                  -> from null, to body
+        //   no relatedTarget          -> both null
+        // so only `mouseout` answers `toElement`, and `fromElement` is the
+        // related target for every type but `mouseout` (Phase 1050).
+        I.getter("fromElement", [](Realm&) {
+            EventState& state = this_event();
+            if (state.type == "mouseout") return JsValue(null());
+            JsValue* related = state.field("relatedTarget");
+            return related && !related->is_nullish() ? *related : JsValue(null());
+        });
+        I.getter("toElement", [](Realm&) {
+            EventState& state = this_event();
+            if (state.type != "mouseout") return JsValue(null());
+            JsValue* related = state.field("relatedTarget");
+            return related && !related->is_nullish() ? *related : JsValue(null());
+        });
         I.method("getModifierState", 1, [](Realm&, Args args) {
             require_args(args, 1, "MouseEvent.getModifierState");
             return boolean(modifier_state(this_event(), to_str(args[0])));
@@ -423,6 +465,60 @@ void setup_event_class(Iface& I) {
         I.method("getModifierState", 1, [](Realm&, Args args) {
             require_args(args, 1, "KeyboardEvent.getModifierState");
             return boolean(modifier_state(this_event(), to_str(args[0])));
+        });
+    } else if (name == "MessageEvent") {
+        // HTML §10.2.8's two members this engine had neither of. The
+        // initialiser is the legacy path a page uses on an event it already
+        // has (`initEvent`'s cousin), and `userActivation` is a
+        // `UserActivation` on a message the browser dispatched itself and
+        // `null` on one a page built — measured on Chromium 158, which
+        // answers null for the constructed event and lists the name in
+        // `Object.getOwnPropertyNames(MessageEvent.prototype)` (Phase 1050).
+        I.getter("userActivation", [](Realm&) { return JsValue(null()); });
+        I.method("initMessageEvent", 1, [](Realm&, Args args) {
+            require_args(args, 1, "MessageEvent.initMessageEvent");
+            EventState& state = this_event();
+            if (state.dispatching) return undefined();
+            state.type = to_str(args[0]);
+            state.bubbles = to_bool(js_arg(args, 1));
+            state.cancelable = to_bool(js_arg(args, 2));
+            // Measured (Chromium 158): with no fourth argument `data` is
+            // null, not undefined; `origin` and `lastEventId` are the empty
+            // string; `source` is null; and `ports` is an empty list.
+            JsValue data = js_arg(args, 3);
+            state.set_field("data", data.is_undefined() ? JsValue(null()) : data);
+            JsValue origin = js_arg(args, 4);
+            state.set_field("origin", str(origin.is_undefined() ? std::string() : to_str(origin)));
+            JsValue last = js_arg(args, 5);
+            state.set_field("lastEventId", str(last.is_undefined() ? std::string() : to_str(last)));
+            JsValue source = js_arg(args, 6);
+            state.set_field("source", source.is_undefined() ? JsValue(null()) : source);
+            // `sequence<MessagePort>`, so an entry that is not a port is the
+            // browser's TypeError, not a value kept: the transfer list's own
+            // test for a port is the one this uses (JsOps.hpp,
+            // `MessagePortState`), because a port is made by the transfer
+            // list and by nothing a page can write.
+            std::vector<JsValue> ports;
+            JsValue list = js_arg(args, 7);
+            if (list.is_object_like() && !list.is_nullish()) {
+                const int32_t length = to_long(list.get_property("length"));
+                for (int32_t i = 0; i < length; ++i) {
+                    JsValue entry = list.get_property(std::to_string(i));
+                    std::shared_ptr<MessagePortState> port;
+                    if (entry.is_object_like() && entry.object_val && entry.object_val->exotic) {
+                        port = std::dynamic_pointer_cast<MessagePortState>(entry.object_val->exotic);
+                    }
+                    if (!port) {
+                        js_throw_type_error(
+                            "Failed to execute 'initMessageEvent' on 'MessageEvent': Failed to convert "
+                            "value to 'MessagePort'.");
+                    }
+                    ports.push_back(entry);
+                }
+            }
+            state.set_field("ports", JsValue::make_array(ports));
+            state.initialized = true;
+            return undefined();
         });
     } else if (name == "WheelEvent") {
         I.constant("DOM_DELTA_PIXEL", 0);

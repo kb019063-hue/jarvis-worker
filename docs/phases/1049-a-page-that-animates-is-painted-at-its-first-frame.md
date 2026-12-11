@@ -50,14 +50,18 @@ a 1 ms timer set after it: `b1 a5` for the browser's `a5 b1`.
    in `run_until_idle`. The paint path gives a page **one** frame; after that a
    frame callback is not pending work, so an endless animation stops keeping
    the loop alive, at the same frame on every machine.
-5. **`max_spinning`**: 250 ms of real time in which work that is always due at
-   once has to finish. It is the only limit that can stop a page that never
-   yields without cutting a page that waits by polling the clock, and it is
-   real time because the two are the same turn for turn. `--run-script` and
-   `--run-js` pass neither limit and behave as they did.
+5. **`max_turns_at_once`**: 40,000 turns of work that is always due at once.
+   It is the only limit that can stop a page that never yields without cutting
+   a page that waits by polling the clock, and it is counted, because a page
+   that ends must stop in the same place on every machine. 40,000 is an order
+   of magnitude above every finite shape either landing set has — 1,500
+   `MessageChannel` turns, 3,000 timeouts set at once, about 2,000 turns for a
+   30 ms poll. `--run-script` and `--run-js` pass neither limit and behave as
+   they did.
 6. **The lines on standard error say which limit ended the settle** — the wall
    limit as before, "the page was painted after N animation frame(s)", or "the
-   callbacks were cut off after 250 ms of work that was always due at once".
+   callbacks were cut off after 40000 turns of work that was always due at
+   once".
    `tools/bench/bench_pages.py` reads them apart: a wall stop is still a page
    that was not opened and gets no ratio; a cut-off gets its ratio and is named
    under the table.
@@ -93,10 +97,11 @@ this 19 of 22.
 
 **The endless shapes.** A page that logs and re-arms a zero-delay timeout
 forever: `main` stops it at the 10 s wall limit (5.6–6.0 s on this machine,
-10.15 s on the one that measured finding 1030); this phase stops it after
-**0.58–0.70 s** — 250 ms of spinning, then 600 KB of log to build, dump and
-paint — and says so. Its picture is not reproducible, and cannot be: no count
-separates it from a page that waits 30 ms by polling.
+10.15 s on the one that measured finding 1030); this phase stops it at
+**40,001 turns, in 1.5 s** — the same answer in every run — and says so. A page
+whose animation frame burns 1 ms was already fine on `main` (the frame re-arms
+15 ms into the future); the one that was not is a frame that outlives its
+interval.
 
 **The pages of `make bench-pages`**, medians of three interleaved runs on this
 tree, Chromium 158.0.0, 800×600:
@@ -125,8 +130,10 @@ Chromium's number is mostly its own start-up (warm median 160.2 ms).
 
 A page that animates is timed to its first frame and no further: there is no
 steady-state measurement (frames per second, the cost of one more frame) and no
-flag for a number of frames. An endless page's cut is real time, so its picture
-is not reproducible. A picture's `load` before the budget, a timer beyond the
+flag for a number of frames. The turn limit is a guess at where an endless page
+should stop: a finite page that needed more than 40,000 turns of always-due
+work would be cut by it, and nothing in the engine can tell that page from one
+that never ends. A picture's `load` before the budget, a timer beyond the
 budget, and a second frame are still not waited for — on `main` as here. A
 per-stage split (parse, style, layout, paint, PNG) would say where a page's
 milliseconds go. There is no CI gate on the ratios.
@@ -145,5 +152,5 @@ reached, the animation not run further: hextris"; three runs write one PNG.
 checks the limits and the timer order without an engine: one frame whatever the
 machine, zero-delay work behind that frame kept, a chain of 1,500 turns
 finished, a poll of the clock in zero-delay timeouts finished, an endless chain
-cut well before the wall limit at more than 1,024 turns, a 100 ms timer not
-run, and `a5 b1`, `b0 a10`, `c a b`.
+cut at exactly the turn it was given, well before the wall limit, a 100 ms
+timer not run, and `a5 b1`, `b0 a10`, `c a b`.

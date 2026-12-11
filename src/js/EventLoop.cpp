@@ -398,7 +398,7 @@ void EventLoop::wait_for_work(bool allow_skip) {
 size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_callbacks,
                                  std::chrono::milliseconds wall_limit,
                                  std::optional<size_t> max_frames,
-                                 std::optional<std::chrono::milliseconds> max_spinning) {
+                                 std::optional<size_t> max_turns_at_once) {
     // What the budget is charged for: the loop time this call has skipped,
     // and nothing else. Real time a callback spends is not settle time -- a
     // 38 ms frame must not eat the 16 ms a page gets to settle -- which is
@@ -408,7 +408,7 @@ size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_ca
     const auto wall_deadline = std::chrono::steady_clock::now() + wall_limit;
     size_t executed = 0;
     const size_t frames_before = animation_frames_run();
-    std::optional<std::chrono::steady_clock::time_point> spinning_since;
+    size_t turns_at_once = 0;      // turns that ran without the loop waiting at all
     while (executed < max_callbacks && std::chrono::steady_clock::now() < wall_deadline) {
         executed += tick(now());
         // The page has had the frames it was given: a requestAnimationFrame
@@ -423,16 +423,14 @@ size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_ca
         if (!wait) break;
         if (wait->count() <= 0) {
             // Work is due at once, and always will be if the page only ever
-            // re-arms itself that way. A count cannot tell that page from one
-            // that waits for the clock in a loop of zero timeouts, so this is
-            // real time -- but it bounds a page that never ends, not the
-            // settle of one that does.
-            const auto spin_began = spinning_since.value_or(std::chrono::steady_clock::now());
-            spinning_since = spin_began;
-            if (max_spinning && std::chrono::steady_clock::now() - spin_began >= *max_spinning) break;
+            // re-arms itself that way. Counted, so an endless page stops at
+            // the same turn on every machine; far above what any page that
+            // ends needs, because a page that waits for the clock in a loop
+            // of zero-delay timeouts is finite (finding 1049).
+            if (max_turns_at_once && ++turns_at_once > *max_turns_at_once) break;
             continue;                                    // more work is due right now
         }
-        spinning_since.reset();
+        turns_at_once = 0;
         const auto spent = clock_skew() - skew_at_start;
         if (spent + *wait > budget) break;               // the next timer lies beyond the budget
         skip_time(*wait);

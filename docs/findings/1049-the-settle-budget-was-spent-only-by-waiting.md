@@ -60,19 +60,21 @@ apart. The paint path gives a page one animation frame; after that a frame
 callback is not pending work, so an endless animation stops keeping the loop
 alive. This is a count, so it is the same place on every machine.
 
-**What never yields is stopped by the clock.** A page that only ever re-arms
-itself at zero delay still runs, and nothing counted can tell it from a page
-that waits 30 ms by asking the clock — the first is endless, the second is
-finite, and the two look identical turn for turn. So the paint path also gives
-a page **250 ms of real time** in which its always-due work has to finish, and
-an endless page stops there. The price is stated plainly: an endless page is
-not cut at a machine-independent turn, and its picture is not the same on every
-machine. A page that ends is unaffected — every page in both landing sets
-settles inside 60 ms of process time, and the longest chain either set has is
-1,500 turns, about 1 ms of turns here.
+**What never yields is stopped by a count that is far above any page that
+ends.** A page that only ever re-arms itself at zero delay still runs, and
+nothing can tell it from a page that waits 30 ms by asking the clock — the
+first is endless, the second is finite, and turn for turn they are the same
+page. So the paint path gives a page **40,000 turns** of always-due work, and
+an endless page stops there. Counted, so the place is the same on every
+machine and the page's picture is too. The count is set by what finite pages
+need: the longest chain either landing set has is 1,500 turns, a poll of 30 ms
+in zero timeouts is about 2,000 turns, three thousand timeouts set at once is
+3,000, and 40,000 is an order of magnitude above all of them — so a page that
+ends cannot reach it, whatever the machine does, while an endless page reaches
+it in a second and a half.
 
 Three lines on standard error say which limit ended a settle (wall, frames,
-spinning), and `tools/bench/bench_pages.py` reads them apart.
+turns), and `tools/bench/bench_pages.py` reads them apart.
 
 ## What it is worth
 
@@ -91,17 +93,19 @@ budget, a second animation frame), and no page whose answer varies between
 runs. As pictures, three runs each: `main` 18 of 22, this 19 of 22.
 
 **The endless page**: a page that logs and re-arms a zero-delay timeout forever
-is cut after **0.58–0.70 s** (250 ms of spinning, then 600 KB of log to build,
-dump and paint), where `main` stops at the 10 s wall limit — 5.6–6.0 s on this
-machine, 10.15 s on the slower one that measured finding 1030.
+is cut at **40,001 turns in 1.5 s**, the same answer in every run (1.4 MB of
+log to build, dump and paint), where `main` stops at the 10 s wall limit —
+5.6–6.0 s on this machine, 10.15 s on the slower one that measured finding
+1030.
 
 ## What it does not fix
 
 A picture's `load` before the budget, a 100 ms timer, and a second animation
 frame are still not waited for — on `main` as here. Steady-state animation is
-not measured, and there is no flag that asks for a number of frames. An endless
-page's picture is still not reproducible: no count can separate it from a page
-that waits by polling, so the cut is made on real time.
+not measured, and there is no flag that asks for a number of frames. The turn
+limit is a guess at where an endless page should stop — a finite page that
+needed more than 40,000 turns of always-due work before it ended would be cut
+by it, and nothing in the engine can tell that page from one that never ends.
 
 ## Reproduce
 
@@ -118,6 +122,6 @@ limit. The suite
 `tests/suites/1049-a-page-that-animates-is-painted-at-its-first-frame.cpp`
 holds the limits and the timer order without an engine: one frame per run,
 zero-delay work behind that frame kept, a chain of 1,500 turns finished, a poll
-of the clock in zero timeouts finished, an endless chain cut well before the
-wall limit at more than 1,024 turns, a 100 ms timer not run, `a5 b1`, `b0 a10`
-and `c a b`.
+of the clock in zero timeouts finished, an endless chain cut at exactly the
+turn it was given, well before the wall limit, a 100 ms timer not run, `a5 b1`,
+`b0 a10` and `c a b`.

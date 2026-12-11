@@ -3061,6 +3061,18 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         if (fragment.box && fragment.box->style && fragment.box->style->is_inline_block()) {
             return inline_block_baseline(*fragment.box);
         }
+        // A replaced inline box — an image — sits on the baseline at its
+        // **bottom margin edge** (CSS 2.1 §10.8.1), which is what Chromium
+        // does: a 7.5 high picture on a 20 high line is 2.5 down from its top
+        // instead of 1.25, the centered place the lift for a box with no
+        // baseline gave it.
+        if (fragment.box && fragment.box->box_type == BoxType::ImageNode) {
+            // `rect.height` is the picture's margin box: the fragment rect holds
+            // the content box and its edges were added when it was placed, so
+            // adding the bottom margin again put a `margin: 5px` picture 5 too
+            // low and made a 200 by 24 block 200 by 29.46.
+            return fragment.rect.height;
+        }
         if (fragment.is_text && fragment.style) {
             // A `font-size: 0` text fragment has no ink and no baseline of its
             // own: substituting a 16px face for it gave a line holding a 7.5

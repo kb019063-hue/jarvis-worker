@@ -145,10 +145,10 @@ TEST(the_font_shorthand_sets_nineteen_longhands) {
     {
         // A system font: five keywords both references take as the whole
         // value (`status` both refuse), nineteen longhands, and the shorthand
-        // reads and writes back as the keyword. The longhands the shorthand
-        // does not spell answer "" and the six it cannot spell answer their
-        // resets — jsdom 31's split of the same nineteen (Chromium 158
-        // answers "" for the six too, which no lane can grade).
+        // reads and writes back as the keyword. Every longhand the shorthand does not spell out answers "" --
+        // the six implicit resets answer "" too (Chromium 158 and main both
+        // read that; jsdom 31 writes the resets, a split no lane grades and
+        // the mend of 1032 reverses).
         const std::string body =
             "var e = document.createElement('div'); document.body.appendChild(e);"
             " var out = [];"
@@ -167,7 +167,7 @@ TEST(the_font_shorthand_sets_nineteen_longhands) {
         assert(ask(body) ==
                "menu:19:[menu] caption:19:[caption] icon:19:[icon] status:0:[] "
                "message-box:19:[message-box] small-caption:19:[small-caption] -webkit-control:0:[] "
-               "family=[] kerning=[auto] ct=[font: caption;]");
+               "family=[] kerning=[] ct=[font: caption;]");
     }
     {
         // What is refused whole: a size with no family, a prefix with no
@@ -229,5 +229,201 @@ TEST(the_font_shorthand_sets_nineteen_longhands) {
             " + ' stretch=[' + s.style.getPropertyValue('font-stretch') + ']'"
             " + ' width=[' + s.style.getPropertyValue('font-width') + ']';";
         assert(ask(body) == "fam=[\"My Font\", serif] stretch=[normal] width=[]");
+    }
+
+    {
+        // The mend of 1032, from the landing sieve's own page: the variant
+        // vocabulary §6.11 names (`common-ligatures` and the four words the
+        // first pass had dropped), the functionals as bare names (`stylistic(a)`
+        // is not `stylistic`), `historical-forms` last within its longhand,
+        // and two words of one conflict group refused (`lining-nums
+        // oldstyle-nums`), two of different groups kept (`ordinal
+        // slashed-zero`).
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " var out = [];"
+            " var vals = ['common-ligatures','discretionary-ligatures','historical-ligatures',"
+            " 'contextual','no-contextual','common-ligatures small-caps ordinal jis78 sub',"
+            " 'stylistic(a)','styleset(a, b)','character-variant(a)','swash(a)','ornaments(a)',"
+            " 'annotation(a)','historical-forms stylistic(a)','ordinal slashed-zero',"
+            " 'tabular-nums oldstyle-nums','jis78 ruby'];"
+            " for (var i = 0; i < vals.length; i++) {"
+            "   var d = document.createElement('div'); document.body.appendChild(d);"
+            "   d.style.setProperty('font-variant', vals[i]);"
+            "   out.push(vals[i] + '=>' + d.style.getPropertyValue('font-variant')); }"
+            " return out.join(' | ');";
+        assert(ask(body) ==
+               "common-ligatures=>common-ligatures | "
+               "discretionary-ligatures=>discretionary-ligatures | "
+               "historical-ligatures=>historical-ligatures | contextual=>contextual | "
+               "no-contextual=>no-contextual | "
+               "common-ligatures small-caps ordinal jis78 sub=>"
+               "common-ligatures small-caps ordinal jis78 sub | stylistic(a)=>stylistic(a) | "
+               "styleset(a, b)=>styleset(a, b) | character-variant(a)=>character-variant(a) | "
+               "swash(a)=>swash(a) | ornaments(a)=>ornaments(a) | annotation(a)=>annotation(a) | "
+               "historical-forms stylistic(a)=>stylistic(a) historical-forms | "
+               "ordinal slashed-zero=>ordinal slashed-zero | "
+               "tabular-nums oldstyle-nums=>tabular-nums oldstyle-nums | jis78 ruby=>jis78 ruby");
+    }
+    {
+        // What a conflict refuses: `normal` beside anything, `none` beside
+        // anything, one word twice, two words of a conflict group, the two
+        // emoji forms together, and a word no longhand names. Each refusal
+        // declares nothing at all.
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " var out = [];"
+            " var vals = ['normal small-caps','none small-caps','small-caps small-caps',"
+            " 'lining-nums oldstyle-nums','jis78 jis83','text emoji','small-caps nonsense',"
+            " 'common-ligatures common-ligatures'];"
+            " for (var i = 0; i < vals.length; i++) {"
+            "   var d = document.createElement('div'); document.body.appendChild(d);"
+            "   d.style.setProperty('font-variant', vals[i]);"
+            "   out.push(vals[i] + '=>[' + d.style.getPropertyValue('font-variant') + ']'"
+            "     + ' len=' + d.style.length); }"
+            " return out.join(' | ');";
+        assert(ask(body) ==
+               "normal small-caps=>[] len=0 | none small-caps=>[] len=0 | "
+               "small-caps small-caps=>[] len=0 | lining-nums oldstyle-nums=>[] len=0 | "
+               "jis78 jis83=>[] len=0 | text emoji=>[] len=0 | small-caps nonsense=>[] len=0 | "
+               "common-ligatures common-ligatures=>[] len=0");
+    }
+    {
+        // The longhands round-trip the same words, and their cssText keeps
+        // each longhand's own input order.
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " e.style.setProperty('font-variant-ligatures', 'common-ligatures');"
+            " e.style.setProperty('font-variant-numeric', 'ordinal slashed-zero');"
+            " e.style.setProperty('font-variant-east-asian', 'jis78 full-width ruby');"
+            " return e.style.getPropertyValue('font-variant-ligatures') + ' '"
+            "  + e.style.getPropertyValue('font-variant-numeric') + ' '"
+            "  + e.style.getPropertyValue('font-variant-east-asian') + ' ' + e.style.cssText;";
+        assert(ask(body) ==
+               "common-ligatures ordinal slashed-zero jis78 full-width ruby "
+               "font-variant-ligatures: common-ligatures; "
+               "font-variant-numeric: ordinal slashed-zero; "
+               "font-variant-east-asian: jis78 full-width ruby;");
+    }
+    {
+        // The family slot: a run of custom idents may itself BE `bold`,
+        // `italic` or `small-caps` (`font: 12px bold` is family `bold`), but
+        // a bare CSS-wide keyword or `default`, a digit-leading ident, `#`,
+        // an empty list item, a percentage ahead of the size (a `%` is not a
+        // weight) and a doubled prefix slot each refuse the whole `font`.
+        // `status-bar` is the sixth system font (`status` refuses).
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " var out = [];"
+            " var vals = ['12px bold','12px italic','12px small-caps','12px serif italic',"
+            " '12px default','12px inherit','12px 1serif','12px #abc','12px serif,','12px,serif',"
+            " '75% 12px serif','50% 12px serif','bold bold 12px serif','italic italic 12px serif',"
+            " 'small-caps small-caps 12px serif','status-bar','status'];"
+            " for (var i = 0; i < vals.length; i++) {"
+            "   var d = document.createElement('div'); document.body.appendChild(d);"
+            "   d.style.setProperty('font', vals[i]);"
+            "   out.push(vals[i] + '=>[' + d.style.getPropertyValue('font') + ']'"
+            "     + ' len=' + d.style.length); }"
+            " return out.join(' | ');";
+        assert(ask(body) ==
+               "12px bold=>[12px bold] len=19 | 12px italic=>[12px italic] len=19 | "
+               "12px small-caps=>[12px small-caps] len=19 | 12px serif italic=>[] len=0 | "
+               "12px default=>[] len=0 | 12px inherit=>[] len=0 | 12px 1serif=>[] len=0 | "
+               "12px #abc=>[] len=0 | 12px serif,=>[] len=0 | 12px,serif=>[] len=0 | "
+               "75% 12px serif=>[] len=0 | 50% 12px serif=>[] len=0 | "
+               "bold bold 12px serif=>[] len=0 | italic italic 12px serif=>[] len=0 | "
+               "small-caps small-caps 12px serif=>[] len=0 | status-bar=>[status-bar] len=19 | "
+               "status=>[] len=0");
+    }
+    {
+        // The computed `font-stretch` is a percentage (CSS Fonts 4 maps the
+        // nine keywords at computed-value time: `condensed` is `75%`,
+        // `ultra-expanded` `200%`), while the `font` aggregate keeps the
+        // keyword and the declared stretch reads it back as one.
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " e.style.setProperty('font', 'condensed 12px serif');"
+            " var s = e.style.getPropertyValue('font') + ' ' + e.style.getPropertyValue('font-stretch');"
+            " var g = document.createElement('div'); document.body.appendChild(g);"
+            " g.setAttribute('style', 'font: condensed 12px serif');"
+            " var cs = getComputedStyle(g);"
+            " var h = document.createElement('div'); document.body.appendChild(h);"
+            " h.setAttribute('style', 'font-variant-numeric: tabular-nums; font-stretch: ultra-expanded');"
+            " var ch = getComputedStyle(h);"
+            " return s + ' | ' + cs.getPropertyValue('font') + ' ' + cs.getPropertyValue('font-stretch')"
+            "  + ' | ' + ch.getPropertyValue('font-stretch');";
+        assert(ask(body) ==
+               "condensed 12px serif condensed | condensed 12px serif 75% | 200%");
+    }
+    {
+        // `font-variation-settings`: `normal`, or a four-character tag and
+        // its number per item, tags repeatable. A bare tag, an unquoted tag,
+        // a three-character tag and `nonsense` refuse the value.
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " var out = [];"
+            " var vals = ['normal','\"wght\" 500.5','\"wght\" -1','\"wght\" 500, \"wght\" 600',"
+            " '\"wght\"','wght 500','\"wgh\" 500','nonsense'];"
+            " for (var i = 0; i < vals.length; i++) {"
+            "   var d = document.createElement('div'); document.body.appendChild(d);"
+            "   d.style.setProperty('font-variation-settings', vals[i]);"
+            "   out.push(vals[i] + '=>[' + d.style.getPropertyValue('font-variation-settings') + ']'"
+            "     + ' len=' + d.style.length); }"
+            " return out.join(' | ');";
+        assert(ask(body) ==
+               "normal=>[normal] len=1 | \"wght\" 500.5=>[\"wght\" 500.5] len=1 | "
+               "\"wght\" -1=>[\"wght\" -1] len=1 | "
+               "\"wght\" 500, \"wght\" 600=>[\"wght\" 500, \"wght\" 600] len=1 | "
+               "\"wght\"=>[] len=0 | wght 500=>[] len=0 | \"wgh\" 500=>[] len=0 | "
+               "nonsense=>[] len=0");
+    }
+    {
+        // `font-language-override`: `normal`, or a string of at most three
+        // characters trimmed to the canonical quote (`"ENG "` is `"ENG"`).
+        // `TRK` unquoted and `"ENGLISH"` refuse the value.
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " var out = [];"
+            " var vals = ['normal','\"E\"','\"ENG \"','\"ENGLISH\"','TRK'];"
+            " for (var i = 0; i < vals.length; i++) {"
+            "   var d = document.createElement('div'); document.body.appendChild(d);"
+            "   d.style.setProperty('font-language-override', vals[i]);"
+            "   out.push(vals[i] + '=>[' + d.style.getPropertyValue('font-language-override') + ']'"
+            "     + ' len=' + d.style.length); }"
+            " return out.join(' | ');";
+        assert(ask(body) ==
+               "normal=>[normal] len=1 | \"E\"=>[\"E\"] len=1 | "
+               "\"ENG \"=>[\"ENG\"] len=1 | \"ENGLISH\"=>[] len=0 | TRK=>[] len=0");
+    }
+    {
+        // The system font's own-name read holds only while every longhand it
+        // would cover is undeclared: a `!important` longhand beside it and
+        // `font` answers `""`. A `setProperty` of the shorthand replaces the
+        // covered longhands even at `!important` (the cssText is the
+        // shorthand alone); a `removeProperty` of one of the nineteen leaves
+        // no expressible `font` and the read is `""`.
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " e.setAttribute('style', 'font-family: monospace !important; font-size: 30px; font: menu');"
+            " var blocked = e.style.getPropertyValue('font');"
+            " var g = document.createElement('div'); document.body.appendChild(g);"
+            " g.setAttribute('style', 'font-family: monospace !important; font-size: 30px;');"
+            " g.style.setProperty('font', '12px italic');"
+            " var replaced = g.style.getPropertyValue('font') + ' [' + g.style.cssText + ']';"
+            " var h = document.createElement('div'); document.body.appendChild(h);"
+            " h.setAttribute('style', 'font: italic 700 20px/2 serif;');"
+            " h.style.removeProperty('font-size');"
+            " return '[' + blocked + '] ' + replaced + ' [' + h.style.getPropertyValue('font') + ']';";
+        assert(ask(body) == "[] 12px italic [font: 12px italic;] []");
+    }
+    {
+        // A system font's block: the shorthand reads back as its keyword and
+        // the longhand it would have set is empty (`font-size` `""`).
+        const std::string body =
+            "var e = document.createElement('div'); document.body.appendChild(e);"
+            " e.setAttribute('style', 'font-size: 20px; font: caption');"
+            " return 'font=[' + e.style.getPropertyValue('font') + '] size=['"
+            "  + e.style.getPropertyValue('font-size') + ']';";
+        assert(ask(body) == "font=[caption] size=[]");
     }
 }

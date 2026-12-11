@@ -29,10 +29,11 @@ size [/ line-height] family`, and collapses into one `font` cssText line
 only when the whole block is expressible in §6.2's grammar (the variant slot
 takes `normal` or `small-caps` only) and the implicit longhands sit at their
 resets. Otherwise the cssText writes the nineteen lines. A system font
-(keyword) keeps the keyword as `font`'s own value, answers `""` for the
-sixteen longhands the shorthand does not spell and the reset values for the
-six it cannot (jsdom's split; Chromium answers `""` for those six too — not
-gradeable, pinned in the suite).
+(keyword) keeps the keyword as `font`'s own value while every longhand it
+would cover is undeclared, and answers `""` for all nineteen — the six
+implicit resets included (Chromium 158's and main's shape, which the
+landing sieve grades; jsdom 31 writes the resets there, a split no lane
+grades and the mend reversed in the suite).
 
 ## Refused, and the two splits
 
@@ -42,6 +43,47 @@ answers them: the stretch longhand is named `font-stretch` (jsdom calls it
 `font-width`), and a quoted family is written back quoted (Chromium's
 answer; jsdom drops the quotes). `-webkit-control` is Blink's system font
 alone (this engine, like jsdom, refuses it).
+
+## The mend (the landing sieve's page)
+
+The landing sent the phase back with its own grader page (a generator over
+every `font` longhand, every value of each grammar and every non-value,
+through the attribute, `setProperty`, the setter, `cssText =` and a rule):
+275 of 873 declarations lost 760 of 20,970 lines on main's own numbers.
+The mend holds these laws, each read off the browser's answers:
+
+- The variant vocabulary is §6.11's whole: `common-ligatures`,
+  `discretionary-ligatures`, `historical-ligatures`, `contextual` and
+  `no-contextual` join the ten the first pass had; `stylistic(a)` and the
+  other five functionals match only as functionals; `normal` stands alone
+  and beside anything refuses the value. Two words of one conflict group
+  (`lining-nums oldstyle-nums`, `jis78 jis83`, `sub super`, `text emoji`)
+  refuse; two of different groups (`ordinal slashed-zero`,
+  `jis78 full-width ruby`) keep their input order within the longhand, with
+  `historical-forms` serialized last of the alternates.
+- A refusal declares NOTHING: `font: 12px inherit`, `font: 12px default`,
+  `font: 75% 12px serif` (a `%` is not a weight), `font: bold bold 12px
+  serif` (one fill per prefix slot), `font: 12px serif italic` (a generic
+  family takes no words beside it), `font: 12px serif,` and `font: 12px
+  #abc` leave the block empty. The family slot is a family list all the
+  same: `font: 12px bold` is family `bold` (custom idents may be words like
+  `bold`, `italic`, `small-caps`).
+- The system marker is expressible only while its block is the system
+  font's own: `font-family: monospace !important` beside `font: menu` reads
+  `""`, and `setProperty('font', ...)` replaces covered longhands even at
+  `!important` (the cssText is the shorthand alone). `status-bar` is the
+  sixth system font.
+- The computed `font-stretch` is a percentage (CSS Fonts 4 maps the nine
+  keywords: `condensed` `75%`, `ultra-expanded` `200%`, …), while the
+  `font` aggregate keeps the keyword (`condensed 12px serif` computes to
+  `condensed 12px serif` with `font-stretch` `75%`).
+- `font-variation-settings` is `normal` or `[ "<four chars>" <number> ]#`
+  (tags repeat: `"wght" 500, "wght" 600`); `font-language-override` is
+  `normal` or a string of at most three characters, trimmed to `"ENG"`.
+
+The trial (`tools/watch/try.sh` over the page) reports 20,970 lines, main
+differing on 11,903, the branch on 4,611, mending 7,292 of main's 6,137
+surviving lines and losing none.
 
 ## The evidence
 

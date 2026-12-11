@@ -30,4 +30,6 @@ no index puts the rule last, where Chromium puts it first.
 Phase 928's own row says that it reports the wrong place of an `@import`
 and keeps the loading of a valid one out. This is the rest.
 
-**Still open:** all of it.
+**Still open:** all of it but the position of a rule with no index.
+
+**Done in Phase 1075:** an `insertRule` with no index inserts at 0 (CSSOM); the item of the table that has no index (`p { color: red }`, `insertRule('q { color: blue }')`) now returns 0 and `q` is first, as in Chromium 158 and jsdom 31. See [phase 1075](../phases/1075-insert-rule-without-an-index-goes-first.md). Still open: `@import`, `@namespace` and `@layer` statements in `cssRules`, the `insertRule` of them, and `@supports` (a rule kind the sheet does not hold yet).

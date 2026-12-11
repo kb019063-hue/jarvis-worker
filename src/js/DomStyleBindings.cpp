@@ -11471,7 +11471,9 @@ void setup_style_sheet(Iface& I) {
         require_args(args, 1, "CSSStyleSheet.insertRule");
         SheetState& state = this_state<SheetState>("CSSStyleSheet");
         const std::string text = trim(to_str(args[0]));
-        std::size_t index = state.sheet->rules.size();
+        // CSSOM: the index is optional and defaults to 0, so a rule with no
+        // index goes first, as Chromium 158 and jsdom 31 put it (Phase 1075).
+        std::size_t index = 0;
         if (args.size() > 1 && !args[1].is_undefined()) index = to_ulong(args[1]);
         if (index > state.sheet->rules.size()) {
             throw_dom(realm, "IndexSizeError",

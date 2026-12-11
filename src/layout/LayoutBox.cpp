@@ -845,9 +845,18 @@ bool LayoutBox::establishes_ifc() const {
     if (children.empty()) return false;
     bool has_inline_content = false;
     for (const auto& child : children) {
-        // Out-of-flow children do not take part in inline flow, and floats are
-        // handled by the formatting context itself.
-        if (child->style->is_out_of_flow() || child->style->is_floated()) continue;
+        // Out-of-flow children do not take part in line breaking, but an
+        // inline-level one still needs an inline formatting context to locate
+        // its hypothetical line position (including any float intrusion), even
+        // when it is the only inline child. Floats are handled by the context
+        // itself; a block-level out-of-flow child alone does not make an IFC.
+        if (child->style->is_out_of_flow()) {
+            if (child->style->out_of_flow_was_inline_level) {
+                has_inline_content = true;
+            }
+            continue;
+        }
+        if (child->style->is_floated()) continue;
         // display: inline-block participates as an atomic inline-level box in
         // its parent's inline formatting context (CSS 2.1 §9.2.2.1).
         if (child->style->is_inline_block()) {
@@ -900,6 +909,30 @@ void LayoutBox::layout_block(float containing_width) {
 
     if (establishes_ifc()) {
         layout_inline_formatting_context(containing_width);
+
+        // Inline formatting contexts return before the ordinary block-height
+        // path below. Apply its min/max constraints here too, including when
+        // the only child is an empty inline box or an out-of-flow marker and
+        // the inline pass produced no line boxes. Otherwise `min-height` is
+        // silently lost and the following block moves up by that amount.
+        const float ifc_v_padding_border = dimensions.border.top + dimensions.border.bottom +
+                                           dimensions.padding.top + dimensions.padding.bottom;
+        // The minimum wins if the specified minimum exceeds the maximum.
+        // Clamp to max-height first, then min-height, matching the ordinary
+        // block path and CSS's over-constrained min/max rule.
+        if (s.max_height >= 0.0f) {
+            const float max_h = (s.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, s.max_height - ifc_v_padding_border)
+                                    : s.max_height;
+            dimensions.content.height = std::min(dimensions.content.height, max_h);
+        }
+        if (s.min_height >= 0.0f) {
+            const float min_h = (s.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, s.min_height - ifc_v_padding_border)
+                                    : s.min_height;
+            dimensions.content.height = std::max(dimensions.content.height, min_h);
+        }
+
         // An element with only empty inline children that produce no line boxes
         // (e.g. `<div><span></span></div>`) still self-collapses per CSS 2.1 §8.3.1.
         if (can_self_collapse_base && line_boxes.empty() && dimensions.content.height <= 0.0f) {
@@ -1055,6 +1088,7 @@ void LayoutBox::layout_block(float containing_width) {
             // origin because a box inside an absolutely positioned box is placed
             // before that box's own children are laid out, so the parent moves
             // after the record is made.
+            child->static_offset_x = 0.0f;
             child->static_offset_y = y_cursor + pending_margin.value();
             continue; // Handled in out-of-flow pass
         }
@@ -1123,8 +1157,8 @@ void LayoutBox::layout_block(float containing_width) {
             est_border_top = clear_to;
         }
         child->inherited_bands_offset_y =
-            (has_floats ? 0.0f : inherited_bands_offset_y) + est_border_top +
-            cs.border_width.top + cs.padding.top;
+            ((has_floats || s.is_out_of_flow()) ? 0.0f : inherited_bands_offset_y) +
+            est_border_top + cs.border_width.top + cs.padding.top;
 
         child->layout(dimensions.content.width, definite_height);
 
@@ -1308,15 +1342,17 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.height = std::max(dimensions.content.height, std::max(0.0f, lowest_float));
     }
 
-    if (s.min_height >= 0.0f) {
-        float min_h = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_height - v_padding_border) : s.min_height;
-        dimensions.content.height = std::max(dimensions.content.height, min_h);
-    }
+    // As for inline formatting contexts above, min-height wins when it is
+    // larger than max-height: apply the maximum first and the minimum last.
     if (s.max_height >= 0.0f) {
         float max_h = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_height - v_padding_border) : s.max_height;
         dimensions.content.height = std::min(dimensions.content.height, max_h);
+    }
+    if (s.min_height >= 0.0f) {
+        float min_h = (s.box_sizing == BoxSizing::BorderBox) ?
+            std::max(0.0f, s.min_height - v_padding_border) : s.min_height;
+        dimensions.content.height = std::max(dimensions.content.height, min_h);
     }
 }
 
@@ -2686,7 +2722,7 @@ void LayoutBox::layout_text(float containing_width) {
 }
 
 struct InlineItem {
-    enum class Type { Text, Space, LineBreak };
+    enum class Type { Text, Space, LineBreak, OutOfFlow, BlockOutOfFlow };
     Type type{Type::Text};
     std::string text;
     float width{0.0f};
@@ -2696,6 +2732,11 @@ struct InlineItem {
     std::shared_ptr<LayoutBox> source_box;
     std::vector<Color> ancestor_backgrounds;
 };
+
+static bool is_out_of_flow_item(const InlineItem& item) {
+    return item.type == InlineItem::Type::OutOfFlow ||
+           item.type == InlineItem::Type::BlockOutOfFlow;
+}
 
 using InlineOverrideCache = std::unordered_map<
     const ComputedStyle*,
@@ -2710,7 +2751,21 @@ static void collect_items(
 ) {
     if (!box) return;
     if (stack_is_exhausted()) return;   // inline boxes nested too deeply to follow
-    if (box->style->is_out_of_flow() || box->style->is_floated()) return;
+    if (box->style->is_floated()) return;
+    if (box->style->is_out_of_flow()) {
+        // Keep both outside levels as zero-width markers so whitespace
+        // collapsing and the inline run see the original source order. An
+        // inline-level box uses the aligned line pen; a block-level box uses
+        // the block-start edge and, when inline content precedes it on this
+        // line, the line's block-end for its static point.
+        InlineItem marker;
+        marker.type = box->style->out_of_flow_was_inline_level
+                          ? InlineItem::Type::OutOfFlow
+                          : InlineItem::Type::BlockOutOfFlow;
+        marker.source_box = box;
+        items.push_back(std::move(marker));
+        return;
+    }
 
     if (box->box_type == BoxType::TextNode) {
         const SharedComputedStyle& effective_style = box->style;
@@ -2762,8 +2817,13 @@ static void collect_items(
                            (!preserve_newlines || (str[i] != '\n' && str[i] != '\r'))) {
                         ++i;
                     }
-                    if (!items.empty() && items.back().type == InlineItem::Type::Space &&
-                        !items.back().preserve_space) {
+                    const auto previous_in_flow = std::find_if(
+                        items.rbegin(), items.rend(), [](const InlineItem& candidate) {
+                            return !is_out_of_flow_item(candidate);
+                        });
+                    if (previous_in_flow != items.rend() &&
+                        previous_in_flow->type == InlineItem::Type::Space &&
+                        !previous_in_flow->preserve_space) {
                         continue;
                     }
                     InlineItem item;
@@ -2839,8 +2899,17 @@ static void collect_items(
         for (const auto& ch : box->children) {
             collect_items(ch, items, override_cache, available_width, para_style);
         }
+        const auto first_new_item = items.begin() + initial_count;
+        const bool has_in_flow_content = std::any_of(
+            first_new_item, items.end(), [](const InlineItem& item) {
+                return !is_out_of_flow_item(item);
+            });
+        const bool has_out_of_flow_markers = std::any_of(
+            first_new_item, items.end(), [](const InlineItem& item) {
+                return is_out_of_flow_item(item);
+            });
 
-        if (items.size() > initial_count) {
+        if (has_in_flow_content) {
             // An enclosing inline box (including an inline `<body>`, whose
             // background Chromium paints on its line fragments in addition to
             // propagating it to the canvas) paints BEHIND any descendant inline
@@ -2852,6 +2921,7 @@ static void collect_items(
                 const ComputedStyle* inline_key = box->style.get();
                 auto& inner_cache = override_cache[inline_key];
                 for (size_t idx = initial_count; idx < items.size(); ++idx) {
+                    if (is_out_of_flow_item(items[idx])) continue;
                     // Do not paint the outer inline span's background/border over
                     // an atomic inline-block child (its own paint_atom handles it).
                     if (items[idx].source_box && items[idx].source_box->style->is_inline_block()) {
@@ -2896,7 +2966,19 @@ static void collect_items(
             push_spacer(margin_right, false);
         } else if (margin_left <= 0.0f && pad_bdr_left <= 0.0f &&
                    pad_bdr_right <= 0.0f && margin_right <= 0.0f) {
-            items.resize(before_left);
+            if (has_out_of_flow_markers) {
+                std::vector<InlineItem> markers;
+                markers.reserve(items.size() - initial_count);
+                for (size_t idx = initial_count; idx < items.size(); ++idx) {
+                    if (is_out_of_flow_item(items[idx])) {
+                        markers.push_back(std::move(items[idx]));
+                    }
+                }
+                items.resize(before_left);
+                for (auto& marker : markers) items.push_back(std::move(marker));
+            } else {
+                items.resize(before_left);
+            }
         } else {
             push_spacer(pad_bdr_right, has_bg || has_bdr);
             push_spacer(margin_right, false);
@@ -3053,7 +3135,8 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
 
     // 3. Line Breaking, wrapping around any floats in scope
     const std::vector<FloatBand>* bands = has_floats ? &float_bands : inherited_bands;
-    const float bands_offset = has_floats ? 0.0f : inherited_bands_offset_y;
+    const float bands_offset = (has_floats || s.is_out_of_flow())
+                                   ? 0.0f : inherited_bands_offset_y;
     auto measure_band = [&](float y, float& left, float& right) -> float {
         if (!bands) {
             left = 0.0f;
@@ -3139,11 +3222,33 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         return std::nullopt;
     };
 
+    struct PendingStaticPosition {
+        std::shared_ptr<LayoutBox> box;
+        size_t line_index{0};
+        float inline_x{0.0f};
+        float line_top{0.0f};
+        float line_left{0.0f};
+        bool block_level{false};
+        bool has_in_flow_before{false};
+    };
+    std::vector<PendingStaticPosition> pending_static_positions;
+
     auto finish_line = [&](LineBox& line, float width) {
+        const float width_before_trim = width;
         while (!line.fragments.empty() && line.fragments.back().is_space &&
                !line.fragments.back().preserve_space) {
             width -= line.fragments.back().rect.width;
             line.fragments.pop_back();
+        }
+        if (width < width_before_trim) {
+            const float trimmed_width = width_before_trim - width;
+            const size_t finishing_line_index = line_boxes.size();
+            for (PendingStaticPosition& pending : pending_static_positions) {
+                if (pending.line_index == finishing_line_index &&
+                    pending.inline_x >= width_before_trim - 0.001f) {
+                    pending.inline_x -= trimmed_width;
+                }
+            }
         }
         if (!line.fragments.empty()) {
             line.rect.width = width;
@@ -3184,6 +3289,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             current_x = 0.0f;
             line_top += estimated_line_height;
             line_capacity = measure_band(line_top, line_left, line_right);
+            continue;
+        }
+
+        if (is_out_of_flow_item(item)) {
+            pending_static_positions.push_back(PendingStaticPosition{
+                item.source_box, line_boxes.size(), current_x, line_top, line_left,
+                item.type == InlineItem::Type::BlockOutOfFlow,
+                !current_line.fragments.empty()});
             continue;
         }
 
@@ -3328,6 +3441,58 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         }
 
         y_cursor += line.rect.height;
+    }
+
+    for (const PendingStaticPosition& pending : pending_static_positions) {
+        if (!pending.box) continue;
+        auto static_parent = pending.box->parent.lock();
+        if (!static_parent) continue;
+
+        float static_x;
+        float static_y;
+        if (pending.block_level) {
+            // A block-level positioned child in an IFC has no inline pen for
+            // its static x: it uses the block-start edge. Its hypothetical
+            // block position is at this line's start unless in-flow inline
+            // content precedes it, in which case that line would finish above
+            // the block. The actual anonymous inline run stays unbroken.
+            static_x = dimensions.content.x;
+            static_y = dimensions.content.y;
+            const size_t completed = std::min(pending.line_index, line_boxes.size());
+            for (size_t i = 0; i < completed; ++i) {
+                static_y += line_boxes[i].rect.height;
+            }
+            if (pending.line_index < line_boxes.size()) {
+                const LineBox& line = line_boxes[pending.line_index];
+                static_y = line.rect.y + (pending.has_in_flow_before ? line.rect.height : 0.0f);
+            }
+        } else if (pending.line_index < line_boxes.size()) {
+            const LineBox& line = line_boxes[pending.line_index];
+            // `inline_x` is the pen in the line's logical item stream. The
+            // line's final origin includes text alignment and float intrusion.
+            static_x = line.rect.x + pending.inline_x;
+            static_y = line.rect.y;
+        } else {
+            // An out-of-flow child alone does not create a line box. Its y is
+            // the sum of the completed lines before this line, including a
+            // taller line ended by <br>; `line_top` is only the estimate used
+            // for float-band queries while line heights are still unknown.
+            static_x = dimensions.content.x + pending.line_left + pending.inline_x;
+            static_y = dimensions.content.y;
+            for (size_t i = 0; i < pending.line_index && i < line_boxes.size(); ++i) {
+                static_y += line_boxes[i].rect.height;
+            }
+        }
+
+        // Inline boxes have no single fragment origin. Give this one the IFC
+        // owner's origin so the offset stays relative when an ancestor moves;
+        // the static point itself retains the fragment's actual line position.
+        if (static_parent->box_type == BoxType::InlineNode) {
+            static_parent->dimensions.content.x = dimensions.content.x;
+            static_parent->dimensions.content.y = dimensions.content.y;
+        }
+        pending.box->static_offset_x = static_x - static_parent->dimensions.content.x;
+        pending.box->static_offset_y = static_y - static_parent->dimensions.content.y;
     }
 
     dimensions.content.height = (s.height >= 0.0f) ? s.height : y_cursor;
@@ -3540,7 +3705,7 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                 } else if (writing_mode == "vertical-lr") {
                     x = cb.x + margin_left + d.border.left + d.padding.left;
                 } else {
-                    x = static_parent->dimensions.content.x + margin_left +
+                    x = static_parent->dimensions.content.x + box->static_offset_x + margin_left +
                         d.border.left + d.padding.left;
                 }
             }

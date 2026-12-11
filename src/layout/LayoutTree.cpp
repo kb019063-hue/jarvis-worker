@@ -395,13 +395,12 @@ void normalize_block_children(
         box->box_type != BoxType::TableCellNode) return;
     if (box->children.empty()) return;
 
-    // An out-of-flow box is not part of the flow: it neither joins an inline
-    // run nor splits one (finding 940). `establishes_ifc` skips such children
-    // the same way, so a blockified `position: absolute` span among text
-    // leaves the paragraph one line -- Chromium 158 keeps `abcd efgh` on a
-    // single line with the span at (100,120) above it. Counting it as a
-    // block here would wrap each side of it into its own anonymous block and
-    // break the line in two.
+    // Out-of-flow boxes never split an inline run (finding 940). Keep an
+    // originally inline-level box in the adjacent anonymous run as a zero-
+    // width marker so its line can record the static point. A box originally
+    // block-level stays a sibling for layout_block's block-flow cursor, while
+    // current_anon remains intact so inline content on both sides still shares
+    // one line. Neither kind contributes to line breaking or creates a fragment.
     auto in_flow = [](const std::shared_ptr<LayoutBox>& ch) {
         return !(ch && ch->style && ch->style->is_out_of_flow());
     };
@@ -424,28 +423,59 @@ void normalize_block_children(
     std::shared_ptr<LayoutBox> current_anon = nullptr;
     SharedComputedStyle anon_style;
 
-    for (const auto& ch : box->children) {
+    auto ensure_inline_run = [&]() {
+        if (!current_anon) {
+            if (!anon_style) {
+                anon_style = pool.inherited_only(parent_style, Display::Block);
+            }
+            current_anon = LayoutBox::create_anonymous(anon_style);
+            normalized.push_back(current_anon);
+        }
+    };
+
+    for (size_t i = 0; i < box->children.size(); ++i) {
+        const auto& ch = box->children[i];
         if (!in_flow(ch)) {
-            // Kept where it is, between the runs: the box is out of the flow
-            // and the inline formatting context skips it when it lays the
-            // runs out (finding 940).
-            normalized.push_back(ch);
+            // Keep a block-level positioned box outside the anonymous run so
+            // it cannot split the in-flow line. A block parent records its
+            // block cursor; an IFC's collector keeps a distinct zero-width
+            // marker to locate the hypothetical block position without using
+            // inline alignment or indentation. Do not reset current_anon here:
+            // following inline content still joins the same run. Inline-level
+            // markers join that run to use its aligned line insertion point.
+            if (!ch->style->out_of_flow_was_inline_level) {
+                normalized.push_back(ch);
+                continue;
+            }
+            // If a block precedes an inline-level marker, look ahead past
+            // out-of-flow and collapsible whitespace children so it joins the
+            // next inline run rather than sitting between block children.
+            bool belongs_to_inline_run = static_cast<bool>(current_anon);
+            if (!belongs_to_inline_run) {
+                for (size_t j = i + 1; j < box->children.size(); ++j) {
+                    if (!in_flow(box->children[j]) ||
+                        is_whitespace_text_box(*box->children[j])) {
+                        continue;
+                    }
+                    belongs_to_inline_run = !is_block_level_box(*box->children[j]);
+                    break;
+                }
+            }
+            if (belongs_to_inline_run) {
+                ensure_inline_run();
+                current_anon->append_child(ch);
+            } else {
+                normalized.push_back(ch);
+            }
             continue;
         }
-        bool is_block_level = is_block_level_box(*ch);
-        if (is_block_level) {
+        if (is_block_level_box(*ch)) {
             current_anon = nullptr;
             normalized.push_back(ch);
         } else {
             // Whitespace that survived drop_collapsible_whitespace stands
             // between two inline children, so it stays in their group.
-            if (!current_anon) {
-                if (!anon_style) {
-                    anon_style = pool.inherited_only(parent_style, Display::Block);
-                }
-                current_anon = LayoutBox::create_anonymous(anon_style);
-                normalized.push_back(current_anon);
-            }
+            ensure_inline_run();
             current_anon->append_child(ch);
         }
     }

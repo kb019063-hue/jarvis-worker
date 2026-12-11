@@ -1,10 +1,59 @@
 # An absolutely positioned box among text: an inline one is never painted, a block one breaks its line
 
-Two defects of one place, the inline formatting context that has an
+Three defects of one place, the inline formatting context that has an
 out-of-flow child. Measured on 7 December 2026 by the landing session, `main`
 at `966c74d`.
 
-**An inline element is laid out and then lost.**
+[Phase 940](../phases/940-an-out-of-flow-inline-box-is-blockified.md) fixed the
+first two: it kept an out-of-flow inline box in the paint walk and stopped it
+from splitting the line. [Phase 1041](../phases/1041-an-out-of-flow-inline-box-takes-its-static-position.md)
+records the remaining fix: the inline pass retains a zero-width marker for an
+originally inline-level box at its insertion point, and the out-of-flow pass
+uses that line position when an inset on that axis is `auto`.
+
+**Implementation status: Phase 1041 candidate; Lander acceptance pending.**
+The inline pass resolves an inline-level marker after the line's alignment,
+bidi placement and float intrusion are known. It also handles an inline-level
+out-of-flow child that is the only inline child when a local or inherited float
+band reaches its empty line. A block-level out-of-flow box in block flow keeps
+the existing block cursor. In an IFC it uses a separate zero-width marker: x
+stays at the block-start, while y is at the line start or below the line when
+in-flow inline content precedes it. Neither `text-align`, `text-indent` nor
+float intrusion moves that static x. Explicit insets and the existing
+block-flow cursor are preserved.
+
+The IFC path applies max-height and then min-height before returning; min-height
+wins if it exceeds max-height. This preserves a positioned wrapper's
+`min-height` even when its only inline child is the marker, as well as the
+existing empty-inline case. The regression with `min-height:15px` and
+`max-height:10px` keeps the wrapper 15px high and puts the following block at
+y=25; a second control checks the ordinary block path. Absolute/fixed boxes
+also compute `float` to `none`, so a declared float cannot move the positioned
+box to the container top or reserve line width.
+
+The full Lander-generated page (7,604 cases, 30,417 output lines), against
+Chromium 158 and current `main` `c28f7f49`, reports 2,258 mended and **LOST 0**:
+1,452 inline-level and 806 block-level. Inline cases: main matches 712/3,516,
+this branch 2,164/3,516. Block-level cases: main matches 974/4,088, this branch
+1,780/4,088. The nested-float propagation boundary below remains unchanged.
+
+The two follow-up generators from Lander's comment #7625864937 also ran against
+current `main` `c28f7f49` and Chromium 158: the `mh` page (2,731 lines) reports
+560 main differences, none with the corrected min/max ordering, 560 mended and
+**LOST 0**. Each min-height/max-height conflict measures 15px and leaves the
+following block at y=25. `oof2` (15,306 lines) reports 5,936 main differences,
+3,861 with the fix, 2,075 mended and **LOST 0**. These are local comparisons;
+they do not constitute Lander's acceptance of the corrected head.
+
+**Boundary, not claimed fixed:** the earlier `alone` probe follows a float
+inside a preceding nested block. Chromium keeps that float's exclusion active
+in the next sibling and places its otherwise-empty inline marker at `x=60`;
+this engine does not propagate that nested float band through the non-BFC
+parent. Main and the candidate both give `x=0`. The focused comparison isolates
+this as a float-context propagation gap, rather than a missing line-marker
+coordinate; see the Phase 1041 boundary notes below.
+
+**An inline element used to be laid out and then lost.**
 
     <p style="margin:0">abcd <span id=d style="position:absolute;left:100px;top:120px">X</span>efgh</p>
 
@@ -18,7 +67,7 @@ draws `Y` at 100, 150): it is the text beside it that loses it. A badge over
 a link's text, an icon over a label and a tooltip in a paragraph are this
 shape.
 
-**A block element splits the line it is in.**
+**A block element used to split the line it was in.**
 
     <div>text <div style="position:absolute;left:100px;top:180px">Z</div> more</div>
 
@@ -26,24 +75,53 @@ shape.
 anonymous blocks, one before the box and one after it, where the box is out
 of the flow and `text more` is one line.
 
-**Still open:** both, and the static position of an out-of-flow box inside a
-line, which Phase 774 left: the inline pass skips the box, so no static
-position is recorded for it and it is placed at the corner of its containing
-block (`InlineBox #a [x=0 y=0 …]` for the `span` of the first page with no
-offsets, where the line has it at 56, 8).
+Phase 1041 takes an originally inline-level box's insertion point through the
+ordinary inline run and an anonymous run created around floats or block
+children. A block-level out-of-flow box stays outside that run and keeps the
+line intact; its normal block cursor or IFC-specific hypothetical block point
+is recorded separately. Its write-up and suite are linked below.
 
 ## Files
 
-- `src/layout/LayoutBox.cpp`: the `has_inline_content` pass, which skips an
-  out-of-flow child, and the wrapping of inline runs into anonymous blocks,
-  which takes an out-of-flow block for a block of the flow.
-- `src/render/`: the walk that builds the display list.
-- `src/js/DomElementBindings.cpp`: `getBoundingClientRect`.
+- `include/litebird/css/StyleResolver.hpp` and `src/css/StyleResolver.cpp`:
+  preserve whether an absolute/fixed box was inline-level before blockification,
+  including the `inline-flex`/`inline-grid` forms, so empty inline parents still
+  use the line-position path.
+- `include/litebird/layout/LayoutBox.hpp`: the out-of-flow static-position
+  offsets share the field used for inherited float-band offsets by in-flow boxes.
+- `src/layout/LayoutBox.cpp`: the inline pass records inline markers for both
+  outside levels; inline-level boxes use the aligned pen, while block-level
+  boxes use the unaligned block-start and hypothetical block-flow y.
+- `src/layout/LayoutTree.cpp`: block-child normalization keeps inline-level
+  markers in their anonymous run and block-level boxes as siblings for the
+  existing block cursor, without splitting the in-flow line.
+- `tests/suites/1041-out-of-flow-inline-static-position.cpp`: inline and nested
+  inline cases, wrapping, a tall line ended by `<br>`, float intrusion,
+  block-level alignment/indent/float controls, `inline-flex`, explicit insets,
+  moved ancestors and DOM geometry; a min-over-max 15px wrapper and following
+  block at y=25, the ordinary block constraint path, empty IFC min-height, and
+  a positioned target whose declared float cannot change its static position
+  or line width.
+- `tests/layout/1041-inline-static-position.html` and `.js`: the six-question
+  Chromium comparison page, including an explicit-inset control.
+- `tests/layout/1041-block-level-static-position.html` and `.js`: controls for
+  block-level static positions in IFCs, preceding inline content and floats,
+  inline-flex blockification, and explicit insets.
+- `tests/layout/1041-empty-inline-static-position.html` and `.js`: an empty
+  inline parent with local, direct-sibling and nested float controls, plus an
+  explicit-inset control; it isolates the remaining float-propagation boundary.
+
+Phase 940 already changed the paint walk and block-child normalization to
+address the two earlier behaviours; neither was redone here.
 
 ## Described in
 
 - `docs/phases/774-an-absolutely-positioned-box-with-no-offsets-takes-its-static-position.md`,
-  "What is still open", the last paragraph.
+  "What is still open", the last paragraph (the original inline static-position gap).
+- `docs/phases/940-an-out-of-flow-inline-box-is-blockified.md`, which records the
+  painting and line-splitting fixes already present before this task was resumed.
+- `docs/phases/1041-an-out-of-flow-inline-box-takes-its-static-position.md`,
+  which records the fix and its boundaries.
 
 ## Note
 

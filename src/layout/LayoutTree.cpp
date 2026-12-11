@@ -1420,6 +1420,9 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             } else {
                 el->union_layout_box(box->dimensions.border_box());
             }
+            // A MouseEvent's layerX is measured from its target's positioned
+            // element, which is this box when it is positioned (Phase 1074).
+            el->set_layout_positioned(box->style && box->style->is_positioned());
         }
 
         // Synchronize inline elements (`<span>`, `<a>`, `<b>`, ...) and inline images from IFC fragments.

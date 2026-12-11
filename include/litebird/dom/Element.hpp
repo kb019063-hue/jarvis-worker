@@ -109,6 +109,12 @@ public:
     /// §10.3.1 leaves its width to its content), which is what browsers do.
     bool layout_box_from_fragments() const { return m_layout_from_fragments; }
 
+    /// Whether this element's layout box is positioned (its `position` is not
+    /// `static`), which makes it the layer a MouseEvent's `layerX` and `layerY`
+    /// are measured from (Phase 1074). Set by the layout pass with the box.
+    bool layout_positioned() const { return m_layout_positioned; }
+    void set_layout_positioned(bool positioned) { m_layout_positioned = positioned; }
+
     /// The used `left`, `top`, `right` and `bottom` the layout solved for an
     /// out-of-flow box, or `false` when this element has no such box.
     bool used_insets(std::array<float, 4>& out) const {
@@ -124,6 +130,7 @@ public:
         m_bounding_box = Rect();
         m_has_layout_box = false;
         m_layout_from_fragments = false;
+        m_layout_positioned = false;
         if (m_rare) {
             m_rare->layout_border = EdgeSizes();
             m_rare->layout_padding = EdgeSizes();
@@ -498,6 +505,7 @@ public:
     std::shared_ptr<Element> m_dialog_previous_focus;
     bool m_has_layout_box{false};
     bool m_layout_from_fragments{false};
+    bool m_layout_positioned{false};
 };
 
 } // namespace litebird

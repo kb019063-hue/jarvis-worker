@@ -513,8 +513,17 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         // the larger of the two the minimum wins (the same order
         // `layout_image` uses): `min-width: 80px; max-width: 40px` is 80 wide
         // and the float holding it is 100, not 60.
-        if (bs.max_width >= 0.0f && w > bs.max_width) w = bs.max_width;
-        if (bs.min_width >= 0.0f && w < bs.min_width) w = bs.min_width;
+        // The share was resolved against the **containing block** by
+        // `resolve_percentages`, so `bs.min_width` is not the page's share but
+        // that foreign basis's answer — 200 for `50%` inside a 400px block —
+        // and letting it stand here made an inline-block holding such a
+        // picture 220 wide where Chromium makes it 30. A share needs the width
+        // this box settles on, which is the pass this is measuring, so it is
+        // not answered here; a length is.
+        if (bs.max_width_percent < 0.0f && bs.max_width >= 0.0f && w > bs.max_width)
+            w = bs.max_width;
+        if (bs.min_width_percent < 0.0f && bs.min_width >= 0.0f && w < bs.min_width)
+            w = bs.min_width;
 
         // The edges are part of the box a float measures, and `bs.padding` is
         // the **resolved** one: `resolve_percentages` writes its answer back

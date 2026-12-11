@@ -42,6 +42,7 @@ coercion, `return` lookup, the unchecked result, abrupt propagation.
   and the unchecked result — and it is mutation-tested (a flipped
   `length` expectation fails the suite through the failures array on
   signal 6). It passes alone and under `make -j2 asan-suite` with no
-  ASan/UBSan findings. `make -j2 test`: all 973 suites pass, with
-  114/114 cross-origin checks.
+  ASan/UBSan findings. `make -j2 test`: all 974 suites pass (973 with
+  this phase's suite, plus main's 1046, passing with it), with 114/114
+  cross-origin checks.
 - **Unmoved:** FILL

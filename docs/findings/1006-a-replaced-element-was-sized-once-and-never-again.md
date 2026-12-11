@@ -123,9 +123,11 @@ into the style; now that the style says `auto`, the box type has to be asked.
 
 ## Still open
 
-Four answers of Lander's 12,721, listed on #1006 with their shapes: a table
-cell's height, a share in a shrink-to-fit container (twice), and a float's
-`max-width: 100%` with `border-box` edges.
+Four answers of Lander's 12,721, listed on #1006 with their shapes: a
+**share of an indefinite basis** three times over (a table cell's `width: 100%`,
+and `min-width: 50%` inside an inline-block and inside a float), and a float's
+`max-width: 100%` with `border-box` edges. The share is a two-pass question
+that one pass of `max_content_width` cannot answer.
 
 A replaced element's baseline is the bottom of its **margin** box (§10.8.1),
 and trying that mended 241 answers and lost 50, so it is a finding of its own

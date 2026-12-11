@@ -188,7 +188,7 @@ phase had introduced and two rules the suite never asked:
                        differ   mended   LOST
 main (53da8c9)         8,404      —        —
 #1006, before          7,156    1,348      100
-#1006, after           3,007    5,401        4
+#1006, after           2,736    5,672        4
 ```
 
 - **A floated image with no declared height was 0 high.** Every `<img>` is an
@@ -222,18 +222,18 @@ because the working tree's numbers being right says nothing about the branch's.
 
 ## Still open
 
-Four of Lander's 12,721 answers, and none of them is the float:
+Four of Lander's 12,721 answers. Three are one rule and one is another:
 
-- a table cell's `height` for a picture with `width: 100%` reads 200px where
-  Chromium says 20px;
-- `display: inline-block` around a picture with `width: 10px; min-width: 50%`
-  is 220 by 100 where Chromium makes it 30 by 20 — a **share** in a
-  shrink-to-fit container is a two-pass question, since the width the share is
-  of is the width the container settles on, and the container settles on it
-  from the picture;
-- the same row inside a float reads 30 by 25.54 where the browser says 30 by 20;
-- a floated picture with `width: 300px; max-width: 100%` and `border-box` edges
-  reads 190px where Chromium says 200px.
+- **A share of an indefinite basis, three times over.** `width: 100%` in a
+  table cell, and `width: 10px; min-width: 50%` inside an inline-block and
+  inside a float. The width the share is of is the width the container settles
+  on, and it settles on it from the picture — so this is a two-pass question
+  that one pass of `max_content_width` cannot answer. Passing the containing
+  width down to it did not move the numbers and was taken back out rather than
+  claimed.
+- a floated picture with `width: 300px; max-width: 100%` and `border-box`
+  edges reads 190px where Chromium says 200px, which is a `border-box`
+  measurement of the outer box.
 
 A replaced element's baseline is its bottom **margin** edge (§10.8.1). Trying
 that mended 241 answers and lost 50, so it is a row of its own rather than part

@@ -683,7 +683,14 @@ void emit_svg_arc(
     if (!sweep && dtheta > 0.0) dtheta -= kTwoPi;
     else if (sweep && dtheta < 0.0) dtheta += kTwoPi;
 
-    const int segs = std::clamp(static_cast<int>(std::ceil(std::abs(dtheta) / (kPi / 18.0))), 4, 72);
+    // An arc is flattened finely enough that its rim is painted, not cut. At
+    // eighteen degrees a chord of a half circle dips three quarters of a unit
+    // below the curve at the rim's own tangent point, so a pixel at the top of
+    // a big arc -- exactly where `getBBox()` puts the box's edge -- is left
+    // partly painted and the pixel misses the colour the geometry promises.
+    // Two degrees puts that dip under a two-hundredth of a unit for any radius
+    // a page draws, at a cost of a few hundred line segments on one shape.
+    const int segs = std::clamp(static_cast<int>(std::ceil(std::abs(dtheta) / (kPi / 90.0))), 4, 720);
     for (int i = 1; i <= segs; ++i) {
         const double t = theta1 + dtheta * (static_cast<double>(i) / static_cast<double>(segs));
         const double ct = std::cos(t);

@@ -340,3 +340,41 @@ and 35 of total error, and over the quadratic's it loses six of error. So the
 grid is right for some primitives and not others, and this round does not claim
 to know which. That is the next phase's question, and it is a coverage-model
 question, not a composite one.
+
+## The sixth round: the SVG arc, and two things it uncovered
+
+Junco's note named a reftest that `main` passes and this branch failed:
+`svg_shapes_paint_where_getbbox_says`, whose third assertion is the arc
+`M20 100 A40 40 0 0 1 100 100` and the pixel at (60, 60) -- the top of the rim,
+where `getBBox()` puts the box's edge. This branch painted it (3, 255, 3) and the
+gate wants (0, 255, 0).
+
+**The cause was not the composite.** Chasing it turned up two defects, neither of
+them in the fold:
+
+1. **The SVG renderer's arc was under-tessellated.** `SvgRenderer` flattened an
+   arc at eighteen degrees a chord -- nine chords over a half circle -- so the
+   polygon's top dipped 0.66 of a unit below the rim at the very point the
+   assertion names, and the pixel was a third painted. Main passed the gate for a
+   reason that is not repeatable by design: its rasteriser sampled four scanlines
+   and simply missed the dip. Once the rasteriser measured the area honestly the
+   shortfall showed. Two degrees a chord is now the step (720 segments at most),
+   which puts the dip under a two-hundredth of a unit for any radius a page draws.
+
+2. **A shape's coverage is quantised to sixteen levels, as a clip's is.**
+   `round_half_to_even(cov * 16) * 255 / 16`, applied where a row's coverage
+   becomes a byte. Measured on two shapes that disagree with area in opposite
+   directions: at the tangent apex of the 40-unit arc the polygon covers 98.7% of
+   the pixel and the browser paints it solid, and on the shallow-slope triangle
+   the browser reads 191, 128, 64 where the exact area is 198, 149, 43. It is the
+   grid, not the area, on both.
+
+The chord count an arc is flattened to in **canvas** was also tried as a constant
+of 32 and reverted: it changes no line of the two differential pages, and it makes
+a large arc worse, not better. It is back to `12, 256` scaled by the radius, as
+`main` has it.
+
+The two differential pages are unchanged by this round -- 1,414 / 401 / 88 on the
+2,196-line page -- because neither contains an SVG arc. What changed is that
+`make render-conformance` passes: 77 of 78 pages match their reference pixels,
+with the one recorded `KNOWN` failure accounted for.

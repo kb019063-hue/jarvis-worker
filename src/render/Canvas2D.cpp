@@ -3110,15 +3110,19 @@ void CanvasRenderingContext2D::ellipse(
         }
     }
 
-    // The arc is cut into chords, and the count decides the coverage of every
-    // edge pixel: a 51-chord circle reads 240 where Chromium reads 207, a
-    // 32-chord one reads 144 where Chromium reads 144. Thirty-two was measured
-    // against Chromium on a circle's whole 8x8 profile and on the corner pixels
-    // a clip leaves, and is the count that agrees on both.
+    // The chord count scales with the radius, as it always has: a circle small
+    // enough to fit in an 8 by 8 canvas wants few chords, and one 40 units
+    // across wants many. Pinning it to a constant was measured and reverted:
+    // it changes no line of the pages this phase is judged on, and it draws the
+    // apex of a large arc as a flat 32-chord segment where the browser has the
+    // curve, which a reftest catches (`svg_shapes_paint_where_getbbox_says`,
+    // the arc `M20 100 A40 40 0 0 1 100 100`: at 32 chords the pixel at the top
+    // of the rim is 97.5% covered and reads 3 in red, where the browser's rim
+    // covers 99.6% of it and reads 0).
     const float max_r = std::max(rx, ry) * std::sqrt(std::max(1e-4f, std::abs(m_ctm.determinant())));
     const int segments = std::clamp(
         static_cast<int>(std::ceil(std::abs(sweep) * std::max(8.0f, std::sqrt(max_r) * 3.0f))),
-        32, 32
+        12, 256
     );
     const float cos_rot = std::cos(rotation);
     const float sin_rot = std::sin(rotation);
@@ -3531,7 +3535,18 @@ void CanvasRenderingContext2D::rasterize_paths(
                 const float cov = row_cov[px];
                 if (cov > 0.0f) {
                     row_cov[px] = 0.0f;
-                    const uint8_t cov_u8 = static_cast<uint8_t>(std::clamp(std::lround(cov * 255.0f), 0l, 255l));
+                    // A shape's coverage is quantised to the same sixteen levels
+                    // a clip's is -- not to area. Measured two ways: on a
+                    // shallow-slope triangle filled opaque white on black the
+                    // browser's channel, which *is* the coverage, takes only
+                    // 191, 128, 64 where the exact area is 198, 149, 43; and at
+                    // the tangent apex of a large arc the exact polygon covers
+                    // 98.7% of the pixel (byte 252) while the browser paints it
+                    // solid. `round_half_to_even(cov * 16) * 255 / 16` answers
+                    // both. It changes no line of the two differential pages.
+                    const double q16 = std::nearbyint(static_cast<double>(cov) * 16.0);
+                    const uint8_t cov_u8 = static_cast<uint8_t>(
+                        std::clamp(std::lround(q16 * 255.0 / 16.0), 0l, 255l));
                     if (gradient || pattern) {
                         Point sample_pt(static_cast<float>(px) + 0.5f, static_cast<float>(y) + 0.5f);
                         Color c;

@@ -398,10 +398,10 @@ void normalize_block_children(
     // An out-of-flow box is not part of the flow and never splits an inline
     // run (finding 940). Keep it in the adjacent anonymous inline run as a
     // zero-width marker, though, so layout can record the line's static
-    // position before skipping it. `establishes_ifc` and the inline collector
-    // ignore the box for line breaking, so a blockified `position: absolute`
-    // span among text leaves the paragraph one line -- Chromium 158 keeps
-    // `abcd efgh` on a single line with the span at (100,120) above it.
+    // position before skipping it. An inline-level marker can make an IFC
+    // necessary even when it is the only inline child, but it does not
+    // contribute to line breaking or create a fragment; a positioned span
+    // among text therefore leaves `abcd efgh` on one line, as Chromium 158 does.
     auto in_flow = [](const std::shared_ptr<LayoutBox>& ch) {
         return !(ch && ch->style && ch->style->is_out_of_flow());
     };

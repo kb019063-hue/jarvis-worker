@@ -156,6 +156,22 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
     assert(near(float_static->dimensions.border_box().x, after_text_and_space(*float_line, "abc")));
     assert(near(float_static->dimensions.border_box().y, float_line->rect.y));
 
+    // An inline out-of-flow box can be the only inline child of its block.
+    // That still needs an IFC: its hypothetical empty line starts after a
+    // local float, even though no in-flow fragment creates a LineBox.
+    Page empty_inline_on_float = build(R"html(
+        <body style="margin:0">
+          <div id="empty-parent" style="position:relative;margin:0;width:300px;height:60px"><span style="float:left;width:60px;height:80px"></span><span id="empty-static" style="position:absolute">X</span></div>
+        </body>
+    )html");
+    const auto empty_parent = find_by_id(find_by_id, empty_inline_on_float.root, "empty-parent");
+    const auto empty_static = find_by_id(find_by_id, empty_inline_on_float.root, "empty-static");
+    assert(empty_parent && empty_static && empty_parent->line_boxes.empty());
+    assert(near(empty_static->static_offset_x, 60.0f));
+    assert(near(empty_static->static_offset_y, 0.0f));
+    assert(near(empty_static->dimensions.border_box().x,
+                empty_parent->dimensions.content.x + 60.0f));
+
     // The same resolved border box is what DOM geometry exposes. It is not a
     // zero rect just because the inline formatting pass skips painting it.
     auto element = moved_parent.document->get_element_by_id("static");

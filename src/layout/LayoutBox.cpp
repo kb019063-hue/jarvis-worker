@@ -696,9 +696,18 @@ bool LayoutBox::establishes_ifc() const {
     if (children.empty()) return false;
     bool has_inline_content = false;
     for (const auto& child : children) {
-        // Out-of-flow children do not take part in inline flow, and floats are
-        // handled by the formatting context itself.
-        if (child->style->is_out_of_flow() || child->style->is_floated()) continue;
+        // Out-of-flow children do not take part in line breaking, but an
+        // inline-level one still needs an inline formatting context to locate
+        // its hypothetical line position (including any float intrusion), even
+        // when it is the only inline child. Floats are handled by the context
+        // itself; a block-level out-of-flow child alone does not make an IFC.
+        if (child->style->is_out_of_flow()) {
+            if (child->style->out_of_flow_was_inline_level) {
+                has_inline_content = true;
+            }
+            continue;
+        }
+        if (child->style->is_floated()) continue;
         // display: inline-block participates as an atomic inline-level box in
         // its parent's inline formatting context (CSS 2.1 §9.2.2.1).
         if (child->style->is_inline_block()) {

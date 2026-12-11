@@ -680,7 +680,7 @@ was when the last watch ended.
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
-| **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
+| ~~**An absolutely positioned box among text: an inline one is never painted, a block one breaks its line**~~ **Done in Phase 1041** ([phase](docs/phases/1041-an-out-of-flow-inline-box-takes-its-static-position.md), [finding](docs/findings/1041-an-out-of-flow-inline-box-takes-its-static-position.md)) ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |

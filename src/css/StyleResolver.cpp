@@ -1172,6 +1172,7 @@ bool parse_timing_function(std::string_view val, TimingFunction& out) {
 
 std::size_t ComputedStyle::hash() const {
     std::size_t h = static_cast<std::size_t>(display);
+    hash_combine(h, out_of_flow_was_inline_level ? 1u : 0u);
     hash_color(h, color);
     hash_color(h, background_color);
     hash_combine(h, dark_color_scheme ? 1u : 0u);
@@ -7340,9 +7341,12 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // `position: absolute` span stayed `Display::Inline`, `build_boxes`
     // made it an `InlineNode`, and a block child split the span out of the
     // tree -- Chromium 158 reports `display: block` and a real box for the
-    // same element (finding 940).
+    // same element (finding 940). Preserve whether an out-of-flow box was
+    // inline-level so an otherwise-empty parent can still find its static
+    // position in the inline formatting context.
     if ((style.is_out_of_flow() || style.is_floated()) &&
         (style.display == Display::Inline || style.display == Display::InlineBlock)) {
+        if (style.is_out_of_flow()) style.out_of_flow_was_inline_level = true;
         style.display = Display::Block;
     }
 

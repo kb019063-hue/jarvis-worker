@@ -1,8 +1,0 @@
-function OUT(s) { console.log(s); }
-function ask(k,f){try{var v=f();OUT(k+' => '+typeof v+' '+String(v))}catch(e){OUT(k+' => threw '+e.name)}}
-var ns=['','@namespace url(http://www.w3.org/2000/svg);','@namespace url(http://www.w3.org/1999/xhtml);','@namespace s url(http://www.w3.org/2000/svg);'];
-var sel=[':host',':host(.a)',':host(.b)',':host(x-a)',':host(*)',':host(*.a)',':host(:is(x-a,.b))',':host(:not(.a))',':host(:has(i))',':host(.a,.b)',':host:not(.b)',':host:is(.a)',':is(:host)',':is(:host(.a), .b)',':where(:host(.a))',':not(:host)',':host:host',':host > .inside',':host .inside',':host + .inside',':host-context(.parent)',':host-context(body)',':host(.a) .inside',':host(.a) > .inside','.inside','*','x-a',':host(s|x-a)',':host(*|x-a)',':host(|x-a)',':host :is(.inside)',':where(:host) > i'];
-for(var a=0;a<ns.length;a++)for(var b=0;b<sel.length;b++)(function(n,s){var label='namespace '+n+' selector '+s+' '+sel[s], h=document.createElement('x-a');h.className='a';document.body.appendChild(h);var root=h.attachShadow({mode:'open'}),style=document.createElement('style'),inside=document.createElement('i');inside.className='inside';style.textContent=ns[n]+' '+sel[s]+' { color:rgb(12,34,56); width:23px }';root.appendChild(style);root.appendChild(inside);
- ask(label+' host color',function(){return getComputedStyle(h).color});ask(label+' host width',function(){return getComputedStyle(h).width});ask(label+' inside color',function(){return getComputedStyle(inside).color});ask(label+' rule count',function(){return style.sheet.cssRules.length});
- h.className='b';ask(label+' host after class',function(){return getComputedStyle(h).color});ask(label+' inside after class',function(){return getComputedStyle(inside).color});
-})(a,b);

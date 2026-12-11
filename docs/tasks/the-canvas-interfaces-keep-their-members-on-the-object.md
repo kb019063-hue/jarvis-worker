@@ -6,4 +6,9 @@ The full historical survey, Phase 1019 notes and the bounded **Phase 1037**
 CanvasGradient completion are recorded in the existing
 [task 1009 file](1009-the-canvas-interfaces-keep-their-members-on-the-object.md),
 with [Phase 1037 acceptance](../phases/1037-canvas-gradients-have-their-interface.md).
+**The event half is done in Phase 1050** ([phase](../phases/1050-the-event-interfaces-keep-their-members.md),
+[finding](../findings/1050-two-doors-for-one-value-and-four-missing-names.md)):
+`isTrusted` off `Event.prototype`, and `MessageEvent`, `UIEvent` and
+`MouseEvent` at 8, 7 and 24 names of the browser's 8, 7 and 26.
+
 All other interfaces remain open.

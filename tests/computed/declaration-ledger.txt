@@ -4,12 +4,5 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-declarations-write` writes it from a
 # run, and a person reads what it wrote.
-# 200 cases, 5937 graded answers, 188 excluded, 7 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 5937 graded answers, 188 excluded, 0 disagreements, 0 unanswered, 0 refusals
 #
-case-0011 :: q0:length
-case-0050 :: q3:length
-case-0109 :: q5:length
-case-0128 :: q3:length
-case-0156 :: q1:length
-case-0194 :: q1:length
-case-0196 :: q1:length

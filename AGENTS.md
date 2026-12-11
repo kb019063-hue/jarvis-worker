@@ -891,7 +891,9 @@ was when the last watch ended.
 | | | | |
 | **In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does** ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
 | | | | |
-| **A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
+| ~~**A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full**~~ **Done in Phase 1059** ([phase](docs/phases/1059-a-layered-background-and-a-border-image-read-back.md), [finding](docs/findings/1059-what-a-layered-background-and-a-border-image-read-back.md)) ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
+| | | | |
+| **An invalid `background` declaration the cascade keeps is echoed by the computed value, where both references drop it** ([task](docs/tasks/1059-an-invalid-background-declaration-is-echoed.md)) | | | |
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |

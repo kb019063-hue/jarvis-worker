@@ -27,3 +27,26 @@ attribute compute an empty `border-image` here, where Chromium composes it
 
 Measure these on the base before changing anything (`tools/computed/` probes, with
 the page at `http://example.test/dir/index.html`).
+
+**Done in Phase 1059 and closed by the review of [Phase 1059](../phases/1059-a-layered-background-and-a-border-image-read-back.md)
+([finding](../findings/1059-what-a-layered-background-and-a-border-image-read-back.md)).**
+The two read backs are composed from their longhands. A layered `background`
+reads back with the absolute urls and the colour that won (Chromium 158.0's
+layer string; jsdom 31.0.0 writes the shorter two-url form), its declared
+value `url("x.png"), url("y.png") blue` as both references give it, and its
+per-layer longhands compute to the two absolute urls. A `border-image` reads
+back in full — `url("img.png") 30 / 1 / 0 round` where Chromium fills the
+reset parts in and jsdom writes `url("img.png") 30 round`, and
+`url("img.png") 30 fill / 2px / 3px round space` word for word when every part
+is written — from the shorthand and from the longhands set one at a time
+alike, `none` at the reset parts, and the source alone when every other part
+is reset. The five `border-image` reset values joined the engine's initial
+table, which answers the longhands' `1` and `0` where the composition quotes
+them.
+
+**Still open:** nothing of this row. The layered form of a gradient layer
+takes the fallback read-back, the normalization gap
+[task 910](910-a-background-read-after-a-later-colour-shows-the-colour-alone.md)
+holds for the one-layer form; and an invalid layered declaration the cascade
+keeps is echoed by the computed value where both references drop it, which is
+[task 1059](1059-an-invalid-background-declaration-is-echoed.md).

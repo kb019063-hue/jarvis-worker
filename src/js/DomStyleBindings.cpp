@@ -3366,6 +3366,132 @@ std::string radius_from_corners(const std::string& top_left, const std::string& 
     return h == v ? h : h + " / " + v;
 }
 
+// The tokens of each `<slice> / <width> / <outset>` part of a `border-image`
+// value: a slash inside a `url()` or a quoted string is not a separator (CSS
+// Backgrounds 3 §6).
+std::vector<std::vector<std::string>> split_on_slashes(const std::string& value) {
+    std::vector<std::vector<std::string>> groups;
+    std::string current;
+    int depth = 0;
+    char quote = 0;
+    for (char c : value) {
+        if (quote) {
+            current += c;
+            if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = c;
+            current += c;
+        } else if (c == '(') {
+            ++depth;
+            current += c;
+        } else if (c == ')') {
+            --depth;
+            current += c;
+        } else if (c == '/' && depth <= 0) {
+            groups.push_back(split_components(current));
+            current.clear();
+        } else {
+            current += c;
+        }
+    }
+    groups.push_back(split_components(current));
+    return groups;
+}
+
+// `border-image: <source> || <slice> [ / <width> [ / <outset> ] ]? || <repeat>`
+// (CSS Backgrounds 3 §6) as its five longhands. Each part is taken apart and
+// checked against its own longhand's grammar; a part left out keeps its reset
+// value. jsdom 31.0.0 and Chromium 158.0 both take `url(img.png) 30 round`
+// and refuse `30 /`, and both read `border-image: none 30` (the source's
+// `none` and a slice).
+bool parse_border_image(const std::string& value, std::vector<std::pair<std::string, std::string>>& out) {
+    const std::vector<std::vector<std::string>> groups = split_on_slashes(trim(value));
+    if (groups.size() > 3) return false;
+    std::string source = "none", slice = "100%", width = "1", outset = "0", repeat = "stretch";
+    bool seen_source = false;
+    std::string slice_joined, width_joined, outset_joined, repeat_joined;
+    int repeat_count = 0;
+    // The three parts sit in any order (`<source> || <slice> [ / <width> [ /
+    // <outset> ] ]? || <repeat>`), so the source and the repeat are taken out
+    // wherever they are written and the slash groups fill the slice, width
+    // and outset slots.
+    for (std::size_t slot_at = 0; slot_at < groups.size(); ++slot_at) {
+        for (const std::string& token : groups[slot_at]) {
+            const std::string lower = ascii_lower(token);
+            const bool is_image = lower.find("url(") != std::string::npos ||
+                                  lower.find("gradient(") != std::string::npos ||
+                                  lower.find("image(") != std::string::npos;
+            if (!seen_source && (lower == "none" || is_image)) {
+                std::string norm;
+                if (!normalize_value("border-image-source", token, norm, true)) return false;
+                source = norm;
+                seen_source = true;
+                continue;
+            }
+            if (lower == "stretch" || lower == "repeat" || lower == "round" || lower == "space") {
+                if (repeat_count >= 2) return false;
+                if (repeat_count) repeat_joined += ' ';
+                repeat_joined += lower;
+                ++repeat_count;
+                continue;
+            }
+            std::string& slot_joined = slot_at == 0 ? slice_joined :
+                (slot_at == 1 ? width_joined : outset_joined);
+            if (!slot_joined.empty()) slot_joined += ' ';
+            slot_joined += token;
+        }
+    }
+    std::string norm;
+    if (!slice_joined.empty()) {
+        if (!normalize_value("border-image-slice", slice_joined, norm, true)) return false;
+        slice = norm;
+    }
+    if (!repeat_joined.empty()) {
+        if (!normalize_value("border-image-repeat", repeat_joined, norm, true)) return false;
+        repeat = norm;
+    }
+    if (!width_joined.empty()) {
+        if (!normalize_value("border-image-width", width_joined, norm, true)) return false;
+        width = norm;
+    }
+    if (!outset_joined.empty()) {
+        if (!normalize_value("border-image-outset", outset_joined, norm, true)) return false;
+        outset = norm;
+    }
+    out.emplace_back("border-image-source", source);
+    out.emplace_back("border-image-slice", slice);
+    out.emplace_back("border-image-width", width);
+    out.emplace_back("border-image-outset", outset);
+    out.emplace_back("border-image-repeat", repeat);
+    return true;
+}
+
+// A `border-image` written back from its five longhands' values. jsdom 31.0.0
+// and Chromium 158.0 both read `border-image: url(x.png) 100%` as the source
+// alone when every other part sits at its reset value, and both write the
+// full form when one does not (`url("x.png") 30 fill / 2px / 3px round
+// space`); where Chromium 158.0 fills the reset values into the full form
+// (`url("img.png") 30 / 1 / 0 round`) jsdom writes `url("img.png") 30 round`.
+// The computed value fills them wherever the source is written and is `none`
+// when it is not (Chromium 158.0's answers; jsdom writes the shorter form
+// there too), so a shorthand reads back in full on the computed side.
+std::string border_image_text(const std::string& source, const std::string& slice, const std::string& width,
+                              const std::string& outset, const std::string& repeat, bool computed) {
+    const std::string src = source.empty() ? "none" : source;
+    const bool slice_initial = slice.empty() || slice == "100%";
+    const bool width_initial = width.empty() || width == "1";
+    const bool outset_initial = outset.empty() || outset == "0";
+    const bool repeat_initial = repeat.empty() || repeat == "stretch";
+    if (computed && src == "none") return "none";
+    if (!computed && slice_initial && width_initial && outset_initial && repeat_initial) return src;
+    return src + " " + (slice_initial ? std::string("100%") : slice) + " / " +
+           (width_initial ? std::string("1") : width) + " / " +
+           (outset_initial ? std::string("0") : outset) + " " +
+           (repeat_initial ? std::string("stretch") : repeat);
+}
+
 bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& text,
                              std::vector<std::pair<std::string, std::string>>& out) {
     out.clear();
@@ -3458,15 +3584,7 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
     }
 
     if (name == "border-image") {
-        if (lower == "none") {
-            out.emplace_back("border-image-source", "none");
-            out.emplace_back("border-image-slice", "100%");
-            out.emplace_back("border-image-width", "1");
-            out.emplace_back("border-image-outset", "0");
-            out.emplace_back("border-image-repeat", "stretch");
-            return true;
-        }
-        return false;
+        return parse_border_image(value, out);
     }
 
     if (name == "flex-flow") {
@@ -3758,83 +3876,102 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
     }
 
     if (name == "background") {
-        if (has_unquoted_comma(value)) return false;
-        std::string img = "none", pos = "0% 0%", size = "auto", rep = "repeat", att = "scroll";
-        std::string orig = "padding-box", clip = "border-box", color = "transparent";
-        std::vector<std::string> pos_tokens, size_tokens;
-        bool after_slash = false, seen_img = false, seen_rep = false, seen_att = false, seen_color = false;
-        int seen_boxes = 0;
-        for (std::size_t i = 0; i < parts.size(); ++i) {
-            std::string part = parts[i];
-            if (part == "/") {
-                if (pos_tokens.empty() || after_slash) return false;
-                after_slash = true;
-                continue;
-            }
-            if (!after_slash) {
-                const auto sl = part.find('/');
-                if (sl != std::string::npos && part.find("url(") == std::string::npos) {
-                    const std::string left = part.substr(0, sl);
-                    const std::string right = part.substr(sl + 1);
-                    if (!left.empty()) pos_tokens.push_back(ascii_lower(left));
+        // `<bg-layer> ,]* <final-bg-layer>` (CSS Backgrounds 3 §3): one layer
+        // per top-level comma, each parsed on its own, and the longhands hold
+        // one comma slot per layer. A colour is part of the final layer alone:
+        // in an earlier one it is a parse error, and both references drop the
+        // declaration.
+        const std::vector<std::string> layers = split_top_level_commas(value);
+        if (layers.empty()) return false;
+        std::vector<std::string> imgs, positions, sizes, repeats, attachments, origins, clips;
+        std::string color = "transparent";
+        for (std::size_t layer = 0; layer < layers.size(); ++layer) {
+            const std::vector<std::string> parts = split_components(layers[layer]);
+            std::string img = "none", pos = "0% 0%", size = "auto", rep = "repeat", att = "scroll";
+            std::string orig = "padding-box", clip = "border-box";
+            std::vector<std::string> pos_tokens, size_tokens;
+            bool after_slash = false, seen_img = false, seen_rep = false, seen_att = false, seen_color = false;
+            int seen_boxes = 0;
+            for (std::size_t i = 0; i < parts.size(); ++i) {
+                std::string part = parts[i];
+                if (part == "/") {
+                    if (pos_tokens.empty() || after_slash) return false;
                     after_slash = true;
-                    if (!right.empty()) size_tokens.push_back(ascii_lower(right));
                     continue;
                 }
-            }
-            const std::string pl = ascii_lower(part);
-            std::string norm;
-            if (after_slash) {
-                if (pl == "cover" || pl == "contain" || pl == "auto") {
-                    size_tokens.push_back(pl);
-                } else if (normalize_length(part, norm)) {
-                    size_tokens.push_back(norm);
-                } else {
-                    after_slash = false;
-                    --i;
+                if (!after_slash) {
+                    const auto sl = part.find('/');
+                    if (sl != std::string::npos && part.find("url(") == std::string::npos) {
+                        const std::string left = part.substr(0, sl);
+                        const std::string right = part.substr(sl + 1);
+                        if (!left.empty()) pos_tokens.push_back(ascii_lower(left));
+                        after_slash = true;
+                        if (!right.empty()) size_tokens.push_back(ascii_lower(right));
+                        continue;
+                    }
                 }
-                continue;
+                const std::string pl = ascii_lower(part);
+                std::string norm;
+                if (after_slash) {
+                    if (pl == "cover" || pl == "contain" || pl == "auto") {
+                        size_tokens.push_back(pl);
+                    } else if (normalize_length(part, norm)) {
+                        size_tokens.push_back(norm);
+                    } else {
+                        after_slash = false;
+                        --i;
+                    }
+                    continue;
+                }
+                if (!seen_img && (pl == "none" || pl.rfind("url(", 0) == 0 || pl.find("gradient(") != std::string::npos)) {
+                    img = (pl == "none") ? "none" : canonicalize_css_value("background-image", part);
+                    seen_img = true;
+                } else if (!seen_rep && (pl == "repeat" || pl == "repeat-x" || pl == "repeat-y" ||
+                                         pl == "no-repeat" || pl == "space" || pl == "round")) {
+                    rep = pl;
+                    seen_rep = true;
+                } else if (!seen_att && (pl == "scroll" || pl == "fixed" || pl == "local")) {
+                    att = pl;
+                    seen_att = true;
+                } else if (seen_boxes < 2 && (pl == "border-box" || pl == "padding-box" || pl == "content-box" || pl == "text")) {
+                    if (seen_boxes == 0) { orig = (pl == "text") ? "padding-box" : pl; clip = pl; }
+                    else { clip = pl; }
+                    ++seen_boxes;
+                } else if (!seen_color && normalize_color(part, norm)) {
+                    if (layer + 1 != layers.size()) return false;
+                    color = norm;
+                    seen_color = true;
+                } else if (pl == "left" || pl == "center" || pl == "right" || pl == "top" || pl == "bottom") {
+                    pos_tokens.push_back(pl);
+                } else if (normalize_length(part, norm)) {
+                    pos_tokens.push_back(norm);
+                } else {
+                    return false;
+                }
             }
-            if (!seen_img && (pl == "none" || pl.rfind("url(", 0) == 0 || pl.find("gradient(") != std::string::npos)) {
-                img = (pl == "none") ? "none" : canonicalize_css_value("background-image", part);
-                seen_img = true;
-            } else if (!seen_rep && (pl == "repeat" || pl == "repeat-x" || pl == "repeat-y" ||
-                                     pl == "no-repeat" || pl == "space" || pl == "round")) {
-                rep = pl;
-                seen_rep = true;
-            } else if (!seen_att && (pl == "scroll" || pl == "fixed" || pl == "local")) {
-                att = pl;
-                seen_att = true;
-            } else if (seen_boxes < 2 && (pl == "border-box" || pl == "padding-box" || pl == "content-box" || pl == "text")) {
-                if (seen_boxes == 0) { orig = (pl == "text") ? "padding-box" : pl; clip = pl; }
-                else { clip = pl; }
-                ++seen_boxes;
-            } else if (!seen_color && normalize_color(part, norm)) {
-                color = norm;
-                seen_color = true;
-            } else if (pl == "left" || pl == "center" || pl == "right" || pl == "top" || pl == "bottom") {
-                pos_tokens.push_back(pl);
-            } else if (normalize_length(part, norm)) {
-                pos_tokens.push_back(norm);
-            } else {
-                return false;
+            if (!pos_tokens.empty()) {
+                if (pos_tokens.size() == 1) pos_tokens.push_back("center");
+                pos = pos_tokens[0] + " " + pos_tokens[1];
             }
+            if (!size_tokens.empty()) {
+                size = size_tokens[0];
+                if (size_tokens.size() > 1) size += " " + size_tokens[1];
+            }
+            imgs.push_back(img);
+            positions.push_back(pos);
+            sizes.push_back(size);
+            repeats.push_back(rep);
+            attachments.push_back(att);
+            origins.push_back(orig);
+            clips.push_back(clip);
         }
-        if (!pos_tokens.empty()) {
-            if (pos_tokens.size() == 1) pos_tokens.push_back("center");
-            pos = pos_tokens[0] + " " + pos_tokens[1];
-        }
-        if (!size_tokens.empty()) {
-            size = size_tokens[0];
-            if (size_tokens.size() > 1) size += " " + size_tokens[1];
-        }
-        out.emplace_back("background-image", img);
-        out.emplace_back("background-position", pos);
-        out.emplace_back("background-size", size);
-        out.emplace_back("background-repeat", rep);
-        out.emplace_back("background-attachment", att);
-        out.emplace_back("background-origin", orig);
-        out.emplace_back("background-clip", clip);
+        out.emplace_back("background-image", join_strings(imgs, ", "));
+        out.emplace_back("background-position", join_strings(positions, ", "));
+        out.emplace_back("background-size", join_strings(sizes, ", "));
+        out.emplace_back("background-repeat", join_strings(repeats, ", "));
+        out.emplace_back("background-attachment", join_strings(attachments, ", "));
+        out.emplace_back("background-origin", join_strings(origins, ", "));
+        out.emplace_back("background-clip", join_strings(clips, ", "));
         out.emplace_back("background-color", color);
         return true;
     }
@@ -3969,11 +4106,7 @@ public:
             return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
         }
         if (name == "border-image") {
-            if (values[0] == "none" && values[1] == "100%" && values[2] == "1" && values[3] == "0" &&
-                values[4] == "stretch") {
-                return "none";
-            }
-            return std::string();
+            return border_image_text(values[0], values[1], values[2], values[3], values[4], false);
         }
         if (name == "border") {
             for (int part = 0; part < 3; ++part) {
@@ -4139,25 +4272,50 @@ public:
             return out;
         }
         if (name == "background") {
-            std::vector<std::string> parts;
-            if (values[0] != "none") parts.push_back(values[0]);
-            if (values[1] != "0% 0%" || values[2] != "auto") {
-                std::string pos = values[1];
-                if (values[2] != "auto") pos += " / " + values[2];
-                parts.push_back(pos);
-            }
-            if (values[3] != "repeat") parts.push_back(values[3]);
-            if (values[4] != "scroll") parts.push_back(values[4]);
-            if (values[5] != "padding-box" || values[6] != "border-box") {
-                parts.push_back(values[5]);
-                if (values[6] != values[5]) parts.push_back(values[6]);
-            }
-            if (values[7] != "transparent") parts.push_back(values[7]);
-            if (parts.empty()) return "none";
+            // One layer is assembled on its own and the colour is its last
+            // part; a layered shorthand writes each layer the same way and
+            // joins them with ", " — jsdom 31.0.0 and Chromium 158.0 both
+            // read `background: url(x.png),url(y.png) red` back as
+            // `url("x.png"), url("y.png") red` (with the later colour that
+            // won). A longhand list shorter than the image's repeats to the
+            // layer count, as the layer lists align (CSS Backgrounds 3 §2.1).
+            std::vector<std::string> imgs = split_top_level_commas(values[0]);
+            if (imgs.empty()) imgs.push_back(values[0]);
+            const std::size_t count = imgs.size();
+            auto slot = [&](int index, std::size_t layer) -> std::string {
+                const std::vector<std::string> parts = split_top_level_commas(values[index]);
+                if (parts.empty()) return std::string();
+                return parts.size() == 1 ? parts.front() : parts[layer % parts.size()];
+            };
             std::string out;
-            for (const auto& p : parts) {
-                if (!out.empty()) out += ' ';
-                out += p;
+            for (std::size_t layer = 0; layer < count; ++layer) {
+                std::vector<std::string> parts;
+                const std::string img = slot(0, layer);
+                if (img != "none") parts.push_back(img);
+                const std::string pos_v = slot(1, layer);
+                const std::string size_v = slot(2, layer);
+                if (pos_v != "0% 0%" || size_v != "auto") {
+                    std::string pos = pos_v;
+                    if (size_v != "auto") pos += " / " + size_v;
+                    parts.push_back(pos);
+                }
+                const std::string rep = slot(3, layer);
+                if (rep != "repeat") parts.push_back(rep);
+                const std::string att = slot(4, layer);
+                if (att != "scroll") parts.push_back(att);
+                const std::string orig = slot(5, layer);
+                const std::string clip = slot(6, layer);
+                if (orig != "padding-box" || clip != "border-box") {
+                    parts.push_back(orig);
+                    if (clip != orig) parts.push_back(clip);
+                }
+                if (layer + 1 == count && values[7] != "transparent") parts.push_back(values[7]);
+                if (parts.empty() && count == 1) return "none";
+                if (!out.empty()) out += ", ";
+                for (std::size_t at = 0; at < parts.size(); ++at) {
+                    if (at) out += ' ';
+                    out += parts[at];
+                }
             }
             return out;
         }
@@ -6018,6 +6176,8 @@ const char* initial_value(const std::string& property) {
         {"border-bottom-width", "medium"}, {"border-left-width", "medium"}, {"border-right-width", "medium"},
         {"border-top-width", "medium"}, {"border-bottom-left-radius", "0px"}, {"border-bottom-right-radius", "0px"},
         {"border-top-left-radius", "0px"}, {"border-top-right-radius", "0px"}, {"border-collapse", "separate"},
+        {"border-image-outset", "0"}, {"border-image-repeat", "stretch"}, {"border-image-slice", "100%"},
+        {"border-image-source", "none"}, {"border-image-width", "1"},
         {"border-spacing", "0px"}, {"bottom", "auto"}, {"box-shadow", "none"}, {"box-sizing", "content-box"},
         {"break-after", "auto"}, {"break-before", "auto"}, {"break-inside", "auto"}, {"caption-side", "top"},
         {"caret-color", "currentcolor"}, {"clear", "none"}, {"clip", "auto"}, {"clip-path", "none"},
@@ -9662,6 +9822,30 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         if (used_content_size(realm, element, block, name == "width", used)) return px_text(used);
         return computed;
     }
+    if (name == "border-image") {
+        // A declaration the grammar kept whole (a `var()` it cannot look
+        // through) reads back as written, as before.
+        const Entry* marker = block.find(name);
+        if (marker && !marker->value.empty() && ascii_lower(marker->value).find("var(") != std::string::npos) {
+            return computed_longhand(realm, element, block, name, depth + 1);
+        }
+        // Otherwise it is composed from its five longhands' computed values,
+        // as both references compose it: the source alone at the reset parts,
+        // the full form when one is written (Chromium 158.0's
+        // `url("img.png") 30 / 1 / 0 round`; jsdom 31.0 writes
+        // `url("img.png") 30 round` and both write `url("img.png") 30 fill /
+        // 2px / 3px round space` when the parts are written). The computed
+        // value fills the reset parts wherever the source is written and is
+        // `none` when it is not, as Chromium 158.0 answers — and `none` is
+        // what both references answer for a box with no `border-image` at
+        // all. An unset part takes its reset value here (`border-image-width`
+        // alone reads `""` in all three, but inside the shorthand it is `1`).
+        return border_image_text(computed_longhand(realm, element, block, "border-image-source", depth + 1),
+                                 computed_longhand(realm, element, block, "border-image-slice", depth + 1),
+                                 computed_longhand(realm, element, block, "border-image-width", depth + 1),
+                                 computed_longhand(realm, element, block, "border-image-outset", depth + 1),
+                                 computed_longhand(realm, element, block, "border-image-repeat", depth + 1), true);
+    }
     if (const Shorthand* shorthand = find_shorthand(name)) {
         if (shorthand->kind == ShorthandKind::Background) {
             const Entry* declared = block.find(name);
@@ -9692,6 +9876,56 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
                         values[0] = canonicalize_css_value("background-image", values[0]);
                         return values[7] + " " + values[0] + " " + values[3] + " " + values[4] + " " +
                                values[1] + " / " + values[2] + " " + values[5] + " " + values[6];
+                    }
+                }
+                if (!single) {
+                    // The layered form: one comma slot per layer in every
+                    // longhand, each layer assembled the way the one above is,
+                    // with the colour the final layer's (CSS Backgrounds 3
+                    // §3.2). Chromium 158.0 writes `url("…/x.png") repeat
+                    // scroll 0% 0% / auto padding-box border-box, rgb(0, 0,
+                    // 255) url("…/y.png") …` for
+                    // `background: url(x.png),url(y.png) red; background-color:
+                    // blue`, jsdom 31.0 a shorter string of the two images and
+                    // the colour; both give the absolute addresses this form
+                    // has. Gradients and keyword positions are left to the
+                    // fallback, as above.
+                    std::vector<std::string> imgs = split_top_level_commas(values[0]);
+                    if (imgs.size() > 1) {
+                        const std::size_t count = imgs.size();
+                        bool compose = true;
+                        for (std::size_t layer = 0; layer < count && compose; ++layer) {
+                            const std::string lower = ascii_lower(trim(imgs[layer]));
+                            if (lower != "none" && lower.rfind("url(", 0) != 0) compose = false;
+                            std::vector<std::string> positions = split_top_level_commas(values[1]);
+                            const std::string& at = positions.empty() ? values[1] :
+                                (positions.size() == 1 ? positions.front() : positions[layer % positions.size()]);
+                            const auto pos = split_components(at);
+                            if (pos.size() != 2 ||
+                                one_of(ascii_lower(pos[0]), {"left", "right", "top", "bottom", "center"}) ||
+                                one_of(ascii_lower(pos[1]), {"left", "right", "top", "bottom", "center"})) {
+                                compose = false;
+                            }
+                        }
+                        if (compose) {
+                            auto slot = [&](int index, std::size_t layer) -> std::string {
+                                const std::vector<std::string> parts = split_top_level_commas(values[index]);
+                                if (parts.empty()) return std::string();
+                                return parts.size() == 1 ? parts.front() : parts[layer % parts.size()];
+                            };
+                            std::string out;
+                            for (std::size_t layer = 0; layer < count; ++layer) {
+                                std::string one;
+                                if (layer + 1 == count) one += values[7] + " ";
+                                one += canonicalize_css_value("background-image", slot(0, layer));
+                                one += " " + slot(3, layer) + " " + slot(4, layer);
+                                one += " " + slot(1, layer) + " / " + slot(2, layer);
+                                one += " " + slot(5, layer) + " " + slot(6, layer);
+                                if (!out.empty()) out += ", ";
+                                out += one;
+                            }
+                            return out;
+                        }
                     }
                 }
             }

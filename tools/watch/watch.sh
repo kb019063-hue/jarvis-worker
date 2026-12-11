@@ -1989,6 +1989,15 @@ note)
   # another task or to close. It had the whole work in it, 736 lines, and
   # nothing here had looked. (Not asked of the board, nor of a pull request
   # that is no longer open.)
+  #
+  # And a note has a text. On 11 December 2026 the script that was to write
+  # the note on #1000 failed one line before, the file was not there, and
+  # this posted "Lander: " and nothing else on a pull request that was about
+  # to be sent back (mended by hand 35 seconds later).
+  if [ ! -s "${2:-}" ] || ! grep -q '[^[:space:]]' "$2"; then
+    echo "note: nothing is posted. ${2:-no file} is not there or has nothing in it" >&2
+    exit 3
+  fi
   if [ "$1" != "$BOARD" ] && [ -z "${WATCH_UNREAD:-}" ]; then
     h="$(timeout 30 gh pr view "$1" --json headRefOid,state --jq 'select(.state == "OPEN") | .headRefOid')"
     if [ -n "$h" ] && [ "$(cat "$STATE/read/$1" 2>/dev/null)" != "$h" ]; then

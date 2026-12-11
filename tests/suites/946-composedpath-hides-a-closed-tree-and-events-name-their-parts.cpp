@@ -68,7 +68,7 @@ TEST(composedpath_hides_a_closed_tree_and_events_name_their_parts) {
             ? JSON.stringify({enumerable: desc.enumerable, configurable: desc.configurable,
                               get: !!desc.get, set: !!desc.set})
             : 'null';
-        window.__r.protoGet = typeof Object.getOwnPropertyDescriptor(Event.prototype, 'isTrusted').get;
+        window.__r.protoGet = typeof Object.getOwnPropertyDescriptor(Event.prototype, 'isTrusted');
         window.__r.value = String(e.isTrusted);
         </script>
         </body></html>)html");
@@ -95,11 +95,13 @@ TEST(composedpath_hides_a_closed_tree_and_events_name_their_parts) {
 
     // The row's third line: `isTrusted` is an own accessor of every event
     // object — enumerable, not configurable, no setter — with the value
-    // still false before any dispatch, and the prototype's getter still
-    // there behind it.
+    // still false before any dispatch. Phase 1050 took the stale
+    // `Event.prototype` getter out, so the prototype has no such name at all,
+    // which is what the browser answers; the check failed on `function` until
+    // then.
     assert(ask("names") == "isTrusted");
     assert(ask("desc") ==
            "{\"enumerable\":true,\"configurable\":false,\"get\":true,\"set\":false}");
-    assert(ask("protoGet") == "function");
+    assert(ask("protoGet") == "undefined");
     assert(ask("value") == "false");
 }

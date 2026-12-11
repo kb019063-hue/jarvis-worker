@@ -2205,7 +2205,6 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
             }
             size_t index = 0;
             if (parse_array_index(name, index)) {
-                if (obj->frozen) return false;
                 // A hole that `Object.defineProperty` has made something of
                 // (has_own_property): the write goes to that, a setter or a
                 // data property with attributes of its own, and the place
@@ -2222,11 +2221,14 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                             setter->call_with_this(*this, {val});
                             return true;
                         }
-                        if (!(mapped->flags & PropertyMap::Writable)) return false;
+                        if (obj->frozen || !(mapped->flags & PropertyMap::Writable)) return false;
                         mapped->second = std::move(val);
                         return true;
                     }
                 }
+                // Frozen dense data properties are non-writable, but freezing
+                // does not remove setters, including ones on the prototype.
+                if (obj->frozen && index < obj->array_elements.size() && !is_array_hole(index)) return false;
                 // A place the array does not own — a hole, or past the end —
                 // is a key the prototype chain may answer for, and an index is
                 // a key (§10.1.9.2). A setter there runs instead of the write,

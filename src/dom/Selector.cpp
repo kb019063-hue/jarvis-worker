@@ -546,6 +546,7 @@ std::string serialize_selector_attribute_values(std::string_view text) {
 
         SelectorParser p{text, i + 1};
         p.skip_space();
+        const std::size_t name_start = p.pos;
         std::string name;
         if (p.peek() == '*' && p.peek(1) == '|') {
             p.pos += 2;
@@ -561,22 +562,44 @@ std::string serialize_selector_attribute_values(std::string_view text) {
                 if (!p.read_identifier(name)) { ++i; continue; }
             }
         }
+        const std::size_t name_end = p.pos;
         p.skip_space();
+        if (p.peek() == ']') {
+            // A presence test has no matcher or value: `[ data-x ]` is `[data-x]`.
+            out.append(text.substr(copied, i - copied));
+            out += '[';
+            out.append(text.substr(name_start, name_end - name_start));
+            out += ']';
+            copied = p.pos + 1;
+            i = copied;
+            continue;
+        }
+        const std::size_t matcher_start = p.pos;
         if (p.peek() == '=') ++p.pos;
         else if ((p.peek() == '~' || p.peek() == '|' || p.peek() == '^' ||
                   p.peek() == '$' || p.peek() == '*') && p.peek(1) == '=') p.pos += 2;
         else { ++i; continue; }
+        const std::size_t matcher_end = p.pos;
         p.skip_space();
-        const std::size_t start = p.pos;
         std::string value;
         bool ok = (p.peek() == '"' || p.peek() == '\'') ? p.read_string(value) : p.read_identifier(value);
         if (!ok) { ++i; continue; }
-        const std::size_t end = p.pos;
         p.skip_space();
-        if ((p.peek() | 0x20) == 'i' || (p.peek() | 0x20) == 's') { ++p.pos; p.skip_space(); }
+        char flag = 0;
+        if ((p.peek() | 0x20) == 'i' || (p.peek() | 0x20) == 's') {
+            flag = static_cast<char>(p.peek() | 0x20);
+            ++p.pos;
+            p.skip_space();
+        }
         if (p.peek() != ']') { ++i; continue; }
 
-        out.append(text.substr(copied, start - copied));
+        // CSSOM serialises the parsed selector, not the characters written:
+        // no space inside the brackets, the name and the matcher as written,
+        // the value as a quoted string, and a flag after one space.
+        out.append(text.substr(copied, i - copied));
+        out += '[';
+        out.append(text.substr(name_start, name_end - name_start));
+        out.append(text.substr(matcher_start, matcher_end - matcher_start));
         out += '"';
         static const char hex[] = "0123456789abcdef";
         for (unsigned char c : value) {
@@ -592,8 +615,10 @@ std::string serialize_selector_attribute_values(std::string_view text) {
             }
         }
         out += '"';
-        copied = end;
-        i = p.pos + 1;
+        if (flag) { out += ' '; out += flag; }
+        out += ']';
+        copied = p.pos + 1;
+        i = copied;
     }
     out.append(text.substr(copied));
     return out;

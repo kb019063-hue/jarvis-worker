@@ -66,12 +66,21 @@ TEST(the_event_interfaces_keep_their_members_where_the_browser_has_them) {
         document.body.dispatchEvent(ev);
         window.__r.dispatched = seen.join(',') + '|' + Object.getOwnPropertyNames(ev).join(',');
 
-        try {
-            new MessageEvent('m').initMessageEvent('y', false, false, 'd', '', '', null, [1]);
-            window.__r.badPort = 'threw nothing';
-        } catch (e) {
-            window.__r.badPort = e.name + ': ' + e.message;
-        }
+        // What WebIDL does to the eighth argument, in the browser's words:
+        // undefined is the empty sequence; a non-object is *cannot be
+        // converted to a sequence*; an object with no callable
+        // Symbol.iterator has its own sentence; an entry that is not a port
+        // is the conversion's TypeError. Chromium 158, the same seven.
+        var eighth = [undefined, null, 5, 'ab', {}, [], [1]];
+        window.__r.ports = eighth.map(function (v) {
+            try {
+                new MessageEvent('m').initMessageEvent('y', false, false, 'd', '', '', null, v);
+                return 'ok';
+            } catch (e) {
+                return e.name + ': ' + e.message.replace(
+                    "Failed to execute 'initMessageEvent' on 'MessageEvent': ", '');
+            }
+        }).join('|');
         </script>
         </body></html>)html");
     js.notify_document_loaded();
@@ -110,9 +119,17 @@ TEST(the_event_interfaces_keep_their_members_where_the_browser_has_them) {
     assert(ask("own") == "isTrusted");
     assert(ask("dispatched") == "false|isTrusted");
 
-    // A `sequence<MessagePort>` refuses an entry that is not a port with the
-    // browser's TypeError, not a TypeError of its own wording.
-    assert(ask("badPort") ==
-           "TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': "
-           "Failed to convert value to 'MessagePort'.");
+    // A `sequence<MessagePort>`: `undefined` is empty, everything that is
+    // not an object is refused as a sequence, an object with no
+    // `Symbol.iterator` is refused by the iteration rule, and an entry that
+    // is not a port is refused by the conversion — each in the browser's own
+    // sentence, not one of this engine's.
+    assert(ask("ports") ==
+           "ok"
+           "|TypeError: The provided value cannot be converted to a sequence."
+           "|TypeError: The provided value cannot be converted to a sequence."
+           "|TypeError: The provided value cannot be converted to a sequence."
+           "|TypeError: The object must have a callable @@iterator property."
+           "|ok"
+           "|TypeError: Failed to convert value to 'MessagePort'.");
 }

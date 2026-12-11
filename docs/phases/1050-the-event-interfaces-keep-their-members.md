@@ -48,11 +48,21 @@ and `ports`, and refuses to run while the event is dispatching, which is
 browser's, measured, not the spec's reading of them: no fourth argument
 means `data` is **`null`** (not `undefined`), `origin` and `lastEventId` are
 the empty string, `source` is `null`, and `ports` is empty. The `ports`
-argument is a `sequence<MessagePort>`, so an entry that is not a port raises
-`TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': Failed to
-convert value to 'MessagePort'.` — tested with the same test the transfer
-list uses (`MessagePortState`, `include/litebird/js/JsOps.hpp`), because a
-port is made by a transfer list and by nothing a page can write.
+argument is a `sequence<MessagePort>`, and WebIDL's conversion of it was
+measured seven ways on Chromium 158 before it was written down here:
+
+| eighth argument | Chromium 158, and now this engine |
+| :--- | :--- |
+| `undefined` | an empty list |
+| `null`, `5`, `"ab"` | `TypeError: … The provided value cannot be converted to a sequence.` |
+| `{}` (no callable `Symbol.iterator`) | `TypeError: … The object must have a callable @@iterator property.` |
+| `[1]` | `TypeError: … Failed to convert value to 'MessagePort'.` |
+| `[]` | an empty list |
+
+The port test is the transfer list's own (`MessagePortState`,
+`include/litebird/js/JsOps.hpp`), because a port is made by a transfer list
+and by nothing a page can write; the iteration is `js_iterable_to_vector`,
+the language's rule, after the two sentences WebIDL says before it.
 
 **3. `MessageEvent.prototype.userActivation`** answers `null`. On a message
 the browser dispatched itself it is a `UserActivation`; this engine has no
@@ -80,17 +90,17 @@ read the same `relatedTarget` from two sides. Measured on Chromium 158 with
         /tmp/probe/proto.html /tmp/probe/beh.js      # the browser's 13 lines
     ./build/litebird /tmp/probe/beh.html             # this engine's 13 lines
 
-The two outputs are identical, line for line, for the thirteen questions:
+The two outputs are identical, line for line, for the seventeen questions:
 the four prototype counts, `Event.prototype.isTrusted` undefined, the seven
 fields `initMessageEvent` sets, the two answers it leaves alone with fewer
 arguments, `initMessageEvent.length` 1, `userActivation` null, both UIEvent
 members null, the four alias pairs, the own accessor before and after a
-dispatch, and the TypeError an entry that is not a port raises.
+dispatch, and the seven conversions of `ports`.
 
     make test
 
 runs the new suite, `tests/suites/1050-the-event-interfaces-keep-their-members.cpp`,
-which holds those thirteen answers as strings. Two suites encoded the old
+which holds those seventeen answers as strings; 962 suites pass. Two suites encoded the old
 shape and move with it: `tests/suites/946-…cpp` asked for the prototype
 getter that finding 946 left behind and now asks for its absence, which is
 the browser's answer.

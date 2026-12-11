@@ -31,9 +31,9 @@ had 6 of the browser's 8 names, `UIEvent.prototype` 5 of 7, `MouseEvent`
   before it was dispatched fills it in — the same shape as `initEvent`, and
   the reason `me.initMessageEvent(...)` was a `TypeError` on every page that
   used it. Its port list is the only argument with a conversion: a
-  `sequence<MessagePort>` refuses anything else, and the refusal is a
+  `sequence<MessagePort>` refuses anything else, and each refusal is a
   `TypeError` whose sentence the browser prints and this engine now prints
-  too.
+  too — four different sentences, which the seven measured values separate.
 - **`userActivation`** is `null` on an event a page built and a
   `UserActivation` on one the browser dispatched. Having no name for it made
   `'userActivation' in e` false, which is what a feature test reads.
@@ -48,9 +48,13 @@ had 6 of the browser's 8 names, `UIEvent.prototype` 5 of 7, `MouseEvent`
   related target, and every type but `mouseout` puts it in `fromElement`.
   Measured four ways, not read off the table.
 
-**The measure.** Six prototype counts and thirteen answers, both browsers,
+**The measure.** Six prototype counts and seventeen answers, both browsers,
 one script: 22 / 8 / 7 / 24 / 17 where the browser has 22 / 8 / 7 / 26 / 18,
-and the thirteen lines equal. `make test` holds them as
+and the seventeen lines equal — including WebIDL's four sentences for the
+eighth argument of `initMessageEvent` (`undefined` is empty; a non-object is
+*cannot be converted to a sequence*; an object with no callable
+`Symbol.iterator` is *must have a callable @@iterator*; an entry that is not a
+port is *Failed to convert value to 'MessagePort'*). `make test` holds them as
 `tests/suites/1050-the-event-interfaces-keep-their-members.cpp`.
 
 **What a suite had already written down wrong.** `tests/suites/946-…cpp`

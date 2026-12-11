@@ -498,12 +498,30 @@ void setup_event_class(Iface& I) {
             // test for a port is the one this uses (JsOps.hpp,
             // `MessagePortState`), because a port is made by the transfer
             // list and by nothing a page can write.
+            // What WebIDL does to the eighth argument, in the words the
+            // browser says it in (measured, Chromium 158): `undefined` is the
+            // empty sequence, anything that is not an object is *cannot be
+            // converted to a sequence*, an object with no callable
+            // `Symbol.iterator` is *must have a callable @@iterator*, and an
+            // entry that is not a `MessagePort` is the conversion's own
+            // TypeError. A string is refused with the first of them: a
+            // sequence is converted from an object, not from anything
+            // iterable.
             std::vector<JsValue> ports;
             JsValue list = js_arg(args, 7);
-            if (list.is_object_like() && !list.is_nullish()) {
-                const int32_t length = to_long(list.get_property("length"));
-                for (int32_t i = 0; i < length; ++i) {
-                    JsValue entry = list.get_property(std::to_string(i));
+            if (!list.is_undefined()) {
+                if (!list.is_object_like() || list.is_nullish()) {
+                    js_throw_type_error(
+                        "Failed to execute 'initMessageEvent' on 'MessageEvent': The provided value "
+                        "cannot be converted to a sequence.");
+                }
+                JsValue method = list.get_property(kIteratorKey);
+                if (!method.is_callable()) {
+                    js_throw_type_error(
+                        "Failed to execute 'initMessageEvent' on 'MessageEvent': The object must have a "
+                        "callable @@iterator property.");
+                }
+                for (const JsValue& entry : js_iterable_to_vector(list)) {
                     std::shared_ptr<MessagePortState> port;
                     if (entry.is_object_like() && entry.object_val && entry.object_val->exotic) {
                         port = std::dynamic_pointer_cast<MessagePortState>(entry.object_val->exotic);

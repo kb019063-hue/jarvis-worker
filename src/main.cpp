@@ -43,20 +43,31 @@ void print_banner() {
 
 /// Runs the loop of a one-shot host until it is idle, or until `budget` of
 /// loop time or `wall_limit_seconds` of real time are spent, and says so on
-/// standard error when it was the real-time limit that ended it with
+/// standard error when it was one of those limits that ended it with
 /// callbacks still due. What the page printed is then not all it would have
 /// printed, the exit status does not show it, and until this line existed
 /// nothing did: a web-platform-test whose load handlers took 11 seconds in a
 /// sanitizer build on a busy machine ended with no result and no message.
+///
+/// Which limit it was matters, so the two lines differ. A page that animates
+/// spends its budget, not the wall limit (finding 1049): it is painted at the
+/// frame it reached, and the line says the page was still running. A line
+/// about the wall limit means the page never got that far.
 void run_page_loop(litebird::EventLoop& loop, std::chrono::milliseconds budget, int wall_limit_seconds) {
     const auto wall_limit = std::chrono::seconds(wall_limit_seconds);
     const auto began = std::chrono::steady_clock::now();
     loop.run_until_idle(budget, 100000, wall_limit);
-    if (std::chrono::steady_clock::now() - began < wall_limit || !loop.has_pending_tasks()) return;
+    if (!loop.has_pending_tasks()) return;
     const auto wait = loop.time_until_next();
     if (!wait || wait->count() > 0) return;      // what is left is a timer that is not due yet
-    std::cerr << "litebird: the event loop was stopped after " << wall_limit_seconds
-              << " s of real time with callbacks still due (--wall-limit=SECONDS allows more)\n";
+    if (std::chrono::steady_clock::now() - began >= wall_limit) {
+        std::cerr << "litebird: the event loop was stopped after " << wall_limit_seconds
+                  << " s of real time with callbacks still due (--wall-limit=SECONDS allows more)\n";
+        return;
+    }
+    std::cerr << "litebird: the page's callbacks were cut off after " << budget.count()
+              << " ms of virtual time with work still due (--virtual-time-budget=MS allows more); "
+                 "what was painted is the frame it had reached\n";
 }
 
 void print_help(const char* prog) {
@@ -68,7 +79,8 @@ void print_help(const char* prog) {
     std::cout << "  --fragment-context=C   Parse input as a fragment with context element C\n";
     std::cout << "  --scripting=off        Disable the scripting flag while parsing\n";
     std::cout << "  --virtual-time-budget=MS  Let the page's timers run for MS of virtual time\n";
-    std::cout << "                         before it is rendered (default 16: one frame)\n";
+    std::cout << "                         before it is rendered (default 16: one frame). A page\n";
+    std::cout << "                         that is still animating is cut off there and painted\n";
     std::cout << "  --dump-css             Dump parsed CSS stylesheets & rules\n";
     std::cout << "  --dump-layout          Dump computed Layout Box tree\n";
     std::cout << "  --dump-paint           Dump display list paint commands\n";

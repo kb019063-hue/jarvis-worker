@@ -364,10 +364,16 @@ size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_ca
         executed += tick(now());
         if (!has_pending_tasks()) break;
         const auto current = now();
+        // The budget is time spent, not only time waited. A callback slower
+        // than the delay it was scheduled with leaves the next one due at
+        // once; a loop that counted only its skips never spent its budget on
+        // such a page and ran to the wall limit instead (finding 1049, the
+        // page that animates). Waiting still spends it below.
+        const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(current - start);
+        if (spent >= budget) break;
         auto wait = time_until_next(current);
         if (!wait) break;
         if (wait->count() <= 0) continue;                // more work is due right now
-        const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(current - start);
         if (spent + *wait > budget) break;               // the next timer lies beyond the budget
         skip_time(*wait);
     }

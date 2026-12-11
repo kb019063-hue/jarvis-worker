@@ -2,13 +2,25 @@
 """Lander's #998 whole-sheet page, and a broader delimiter page.
 
 Run in an output directory: python3 /path/to/calc_eof_sheet_probe.py
-Add --delimiters for the second page. Then use tools/watch/try.sh on
-that directory's eof2 or delimiters prefix.
+Add --delimiters for the delimiter page, or --vars for deferred-variable
+sheet cases. Then use tools/watch/try.sh on that directory's eof2 or
+delimiters prefix.
 """
 import json
 import sys
 OPEN = ['calc(1px + 2px', 'calc(1px', 'min(1px, 2px', 'calc((1px + 2px)', 'calc(1px + (2px', 'rgb(1, 2, 3', 'var(--u', 'var(--u, 3px', 'url(x', 'url("x"', '"abc', "'abc", '[a', '{a', '(1px', 'calc(1px + 2px)', '3px', 'translate(1px', 'attr(x', 'calc(1px +', 'calc(', 'calc(1px + 2px /* c', 'calc(1px + 2px /* c */', 'calc(1px + 2px\\', 'calc(1px + 2px ]', 'calc(1px + 2px }', 'calc(1px + [2px)', 'calc(1px + {2px)']
 PROPS = ['width', 'margin-left', 'height', 'padding-left', 'color', 'background-image', 'content', '--x', 'transform']
+if '--vars' in sys.argv:
+    # Deferred var() beside the newly recovered function and rule boundary.
+    OPEN = ['calc(var(--u)', 'calc(1px + var(--u, 2px)',
+            r'c\61 lc(1px + var(--u, \32 px)', 'calc(1px + var(--u, [a])',
+            'calc(1px + var(--u, {a})', 'calc(1px + var(--u, "a")',
+            'calc(1px + var(--u, /*comment*/ 2px)',
+            'calc(var(--u, 2px) !important', 'calc(1px + var(--u',
+            r'calc(1px + \2b 2px + var(--u)',
+            'calc(1px + var(--u) + 2px', 'calc(var(--u) + 1px)',
+            'calc(var(--u, (1px))', 'calc(var(--u, 1px) }',
+            'calc(var(--u, 1px) ]', 'calc(var(--u, 1px) ;']
 def fits(p, v):
     if v.startswith(('rgb',)): return p in ('color', '--x')
     if v.startswith(('url',)): return p in ('background-image', 'content', '--x')

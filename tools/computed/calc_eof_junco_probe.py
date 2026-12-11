@@ -1,8 +1,26 @@
 #!/usr/bin/env python3
 """Junco #998: run in an output directory, then try calc with tools/watch/try.sh."""
-import json,html
+import json,html,sys
 from pathlib import Path
 vals=['calc(1px','calc(1px + 2px','calc(100% - 1px','calc((1px + 2px','calc(1px + min(2px,3px','calc(1px * 2','calc(1px / 2','calc(1px + var(--x, 3px','calc(1px + var(--missing, 4px','calc(1px + /*comment*/ 2px','calc(1px + 2px !important','calc(1px + 2px/**/','calc(1px + 2px; color:red','calc(1px + 2px)/**/','calc(1px + 2px))','calc(1px + {2px','calc(1px + [2px','calc(1px + "2px','calc(1px + \\32 px','c\\61 lc(1px + 2px','CALC(2px + 3px','min(1px, calc(2px + 3px','calc(1px + max(2px, 3px','calc(1px + 2px)garbage','calc(1px + 2px !important; color:red','calc(1px + 2px /*:*/','calc(var(--empty,1px) + 2px','calc( + 1px','calc(1px + -2px','calc(1px + 2px) !important']
+if '--signs' in sys.argv:
+    # Separated and adjacent signs at every operand boundary, with exponents,
+    # nested functions, grouping, products and binary plus/minus controls.
+    vals = [
+        'calc(' + sign + gap + number
+        for sign in ('+', '-') for gap in ('', ' ', '\t', '\n')
+        for number in ('1px', '.5px', '1e+1px', '1e-1px', '(1px)', '+1px', '-1px')
+    ]
+    vals += [
+        prefix + sign + gap + number
+        for prefix in ('calc(1px + ', 'calc(3px - ', 'calc(1px * ',
+                       'calc(( ', 'calc(calc( ', 'calc(min(2px, ')
+        for sign in ('+', '-') for gap in ('', ' ')
+        for number in ('1px', '.5px', '2', '(1px)')
+    ]
+    vals += ['calc(1px + 2px', 'calc(1px - 2px', 'calc(1px+2px',
+             'calc(1px - -2px', 'calc(1px + +2px', 'calc(1px * -2',
+             'calc(1e+1px + 1px', 'calc(1e-1px + 1px']
 props=['width','margin-left','opacity','font-size','padding-left'];cases=[dict(v=v,prop=x) for x in props for v in vals];p=Path('.');h=['<!doctype html><html><head><style>body{--x:5px;--empty:;font-size:16px}</style>']
 for i,c in enumerate(cases):h.append('<style id="s%d">#e%d{%s:%s</style>'%(i,i,c['prop'],html.escape(c['v'])))
 h.append('</head><body>')

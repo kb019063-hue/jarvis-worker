@@ -700,6 +700,11 @@ void LayoutBox::apply_style_edges() {
         if (s.margin_top_auto) dimensions.margin.top = 0.0f;
         if (s.margin_bottom_auto) dimensions.margin.bottom = 0.0f;
     }
+    // `s.padding` is the **resolved** padding once `resolve_percentages` has
+    // run — it writes the answer back into the style it interns, and a float
+    // calls it first (finding 940). A box that has not run it still holds the
+    // unresolved share, which is what a later `resolve_percentages` fixes; so
+    // this copies whatever the style says, and that is right in both orders.
     dimensions.padding = s.padding;
     dimensions.border = border_override ? *border_override : s.border_width;
     if (border_scale != 1.0f) {
@@ -709,6 +714,18 @@ void LayoutBox::apply_style_edges() {
                                       scaled(dimensions.border.bottom),
                                       scaled(dimensions.border.left));
     }
+}
+
+// `layout_image`'s percentage guard, above it: a replaced element whose own
+// width is `auto` has no definite size for a percentage padding or margin to
+// be a share of, so Chromium 158 leaves them unresolved (`padding: 10%` on an
+// image of 40 by 20 in a 200px block is a 40 by 20 box, not 40 by 20 plus 20
+// each side). `main` left every percentage on an image unresolved, which is
+// why this only showed up once the rest of the percentages started working.
+static bool image_has_definite_width(const LayoutBox& box) {
+    if (!box.style) return true;
+    return box.style->width >= 0.0f || box.style->width_percent >= 0.0f ||
+           box.style->min_width >= 0.0f || box.style->max_width >= 0.0f;
 }
 
 void LayoutBox::resolve_percentages(float containing_width, float containing_height) {
@@ -762,6 +779,15 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     apply(updated.min_height, updated.min_height_percent, updated.calc_parts.min_height, height_basis, true);
     apply(updated.max_height, updated.max_height_percent, updated.calc_parts.max_height, height_basis, true);
     apply_edges(updated.margin, updated.margin_percent, updated.calc_parts.margin, width_basis, false);
+    // A percentage padding on a replaced element is a share of the
+    // *containing block's* width, not of the picture (CSS 2.1 §8.4), so it
+    // resolves like any other box's: `padding: 10%` on a 40 by 20 image in a
+    // 200px block is an 80 by 60 box in Chromium 158. An earlier cut of this
+    // phase left it unresolved for an image whose width was `auto`, on the
+    // evidence of a 96 by 96 picture — 10% of 200 is 20 each side and the
+    // picture is 96, so "96 + nothing" and "96 + 20 each side, clamped" both
+    // read 96, and the probe could not tell the two rules apart. A 40 by 20
+    // picture can: 40 + 20 + 20 is 80.
     apply_edges(updated.padding, updated.padding_percent, updated.calc_parts.padding, width_basis, true);
     // `text-indent` is not resolved here: its share is of the block's own
     // inline-axis inner size (CSS Text 3, `text-indent`), which is not named
@@ -771,6 +797,14 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     if (!(updated == *style)) {
         style = std::make_shared<const ComputedStyle>(std::move(updated));
     }
+    // The resolved edges belong in `dimensions` as well: layout reads them
+    // there (`h_pb`, `v_pb`, `apply_style_edges`' callers) and a float never
+    // runs `layout()`, which is where they are otherwise copied across. A
+    // floated picture with `padding: 10%` was 40 by 20 because this answer
+    // stayed in the style and `dimensions.padding` kept the unresolved 10%.
+    dimensions.padding = style->padding;
+    dimensions.margin = style->margin;
+    if (!border_override) dimensions.border = style->border_width;
 }
 
 void LayoutBox::layout(float containing_width, float containing_height) {
@@ -836,6 +870,19 @@ void LayoutBox::layout(float containing_width, float containing_height) {
     clear_layout_flags();
 }
 
+// CSS 2.1 §9.2.1.1: an element whose `display` asks for a block-level box is
+// *blockified* when it stands in an inline formatting context. For a replaced
+// element that is the difference between joining the line (an atomic
+// inline-level box) and the formatting context breaking around it: `display:
+// block` on an `<img>` is a block, and each of its siblings is then on a line
+// of its own. Before this the image was always an atomic inline, so a block
+// image followed a marker at the marker's width (15px) where the browser puts
+// it against the row's content edge (5px, its own margin).
+static bool image_is_block_level(const LayoutBox& box) {
+    if (box.box_type != BoxType::ImageNode || !box.style) return false;
+    return box.style->is_block_level();
+}
+
 bool LayoutBox::establishes_ifc() const {
     if (box_type != BoxType::BlockNode && box_type != BoxType::AnonymousBlock &&
         box_type != BoxType::TableCellNode) {
@@ -861,6 +908,12 @@ bool LayoutBox::establishes_ifc() const {
             child->box_type == BoxType::TableNode ||
             child->box_type == BoxType::TableRowNode ||
             child->box_type == BoxType::TableCellNode) {
+            return false;
+        }
+        // A replaced element is blockified when its `display` says block
+        // (CSS 2.1 §9.2.1.1): it is a block-level child, so this block lays
+        // out as blocks and puts the inline runs around it between it.
+        if (child->box_type == BoxType::ImageNode && image_is_block_level(*child)) {
             return false;
         }
         has_inline_content = true;
@@ -2546,7 +2599,14 @@ void LayoutBox::layout_grid(float containing_width) {
         float x_offset = 0.0f;
         switch (eff_h) {
             case AlignItems::Stretch:
-                if (item_cs.width < 0.0f) {
+                // A replaced element is not stretched: CSS Grid §6.6 and
+                // §10.2 leave it at its intrinsic size, and stretching it to
+                // the area made an `<img>` in a 200px grid 200 wide where
+                // Chromium 158 and `main` both say 40. Its `width` is `auto`
+                // here because the intrinsic size is no longer written into
+                // the style (see `populate_special_element_box`), which is what
+                // this test used to rely on.
+                if (item_cs.width < 0.0f && child->box_type != BoxType::ImageNode) {
                     float item_h_extra = child->dimensions.margin.left + child->dimensions.margin.right +
                                          child->dimensions.border.left + child->dimensions.border.right +
                                          child->dimensions.padding.left + child->dimensions.padding.right;
@@ -2691,6 +2751,10 @@ struct InlineItem {
     std::string text;
     float width{0.0f};
     float height{0.0f};
+    /// What the pen advances by. The same as `width` except for a replaced
+    /// element, whose margin stands outside the rectangle the painter draws
+    /// the image in but inside the room the line gives it (CSS 2.1 §10.3.2).
+    float advance{0.0f};
     bool preserve_space{false};
     SharedComputedStyle style;
     std::shared_ptr<LayoutBox> source_box;
@@ -2902,11 +2966,23 @@ static void collect_items(
             push_spacer(margin_right, false);
         }
     } else if (box->box_type == BoxType::ImageNode) {
-        box->layout(0.0f);
+        // A replaced element in a line is an atomic inline-level box: its
+        // margin box is what the line advances over, and its percentages are
+        // shares of the containing block's width (CSS 2.1 §10.3.2). `layout()`
+        // would lay it out, but the containing width is the one this
+        // formatting context has, and there is no second pass here — so both
+        // happen on this box directly.
+        box->layout_as_inline_item(available_width);
+        // The item is the image's **margin** box, as an `inline-block`'s is:
+        // CSS 2.1 §10.3.2 gives a replaced element the same box, and it is what
+        // the line advances over. The painter draws the image at the box's own
+        // content rectangle rather than at the fragment (see `emit_contents`),
+        // because the fragment is the margin box.
         InlineItem item;
         item.type = InlineItem::Type::Text;
-        item.width = box->dimensions.content.width;
-        item.height = box->dimensions.content.height;
+        item.width = box->dimensions.margin_box().width;
+        item.height = box->dimensions.margin_box().height;
+        item.advance = item.width;
         item.style = box->style;
         item.source_box = box;
         items.push_back(std::move(item));
@@ -3133,7 +3209,24 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         if (fragment.box && fragment.box->style && fragment.box->style->is_inline_block()) {
             return inline_block_baseline(*fragment.box);
         }
+        // A replaced inline box — an image — sits on the baseline at its
+        // **bottom margin edge** (CSS 2.1 §10.8.1), which is what Chromium
+        // does: a 7.5 high picture on a 20 high line is 2.5 down from its top
+        // instead of 1.25, the centered place the lift for a box with no
+        // baseline gave it.
+        if (fragment.box && fragment.box->box_type == BoxType::ImageNode) {
+            // `rect.height` is the picture's margin box: the fragment rect holds
+            // the content box and its edges were added when it was placed, so
+            // adding the bottom margin again put a `margin: 5px` picture 5 too
+            // low and made a 200 by 24 block 200 by 29.46.
+            return fragment.rect.height;
+        }
         if (fragment.is_text && fragment.style) {
+            // A `font-size: 0` text fragment has no ink and no baseline of its
+            // own: substituting a 16px face for it gave a line holding a 7.5
+            // high picture an ascent of 15.54, which put the picture at the
+            // top of a 15.54 line where Chromium makes the line 10 high.
+            if (fragment.style->font_size <= 0.0f) return std::nullopt;
             return text_baseline(*fragment.style);
         }
         return std::nullopt;
@@ -3149,7 +3242,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             line.rect.width = width;
             float max_h = s.effective_line_height();
             const float strut_baseline = text_baseline(s);
-            float ascent = strut_baseline;
+            // The strut's ascent is its baseline, but never more than its own
+            // line height: `line-height: 0` over a face whose baseline sits
+            // 12.4 into the em still has a **zero**-tall strut, and letting the
+            // 12.4 stand made every line holding a `width="30"` picture 0.54
+            // tall for the strut's sake (Chromium makes it 15 — the picture's
+            // own height — where this made 15.54, and put the picture 0.54
+            // down).
+            float ascent = std::min(strut_baseline, std::max(0.0f, s.effective_line_height()));
             float descent = std::max(0.0f, s.effective_line_height() - strut_baseline);
             for (const auto& f : line.fragments) {
                 // CSS 2.1, 10.8.1: the line box's height is at least the
@@ -3196,8 +3296,9 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         const WhiteSpace item_ws = item.style ? item.style->white_space : s.white_space;
         const bool allow_wrap = (item_ws != WhiteSpace::Nowrap && item_ws != WhiteSpace::Pre);
 
+        const float item_advance = item.advance > 0.0f ? item.advance : item.width;
         if (allow_wrap && !current_line.fragments.empty() &&
-            (current_x + item.width > line_capacity)) {
+            (current_x + item_advance > line_capacity)) {
             // Line break: the next line may have a different float shape.
             finish_line(current_line, current_x);
             current_x = 0.0f;
@@ -3225,7 +3326,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         current_line.fragments.push_back(std::move(frag));
         current_line.left_intrusion = line_left;
         current_line.right_intrusion = line_right;
-        current_x += item.width;
+        current_x += item_advance;
     }
 
     if (!current_line.fragments.empty()) {
@@ -3312,19 +3413,32 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         }
         apply_bidi_to_line(line, s);
 
+        // An atomic inline-level box's fragment is its **margin** box (the
+        // item `collect_items` pushed is `margin_box().width` wide), so the
+        // box's content edge is that rectangle pushed in by its own margin,
+        // border and padding. A replaced element is here too: CSS 2.1
+        // §10.3.2 gives it the same box, and before this phase its fragment
+        // was its content, which is why `margin-left: 20px` on an `<img>`
+        // moved nothing.
         for (auto& frag : line.fragments) {
-            if (frag.box && frag.box->style->is_inline_block()) {
-                const float target_x = frag.rect.x +
-                    frag.box->dimensions.margin.left +
-                    frag.box->dimensions.border.left +
-                    frag.box->dimensions.padding.left;
-                const float target_y = frag.rect.y +
-                    frag.box->dimensions.margin.top +
-                    frag.box->dimensions.border.top +
-                    frag.box->dimensions.padding.top;
-                frag.box->shift_position(target_x - frag.box->dimensions.content.x,
-                                         target_y - frag.box->dimensions.content.y);
-            }
+            if (!frag.box) continue;
+            const bool atomic_inline = frag.box->style->is_inline_block() ||
+                                       (frag.box->box_type == BoxType::ImageNode &&
+                                        !image_is_block_level(*frag.box));
+            if (!atomic_inline) continue;
+            // An atomic inline-level box's fragment is its **margin** box, so
+            // its content edge is the rectangle pushed in by the margin,
+            // border and padding (CSS 2.1 §10.3.2, §10.3.9).
+            const float target_x = frag.rect.x +
+                frag.box->dimensions.margin.left +
+                frag.box->dimensions.border.left +
+                frag.box->dimensions.padding.left;
+            const float target_y = frag.rect.y +
+                frag.box->dimensions.margin.top +
+                frag.box->dimensions.border.top +
+                frag.box->dimensions.padding.top;
+            frag.box->shift_position(target_x - frag.box->dimensions.content.x,
+                                     target_y - frag.box->dimensions.content.y);
         }
 
         y_cursor += line.rect.height;
@@ -3379,9 +3493,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             }
             child->dimensions = dimensions;
         } else if (child->box_type == BoxType::ImageNode) {
-            if (auto found = on_lines.find(child.get()); found != on_lines.end() && found->second.placed) {
-                child->dimensions.content = found->second.image;
-            }
+            // The fragment is the image's margin box; the content box the
+            // painter draws in is that rectangle pushed in by the margin,
+            // border and padding, which is where the shift above put it.
+            (void)on_lines;
         }
     }
 }
@@ -3615,17 +3730,217 @@ void LayoutBox::shift_position(float dx, float dy) {
     }
 }
 
+// A replaced element's used size: CSS 2.1 §10.3.2 (inline, in a line) and
+// §10.4 (block-level). The specified width is the first of `width`, the
+// intrinsic size and 300px that applies; a percentage width is a share of the
+// containing block, which `resolve_percentages` has already written into
+// `s.width` by the time this runs. `min-width` and `max-width` then clamp the
+// content width (§10.4), in the box-sizing the declaration asked for.
 void LayoutBox::layout_image(float containing_width) {
-    (void)containing_width;
+    resolve_percentages(containing_width, -1.0f);
+    // `resolve_percentages` answers into the **style**, not into
+    // `dimensions`, so the edges have to be taken from the resolved style or
+    // they are the unresolved share: `padding: 10%` read as 10 and a floated
+    // 40 by 20 picture came out 40 wide where Chromium makes it 80.
+    dimensions.padding = style->padding;
+    dimensions.border = border_override ? *border_override : style->border_width;
     const ComputedStyle& s = *style;
+    float h_pb = dimensions.border.left + dimensions.border.right +
+                 dimensions.padding.left + dimensions.padding.right;
+    float v_pb = dimensions.border.top + dimensions.border.bottom +
+                 dimensions.padding.top + dimensions.padding.bottom;
+
+    // The **declared** numbers, before `box-sizing` takes any edge out of
+    // them: the ratio of a replaced element is taken from what the page wrote
+    // (Chromium 158: `width="30"`, 5px padding and a 2px border each side,
+    // `box-sizing: border-box`, on a 40 by 20 picture, is 30 by 20 — the ratio
+    // of 30, not of the 20 left after the edges).
+    const float declared_w = (s.width >= 0.0f) ? s.width : -1.0f;
+    const float declared_h = (s.height >= 0.0f) ? s.height : -1.0f;
     float w = (s.width >= 0.0f) ? s.width : (image ? static_cast<float>(image->width) : 0.0f);
     float h = (s.height >= 0.0f) ? s.height : (image ? static_cast<float>(image->height) : 0.0f);
 
+    // CSS 2.1 §10.4 and CSS 2 §5.10: a replaced element given *one* dimension
+    // takes the other from the picture's intrinsic ratio. Without this an
+    // image is stretched — `width="0"` on a 40 by 20 picture stayed 20 high and
+    // made the row after it 40, where the browser makes it 0 high and the row
+    // 20 — and a float with `width: 10px` on a 40 by 20 picture was 10 by 20
+    // where the browser says 10 by 5. A declared height wins over the ratio.
+    // A `box-sizing: border-box` declaration is the **outer** size; the ratio
+    // takes the edges out first and Chromium's answer follows the number the
+    // declaration wrote (30 with 10 of edges on a 40 by 20 picture is 20 high,
+    // the ratio of 30, not of 20). So the ratio is computed from the
+    // declaration and the edges are applied after it, below.
+    // A percentage `min-width` or `max-width` is a share of a **definite**
+    // containing block size; against an indefinite one it computes to `none`
+    // (CSS Sizing §5.2). A table cell's content width is settled by its own
+    // content, so it is indefinite here, and Chromium 158 answers `min-width:
+    // 75%` on a 40px picture in a table cell as 40 — not 75% of the viewport,
+    // which is what the basis this box is handed would make it.
+    const bool percentage_floor_holds =
+        !(parent.lock() && parent.lock()->box_type == BoxType::TableCellNode);
+    const float min_width = percentage_floor_holds ? s.min_width : -1.0f;
+    const float max_width_c = percentage_floor_holds ? s.max_width : -1.0f;
+    const bool width_from_style = s.width >= 0.0f || s.width_percent >= 0.0f;
+    const bool height_from_style = s.height >= 0.0f || s.height_percent >= 0.0f;
+    // For a replaced element, `box-sizing: border-box` does **not** make the
+    // ratio's answer smaller than the picture's: Chromium 158 answers
+    // `30 x 20` (and computed `30px x 20px`) for `width="30"` with 3px of
+    // padding and a 2px border each side on a 40 by 20 picture, so the ratio is
+    // taken of the content the edges leave and the edges are added back. The
+    // rule for a replaced element is that `width` is the content size; the
+    // `box-sizing` step below therefore does not apply to it.
+    // A declared `min-width`/`max-width` length is a width the page asked for,
+    // so a picture with neither `width` nor `height` declared but one of those
+    // still takes its height from the width the constraint leaves: Chromium
+    // 158 makes `min-width: 100px` on a 40 by 20 picture 100 by **50**, not
+    // 100 by 20.
+    // The constraints count only where they are lengths: a percentage share
+    // against an indefinite basis (a table cell) is `none`, which is what
+    // `percentage_floor_holds` above is about — without that, `min-width: 75%`
+    // on a picture in a cell asked for a height of 150 from the viewport's
+    // width and got one.
+    const bool width_asked = width_from_style ||
+                             (percentage_floor_holds && (s.min_width >= 0.0f || s.max_width >= 0.0f));
+    const bool ratio_applies = width_asked != height_from_style && image &&
+                               image->width > 0 && image->height > 0;
+    // Whether the height below came from the picture's ratio rather than from
+    // a declaration: `box-sizing` has nothing to say about a ratio's answer.
+    bool height_is_content = false;
+    if (ratio_applies) {
+        const float intrinsic_w = static_cast<float>(image->width);
+        const float intrinsic_h = static_cast<float>(image->height);
+        // The ratio is applied to the declared **number**, before
+        // `box-sizing: border-box` takes the edges out of it: `width="30"` with
+        // 5px of padding and a border each side on a 40 by 20 picture is 30 by
+        // 20 in Chromium 158, not 30 by 10 — the 20 comes from 30's share of
+        // 40 by 20. (Checked against Chromium, not reasoned about: the other
+        // reading is defensible and wrong.)
+        if (width_from_style) {
+            // The width is left exactly as the page declared it — whatever
+            // `box-sizing` does with it afterwards is the existing behaviour
+            // and `main` gets it right. Only the **height** is derived, from
+            // the declared number: `width="30"` on a 40 by 20 picture is 20
+            // high, which is `main`'s answer and Chromium 158's.
+            // `width: N` is the content width; the ratio's height is the
+            // content height. With `box-sizing: border-box` the declaration
+            // was a border-box number, and Chromium 158's border box is the
+            // ratio's content height **plus** the edges — so the ratio is
+            // taken of the content the edges leave, and the edges are added
+            // here and taken out again in the `box-sizing` step below.
+            float content_w = (declared_w >= 0.0f) ? declared_w : w;
+            if (s.box_sizing == BoxSizing::BorderBox) {
+                content_w = std::max(0.0f, content_w - h_pb);
+                // The edges are added here and taken out again in the
+                // `box-sizing` step, so that the ratio is taken of the content
+                // the declaration left — a content-box declaration gets the
+                // ratio's height and nothing else.
+                h = content_w * intrinsic_h / intrinsic_w + v_pb;
+                height_is_content = false;
+            } else {
+                h = content_w * intrinsic_h / intrinsic_w;
+                height_is_content = true;
+            }
+        } else if (height_from_style) {
+            const float content_h = (declared_h >= 0.0f) ? declared_h : h;
+            w = content_h * intrinsic_w / intrinsic_h;
+        } else {
+            // Neither declared: a `min-width`/`max-width` length is what asks
+            // for the ratio, and it is applied to the width below, so the
+            // height follows from wherever the constraints leave the width.
+            // `min-width: 100px` on a 40 by 20 picture is 100 by 50.
+            const float floored =
+                (s.min_width >= 0.0f) ? std::max(w, s.min_width) : w;
+            {
+                const float capped = (s.max_width >= 0.0f)
+                                         ? std::min(floored, s.max_width) : floored;
+                h = capped * intrinsic_h / intrinsic_w;
+                height_is_content = true;
+            }
+        }
+    }
+
+    // The constraints are content widths, or border-box widths when
+    // `box-sizing: border-box` says so, as the width itself is (§10.4). The
+    // maximum is applied first and the minimum last, because when the minimum
+    // is the larger of the two, **the minimum wins** — applying them the other
+    // way round let a `max-width` below the `min-width` shrink the box under
+    // the floor the page asked for.
+    if (max_width_c >= 0.0f) {
+        // A **length** under `border-box` is an outer number and its edges come
+        // off here (Chromium 158: `min-width: 100px` with 5px of padding and a
+        // border each side is a 100px outer box). A **share** has already been
+        // resolved against the content width by `resolve_percentages`, so it
+        // is a content number and taking edges off it subtracted them twice —
+        // `max-width: 100%` on a floated picture came out 180 wide where
+        // Chromium makes it 190.
+        const bool max_is_share = s.max_width_percent >= 0.0f;
+        const float max_w = (s.box_sizing == BoxSizing::BorderBox && !max_is_share)
+                                ? std::max(0.0f, max_width_c - h_pb)
+                                : max_width_c;
+        const float before_max = w;
+        w = std::min(w, max_w);
+        // A ceiling that moves the width takes the height with it, the same
+        // way the floor below does: `width: 300px; max-width: 100%` on a 40 by
+        // 20 picture in a 200px block is 200 wide and **100** high in Chromium
+        // 158, not the 150 the ratio of the declared 300 gives. A ratio answer
+        // is the height of the used width, and the used width is this one.
+        if (ratio_applies && w != before_max && image && image->width > 0) {
+            // The ratio is of the **content** width. A `border-box`
+            // declaration's height carries its edges too, and the `box-sizing`
+            // step below takes them out again — which is what the ratio branch
+            // above did when it set `height_is_content`.
+            const float ratio_w = height_is_content ? w : std::max(0.0f, w - h_pb);
+            h = ratio_w * static_cast<float>(image->height) / static_cast<float>(image->width);
+            if (!height_is_content) h += v_pb;
+        }
+    }
+    if (min_width >= 0.0f) {
+        // A length is an outer number under `border-box`; a share is not (see
+        // the maximum above).
+        const bool min_is_share = s.min_width_percent >= 0.0f;
+        const float min_w = (s.box_sizing == BoxSizing::BorderBox && !min_is_share)
+                                ? std::max(0.0f, min_width - h_pb)
+                                : min_width;
+        const float before_min = w;
+        w = std::max(w, min_w);
+        // A floor that moves the width takes the height with it: §10.4 gives
+        // the height from the ratio of the **used** width, not the declared
+        // one. `width: 10px; min-width: 50%` on a 40 by 20 picture in a 30px
+        // float is 15 wide and 7.5 high in Chromium 158; taking the ratio
+        // before the floor gave 15 by 5, and `min-width: 50px;
+        // max-width: 20px` on a plain picture is 50 by 25, not 50 by 20.
+        if (ratio_applies && height_is_content && w != before_min && image && image->width > 0) {
+            h = w * static_cast<float>(image->height) / static_cast<float>(image->width);
+        }
+    }
+    if (s.max_height >= 0.0f) {
+        const float max_h = (s.box_sizing == BoxSizing::BorderBox)
+                                ? std::max(0.0f, s.max_height - v_pb)
+                                : s.max_height;
+        h = std::min(h, max_h);
+    }
+    if (s.min_height >= 0.0f) {
+        const float min_h = (s.box_sizing == BoxSizing::BorderBox)
+                                ? std::max(0.0f, s.min_height - v_pb)
+                                : s.min_height;
+        h = std::max(h, min_h);
+    }
+
     if (s.box_sizing == BoxSizing::BorderBox) {
-        float h_pb = dimensions.border.left + dimensions.border.right + dimensions.padding.left + dimensions.padding.right;
-        float v_pb = dimensions.border.top + dimensions.border.bottom + dimensions.padding.top + dimensions.padding.bottom;
-        w = std::max(0.0f, w - h_pb);
-        h = std::max(0.0f, h - v_pb);
+        // A picture with no declared size keeps its intrinsic size as the
+        // **content** size whatever `box-sizing` says: Chromium 158 makes a 40
+        // by 20 picture with 5px of padding and a 2px border each side 54 by
+        // 34, not the 26 by 6 that taking the edges off the intrinsic size
+        // gives. `box-sizing` has a declaration to reinterpret and there is
+        // none here.
+        if (width_from_style) w = std::max(0.0f, w - h_pb);
+        // A height still carrying its edges is a border-box number; the ratio
+        // block above has already answered a content height where that is
+        // what the declaration meant. A picture with nothing declared keeps
+        // its intrinsic height as content too, so the subtraction needs a
+        // declaration behind it.
+        if (!height_is_content && (height_from_style || width_from_style)) h = std::max(0.0f, h - v_pb);
     }
     dimensions.content.width = w;
     dimensions.content.height = h;

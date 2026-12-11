@@ -1053,6 +1053,13 @@ public:
 
     ComputedStyle resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style = nullptr) const;
 
+    /// A length as a declaration writes one, in pixels: `50%` answers its
+    /// share (`50`), which is what the HTML `width` and `height` attributes of
+    /// a replaced element need when they carry one — `width="50%"` is half the
+    /// containing block and not fifty pixels. Public because layout reads the
+    /// attribute, which no declaration wrote.
+    float length_value(std::string_view val, float default_val = 0.0f) const { return parse_length(val, default_val); }
+
     /// The style of `element`'s `::before` (`which` 1) or `::after` (`which` 2)
     /// box, computed against the element's own style: what the standard calls
     /// the pseudo-element's computed values. Only selectors that name that

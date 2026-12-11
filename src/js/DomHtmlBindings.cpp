@@ -2226,6 +2226,14 @@ void setup_image(Iface& I) {
             if (value.is_nullish()) el.remove_attribute("crossorigin");
             else el.set_attribute("crossorigin", to_str(value));
         });
+    // `width` and `height` reflect the attributes; when an attribute is absent
+    // they answer the laid-out **content box**, not the border box and not the
+    // picture's pixels. Chromium 158 on a 40 by 20 picture with
+    // `padding: 10%` in a 200px block paints an 80 by 60 box and answers
+    // `img.width` 40; `width:60px;height:10px` answers 60 and 10; and
+    // `width:60px` on the same picture, with no height to give it one, answers
+    // 60 and **0** — not the 20 the pixels are high, which is why the fallback
+    // is the box and not the intrinsic size.
     for (const char* name : {"width", "height"}) {
         const std::string attribute = name;
         M.accessor(name,
@@ -2233,15 +2241,46 @@ void setup_image(Iface& I) {
                 unsigned long value = 0;
                 const std::string* text = el.attribute(attribute);
                 if (text && parse_html_non_negative_integer(*text, value)) return num(static_cast<double>(value));
-                const Rect box = el.bounding_box();
-                return num(std::round(attribute == "width" ? box.width : box.height));
+                const std::shared_ptr<ImageData> image = load_image_for_element(el);
+                // The used **content box** (CSSOM "resolved values"), with one
+                // exception the browser makes: a picture laid out at its own
+                // intrinsic size answers that size instead. The two are the
+                // same number whenever no edge is in play, which is why `main`
+                // could answer the border box for years and only this phase's
+                // `padding` work showed the difference. Chromium 158 on a 40
+                // by 20 picture:
+                //
+                //   padding:5px border:2px (either box-sizing)   40 20
+                //   no declaration at all                        40 20
+                //   width:60px;height:10px                       60 10
+                //   width:60px  (no height: 30 high, no width)    60 30
+                //   padding:10%  (80 by 60 box)                  40 20
+                const EdgeSizes border = el.layout_border();
+                const EdgeSizes padding = el.layout_padding();
+                const bool edges = attribute == "width"
+                    ? border.left + border.right + padding.left + padding.right > 0.0f
+                    : border.top + border.bottom + padding.top + padding.bottom > 0.0f;
+                if (image && el.image_intrinsic_size_written() && !edges) {
+                    return num(static_cast<double>(attribute == "width" ? image->width : image->height));
+                }
+                const float outer = attribute == "width" ? el.bounding_box().width : el.bounding_box().height;
+                const float edge_sum = attribute == "width"
+                    ? border.left + border.right + padding.left + padding.right
+                    : border.top + border.bottom + padding.top + padding.bottom;
+                return num(std::round(std::max(0.0f, outer - edge_sum)));
             },
             [attribute](Realm&, Element& el, const JsValue& value) {
                 el.set_attribute(attribute, std::to_string(to_ulong(value)));
             });
     }
-    M.getter("naturalWidth", [](Realm&, Element&) { return num(0); });
-    M.getter("naturalHeight", [](Realm&, Element&) { return num(0); });
+    M.getter("naturalWidth", [](Realm&, Element& el) {
+        const std::shared_ptr<ImageData> image = load_image_for_element(el);
+        return num(image ? static_cast<double>(image->width) : 0.0);
+    });
+    M.getter("naturalHeight", [](Realm&, Element& el) {
+        const std::shared_ptr<ImageData> image = load_image_for_element(el);
+        return num(image ? static_cast<double>(image->height) : 0.0);
+    });
     M.getter("complete", [](Realm&, Element& el) {
         // Nothing is ever fetched: an image without a source is complete,
         // one with a source never arrives.

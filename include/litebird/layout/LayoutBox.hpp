@@ -267,6 +267,18 @@ public:
 
     static void resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& root, float viewport_w, float viewport_h);
 
+    /// Lays out an atomic inline-level box (a replaced element, an
+    /// `inline-block`) as one item of a line in a formatting context above it:
+    /// its percentages are shares of that context's content width, its edges
+    /// come from its style, and its own `layout()` runs against the same
+    /// width. The caller reads `dimensions.margin_box()`, which is what the
+    /// line advances over (CSS 2.1 §10.3.2, §10.3.9).
+    void layout_as_inline_item(float containing_width) {
+        resolve_percentages(containing_width, -1.0f);
+        apply_style_edges();
+        layout(containing_width);
+    }
+
 private:
     /// Turns percentage lengths into pixels against this box's containing
     /// block. The percentage fields are kept, so a relayout at a different
@@ -288,7 +300,7 @@ private:
     /// Largest unbreakable inline content width, used as a table column floor.
     static float min_content_width(const LayoutBox& box, float fallback);
     /// Unwrapped preferred width, used by fit-content and shrink-to-fit sizing.
-    static float max_content_width(const LayoutBox& box, float fallback);
+    static float max_content_width(const LayoutBox& box, float fallback, float containing = 0.0f);
     void layout_flex(float containing_width);
     void layout_grid(float containing_width);
     void layout_image(float containing_width);

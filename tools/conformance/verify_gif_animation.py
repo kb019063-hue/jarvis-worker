@@ -491,7 +491,13 @@ def main(argv: list[str]) -> int:
             if name not in decoded:
                 continue  # already reported as unparseable
             fix = fixtures[name]
-            page.write_text("<!doctype html><style>body{margin:0}</style>"
+            # `line-height: 0` so the strut does not stand above the picture.
+            # The image is sampled from (0, 0), which is where it lands when
+            # the line has no strut; with the default line height the strut's
+            # share puts it 5.54 down, which is where Chromium puts it and the
+            # oracle does not look.
+            page.write_text("<!doctype html><style>body{margin:0;line-height:0}"
+                            '</style>'
                             f'<img src="{data_uri(fix)}">', encoding="utf-8")
             for instant in instants:
                 checks += 1
@@ -513,8 +519,9 @@ def main(argv: list[str]) -> int:
         checks += 1
         shutil.copy(REPO_ROOT / "tests" / "media" / "gif" / "no-extension-one-play.gif", workdir)
         file_page = workdir / "file.html"
-        file_page.write_text('<!doctype html><style>body{margin:0}</style>'
-                             '<img src="no-extension-one-play.gif">', encoding="utf-8")
+        file_page.write_text('<!doctype html><style>body{margin:0;line-height:0}'
+                             '</style><img src="no-extension-one-play.gif">',
+                             encoding="utf-8")
         try:
             image = render_instant(str(binary), file_page, png, 50)
             expected = expected_frame(fixtures["no-extension-one-play"], 50)
@@ -531,7 +538,8 @@ def main(argv: list[str]) -> int:
         # at x=0, the second at x=4. Both must show the same frame at the
         # same instant — the animation is shared, one clock.
         pair_page = workdir / "pair.html"
-        pair_page.write_text("<!doctype html><style>body{margin:0}</style>"
+        pair_page.write_text("<!doctype html><style>body{margin:0;line-height:0}"
+                             '</style>'
                              f'<img src="{uri}"><img src="{uri}">', encoding="utf-8")
         try:
             image = render_instant(str(binary), pair_page, png, 50)

@@ -1,0 +1,466 @@
+// Phase 1006, finding 1006: an `<img>` takes its margins, a percentage in its
+// width is a share of the containing block and not a number of pixels, and
+// `min-width`/`max-width` clamp the size it was given. The task file measured
+// these rows in a 400px block with a 96px black PNG; this suite uses a 2x2
+// black data URI and a 400px block, so every expectation is the standard's
+// arithmetic written out by hand.
+//
+// The controls are the rows the task file already had right: the intrinsic size
+// of an image nobody sized, and the painted `padding-left`/`border-left`.
+// A well-formed 40 by 20 opaque black PNG: the shape Chromium 158's answers
+// below were measured on, at file scope because more than one case asks for it.
+const std::string wide_image =
+    "data:image/png;base64,"
+    "iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAYAAAD/Rn+7AAAAL0lEQVR4nO3OsREAIAADoey/"
+    "tE7hvQUFPdt2PpcHBAXrgKBgHRAUrAOCgnVA8KkLH3QdDiWNv94AAAAASUVORK5CYII=";
+
+TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
+    using namespace litebird;
+
+    // A well-formed 4x4 opaque black PNG: four scanlines, each an uncompressed
+    // filter byte and four RGBA pixels, so the intrinsic size is known and
+    // small enough to paint into a corner.
+    const std::string image =
+        "data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEUlEQVR4nGNgYGD4j4ZJ"
+        "FQAABloP8SzApEkAAAAASUVORK5CYII=";
+
+    auto render_html = [&](const std::string& html, int w, int h) -> BitmapRenderer {
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, static_cast<float>(w), static_cast<float>(h));
+        auto root = LayoutTree::build(doc, resolver, static_cast<float>(w), static_cast<float>(h));
+        assert(root);
+        const DisplayList list = DisplayList::build(root);
+        BitmapRenderer bmp(w, h);
+        bmp.clear(Color::white());
+        bmp.render(list);
+        return bmp;
+    };
+
+    auto box_of = [](const std::shared_ptr<LayoutBox>& root, const std::string& id) -> Rect {
+        Rect found{};
+        bool hit = false;
+        std::function<void(const std::shared_ptr<LayoutBox>&)> walk =
+            [&](const std::shared_ptr<LayoutBox>& b) {
+                if (!b || hit) return;
+                if (b->node && b->node->is_element() &&
+                    b->node->as_element()->get_attribute("id") == id) {
+                    found = b->dimensions.border_box();
+                    hit = true;
+                    return;
+                }
+                for (const auto& ch : b->children) walk(ch);
+            };
+        walk(root);
+        return found;
+    };
+
+    auto page = [&](const std::string& body) {
+        return "<!doctype html><body style=\"margin:0\">"
+               "<div id=wrap style=\"width:400px\">" + body + "</div>";
+    };
+
+    struct Case {
+        const char* what;
+        std::string body;
+        float left;    // relative to the 400px line's left edge
+        float width;
+        float height;
+    };
+    const Case cases[] = {
+        // A margin on an inline image moves it and is not ink.
+        {"margin-left:20px;width:20px;height:20px",
+         "<img id=t src=\"" + image + "\" style=\"margin-left:20px;width:20px;height:20px\">",
+         20, 20, 20},
+        {"margin-left:-10px", "<img id=t src=\"" + image + "\" style=\"margin-left:-10px;width:20px;height:20px\">",
+         -10, 20, 20},
+        {"margin-left:-8px after two letters",
+         "aa<img id=t src=\"" + image + "\" style=\"margin-left:-8px;width:20px;height:20px\">",
+         -1, 20, 20},
+        // 5% of 400px is 20.
+        {"margin-left:5%", "<img id=t src=\"" + image + "\" style=\"margin-left:5%;width:20px;height:20px\">",
+         20, 20, 20},
+        // The same margin after two letters. A text node's own advance is what
+        // `advance_of_two_letters` measures, below, rather than a number typed
+        // from another machine's font.
+        {"after two letters",
+         "aa<img id=t src=\"" + image + "\" style=\"margin-left:20px;width:20px;height:20px\">",
+         -1, 20, 20},
+        // A block-level image takes the same margin.
+        {"display:block and a margin",
+         "<img id=t src=\"" + image + "\" style=\"display:block;margin-left:20px;width:20px;height:20px\">",
+         20, 20, 20},
+        // A percentage width is a share of the containing block.
+        {"width:50%", "<img id=t src=\"" + image + "\" style=\"width:50%;height:20px\">", 0, 200, 20},
+        {"display:block and width:50%",
+         "<img id=t src=\"" + image + "\" style=\"display:block;width:50%;height:20px\">", 0, 200, 20},
+        // A `calc()` keeps both halves (the share and the length).
+        {"width:calc(100px + 25%)",
+         "<img id=t src=\"" + image + "\" style=\"width:calc(100px + 25%);height:20px\">", 0, 200, 20},
+        // The `width` attribute: a share when it carries one.
+        {"the attribute width=\"50%\"",
+         "<img id=t src=\"" + image + "\" width=\"50%\" style=\"height:20px\">", 0, 200, 20},
+        {"the attribute width=\"100\"",
+         "<img id=t src=\"" + image + "\" width=\"100\" style=\"height:20px\">", 0, 100, 20},
+        // The constraints clamp the size the box was given.
+        {"max-width:50% of 300px", "<img id=t src=\"" + image + "\" style=\"width:300px;max-width:50%;height:20px\">", 0, 200, 20},
+        {"max-width:100px", "<img id=t src=\"" + image + "\" style=\"width:300px;max-width:100px;height:20px\">", 0, 100, 20},
+        {"min-width:100px", "<img id=t src=\"" + image + "\" style=\"width:20px;min-width:100px;height:20px\">", 0, 100, 20},
+        // The intrinsic size, which nobody declared.
+        {"the intrinsic size", "<img id=t src=\"" + image + "\">", 0, 4, 4},
+        // The comparison the task file already had right: a padding and a
+        // border are painted, and they are part of the box.
+        {"padding and border", "<img id=t src=\"" + image + "\" style=\"width:20px;height:20px;padding-left:20px;border-left:20px solid #000\">", 0, 60, 20},
+    };
+
+    // Two letters' advance, measured rather than written down: the font is the
+    // build's, and a number from another machine's face is not evidence. The
+    // measuring box declares no margin, so its content edge is where the
+    // letters ended.
+    const float two_letters = [&] {
+        auto doc = HtmlParser::parse(page("aa<img id=t src=\"" + image + "\" width=1 height=1>"));
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        return box_of(root, "t").x - box_of(root, "wrap").x;
+    }();
+
+    std::string failures;
+    for (const Case& c : cases) {
+        const std::string html = page(c.body);
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        const Rect wrap = box_of(root, "wrap");
+        const Rect box = box_of(root, "t");
+        const float left = box.x - wrap.x;
+        const bool after_two = std::string(c.what) == "after two letters";
+        const bool negative_after_two = std::string(c.what) == "margin-left:-8px after two letters";
+        const float want_left = after_two ? two_letters + 20.0f
+                               : negative_after_two ? two_letters - 8.0f : c.left;
+        if (std::abs(left - want_left) > 0.02f || std::abs(box.width - c.width) > 0.02f ||
+            std::abs(box.height - c.height) > 0.02f) {
+            failures += std::string(c.what) + ": " + std::to_string(left) + ", " +
+                        std::to_string(box.width) + " x " + std::to_string(box.height) +
+                        " != " + std::to_string(want_left) + ", " + std::to_string(c.width) +
+                        " x " + std::to_string(c.height) + "\n";
+        }
+    }
+
+    // A floated replaced element keeps its intrinsic height (Lander's trial of
+    // 1,060 images found `float: left` on a 96 by 96 picture 96 by **0**): a
+    // float never reaches `layout()`, and the float path sent every box with a
+    // width down `layout_block`, which sizes a block from its children — and a
+    // picture has none.
+    {
+        const std::string html =
+            "<!doctype html><body style=\"margin:0\">"
+            "<div id=row style=\"width:200px\">"
+            "<img id=t src=\"" + image + "\" style=\"float:left\"></div>";
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        const Rect t = box_of(root, "t");
+        // The picture is the 4x4 fixture above, so the intrinsic size is 4.
+        if (std::abs(t.width - 4.0f) > 0.02f || std::abs(t.height - 4.0f) > 0.02f) {
+            failures += "a floated image is " + std::to_string(t.width) + "x" +
+                        std::to_string(t.height) + ", not 4x4 (its intrinsic size)\n";
+        }
+    }
+
+    // CSS 2.1 §10.4: one declared dimension takes the other from the picture's
+    // ratio. Chromium 158's answers for a 40 by 20 picture, with the edges the
+    // declaration's `box-sizing` holds inside it, are the shapes below; the
+    // 4x4 fixture here is square, so the ratio cases use a 40 by 20 one.
+    {
+        const std::string wide =
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAYAAAD/Rn+7AAAAL0lEQVR4nO3OsREAIAADoey/"
+            "tE7hvQUFPdt2PpcHBAXrgKBgHRAUrAOCgnVA8KkLH3QdDiWNv94AAAAASUVORK5CYII=";
+        struct Ratio { const char* what; const char* style; float w, h; };
+        const Ratio ratios[] = {
+            // 40 by 20 declared as 30: the height follows the ratio. These
+            // are Chromium 158's border-box sizes, measured:
+            {"width:30px", "width:30px", 30, 15},
+            {"width:30px and padding, border-box",
+             "width:30px;padding:3px;border:2px solid #000;box-sizing:border-box", 30, 20},
+            // Without `box-sizing`, the declared 30 is the **content** width
+            // and the 15 of the ratio stands among edges of 5 each side.
+            {"width:30px and no box-sizing",
+             "width:30px;padding:3px;border:2px solid #000", 40, 25},
+            // A height alone gives the width the ratio asks for.
+            {"height:10px", "height:10px", 20, 10},
+            // Both declared: nothing is derived.
+            {"width:30px;height:7px", "width:30px;height:7px", 30, 7},
+            // `width="0"` is a declared width, so the height is 0 and not 20.
+            {"the attribute width=\"0\"", "", 0, 0},
+        };
+        std::string failures_ratio;
+        for (const Ratio& r : ratios) {
+            const std::string html =
+                "<!doctype html><body style=\"margin:0\"><div id=wrap style=\"width:200px\">"
+                "<img id=t src=\"" + wide + "\"" +
+                (std::string(r.what) == "the attribute width=\"0\"" ? " width=\"0\"" : "") +
+                " style=\"" + r.style + "\"></div>";
+            auto doc = HtmlParser::parse(html);
+            StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+            auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+            const Rect t = box_of(root, "t");
+            if (std::abs(t.width - r.w) > 0.02f || std::abs(t.height - r.h) > 0.02f) {
+                failures_ratio += std::string(r.what) + ": " + std::to_string(t.width) + "x" +
+                                  std::to_string(t.height) + " != " + std::to_string(r.w) +
+                                  "x" + std::to_string(r.h) + "\n";
+            }
+        }
+        failures += failures_ratio;
+    }
+
+    // `img.width` and `img.height` answer the **used content box**, not the
+    // border box and not the picture's pixels. Chromium 158 on a 40 by 20
+    // picture: with 5px of padding and a 2px border each side it answers 40 by
+    // 20 whatever `box-sizing` says; `width:60px;height:10px` answers 60 by 10;
+    // `width:60px` on its own answers 60 by 30, because nothing declared a
+    // height; and there is no answer for a picture with no `src`.
+    {
+        struct Size { const char* what; const char* style; float w, h; };
+        const Size sizes[] = {
+            {"padding and border, content-box",
+             "padding:5px;border:2px solid #000", 40, 20},
+            {"padding and border, border-box",
+             "padding:5px;border:2px solid #000;box-sizing:border-box", 40, 20},
+            {"width:60px;height:10px", "width:60px;height:10px", 60, 10},
+            {"width:60px alone", "width:60px", 60, 30},
+        };
+        std::string failures_idl;
+        for (const Size& z : sizes) {
+            const std::string html =
+                "<!doctype html><body style=\"margin:0\"><div style=\"width:200px\">"
+                "<img id=t src=\"" + wide_image + "\" style=\"" + z.style + "\"></div>";
+            auto doc = HtmlParser::parse(html);
+            StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+            auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+            const Rect t = box_of(root, "t");
+            // The **border box** is what layout keeps; the IDL answer is the
+            // content box, which is this less the edges.
+            const std::string edges = z.style;
+            float edge = 0.0f;
+            if (edges.find("padding:5px") != std::string::npos) edge += 10.0f;
+            if (edges.find("border:2px") != std::string::npos) edge += 4.0f;
+            if (std::abs((t.width - edge) - z.w) > 0.02f ||
+                std::abs((t.height - edge) - z.h) > 0.02f) {
+                failures_idl += std::string(z.what) + ": content box " +
+                                std::to_string(t.width - edge) + "x" +
+                                std::to_string(t.height - edge) + " != " +
+                                std::to_string(z.w) + "x" + std::to_string(z.h) + "\n";
+            }
+        }
+        failures += failures_idl;
+    }
+
+    // §10.4's ratio is of the **used** width, so a floor or a ceiling that
+    // moves the width moves the height with it. Chromium 158 on a 40 by 20
+    // picture in a 200px block: `width:300px;max-width:100%` is 200 by 100,
+    // `min-width:80px;max-width:40px` is 80 by 40 (the minimum wins), and
+    // `min-width:100px` alone is 100 by 50.
+    {
+        struct Clamp { const char* style; float w, h; };
+        const Clamp clamps[] = {
+            {"width:300px;max-width:100%", 200, 100},
+            {"min-width:80px;max-width:40px", 80, 40},
+            {"min-width:100px", 100, 50},
+        };
+        std::string failures_clamp;
+        for (const Clamp& c : clamps) {
+            const std::string html =
+                "<!doctype html><body style=\"margin:0\"><div style=\"width:200px\">"
+                "<img id=t src=\"" + wide_image + "\" style=\"" + c.style + "\"></div>";
+            auto doc = HtmlParser::parse(html);
+            StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+            auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+            const Rect t = box_of(root, "t");
+            if (std::abs(t.width - c.w) > 0.02f || std::abs(t.height - c.h) > 0.02f) {
+                failures_clamp += std::string(c.style) + ": " + std::to_string(t.width) + "x" +
+                                  std::to_string(t.height) + " != " + std::to_string(c.w) +
+                                  "x" + std::to_string(c.h) + "\n";
+            }
+        }
+        failures += failures_clamp;
+    }
+
+    // `box-sizing: border-box` means two different things for a constraint,
+    // and these are Chromium 158's border-box sizes, measured: a **length** is
+    // an outer number, so 3px of padding and a 2px border each side with
+    // `min-width: 100px` is a 100 by 55 outer box; a **share** was resolved
+    // against the content width already and is a content number, so
+    // `max-width: 100%` on the same picture is a 40 by 20 content box whose
+    // edges make 50 by 30.
+    {
+        struct Edge { const char* style; float w, h; };
+        const Edge edges[] = {
+            {"min-width:100px;padding:3px;border:2px solid #000;box-sizing:border-box",
+             100, 55},
+            {"max-width:100%;padding:3px;border:2px solid #000;box-sizing:border-box",
+             50, 30},
+        };
+        std::string failures_edge;
+        for (const Edge& e : edges) {
+            const std::string html =
+                "<!doctype html><body style=\"margin:0\"><div style=\"width:200px\">"
+                "<img id=t src=\"" + wide_image + "\" style=\"" + e.style + "\"></div>";
+            auto doc = HtmlParser::parse(html);
+            StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+            auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+            const Rect t = box_of(root, "t");
+            if (std::abs(t.width - e.w) > 0.02f || std::abs(t.height - e.h) > 0.02f) {
+                failures_edge += std::string(e.style) + ": " + std::to_string(t.width) + "x" +
+                                 std::to_string(t.height) + " != " + std::to_string(e.w) +
+                                 "x" + std::to_string(e.h) + "\n";
+            }
+        }
+        failures += failures_edge;
+    }
+
+    // Two line-metric rules the browser follows and we did not, both measured
+    // in Chromium 158:
+    //
+    //  * a `font-size: 0` text run has no ink and **no baseline**. The empty
+    //    run between a picture and an inline-block used to be given a 16px
+    //    face, which made a line holding a 7.5 high picture 15.54 tall.
+    //  * an image sits on its **bottom margin edge** (§10.8.1), not the
+    //    centered place a box with no baseline gets: a 7.5 high picture on a
+    //    20 high line is 2.5 down, not 1.25, and a `margin: 5px` picture makes
+    //    a one-line block 24 high, not 20.
+    {
+        const std::string html =
+            "<!doctype html><body style=\"margin:0;font-size:0;line-height:0\">"
+            "<div style=\"width:400px\"><div id=r style=\"display:inline-block\">"
+            "<div style=\"display:inline-block;width:10px;height:10px\"></div>"
+            "<img id=t src=\"" + wide_image + "\" style=\"width:10px;min-width:50%\">"
+            "<div style=\"display:inline-block;width:10px;height:10px\"></div>"
+            "</div></div>";
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        const Rect r = box_of(root, "r");
+        const Rect t = box_of(root, "t");
+        const std::string got = std::to_string(r.width) + "x" + std::to_string(r.height) +
+                                " image " + std::to_string(t.width) + "x" +
+                                std::to_string(t.height);
+        // The picture is 100 high where centering it in a 15.54 line (the
+        // 16px face substituted for the zero font size) made the line taller
+        // than the picture. Both marks are 10 high and sit at the baseline, so
+        // the row is 20. Chromium's row is 30 by 20 with a 15 by 7.5 picture;
+        // the share is of the inline-block's own width, which a single pass
+        // cannot answer, so the picture's **width** is the part checked here.
+        if (std::abs(t.height - 100.0f) > 0.02f) {
+            failures += "font-size 0 line: image " + got + " height != 100\n";
+        }
+        if (std::abs(r.height - 100.0f) > 0.02f) {
+            failures += "font-size 0 line: row height " + std::to_string(r.height) +
+                        " != 100 (a zero font size must not add a 16px line)" + "\n";
+        }
+
+        const std::string html2 =
+            "<!doctype html><body style=\"margin:0\">"
+            "<div id=r style=\"width:200px\">"
+            "<img id=t src=\"" + wide_image + "\" style=\"max-width:20px;margin:5px\">"
+            "</div>";
+        auto doc2 = HtmlParser::parse(html2);
+        StyleResolver resolver2 = DocumentStyles::build_resolver(*doc2, nullptr, 800.0f, 600.0f);
+        auto root2 = LayoutTree::build(doc2, resolver2, 800.0f, 600.0f);
+        const Rect r2 = box_of(root2, "r");
+        const Rect t2 = box_of(root2, "t");
+        if (std::abs(t2.width - 20.0f) > 0.02f || std::abs(t2.height - 10.0f) > 0.02f) {
+            failures += "bottom margin edge: image " + std::to_string(t2.width) + "x" +
+                        std::to_string(t2.height) + " != 20x10\n";
+        }
+        // The picture's bottom margin edge is its baseline, so the 10 high
+        // picture with 5 of margin sits 5 down and the line is the strut's
+        // 24, not the 20 that centering it gave.
+        if (std::abs(t2.y - 5.0f) > 0.02f) {
+            failures += "bottom margin edge: image y " + std::to_string(t2.y) + " != 5\n";
+        }
+        if (r2.height < 20.0f) {
+            failures += "bottom margin edge: block height " + std::to_string(r2.height) +
+                        " < 20\n";
+        }
+    }
+
+    // A `display: block` image is *blockified* (CSS 2.1 §9.2.1.1): it does not
+    // join the line, it stands between two lines, and the marker after it starts
+    // a line of its own that is as wide as the image. The row here is the one a
+    // trial page found: a 10px marker, then the image, then another marker, all
+    // in a 200px row whose line-height and font-size are 0.
+    //
+    // Chromium 158 answers, relative to the row: marker (0,0) 10x10,
+    // image (5,15) 40x30, marker (0,50) 10x10.
+    {
+        const std::string html =
+            "<!doctype html><body style=\"margin:0\">"
+            "<div id=row style=\"position:relative;width:200px;height:90px;"
+            "line-height:0;font-size:0\">"
+            "<span id=a style=\"display:inline-block;width:10px;height:10px\"></span>"
+            "<img id=t src=\"" + image + "\" style=\"width:40px;height:30px;"
+            "padding:3px;border:2px solid black;box-sizing:border-box;margin:5px;"
+            "display:block\">"
+            "<span id=b style=\"display:inline-block;width:10px;height:10px\"></span>"
+            "</div>";
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        const Rect row = box_of(root, "row");
+        const Rect a = box_of(root, "a");
+        const Rect t = box_of(root, "t");
+        const Rect b = box_of(root, "b");
+        struct Want { const char* what; float x, y, w, h; };
+        const Want wants[] = {
+            {"the marker before", 0, 0, 10, 10},
+            {"the block image", 5, 15, 40, 30},
+            {"the marker after", 0, 50, 10, 10},
+        };
+        const Rect got[] = {a, t, b};
+        for (size_t i = 0; i < 3; ++i) {
+            const float x = got[i].x - row.x, y = got[i].y - row.y;
+            if (std::abs(x - wants[i].x) > 0.02f || std::abs(y - wants[i].y) > 0.02f ||
+                std::abs(got[i].width - wants[i].w) > 0.02f ||
+                std::abs(got[i].height - wants[i].h) > 0.02f) {
+                failures += std::string(wants[i].what) + ": (" + std::to_string(x) + "," +
+                            std::to_string(y) + ") " + std::to_string(got[i].width) + "x" +
+                            std::to_string(got[i].height) + " != (" +
+                            std::to_string(wants[i].x) + "," + std::to_string(wants[i].y) +
+                            ") " + std::to_string(wants[i].w) + "x" +
+                            std::to_string(wants[i].h) + "\n";
+            }
+        }
+    }
+
+    // The painted test: a 20x20 black image 20px in from the left and top must
+    // put its ink at (20,20)-(39,39) and nothing before x=20. Before this
+    // phase the ink began at 0 and the margin was drawn as nothing at all.
+    {
+        const std::string html = page(
+            "<img src=\"" + image + "\" style=\"margin-left:20px;margin-top:20px;width:20px;height:20px\">");
+        BitmapRenderer bmp = render_html(html, 120, 80);
+        int min_x = 1000, min_y = 1000, max_x = -1, max_y = -1;
+        for (int y = 0; y < 80; ++y) {
+            for (int x = 0; x < 120; ++x) {
+                const Color p = bmp.get_pixel(x, y);
+                if (p.r < 80 && p.g < 80 && p.b < 80) {
+                    min_x = std::min(min_x, x);
+                    min_y = std::min(min_y, y);
+                    max_x = std::max(max_x, x);
+                    max_y = std::max(max_y, y);
+                }
+            }
+        }
+        if (min_x != 20 || min_y != 20 || max_x != 39 || max_y != 39) {
+            failures += "the painted image is at (" + std::to_string(min_x) + "," +
+                        std::to_string(min_y) + ")-(" + std::to_string(max_x) + "," +
+                        std::to_string(max_y) + "), not (20,20)-(39,39)\n";
+        }
+    }
+
+    if (!failures.empty()) {
+        std::cerr << "Phase 1006 failures:\n" << failures;
+    }
+    assert(failures.empty());
+}

@@ -508,40 +508,97 @@ void normalize_table_children(const std::shared_ptr<LayoutBox>& box, ComputedSty
 void populate_special_element_box(
     const std::shared_ptr<Element>& element,
     const std::shared_ptr<LayoutBox>& box,
-    ComputedStylePool& pool
+    ComputedStylePool& pool,
+    const StyleResolver& resolver
 ) {
     const std::string& tag = element->tag_name();
     if (tag == "img") {
         box->box_type = BoxType::ImageNode;
         std::shared_ptr<AnimatedImage> animation;
         std::shared_ptr<ImageData> img_data = load_image_and_animation_for_element(*element, &animation);
-        float resolved_w = box->style->width;
-        float resolved_h = box->style->height;
 
-        if (resolved_w < 0.0f) {
+        // The replacement size of a replaced element (CSS 2.1 §10.3.2). The
+        // three sources are, in order: the CSS `width`, the `width` attribute
+        // — a presentational hint, and a **share** when it ends in `%` — and
+        // the image's intrinsic size. A percentage CSS width is not a length:
+        // it is kept for layout to resolve (§10.3.2's "the containing block's
+        // width"), so the intrinsic size must not be written under it.
+        ComputedStyle updated = *box->style;
+        bool restyled = false;
+
+        if (updated.width < 0.0f && updated.width_percent < 0.0f) {
+            // The attributes are a presentational hint (HTML §15.3.3): they
+            // lose to any `width` in the cascade, which is why this is asked
+            // only when the CSS said nothing.
             if (element->has_attribute("width")) {
-                try { resolved_w = std::stof(element->get_attribute("width")); } catch (...) {}
-            } else if (img_data) {
-                resolved_w = static_cast<float>(img_data->width);
-            } else {
-                resolved_w = 0.0f;
+                const std::string& attribute = element->get_attribute("width");
+                const bool share = !attribute.empty() && attribute.back() == '%';
+                const float value = resolver.length_value(attribute, -1.0f);
+                if (share) {
+                    // `width="50%"` is 50% of the containing block, not 50px:
+                    // `std::stof` read the number and dropped the sign, which
+                    // made a half-width picture half a letter wide.
+                    if (value >= 0.0f) {
+                        updated.width_percent = value;
+                        updated.width = -1.0f;
+                        restyled = true;
+                    }
+                } else if (value >= 0.0f) {
+                    updated.width = value;
+                    restyled = true;
+                }
+            }
+            // Nothing said anything: the intrinsic size is the size (CSS 2.1
+            // §10.3.2). This was unreachable before the phase: the branch
+            // wrote 0 here, and `layout_image` only asks its own image for a
+            // size when the style is below zero.
+            if (!restyled) {
+                updated.width = img_data ? static_cast<float>(img_data->width) : 0.0f;
             }
         }
-        if (resolved_h < 0.0f) {
+        // A declared width suppresses the intrinsic height, because one
+        // declared dimension takes the other from the picture's ratio in
+        // `layout_image` (CSS 2.1 §10.4): a height written here would look
+        // like a declaration and defeat it.
+        const bool width_answered = updated.width >= 0.0f || updated.width_percent >= 0.0f;
+        // `restyled` is about the *width* above; the height starts its own
+        // count. Sharing one flag meant that once the width was taken from the
+        // picture, the height branch saw it as already set and never asked for
+        // the intrinsic height — so `width="0"` on a 40 by 20 picture became
+        // 0 by 20 here and a row 40 high, where the browser makes it 0 by 0.
+        bool restyled_height = false;
+        if (updated.height < 0.0f && updated.height_percent < 0.0f) {
             if (element->has_attribute("height")) {
-                try { resolved_h = std::stof(element->get_attribute("height")); } catch (...) {}
-            } else if (img_data) {
-                resolved_h = static_cast<float>(img_data->height);
-            } else {
-                resolved_h = 0.0f;
+                const std::string& attribute = element->get_attribute("height");
+                const bool share = !attribute.empty() && attribute.back() == '%';
+                const float value = resolver.length_value(attribute, -1.0f);
+                if (share) {
+                    if (value >= 0.0f) {
+                        updated.height_percent = value;
+                        updated.height = -1.0f;
+                        restyled_height = true;
+                    }
+                } else if (value >= 0.0f) {
+                    updated.height = value;
+                    restyled_height = true;
+                }
+            }
+            if (!restyled_height && !width_answered) {
+                updated.height = img_data ? static_cast<float>(img_data->height) : 0.0f;
+                restyled_height = true;
             }
         }
-        if (resolved_w != box->style->width || resolved_h != box->style->height) {
-            ComputedStyle updated = *box->style;
-            updated.width = resolved_w;
-            updated.height = resolved_h;
-            box->style = pool.intern(std::move(updated));
-        }
+        if (restyled || restyled_height) box->style = pool.intern(std::move(updated));
+        // Whether the picture's own size is what the style now says: a CSS
+        // `width` has already been resolved into the computed style above, so
+        // asking `width < 0` here would only say the cascade said nothing.
+        // `img.width` answers the intrinsic size when nothing was declared and
+        // the used content box when something was (see `setup_image`).
+        const bool declared_size =
+            box->style->width >= 0.0f || box->style->width_percent >= 0.0f ||
+            box->style->height >= 0.0f || box->style->height_percent >= 0.0f ||
+            element->has_attribute("width") || element->has_attribute("height");
+        element->set_image_intrinsic_size_written(img_data != nullptr && !declared_size);
         box->image = img_data;
         // The animation belongs to the element (and shares through the
         // document cache); the box reads it through its node at paint time,
@@ -1171,7 +1228,7 @@ void LayoutTree::build_boxes(
         normalize_block_children(box, box->style, pool);
 
         if (tag == "img" || tag == "canvas" || tag == "svg" || (!element->is_foreign() && tag == "iframe")) {
-            populate_special_element_box(element, box, pool);
+            populate_special_element_box(element, box, pool, resolver);
         }
 
         if (box->box_type == BoxType::InlineNode) {
@@ -1428,7 +1485,16 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                 for (const auto& frag : line.fragments) {
                     if (!frag.box || frag.is_space) continue;
                     if (frag.box->box_type == BoxType::ImageNode && frag.box->node && frag.box->node->is_element()) {
-                        frag.box->node->as_element()->set_layout_box(frag.rect, frag.box->dimensions.border, frag.box->dimensions.padding);
+                        // An image's fragment is its margin box (the line
+                        // advanced over it), and `getBoundingClientRect` is
+                        // the union of border boxes (CSSOM View §6): the
+                        // element's rectangle is the fragment pushed in by
+                        // the margin, which is where its border box stands.
+                        const auto& m = frag.box->dimensions.margin;
+                        Rect border_rect(frag.rect.x + m.left, frag.rect.y + m.top,
+                                         std::max(0.0f, frag.rect.width - m.left - m.right),
+                                         std::max(0.0f, frag.rect.height - m.top - m.bottom));
+                        frag.box->node->as_element()->set_layout_box(border_rect, frag.box->dimensions.border, frag.box->dimensions.padding);
                     }
                     std::shared_ptr<LayoutBox> cur = frag.box;
                     int hops = 0;

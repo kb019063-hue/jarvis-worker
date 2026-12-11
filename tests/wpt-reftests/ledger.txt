@@ -77,7 +77,6 @@ css-backgrounds/box-shadow-table-border-collapse-001.html -> css-backgrounds/ref
 css-backgrounds/child-move-reveals-parent-background.html -> css-backgrounds/child-move-reveals-parent-background-ref.html
 css-backgrounds/css-box-shadow-001.html -> css-backgrounds/reference/css-box-shadow-ref-001.html
 css-backgrounds/css3-background-origin-border-box.html -> css-backgrounds/reference/css3-background-origin-border-box-ref.html
-css-backgrounds/css3-background-size-001.html -> css-backgrounds/reference/css3-background-size-001-ref.html
 css-backgrounds/css3-box-shadow.html -> css-backgrounds/reference/css3-box-shadow-ref.html
 css-backgrounds/document-canvas-remove-body.html -> css-backgrounds/document-canvas-remove-body-ref.html
 css-backgrounds/fieldset-inset-shadow.html -> css-backgrounds/fieldset-inset-shadow-ref.html

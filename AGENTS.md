@@ -775,7 +775,9 @@ was when the last watch ended.
 | | | | |
 | **`push`, `pop`, `shift` and `unshift` leave an array's `length` behind** ([task](docs/tasks/1078-push-pop-shift-and-unshift-leave-an-array-s-length-behind.md)) | | | |
 | | | | |
-| **A sealed array takes a write to a hole** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
+| ~~**A sealed array takes a write to a hole**~~ **Done in Phase 1069** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
+| | | | |
+| **A sealed array cannot shrink across an absent tail index** ([task](docs/tasks/1069-a-sealed-array-cannot-shrink-across-a-hole.md)) | | | |
 | | | | |
 | **`splice` on a dense array loses a place, a hole or its length** ([task](docs/tasks/1051-splice-on-a-dense-array-loses-a-place.md)) | | | |
 | | | | |

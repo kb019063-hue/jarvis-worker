@@ -963,6 +963,29 @@ refusals-selftest:
 ## and two-axis `border-radius`. Graded only where jsdom and Chromium agree; the
 ## ledger holds 200 answers in one cause and may only fall (the `columns` shorthand
 ## was closed by Phase 983, the two-axis `border-radius` by Phase 996).
+## the custom properties a `var()` reads — `getPropertyValue` of the reference
+## and the computed value of what it was written into: on the same element, on a
+## two-property page, through `setProperty` and through a rule, inherited twice,
+## overridden by a child, in an attribute, in a shorthand, in `font`, in `calc()`,
+## removed again, case-sensitively, empty, undefined with and without a fallback,
+## in a cycle, and unsettled by `!important`. Substitution happens while the value
+## is computed and *before* a shorthand is taken apart, and a substitution that
+## cannot be made is invalid at computed-value time — `unset`. Graded only where
+## jsdom and Chromium agree; the ledger is empty and may only fall.
+.PHONY: diff-vars diff-vars-write diff-vars-mutation vars-selftest
+diff-vars: $(TARGET)
+	@python3 tools/computed/diff_vars.py --binary $(TARGET)
+
+diff-vars-write: $(TARGET)
+	@python3 tools/computed/diff_vars.py --binary $(TARGET) --write
+
+diff-vars-mutation: $(TARGET)
+	@python3 tools/computed/diff_vars.py --binary $(TARGET) --mutation
+
+vars-selftest:
+	@python3 tools/computed/diff_vars.py --self-test
+	@python3 tools/computed/vars_corpus.py --vocabulary
+
 .PHONY: diff-values diff-values-write diff-values-mutation values-selftest
 diff-values: $(TARGET)
 	@python3 tools/computed/diff_values.py --binary $(TARGET)

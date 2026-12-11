@@ -4765,8 +4765,8 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // parent's value (CSS Cascade 4 §7.3). The colour is the parent's
         // resolved colour: a parent colour that depends on `currentcolor` is
         // resolved in the parent here, a gap no reftest measures.
-        if (m_inherit_parent) {
-            const ComputedStyle& parent = *m_inherit_parent;
+        if (background_inherit_parent()) {
+            const ComputedStyle& parent = *background_inherit_parent();
             style.background_color = parent.background_color;
             style.has_background_image = parent.has_background_image;
             style.background_layers = parent.background_layers;
@@ -4817,10 +4817,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_layers.assign(1, BackgroundImageLayer{});
             style.background_image_layers = 1;
         } else if (val_lower == "inherit") {
-            if (m_inherit_parent) {
-                style.has_background_image = m_inherit_parent->has_background_image;
-                style.background_layers = m_inherit_parent->background_layers;
-                style.background_image_layers = m_inherit_parent->background_image_layers;
+            if (background_inherit_parent()) {
+                style.has_background_image = background_inherit_parent()->has_background_image;
+                style.background_layers = background_inherit_parent()->background_layers;
+                style.background_image_layers = background_inherit_parent()->background_image_layers;
             }
         } else {
             // The pieces split from the value as written: a data URI's base64
@@ -4876,9 +4876,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_repeat_layers.assign(1, BackgroundRepeat::Repeat);
             style.background_repeat_axes_layers.assign(1, BackgroundRepeatAxes{});
         } else if (val_lower == "inherit") {
-            if (m_inherit_parent) {
-                style.background_repeat_layers = m_inherit_parent->background_repeat_layers;
-                style.background_repeat_axes_layers = m_inherit_parent->background_repeat_axes_layers;
+            if (background_inherit_parent()) {
+                style.background_repeat_layers = background_inherit_parent()->background_repeat_layers;
+                style.background_repeat_axes_layers = background_inherit_parent()->background_repeat_axes_layers;
             }
         } else {
             bool valid = true;
@@ -4913,7 +4913,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_attachment_layers.assign(1, BackgroundAttachment::Scroll);
         } else if (val_lower == "inherit") {
-            if (m_inherit_parent) style.background_attachment_layers = m_inherit_parent->background_attachment_layers;
+            if (background_inherit_parent()) style.background_attachment_layers = background_inherit_parent()->background_attachment_layers;
         } else {
             bool valid = true;
             std::vector<BackgroundAttachment> layers;
@@ -4931,7 +4931,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_origin_layers = {BackgroundOrigin::PaddingBox};
         } else if (val_lower == "inherit") {
-            if (m_inherit_parent) style.background_origin_layers = m_inherit_parent->background_origin_layers;
+            if (auto* src = background_inherit_parent()) style.background_origin_layers = src->background_origin_layers;
         } else {
             std::vector<BackgroundOrigin> layers;
             bool valid = true;
@@ -4949,7 +4949,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_clip_layers = {BackgroundClip::BorderBox};
         } else if (val_lower == "inherit") {
-            if (m_inherit_parent) style.background_clip_layers = m_inherit_parent->background_clip_layers;
+            if (auto* src = background_inherit_parent()) style.background_clip_layers = src->background_clip_layers;
         } else {
             std::vector<BackgroundClip> layers;
             bool valid = true;
@@ -4971,9 +4971,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_position_x_layers.assign(1, BackgroundComponent{0.0f, true, false});
             style.background_position_y_layers.assign(1, BackgroundComponent{0.0f, true, false});
         } else if (val_lower == "inherit") {
-            if (m_inherit_parent) {
-                style.background_position_x_layers = m_inherit_parent->background_position_x_layers;
-                style.background_position_y_layers = m_inherit_parent->background_position_y_layers;
+            if (background_inherit_parent()) {
+                style.background_position_x_layers = background_inherit_parent()->background_position_x_layers;
+                style.background_position_y_layers = background_inherit_parent()->background_position_y_layers;
             }
         } else {
             bool valid = true;
@@ -4998,7 +4998,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_size_layers.assign(1, BackgroundSizeLayer{});
         } else if (val_lower == "inherit") {
-            if (m_inherit_parent) style.background_size_layers = m_inherit_parent->background_size_layers;
+            if (background_inherit_parent()) style.background_size_layers = background_inherit_parent()->background_size_layers;
         } else {
             bool valid = true;
             std::vector<BackgroundSizeLayer> layers;
@@ -6295,17 +6295,32 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
     return result;
 }
 
+// The element is assigned to a slot of its parent's shadow tree, or is a child
+// of `details` (its summary and its content are in the details' shadow tree):
+// its parent for inheritance is then the slot (CSS Shadow DOM §3.2, the flat
+// tree). A light child of any shadow host is taken to be assigned: the
+// assignment itself is not read here.
+static bool inherits_from_a_slot(const Element& el) {
+    auto parent = std::dynamic_pointer_cast<Element>(el.parent());
+    if (!parent) return false;
+    if (parent->shadow_root()) return true;
+    return parent->tag_name() == "details";
+}
+
 ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
                                                  const ComputedStyle& base) const {
     ComputedStyle style = base;
     // `inherit` on a generated box takes the element's own value.
     const ComputedStyle* saved_inherit_parent = m_inherit_parent;
+    const bool saved_is_slot = m_inherit_parent_is_slot;
     m_inherit_parent = &base;
+    m_inherit_parent_is_slot = false;
     struct RestoreInheritParent {
         const StyleResolver* self;
         const ComputedStyle* saved;
-        ~RestoreInheritParent() { self->m_inherit_parent = saved; }
-    } restore_inherit_parent{this, saved_inherit_parent};
+        bool saved_slot;
+        ~RestoreInheritParent() { self->m_inherit_parent = saved; self->m_inherit_parent_is_slot = saved_slot; }
+    } restore_inherit_parent{this, saved_inherit_parent, saved_is_slot};
     // The generated box inherits everything from the element it belongs to and
     // starts as an inline box with no content of its own. `content` is set only
     // by the rules that name this pseudo-element.
@@ -6325,15 +6340,18 @@ ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& el
     ComputedStyle style;
     if (!element) return style;
     const ComputedStyle* saved_inherit_parent = m_inherit_parent;
+    const bool saved_is_slot = m_inherit_parent_is_slot;
     const float saved_em_base = m_em_base;
     m_inherit_parent = nullptr;
+    m_inherit_parent_is_slot = false;
     m_em_base = style.font_size;
     struct Restore {
         const StyleResolver* self;
         const ComputedStyle* saved_parent;
         float saved_em;
-        ~Restore() { self->m_inherit_parent = saved_parent; self->m_em_base = saved_em; }
-    } restore{this, saved_inherit_parent, saved_em_base};
+        bool saved_slot;
+        ~Restore() { self->m_inherit_parent = saved_parent; self->m_inherit_parent_is_slot = saved_slot; self->m_em_base = saved_em; }
+    } restore{this, saved_inherit_parent, saved_em_base, saved_is_slot};
     // The UA sheet's `::backdrop` rules are for the element that is in the
     // top layer: the document's modal dialog, the only top layer this engine
     // has. No other element has a backdrop, and `getComputedStyle` answers
@@ -6777,12 +6795,15 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // `inherit` takes its value from the parent. Restored on every return, since
     // the ancestor walk above recurses into this function.
     const ComputedStyle* saved_inherit_parent = m_inherit_parent;
+    const bool saved_is_slot = m_inherit_parent_is_slot;
     m_inherit_parent = parent_style;
+    m_inherit_parent_is_slot = element && inherits_from_a_slot(*element);
     struct RestoreInheritParent {
         const StyleResolver* self;
         const ComputedStyle* saved;
-        ~RestoreInheritParent() { self->m_inherit_parent = saved; }
-    } restore_inherit_parent{this, saved_inherit_parent};
+        bool saved_slot;
+        ~RestoreInheritParent() { self->m_inherit_parent = saved; self->m_inherit_parent_is_slot = saved_slot; }
+    } restore_inherit_parent{this, saved_inherit_parent, saved_is_slot};
 
     ComputedStyle style;
     // HTML rendering default, not an unconditional layout-tree exclusion:

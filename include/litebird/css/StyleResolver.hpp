@@ -1177,6 +1177,15 @@ private:
     // the initial value, as before). Read by the text-decoration longhands,
     // which do not inherit by default but take the parent's value on `inherit`.
     mutable const ComputedStyle* m_inherit_parent{nullptr};
+    /// True while the element being resolved is assigned to a slot, or is a child
+    /// of `details`: its parent for inheritance is then the slot (CSS Shadow DOM
+    /// §3.2, the flat tree), which has no background, not the element above it.
+    mutable bool m_inherit_parent_is_slot{false};
+    /// The parent `inherit` takes for a background longhand: none for a slotted
+    /// child, so the initial value is kept, as the browser shows.
+    const ComputedStyle* background_inherit_parent() const {
+        return m_inherit_parent_is_slot ? nullptr : m_inherit_parent;
+    }
     mutable float m_root_font_size{16.0f};
     struct DescPrefixEntry {
         const Node* parent{nullptr};

@@ -21,3 +21,9 @@ resolved colour, which is right for a parent colour that is not `currentcolor`.
 Suite `tests/suites/1021-background-shorthand-inherit-takes-the-parents-layers.cpp`
 checks each `inherit` page against the same page with the parent's values
 written out, pixel by pixel, in inline and sheet form.
+
+**Flat tree.** A summary of `details`, its content, and a light child of a
+shadow host are assigned to a slot, which is their parent for inheritance, and
+the slot has no background. `inherit` on such an element now keeps the initial
+value, as the browser shows: see finding 1021, which records the measurements
+and what is not covered.

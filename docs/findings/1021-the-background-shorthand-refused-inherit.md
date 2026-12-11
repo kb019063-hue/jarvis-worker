@@ -25,3 +25,25 @@ paints the colour. Fixing it by copying the parent's resolved colour made 17
 cascade to keep the unresolved colour, which the engine does not store. The
 shorthand's `inherit` copies the resolved colour, so it has the same limit for
 a `currentcolor`-dependent parent colour.
+
+**The flat tree (measured on the mend, after Lander's trial on `1228cad`).** A
+summary of `details`, its content, and a light child of a shadow host are
+assigned to a `<slot>`, which is their parent for inheritance. A slot has no
+background, so the browser gives the child the initial values. The first
+version of this change read the document's parent there and painted the
+host's background: 8 of 154 cases in the trial were lost that way.
+
+The resolver now knows the flat-tree parent is a slot for an element whose
+parent has a shadow root, or whose parent is `details`
+(`inherits_from_a_slot`, `m_inherit_parent_is_slot`). The background
+longhands and the shorthand take the parent through `background_inherit_parent()`,
+which is nothing for such an element, so `inherit` keeps the initial value.
+Measured with `--dump-paint`: `details` with `background: inherit` on its
+summary, and a light child of a shadow host with a `<slot>`, each paint exactly
+what the same element paints with `background: initial`. The shadow case was
+checked with the page's script, not in the suite (the suite's helper runs no
+script); the `details` case is in the suite.
+
+**Not done.** A slot that a rule gives a background, a nested slot, a slot's
+fallback content, and `display: contents` parents are not covered by this
+change. Lander's note lists them as the other half of the rule.

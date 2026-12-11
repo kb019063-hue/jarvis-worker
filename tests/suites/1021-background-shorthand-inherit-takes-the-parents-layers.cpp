@@ -8,7 +8,8 @@
 // values written out in the child: every pixel must be identical. The
 // `initial` control must differ somewhere, so the test can fail. The
 // `background-color` longhand is not in the longhand page: it keeps its
-// existing behaviour (see the finding).
+// existing behaviour (see the finding). A summary of `details`, whose parent
+// for inheritance is a slot, takes the initial value.
 TEST(background_shorthand_inherit_takes_the_parents_layers) {
     using namespace litebird;
 
@@ -70,4 +71,14 @@ TEST(background_shorthand_inherit_takes_the_parents_layers) {
         "background-position:10px 5px;background-size:20px 20px;background-origin:content-box;"
         "background-clip:content-box;background-color:#00008b";
     assert(same(inline_page(longhands + ";background-color:#00008b"), inline_page(written_longhands)));
+
+    // A summary of `details` is assigned to a slot of the details' shadow tree,
+    // and the slot has no background: its inherited value is the initial one,
+    // so `inherit` paints what `initial` paints.
+    auto details_page = [&](const std::string& body) {
+        return render("<!doctype html><style>body{margin:0}</style><details open style=\"" +
+                      parent_values + ";padding:6px;width:40px\"><summary style=\"" + body +
+                      ";padding:4px\">x</summary>y</details>");
+    };
+    assert(same(details_page("background:inherit"), details_page("background:initial")));
 }

@@ -18405,7 +18405,15 @@ TEST(cssom_media_rules_and_the_cascade_inside_them) {
         sheet.deleteRule(0);
         ok('no block', name(function () { sheet.insertRule('@media screen', 0); }), 'SyntaxError');
         ok('a block and then another', name(function () { sheet.insertRule('@media screen { a {} } b {}', 0); }), 'SyntaxError');
-        ok('an at-rule this engine does not hold', name(function () { sheet.insertRule('@supports (display: grid) { a {} }', 0); }), 'SyntaxError');
+        // A `@supports` block is a rule of the sheet, as both references hold
+        // it: `insertRule` takes it (it used to be the one at-rule refused
+        // here, when the block's children were flattened into the sheet and
+        // the block itself had no object), and the block answers its
+        // `conditionText` and asks its condition in the cascade (Phase 1007).
+        ok('a @supports block', name(function () { sheet.insertRule('@supports (display: grid) { a {} }', 0); }), 'no throw');
+        ok('it is a supports rule', sheet.cssRules[0].type, CSSRule.SUPPORTS_RULE);
+        ok('with its condition', sheet.cssRules[0].conditionText, '(display: grid)');
+        sheet.deleteRule(0);
 
         // The text of a `<style>` element is the sheet's rules, the blocks too.
         var made = document.createElement('style');

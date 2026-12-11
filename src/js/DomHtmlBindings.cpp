@@ -3310,10 +3310,10 @@ void install_canvas_save_restore(Realm& r, JsValue context_object,
 // to_hex() would turn a translucent colour opaque). Explicit author-defined
 // own properties are shadows, not engine mirrors, and must survive restore.
 struct OffscreenPaintMirrors : JsExotic {
-    static constexpr std::array<const char*, 4> names = {
-        "fillStyle", "strokeStyle", "lineWidth", "globalCompositeOperation"};
-    std::array<bool, 4> author_defined{};
-    std::vector<std::array<JsValue, 4>> saved;
+    static constexpr std::array<const char*, 2> names = {
+        "fillStyle", "strokeStyle"};
+    std::array<bool, 2> author_defined{};
+    std::vector<std::array<JsValue, 2>> saved;
 
     Definition defining(JsObject*, const std::string& name, const PropertyDefinition&) override {
         for (size_t i = 0; i < names.size(); ++i)
@@ -3344,16 +3344,7 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object,
             mirrors->saved.resize(depth); // a resize/reset may have cleared it
             context->save();
             if (context->dbg_stack() == depth) return undefined(); // stack cap
-            auto colour = [](Color c) {
-                if (c.a == 255) return str(c.to_hex());
-                CssColor css = CssColor::from_srgb8(c);
-                css.from_8bit_alpha = true;
-                return str(css.serialize_computed());
-            };
-            std::array<JsValue, 4> frame = {
-                context->fill_paint.is_undefined() ? colour(context->fill_style) : context->fill_paint,
-                context->stroke_paint.is_undefined() ? colour(context->stroke_style) : context->stroke_paint,
-                num(context->line_width), str(context->global_composite_operation)};
+            std::array<JsValue, 2> frame = {context->fill_paint, context->stroke_paint};
             mirrors->saved.push_back(std::move(frame));
             return undefined();
         });
@@ -3370,6 +3361,10 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object,
             context->restore();
             auto& properties = self.property_cell()->properties;
             for (size_t i = 0; i < frame.size(); ++i) {
+                // Only restored object paints belong to this repair. Colour,
+                // width and composite mirrors have older setter/readback gaps;
+                // rewriting them loses answers main gets right by coincidence.
+                if (frame[i].is_undefined()) continue;
                 const char* name = OffscreenPaintMirrors::names[i];
                 auto own = properties.find(name);
                 if (own == properties.end() || mirrors->author_defined[i] ||

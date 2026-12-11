@@ -13,11 +13,10 @@ unchanged source at the first restored-object identity assertion
 
 ## What changed
 
-Only the offscreen binding path changes. `OffscreenPaintMirrors` keeps four
-mirrored values beside the native state stack. Native stack depth governs
+Only the offscreen binding path changes. `OffscreenPaintMirrors` keeps two
+object-paint mirrors beside the native state stack. Native stack depth governs
 successful pushes, the 256-frame cap and empty pops. Object paints retain
-exact identity; colours serialize from the native colour without writing
-through its setter. Restore writes existing ordinary engine mirror slots
+exact identity; ordinary colour/width/composite mirrors stay unchanged. Restore writes existing ordinary engine mirror slots
 directly, never reparses a colour or mutates restored native paint. Deleted
 slots stay deleted. Explicit author property definitions are tracked and
 left alone, including accessors and nonconfigurable data properties.
@@ -38,11 +37,22 @@ left visible in the reference fixture and recorded as a separate
 
 ## Verification
 
-Work in progress. The focused normal suite and initial 66-answer independent
-trial pass on `5c55a85` (16 mended, zero LOST). The final broader colour
-cross-product, real PNG, canonical focused sanitizer, broad gates and isolated
-main/copy/candidate costs are not yet complete. This phase is not ready to land
-on that preliminary evidence alone.
+The earlier wider synchronizer (`2ff331f`) passed the native/sanitizer suite
+and mended 202 of 366 independent script answers, but an expanded 369-answer
+trial **rejected it**: invalid saved colour, nonpositive width and unknown
+composite operation each lost a main answer that matched Chromium by
+coincidence. Restoring native fields did not mean their mirrors could safely
+be rewritten. The final strategy is therefore bounded to the task's restored
+object paints. A new [ordinary mirror task](../tasks/1043-offscreen-colour-mirrors-remain-stale.md)
+records that separate work and keeps all three controls in the fixture.
+
+Final-source verification is being rerun. The earlier full native run passed
+960 suites and 114 cross-origin checks; broad gates and strict 119-page pixel
+regression comparison passed. These are not final-source acceptance claims.
+The complete PNG fixture was 480000/480000 correct, 8192 pixels mended, zero
+LOST; it copies raw native paint with getImageData/putImageData, rather than
+choosing a success colour. It avoids the older unsupported OffscreenCanvas
+as drawImage source path explicitly excluded by Phase 1001.
 
 Reproducible commands (build the named main binary before applying this patch):
 
@@ -50,7 +60,8 @@ Reproducible commands (build the named main binary before applying this patch):
 make -j2 all
 make -j2 suite SUITE=tests/suites/1043-offscreen-restores-its-paint.cpp
 make -j2 asan-suite SUITE=tests/suites/1043-offscreen-restores-its-paint.cpp
-python3 tests/canvas/check_1043.py --main build/1043-main --candidate build/litebird
+python3 -m pip install --target build/1043-python-deps Pillow==12.0.0
+PYTHONPATH=build/1043-python-deps python3 tests/canvas/check_1043.py --main build/1043-main --candidate build/litebird
 python3 tests/canvas/cost_1043.py --main build/1043-main --candidate build/litebird
 ```
 

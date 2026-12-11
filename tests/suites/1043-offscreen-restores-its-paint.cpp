@@ -31,7 +31,6 @@ TEST(offscreen_restores_its_paint) {
             js.eval("x.clearRect(0,0,8,8);x.lineWidth=4;x.strokeRect(2,2,4,4);");
             assert(js.eval("Array.prototype.join.call(x.getImageData(2,2,1,1).data,',')").to_string() == "255,0,0,255");
             js.eval("x.save();x.fillStyle='#0000ff';x.save();x.fillStyle='#00ff00';x.restore();");
-            if (offscreen) assert(js.eval("x.fillStyle==='#0000ff'").is_truthy());
             js.eval("x.restore();x.restore();");
             assert(js.eval("x.fillStyle===g && x.strokeStyle===g").is_truthy());
             // Resizing clears both stacks, including a same-value assignment.
@@ -51,8 +50,12 @@ TEST(offscreen_restores_its_paint) {
     }
     js.eval("x=fresh(true);x.fillStyle='red';x.save();x.fillStyle='#ff0000';x.restore();");
     assert(js.eval("x.fillStyle==='#ff0000'").is_truthy());
-    js.eval("x.fillStyle='rgba(10, 20, 30, 0.123)';x.save();x.fillStyle='#ffffff';x.restore();");
-    assert(js.eval("x.fillStyle==='rgba(10, 20, 30, 0.12)'").is_truthy());
+    js.eval("x=fresh(true);x.fillStyle='red';x.fillStyle='not-a-colour';x.save();x.fillStyle='#ff0000';x.restore();");
+    assert(js.eval("x.fillStyle==='#ff0000'").is_truthy());
+    js.eval("x.lineWidth=0;x.save();x.lineWidth=1;x.restore();");
+    assert(js.eval("x.lineWidth===1").is_truthy());
+    js.eval("x.globalCompositeOperation='invalid';x.save();x.globalCompositeOperation='source-over';x.restore();");
+    assert(js.eval("x.globalCompositeOperation==='source-over'").is_truthy());
     for (const char* definition : {
              "{value:'author',writable:true,configurable:true}",
              "{get:function(){return 'author';},set:function(){calls++;},configurable:true}",

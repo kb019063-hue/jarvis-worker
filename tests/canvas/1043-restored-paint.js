@@ -43,3 +43,11 @@ for(var si=0;si<colours.length;si++)for(var ii=0;ii<colours.length;ii++){
  answer('colour/'+si+'/'+ii+'/stroke',function(){return a.strokeStyle;});
  a.fillRect(0,0,8,8);answer('colour/'+si+'/'+ii+'/pixel',function(){return Array.prototype.join.call(a.getImageData(2,2,1,1).data,',');});
 }
+// Right-by-coincidence controls: do not expand an object-paint repair into
+// synchronizing unrelated native fields whose setters already differ.
+var a=make(true);a.fillStyle='red';a.fillStyle='not-a-colour';a.save();a.fillStyle='#ff0000';a.restore();
+answer('invalid saved colour/coincidental read',function(){return a.fillStyle;});
+var a=make(true);a.lineWidth=0;a.save();a.lineWidth=1;a.restore();
+answer('invalid saved width/coincidental read',function(){return a.lineWidth;});
+var a=make(true);a.globalCompositeOperation='not-an-operation';a.save();a.globalCompositeOperation='source-over';a.restore();
+answer('invalid saved composite/coincidental read',function(){return a.globalCompositeOperation;});

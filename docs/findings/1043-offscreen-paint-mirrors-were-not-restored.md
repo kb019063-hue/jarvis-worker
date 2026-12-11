@@ -22,12 +22,13 @@ observed regressions in alpha paints and author shadows, now recorded as a
 ## Verification
 
 See [Phase 1043](../phases/1043-offscreen-restores-its-paint.md) for the current
-verification status and commands. The genuine native red and preliminary
-66-answer browser trial are recorded there; final acceptance is still in
-progress. No expectation, floor or rendering tolerance is lowered.
+verification status and commands. Wider synchronization was rejected after
+three right-by-coincidence regressions; final-source checks are in progress.
+No expectation, floor or rendering tolerance is lowered.
 
 ## Still open
 
-The separate HTML restore defects and wider Canvas 2D completion remain open.
+The separate HTML restore defects, ordinary offscreen colour/width/composite
+mirrors and wider Canvas 2D completion remain open.
 Factory/interfaces and the rasterizer were not changed; pre-existing raw
 interpolation differences are not a restored-style fix.

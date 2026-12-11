@@ -3562,7 +3562,19 @@ void LayoutBox::layout_image(float containing_width) {
     // taken of the content the edges leave and the edges are added back. The
     // rule for a replaced element is that `width` is the content size; the
     // `box-sizing` step below therefore does not apply to it.
-    const bool ratio_applies = width_from_style != height_from_style && image &&
+    // A declared `min-width`/`max-width` length is a width the page asked for,
+    // so a picture with neither `width` nor `height` declared but one of those
+    // still takes its height from the width the constraint leaves: Chromium
+    // 158 makes `min-width: 100px` on a 40 by 20 picture 100 by **50**, not
+    // 100 by 20.
+    // The constraints count only where they are lengths: a percentage share
+    // against an indefinite basis (a table cell) is `none`, which is what
+    // `percentage_floor_holds` above is about — without that, `min-width: 75%`
+    // on a picture in a cell asked for a height of 150 from the viewport's
+    // width and got one.
+    const bool width_asked = width_from_style ||
+                             (percentage_floor_holds && (s.min_width >= 0.0f || s.max_width >= 0.0f));
+    const bool ratio_applies = width_asked != height_from_style && image &&
                                image->width > 0 && image->height > 0;
     // Whether the height below came from the picture's ratio rather than from
     // a declaration: `box-sizing` has nothing to say about a ratio's answer.
@@ -3601,9 +3613,22 @@ void LayoutBox::layout_image(float containing_width) {
                 h = content_w * intrinsic_h / intrinsic_w;
                 height_is_content = true;
             }
-        } else {
+        } else if (height_from_style) {
             const float content_h = (declared_h >= 0.0f) ? declared_h : h;
             w = content_h * intrinsic_w / intrinsic_h;
+        } else {
+            // Neither declared: a `min-width`/`max-width` length is what asks
+            // for the ratio, and it is applied to the width below, so the
+            // height follows from wherever the constraints leave the width.
+            // `min-width: 100px` on a 40 by 20 picture is 100 by 50.
+            const float floored =
+                (s.min_width >= 0.0f) ? std::max(w, s.min_width) : w;
+            {
+                const float capped = (s.max_width >= 0.0f)
+                                         ? std::min(floored, s.max_width) : floored;
+                h = capped * intrinsic_h / intrinsic_w;
+                height_is_content = true;
+            }
         }
     }
 

@@ -510,6 +510,11 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
             // §10.4: one declared dimension gives the other from the ratio.
             w = bs.height * intrinsic_w / intrinsic_h;
         }
+        // A length `min-width` widens the box before the ratio is asked, so
+        // `min-width: 100px` on a 40 by 20 picture is 100 by 50 in Chromium —
+        // 100 as the width, and the ratio of 100 as the height.
+        if (bs.min_width >= 0.0f && w < bs.min_width) w = bs.min_width;
+        if (bs.max_width >= 0.0f && w > bs.max_width) w = bs.max_width;
 
         return w + bs.padding.left + bs.padding.right +
                bs.border_width.left + bs.border_width.right;

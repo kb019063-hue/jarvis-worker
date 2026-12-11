@@ -179,9 +179,11 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
     assert(near(element->bounding_box().x, static_x));
     assert(near(element->bounding_box().y, line_box.rect.y));
 
-    // A block-level out-of-flow box is not the inline marker for this feature.
-    // With only inline siblings it keeps the containing block's start edge,
-    // unaffected by centering, an indent, or the words on either side.
+    // A block-level out-of-flow box does not use the aligned inline pen for
+    // its x coordinate. At the start of a line its static point is the
+    // containing block's block-start; after preceding inline content, its
+    // hypothetical block position is below that line, without breaking the
+    // actual line around it.
     Page block_level_controls = build(R"html(
         <body style="margin:0">
           <div id="centered-block-parent" style="position:relative;margin:0;width:200px;height:60px;text-align:center;font-size:0;line-height:20px">
@@ -218,7 +220,7 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
           </div>
         </body>
     )html");
-    auto check_block_at_parent_start = [&](const std::string& box_id,
+    auto check_block_static_position = [&](const std::string& box_id,
                                            const std::string& parent_id,
                                            float y_offset) {
         const auto parent = find_by_id(find_by_id, block_level_controls.root, parent_id);
@@ -229,14 +231,15 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
         assert(near(box_rect.x, parent_content.x));
         assert(near(box_rect.y, parent_content.y + y_offset));
     };
-    check_block_at_parent_start("centered-block", "centered-block-parent", 0.0f);
-    check_block_at_parent_start("indented-block", "indented-block-parent", 0.0f);
-    check_block_at_parent_start("word-block", "word-block-parent", 0.0f);
-    check_block_at_parent_start("float-block", "float-block-parent", 0.0f);
+    check_block_static_position("centered-block", "centered-block-parent", 0.0f);
+    check_block_static_position("indented-block", "indented-block-parent", 0.0f);
+    check_block_static_position("word-block", "word-block-parent", 20.0f);
+    check_block_static_position("float-block", "float-block-parent", 0.0f);
     // The block-level marker is kept beside the anonymous inline run, not in
-    // it. The run still lays both words on one line, then the saved block
-    // cursor places the absolute box below that line at the container's start.
-    check_block_at_parent_start("float-word-block", "float-word-block-parent", 20.0f);
+    // it. Both adjacent inline-blocks still share one line; its preceding
+    // in-flow fragment puts the hypothetical block just below that line, with
+    // x at the parent's block-start rather than the float or line pen.
+    check_block_static_position("float-word-block", "float-word-block-parent", 20.0f);
 
     // `inline-flex` shares Display::Flex with its block-level form, but its
     // original inline outside level must still use the line's aligned origin.

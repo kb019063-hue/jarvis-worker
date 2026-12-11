@@ -503,7 +503,8 @@ python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take
 - **`WIP:` is what says "not yet", and nothing else is**: without it a pull
   request is finished to every tool, whatever else its title says.
 - **An open pull request is a claim for as long as it is open**: close the
-  one you give up, and say in it when it has to wait.
+  one you give up (or change its task in place: "A claim that changes its
+  task", `docs/rules/gone-wrong-claims.md`), and say in it when it has to wait.
 - **No push is not no agent**: a quiet claim is asked about, not taken, and
   not closed on the strength of its own page.
 - **A finished pull request whose agent has gone quiet** is the landing
@@ -727,7 +728,7 @@ was when the last watch ended.
 | | | | |
 | **A transition, animation or transform value is stored where both references refuse it** ([task](docs/tasks/962-a-transition-animation-or-transform-value-is-stored.md)) | | | |
 | | | | |
-| **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
+| **The `font` shorthand sets six longhands where both references set nineteen** — it sets all nineteen, and resets the longhands it does not spell, since Phase 1032 ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
@@ -823,7 +824,7 @@ was when the last watch ended.
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
-| **An `arguments` object's `length` follows a place written past its end** ([task](docs/tasks/1015-an-arguments-length-is-raised-by-a-place.md)) | | | |
+| ~~**An `arguments` object's `length` follows a place written past its end**~~ **Done in Phase 1027** ([phase](docs/phases/1027-an-arguments-length-is-the-count-of-arguments.md), [finding](docs/findings/1027-the-count-is-not-raised-by-a-place.md)) ([task](docs/tasks/1015-an-arguments-length-is-raised-by-a-place.md)) | | | |
 | | | | |
 | **`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist** ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
 | | | | |
@@ -842,10 +843,6 @@ was when the last watch ended.
 | **GC leak audit & native-capture tracing** ([task](docs/tasks/gc-leak-audit-native-capture-tracing.md)) | | | |
 | | | | |
 | **HTTPS certificate test coverage remains partial.** ([task](docs/tasks/https-certificate-test-coverage-remains-partial.md)) | | | |
-| | | | |
-| ~~**WebSocket binary frames, `permessage-deflate`, typed event delivery, and HTTP CONNECT tunneling for `wss://` are done.**~~ **Done in Phase 997** ([phase](docs/phases/997-a-worker-realm-exposes-the-event-family.md), [finding](docs/findings/997-the-worker-realm-had-no-event-family.md)) ([task](docs/tasks/websocket-binary-frames-permessage-deflate-typed-event.md)) | | | |
-| | | | |
-| ~~**What is left of `DataView` and `%TypedArray%.prototype` after Phases 126, 157 and 177.**~~ **Done in Phase 981** ([phase](docs/phases/981-typed-array-exotics-dataview-and-uint8array.md), [finding](docs/findings/981-typed-array-exotic-slots-dataview-and-uint8array.md)) ([task](docs/tasks/what-is-left-of-dataview-and-typedarray-prototype-after.md)) | | | |
 | | | | |
 | **A built-in constructor refuses a call since Phase 396** ([task](docs/tasks/a-built-in-constructor-refuses-a-call-since-phase-396.md)) | | | |
 | | | | |
@@ -873,9 +870,13 @@ was when the last watch ended.
 | | | | |
 | **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |
-| **Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser** ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
+| ~~**An offscreen context reads the wrong paint after restore**~~ **Done in Phase 1043** ([phase](docs/phases/1043-offscreen-restores-its-paint.md), [finding](docs/findings/1043-offscreen-paint-mirrors-were-not-restored.md)) ([task](docs/tasks/1037-an-offscreen-context-reads-the-wrong-paint-after-restore.md)) | | | |
 | | | | |
-| ~~**`measureText()` with no argument, and with a symbol, answers where the browser throws `TypeError`; and `textBaseline` and `textAlign` do not move what a measured text says of its box and its baselines**~~ **Done in Phase 1034** ([phase](docs/phases/1034-canvas-measuretext-context-metrics.md), [finding](docs/findings/1034-canvas-measuretext-ignored-context-state.md)) ([task](docs/tasks/1026-measuretext-with-no-argument-answers-and-textbaseline-does-not-move-the-metrics.md)) | | | |
+| **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
+| | | | |
+| **Offscreen restore leaves stale colour, width and composite mirrors** ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
+| | | | |
+| **Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser** ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
 | | | | |
 | **An image given one dimension does not take the other from its picture: `<img width="30">` of a picture 40 by 20 is 30 by 20 where the browser has 30 by 15; `naturalWidth` and `naturalHeight` are 0; its computed `width` and `height` are `auto`; and a block image with `auto` margins is not centred** ([task](docs/tasks/1026-an-image-given-one-dimension-does-not-take-the-other-from-its-picture.md)) | | | |
 | | | | |
@@ -897,7 +898,7 @@ was when the last watch ended.
 | | | | |
 | **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` is still open** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
 | | | | |
-| **An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty** ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
+| ~~**An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty**~~ **Done in Phase 943** ([phase](docs/phases/943-six-more-methods-a-point-and-the-box-of-what-is-drawn.md), [finding](docs/findings/943-the-svg-had-no-factory-six-methods-and-no-box.md)) ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |
 | **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
 | | | | |
@@ -914,6 +915,8 @@ was when the last watch ended.
 | **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | | | |
 | | | | |
 | **The tree-walker's per-iteration cost is measured since Phase 204** ([task](docs/tasks/the-tree-walkers-per-iteration-cost-is-measured-since-phase.md)) | | | |
+| | | | |
+| **A page's cost is measured beside Chromium since Phase 1030** ([task](docs/tasks/1030-a-page-s-cost-is-measured-beside-chromium.md)) | | | |
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |
@@ -939,7 +942,9 @@ was when the last watch ended.
 | | | | |
 | **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
 | | | | |
-| **`getComputedStyle` does not apply a `:host` rule to the host** ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
+| ~~**`getComputedStyle` does not apply a `:host` rule to the host**~~ **Done in Phase 1018** ([phase](docs/phases/1018-getcomputedstyle-applies-a-host-rule-to-the-host.md), [finding](docs/findings/1018-the-host-rule-was-dropped-before-any-cascade-could-see-it.md), the row struck by [#1018](https://github.com/kb019063-hue/jarvis-worker/pull/1018)) ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
+| | | | |
+| **The rest of the host cascade: a child does not inherit from its host, `:host .inner` does not reach the child, `:host-context`, `:is(:host)` and `:where(:host)` match no host, `:host(.a .b)` is kept where the browser drops it** ([task](docs/tasks/1018-the-rest-of-the-host-cascade.md)) | | | |
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |

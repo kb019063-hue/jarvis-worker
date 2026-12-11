@@ -15,16 +15,17 @@ uses that line position when an inset on that axis is `auto`.
 marker after the line's alignment, bidi placement and float intrusion are known.
 It also handles an inline-level out-of-flow child that is the only inline child
 when a local or inherited float band reaches its empty line. A block-level
-out-of-flow box keeps the existing block-flow static point (or containing-block
-fallback in an IFC), instead of being displaced by `text-align`, preceding
-inline content, `text-indent` or a float. Explicit insets and the block-flow
-static-position path are preserved.
+out-of-flow box in block flow keeps the existing block cursor. In an IFC it uses
+a separate zero-width marker: x stays at the block-start, while y is at the line
+start or below the line when in-flow inline content precedes it. Neither
+`text-align`, `text-indent` nor float intrusion moves that static x. Explicit
+insets and the existing block-flow cursor are preserved.
 
-The full Lander-generated page (7,604 cases, 30,417 output lines) now reports
-1,452 mended and **LOST 0** against Chromium 158. All 1,452 mends are among
-3,516 inline-level cases; in 4,088 block-level cases the candidate matches
-main's 974 correct results with no regressions. The nested-float propagation
-boundary below remains unchanged.
+The full Lander-generated page (7,604 cases, 30,417 output lines), against
+Chromium 158 and `main` `dfa8f4d92`, reports 2,258 mended and **LOST 0**:
+1,452 inline-level and 806 block-level. Inline cases: main matches 712/3,516,
+this branch 2,164/3,516. Block-level cases: main matches 974/4,088, this branch
+1,780/4,088. The nested-float propagation boundary below remains unchanged.
 
 **Boundary, not claimed fixed:** the earlier `alone` probe follows a float
 inside a preceding nested block. Chromium keeps that float's exclusion active
@@ -58,9 +59,9 @@ of the flow and `text more` is one line.
 
 Phase 1041 takes an originally inline-level box's insertion point through the
 ordinary inline run and an anonymous run created around floats or block
-children. A block-level out-of-flow box stays outside the inline marker stream
-and uses the existing block cursor or containing-block fallback, without
-splitting the in-flow line. Its write-up and suite are linked below.
+children. A block-level out-of-flow box stays outside that run and keeps the
+line intact; its normal block cursor or IFC-specific hypothetical block point
+is recorded separately. Its write-up and suite are linked below.
 
 ## Files
 
@@ -70,9 +71,9 @@ splitting the in-flow line. Its write-up and suite are linked below.
   use the line-position path.
 - `include/litebird/layout/LayoutBox.hpp`: the out-of-flow static-position
   offsets share the field used for inherited float-band offsets by in-flow boxes.
-- `src/layout/LayoutBox.cpp`: the inline pass records inline-level markers,
-  skips block-level boxes, and the later out-of-flow pass resolves the saved
-  point.
+- `src/layout/LayoutBox.cpp`: the inline pass records inline markers for both
+  outside levels; inline-level boxes use the aligned pen, while block-level
+  boxes use the unaligned block-start and hypothetical block-flow y.
 - `src/layout/LayoutTree.cpp`: block-child normalization keeps inline-level
   markers in their anonymous run and block-level boxes as siblings for the
   existing block cursor, without splitting the in-flow line.
@@ -82,6 +83,9 @@ splitting the in-flow line. Its write-up and suite are linked below.
   moved ancestors and DOM geometry.
 - `tests/layout/1041-inline-static-position.html` and `.js`: the six-question
   Chromium comparison page, including an explicit-inset control.
+- `tests/layout/1041-block-level-static-position.html` and `.js`: controls for
+  block-level static positions in IFCs, preceding inline content and floats,
+  inline-flex blockification, and explicit insets.
 - `tests/layout/1041-empty-inline-static-position.html` and `.js`: an empty
   inline parent with local, direct-sibling and nested float controls, plus an
   explicit-inset control; it isolates the remaining float-propagation boundary.

@@ -436,12 +436,13 @@ void normalize_block_children(
     for (size_t i = 0; i < box->children.size(); ++i) {
         const auto& ch = box->children[i];
         if (!in_flow(ch)) {
-            // A block-level positioned box keeps the block-flow static point:
-            // layout_block records its cursor when it sees this as a sibling.
-            // Do not reset current_anon here; following inline content still
-            // joins the same run, so the out-of-flow box never splits the line.
-            // Inline-level markers instead join the adjacent run so its line
-            // can record the insertion point after alignment and float layout.
+            // Keep a block-level positioned box outside the anonymous run so
+            // it cannot split the in-flow line. A block parent records its
+            // block cursor; an IFC's collector keeps a distinct zero-width
+            // marker to locate the hypothetical block position without using
+            // inline alignment or indentation. Do not reset current_anon here:
+            // following inline content still joins the same run. Inline-level
+            // markers join that run to use its aligned line insertion point.
             if (!ch->style->out_of_flow_was_inline_level) {
                 normalized.push_back(ch);
                 continue;

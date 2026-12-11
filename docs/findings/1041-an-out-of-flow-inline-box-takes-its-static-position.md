@@ -15,21 +15,23 @@ it only after the resulting line's origin is known. It accounts for alignment,
 float intrusion, trimmed trailing collapsible space, and a preceding line taller
 than the strut. If normalization places inline content in an anonymous block,
 the inline marker remains in that run so it receives the line's position. The
-style resolver also remembers the original outside level before blockification,
+style resolver remembers the original outside level before blockification,
 including `inline-flex`/`inline-grid`, whose inner Flex/Grid type is shared with
-the block-level form. If such a marker is the only inline child, the parent
-still runs an IFC, allowing an empty hypothetical line to use a local or
+the block-level form. If an inline-level marker is the only inline child, the
+parent still runs an IFC, allowing an empty hypothetical line to use a local or
 inherited float intrusion.
 
-Lander's generated comparison found that applying this line path to every
-out-of-flow box displaced block-level boxes from the block-flow static point.
-Normalization now leaves a block-level marker as a sibling for `layout_block`
-to record its cursor, without breaking the anonymous inline run around it; when
-the parent stays an IFC, the collector skips the block-level marker and preserves
-the existing containing-block fallback. Only an originally inline-level box
-uses the line pen. The resolved point is stored relative to the static parent's
-content origin; an inline parent uses its owning inline-formatting context's
-origin because it has no single line-fragment origin.
+Lander's generated comparison found that applying the inline pen to every
+out-of-flow box displaced block-level boxes through alignment, indentation and
+floats. Normalization leaves block-level boxes outside anonymous runs; in a
+block formatting context `layout_block` records the existing flow cursor. When
+the parent itself remains an IFC, `collect_items` keeps a distinct zero-width
+block marker. Its x is the unaligned block-start edge; its y is the line start
+if no in-flow inline content precedes it, otherwise the line end. Neither kind
+of out-of-flow marker splits the actual line. The resolved point is stored
+relative to the static parent's content origin; an inline parent uses its
+owning inline-formatting context's origin because it has no single line-fragment
+origin.
 
 The out-of-flow resolver reads the saved x or y only when that axis has no
 stated inset. The block path still records the same y cursor and a zero x
@@ -48,15 +50,19 @@ existing 400-byte guard.
 - `make -j2 suite SUITE=tests/suites/774-absolutely-positioned-boxes-with-no-offsets-take-their-static-position.cpp`:
   the existing block-flow suite passed.
 - `make -j2 all`: build complete; the size probe reports 392 bytes.
-- With `origin/main` at `79575bfcd` as the baseline and Chromium 158,
-  `WATCH_SANDBOX=$PWD WATCH_STATE=/tmp/auralis-watch TRY_LOT=build/litebird bash tools/watch/try.sh tests/layout/1041-inline-static-position`
-  asks six line positions: main differs on five; the change mends all five,
-  **LOST 0**. The explicit-inset control is unchanged at `7,9`.
-- The full Lander-generated page (7,604 cases, 30,417 output lines), on
-  `main` `58d2b05` with Chromium 158, now reports 1,452 mended and **LOST 0**.
-  All 1,452 mends are in the 3,516 inline-level cases (712 correct on main,
-  2,164 with the fix). In 4,088 block-level cases, both main and the fix match
-  974; none of the block-level positions are regressed.
+- With `origin/main` at `dfa8f4d92` as the baseline and Chromium 158,
+  `tests/layout/1041-inline-static-position` asks six line positions: main
+  differs on five; the change mends all five, **LOST 0**. The explicit-inset
+  control is unchanged at `7,9`.
+- `tests/layout/1041-block-level-static-position` asks seven positions: main
+  differs on two, both mended by this change, **LOST 0**. The page covers
+  centering, indentation, inline content before and after, floats, `inline-flex`
+  blockification, and explicit insets.
+- The full Lander-generated page (7,604 cases, 30,417 output lines), compared
+  with Chromium 158 and `main` `dfa8f4d92`, reports 2,258 mended and **LOST 0**:
+  1,452 inline-level and 806 block-level. Inline cases: main correct 712/3,516,
+  this branch 2,164/3,516. Block-level cases: main correct 974/4,088, this
+  branch 1,780/4,088.
 - `tests/layout/1041-empty-inline-static-position` asks five more: main differs
   on three, the change mends the same-block and direct-sibling float cases, and
   **LOST 0**. The one remaining difference is the nested-float propagation

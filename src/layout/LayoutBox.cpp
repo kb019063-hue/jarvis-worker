@@ -2546,7 +2546,7 @@ void LayoutBox::layout_text(float containing_width) {
 }
 
 struct InlineItem {
-    enum class Type { Text, Space, LineBreak, OutOfFlow };
+    enum class Type { Text, Space, LineBreak, OutOfFlow, BlockOutOfFlow };
     Type type{Type::Text};
     std::string text;
     float width{0.0f};
@@ -2556,6 +2556,11 @@ struct InlineItem {
     std::shared_ptr<LayoutBox> source_box;
     std::vector<Color> ancestor_backgrounds;
 };
+
+static bool is_out_of_flow_item(const InlineItem& item) {
+    return item.type == InlineItem::Type::OutOfFlow ||
+           item.type == InlineItem::Type::BlockOutOfFlow;
+}
 
 using InlineOverrideCache = std::unordered_map<
     const ComputedStyle*,
@@ -2571,19 +2576,15 @@ static void collect_items(
     if (stack_is_exhausted()) return;   // inline boxes nested too deeply to follow
     if (box->style->is_floated()) return;
     if (box->style->is_out_of_flow()) {
-        // Only an originally inline-level box takes its static position from
-        // the inline pen. A block-level out-of-flow box keeps the block-flow
-        // position recorded by layout_block (or the containing-block fallback
-        // when its parent is an IFC); threading it through this line would let
-        // alignment, indent and float intrusion move it as though it were an
-        // inline box.
-        if (!box->style->out_of_flow_was_inline_level) return;
-        // It contributes nothing to line breaking, but the line's pen is its
-        // static position when neither inset is specified. Keep a zero-width
-        // marker in source order; the line pass consumes it without making a
-        // fragment, changing line metrics or painting the box in the IFC.
+        // Keep both outside levels as zero-width markers so whitespace
+        // collapsing and the inline run see the original source order. An
+        // inline-level box uses the aligned line pen; a block-level box uses
+        // the block-start edge and, when inline content precedes it on this
+        // line, the line's block-end for its static point.
         InlineItem marker;
-        marker.type = InlineItem::Type::OutOfFlow;
+        marker.type = box->style->out_of_flow_was_inline_level
+                          ? InlineItem::Type::OutOfFlow
+                          : InlineItem::Type::BlockOutOfFlow;
         marker.source_box = box;
         items.push_back(std::move(marker));
         return;
@@ -2641,7 +2642,7 @@ static void collect_items(
                     }
                     const auto previous_in_flow = std::find_if(
                         items.rbegin(), items.rend(), [](const InlineItem& candidate) {
-                            return candidate.type != InlineItem::Type::OutOfFlow;
+                            return !is_out_of_flow_item(candidate);
                         });
                     if (previous_in_flow != items.rend() &&
                         previous_in_flow->type == InlineItem::Type::Space &&
@@ -2727,11 +2728,11 @@ static void collect_items(
         const auto first_new_item = items.begin() + initial_count;
         const bool has_in_flow_content = std::any_of(
             first_new_item, items.end(), [](const InlineItem& item) {
-                return item.type != InlineItem::Type::OutOfFlow;
+                return !is_out_of_flow_item(item);
             });
         const bool has_out_of_flow_markers = std::any_of(
             first_new_item, items.end(), [](const InlineItem& item) {
-                return item.type == InlineItem::Type::OutOfFlow;
+                return is_out_of_flow_item(item);
             });
 
         if (has_in_flow_content) {
@@ -2746,7 +2747,7 @@ static void collect_items(
                 const ComputedStyle* inline_key = box->style.get();
                 auto& inner_cache = override_cache[inline_key];
                 for (size_t idx = initial_count; idx < items.size(); ++idx) {
-                    if (items[idx].type == InlineItem::Type::OutOfFlow) continue;
+                    if (is_out_of_flow_item(items[idx])) continue;
                     // Do not paint the outer inline span's background/border over
                     // an atomic inline-block child (its own paint_atom handles it).
                     if (items[idx].source_box && items[idx].source_box->style->is_inline_block()) {
@@ -2795,7 +2796,7 @@ static void collect_items(
                 std::vector<InlineItem> markers;
                 markers.reserve(items.size() - initial_count);
                 for (size_t idx = initial_count; idx < items.size(); ++idx) {
-                    if (items[idx].type == InlineItem::Type::OutOfFlow) {
+                    if (is_out_of_flow_item(items[idx])) {
                         markers.push_back(std::move(items[idx]));
                     }
                 }
@@ -3053,6 +3054,8 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         float inline_x{0.0f};
         float line_top{0.0f};
         float line_left{0.0f};
+        bool block_level{false};
+        bool has_in_flow_before{false};
     };
     std::vector<PendingStaticPosition> pending_static_positions;
 
@@ -3115,9 +3118,11 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             continue;
         }
 
-        if (item.type == InlineItem::Type::OutOfFlow) {
+        if (is_out_of_flow_item(item)) {
             pending_static_positions.push_back(PendingStaticPosition{
-                item.source_box, line_boxes.size(), current_x, line_top, line_left});
+                item.source_box, line_boxes.size(), current_x, line_top, line_left,
+                item.type == InlineItem::Type::BlockOutOfFlow,
+                !current_line.fragments.empty()});
             continue;
         }
 
@@ -3271,7 +3276,23 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
 
         float static_x;
         float static_y;
-        if (pending.line_index < line_boxes.size()) {
+        if (pending.block_level) {
+            // A block-level positioned child in an IFC has no inline pen for
+            // its static x: it uses the block-start edge. Its hypothetical
+            // block position is at this line's start unless in-flow inline
+            // content precedes it, in which case that line would finish above
+            // the block. The actual anonymous inline run stays unbroken.
+            static_x = dimensions.content.x;
+            static_y = dimensions.content.y;
+            const size_t completed = std::min(pending.line_index, line_boxes.size());
+            for (size_t i = 0; i < completed; ++i) {
+                static_y += line_boxes[i].rect.height;
+            }
+            if (pending.line_index < line_boxes.size()) {
+                const LineBox& line = line_boxes[pending.line_index];
+                static_y = line.rect.y + (pending.has_in_flow_before ? line.rect.height : 0.0f);
+            }
+        } else if (pending.line_index < line_boxes.size()) {
             const LineBox& line = line_boxes[pending.line_index];
             // `inline_x` is the pen in the line's logical item stream. The
             // line's final origin includes text alignment and float intrusion.
@@ -3497,9 +3518,56 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             if (bs.has_left) x += inset.left;
             else if (bs.has_right) x = (cb.x + cb.width) - inset.right - margin_right -
                                        d.border.right - d.padding.right - d.content.width;
-            else if (at_static) x = static_parent->dimensions.content.x + box->static_offset_x +
-                                    margin_left + d.border.left + d.padding.left;
+            else if (at_static) {
+                // The static position of an out-of-flow box is its block-start
+                // edge. Across a vertical writing mode the block axis runs
+                // horizontally, so that edge is the right one for
+                // `vertical-rl` and the left one for `vertical-lr`; the line
+                // start of a horizontal block is the left one, as before.
+                const std::string& writing_mode = static_parent->style->writing_mode;
+                if (writing_mode == "vertical-rl") {
+                    x = (cb.x + cb.width) - margin_right - d.border.right - d.padding.right -
+                        d.content.width;
+                } else if (writing_mode == "vertical-lr") {
+                    x = cb.x + margin_left + d.border.left + d.padding.left;
+                } else {
+                    x = static_parent->dimensions.content.x + box->static_offset_x + margin_left +
+                        d.border.left + d.padding.left;
+                }
+            }
             box->shift_position(x - box->dimensions.content.x, y - box->dimensions.content.y);
+
+            // The inset each edge *used*, for CSSOM's resolved value. **A
+            // declared inset is answered as declared** -- the length, or the
+            // percentage resolved against the containing block -- and only an
+            // `auto` one is answered from where the box lies. So of two
+            // opposite insets that are both declared, the second does *not*
+            // become the distance that is left: `top:10px; bottom:20px` on a
+            // box 20 high in a block 220 high reports `bottom: 20px`, not
+            // `190px`, because the page wrote it. A box over-constrained in
+            // both axes therefore reports both of its declarations, and the
+            // layout's own resolution is not what CSSOM asks for here.
+            const BoxDimensions& used = box->dimensions;
+            const float measured_left =
+                box->dimensions.content.x - used.padding.left - used.border.left - cb.x - used.margin.left;
+            const float measured_top =
+                box->dimensions.content.y - used.padding.top - used.border.top - cb.y - used.margin.top;
+            const float used_left = bs.has_left ? inset.left : measured_left;
+            const float used_top = bs.has_top ? inset.top : measured_top;
+            // A declared `right`/`bottom` keeps its declaration even though the
+            // box was placed from the opposite edge; only an `auto` one is the
+            // containing block's remainder.
+            const float measured_right = cb.width - used_left -
+                (used.content.width + used.padding.left + used.padding.right +
+                 used.border.left + used.border.right);
+            const float measured_bottom = cb.height - used_top -
+                (used.content.height + used.padding.top + used.padding.bottom +
+                 used.border.top + used.border.bottom);
+            const float used_right = bs.has_right ? inset.right : measured_right;
+            const float used_bottom = bs.has_bottom ? inset.bottom : measured_bottom;
+            if (box->node && box->node->is_element()) {
+                box->node->as_element()->set_used_insets(used_left, used_top, used_right, used_bottom);
+            }
         }
 
         std::shared_ptr<LayoutBox> next_positioned = positioned_ancestor;

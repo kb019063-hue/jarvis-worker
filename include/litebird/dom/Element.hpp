@@ -375,6 +375,15 @@ public:
     bool image_source_cross_origin() const { return m_image_source_cross_origin; }
     void set_image_source_cross_origin(bool cross) const { m_image_source_cross_origin = cross; }
 
+    /// Whether layout wrote the picture's own width and height into this
+    /// `<img>`'s style because the page declared neither (CSS 2.1 §10.3.2).
+    /// `img.width` and `img.height` answer the intrinsic size in that case and
+    /// the used content box otherwise (HTML §4.8.17's "density-corrected
+    /// intrinsic width and height"); without this flag the two are the same
+    /// style and cannot be told apart.
+    bool image_intrinsic_size_written() const { return m_image_intrinsic_size_written; }
+    void set_image_intrinsic_size_written(bool written) const { m_image_intrinsic_size_written = written; }
+
     /// The element's animation, when its image source decoded as one (today
     /// only an animated GIF). Kept in Rare — almost no `<img>` animates — and
     /// read by the layout box's paint through the element, so LayoutBox pays
@@ -436,6 +445,7 @@ public:
     /// CORS-same-origin; read by `drawImage` to decide whether drawing it
     /// taints the destination canvas.
     mutable bool m_image_source_cross_origin{false};
+    mutable bool m_image_intrinsic_size_written{false};
     std::shared_ptr<ShadowRoot> m_shadow_root;
     CustomElementState m_custom_state{CustomElementState::Uncustomized};
     /// What almost no element has, kept out of the element itself: a page of

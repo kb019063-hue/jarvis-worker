@@ -589,6 +589,16 @@ void populate_special_element_box(
             }
         }
         if (restyled || restyled_height) box->style = pool.intern(std::move(updated));
+        // Whether the picture's own size is what the style now says: a CSS
+        // `width` has already been resolved into the computed style above, so
+        // asking `width < 0` here would only say the cascade said nothing.
+        // `img.width` answers the intrinsic size when nothing was declared and
+        // the used content box when something was (see `setup_image`).
+        const bool declared_size =
+            box->style->width >= 0.0f || box->style->width_percent >= 0.0f ||
+            box->style->height >= 0.0f || box->style->height_percent >= 0.0f ||
+            element->has_attribute("width") || element->has_attribute("height");
+        element->set_image_intrinsic_size_written(img_data != nullptr && !declared_size);
         box->image = img_data;
         // The animation belongs to the element (and shares through the
         // document cache); the box reads it through its node at paint time,

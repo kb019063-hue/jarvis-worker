@@ -3690,11 +3690,19 @@ void LayoutBox::layout_image(float containing_width) {
     }
 
     if (s.box_sizing == BoxSizing::BorderBox) {
-        w = std::max(0.0f, w - h_pb);
+        // A picture with no declared size keeps its intrinsic size as the
+        // **content** size whatever `box-sizing` says: Chromium 158 makes a 40
+        // by 20 picture with 5px of padding and a 2px border each side 54 by
+        // 34, not the 26 by 6 that taking the edges off the intrinsic size
+        // gives. `box-sizing` has a declaration to reinterpret and there is
+        // none here.
+        if (width_from_style) w = std::max(0.0f, w - h_pb);
         // A height still carrying its edges is a border-box number; the ratio
         // block above has already answered a content height where that is
-        // what the declaration meant.
-        if (!height_is_content) h = std::max(0.0f, h - v_pb);
+        // what the declaration meant. A picture with nothing declared keeps
+        // its intrinsic height as content too, so the subtraction needs a
+        // declaration behind it.
+        if (!height_is_content && (height_from_style || width_from_style)) h = std::max(0.0f, h - v_pb);
     }
     dimensions.content.width = w;
     dimensions.content.height = h;

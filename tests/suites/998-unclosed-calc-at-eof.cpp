@@ -96,6 +96,8 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
     page.js.eval("st.textContent='#e { margin: calc(1px +/**/2px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.margin").to_string().empty());
+    page.js.eval("st.textContent='#e { margin: 1px calc(1px +/**/2px'");
+    assert(page.js.eval("st.sheet.cssRules[0].style.margin").to_string().empty());
     page.js.eval("st.textContent='#e { wid/**/th: 5px'");
     assert(page.js.eval("st.sheet.cssRules[0].style.width").to_string().empty());
     page.js.eval(R"JS(st.textContent='#e { --x: a\\(b !important')JS");

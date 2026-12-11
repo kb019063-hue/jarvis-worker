@@ -2,9 +2,9 @@
 """Lander's #998 whole-sheet page, and a broader delimiter page.
 
 Run in an output directory: python3 /path/to/calc_eof_sheet_probe.py
-Add --delimiters for the delimiter page, or --vars for deferred-variable
-sheet cases. Then use tools/watch/try.sh on that directory's eof2 or
-delimiters prefix.
+Add --delimiters for the delimiter page, --vars for deferred-variable
+sheet cases, or --tokens for comments and escaped delimiters in nested values.
+Then use tools/watch/try.sh on that directory's eof2 or delimiters prefix.
 """
 import json
 import sys
@@ -67,6 +67,25 @@ if '--delimiters' in sys.argv:
                       'min(1px, calc(2px } ))', 'calc(1px + {2px } ] )',
                       'var(--u, "calc(1px } )")', 'calc(1px + 2px /* } */ )'):
             sheets.append('#t { %s: %s } #u { color: rgb(9, 9, 9) }' % (prop, value))
+if '--tokens' in sys.argv:
+    # Comments and escaped delimiters in and around nested functions, also
+    # next to ordinary declarations and custom properties.
+    decls = [
+        ('margin', '1px calc(1px +/**/2px'), ('margin', '1px calc(1px/**/ + 2px'),
+        ('margin', '1px calc(1px + 2px/*x*/'), ('padding', '1px calc(1px +/**/2px'),
+        ('width', 'calc(1px +/**/2px'), ('width', 'calc(1px /*x*/ + 2px'),
+        ('width', 'calc(1px + 2px/*x*/'), ('color', 'rgb(1/**/2 3)'),
+        ('background-image', r'url(a\/**/b)'), ('background-image', 'url(a/**/b)'),
+        ('content', '"a/**/b" "c"'), ('font-family', r'a\(b !important'),
+        ('--x', r'a\(b !important'), ('--x', 'calc(1px +/**/2px'),
+        ('--x', 'var(--u, calc(1px +/**/2px)'), ('--x', '"/*x*/" !important'),
+        ('width', 'calc(var(--u, 1px) !important'),
+        ('margin-left', 'calc(1px + var(--u, 2px)')]
+    forms = ['#t { @D@', '#t { @D@ }', '#t { @D@; top: 7px',
+             '#t { color: red; @D@', '#t { @D@ !important',
+             '#t { @D@ } #u { color: rgb(9, 9, 9) }',
+             '@media all { #t { @D@', '#t { @D@;']
+    sheets = [form.replace('@D@', p + ': ' + v) for p, v in decls for form in forms]
 seen = set(); sheets = [s for s in sheets if not (s in seen or seen.add(s))]
 open(('delimiters' if '--delimiters' in sys.argv else 'eof2') + '.html', 'w').write('<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}</style></head><body><div id="host" style="width:400px;font-size:16px;--u:8px"></div></body></html>\n')
 open(('delimiters' if '--delimiters' in sys.argv else 'eof2') + '.js', 'w').write('function OUT(s) { console.log(s); }\nvar SHEETS = ' + json.dumps(sheets) + ''';

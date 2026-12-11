@@ -1,14 +1,16 @@
 // Phase 1044: what a script leaves the selection reading, Chromium 158's
 // way. Every expectation below was measured against Chromium 158 with
-// tools/conformance/selection_mutation_probe.py (83 cases; the rows this
+// tools/conformance/selection_mutation_probe.py (86 cases; the rows this
 // suite pins all read engine == Chromium there):
 //
 //   A. A script edit of the Range a selection holds resets the direction
 //      to forwards — setStart, setEnd (even a no-op), selectNode,
 //      selectNodeContents — while insertNode, which only moves the points
-//      as a side effect, leaves a backwards selection backwards (a1, a12,
-//      a13, a14, a15, a17). jsdom preserves the direction instead, so
-//      those rows are reference disagreements; Chromium is the oracle.
+//      as a side effect, leaves a two-ended selection's direction alone
+//      (a1, a12, a13, a14, a15, a17, a30) and reads forwards on the
+//      caret it turns into a one-character selection (a29). jsdom
+//      preserves the direction instead, so those rows are reference
+//      disagreements; Chromium is the oracle.
 //   B. collapseToStart and collapseToEnd hand the selection a NEW Range:
 //      getRangeAt(0) !== the one it held (both references agree — b1, b2).
 //   C. A node outside the document's tree is ignored, and the offset is
@@ -111,6 +113,19 @@ TEST(a_script_leaves_the_selection_direction_chromium_has) {
                  "s.getRangeAt(0).insertNode(inserted)");
     assert(page.js.eval("s.anchorNode.nodeName === '#text' && s.anchorOffset === 4 &&"
                         " s.focusNode === a && s.focusOffset === 1 && s.direction === 'backward'").to_string() == "true");
+
+    // insertNode on a CARET makes a selection of one character and reads
+    // forwards (a29) — the line this phase was sent back for: the ends
+    // were right and only the direction was left at `none`. It needs a
+    // fresh tree because it splits the text it runs on.
+    TestPage caretPage;
+    caretPage.load("<!doctype html><html><body><p id='p'>abcdef</p><p id='q'>ghijkl</p></body></html>");
+    caretPage.js.eval("var s = getSelection(); var a = document.getElementById('p').firstChild;"
+                      "s.collapse(a, 2);"
+                      "s.getRangeAt(0).insertNode(document.createTextNode('X'))");
+    assert(caretPage.js.eval("s.type === 'Range' && s.isCollapsed === false && s.anchorNode === a &&"
+                             " s.anchorOffset === 2 && s.focusNode === document.getElementById('p') &&"
+                             " s.focusOffset === 2 && s.direction === 'forward'").to_string() == "true");
 
     // A range the tree moves into a caret has no direction left (a25).
     TestPage changed;

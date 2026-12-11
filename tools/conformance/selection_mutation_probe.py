@@ -237,6 +237,19 @@ attempt('answer', function () {
   return snap() + ' sameAsHeld=' + String(s.getRangeAt(0) === r) + ' heldEnd=' + r.endOffset;
 });""")
 
+case('a29 insertNode on a caret', """
+attempt('answer', function () {
+  s.collapse(a, 2);
+  s.getRangeAt(0).insertNode(document.createTextNode('X'));
+  return snap() + ' type=' + s.type + ' collapsed=' + s.isCollapsed;
+});""")
+case('a30 insertNode on a forward selection', """
+attempt('answer', function () {
+  s.setBaseAndExtent(a, 1, a, 4);
+  s.getRangeAt(0).insertNode(document.createTextNode('X'));
+  return snap();
+});""")
+
 # B — does the method keep the Range object it held?
 case('b1 identity after collapseToStart', '''
 attempt('answer', function () {

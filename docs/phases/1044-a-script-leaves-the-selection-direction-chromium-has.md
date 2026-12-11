@@ -7,10 +7,10 @@ said what it did not know: what a script's own mutation of the held
 Range does to it, whether `collapseToStart`/`collapseToEnd` keeps the
 Range object, how a boundary outside the document's tree is treated, and
 how a shadow tree counts. This phase measured all four against
-Chromium 158 with `tools/conformance/selection_mutation_probe.py` — 84
+Chromium 158 with `tools/conformance/selection_mutation_probe.py` — 86
 cases over jsdom 31, Chromium 158 and this engine, each on its own
 page — and fixed the engine to the browser's answers. The references
-disagree on 64 of the 82 cases all three could answer (jsdom implements
+disagree on 67 of the 85 cases all three could answer (jsdom implements
 no `direction`, ignores cross-tree pairs and preserves the direction a
 script edits); where they disagree Chromium is the oracle, and where
 they agree (the Range identity and the detached-node rows) the fix was
@@ -31,7 +31,11 @@ required by both.
   resets just the same (a12, a13), and an edit that collapses the range,
   which reads `none` (a7, a18, a19, a20). `insertNode` is the measured
   exception: it moves the points only as a side effect and leaves a
-  backwards selection backwards (a17), so it does not re-read. The
+  backwards selection backwards (a17, a30), so on a range that already
+  selects something it does not re-read — but a caret that gains the
+  inserted node becomes a selection of one character and reads forwards
+  like the browser's (a29, the line this phase was sent back for), so
+  there it re-reads. The
   selection's own methods set the direction from their comparison:
   `setBaseAndExtent` and `extend` answer `none` for equal points (a22–a24),
   `addRange` re-reads the adopted range so adding back the range of a
@@ -102,6 +106,8 @@ required by both.
 | a14 | backwards, `r.selectNode(q)` | `BODY@2-BODY@1` | `BODY@1-BODY@2 forward` | reversed ✗ | ✔ |
 | a15 | backwards, `r.selectNodeContents(p)` | `P@1-P@0` | `P@0-P@1 forward` | reversed ✗ | ✔ |
 | a17 | backwards, `r.insertNode(span)` | keeps | keeps `backward` | ✔ | ✔ |
+| a29 | caret, `r.insertNode(X)` | `a@2-P@2` | `a@2-P@2 forward` | `none` ✗ | ✔ |
+| a30 | forwards, `r.insertNode(X)` | `a@1-#text@3` | `a@1-#text@3 forward` | forward | ✔ |
 | a18 | backwards, `r.deleteContents()` | caret | `none` | ✔ | ✔ |
 | a21 | backwards, `r.surroundContents(span)` | `P@2-P@1` | `P@1-P@2 forward` | `backward` ✗ | ✔ |
 | a25 | DOM `deleteData` collapses the range | caret | `none` | ✔ | ✔ |
@@ -120,7 +126,7 @@ required by both.
 | d23 | `extend(inner, 99)` | keeps | `IndexSizeError` | ignores ✗ | ✔ |
 | c18 | `selectAllChildren(span)` in shadow | keeps light | `SPAN@0-SPAN@1 forward` | takes | ✔ |
 
-After the change the engine reads Chromium's answer on 80 of the 82
+After the change the engine reads Chromium's answer on 83 of the 85
 cases the three could all answer; the two that remain are recorded
 below. `make diff-selection` stays exact — 4,239 graded answers, 0
 disagreements — none of the lane's questions sits in the shapes this

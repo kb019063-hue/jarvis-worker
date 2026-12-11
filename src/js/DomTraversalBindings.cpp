@@ -897,10 +897,15 @@ void setup_range(Iface& I) {
     I.method("insertNode", 1, [](Realm& r, Args args) {
         require_args(args, 1, "Range.insertNode");
         RangeState& state = this_range();
-        // Inserting moves the range's points as a side effect and does NOT
-        // re-read the direction: a backwards selection stays backwards
-        // (measured a17 — the one method here Chromium leaves alone).
+        // Inserting moves the range's points as a side effect: on a range
+        // that already selects something the direction stays what it was
+        // — a backwards selection stays backwards (measured a17, a30) —
+        // but a caret that gains the inserted node becomes a selection of
+        // one character and reads forwards, like the browser's (measured
+        // a29, the line this phase was sent back for).
+        const bool was_collapsed = state.collapsed();
         insert_into_range(r, state, range_node_argument(args, 0, "Range.insertNode"));
+        if (was_collapsed) state.direction = direction_of(state.start, state.end);
         return undefined();
     });
     I.method("surroundContents", 1, [](Realm& r, Args args) {

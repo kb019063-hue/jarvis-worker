@@ -557,6 +557,49 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
 # is a draft. Asked by `build`, `lot`, `rehead` and `land`.
 MEMBER_JQ='"\(.state) \(.headRefOid) \(if (.isDraft or (.title | test("^WIP"))) then "WIP" else "finished" end)"'
 member_now() { timeout 30 gh pr view "$1" --json state,headRefOid,title,isDraft --jq "$MEMBER_JQ"; }
+unread_about() {  # unread_about SINCE N...: status 8, and the lines, when another wrote of #N since then (epoch seconds) and this session has not answered
+  # On 11 December 2026 the landing session merged #1050 and #994 sixteen
+  # and seven minutes after Junco had written on the board, under "URGENT
+  # for Lander", that each loses lines main has right, with the page. The
+  # lot's run was green, `land` asked the gate and GitHub, and nobody asked
+  # the board: the session had not read it since the lot was pushed. So
+  # `land` and `once` ask it. Whatever another wrote since then, on the
+  # board where it names #N and in #N itself, is printed, and nothing is
+  # merged until this session has written after it, on the board or in
+  # #N, a line that names #N (what it read, and why #N stays), or has
+  # built the lot without #N. What `taken` writes by itself is no answer.
+  local since="$1" iso n where rows at id body theirs mine lines bad=0; shift
+  iso="$(date -u -d "@$since" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)" || { echo "STOP, nothing merged: no hour to read the board from ('$since')"; return 8; }
+  for n in "$@"; do
+    theirs=""; mine=""; lines=""
+    for where in $BOARD $n; do
+      rows="$(timeout 40 gh api "repos/$R/issues/$where/comments?since=$iso&per_page=100" \
+        --jq ".[] | select(.created_at >= \"$iso\") | [.created_at, (.id | tostring), (.body | gsub(\"[\\n\\r\\t]\"; \" \") | .[0:300])] | @tsv" 2>/dev/null)" \
+        || { echo "STOP, nothing merged: what was written in #$where since $iso could not be read. Ask again: \`land\`"; return 8; }
+      [ "$(printf '%s\n' "$rows" | grep -c .)" -lt 100 ] \
+        || { echo "STOP, nothing merged: a hundred comments or more in #$where since $iso, more than this reads. Read #$where yourself, build the lot again (\`full\`), and \`land\` then"; return 8; }
+      while IFS=$'\t' read -r at id body; do
+        [ -n "$at" ] || continue
+        # On the board a line is about #N when it names it; in #N every line is.
+        if [ "$where" != "$n" ]; then printf '%s' "$body" | grep -Eq "#$n([^0-9]|\$)" || continue; fi
+        case "$body" in
+          "$NAME: #$n is taken, as it is at head"*|"$NAME: #$n is carried, at head"*|"$NAME: lot of "*" UTC: "*) ;;
+          "$NAME:"*) [[ "$at" > "$mine" ]] && mine="$at" ;;
+          *) [[ "$at" > "$theirs" ]] && theirs="$at"
+             lines="$lines$at #$where, comment $id: $body"$'\n' ;;
+        esac
+      done <<< "$rows"
+    done
+    [ -n "$theirs" ] || continue
+    [[ "$mine" > "$theirs" ]] && continue
+    bad=$((bad + 1))
+    echo "#$n: written since the lot was pushed, and not answered by $NAME:"
+    printf '%s' "$lines" | while IFS= read -r row; do [[ "${row%% *}" > "$mine" ]] && echo "   ${row:11:8} UTC ${row#* }"; done
+  done
+  [ "$bad" -eq 0 ] && return 0
+  echo "STOP, nothing merged: read each of these whole, where it stands. Then either the lot is built again without the pull request (\`full\` with the others), or you write in it what you read and why it stays (\`watch.sh answer N \"...\"\`), and \`land\` again. The lot's run says that it builds and that the suites pass; what a page loses with it, only whoever tried it knows."
+  return 8
+}
 note() {  # note N FILE -> "#N COMMENTID"
   # Every comment here comes from one account, so a note with no name at its
   # head is nobody's, and tools/watch/record.py takes it for the answer of
@@ -1578,6 +1621,11 @@ land)
     [ "$st" = "OPEN $full finished" ] || { echo "STOP, nothing merged: #$n is '$st', the lot holds it finished at ${full:0:7}"; exit 3; }
     takeable "$n" "$full" || { echo "STOP, nothing merged: #$n is not green on ${full:0:7}: $(runs_of "$full")"; exit 3; }
   done < "$STATE/lot.heads"
+  # The board first (`unread_about` says why): what another wrote of a
+  # member since the lot was pushed is read and answered before the gate
+  # is asked for anything.
+  # shellcheck disable=SC2086
+  unread_about "$(cat "$STATE/lot.pushed" 2>/dev/null || stat -c %Y "$STATE/lot.head")" $nums || exit 8
   # The gate, for the whole lot at once and before GitHub is asked: under a
   # rule that wants its status every head is BLOCKED until it is there.
   pairs=""
@@ -1668,6 +1716,8 @@ once)
   git merge-base --is-ancestor origin/main "$full" || { echo "STOP: main is not in #$n's head"; exit 2; }
   out="$(timeout 90 python3 tools/ci/check_pr.py merge "$n" --landing 2>&1)"; echo "$out" | tail -3
   echo "$out" | grep -q '^ready' || { echo "STOP: check_pr.py does not say ready"; exit 3; }
+  # What another wrote of it since this session read it (`unread_about`).
+  unread_about "$(stat -c %Y "$STATE/read/$n" 2>/dev/null || date +%s)" "$n" || exit 8
   gate_for "$n:$full" || exit 6
   gs="$(github_says_open "$n")"
   case "$gs" in BLOCKED|BEHIND) ruled_out "$n" "$full" "$gs"; echo "STOP: #$n: $WHY"; exit 6 ;; esac
@@ -1712,6 +1762,17 @@ gate)
     echo "  gh pr merge $n --merge --match-head-commit $full --body-file $STATE/land/body$n.txt"
   done
   exit 0 ;;
+
+answer)
+  # The line `land` waits for when another has written of a member of the
+  # lot (`unread_about`): "NAME: #N: read. what was read, and why #N stays".
+  # It goes into #N. `check_pr.py landed N` does not hand it to #N's agent as
+  # a note to answer (NOTICE_RE there): an agent that waits answers every
+  # note with a line of its own, `land` stops at that line, and without
+  # this the two would answer each other for as long as the lot stood.
+  n="${1:?answer N \"what was read, and why #N stays\"}"; why="${2:?answer N \"what was read, and why #N stays\"}"
+  mkdir -p "$STATE/land"; printf '%s: #%s: read. %s\n' "$NAME" "$n" "$why" > "$STATE/land/answer$n.md"
+  note "$n" "$STATE/land/answer$n.md" ;;
 
 taken)
   at="$1"; main7="$(cat "$STATE/lot.main")"; list=""

@@ -374,10 +374,93 @@ int compare_points(const Boundary& a, const Boundary& b) {
     return -1;
 }
 
+// Which way a selection points: none for a caret, or the way its focus
+// went. The direction lives on the Range the selection holds, because a
+// Range the script edits resets it: every method that sets a range's
+// boundary points itself re-reads the direction (measured against
+// Chromium 158 — setStart, setEnd, the relative setters, collapse,
+// selectNode, selectNodeContents, deleteContents, extractContents and
+// surroundContents all leave the selection forward or none, while
+// insertNode leaves the direction alone), and a range the tree moves into
+// a caret has none left.
+enum class SelectionDirection { none, forward, backward };
+
+// The direction a pair of points gives: none when they are the same
+// point (measured: setBaseAndExtent with equal points reads "none").
+SelectionDirection direction_from(int cmp) {
+    return cmp > 0 ? SelectionDirection::backward : (cmp < 0 ? SelectionDirection::forward : SelectionDirection::none);
+}
+
+// The direction of a range as its ends now stand — what every boundary
+// setter re-reads after moving them.
+SelectionDirection direction_of(const Boundary& start, const Boundary& end) {
+    if (same_boundary_container(start, end) && start.offset == end.offset) return SelectionDirection::none;
+    return compare_points(start, end) < 0 ? SelectionDirection::forward : SelectionDirection::backward;
+}
+
+// The parent a point climbs to in the document's composed tree:
+// script_parent (which walks a doctype to its document) plus the hop
+// from a shadow root to its host.
+std::shared_ptr<Node> composed_parent(const std::shared_ptr<Node>& node) {
+    if (auto parent = script_parent(*node)) return parent;
+    if (node->is_document_fragment()) {
+        if (auto* shadow = dynamic_cast<const ShadowRoot*>(node.get())) return shadow->host();
+    }
+    return nullptr;
+}
+
+// True when `node` is in the document's tree: its own tree, or a shadow
+// tree hanging off a host that is (measured: Chromium takes a node
+// inside an open or closed shadow tree wherever it takes a document
+// node — d1, d2, d5, d6, c18 — and ignores a detached one — c1-c6,
+// c9). A boundary outside it is ignored, after any offset has been
+// checked (c12-c16).
+bool in_document_tree(const std::shared_ptr<Node>& node, const std::shared_ptr<Node>& document) {
+    std::shared_ptr<Node> at = node;
+    while (at && at != document) at = composed_parent(at);
+    return at == document;
+}
+
+// Where a boundary sits in the document's composed order: everything in
+// a shadow tree compares as just after its host's start boundary — that
+// is the order Chromium collapses a cross-tree pair onto (measured
+// d7-d25c: the shadow side wins every tie).
+struct ComposedBoundary {
+    Boundary point;
+    bool from_shadow{false};
+};
+
+ComposedBoundary composed_boundary(const Boundary& point) {
+    Boundary at = point;
+    bool from_shadow = false;
+    for (;;) {
+        std::shared_ptr<Node> root = root_of(at.node);
+        auto* shadow = dynamic_cast<const ShadowRoot*>(root.get());
+        if (!shadow) return {at, from_shadow};
+        auto host = shadow->host();
+        if (!host) return {at, from_shadow};
+        at = Boundary{host, 0};
+        from_shadow = true;
+    }
+}
+
+// -1 when `base` comes first in composed order, 1 when `focus` does.
+int composed_compare(const Boundary& base, const Boundary& focus) {
+    const ComposedBoundary b = composed_boundary(base);
+    const ComposedBoundary f = composed_boundary(focus);
+    const int cmp = compare_points(b.point, f.point);
+    if (cmp != 0) return cmp;
+    // On a tie the shadow side is the later one (measured d22b, d22c).
+    if (b.from_shadow == f.from_shadow) return 0;
+    return b.from_shadow ? 1 : -1;
+}
+
 struct RangeState : JsExotic {
     Realm* realm{nullptr};
     Boundary start;
     Boundary end;
+    // How the selection holding this range points; see SelectionDirection.
+    SelectionDirection direction{SelectionDirection::none};
     void trace(Heap& heap) override {
         trace_node(heap, start.node.get());
         trace_node(heap, end.node.get());
@@ -416,6 +499,7 @@ JsValue new_range(Realm& realm, const Boundary& start, const Boundary& end, cons
     state->realm = &realm;
     state->start = start;
     state->end = end;
+    state->direction = direction_of(start, end);
     LivePart& live = realm.part<LivePart>();
     live.before_adding();
     live.ranges.push_back(state);
@@ -438,6 +522,12 @@ void set_boundary(Realm& r, RangeState& state, const Boundary& point, bool is_st
         if (!same_boundary_root(point, state.start) || compare_points(point, state.start) < 0) state.start = point;
         state.end = point;
     }
+    // Setting a boundary point re-reads the direction: forward while the
+    // range still selects something, none once it is a caret. A script
+    // edit of the Range a selection holds therefore leaves a backwards
+    // selection forwards (measured a1-a16; a no-op edit counts too —
+    // a12, a13).
+    state.direction = direction_of(state.start, state.end);
 }
 
 void set_boundary(Realm& r, RangeState& state, const std::shared_ptr<Node>& node, std::size_t offset, bool is_start) {
@@ -694,6 +784,8 @@ void setup_range(Iface& I) {
         RangeState& state = this_range();
         if (to_bool(js_arg(args, 0))) state.end = state.start;
         else state.start = state.end;
+        // A caret has no direction (measured a20).
+        state.direction = direction_of(state.start, state.end);
         return undefined();
     });
     I.method("selectNode", 1, [](Realm& r, Args args) {
@@ -707,6 +799,8 @@ void setup_range(Iface& I) {
         const std::size_t index = node->index_in(*parent);
         state.start = {parent, index};
         state.end = {parent, index + 1};
+        // Selecting a node re-reads the direction: forwards (measured a14).
+        state.direction = direction_of(state.start, state.end);
         return undefined();
     });
     I.method("selectNodeContents", 1, [](Realm& r, Args args) {
@@ -720,6 +814,8 @@ void setup_range(Iface& I) {
         state.start = point;
         point.offset = boundary_length(point);
         state.end = point;
+        // Selecting contents re-reads the direction: forwards (measured a15).
+        state.direction = direction_of(state.start, state.end);
         return undefined();
     });
     I.method("compareBoundaryPoints", 2, [](Realm& r, Args args) {
@@ -781,6 +877,8 @@ void setup_range(Iface& I) {
         Boundary after = state.start;
         process_contents(r, state.start, state.end, ContentsMode::Delete, &after);
         state.start = state.end = after;
+        // What the range holds is gone: a caret, no direction (measured a18).
+        state.direction = direction_of(state.start, state.end);
         return undefined();
     });
     I.method("extractContents", 0, [](Realm& r, Args) {
@@ -788,6 +886,8 @@ void setup_range(Iface& I) {
         Boundary after = state.start;
         auto fragment = process_contents(r, state.start, state.end, ContentsMode::Extract, &after);
         state.start = state.end = after;
+        // Extracted: a caret, no direction (measured a19).
+        state.direction = direction_of(state.start, state.end);
         return wrap(r, fragment);
     });
     I.method("cloneContents", 0, [](Realm& r, Args) {
@@ -797,7 +897,15 @@ void setup_range(Iface& I) {
     I.method("insertNode", 1, [](Realm& r, Args args) {
         require_args(args, 1, "Range.insertNode");
         RangeState& state = this_range();
+        // Inserting moves the range's points as a side effect: on a range
+        // that already selects something the direction stays what it was
+        // — a backwards selection stays backwards (measured a17, a30) —
+        // but a caret that gains the inserted node becomes a selection of
+        // one character and reads forwards, like the browser's (measured
+        // a29, the line this phase was sent back for).
+        const bool was_collapsed = state.collapsed();
         insert_into_range(r, state, range_node_argument(args, 0, "Range.insertNode"));
+        if (was_collapsed) state.direction = direction_of(state.start, state.end);
         return undefined();
     });
     I.method("surroundContents", 1, [](Realm& r, Args args) {
@@ -831,6 +939,9 @@ void setup_range(Iface& I) {
             state.start = {holder, index};
             state.end = {holder, index + 1};
         }
+        // Surrounding sets the range around what it wrapped: forwards
+        // (measured a21).
+        state.direction = direction_of(state.start, state.end);
         return undefined();
     });
     I.method("createContextualFragment", 1, [](Realm& r, Args args) {
@@ -907,16 +1018,17 @@ void setup_range(Iface& I) {
 struct SelectionState : JsExotic {
     /// The one range of the selection, or undefined.
     JsValue range;
-    // Selection order is separate from the Range's document order. Keeping
-    // only a direction bit lets the live Range remain the source of its ends.
-    bool backwards{false};
+    // Selection order is separate from the Range's document order, and it
+    // lives with the Range: the live Range remains the source of its ends
+    // and of the direction they are read in, so a Range the script edits
+    // resets the direction the way Chromium's does (measured a1-a16).
     void trace(Heap& heap) override { heap.mark_value(range); }
     RangeState* state() { return state_of<RangeState>(range); }
     const Boundary& anchor(const RangeState& range_state) const {
-        return backwards ? range_state.end : range_state.start;
+        return range_state.direction == SelectionDirection::backward ? range_state.end : range_state.start;
     }
     const Boundary& focus(const RangeState& range_state) const {
-        return backwards ? range_state.start : range_state.end;
+        return range_state.direction == SelectionDirection::backward ? range_state.start : range_state.end;
     }
 };
 
@@ -955,9 +1067,17 @@ void setup_selection(Iface& I) {
         return num(range ? static_cast<double>(selection.focus(*range).offset) : 0);
     });
     I.getter("direction", [](Realm&) {
-        SelectionState& selection = this_selection();
-        RangeState* range = selection.state();
-        return str(!range || range->collapsed() ? "none" : (selection.backwards ? "backward" : "forward"));
+        RangeState* range = this_selection().state();
+        // Read exactly as stored: a cross-tree setBaseAndExtent leaves its
+        // comparison on the collapsed range it collapses onto (measured
+        // d15-d25c — direction reads "backward" or "forward" on a caret
+        // made that way), so this is not masked by collapsed-ness.
+        if (!range) return str("none");
+        switch (range->direction) {
+        case SelectionDirection::backward: return str("backward");
+        case SelectionDirection::forward: return str("forward");
+        default: return str("none");
+        }
     });
     I.method("getRangeAt", 1, [](Realm& r, Args args) {
         require_args(args, 1, "Selection.getRangeAt");
@@ -973,7 +1093,12 @@ void setup_selection(Iface& I) {
         if (!state_of<RangeState>(args[0])) js_throw_type_error("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'.");
         if (!selection.state()) {
             selection.range = args[0];
-            selection.backwards = false;
+            // An adopted range points the way its ends are ordered: adding
+            // back the range of a backwards selection reads forward
+            // (measured b4), a caret none.
+            if (RangeState* adopted = state_of<RangeState>(selection.range)) {
+                adopted->direction = direction_of(adopted->start, adopted->end);
+            }
         }
         return undefined();
     });
@@ -984,13 +1109,11 @@ void setup_selection(Iface& I) {
             throw_dom(r, "NotFoundError", "The range is not part of the selection.");
         }
         selection.range = JsValue();
-        selection.backwards = false;
         return undefined();
     });
     I.method("removeAllRanges", 0, [](Realm&, Args) {
         SelectionState& selection = this_selection();
         selection.range = JsValue();
-        selection.backwards = false;
         return undefined();
     });
     I.alias("empty", "removeAllRanges");
@@ -998,37 +1121,51 @@ void setup_selection(Iface& I) {
         SelectionState& selection = this_selection();
         if (js_arg(args, 0).is_nullish()) {
             selection.range = JsValue();
-            selection.backwards = false;
             return undefined();
         }
         auto node = range_node_argument(args, 0, "Selection.collapse");
         const std::size_t offset = to_ulong(js_arg(args, 1));
         if (offset > node_length(*node)) throw_dom(r, "IndexSizeError", "The offset is larger than the node's length.");
+        // A node outside the document's tree is ignored, and the offset is
+        // looked at first (measured c3, c4; c12 shows the offset error
+        // comes before the ignore, c5 and c6 that an empty selection does
+        // not change it).
+        if (!in_document_tree(node, r.document)) return undefined();
+        // new_range makes this a caret: no direction (measured d2).
         selection.range = new_range(r, {node, offset}, {node, offset});
-        selection.backwards = false;
         return undefined();
     });
     I.alias("setPosition", "collapse");
     I.method("collapseToStart", 0, [](Realm& r, Args) {
-        RangeState* range = this_selection().state();
+        SelectionState& selection = this_selection();
+        RangeState* range = selection.state();
         if (!range) throw_dom(r, "InvalidStateError", "There is no selection.");
-        range->end = range->start;
-        this_selection().backwards = false;
+        // A NEW Range: the selection stops tracking the one script holds —
+        // both references report getRangeAt(0) !== r after this (measured
+        // b1), where collapsing the held Range in place read === r.
+        const Boundary start = range->start;
+        selection.range = new_range(r, start, start);
         return undefined();
     });
     I.method("collapseToEnd", 0, [](Realm& r, Args) {
-        RangeState* range = this_selection().state();
+        SelectionState& selection = this_selection();
+        RangeState* range = selection.state();
         if (!range) throw_dom(r, "InvalidStateError", "There is no selection.");
-        range->start = range->end;
-        this_selection().backwards = false;
+        // Like collapseToStart: a NEW Range, not the held one (measured b2).
+        const Boundary end = range->end;
+        selection.range = new_range(r, end, end);
         return undefined();
     });
     I.method("selectAllChildren", 1, [](Realm& r, Args args) {
         require_args(args, 1, "Selection.selectAllChildren");
         SelectionState& selection = this_selection();
         auto node = range_node_argument(args, 0, "Selection.selectAllChildren");
+        // A node outside the document's tree is ignored (measured c9);
+        // a shadow tree counts as being in it (d14, c18).
+        if (!in_document_tree(node, r.document)) return undefined();
+        // new_range reads the direction: none for an empty element (d14),
+        // forward for one with children (c15).
         selection.range = new_range(r, {node, 0}, {node, node->children().size()});
-        selection.backwards = false;
         return undefined();
     });
     I.method("setBaseAndExtent", 4, [](Realm& r, Args args) {
@@ -1039,36 +1176,61 @@ void setup_selection(Iface& I) {
         if (anchor.offset > node_length(*anchor.node) || focus.offset > node_length(*focus.node)) {
             throw_dom(r, "IndexSizeError", "An offset is larger than its node's length.");
         }
-        const bool backwards = compare_points(anchor, focus) > 0;
-        selection.range = backwards ? new_range(r, focus, anchor) : new_range(r, anchor, focus);
-        selection.backwards = backwards;
+        // Both ends must be in the document's tree — a shadow tree counts,
+        // a detached one does not; anything else is ignored, and the
+        // offsets are checked first (measured c1, c2, c11 for the ignore,
+        // c13, c14, c16 that the offset error comes before it).
+        if (!in_document_tree(anchor.node, r.document) || !in_document_tree(focus.node, r.document)) {
+            return undefined();
+        }
+        if (root_of(anchor.node) == root_of(focus.node)) {
+            const int cmp = compare_points(anchor, focus);
+            selection.range = cmp > 0 ? new_range(r, focus, anchor) : new_range(r, anchor, focus);
+            // Equal points make a caret with no direction (measured a22);
+            // backwards keeps its bit (the old direction model).
+            selection.state()->direction = direction_from(cmp);
+            return undefined();
+        }
+        // Cross-tree: the pair cannot be held as one range. Chromium
+        // collapses onto whichever end comes later in composed order and
+        // keeps the raw comparison of base and extent as the direction —
+        // a caret that still reads "backward" or "forward" (measured
+        // d7, d8, d15, d16, d18, d19, d21, d22b, d22c, d25a-c).
+        const int cmp = composed_compare(anchor, focus);
+        const Boundary& later = cmp > 0 ? anchor : focus;
+        selection.range = new_range(r, later, later);
+        selection.state()->direction = direction_from(cmp);
         return undefined();
     });
     // The half of setBaseAndExtent that moves one end: extend(node, offset)
     // puts the focus at (node, offset) and leaves the anchor where it is
     // (Selection API §5.6.6), which is what shift-click and a keyboard
     // extension do — so it keeps whichever end the direction model calls the
-    // anchor and stores the range in document order with `backwards` set
-    // when the focus landed before it, as setBaseAndExtent does. The offset
+    // anchor and stores the range in document order with the direction set
+    // from where the focus landed, as setBaseAndExtent does. The offset
     // is an optional argument: it defaults to 0, so the method's length is
     // one, as both references report (measured 8 December 2026 — the row's
     // line for `extend(b)` with no offset was this arity error). The checks
-    // run in the order the references run them: a node whose root is not
-    // the document is ignored before anything else, even on an empty
-    // selection (both references return without effect there); only then
-    // does an empty selection throw InvalidStateError; a doctype cannot be
-    // a boundary point, so it throws InvalidNodeTypeError before the offset
-    // is even looked at; and an offset past the end is IndexSizeError, as
-    // collapse's is.
+    // run in the order the references run them: a node outside the
+    // document's tree — a detached one, though a shadow tree hanging off a
+    // host that is in it counts (measured d17, d20, d23) — is ignored
+    // before anything else, even on an empty selection (both references
+    // return without effect there, and c17 shows a bad offset on such a
+    // node is ignored too); only then does an empty selection throw
+    // InvalidStateError; a doctype cannot be a boundary point, so it
+    // throws InvalidNodeTypeError before the offset is even looked at; and
+    // an offset past the end is IndexSizeError, as collapse's is — for a
+    // shadow node as well (d23). What happens then depends on where the
+    // focus is: across a tree boundary from the anchor Chromium collapses
+    // onto the new focus, directionless (measured d9, d17, d20); within
+    // one tree the range is stored in document order and the direction
+    // read from the comparison (equal points make a caret — a23, a24).
     I.method("extend", 1, [](Realm& r, Args args) {
         require_args(args, 1, "Selection.extend");
         auto node = range_node_argument(args, 0, "Selection.extend");
-        // Step 1: a node whose root is not the document is ignored. The root
-        // is the one scripts see, walking `script_parent` — a doctype's root
-        // is its document even though it has no parent in the raw tree.
-        std::shared_ptr<Node> root = node;
-        while (auto up = script_parent(*root)) root = std::move(up);
-        if (root != r.document) return undefined();
+        // Step 1: a node outside the document's tree is ignored — shadow
+        // trees included, detached ones not (see in_document_tree).
+        if (!in_document_tree(node, r.document)) return undefined();
         SelectionState& selection = this_selection();
         RangeState* range = selection.state();
         if (!range) {
@@ -1083,9 +1245,16 @@ void setup_selection(Iface& I) {
         }
         const Boundary focus{node, offset};
         const Boundary anchor = selection.anchor(*range);
-        const bool backwards = compare_points(anchor, focus) > 0;
-        selection.range = backwards ? new_range(r, focus, anchor) : new_range(r, anchor, focus);
-        selection.backwards = backwards;
+        if (root_of(anchor.node) != root_of(node)) {
+            // Cross-tree: the pair cannot be held as one range — collapse
+            // onto the new focus, with no direction (measured d9, d17,
+            // d20).
+            selection.range = new_range(r, focus, focus);
+            return undefined();
+        }
+        const int cmp = compare_points(anchor, focus);
+        selection.range = cmp > 0 ? new_range(r, focus, anchor) : new_range(r, anchor, focus);
+        selection.state()->direction = direction_from(cmp);
         return undefined();
     });
     I.method("containsNode", 1, [](Realm&, Args args) {
@@ -1105,6 +1274,9 @@ void setup_selection(Iface& I) {
             Boundary after = range->start;
             process_contents(r, range->start, range->end, ContentsMode::Delete, &after);
             range->start = range->end = after;
+            // What the selection held is gone: a caret, no direction
+            // (measured a10).
+            range->direction = direction_of(range->start, range->end);
         }
         return undefined();
     });
@@ -1140,8 +1312,9 @@ bool select_edit_text(Element& host, bool all) {
     auto node = host.first_child();
     if (!node) node = host.shared_from_this();
     size_t end = node_length(*node);
+    // new_range reads the direction: forwards for a range with something
+    // in it, none for an empty host.
     selection->range = new_range(*r, {node, all ? 0 : end}, {node, end});
-    selection->backwards = false;
     return true;
 }
 
@@ -1188,8 +1361,8 @@ bool edit_selected_text(Element& host, const std::string& inserted, bool backspa
         node = host.first_child();
     }
     Boundary caret{node ? node : host.shared_from_this(), *start+addition.size()};
+    // A caret: new_range gives it no direction.
     selection->range = new_range(*r, caret, caret);
-    selection->backwards = false;
     send("input", false);
     return true;
 }
@@ -1238,8 +1411,16 @@ template <typename Fn> void each_boundary(LivePart& live, Fn&& fn) {
     bool freed = false;
     for (const auto& entry : live.ranges) {
         if (auto range = entry.lock()) {
+            const Boundary before_start = range->start, before_end = range->end;
             fn(range->start);
             fn(range->end);
+            // A range the tree moved, and that ends up a caret, has no
+            // direction left (measured a25: deleting the rest of a
+            // backwards selection reads "none"). A range that stays
+            // two-ended keeps its direction (a26, suite 911).
+            const bool moved = before_start.node != range->start.node || before_start.offset != range->start.offset ||
+                               before_end.node != range->end.node || before_end.offset != range->end.offset;
+            if (moved && range->collapsed()) range->direction = SelectionDirection::none;
         } else {
             freed = true;
         }

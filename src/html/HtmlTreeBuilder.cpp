@@ -212,6 +212,21 @@ std::shared_ptr<Document> HtmlTreeBuilder::parse(std::string_view html) {
         HtmlToken token = tokenizer.next_token();
         if (token.type == HtmlTokenType::Character && token.data.empty()) continue;
         process_token(token);
+        // §13.2.6.5: a meta asked for the change and the responder answered —
+        // the parse continues on the re-decoded text. Nothing has executed:
+        // the whole page re-decoded, and the parse goes back to its beginning
+        // (restart_the_parse_from_the_beginning), which is what the browser
+        // reads when the bytes read so far are not the same in both encodings
+        // — the title before a late meta re-decodes with the rest. A script
+        // that has executed pins what stands, and the re-decoded text is the
+        // tail after the meta. The request is made at a meta's insertion,
+        // which is a void element, so the swap lands between tokens.
+        if (!m_restart_input.empty()) {
+            if (m_restart_rewind) restart_the_parse_from_the_beginning();
+            tokenizer.set_input_after_encoding_change(m_restart_input);
+            m_restart_input.clear();
+            m_restart_rewind = false;
+        }
         if (token.type == HtmlTokenType::EndOfFile) break;
     }
 
@@ -226,8 +241,49 @@ std::shared_ptr<Document> HtmlTreeBuilder::parse(std::string_view html) {
     return m_document;
 }
 
+void HtmlTreeBuilder::restart_the_parse_from_the_beginning() {
+    // §13.2.6.5's rewind restart. Nothing has executed, so nothing a rebuild
+    // would lose stands: the tree built so far is dropped whole, and the
+    // parse state is what the first token of a document parse finds. The
+    // tokenizer's part of it (the cursor, the content model, the text-tag
+    // buffer) is the swap-input setter's. The cannot-change flag stays: the
+    // one change this parse stands for is the one that asked for the rewind,
+    // and the re-parsed meta names the encoding the document now carries.
+    m_document->take_children();
+    m_document->set_title("");
+    m_open_elements.clear();
+    // The stack's parallel indexes: where each open element sits, which of
+    // them bound a scope or is special, how deep each is. Stale ones from
+    // the parse that was dropped make the algorithms that read them chase
+    // elements that are no longer open (the adoption agency found a
+    // "furthest block" past the end of the fresh stack).
+    m_scope_boundary_indices.fill({});
+    m_open_positions.clear();
+    m_open_depths.clear();
+    m_depth_beyond_stack = 0;
+    m_formatting.clear();
+    m_template_of_contents.clear();
+    m_head_element = nullptr;
+    m_form_element = nullptr;
+    m_mode = Mode::Initial;
+    m_original_mode = Mode::Initial;
+    m_template_modes.clear();
+    m_pending_table_text.clear();
+    m_table_text_return_mode = Mode::InTable;
+    m_frameset_ok = true;
+    m_foster_parenting = false;
+    m_tokenizer_pending = ContentModel::Data;
+    m_tokenizer_pending_tag.clear();
+    m_skip_next_newline = false;
+    m_saw_selectedcontent = false;
+    m_select_states.clear();
+}
+
 void HtmlTreeBuilder::write_into_parser(std::string_view text) {
     if (text.empty()) return;
+    // The writing script is running: for the change-the-encoding rule these
+    // tokens count as script activity (see process_meta_encoding).
+    m_in_parser_write = true;
     HtmlTokenizer tokenizer(text);
     while (true) {
         HtmlToken token = tokenizer.next_token();
@@ -235,6 +291,7 @@ void HtmlTreeBuilder::write_into_parser(std::string_view text) {
         if (token.type == HtmlTokenType::Character && token.data.empty()) continue;
         process_token(token);
     }
+    m_in_parser_write = false;
 }
 
 std::shared_ptr<Node> HtmlTreeBuilder::parse_fragment(std::string_view html,

@@ -744,8 +744,24 @@ void LayoutBox::layout_block(float containing_width) {
         s.overflow != Overflow::Visible || s.contains_layout() || s.contains_paint() ||
         s.is_flex() || s.is_grid() || s.is_table() || s.is_table_cell();
 
+    // CSS Writing Modes 3 §7.1: in a vertical writing mode `margin-top` and
+    // `margin-bottom` are the inline-start and inline-end margins, and margins
+    // on the inline axis do not collapse (CSS 2.1 §8.3.1 collapses the
+    // block-axis margins only). A box in such a mode keeps its children's top
+    // and bottom margins inside it, between its children as well as at its
+    // edges; a box whose parent is in one presents its own top and bottom
+    // margins as they are. Chromium 158 gives `<div style="writing-mode:
+    // vertical-rl"><div style="margin:5px 0">x</div>host</div>` a top of 0,
+    // where the collapsed margin moved the host itself down to 5.
+    const bool inline_axis_margins = s.writing_mode != "horizontal-tb";
+    const bool parent_inline_axis_margins = [&]() {
+        if (auto p = parent.lock()) return p->style && p->style->writing_mode != "horizontal-tb";
+        return false;
+    }();
+
     const bool can_self_collapse_base =
-        !blocks_collapse && dimensions.border.top == 0.0f && dimensions.border.bottom == 0.0f &&
+        !blocks_collapse && !parent_inline_axis_margins &&
+        dimensions.border.top == 0.0f && dimensions.border.bottom == 0.0f &&
         dimensions.padding.top == 0.0f && dimensions.padding.bottom == 0.0f &&
         s.height <= 0.0f && s.min_height <= 0.0f;
 
@@ -854,9 +870,11 @@ void LayoutBox::layout_block(float containing_width) {
         s.min_height > 0.0f &&
         ((s.box_sizing == BoxSizing::BorderBox) ? (s.min_height - v_padding_border > 0.0f) : true);
     const bool can_collapse_top =
-        !blocks_collapse && dimensions.border.top == 0.0f && dimensions.padding.top == 0.0f;
+        !blocks_collapse && !inline_axis_margins &&
+        dimensions.border.top == 0.0f && dimensions.padding.top == 0.0f;
     const bool bottom_edge_is_open =
-        !blocks_collapse && dimensions.border.bottom == 0.0f && dimensions.padding.bottom == 0.0f;
+        !blocks_collapse && !inline_axis_margins &&
+        dimensions.border.bottom == 0.0f && dimensions.padding.bottom == 0.0f;
     const bool can_collapse_bottom_base =
         bottom_edge_is_open && s.height < 0.0f && !has_positive_min_height;
 

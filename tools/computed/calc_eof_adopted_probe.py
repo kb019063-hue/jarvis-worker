@@ -15,6 +15,14 @@ values = [
     'color: red', 'color: r/**/ed', 'font-family: "a(b"',
     'width: 20px !important', '--x: var(--missing, 7px)',
     'width: calc(1px + 2px); height: 10px',
+    r'font-family: a\(b !important; width: 25px',
+    r'font-family: a\(b; color: red', '--x: (abc', '--x: [abc',
+    '--x: "abc', '--x: f(1;2', 'content: "abc',
+    'width: calc(var(--x, 2px); color: red',
+    'width: calc(1px + var(--x, 2px)',
+    'width: calc(1px + var(--x, [a])',
+    'width: calc(1px + var(--x, {a})',
+    'width: calc(1px + var(--x, "a")',
 ]
 html = '<!doctype html><html><head><style>html,body{margin:0}</style></head><body><div id="host" style="width:400px;--x:8px"></div></body></html>\n'
 js = r'''function OUT(s) { console.log(s); }

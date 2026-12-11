@@ -715,7 +715,7 @@ was when the last watch ended.
 | | | | |
 | ~~**An elliptical `border-radius` is dropped, and a rule loses the declaration**~~ **Done in Phase 996** ([phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [finding](docs/findings/996-two-radii-on-every-corner.md)) ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
 | | | | |
-| **An unclosed `calc(` is dropped here, and both references keep it** ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
+| ~~**An unclosed `calc(` is dropped here, and both references keep it**~~ **Done in Phase 998** ([phase](docs/phases/998-recovering-length-calculations-at-eof.md), [finding](docs/findings/998-eof-recovery-must-keep-token-boundaries.md)) ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
 | | | | |
 | ~~**A backwards selection loses its anchor**~~ **Done in Phase 1044** ([phase](docs/phases/1044-a-script-leaves-the-selection-direction-chromium-has.md), [finding](docs/findings/1044-a-script-leaves-the-selection-direction-chromium-has.md)) ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |

@@ -713,7 +713,7 @@ was when the last watch ended.
 | | | | |
 | **An unclosed `calc(` is dropped here, and both references keep it** ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
 | | | | |
-| **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
+| ~~**A backwards selection loses its anchor**~~ **Done in Phase 1044** ([phase](docs/phases/1044-a-script-leaves-the-selection-direction-chromium-has.md), [finding](docs/findings/1044-a-script-leaves-the-selection-direction-chromium-has.md)) ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |

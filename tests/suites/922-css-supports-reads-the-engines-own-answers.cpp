@@ -328,7 +328,73 @@ TEST(css_supports_reads_the_engines_own_answers) {
     // style object did not know its name.
     assert(supports("counter-set", "1"));
 
-    // 7. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
+    // 7. One answer behind every door, the person's rule of 11 December: the
+    //    query in both forms, the `@supports` block in a sheet (asked of the
+    //    cascade layout uses, `applies` above), and whether a rule keeps the
+    //    declaration -- `style.setProperty`, and a rule's own `cssText` after
+    //    `insertRule`. The query asked the store's door and not the one a rule's
+    //    text goes through, so `outline: 1px 1px`, `overflow: 1px 1px`,
+    //    `columns: 1px 1px`, `place-items: 1px 1px`, `border-image: url(a.png)
+    //    30` and `background: red red` were true here and refused by every rule
+    //    this engine writes (and by Chromium 158).
+    const Pair refusals[] = {
+        {"outline", "1px 1px"},   {"overflow", "1px 1px"},        {"columns", "1px 1px"},
+        {"place-items", "1px 1px"}, {"border-image", "url(a.png) 30"}, {"background", "red red"},
+    };
+    for (const Pair& pair : refusals) {
+        const std::string condition = "(" + std::string(pair.property) + ": " + pair.value + ")";
+        assert(!supports_condition(condition));
+        assert(!supports(pair.property, pair.value));
+    }
+
+    const std::string doors = js.eval(R"JS(
+(function () {
+  var pairs = [
+    ['color', 'red'], ['color', 'nonsense'], ['display', 'grid'], ['display', 'nonsense'],
+    ['outline', '1px 1px'], ['overflow', '1px 1px'], ['columns', '1px 1px'],
+    ['place-items', '1px 1px'], ['border-image', 'url(a.png) 30'], ['background', 'red red'],
+    ['border-block', '1px'], ['accent-color', '1px'], ['zoom', '1px 1px'],
+    ['word-wrap', 'break-word'], ['aspect-ratio', '1px 1px'], ['width', '1px 1px'],
+    ['font', '12px'], ['font', '12px serif'], ['-webkit-flex', 'inherit'], ['--x', '1']
+  ];
+  var style = document.createElement('style');
+  document.head.appendChild(style);
+  var sheet = style.sheet;
+  var bad = [];
+  pairs.forEach(function (p) {
+    var d = document.createElement('div');
+    document.body.appendChild(d);
+    d.style.setProperty(p[0], p[1]);
+    var kept = d.style.length > 0;
+    var rule = false;
+    try {
+      var idx = sheet.insertRule('#q { ' + p[0] + ': ' + p[1] + ' }', 0);
+      rule = sheet.cssRules[idx].style.length > 0;
+      sheet.deleteRule(idx);
+    } catch (e) { rule = false; }
+    var asked = CSS.supports(p[0], p[1]);
+    var askedOne = CSS.supports('(' + p[0] + ': ' + p[1] + ')');
+    if (!(asked === askedOne && asked === kept && kept === rule)) {
+      bad.push(p[0] + ': ' + p[1] + ' query=' + asked + ' one=' + askedOne + ' kept=' + kept + ' rule=' + rule);
+    }
+  });
+  return bad.join('; ');
+})()
+)JS").to_string();
+    assert(doors.empty());
+
+    // 8. The empty custom property is the one case the doors part on, and the
+    //    browser parts on it in the same place: `--x:` is a declaration in a
+    //    rule and true in both forms of the query, and `setProperty('--x', '')`
+    //    removes the property (CSSOM §2: an empty value is a removal).
+    assert(supports("--x", ""));
+    assert(supports_condition("(--x: )"));
+    assert(js.eval("(function () { var d = document.createElement('div');"
+                   " d.style.setProperty('--x', '1'); d.style.setProperty('--x', '');"
+                   " return d.style.length; })()")
+               .to_string() == "0");
+
+    // 9. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
     assert(js.eval("(function () { try { CSS.supports(); return 'no throw'; } catch (e) { return e.name; } })()")
                .to_string() == "TypeError");
 }

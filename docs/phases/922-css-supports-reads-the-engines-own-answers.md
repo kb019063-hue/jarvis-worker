@@ -246,8 +246,9 @@ value*. Three answers were false or true for the wrong reason:
    the question to the style layer (`install_css_declaration_validator`,
    `CssParser.hpp`), which installs `declaration_is_accepted` at program start.
    It resolves the name the way the style object does (`-webkit-flex` is
-   `flex`), then asks `Block::set(name, value, false, inline_mode = false)` — the
-   path a style rule's declaration takes, shorthands and all. One parser, one
+   `flex`), then asks `Block::set(name, value, false, inline_mode = true)` — the
+   table a rule's own style reads its declarations through (section 7 says why
+   it is that one and not the other), shorthands and all. One parser, one
    answer: `(font: 12px)` and `(border: 1px 1px)` are false because the
    shorthand grammar refuses them, `(color: #12)` because the colour grammar
    does.
@@ -321,3 +322,86 @@ nonsense)")' failed`; with the `not` branch's function arm removed,
 check removed, `922-…cpp:276 Assertion '!supports_condition("(--: x)")' failed`;
 with the `:has` nesting refusal removed, `922-…cpp:287 Assertion
 '!supports_condition("selector(a:has(:has(b)))")' failed`.
+
+## 7. The fourth review, 11 December 2026 — one answer behind every door
+
+The landing session's comment in #922 (7611926923, 06:15Z) settled the question
+that had kept this open — what a feature query asks about — and named how it is
+measured:
+
+> `CSS.supports` and `@supports` answer for what this engine does, not for
+> Chromium's list … Where this engine keeps a declaration and Chromium keeps it
+> too, Chromium measures as before, and a line lost there sends it back like any
+> other.
+
+The lines where this engine refuses what Chromium 158 takes are set apart, by
+`docs/rules/landing.md`'s list; the query's own measure is the engine, **three
+ways that must agree line by line**: `CSS.supports(p, v)` in both forms,
+`@supports (p: v)` in a sheet, and whether a rule keeps the declaration `p: v`
+(`style.setProperty`, and a rule's `cssText`).
+
+**The page.** `tools/watch/try.sh`, Chromium 158 through
+`tools/watch/chrome.sh`, 335 cases and five questions each — 1,675 lines. The
+cases are the 244 names of the third review at `1px 1px`, and 91 more
+declarations: a value the engine's grammar refuses (`width: -1px`), a value a
+browser refuses (`accent-color: 1px`), the shorthands the two tables disagreed
+about (`background: red red`, `border-image: url(a.png) 30`), custom properties
+including the empty one, the `-webkit-` aliases, and the names this engine has
+no property for (`border-block`, `text-emphasis`, `contain-intrinsic-size`). The
+sheet question is asked of the cascade layout uses (`getComputedStyle` still
+flattens `@supports` blocks into their children — section 3), by a `height` the
+block alone can set.
+
+| asked | count |
+| :--- | :--- |
+| cases where the engine's own doors disagree | **0** of 335 |
+| cases where `setProperty` disagrees with the query | 1: `--x: `, where a rule keeps the declaration and `setProperty('--x', '')` removes it (CSSOM §2) — Chromium 158 parts in the same place |
+| lines where this engine keeps the declaration, Chromium keeps it too, and this head differs | **0** |
+| lines `main` has as the browser has them and this head does not | 140, all three of the kinds below |
+
+The 140 are: **132** where the engine keeps a declaration Chromium refuses (the
+106 names with no grammar of their own, `zoom`, `accent-color`, `word-wrap`, …
+— the person's rule of 10 December, and the engine's own answer); **7** where
+the engine refuses what Chromium keeps (`border-block: 1px`, `border-inline:
+1px`, `text-emphasis: dot`, `contain-intrinsic-size: 1px`,
+`list-style-type: nonsense`, `border-image: url(a.png) 30`, `mask: 1px 1px` —
+names and values it has not, the class `docs/rules/landing.md` sets apart); and
+**1**, the two-argument form of `CSS.supports('--x', '')`, which Chromium
+answers `false` while its one-argument form, its sheet and its rule answer true
+— the engine keeps the two forms identical, as CSSOM §3.2 says they are.
+
+**The hunk: six declarations, one table.** The page found six declarations the
+query said yes to that every rule of this engine refuses, and Chromium refuses:
+`outline: 1px 1px`, `overflow: 1px 1px`, `columns: 1px 1px`, `place-items: 1px
+1px`, `border-image: url(a.png) 30` and `background: red red`.
+`declaration_is_accepted` asked `Block::set(…, inline_mode = false)` — the
+cascade's shorthand table. A rule's own style does not read its declarations
+through that table: `StyleState::load` puts each of them through
+`set_while_parsing(…, inline_mode = true)`, the table a style attribute shares.
+The same table is asked now, so the query, the sheet and the rule give one
+answer. The suite pins it over twenty pairs (part 7) and the empty custom
+property (part 8); with `inline_mode` false the suite fails at
+`922-…cpp:346: Assertion '!supports_condition(condition)' failed`.
+
+**The merge.** `main` (`10e357f3`) conflicted twice, both in files this phase
+had touched: `src/dom/Selector.cpp`, where this branch's `has_depth` (the
+`:has()` nesting count) and main's `namespaces` (the `@namespace` map) are both
+kept; and `src/js/DomStyleBindings.cpp`, where main's `known_properties()` met
+this phase's move of that same table to `CssParser.cpp`. The table stays in
+`CssParser.cpp` — one list, three readers — and main's eight new names are
+carried into it: `font-language-override`, `font-optical-sizing`,
+`font-variant-alternates`, `font-variant-east-asian`, `font-variant-emoji`,
+`font-variant-ligatures`, `font-variant-position`, `font-variation-settings`,
+which suite 1032 (the `font` shorthand's nineteen longhands) needs. It is 323
+names now, the cascade's list 175, 329 between them.
+
+**Verification on the merged head.** `make -j2 test`: **973/973** suites and
+114/114 cross-origin checks. Corpora, all at their baseline: `make wpt`
+9570/9824 (254 listed, **0 unlisted**), `make js-conformance` 1154/1158 and
+90/90, `make dom-conformance` 678/678 and 68/68, `make url-conformance`
+1188/1188, `make xml-conformance` 1718/1718, `make conformance` 1973/1973,
+`make diff-computed` 13 disagreements and its ledger exact, `make
+diff-declarations` and `make diff-style-api` 0 and their ledgers exact, `make
+diff-selectors` 0 cascade drift in 794 pairs. `make -j2 asan-suite
+SUITE=tests/suites/922-…cpp`: PASSED. `check_numbers`, `check_suites` and
+`check_docs`: 0 failures.

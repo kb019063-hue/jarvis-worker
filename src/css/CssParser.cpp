@@ -540,7 +540,14 @@ bool css_property_is_known(std::string_view property) {
         "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
         "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
         "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
-        "font-variant-caps", "font-variant-numeric", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
+        "font-variant-caps", "font-variant-numeric",
+        // The eight names `main` added to the style object's table with the
+        // font shorthand's nineteen longhands (Phase 1032), carried into this
+        // copy when `main` was merged on 11 December.
+        "font-language-override", "font-optical-sizing", "font-variant-alternates",
+        "font-variant-east-asian", "font-variant-emoji", "font-variant-ligatures",
+        "font-variant-position", "font-variation-settings",
+        "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
         "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
         "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
         "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",

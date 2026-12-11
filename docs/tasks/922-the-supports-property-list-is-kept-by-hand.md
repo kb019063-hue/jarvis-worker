@@ -84,8 +84,11 @@ exactly that. At the first
 - **Two shorthands the engine answers two ways.** `(background: red red)` and
   `(transition: 1s 1s 1s)` are refused by the style attribute's grammar
   (`inline_shorthands()`) and taken by the rule's (`shorthands()`), so the two
-  paths of `Block::set` disagree and the query can only follow one — it follows
-  the rule, which is what a feature query asks about.
+  paths of `Block::set` disagree — the one place the engine still answers one
+  declaration two ways, and the row that closes it is a shorthand grammar's.
+  Since the fourth review (11 December) the query asks the table a rule's own
+  style reads its declarations through (`inline_mode` true), which is the
+  attribute's; the sheet and the rule agree with it.
 - **System colours are the other direction** and are on row 714: a system-colour
   keyword `@supports` accepts and `StyleResolver` drops.
 

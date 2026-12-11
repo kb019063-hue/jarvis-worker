@@ -129,6 +129,20 @@ named.
   table in `CssParser.cpp` a day stale (`main` had added `mask-image` and
   `mask-repeat`), and suite 1005 failed on it.
 
+**The fourth review (11 December 2026) found the last surface that answered from
+another door.** `declaration_is_accepted` asked `Block::set(…, inline_mode =
+false)`, the cascade's shorthand table, while a rule's own style reads its
+declarations through `set_while_parsing(…, inline_mode = true)` (`StyleState::
+load`) — the table a style attribute shares. Six declarations the query said yes
+to were refused by every rule of the engine and by Chromium 158: `outline: 1px
+1px`, `overflow: 1px 1px`, `columns: 1px 1px`, `place-items: 1px 1px`,
+`border-image: url(a.png) 30`, `background: red red`. One table now, so the
+query, the sheet and the rule cannot part. The page that asks all three (335
+cases, five questions each) found **0** cases where the engine's own doors
+disagree, **0** lines where this engine and Chromium both keep the declaration
+and this branch differs, and one split of `setProperty` from the query — the
+empty custom property, which Chromium parts in the same place.
+
 And one that is the landing session's row, older than this phase:
 `getComputedStyle` reads a stylesheet whose `@supports` blocks are flattened
 into their children (`@supports (display: nonsense) { #s2 { color: rgb(2, 2, 2)

@@ -11308,14 +11308,21 @@ void setup_style_sheet(Iface& I) {
 // `border-radius`, and the four `-webkit-` names that are properties of their
 // own stay themselves -- and the value by the same grammars, shorthands
 // included, that decide whether the style attribute and a rule keep it. What
-// is asked here is a style rule's declaration, so `inline_mode` is false. A
-// block of its own, thrown away: the question is about the declaration and not
-// about what the element had.
+// is asked here is a style rule's declaration. A rule's own style does not read
+// its declarations through the cascade's table: `StyleState::load` puts each of
+// them through `set_while_parsing` with `inline_mode` true, so a rule and a
+// style attribute share that table and the cascade's shorthand table is the
+// other one. Asking it with `inline_mode` false made the query say yes to
+// `outline: 1px 1px`, `overflow: 1px 1px`, `columns: 1px 1px`, `place-items:
+// 1px 1px`, `border-image: url(a.png) 30` and `background: red red` -- every one
+// refused by every rule this engine writes (the person's three doors, 11
+// December). A block of its own, thrown away: the question is about the
+// declaration and not about what the element had.
 bool declaration_is_accepted(std::string_view property, std::string_view value) {
     const std::string name = canonicalize_property_name(std::string(property));
     if (!is_css_property(name)) return false;
     Block block;
-    return block.set(name, std::string(value), false, false);
+    return block.set(name, std::string(value), false, /*inline_mode=*/true);
 }
 
 // Handed to the CSS layer when the program starts, so that a binary which

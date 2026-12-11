@@ -33,7 +33,6 @@ TEST(malformed_media_queries_are_not_negatable) {
         "(monochrome)",
         "(grid)",
         "(scan: progressive)",
-        "(inverted-colors: none)",
         "(max-aspect-ratio: 1/1)",
     };
     for (const auto& query : malformed) {
@@ -83,11 +82,22 @@ TEST(malformed_media_queries_are_not_negatable) {
         "(device-height: 600px)", "(device-aspect-ratio: 4/3)",
         "(scripting: enabled)", "(dynamic-range: standard)", "(color-gamut: srgb)",
         "(min-width: 100px) and (color) and (grid: 0)", "(color) or func(x)",
-        "(not (min-width: 9999px))"
+        "(not (min-width: 9999px))",
+        // Independent checks from the 1,175-query browser matrix: nested
+        // groups, unknown-value propagation through `not`/`or`, and media
+        // features whose DOM and layout evaluators must agree.
+        "screen and ((color))", "( (color) )", "not print and (unknown)",
+        "(aspect-ratio > 1)", "(-webkit-device-pixel-ratio: 1)",
+        "(-webkit-min-device-pixel-ratio: 1)", "(min-color-index: 0)",
+        "(monochrome: 0)", "(prefers-color-scheme)",
+        "(not (width: red)) or (color)"
     };
     for (const auto& query : browser_true) {
         assert(page.js.eval("matchMedia('" + query + "').matches").to_string() == "true");
+        assert(CssParser::parse_media_query_list(query).matches(800.0f, 600.0f));
     }
+    assert(page.js.eval("matchMedia('not (inverted-colors: none)').matches").to_string() == "false");
+    assert(!CssParser::parse_media_query_list("not (inverted-colors: none)").matches(800.0f, 600.0f));
     assert(page.js.eval("matchMedia('not (bogus), print').matches").to_string() == "false");
     assert(page.js.eval("matchMedia('not (bogus)').matches").to_string() == "false");
     TestPage resized_page;
@@ -102,7 +112,7 @@ TEST(malformed_media_queries_are_not_negatable) {
         "(min-width: 100px) and (foo)", "(min-width)", "(color: red)",
         "(hover: maybe)", "(prefers-color-scheme: purple)",
         "(100px < width > 50px)", "(color)and (hover)", "(monochrome)",
-        "(grid)", "(scan: progressive)", "(inverted-colors: none)",
+        "(grid)", "(scan: progressive)",
         "(max-aspect-ratio: 1/1)"
     };
     std::string media_html = "<!doctype html><style>";
@@ -127,6 +137,31 @@ TEST(malformed_media_queries_are_not_negatable) {
                .to_string() == "rgb(0, 128, 0)");
     assert(style_page.js.eval("getComputedStyle(document.getElementById('rule-match')).color")
                .to_string() == "rgb(0, 128, 0)");
+
+    const std::vector<std::string> evaluator_consistency = {
+        "screen and ((color))", "( (color) )", "not print and (unknown)",
+        "(aspect-ratio > 1)", "(-webkit-device-pixel-ratio: 1)",
+        "(-webkit-min-device-pixel-ratio: 1)", "(min-color-index: 0)",
+        "(monochrome: 0)", "(prefers-color-scheme)",
+        "(not (width: red)) or (color)"
+    };
+    std::string consistency_html = "<!doctype html>";
+    for (std::size_t i = 0; i < evaluator_consistency.size(); ++i) {
+        const std::string id = std::to_string(i);
+        const std::string& query = evaluator_consistency[i];
+        consistency_html += "<style media='" + query + "'>#attr" + id + "{color:green}</style>";
+        consistency_html += "<style>@media " + query + "{#rule" + id + "{color:green}}</style>";
+        consistency_html += "<div id='attr" + id + "'>a</div><div id='rule" + id + "'>r</div>";
+    }
+    TestPage consistency_page;
+    consistency_page.load(consistency_html);
+    for (std::size_t i = 0; i < evaluator_consistency.size(); ++i) {
+        for (const std::string prefix : {"attr", "rule"}) {
+            const std::string id = prefix + std::to_string(i);
+            assert(consistency_page.js.eval("getComputedStyle(document.getElementById('" + id + "')).color")
+                       .to_string() == "rgb(0, 128, 0)");
+        }
+    }
 
     assert(page.js.eval("matchMedia('screen and ((min-width: 1200px) or (max-width: 500px))').matches")
                .to_string() == "false");

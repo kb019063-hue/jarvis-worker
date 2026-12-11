@@ -65,3 +65,4 @@ and array serialization paths (`src/js/BuiltinsJson.cpp`), from
 `array_snapshot()` fast path (`src/js/BuiltinsObject.cpp`), mending 151 of 490
 remaining differences on the 4,533-line `ar.js` page against Chromium 158 with
 0 lost (all remaining differences belong to Task 75's `length` behavior).
+

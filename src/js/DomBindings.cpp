@@ -410,10 +410,11 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
             return MediaAnswer::Unknown;
         }
         if (name == "inverted-colors") {
-            // The headless screen does not expose this preference to the
-            // browser-facing media environment (Chromium 158 answers false).
+            // This screen has no inverted-colors preference: the discrete
+            // value is `none`, while the boolean feature is false.
             if (bool_ctx) return MediaAnswer::False;
-            if (ascii_lower(value) == "none") return MediaAnswer::False;
+            if (ascii_lower(value) == "none") return MediaAnswer::True;
+            if (ascii_lower(value) == "active") return MediaAnswer::False;
             return MediaAnswer::Unknown;
         }
         if (name == "forced-colors") {

@@ -73,15 +73,34 @@ for line.
     a target gives the pointer less the nearest positioned element's origin
     (the layout runs first, as `getBoundingClientRect` runs it).
 
+- `tests/suites/1050-the-event-interfaces-keep-their-members.cpp`: Phase 1050's
+  suite quoted the number of names on `MouseEvent.prototype` as 24, with
+  `layerX` and `layerY` open. Chromium 158 has 26 (measured for this phase:
+  `counts 22|8|7|26|18` for `Event`, `MessageEvent`, `UIEvent`, `MouseEvent`
+  and `KeyboardEvent`, identical in the engine after this change). The expected
+  value is 26 and its comment says the two names came with this phase. Nothing
+  else in 1050 changes.
+
 ## How it was verified
 
-- `build/litebird` builds from `85ca82a0b` plus this change (`make -j2 all`,
-  `BUILD_EXIT=0`).
-- The probes in the suite's header were run on Chromium 158 and on the engine.
-  The 17 lines of the keyboard, dispatching and layer probe are identical.
+- `make -j2 all` builds `build/litebird`; the probes in the suite's header were
+  run on Chromium 158 and on the engine, and the 17 lines of the keyboard,
+  dispatching and layer probe are identical.
 - `tests/suites/1074-an-init-event-keeps-its-event-on-a-refused-argument.cpp`
-  holds the 17 lines Chromium printed. The suite passes through
-  `make suite SUITE=…`. The sanitizer run is CI's.
+  holds those 17 lines. `make suite SUITE=…` passes it, and
+  `make -j2 asan-suite SUITE=…` passes it with no sanitizer report.
+- The lanes of "What done means", on the tree this phase ends with:
+  - `make test`: 980 suites passed. Its first run failed on suite 1050's count
+    (see above), and passed after that count was made 26.
+  - `make conformance`, `js-conformance`, `dom-conformance`, `url-conformance`,
+    `xml-conformance`, `wpt` and `diff-trees`: exit 0.
+  - `make diff-xml`: exit 0, with lxml installed. Its first run stopped because
+    lxml was not in the sandbox.
+  - `make fuzz`: exit 0, 0 findings in every fuzzer, run on
+    `build-asan/litebird` (`make asan-build`, which builds the engine with the
+    sanitizers and no unit suites).
+  - `tools/ci/check_suites.py` and `tools/ci/check_docs.py --base origin/main`:
+    exit 0.
 
 ## What is still open
 
@@ -104,6 +123,7 @@ for line.
 
 `src/js/DomEventBindings.cpp`, `include/litebird/dom/Element.hpp`,
 `src/layout/LayoutTree.cpp`,
+`tests/suites/1050-the-event-interfaces-keep-their-members.cpp` (one count),
 `tests/suites/1074-an-init-event-keeps-its-event-on-a-refused-argument.cpp`,
 `docs/phases/1074-an-init-event-keeps-its-event-on-a-refused-argument.md`,
 `docs/findings/1074-an-init-event-keeps-its-event-on-a-refused-argument.md`.

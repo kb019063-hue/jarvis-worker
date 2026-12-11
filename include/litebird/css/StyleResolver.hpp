@@ -1051,7 +1051,12 @@ public:
     float viewport_width() const { return m_viewport_width; }
     float viewport_height() const { return m_viewport_height; }
 
-    ComputedStyle resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style = nullptr) const;
+    /// `flat_parent`, when given, is the computed style of the element's parent
+    /// in the flat tree where that parent makes no box of its own (a
+    /// `display: contents` element, a slot's fallback): only the background
+    /// `inherit` reads it. Null means the parent is `parent_style`.
+    ComputedStyle resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style = nullptr,
+                                const ComputedStyle* flat_parent = nullptr) const;
 
     /// The style of `element`'s `::before` (`which` 1) or `::after` (`which` 2)
     /// box, computed against the element's own style: what the standard calls
@@ -1198,6 +1203,19 @@ private:
     // the initial value, as before). Read by the text-decoration longhands,
     // which do not inherit by default but take the parent's value on `inherit`.
     mutable const ComputedStyle* m_inherit_parent{nullptr};
+    /// True while the element being resolved is assigned to a slot, or is a child
+    /// of `details`: its parent for inheritance is then the slot (CSS Shadow DOM
+    /// §3.2, the flat tree), which has no background, not the element above it.
+    mutable bool m_inherit_parent_is_slot{false};
+    /// The flat-tree parent's style when it makes no box (see `resolve_style`).
+    mutable const ComputedStyle* m_flat_parent{nullptr};
+    /// The parent `inherit` takes for a background longhand: none for a slotted
+    /// child, so the initial value is kept, as the browser shows; otherwise the
+    /// flat-tree parent, which is the box parent unless it makes no box.
+    const ComputedStyle* background_inherit_parent() const {
+        if (m_inherit_parent_is_slot) return nullptr;
+        return m_flat_parent ? m_flat_parent : m_inherit_parent;
+    }
     mutable float m_root_font_size{16.0f};
     struct DescPrefixEntry {
         const Node* parent{nullptr};

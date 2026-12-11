@@ -84,8 +84,25 @@ jsdom controls are **80/80 on both binaries**. Logs are
 Missing local Pillow, lxml and jsdom dependencies were installed in ignored
 build directories; no expected result or floor was changed.
 
-Exclusive fuzz and isolated main/copy/candidate timing are the remaining
-checks before ready.
+Exclusive `make fuzz` passes all seven lanes on final source: 400 parser
+mutations, 400 pipeline runs, XML round trips/mutations, 2400 media cases,
+5009 colour inputs, Brotli 53 valid/49 capped/6 invalid/2000 mutation inputs,
+and network 57 curated +150 mutations with 4/4 planted controls caught.
+Zero findings/crashes (`build/1043-bounded-fuzz.log`). Nothing else ran beside
+this final fuzz run, or beside the following costs.
+
+Isolated costs on source `e94afe9`, nine interleaved measured rounds after
+warmup, with an identical main-copy control (`build/1043-cost.log`):
+
+| Workload | Main | Main copy | Candidate | Candidate vs main |
+| --- | ---: | ---: | ---: | ---: |
+| 8000 offscreen context creations | 0.500853 s | 0.486119 s | 0.511863 s | +2.20% |
+| 40000 save/change/restore cycles | 0.096428 s | 0.096956 s | 0.106269 s | +10.21% |
+
+All peak-RSS medians are 34312 KiB. Copy drift is −2.94%/+0.55%; creation
+cost is within that control's variation, while the restore synchronization
+has a measurable cost (about 246 ns per cycle in this fixture). No speedup
+is claimed. Batches are bounded, use tiny bitmaps and collect between them.
 
 Reproducible commands (build the named main binary before applying this patch):
 
@@ -108,7 +125,7 @@ in passing.
 
 ## Still open
 
-The HTML helper's pre-existing alpha/shadow defects, ordinary canvas property
-serialization outside this restore path, factory conversion gaps, interpolated
+The HTML helper's pre-existing alpha/shadow defects, ordinary canvas colour/width/composite
+readback and invalid-setter behavior, factory conversion gaps, interpolated
 gradient pixel-centre differences and wider Canvas 2D completion remain open.
 This phase does not claim a rasterization improvement or a speedup.

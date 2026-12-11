@@ -27,7 +27,9 @@ three right-by-coincidence regressions. Final bounded source passes native
 and focused sanitizer suites; the independent trial mends 16/369 script
 answers and 8192/480000 PNG pixels with zero LOST. All candidate PNG pixels
 match Chromium. Broad checks and strict 119-page regression pixels pass;
-exclusive fuzz and costs are still being measured.
+exclusive seven-lane fuzz passes. Isolated main/copy/candidate costs show
++2.20% context creation (within copy variation) and +10.21% per restore-cycle
+workload, with equal 34312 KiB peak-RSS medians; no speedup is claimed.
 No expectation, floor or rendering tolerance is lowered.
 
 ## Still open

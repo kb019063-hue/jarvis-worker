@@ -68,6 +68,12 @@ TEST(html_restore_keeps_paint_and_shadows) {
     Heap::default_heap().collect_garbage();
     js.eval("x.restore();");
     assert(js.eval("x.fillStyle===x.strokeStyle && x.fillStyle.marker===83 && x.fillStyle instanceof CanvasGradient").is_truthy());
+    for (const char* name : {"lineWidth", "globalCompositeOperation"}) {
+        js.eval(std::string("var name='") + name + "';x=fresh();x.lineWidth=4;x.globalCompositeOperation='copy';x.save();x.lineWidth=2;x.globalCompositeOperation='source-over';Object.defineProperty(x,name,{value:'author',configurable:true});x.restore();");
+        assert(js.eval("x[name]==='author'").is_truthy());
+        js.eval("x=fresh();x.lineWidth=4;x.globalCompositeOperation='copy';x.save();x.lineWidth=2;x.globalCompositeOperation='source-over';var calls=0;Object.defineProperty(x,name,{set:function(){calls++;},configurable:true});x.restore();");
+        assert(js.eval("calls===0").is_truthy());
+    }
     auto c = js.eval("x").canvas_context();
     std::weak_ptr<CanvasRenderingContext2D> weak = c;
     c.reset();

@@ -3334,8 +3334,9 @@ void install_legacy_canvas_save_restore(Realm& r, JsValue context_object,
 
 // Repair the ordinary HTML restore path without expanding it into the
 // separate context-interface/borrowed-receiver task. Keep the original method
-// for foreign receivers or authored prototype state properties: fixing its bound receiver while own mirrors still
-// shadow prototype properties loses coincidentally correct main answers.
+// for foreign receivers or authored prototype state properties: fixing the
+// bound receiver while own mirrors shadow prototype properties loses answers
+// main has right by coincidence.
 void install_canvas_save_restore(Realm& r, JsValue object,
                                  const std::shared_ptr<CanvasRenderingContext2D>& context) {
     install_legacy_canvas_save_restore(r, object, context);
@@ -3348,7 +3349,9 @@ void install_canvas_save_restore(Realm& r, JsValue object,
             bool prototype_override = false;
             for (JsObject* p = self.property_cell()->prototype; p && !prototype_override; p = p->prototype) {
                 for (const char* name : HtmlPaintMirrors::names) {
-                    if (p->properties.count(name) || p->properties.count("__get_" + std::string(name) + "__")) {
+                    if (p->properties.count(name) ||
+                        p->properties.count("__get_" + std::string(name) + "__") ||
+                        p->properties.count("__set_" + std::string(name) + "__")) {
                         prototype_override = true;
                         break;
                     }

@@ -3752,7 +3752,7 @@ struct SheetRule;
 using SheetRulePtr = std::shared_ptr<SheetRule>;
 
 struct SheetRule {
-    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace };
+    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace, Namespace };
 
     Kind kind{Kind::Style};
     /// A style rule: what `selectorText` reads, and the rule the cascade
@@ -3766,6 +3766,11 @@ struct SheetRule {
     std::string media_text;
     /// A `CSSContainerRule`: its query, as written (the prelude after `@container`).
     std::string container_text;
+    /// A `CSSNamespaceRule`: the namespace it declares (CSSOM §6.2). The
+    /// rule is a rule of the sheet — `cssRules` counts it — and the
+    /// cascade matches nothing against it.
+    std::string namespace_uri;
+    std::string namespace_prefix;
     /// A `CSSKeyframesRule`: the name it declares. A `CSSKeyframeRule`: the
     /// selectors it was written with, `0%` or `50%, 100%`.
     std::string keyframes_name;
@@ -3790,6 +3795,7 @@ struct SheetRule {
     mutable float cached_height{0.0f};
 
     bool is_font_face() const { return kind == Kind::FontFace; }
+    bool is_namespace() const { return kind == Kind::Namespace; }
     bool is_media() const { return kind == Kind::Media; }
     bool is_container() const { return kind == Kind::Container; }
     bool is_keyframes() const { return kind == Kind::Keyframes; }
@@ -3810,6 +3816,10 @@ struct SheetRule {
 
 struct ParsedSheet {
     std::vector<SheetRulePtr> rules;
+    /// The sheet's `@namespace` declarations (CSS Namespaces 1 §3): the
+    /// default namespace and the prefix map its selectors are qualified
+    /// with as they are parsed.
+    SelectorNamespaces namespaces;
     /// Bumped by every CSSOM write, so a style object knows to read again.
     uint64_t generation{0};
     /// The number the next rule of this sheet gets.
@@ -3867,7 +3877,112 @@ void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
 /// that ends the block. `at` is on the `{` that opened it.
 void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out);
 
-void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out, bool nested) {
+/// The prelude of one `@namespace` rule, after the keyword: the prefix —
+/// empty for the default — and the namespace URI, which is a `<url>` or a
+/// `<string>` (CSS Namespaces 1 §3). False when it is neither, which makes
+/// the at-rule invalid. `url` is looked for before a prefix is read: the
+/// unprefixed `@namespace url(...)` must not be read as a prefix `url`.
+bool parse_namespace_prelude(std::string_view prelude, std::string& prefix, std::string& uri) {
+    std::size_t p = 0;
+    const auto skip_ws = [&] { while (p < prelude.size() && is_ascii_space(prelude[p])) ++p; };
+    const auto read_uri = [&]() -> std::pair<std::string, bool> {
+        if (p < prelude.size() && (prelude[p] == '"' || prelude[p] == '\'')) {
+            const char quote = prelude[p++];
+            std::string out;
+            while (p < prelude.size() && prelude[p] != quote) {
+                if (prelude[p] == '\\' && p + 1 < prelude.size()) ++p;
+                if (p < prelude.size()) out += prelude[p++];
+            }
+            if (p < prelude.size()) ++p;   // the closing quote
+            return {out, !out.empty()};
+        }
+        if (p + 4 <= prelude.size() && ascii_lower(std::string(prelude.substr(p, 4))) == "url(") {
+            p += 4;
+            skip_ws();
+            std::string out;
+            if (p < prelude.size() && (prelude[p] == '"' || prelude[p] == '\'')) {
+                const char quote = prelude[p++];
+                while (p < prelude.size() && prelude[p] != quote) {
+                    if (prelude[p] == '\\' && p + 1 < prelude.size()) ++p;
+                    if (p < prelude.size()) out += prelude[p++];
+                }
+                if (p < prelude.size()) ++p;
+            } else {
+                while (p < prelude.size() && prelude[p] != ')') out += prelude[p++];
+            }
+            if (p < prelude.size() && prelude[p] == ')') ++p;
+            return {out, !out.empty()};
+        }
+        return {std::string(), false};
+    };
+    skip_ws();
+    if (p < prelude.size() && (prelude[p] == '"' || prelude[p] == '\'')) {
+        uri = read_uri().first;
+        return !uri.empty();
+    }
+    const bool has_prefix = !(p + 4 <= prelude.size() && ascii_lower(std::string(prelude.substr(p, 4))) == "url(");
+    if (has_prefix) {
+        while (p < prelude.size() &&
+               (std::isalnum(static_cast<unsigned char>(prelude[p])) || prelude[p] == '-' || prelude[p] == '_')) {
+            prefix += prelude[p++];
+        }
+        skip_ws();
+    }
+    uri = read_uri().first;
+    return !uri.empty();
+}
+
+/// The `@namespace` declarations of one stylesheet's text (CSS Namespaces
+/// 1 §3): the default namespace and the prefix map its selectors are
+/// written against. They hold for the sheet wherever they appear, so the
+/// scan runs before any rule is parsed and qualifies the rules as they are
+/// parsed. Only a declaration at the top level counts; one inside a block
+/// is invalid and is ignored, as the second default is.
+SelectorNamespaces scan_namespaces(const std::string& css) {
+    SelectorNamespaces ns;
+    const auto skip_string = [&css](std::size_t p, std::string* out) {
+        const char quote = css[p++];
+        while (p < css.size() && css[p] != quote) {
+            if (css[p] == '\\' && p + 1 < css.size()) ++p;
+            if (out && p < css.size()) *out += css[p];
+            ++p;
+        }
+        return p + 1 < css.size() || (p < css.size() && css[p] == quote) ? p + 1 : css.size();
+    };
+    int depth = 0;
+    std::size_t at = 0;
+    while (at < css.size()) {
+        const char c = css[at];
+        if (c == '/' && at + 1 < css.size() && css[at + 1] == '*') {
+            const auto end = css.find("*/", at + 2);
+            at = end == std::string::npos ? css.size() : end + 2;
+            continue;
+        }
+        if (c == '"' || c == '\'') { at = skip_string(at, nullptr); continue; }
+        if (c == '{') { ++depth; ++at; continue; }
+        if (c == '}') { if (depth > 0) --depth; ++at; continue; }
+        if (c == '@' && depth == 0 && ascii_lower(css.substr(at, 10)) == "@namespace") {
+            const auto semi = css.find(';', at);
+            const std::size_t stop = semi == std::string::npos ? css.size() : semi;
+            std::string prefix, uri;
+            const std::string prelude = css.substr(at + 10, stop - (at + 10));
+            if (parse_namespace_prelude(prelude, prefix, uri)) {
+                if (prefix.empty()) {
+                    if (!ns.has_default) { ns.has_default = true; ns.default_uri = uri; }
+                } else {
+                    ns.prefixes[prefix] = uri;
+                }
+            }
+            at = stop < css.size() ? stop + 1 : css.size();
+            continue;
+        }
+        ++at;
+    }
+    return ns;
+}
+
+void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out, bool nested,
+                 const SelectorNamespaces* ns = nullptr) {
     while (at < css.size()) {
         // The prelude: up to "{", ";" or the "}" that ends the block we are in.
         std::string prelude;
@@ -3886,6 +4001,23 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             }
             if (c == ';') {
                 ++at;
+                // A `@namespace` rule is a rule of the sheet (CSSOM §6.2):
+                // `cssRules` counts it — the browser's sheet of one
+                // namespace declaration and one dropped style rule answers
+                // 1 — and the cascade matches nothing against it, as it
+                // matches nothing against a `@font-face`. An invalid
+                // prelude is no rule, as the browser drops it.
+                const std::string statement = trim(prelude);
+                if (statement.size() >= 10 && ascii_lower(statement.substr(0, 10)) == "@namespace") {
+                    std::string prefix, uri;
+                    if (parse_namespace_prelude(std::string_view(statement).substr(10), prefix, uri)) {
+                        auto rule = std::make_shared<SheetRule>();
+                        rule->kind = SheetRule::Kind::Namespace;
+                        rule->namespace_prefix = prefix;
+                        rule->namespace_uri = uri;
+                        out.push_back(std::move(rule));
+                    }
+                }
                 prelude.clear();
                 continue;
             }
@@ -3962,16 +4094,16 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Media;
                 rule->media_text = trim(prelude.substr(6));
-                parse_rules(css, at, rule->children, true);
+                parse_rules(css, at, rule->children, true, ns);
                 out.push_back(std::move(rule));
             } else if (is_container) {
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Container;
                 rule->container_text = trim(prelude.substr(10));
-                parse_rules(css, at, rule->children, true);
+                parse_rules(css, at, rule->children, true, ns);
                 out.push_back(std::move(rule));
             } else if (applies) {
-                parse_rules(css, at, out, true);
+                parse_rules(css, at, out, true, ns);
             } else {
                 // Skip the block of a rule that is not understood.
                 int depth = 1;
@@ -4012,7 +4144,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             } else body += c;
         }
         auto rule = std::make_shared<SheetRule>();
-        if (!SelectorList::parse(prelude, rule->selector)) continue;
+        if (!SelectorList::parse(prelude, rule->selector, ns)) continue;
         rule->selector_text = prelude;
         rule->declarations = parse_declarations(body);
         filter_invalid_keyword_declarations(rule->declarations);
@@ -4190,7 +4322,7 @@ bool media_text_matches(const std::string& text);
 
 /// Parses `text` as one rule for `insertRule`: a style rule, or an `@media`
 /// rule and the rules in its block. False when it is not one.
-bool parse_inserted_rule(const std::string& text, SheetRulePtr& out);
+bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const SelectorNamespaces* ns = nullptr);
 
 /// Gives every rule of `list` its own number from the sheet's counter, and
 /// leaves the ones that already have one alone.
@@ -4276,7 +4408,8 @@ std::shared_ptr<ParsedSheet> sheet_for(Realm& realm, const std::string& css) {
     if (found != part.sheets.end()) return found->second;
     auto sheet = std::make_shared<ParsedSheet>();
     std::size_t at = 0;
-    parse_rules(css, at, sheet->rules, false);
+    sheet->namespaces = scan_namespaces(css);
+    parse_rules(css, at, sheet->rules, false, &sheet->namespaces);
     sheet->number_rules();
     if (part.sheets.size() >= 64) part.sheets.clear();
     part.sheets[css] = sheet;
@@ -4332,7 +4465,8 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
         entry.sheet = std::make_shared<ParsedSheet>();
         entry.owner = shared(element);
         std::size_t at = 0;
-        parse_rules(sheet_text_of(element), at, entry.sheet->rules, false);
+        entry.sheet->namespaces = scan_namespaces(sheet_text_of(element));
+        parse_rules(sheet_text_of(element), at, entry.sheet->rules, false, &entry.sheet->namespaces);
         entry.sheet->number_rules();
         // The sheet's MediaList starts as the element's `media` attribute
         // (CSSOM §6.4.1), and from then on it is the list's to write: a
@@ -4353,7 +4487,8 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
     if (text != entry.source) {
         std::vector<SheetRulePtr> parsed;
         std::size_t at = 0;
-        parse_rules(text, at, parsed, false);
+        entry.sheet->namespaces = scan_namespaces(text);
+        parse_rules(text, at, parsed, false, &entry.sheet->namespaces);
         std::vector<SheetRulePtr> kept;
         for (auto& rule : entry.sheet->rules) {
             if (!rule || rule->from_text) continue; // it came from the text that has gone
@@ -5128,6 +5263,11 @@ struct Matched {
     int layer{0};
     long specificity{0};
     const RawDeclaration* declaration{nullptr};
+    /// True for a `:host` rule of the element's own shadow tree (CSS
+    /// Scoping 1 §3.3): at an equal layer the tree context is compared
+    /// before the specificity, the outer tree winning the normal
+    /// declarations and the inner tree the `!important` ones.
+    bool from_host_tree{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -5632,7 +5772,8 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             part.defaults = std::make_shared<ParsedSheet>();
             const std::string css = kElementDefaults;
             std::size_t at = 0;
-            parse_rules(css, at, part.defaults->rules, false);
+            part.defaults->namespaces = scan_namespaces(css);
+            parse_rules(css, at, part.defaults->rules, false, &part.defaults->namespaces);
         }
         collect(*part.defaults, 0);
     }
@@ -5689,12 +5830,78 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 if (!cached_sheet || cached_sheet->generation != adopted->generation) {
                     cached_sheet = std::make_shared<ParsedSheet>();
                     std::size_t at = 0;
-                    parse_rules(adopted->text, at, cached_sheet->rules, false);
+                    cached_sheet->namespaces = scan_namespaces(adopted->text);
+                    parse_rules(adopted->text, at, cached_sheet->rules, false, &cached_sheet->namespaces);
                     cached_sheet->number_rules();
                     cached_sheet->generation = adopted->generation;
                 }
                 collect(*cached_sheet, 2);
             }
+        }
+    }
+
+    // The host element's own shadow tree speaks about it with `:host` rules
+    // (CSS Scoping 1 §3.2): the sheet a script put in the tree the element
+    // roots — a `<style>` in it, a `<link rel=stylesheet>` — is collected
+    // here, and only the selectors that name `:host` are matched, through
+    // `matching_specificity_for_host`. A rule of the shadow tree that names
+    // nothing of the host (`span { ... }`) styles the tree's own contents,
+    // not the host. The tree context the cascade compares before the
+    // specificity (CSS Scoping 1 §3.3) rides on `from_host_tree`: at an
+    // equal layer a normal declaration of the document beats one of the
+    // tree, an `!important` one of the tree beats one of the document, and
+    // the specificity settles rules of one tree against each other — which
+    // is why the host rules are pushed at the document's own layers and not
+    // ones of their own.
+    if (pseudo_element.empty() && !element.is_foreign()) {
+        if (const auto& shadow = element.shadow_root()) {
+            std::function<void(const std::vector<SheetRulePtr>&, int)> walk_host =
+                [&](const std::vector<SheetRulePtr>& rules, int layer) {
+                    for (const auto& rule : rules) {
+                        if (!rule) continue;
+                        if (rule->is_media()) {
+                            if (media_rule_matches(*rule, viewport_width, viewport_height)) walk_host(rule->children, layer);
+                            continue;
+                        }
+                        if (rule->is_container()) {
+                            if (container_rule_matches(realm, *rule, element)) walk_host(rule->children, layer);
+                            continue;
+                        }
+                        if (!rule->is_style_or_media()) continue;
+                        const long specificity = rule->selector.matching_specificity_for_host(element);
+                        if (specificity < 0) continue;
+                        for (const auto& declaration : rule->declarations) {
+                            matched.push_back({declaration.important ? 5 : 1, specificity, &declaration, true});
+                        }
+                    }
+                };
+            for_each_descendant(*shadow, [&](Node& node) {
+                Element* owner = nullptr;
+                if (is_html_element(node, "style")) {
+                    owner = &static_cast<Element&>(node);
+                } else if (is_html_element(node, "link")) {
+                    auto& link = static_cast<Element&>(node);
+                    if (DocumentStyles::is_stylesheet_rel(link.get_attribute("rel"))) owner = &link;
+                }
+                if (!owner) return true;
+                std::shared_ptr<ParsedSheet> sheet = sheet_of(realm, *owner);
+                if (!sheet) return true;
+                if (part.is_disabled(sheet.get())) return true;
+                // The owner's `media` attribute feeds the sheet's list, the
+                // way the document's sheets get it above (Phase 864), so a
+                // sheet under a query the window refuses is out of the
+                // cascade here too.
+                if (auto found = part.sheet_objects.find(owner); found != part.sheet_objects.end() && found->second.sheet) {
+                    const std::string attr = owner->get_attribute("media");
+                    if (attr != found->second.media_attr_seen) {
+                        found->second.sheet->media_text = attr;
+                        found->second.media_attr_seen = attr;
+                    }
+                }
+                if (!media_text_matches(sheet->media_text)) return true;
+                walk_host(sheet->rules, 1);
+                return true;
+            });
         }
     }
     std::vector<RawDeclaration> inline_declarations;
@@ -5707,7 +5914,17 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
     std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {
-        return a.layer != b.layer ? a.layer < b.layer : a.specificity < b.specificity;
+        if (a.layer != b.layer) return a.layer < b.layer;
+        if (a.from_host_tree != b.from_host_tree) {
+            // CSS Scoping 1 §3.3, at an equal layer: for a normal
+            // declaration the outer tree wins, for an `!important` one the
+            // inner tree wins — the host-tree rule sorts first in the one
+            // case and last in the other, and every other comparison is as
+            // it was.
+            const bool important = a.layer >= 3;
+            return important ? b.from_host_tree : a.from_host_tree;
+        }
+        return a.specificity < b.specificity;
     });
 
     for (const auto& entry : matched) {
@@ -8711,6 +8928,12 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         const std::string block = rule_block_text(realm, state);
         return block.empty() ? "@font-face { }" : "@font-face { " + block + " }";
     }
+    if (state.rule->is_namespace()) {
+        // What Chromium 158 serializes: the URI is written a quoted string.
+        return state.rule->namespace_prefix.empty()
+                   ? "@namespace url(\"" + state.rule->namespace_uri + "\");"
+                   : "@namespace " + state.rule->namespace_prefix + " url(\"" + state.rule->namespace_uri + "\");";
+    }
     if (state.rule->is_keyframes()) {
         std::string inner;
         for (const auto& frame : state.rule->children) {
@@ -8834,7 +9057,7 @@ bool recognized_import_rule(const std::string& text) {
 
 // `insertRule` consumes one complete rule, including an EOF-closed block.
 // Comments and strings are tokens, so their braces are not block delimiters.
-bool parse_inserted_rule(const std::string& text, SheetRulePtr& out) {
+bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const SelectorNamespaces* ns) {
     const std::string trimmed = trim(text);
     if (trimmed.empty()) return false;
 
@@ -8892,7 +9115,7 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out) {
 
     std::size_t at = 0;
     std::vector<SheetRulePtr> rules;
-    parse_rules(trimmed, at, rules, false);
+    parse_rules(trimmed, at, rules, false, ns);
     while (at < trimmed.size() && is_ascii_space(trimmed[at])) ++at;
     if (rules.size() != 1 || at != trimmed.size()) return false;
     const SheetRulePtr& rule = rules.front();
@@ -8969,6 +9192,7 @@ JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr
     }
     auto shared_state = std::make_shared<RuleState>(state);
     const char* interface_name = rule->is_media()            ? "CSSMediaRule"
+                                 : rule->is_namespace()      ? "CSSNamespaceRule"
                                  : rule->is_keyframes()      ? "CSSKeyframesRule"
                                  : rule->is_keyframe()       ? "CSSKeyframeRule"
                                  : rule->is_font_face()      ? "CSSFontFaceRule"
@@ -9197,7 +9421,7 @@ void setup_style_rule(Iface& I) {
             if (!state.rule) return;
             const std::string text = trim(to_str(value));
             SelectorList parsed;
-            if (!SelectorList::parse(text, parsed)) {
+            if (!SelectorList::parse(text, parsed, state.sheet ? &state.sheet->namespaces : nullptr)) {
                 throw_dom(realm, "SyntaxError",
                           "Failed to set the 'selectorText' property on 'CSSStyleRule': '" + text +
                               "' is not a valid selector list.");
@@ -9226,6 +9450,21 @@ void setup_font_face_rule(Iface& I) {
         return cached(JsValue::current_this(), "fontFaceStyle", [&]() {
             return make_rule_style(realm, std::make_shared<RuleState>(state));
         });
+    });
+}
+
+void setup_namespace_rule(Iface& I) {
+    I.getter("type", [](Realm&) {
+        this_state<RuleState>("CSSNamespaceRule");
+        return num(10);
+    });
+    I.getter("namespaceURI", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSNamespaceRule");
+        return str(state.rule ? state.rule->namespace_uri : std::string());
+    });
+    I.getter("prefix", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSNamespaceRule");
+        return str(state.rule ? state.rule->namespace_prefix : std::string());
     });
 }
 
@@ -9304,7 +9543,7 @@ void setup_media_rule(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSMediaRule': an @import rule cannot be nested.");
         }
         SheetRulePtr rule;
-        if (!parse_inserted_rule(text, rule)) {
+        if (!parse_inserted_rule(text, rule, state.sheet ? &state.sheet->namespaces : nullptr)) {
             throw_dom(realm, "SyntaxError",
                       "Failed to execute 'insertRule' on 'CSSMediaRule': the rule '" + text +
                           "' is not a valid style rule.");
@@ -9609,7 +9848,7 @@ void setup_style_sheet(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must precede other rules.");
         }
         SheetRulePtr rule;
-        if (!parse_inserted_rule(text, rule)) {
+        if (!parse_inserted_rule(text, rule, state.sheet ? &state.sheet->namespaces : nullptr)) {
             throw_dom(realm, "SyntaxError",
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': the rule '" + text +
                           "' is not a valid style rule.");
@@ -9628,7 +9867,8 @@ void setup_style_sheet(Iface& I) {
         SheetState& state = this_state<SheetState>("CSSStyleSheet");
         auto parsed = std::make_shared<ParsedSheet>();
         std::size_t at = 0;
-        parse_rules(to_str(args[0]), at, parsed->rules, false);
+        state.sheet->namespaces = scan_namespaces(to_str(args[0]));
+        parse_rules(to_str(args[0]), at, parsed->rules, false, &state.sheet->namespaces);
         parsed->number_rules();
         state.sheet->rules = std::move(parsed->rules);
         state.sheet->next_rule_id = parsed->next_rule_id;
@@ -9812,6 +10052,7 @@ void register_style_interfaces() {
     register_interface({"CSSRule", nullptr, setup_rule, nullptr, 0, nullptr});
     register_interface({"CSSStyleRule", "CSSRule", setup_style_rule, nullptr, 0, nullptr});
     register_interface({"CSSFontFaceRule", "CSSRule", setup_font_face_rule, nullptr, 0, nullptr});
+    register_interface({"CSSNamespaceRule", "CSSRule", setup_namespace_rule, nullptr, 0, nullptr});
     register_interface({"CSSMediaRule", "CSSRule", setup_media_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframesRule", "CSSRule", setup_keyframes_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframeRule", "CSSRule", setup_keyframe_rule, nullptr, 0, nullptr});

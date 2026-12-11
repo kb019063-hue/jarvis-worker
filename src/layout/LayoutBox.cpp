@@ -3658,7 +3658,16 @@ void LayoutBox::layout_image(float containing_width) {
         const float max_w = (s.box_sizing == BoxSizing::BorderBox)
                                 ? std::max(0.0f, max_width_c - h_pb)
                                 : max_width_c;
+        const float before_max = w;
         w = std::min(w, max_w);
+        // A ceiling that moves the width takes the height with it, the same
+        // way the floor below does: `width: 300px; max-width: 100%` on a 40 by
+        // 20 picture in a 200px block is 200 wide and **100** high in Chromium
+        // 158, not the 150 the ratio of the declared 300 gives. A ratio answer
+        // is the height of the used width, and the used width is this one.
+        if (ratio_applies && height_is_content && w != before_max && image && image->width > 0) {
+            h = w * static_cast<float>(image->height) / static_cast<float>(image->width);
+        }
     }
     if (min_width >= 0.0f) {
         const float min_w = (s.box_sizing == BoxSizing::BorderBox)

@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Independent rational-coordinate nearest-neighbour tie proof, not a waiver.
+Run the twin .js page through chrome.sh (and --run-script for the candidate),
+then give both output files here. Every off-boundary sample has one legal
+colour, and every exact tie has two. No tolerance or arbitrary colour is used.
+Only Lander may authorize a standard exception for the separate main trial.
+"""
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+RED = '255,0,0,255'
+BLUE = '0,0,255,255'
+
+
+def check(path):
+    data = dict(line.split(' => ', 1) for line in Path(path).read_text().splitlines() if ' => ' in line)
+    assert data.pop('the end') == 'reached'
+    assert len(data) == 192, len(data)
+    ties = unique = 0
+    for key, actual in data.items():
+        offset, x, y = key.split('/')
+        # Inverse of [1 1 offset; 0 1 0], evaluated at device pixel centre.
+        u = Fraction(int(x), 1) + Fraction(1, 2) - (Fraction(int(y), 1) + Fraction(1, 2)) - Fraction(offset)
+        lower = u.numerator // u.denominator
+        if u.denominator == 1:
+            allowed = {RED if lower % 2 == 0 else BLUE, RED if (lower - 1) % 2 == 0 else BLUE}
+            ties += 1
+        else:
+            allowed = {RED if lower % 2 == 0 else BLUE}
+            unique += 1
+        assert actual in allowed, (path, key, actual, allowed, str(u))
+    print(f'{path}: {unique} unique nearest samples + {ties} exact two-neighbour ties, all legal')
+
+
+if __name__ == '__main__':
+    assert len(sys.argv) >= 2, __doc__
+    for name in sys.argv[1:]:
+        check(name)

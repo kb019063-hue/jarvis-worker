@@ -47,6 +47,11 @@ TEST(canvas_patterns_have_their_interface) {
     assert(pattern->transform.f == -std::numeric_limits<float>::max());
     js.eval("p.setTransform({a:1e300});");
     assert(pattern->transform.a == std::numeric_limits<float>::max());
+    js.eval("var edge=fresh();edge.imageSmoothingEnabled=false;edge.fillStyle=p;p.setTransform({a:-Infinity});edge.fillRect(0,0,8,8);");
+    assert(js.eval("Array.prototype.join.call(edge.getImageData(0,0,1,1).data,',')").to_string() == "255,0,0,255");
+    js.eval("edge.clearRect(0,0,8,8);p.setTransform({a:NaN});edge.fillRect(0,0,8,8);");
+    assert(js.eval("edge.getImageData(0,0,1,1).data[3]").to_number() == 0);
+    js.eval("edge=null;");
     js.eval("p.setTransform({a:2,d:3,e:4,f:5});");
     for (const char* init : {"2", "'x'", "true", "Symbol()", "{a:1,m11:2}", "{e:2,m41:3}", "{a:Symbol()}"}) {
         assert(js.eval(std::string("thrown(function(){p.setTransform(") + init + ");})==='TypeError'").is_truthy());

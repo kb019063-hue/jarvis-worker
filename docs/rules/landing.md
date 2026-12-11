@@ -190,8 +190,10 @@ written into a note in #N or on the board before the turn ends.**
    board; **`tools/watch/watch.sh gate W`** (the gate, below: `land` and
    `once` open it by themselves, the watch's own pull request is merged
    by hand and needs this, while the status still says ON);
-   `tools/watch/watch.sh off "…"`;
-   `gh pr merge W --merge --match-head-commit FULLSHA`; then `main`'s
+   `tools/watch/watch.sh off "…"`; the merge that `gate W` printed
+   (`gh pr merge W --merge --match-head-commit FULLSHA --body-file …`:
+   the text is the tool's, #W's title first, then what you wrote in
+   `$STATE/mergebody.txt`); then `main`'s
    tree is compared with the head's, and `main`'s own run is read.
 10. The reply to the person: what landed, what went back and why, what
     waits for Lander, and your own mistakes, each by its number.
@@ -217,6 +219,7 @@ the next one.
 | images, fonts, anything loaded | a fixture **the engine reads**: the pull request's own suite has one; a picture or a font it cannot decode asks nothing | the same answer for every case (`0 0` for every image) is the sign that the fixture was not read | for a font: each hint (`opentype`, `otf`, `truetype`, `ttf`, none, a wrong one) and a list of two sources (#995: `format("otf")`) |
 | a function or an interface of the script side | every receiver (the right one, `undefined`, a primitive, a plain object), no argument, a wrong one, too many | the value, its type, what it throws, the property's descriptor, **what it asks of its argument and in which order** (a logging object) | under `timeout`, with the exit status read: an engine that ends is worse than any answer (#943) |
 | what is painted | the picture read back (`--render-png`, a canvas), one picture a case | by the picture, not by the pixel, when `main` has the picture wrong as a whole; by the pixel when it has it right | several sizes and offsets, so that an edge does not sit on a pixel boundary by luck (#975) |
+| what is decided before a page is text (its encoding: a byte order mark, a `meta`, a label) | **a file of bytes a case**, loaded by its `file:` URL in the browser and by its path in the engine: `tools/watch/try.sh --files DIR/NAME` with the pages in `DIR/NAME.d/` (a page given as a string has no bytes and asks nothing: #1024 waited a watch for that) | `characterSet`, the text and an attribute, **what the encoding goes on to decide** (a link's query), the tree (a second parse must leave one of everything), what ran and how often (scripts, handlers, frames) | the bytes both ways (UTF-8 and not), the `meta` at every distance and in every place (the head, the body, after a script, inside what is no markup), and something before it that decides first |
 
 Cases are cut to one thing that is asked (`tools/watch/compare.py` says
 why, and says so when they are cut too wide). `LOST 0` with `mended 0`
@@ -252,7 +255,10 @@ nothing is wrong. What a landing session does:
   last status on the board, for heads that are open, finished and as the
   request names them.
 - **`tools/watch/watch.sh gate W` before the watch's own pull request is
-  merged**, and before `off` (step 9).
+  merged**, and before `off` (step 9). It prints that merge, with a text
+  that begins with #W's title: `between` knows a watch's own pull request
+  by that line, and by the gate's status on its head where the line is
+  missing.
 - **A session lands no pull request of its own** but its watch's: the gate
   stays shut for it. Junco's are Lander's to land, Lander's are carried by
   Junco's watch or come with Lander's own.
@@ -346,7 +352,14 @@ brings is the housekeeping (`full` writes it again for the next lot).
   that is Lander's to say, each time, in #N and in the report (a `td`
   under `all: revert`; `(hover)` with no pointer; on 8 December
   `removeProperty` of a shorthand, which returns the empty string in
-  Chromium and the value it removed here and in jsdom).
+  Chromium and the value it removed here and in jsdom; on 10 December,
+  on the person's word, `emHeightAscent` and `emHeightDescent` of a
+  measured text, which the HTML standard has and Chromium 158 lacks:
+  #1019 made them read-only accessors like the other ten members, and
+  the six lines that changed with that were not counted). **Where it
+  hangs on a reading of a standard and no second browser can be asked,
+  the pull request waits for the person's word**: Lander puts it to the
+  person with a recommendation, and Junco does not take it.
 
 **10 December 2026, three of six candidates lost something their own pages
 had not asked.** Each agent had run `try.sh` on a page of its own and
@@ -471,3 +484,42 @@ hosts. So: **"What a page asks"** (above), a table by the kind of change,
 and step 4 points to it; and a note that sends a pull request back says
 what the change is about as a whole, not only the cases that were lost,
 and asks for a page as wide as that before it comes back.
+
+**10 December 2026, 05:11 to 05:31: a merge that waited nineteen minutes
+for its session.** Junco's `land` opened the gate for #995 and printed the
+merge at 05:11; its session paused there, and when it went on, at 05:31,
+it ran the printed merge without looking at the clock or the board: six
+minutes after its watch's announced hour, with the gate open for that
+head all the while. Nothing had moved (the same head, no merge between,
+`main` got the tree the lot's run had passed on), and Junco said so
+itself, in a correction, before it ended the watch. So: `land` says with
+the merge it prints that it is run **now**, and that after five minutes
+`land` is run again first; `merged N` says `!!` and for how long the
+gate stood open when a merge came later than that. A status cannot be
+taken back once it is posted, so the minutes between the gate and the
+merge are the session's to keep short.
+
+**The same morning: what `between` could not read of Junco's lots.** A
+lot's head is not under any branch once the watch's branch is built
+again, and Junco keeps one `WATCH:` pull request for all its watches, so
+`between` said of #995 that the lot's commit "is not to be had"; and
+`main` after a lot's last member is `main` with the members as they
+were, not the lot's head, which also has what only the watch's own pull
+request brings. `between` asks GitHub for the commit by its whole name
+now, and compares with the lot's last `Lot: merge #N` commit.
+
+**10 December, 22:29 UTC: `!! #1038 … merged by its agent`, of a watch's
+own pull request.** Junco's `between` said it of Lander's #1038, and Junco
+asked instead of claiming. `between` knew a watch's own pull request by
+one thing, the third line of its merge's text (`WATCH:` or `The watch
+of`), and that text was the session's to write: Lander wrote it anew at
+the end of each watch, and at 20:56 it began "The landing session's own
+pull request for the watch of …". The gate had opened for that head 22
+seconds before (run 48645419945), the merge's tree was the head's, and
+every job had passed on it. Now `between` reads what the gate did where
+the text does not say: the status `Lands through a watch` on the head,
+which names the session whose watch landed it and which no session's
+token can post, and the pull request's title. And the text is no longer
+the session's to begin: `gate W` writes it, the title first, and prints
+the merge with it. A head the gate opened for whose merge is neither a
+landing session's nor a watch's own is `!!` with what the gate wrote.

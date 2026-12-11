@@ -11,6 +11,20 @@ namespace litebird {
 
 using namespace selector_detail;
 
+/// The namespace URI of an element, as `@namespace` writes them: HTML,
+/// SVG, MathML, or the URI an element of `Other` carries (empty for one in
+/// no namespace). A compound whose namespace is fixed is matched only
+/// against an element of it.
+std::string_view element_namespace_uri(const Element& element) {
+    switch (element.element_namespace()) {
+        case ElementNamespace::HTML: return "http://www.w3.org/1999/xhtml";
+        case ElementNamespace::SVG: return "http://www.w3.org/2000/svg";
+        case ElementNamespace::MathML: return "http://www.w3.org/1998/Math/MathML";
+        case ElementNamespace::Other: return element.other_namespace_uri();
+    }
+    return {};
+}
+
 namespace {
 
 bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
@@ -63,6 +77,9 @@ struct SelectorParser {
     std::string_view text;
     std::size_t pos{0};
     int depth{0};
+    /// The `@namespace` context of the sheet the selector is part of, when
+    /// it has one; a selector from a script parses without.
+    const SelectorNamespaces* namespaces{nullptr};
 
     bool at_end() const { return pos >= text.size(); }
     char peek(std::size_t ahead = 0) const { return pos + ahead < text.size() ? text[pos + ahead] : '\0'; }
@@ -185,6 +202,12 @@ struct SelectorParser {
     bool parse_list(SelectorList& out, bool relative, char closing, bool allows_pseudo_element = false) {
         if (++depth > 64) return false;
         out.m_relative = relative;
+        // Every list of the selector — the rule's own and the argument of
+        // an `:is()`, `:where()`, `:not()` or `:host()` — is marked when the
+        // sheet it belongs to declares a default namespace, which the host
+        // judgment asks of a functional argument (CSS Namespaces 1 §4, as
+        // the browser answers it).
+        if (namespaces && namespaces->has_default) out.m_parsed_under_default_namespace = true;
         for (;;) {
             Complex complex;
             if (!parse_complex(complex, relative)) return false;
@@ -247,30 +270,89 @@ struct SelectorParser {
         }
     }
 
-    bool parse_compound(Compound& out) {
-        bool any = false;
-        // A namespace before the type: `*|` for any and `|` for none. A
-        // named prefix would have to be declared, and a selector given to a
-        // script has nowhere to declare one, so `svg|a` is an error (it
-        // stops at the bar, below).
-        bool prefixed = false;
-        if (peek() == '*' && peek(1) == '|' && peek(2) != '=' && peek(2) != '|') {
-            pos += 2;
-            prefixed = true;
-        } else if (peek() == '|' && peek(1) != '=' && peek(1) != '|') {
-            ++pos;
-            prefixed = true;
-            out.no_namespace = true;
-        }
-        if (prefixed && peek() != '*' && !starts_identifier()) return false;
+    // The type or universal of a compound whose namespace was written
+    // before it: `*|` for any namespace, `|` for none, `p|` for the sheet's
+    // prefix. Returns false when what follows the bar is neither.
+    bool read_namespaced_type(Compound& out, NamespaceForm form, bool& any) {
         if (peek() == '*') {
             ++pos;
             any = true;
+            out.universal = true;
         } else if (starts_identifier()) {
             if (!read_identifier(out.type)) return false;
             out.type_lower = ascii_lower(out.type);
             out.any_type = false;
             any = true;
+        } else {
+            return false;
+        }
+        out.ns_form = form;
+        return true;
+    }
+
+    bool parse_compound(Compound& out) {
+        if (!parse_compound_parts(out)) return false;
+        // A sheet with a default namespace gates every compound of it: one
+        // whose type part was written bare — or that has no type part at
+        // all — is of the default namespace, whatever else it holds (the
+        // browser's `.c` and `:host(.c)` under a default svg namespace
+        // match no HTML element; CSS Namespaces 1 §4).
+        if (namespaces && namespaces->has_default && out.ns_form == NamespaceForm::none) {
+            out.ns_form = NamespaceForm::uri;
+            out.namespace_uri = namespaces->default_uri;
+        }
+        return true;
+    }
+
+    bool parse_compound_parts(Compound& out) {
+        bool any = false;
+        // A namespace before the type: `*|` for any and `|` for none. A
+        // named prefix has to be declared by the sheet (`@namespace p
+        // url(...)`), and a selector given to a script has nowhere to
+        // declare one, so `svg|a` is an error there (CSS Namespaces 1 §3.1).
+        // A bare type or universal is qualified by the sheet's default
+        // namespace when it declares one (§4) — and the browser gates the
+        // whole compound by it, classes and ids and attributes included:
+        // its `.c` under a default svg namespace matches no HTML element,
+        // which is what the uri form on a typeless compound stands for
+        // here.
+        if (peek() == '*' && peek(1) == '|' && peek(2) != '=' && peek(2) != '|') {
+            pos += 2;
+            if (!read_namespaced_type(out, NamespaceForm::any, any)) return false;
+        } else if (peek() == '|' && peek(1) != '=' && peek(1) != '|') {
+            ++pos;
+            if (!read_namespaced_type(out, NamespaceForm::uri, any)) return false;
+        } else if (starts_identifier()) {
+            std::string name;
+            if (!read_identifier(name)) return false;
+            if (peek() == '|' && peek(1) != '=' && peek(1) != '|') {
+                ++pos;
+                const std::string* found = nullptr;
+                if (namespaces) {
+                    auto it = namespaces->prefixes.find(name);
+                    found = it == namespaces->prefixes.end() ? nullptr : &it->second;
+                }
+                if (!found) return false;
+                if (!read_namespaced_type(out, NamespaceForm::uri, any)) return false;
+                out.namespace_uri = *found;
+            } else {
+                out.type = std::move(name);
+                out.type_lower = ascii_lower(out.type);
+                out.any_type = false;
+                any = true;
+                if (namespaces && namespaces->has_default) {
+                    out.ns_form = NamespaceForm::uri;
+                    out.namespace_uri = namespaces->default_uri;
+                }
+            }
+        } else if (peek() == '*') {
+            ++pos;
+            any = true;
+            out.universal = true;
+            if (namespaces && namespaces->has_default) {
+                out.ns_form = NamespaceForm::uri;
+                out.namespace_uri = namespaces->default_uri;
+            }
         }
         for (;;) {
             char c = peek();
@@ -400,6 +482,12 @@ struct SelectorParser {
             {"link", Pseudo::Link}, {"any-link", Pseudo::Link}, {"hover", Pseudo::Hover}, {"active", Pseudo::Active},
             {"focus", Pseudo::Focus}, {"focus-visible", Pseudo::Focus}, {"focus-within", Pseudo::FocusWithin},
             {"target", Pseudo::Target}, {"defined", Pseudo::Defined},
+            // `:host`: the shadow host, from its own tree (CSS Scoping 1
+            // §3.2). It matches nothing a script query walks — the host is
+            // not in the shadow tree — and the computed cascade asks it of
+            // the host directly (matching_specificity_for_host, below),
+            // where the matcher is built with `host_context`.
+            {"host", Pseudo::Host},
             // States nothing is in here, and the old one-colon pseudo-elements.
             {"visited", Pseudo::Never}, {"indeterminate", Pseudo::Never}, {"default", Pseudo::Never},
             {"in-range", Pseudo::Never}, {"out-of-range", Pseudo::Never}, {"autofill", Pseudo::Never},
@@ -456,8 +544,31 @@ struct SelectorParser {
             out.kind = Pseudo::Lang;
             return parse_lang_range(out.lang_range);
         }
-        if (name == "dir" || name == "host" || name == "host-context" || name == "state") {
-            // `:host` and `:host-context` need a shadow tree this DOM does not
+        if (name == "host") {
+            // `:host( <compound-selector> )`: one compound, and the rule of
+            // anything else is dropped — a list (`:host(.c,.d)`) and a
+            // `:has()` in the argument (`:host(:has(i))`) are no selectors
+            // in the browser, and the sheet keeps no rule of them (the
+            // watch's third take, 10 December). The argument is judged
+            // against the element's own features when the rule matches.
+            out.kind = Pseudo::Host;
+            skip_space();
+            Compound arg;
+            if (!parse_compound(arg)) return false;
+            skip_space();
+            if (peek() != ')') return false;
+            ++pos;
+            for (const auto& part : arg.pseudos) {
+                if (part.kind == Pseudo::Has) return false;
+            }
+            out.list = std::make_shared<SelectorList>();
+            Complex held;
+            held.compounds.push_back(std::move(arg));
+            out.list->m_selectors.push_back(std::move(held));
+            return true;
+        }
+        if (name == "dir" || name == "host-context" || name == "state") {
+            // `:host-context` needs a shadow tree this DOM does not
             // build for matching, `:state` needs custom states, and `:dir()`
             // is a direction question no oracle of this repository asks yet.
             // They stay "never matches", honestly.
@@ -511,9 +622,11 @@ struct SelectorParser {
     }
 };
 
-bool SelectorList::parse(std::string_view text, SelectorList& out) {
+bool SelectorList::parse(std::string_view text, SelectorList& out, const SelectorNamespaces* namespaces) {
     out.m_selectors.clear();
+    out.m_parsed_under_default_namespace = namespaces && namespaces->has_default;
     SelectorParser parser{text};
+    parser.namespaces = namespaces;
     return parser.parse_list(out, false, '\0') && !out.m_selectors.empty();
 }
 
@@ -546,6 +659,7 @@ std::string serialize_selector_attribute_values(std::string_view text) {
 
         SelectorParser p{text, i + 1};
         p.skip_space();
+        const std::size_t name_start = p.pos;
         std::string name;
         if (p.peek() == '*' && p.peek(1) == '|') {
             p.pos += 2;
@@ -561,22 +675,44 @@ std::string serialize_selector_attribute_values(std::string_view text) {
                 if (!p.read_identifier(name)) { ++i; continue; }
             }
         }
+        const std::size_t name_end = p.pos;
         p.skip_space();
+        if (p.peek() == ']') {
+            // A presence test has no matcher or value: `[ data-x ]` is `[data-x]`.
+            out.append(text.substr(copied, i - copied));
+            out += '[';
+            out.append(text.substr(name_start, name_end - name_start));
+            out += ']';
+            copied = p.pos + 1;
+            i = copied;
+            continue;
+        }
+        const std::size_t matcher_start = p.pos;
         if (p.peek() == '=') ++p.pos;
         else if ((p.peek() == '~' || p.peek() == '|' || p.peek() == '^' ||
                   p.peek() == '$' || p.peek() == '*') && p.peek(1) == '=') p.pos += 2;
         else { ++i; continue; }
+        const std::size_t matcher_end = p.pos;
         p.skip_space();
-        const std::size_t start = p.pos;
         std::string value;
         bool ok = (p.peek() == '"' || p.peek() == '\'') ? p.read_string(value) : p.read_identifier(value);
         if (!ok) { ++i; continue; }
-        const std::size_t end = p.pos;
         p.skip_space();
-        if ((p.peek() | 0x20) == 'i' || (p.peek() | 0x20) == 's') { ++p.pos; p.skip_space(); }
+        char flag = 0;
+        if ((p.peek() | 0x20) == 'i' || (p.peek() | 0x20) == 's') {
+            flag = static_cast<char>(p.peek() | 0x20);
+            ++p.pos;
+            p.skip_space();
+        }
         if (p.peek() != ']') { ++i; continue; }
 
-        out.append(text.substr(copied, start - copied));
+        // CSSOM serialises the parsed selector, not the characters written:
+        // no space inside the brackets, the name and the matcher as written,
+        // the value as a quoted string, and a flag after one space.
+        out.append(text.substr(copied, i - copied));
+        out += '[';
+        out.append(text.substr(name_start, name_end - name_start));
+        out.append(text.substr(matcher_start, matcher_end - matcher_start));
         out += '"';
         static const char hex[] = "0123456789abcdef";
         for (unsigned char c : value) {
@@ -592,8 +728,10 @@ std::string serialize_selector_attribute_values(std::string_view text) {
             }
         }
         out += '"';
-        copied = end;
-        i = p.pos + 1;
+        if (flag) { out += ' '; out += flag; }
+        out += ']';
+        copied = p.pos + 1;
+        i = copied;
     }
     out.append(text.substr(copied));
     return out;
@@ -789,6 +927,12 @@ bool language_range_matches(std::string_view range_lower, std::string_view lang_
 
 struct SelectorMatcher {
     const Node* scope;
+    /// Whether a `:host` pseudo-class may match: true only for the host
+    /// matcher `matching_specificity_for_host` builds, where the caller has
+    /// established that the sheet belongs to the element's own shadow tree.
+    /// A script query walks a tree the host is not in, so it never matches
+    /// there — and `:host` in a document's sheet styles nothing.
+    bool host_context{false};
 
     bool match_list(const SelectorList& list, const Element& element) const {
         for (const auto& complex : list.m_selectors) {
@@ -861,8 +1005,8 @@ struct SelectorMatcher {
     }
 
     bool match_compound(const Compound& compound, const Element& element, bool skip_pseudo_element = false) const {
-        if (compound.no_namespace &&
-            (element.element_namespace() != ElementNamespace::Other || !element.other_namespace_uri().empty())) {
+        if (compound.ns_form == NamespaceForm::uri &&
+            element_namespace_uri(element) != compound.namespace_uri) {
             return false;
         }
         if (!compound.any_type) {
@@ -1005,6 +1149,7 @@ struct SelectorMatcher {
                 if (!element_language(element, lang)) return false;
                 return language_range_matches(part.lang_range, lang);
             }
+            case Pseudo::Host: return host_context;
             case Pseudo::Never: return false;
         }
         return false;
@@ -1088,6 +1233,129 @@ long SelectorList::matching_specificity(const Element& element, const Node* scop
     long most = -1;
     for (const auto& complex : m_selectors) {
         if (!matcher.match_complex(complex, complex.compounds.size() - 1, element, nullptr)) continue;
+        most = std::max(most, SelectorSpecificity::of_complex(complex));
+    }
+    return most;
+}
+
+// The host-context judgment of one compound (CSS Scoping 1 §3.2, as the
+// browser answers it — the watch's third take, 10 December, asked for the
+// rule and not the list): a compound can be about the host only through
+// `:host`-family parts and through an `:is()`, `:where()` or `:not()` whose
+// qualifying branches are judged the same way, branch by branch. A type, a
+// universal (`*` is a part of the compound like any other), a class, an id,
+// an attribute, any other pseudo-class and any pseudo-element is not a
+// question about the host — the host has no features in its own tree for it
+// to ask — and neither is a `:has()`. Returns 0 when the compound is not a
+// question, 1 when it is and answers no, 2 when it is and answers yes; a
+// compound answers yes only when every part of it does, and `names` is true
+// when a `:host`-family part anywhere under it has its own argument match
+// the element's own features.
+/// Whether a `:host`-family part stands anywhere under the list — the
+/// question the default-namespace refusal asks of a functional argument.
+bool list_names_host(const SelectorList& list) {
+    for (const auto& complex : list.m_selectors) {
+        for (const auto& compound : complex.compounds) {
+            for (const auto& pseudo : compound.pseudos) {
+                if (pseudo.kind == selector_detail::Pseudo::Host) return true;
+                if ((pseudo.kind == selector_detail::Pseudo::Is ||
+                     pseudo.kind == selector_detail::Pseudo::Not) &&
+                    pseudo.list && list_names_host(*pseudo.list)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+int SelectorList::host_question_compound(const selector_detail::Compound& compound,
+                                         const Element& element, bool& names) {
+    if (!compound.pseudo_element.empty()) return 0;
+    if (!compound.any_type || compound.universal || !compound.ids.empty() ||
+        !compound.classes.empty() || !compound.attributes.empty()) {
+        return 0;
+    }
+    // The sheet's default namespace gates the compound (CSS Namespaces 1
+    // §4, as the browser answers it): one written bare — type or no type —
+    // is of that namespace, and the host is not of it, so `:is(:host)`
+    // under a default svg namespace asks nothing about the host at all.
+    // The one exempt is the compound whose own part is `:host` or
+    // `:host(...)`: it is not of the sheet's tree, and the browser styles
+    // through it under any default namespace (the watch's fourth probe —
+    // its `:host` and `:host:host` style where its `:is(:host)` does not).
+    if (compound.ns_form == NamespaceForm::uri &&
+        element_namespace_uri(element) != compound.namespace_uri &&
+        std::none_of(compound.pseudos.begin(), compound.pseudos.end(),
+                     [](const PseudoPart& part) { return part.kind == Pseudo::Host; })) {
+        return 0;
+    }
+    int answer = 2;
+    for (const auto& pseudo : compound.pseudos) {
+        if (pseudo.kind == selector_detail::Pseudo::Host) {
+            // The family's argument is judged against the element's own
+            // features — the one place the host's classes and type are
+            // visible, which is what `:host(.c)` and `:host(x-a)` are for.
+            if (pseudo.list && !pseudo.list->matches(element)) {
+                answer = 1;
+            } else {
+                names = true;
+            }
+        } else if (pseudo.kind == selector_detail::Pseudo::Is ||
+                   pseudo.kind == selector_detail::Pseudo::Not) {
+            if (!pseudo.list) return 0;
+            // A sheet with a default namespace refuses `:host` inside a
+            // functional argument — its `:is(:host)` styles nothing even
+            // where the host is of the default namespace, the one place the
+            // gate would pass it (the watch's fifth page, Chromium 158).
+            if (pseudo.list->m_parsed_under_default_namespace &&
+                list_names_host(*pseudo.list)) {
+                return 0;
+            }
+            const int branch = host_question(*pseudo.list, element, names);
+            if (branch == 0) return 0;
+            const bool yes = pseudo.kind == selector_detail::Pseudo::Not ? branch == 1 : branch == 2;
+            if (!yes) answer = 1;
+        } else {
+            return 0;
+        }
+    }
+    return answer;
+}
+
+int SelectorList::host_question(const SelectorList& list, const Element& element, bool& names) {
+    // A branch that is not about the host is not itself a question and does
+    // not disqualify the list — `:is(:host, .inner)` matches through its
+    // `:host` branch, where `:is(:host(.nomatch), .inner)`, with no branch
+    // answering yes, answers no — but a list with no question in it is no
+    // question, which is what refuses `:is(*)` and, beside a `:host`, a
+    // `:not(.z)` whose every branch is a feature question the host cannot
+    // be asked.
+    int best = 1;
+    bool any_question = false;
+    for (const auto& complex : list.m_selectors) {
+        if (!complex.combinators.empty() || complex.compounds.size() != 1) continue;
+        const int one = host_question_compound(complex.compounds[0], element, names);
+        if (one == 0) continue;
+        any_question = true;
+        if (one == 2) best = 2;
+    }
+    return any_question ? best : 0;
+}
+
+long SelectorList::matching_specificity_for_host(const Element& element) const {
+    // CSS Scoping 1 §3.2: a `:host` rule of the shadow tree styles the host
+    // element. `:host` is the subject of its selector and the grammar gives
+    // it no combinators, so the one compound must name the host — the
+    // judgment above, with at least one family part answering yes. §3.1:
+    // the specificity of `:host()` is that of a pseudo-class plus its
+    // argument, which is what the static count of the compound packs — the
+    // pseudo-class is one class, the argument is in `PseudoPart::list`.
+    long most = -1;
+    for (const auto& complex : m_selectors) {
+        if (!complex.combinators.empty() || complex.compounds.size() != 1) continue;
+        bool names = false;
+        if (host_question_compound(complex.compounds[0], element, names) != 2 || !names) continue;
         most = std::max(most, SelectorSpecificity::of_complex(complex));
     }
     return most;

@@ -530,7 +530,8 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
             pending_collapsed_space = false;
             pending_space_width = 0.0f;
             line_width += font.measure_text(word, style.font_size, style.font_weight,
-                                            style.font_family, italic, kerning);
+                                            style.font_family, italic, kerning, 5, true, false,
+                                            style.ligature_flags());
             line_has_content = true;
             word.clear();
         };
@@ -1111,10 +1112,12 @@ void LayoutBox::layout_table(float containing_width) {
         if (!size_known) total = grid_width();
     }
 
-    // 4c. Captions are block-level children: full grid width, stacked above or
-    //     below the grid. An explicitly sized caption that is wider than the
-    //     grid widens the table box (the grid keeps its width and stays
-    //     left-aligned; the cells do not stretch).
+    // 4c. Captions are block-level children stacked above or below the grid
+    //     (CSS 2.1 §17.4). In automatic layout, an explicitly sized caption
+    //     wider than the grid grows the columns proportionally, as Chromium
+    //     does. CSS 2.1 leaves automatic table layout to the user agent; using
+    //     existing column widths as weights keeps their relative sizing and
+    //     lets the usual span and direction logic place the grid.
     float caption_extent = total;
     for (const auto* caps_ptr : {&top_captions, &bottom_captions}) {
         for (const auto& cap : *caps_ptr) {
@@ -1123,6 +1126,24 @@ void LayoutBox::layout_table(float containing_width) {
             const float cap_w = cs.width + horizontal_spacing(*cap) +
                                 cs.margin.left + cs.margin.right;
             caption_extent = std::max(caption_extent, cap_w);
+        }
+    }
+    const float grid_extent_before_caption = grid_width();
+    const bool automatic_caption_widens_grid =
+        s.table_layout != TableLayout::Fixed &&
+        caption_extent > grid_extent_before_caption;
+    if (automatic_caption_widens_grid) {
+        const float spacing_extent = spacing_x * static_cast<float>(column_count + 1);
+        const float target_columns_extent = std::max(0.0f, caption_extent - spacing_extent);
+        float columns_extent = 0.0f;
+        for (const float width : column_widths) columns_extent += width;
+        if (columns_extent > 0.0f) {
+            const float scale = target_columns_extent / columns_extent;
+            for (float& width : column_widths) width *= scale;
+        } else if (!column_widths.empty()) {
+            const float share = target_columns_extent /
+                                static_cast<float>(column_widths.size());
+            std::fill(column_widths.begin(), column_widths.end(), share);
         }
     }
     total = caption_extent;
@@ -1144,11 +1165,11 @@ void LayoutBox::layout_table(float containing_width) {
 
     // 5. Lay the cells out with the width of the columns they span. Cells go
     //
-    // Fixed layout reads the first row once (CSS 2.1 17.5.2.1): a later cell's
-    // own width must not resize its column, so the cell hugs the column it
-    // was given instead of the width it asked for.
-    if (s.table_layout == TableLayout::Fixed) {
-        for (const auto& entry : placed) {
+    // Fixed-layout cells have always used their assigned column spans. In
+    // automatic layout, an explicit caption may just have expanded those
+    // spans; do not clamp the cells back to their original specified widths.
+    for (const auto& entry : placed) {
+        if (s.table_layout == TableLayout::Fixed || automatic_caption_widens_grid) {
             entry.box->ignore_own_width = true;
         }
     }

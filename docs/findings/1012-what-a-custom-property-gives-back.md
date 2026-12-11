@@ -2,7 +2,7 @@
 
 ## What was measured
 
-The fourteenth differential, `make diff-vars`: 200 pages, 37 questions, **2,981 graded
+The fourteenth differential, `make diff-vars`: 200 pages, 43 questions, **2,981 graded
 answers**, of which **2,068** disagreed on the build before this phase and **0** after.
 Both references (jsdom 31.0.0 and Chromium 158.0.0) agree with each other on every one of
 them, so there is no expectation to record and nothing to re-record.
@@ -69,6 +69,24 @@ substituted token list does not merge with what follows it — `calc(1px + var(-
 `--a: 1` is invalid (the browser inherits 16px) rather than `1px`, and a custom property
 written back keeps the tokens apart with `/**/` (`var(--a)px` reads `7px/**/px`). The corpus
 asks all three.
+
+## The fourth trial: the merge with `main`
+
+The row went to two agents in turn (#1010, #1012) and #1010 landed first, so this branch
+merged `main` (`c215a2e8`) and kept what it still mends. The merge itself was the fourth
+trial, and its causes were the two implementations meeting:
+
+| answers | question | was, at the merge | now |
+| ---: | :--- | :--- | :--- |
+| 67 | `quoted-var` | `"var(--a)"` read back `"7px"`: the substitution inside a string | the string, as written |
+| — | `%` beside a token | `10px/**/%` and `e3/**/%`: a separator where no token would merge, because the test read one character | `10px%` and `e3%`, and `10/**/%` after a number |
+| 4 | a sign before a number | `margin-left: var(--a)var(--b)` with `--a: +` and `--b: 88px` read `88px` | `0px`: `+ 88px` is no value, and in a `calc()` no separator at all |
+| 6 | an empty substitution | `--x: 1 var(--a)` under `--a: ;` read `1` | `1 `, and two empty references one space |
+
+`main`'s two substitution functions are calls into this lane's `substitute_vars` now, so the
+file has one substitution rather than two. At the merge, the landing session's pages read
+**LOST 0 on both** — `var` 3,628 differing on `main` and 2,588 with this branch (1,040
+mended), `var2` 6,609 and 6,157 (452 mended) — and the corpus 0 of 2,981.
 
 ## The lesson
 

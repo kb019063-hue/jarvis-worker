@@ -18,7 +18,7 @@ measured.
 ## The oracle
 
 `make diff-vars` — the fourteenth differential, and the third that asks what a declaration
-gives **back**. `tools/computed/vars_corpus.py` holds 37 questions, two fields each: a
+gives **back**. `tools/computed/vars_corpus.py` holds 43 questions, two fields each: a
 custom property read with `getPropertyValue('--name')`, and the longhand it was written
 into read with `getComputedStyle`. Every question builds its own element, so no answer
 depends on another's declaration.
@@ -38,6 +38,9 @@ depends on another's declaration.
 | `empty-in-a-calc`, `empty-in-a-calc-margin` | an empty `--a` inside `calc()` leaves `calc( + 1px)`: invalid, so `16px` on the inherited property and `0px` on the other |
 | `hash-token`, `calc-dimension` | `#var(--a)` is a hash token and `calc(1var(--a))` a `calc()` that does not parse: a custom property keeps both as written |
 | `paste-token`, `paste-twice`, `paste-in-a-calc` | tokens do not merge across a substitution: `var(--a)px` is `7px/**/px`, and `calc(1px + var(--a)px)` is invalid |
+| `empty-leaves-a-space`, `two-empties-keep-a-space` | a substitution that gives nothing leaves the whitespace where it was: `--a: ; --x: 1 var(--a)` is `1 `, and two empty references one space |
+| `percent-after-a-name`, `percent-after-a-number` | a spliced token is a token of its own: `%` beside a name or a dimension stays apart (`e3%`, `10px%`), and beside a number makes a percentage (`10/**/%`) |
+| `sign-before-a-number`, `sign-in-a-calc` | a `+` left by a substitution before a number is no sign attached to it: `margin-left: var(--a)var(--b)` with `--a: +` is no value, and inside a `calc()` the missing whitespace refuses the declaration |
 | `in-a-shorthand`, `in-a-font`, `in-a-calc`, `invalid-value` | `margin: var(--m)` with a two-component `--m`, `font: var(--f)`, `calc(var(--x) * 2)`, a value the grammar will not take |
 | `cycle`, `unsettled-important` | `--a: var(--b); --b: var(--a)`, and an `!important` on one side of a pair |
 
@@ -51,8 +54,9 @@ hold it must move, and nothing else may.
 The first run, against the build before this phase, measured **2,068 of 2,981
 disagreements** — all 20 read questions, worst `in-an-attribute` (117),
 `undefined-no-fallback` (116) and `same-element` (113). (Those counts are the run of the
-23 questions the lane began with; the two below were added afterwards, and the number of
-answers a page asks is drawn before the questions are, so the total is 2,981 either way.)
+23 questions the lane began with; the two below were added afterwards, then five after the
+second send-back and six after the merge, and the number of answers a page asks is drawn
+before the questions are, so the total is 2,981 either way.)
 
 ## What was wrong
 
@@ -184,6 +188,48 @@ would lex as one token, and the substitution keeps the tokens apart there: a spa
 value that is going to be parsed, and — what both references do for a custom property's
 token stream — a comment, so `--x: var(--a)px` reads `7px/**/px` and `var(--a)var(--b)`
 `7px/**/2px`. A space written by the author is kept as it is (`var(--a) px` is `7px px`).
+
+## The merge with `main`: the two implementations, one
+
+The row was given to two agents in turn (#1010, #1012), and the landing session's rule was
+that the first of the two that holds with nothing lost on `var` and `var2` lands and the
+other merges `main` after it. #1010 landed first (merge `10e357f`, and its own send-backs
+fixed the same three shapes this page found, from the same two pages). This branch is the
+second, so it merged `main` (`c215a2e8`) and kept what it still mends.
+
+The merge was not mechanical: both branches had written a substitution, and two of them in
+one file is two answers. `main`'s `substitute_var_functions` and `substituted_declared_text`
+are now calls into `substitute_vars` — one substitution for the whole file — which is the
+token-aware one this lane built and measured. What the merge itself cost, found by running
+the pages and the corpus at the merge:
+
+- **`"var(--a)"` is one string.** `main`'s substitution read the letters inside it and gave
+  `"7px"`; the token-aware one does not, so a string is a string (found by `quoted-var`,
+  67 of 2,981 answers of the corpus at the merge).
+- **`%` is a token of its own** after a name or a dimension: the merge inserted a comment
+  between `10px` and `%` (`--a: 10px; --x: var(--a)%` is `10px%`, not `10px/**/%`), and
+  `e3` + `%` was read as a number because the test looked at the last character alone. What
+  is looked at is the last **token**: a number joins a `%`, a name and a dimension do not.
+- **A `+` before a number** is a sign written apart. `margin-left: var(--a)var(--b, 2px)`
+  with `--a: +` wrote `+88px` — one number — where the tokens are `+` and `88px` and the
+  declaration is invalid (`0px`). A space keeps them two tokens. Inside a `calc()` the sign
+  is an operator already and the missing whitespace is what refuses the declaration, so
+  there no separator is inserted: `calc(1px +var(--a))` stays invalid, as Chromium has it.
+- **The whitespace a substitution leaves stays.** `--a: ; --x: 1 var(--a)` is `1 `, and
+  `--x: var(--a) var(--a)` one space, in Chromium 158; the engine trimmed a custom
+  property's computed value and answered `1` and the empty string. The declaration's own
+  leading and trailing whitespace is trimmed where it is parsed, and nothing after.
+
+At the merge, against `main` `c215a2e8` and the window the harness sets up:
+
+| page | lines | `main` differs | with this branch | mended | LOST |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `var` | 30,297 | 3,628 | 2,588 | 1,040 | **0** |
+| `var2` | 28,081 | 6,609 | 6,157 | 452 | **0** |
+
+The corpus at the merge: 200 pages, 2,981 graded answers, **0 disagreements**, 0 excluded;
+mutation 200 of 200 moved; self-test 5 of 5; `diff-computed` 2 (row 962's `transition`),
+`diff-values` 200, `diff-style-api` 0 and `diff-declarations` 0, every ledger exact.
 
 ## Files
 

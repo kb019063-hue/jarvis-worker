@@ -30,7 +30,9 @@ JsValue require_object(const JsValue& value, const char* where) {
 
 std::vector<JsValue> array_like_to_vector(const JsValue& value) {
     if (value.is_nullish()) return {};
-    if (value.is_array()) {
+    if (value.is_array() &&
+        (!value.object_val ||
+         (!value.object_val->exotic && value.object_val->klass != ObjectClass::Arguments))) {
         // CreateListFromArrayLike reads every place, holes included, as undefined.
         return value.array_snapshot();
     }
@@ -271,7 +273,11 @@ JsValue descriptor_for(const JsValue& object, const std::string& key) {
         }
     }
     if (cell && cell->is_array) {
-        if (key == "length") {
+        // An arguments object's own `length` is an ordinary data property, the
+        // entry's value as it was written (§10.4.4.1), and a deleted one is
+        // no own property at all, so the count is not described for it.
+        const bool arguments_length = cell->klass == ObjectClass::Arguments;
+        if (key == "length" && (!arguments_length || cell->properties.find("length") != cell->properties.end())) {
             // The count, with the attributes the descriptor gave it: a
             // `{ writable: false }` definition is in the map, and the map is
             // what has the answer (finding 253).
@@ -280,7 +286,8 @@ JsValue descriptor_for(const JsValue& object, const std::string& key) {
             // elements (Phase 288), so the elements are not the count.
             auto length_entry = cell->properties.find("length");
             if (length_entry != cell->properties.end()) {
-                return data(JsValue::make_number(js_to_number(length_entry->second)),
+                return data(arguments_length ? length_entry->second
+                                             : JsValue::make_number(js_to_number(length_entry->second)),
                             (length_entry->flags & PropertyMap::Writable) != 0,
                             (length_entry->flags & PropertyMap::Enumerable) != 0,
                             (length_entry->flags & PropertyMap::Configurable) != 0);
@@ -646,7 +653,10 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
         return define_array_index_descriptor(object, key, own_index, parsed, should_throw);
     }
 
-    const bool array_length = cell && cell->is_array && key == "length";
+    // An arguments object's `length` is an ordinary property (§10.4.4.1): a
+    // definition of it is the ordinary one, which keeps the attributes it
+    // does not name.
+    const bool array_length = cell && cell->is_array && cell->klass != ObjectClass::Arguments && key == "length";
     bool has_requested_length = false;
     size_t requested_length = 0;
 
@@ -2406,7 +2416,21 @@ void install_object_builtins(JsIntrinsics& realm) {
                                     {"hasInstance", "@@hasInstance"},
                                     {"toPrimitive", "@@toPrimitive"},
                                     {"toStringTag", "@@toStringTag"},
-                                    {"unscopables", "@@unscopables"}}) {
+                                    {"unscopables", "@@unscopables"},
+                                    // ES2026 explicit resource management: the
+                                    // names a `using` declaration looks a
+                                    // disposer up by. `using` is not parsed
+                                    // here, so nothing reads them yet, but they
+                                    // are well-known symbols with fixed
+                                    // attributes either way (§6.1.5.1): not
+                                    // writable, not enumerable, not
+                                    // configurable. `0` is exactly those three
+                                    // (Writable, Enumerable and Configurable are
+                                    // the whole of PropertyMap's flags), so the
+                                    // property cannot afterwards be replaced or
+                                    // deleted, as the standard requires.
+                                    {"dispose", "@@dispose"},
+                                    {"asyncDispose", "@@asyncDispose"}}) {
         symbol_ctor.define_property(name, js_symbol_for_key(key, std::string("Symbol.") + name), 0);
     }
     js_define_method(symbol_ctor, "for", 1, [](Args args) {

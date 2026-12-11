@@ -931,6 +931,15 @@ JsValue js_call(const JsValue& fn, const JsValue& this_val, const std::vector<Js
 
 bool js_is_constructor(const JsValue& value) {
     if (!value.is_function()) return false;
+    // §10.2.3: a bound function is a constructor exactly when its target is
+    // one, and it is the only function whose answer is another function's.
+    // Asked here first, because the payload below answers for the bound
+    // wrapper itself -- a native function -- and would say yes to a bound
+    // arrow, which has no [[Construct]] at all. `bind` keeps the target for
+    // `instanceof` (Extra::bound_target), so it is there to ask.
+    if (value.has_bound_target()) {
+        return js_is_constructor(value.bound_target());
+    }
     const JsValue::FunctionData* fd = value.function_data();
     if (fd && fd->node) return fd->is_constructor;
     // A built-in is taken to be a constructor unless it is marked otherwise.
@@ -1817,7 +1826,13 @@ void visit_elements(const JsValue& array, const std::function<bool(const JsValue
     // written to holds no elements (Phase 288) and still yields them. It is
     // asked again each step, because `visit` runs script and the array can
     // grow underneath it -- `for (x of a) a.push(4)` sees the 4.
-    for (size_t i = 0; i < static_cast<size_t>(js_to_number(array.get_property("length"))); ++i) {
+    // ToLength of the length, asked each step (see above): a negative or NaN
+    // length, which an arguments object can hold, is no place at all.
+    const auto length_now = [&array]() -> size_t {
+        const double declared = js_to_number(array.get_property("length"));
+        return declared > 0 ? static_cast<size_t>(std::min(declared, 9007199254740991.0)) : 0;
+    };
+    for (size_t i = 0; i < length_now(); ++i) {
         // The array iterator reads every place, so a hole is yielded too:
         // `[...a]` and `for (x of a)` see a value there. It is what `a[i]`
         // reads, which is `undefined` unless the index has an accessor of
@@ -1934,12 +1949,35 @@ bool holds_installed_next(const JsObject* proto, const JsValue& installed) {
            it->second.is_function() && it->second.identity() == installed.identity();
 }
 
+/// Whether a value whose `Symbol.iterator` is the installed one may be walked
+/// by reading its places directly.
+///
+/// Every array may; a **mapped** `arguments` object may not. It is an Array
+/// exotic with dense elements (`make_arguments_object` builds it with
+/// `make_array`) and it carries the installed `@@iterator`, so both tests below
+/// pass for it — but a place that is mapped onto a parameter is not the
+/// element, it is the environment binding (Phase 950), and the dense copy is a
+/// snapshot taken when the call was entered. A loop that reads the snapshot
+/// answers the parameter's first value however often the body writes it:
+///
+///     (function (a, b) { for (var v of arguments) { if (v === 1) b = 9;
+///                         log(v) } })(1, 2)      Node v22.22.3: 1, 9; here: 1, 2
+///
+/// The installed `next` reads the place by name (`receiver.get_property`), and
+/// a name read goes through `MappedArguments::get`, so the protocol is what
+/// asks the binding. test262's `for-of/arguments-mapped-*` are that shape.
+bool reads_places_directly(const JsValue& value) {
+    if (!value.is_array()) return value.type == JsType::String;
+    const JsObject* cell = value.object_val.get();
+    return !(cell && cell->klass == ObjectClass::Arguments && cell->exotic);
+}
+
 /// The second question, for a value the first one could not answer without
 /// running script: `method` is what the lookup found for it.
 bool method_is_installed(const JsValue& value, const JsValue& method) {
     if (!method.is_function()) return false;
     const JsIntrinsics& realm = JsIntrinsics::get();
-    if (value.is_array()) {
+    if (value.is_array() && reads_places_directly(value)) {
         return method.identity() == realm.array_iterator_method.identity() &&
                holds_installed_next(realm.array_iterator_proto, realm.array_iterator_next);
     }
@@ -1978,6 +2016,9 @@ bool js_iterates_as_builtin(const JsValue& value) {
                holds_installed_next(realm.string_iterator_proto, realm.string_iterator_next);
     }
     if (!value.is_array()) return false;
+    // A mapped `arguments` object has the installed method and must still be
+    // walked by it: its places are its parameters, not its elements.
+    if (!reads_places_directly(value)) return false;
     // The lookup an array's `Symbol.iterator` would take, step by step, given
     // up at the first thing that is not the plain case: a host object, a
     // property of the array's own by that name (found without running it), or

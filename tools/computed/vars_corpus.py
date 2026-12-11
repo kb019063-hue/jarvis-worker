@@ -156,6 +156,27 @@ READS: list[tuple[str, str]] = [
     ("paste-in-a-calc", "var e = mk(); e.style.setProperty('--a', '1');"
                         " e.style.setProperty('font-size', 'calc(1px + var(--a)px)');"
                         " return comp(e, 'font-size');"),
+    # A substitution that gives nothing leaves the tokens around it where they
+    # were: the space written between two references is part of the stream
+    # (`1 `, and one space between two empty ones), and what a substitution
+    # brings is a token of its own -- `%` stays apart from a name and joins a
+    # number, and a `+` before a number is no number.
+    ("empty-leaves-a-space", "var e = mk(); e.setAttribute('style', '--a: ; --x: 1 var(--a)');"
+                             " return comp(e, '--x');"),
+    ("two-empties-keep-a-space", "var e = mk();"
+                                 " e.setAttribute('style', '--a: ; --x: var(--a) var(--a)');"
+                                 " return comp(e, '--x');"),
+    ("percent-after-a-name", "var e = mk(); e.style.setProperty('--a', 'e3');"
+                             " e.style.setProperty('--x', 'var(--a)%'); return comp(e, '--x');"),
+    ("percent-after-a-number", "var e = mk(); e.style.setProperty('--a', '10');"
+                               " e.style.setProperty('--x', 'var(--a)%'); return comp(e, '--x');"),
+    ("sign-before-a-number", "var e = mk(); e.style.setProperty('--a', '+');"
+                             " e.style.setProperty('--b', '2px');"
+                             " e.style.setProperty('margin-left', 'var(--a)var(--b)');"
+                             " return comp(e, 'margin-left');"),
+    ("sign-in-a-calc", "var e = mk(); e.style.setProperty('--a', V + '3px');"
+                       " e.style.setProperty('margin-left', 'calc(1px +var(--a))');"
+                       " return comp(e, 'margin-left');"),
     ("upper-var", "var e = mk(); e.style.setProperty('--a', V);"
                   " e.style.setProperty('--x', 'VAR(--a)'); return comp(e, '--x');"),
     ("upper-name", "var e = mk(); e.style.setProperty('--a', V);"

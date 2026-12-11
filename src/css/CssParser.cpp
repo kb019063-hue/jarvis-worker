@@ -239,6 +239,8 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
                                  "space round", "round space"}) {
             values["background-repeat"].insert(pair);
         }
+        // CSS Masking uses the same <repeat-style> grammar as backgrounds.
+        values["mask-repeat"] = values["background-repeat"];
         add("background-attachment", {"scroll", "fixed", "local"});
         add("background-clip", {"border-box", "padding-box", "content-box", "text"});
         add("background-origin", {"border-box", "padding-box", "content-box"});
@@ -269,11 +271,48 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     }();
 
     const std::string name = ascii_lower(css_trim_view(property));
+    if (name == "font-variant-ligatures") {
+        const std::string lower = ascii_lower(css_trim_view(value));
+        if (lower.empty()) return false;
+        if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
+            return true;
+        }
+        if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+        if (lower == "normal" || lower == "none") return true;
+        bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
+        std::size_t i = 0, count = 0;
+        while (i < lower.size()) {
+            while (i < lower.size() && css_is_space(lower[i])) ++i;
+            if (i >= lower.size()) break;
+            std::size_t j = i;
+            while (j < lower.size() && !css_is_space(lower[j])) ++j;
+            const std::string_view tok = std::string_view(lower).substr(i, j - i);
+            i = j;
+            ++count;
+            if (tok == "common-ligatures" || tok == "no-common-ligatures") {
+                if (seen_common) return false;
+                seen_common = true;
+            } else if (tok == "discretionary-ligatures" || tok == "no-discretionary-ligatures") {
+                if (seen_disc) return false;
+                seen_disc = true;
+            } else if (tok == "historical-ligatures" || tok == "no-historical-ligatures") {
+                if (seen_hist) return false;
+                seen_hist = true;
+            } else if (tok == "contextual" || tok == "no-contextual") {
+                if (seen_ctx) return false;
+                seen_ctx = true;
+            } else {
+                return false;
+            }
+        }
+        return count > 0;
+    }
     const auto found = s_keyword_values.find(name);
     if (found == s_keyword_values.end()) return true;
 
     const std::string lower = ascii_lower(css_trim_view(value));
     if (lower.empty()) return false;
+
     if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
         return true;
     }
@@ -308,9 +347,12 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     // §3.8): every entry is a keyword of its own, and an empty entry is
     // invalid.
     if (name == "background-clip" || name == "background-origin" ||
-        name == "background-repeat" || name == "background-attachment") {
+        name == "background-repeat" || name == "mask-repeat" || name == "background-attachment") {
         for (const auto item : split_top_level(lower, ',')) {
-            if (found->second.count(ascii_lower(css_trim_view(item))) == 0) return false;
+            // CSS whitespace between the two mask axes is not significant.
+            const std::string entry = name == "mask-repeat" ? collapse_unquoted_space(item)
+                                                            : ascii_lower(css_trim_view(item));
+            if (found->second.count(entry) == 0) return false;
         }
         return true;
     }
@@ -466,7 +508,8 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "top", "right", "bottom", "left", "inset", "z-index", "visibility", "opacity",
         "color", "background", "background-color", "background-image", "background-repeat",
         "background-position", "background-size",
-        "font", "font-size", "font-weight", "font-style", "font-variant", "font-family",
+        "font", "font-size", "font-weight", "font-style", "font-variant",
+        "font-variant-ligatures", "font-kerning", "font-feature-settings", "font-family",
         "line-height", "letter-spacing", "text-align", "text-decoration", "text-decoration-line",
         "text-decoration-style", "text-decoration-color", "text-decoration-thickness", "text-underline-position",
         "text-underline-offset", "text-transform", "white-space",
@@ -1855,7 +1898,7 @@ Declaration CssParser::parse_declaration() {
     // which is the literal `!`'s to make; a quoted string keeps its source,
     // and so does a grid property's value, which GridGrammar reads from the
     // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
-    if (!is_grid_property(decl.property)) decl.value = css_decode_escapes(decl.value);
+    if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes(decl.value);
 
     if (peek() == ';') advance();
 

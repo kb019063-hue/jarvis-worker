@@ -20,6 +20,10 @@ the earlier conjecture that both quoted them. Twelve rule-list answers healed;
 the other two of the 14 were group-rule formatting. See
 [phase 891](docs/phases/891-attribute-value-serialization.md).
 
+Phase 1047 writes the spacing of an attribute selector as CSSOM serialises
+the parsed selector: no space inside the brackets, around the matcher or before
+a flag, and a presence test as `[name]` ([phase](../phases/1047-an-attribute-selector-keeps-its-spacing.md)).
+
 **Still open:** General selector canonicalization, including attribute name
 case and spacing, empty namespace prefix normalization, comments within an
 attribute selector, CSS newline preprocessing, and namespace resolution.

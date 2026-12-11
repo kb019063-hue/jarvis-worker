@@ -22,4 +22,30 @@ lost. What is left of `content`:
 The last two are kept in a `style` attribute and in a rule alike (the
 rule's `cssText` has them), and computed.
 
-**Still open:** the table.
+Phase 1036 resolves `none` on elements and computes string-only lists and
+plain lowercase ASCII `attr(name)` values (including missing attributes) on
+elements and `::before`/`::after`. The declared value is unchanged. On a
+336-line independent trial Chromium disagreements fell from 150 to 18, with
+none lost; see [phase 1036](docs/phases/1036-computed-content-strings.md).
+
+Phase 1040 computes `attr(name, "fallback")` when the fallback is one or
+more string tokens, on elements and pseudos, without changing the declaration.
+A present empty attribute still wins. The 273-line Chromium trial goes from
+199 to 113 differences, 86 mended and none lost; see
+[phase 1040](docs/phases/1040-computed-content-attr-fallback.md).
+
+Phase 1045 computes adjacent string and supported `attr()` runs around
+counter functions and quote keywords, leaving declarations unchanged. On 729
+independent Chromium answers, differences fell from 459 to 27 with none lost;
+see [phase 1045](docs/phases/1045-computed-content-mixed.md).
+
+Phase 1056 combines string and supported attribute runs around simple URL
+tokens and serializes those URLs, with 165 mended and none lost in an
+891-answer Chromium matrix; see [phase 1056](docs/phases/1056-computed-content-url.md).
+
+**Still open:** relative URLs need their parse-time base, and escaped,
+non-ASCII or whitespace-bearing URLs remain unsupported; the other rows of
+the table include slash spacing and invalid declaration rejection; also
+counter argument serialization, alternative text, replacement-element/pseudo inheritance and
+typed, non-string-fallback or escaped-name `attr()` values, and uppercase
+SVG names lost by declaration storage.

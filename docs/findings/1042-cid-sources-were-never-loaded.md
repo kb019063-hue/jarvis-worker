@@ -46,8 +46,16 @@ The suite grades the one-FD CID face, the name-keyed 995 face and the
 TrueType twin byte-identical at the graded sizes, the two-FD face identical
 under either FDSelect format, Ahem CID byte-identical to the TrueType Ahem
 across printable ASCII, per-FD subroutines and per-FD FontMatrix by their
-arithmetic, a self-calling FD subroutine against the depth guard, and a
-seven-file refusal corpus against refusal. One tool limitation is recorded
+arithmetic, and an eight-file refusal corpus against refusal -- the six
+malformed CID structures, 995's ROS-alone face, and the subr-bomb face,
+whose self-calling FD subroutine cannot be run to its end and refuses the
+face whole, as the browser's webfont sanitizer refuses it: its validator
+executes every glyph's charstring at load, and the first failure refuses
+the font whatever else the face could still draw. Every glyph's charstring
+of a CID-keyed face is validated at load for that reason; a name-keyed face
+keeps the 995 contract (its bomb fixture loads and the burning glyph draws
+nothing -- the browser refuses it, and that row is #995's ground). One tool
+limitation is recorded
 rather than hidden: fontTools 4.69.1 reads a Font DICT's FontMatrix operand
 but applies only the Top DICT's when drawing, so the matrix fixture is
 graded against the TrueType twin's doubled bounds plus an operand assertion,

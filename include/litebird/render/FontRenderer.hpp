@@ -227,6 +227,11 @@ private:
     bool parse_cff(uint32_t offset, uint32_t length);
     struct CffState;
     bool cff_exec(uint32_t start, uint32_t end, CffState& state, int depth) const;
+    /// Load-time validation: every glyph's charstring must run to its end
+    /// (endchar, a return, or seac's by-design draw-nothing), or the face
+    /// refuses -- what the browser's webfont sanitizer does before a face
+    /// is usable at all.
+    bool cff_charstrings_run_to_end() const;
     void append_cff_glyph_edges(
         uint16_t glyph_id,
         float scale,

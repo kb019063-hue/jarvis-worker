@@ -8,9 +8,11 @@
 // face proves per-FD Private DICTs and Local Subrs (O's and S's whole
 // outlines live in FD 1's subroutines); Ahem, CID-keyed, rasterizes the
 // TrueType Ahem byte for byte across the printable ASCII range; a Font DICT
-// FontMatrix override doubles the ink box; a self-calling FD subroutine
-// renders nothing under the depth guard while its FD neighbours draw; and a
-// six-file refusal corpus refuses the face instead of drawing from it.
+// FontMatrix override doubles the ink box; and a refusal corpus refuses the
+// face instead of drawing from it -- the six malformed CID structures, 995's
+// ROS-alone face, and the subr-bomb face, whose self-calling FD subroutine
+// cannot be run to its end and refuses the face whole, as the browser's
+// sanitizer refuses it.
 TEST(cid_cff_webfonts_reach_the_glyph_pipeline) {
     auto read = [](const char* name) {
         std::ifstream f(name, std::ios::binary | std::ios::ate);
@@ -97,22 +99,16 @@ TEST(cid_cff_webfonts_reach_the_glyph_pipeline) {
         require(ink_m > ink_t * 3, __LINE__); // 2x linear is ~4x area
     }
 
-    // -- A self-calling FD subroutine stops at the depth guard. --------------
-    // Glyph O calls FD 1's subr 0, whose body calls itself; the face loads --
-    // its container and per-FD Private DICTs are honest -- and O draws
-    // nothing while I and S, whose glyphs and subroutines are honest, draw.
+    // -- A charstring that cannot be run to its end refuses the face. -------
+    // Glyph O calls FD 1's subr 0, whose body calls itself; the face loads
+    // in no browser: the sanitizer runs every glyph's charstring to its end
+    // and refuses the font whole when one cannot, so whatever else the face
+    // could still draw is beside the point -- I and S's honest outlines
+    // included. The face refuses here, at load, like the malformed
+    // structures below; the depth guard behind it stays for chains.
     {
         litebird::TrueTypeFont bomb;
-        require(bomb.load_memory(read("tests/font/1042-cid-subr-bomb.otf")), __LINE__);
-        const auto bi = bomb.rasterize_glyph('I', 20);
-        const auto bo = bomb.rasterize_glyph('O', 20);
-        const auto bs = bomb.rasterize_glyph('S', 20);
-        long ink_i = 0, ink_o = 0, ink_s = 0;
-        for (const uint8_t v : bi.coverage) ink_i += v;
-        for (const uint8_t v : bo.coverage) ink_o += v;
-        for (const uint8_t v : bs.coverage) ink_s += v;
-        require(ink_i > 0 && ink_s > 0, __LINE__);
-        require(bo.coverage.empty() || ink_o == 0, __LINE__);
+        require(!bomb.load_memory(read("tests/font/1042-cid-subr-bomb.otf")), __LINE__);
     }
 
     // -- WOFF and WOFF 2 containers of the CID face reconstruct it. ----------

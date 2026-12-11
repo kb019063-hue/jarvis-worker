@@ -40,8 +40,23 @@ comment:
 - The interpreter executes each glyph with its FD's subroutines, subr bias
   and FontMatrix: the face's own for a name-keyed CFF, the FD's for a
   CID-keyed one. Caps are the 995 caps (stack 64, transient 32, subr depth
-  48, 400,000 operators, 1,024 contours, 16,384 points); the caps guard per
-  FD, so a subroutine bomb in any FD burns its own depth and draws nothing.
+  48, 400,000 operators, 1,024 contours, 16,384 points), and a CID-keyed
+  face's every glyph charstring is run to its end at load: a charstring
+  that cannot reach its end -- a subroutine that calls itself without end,
+  a call to a subroutine the INDEX does not have, a glyph that runs off its
+  end without endchar or return -- refuses the face whole, which is what
+  the browser's webfont sanitizer does before a face is usable at all (its
+  validator executes every glyph's charstring; the first failure refuses
+  the font). seac composition (endchar with operands) runs to its end and
+  draws nothing by design here; it is not a refusal. A name-keyed face
+  keeps the 995 contract -- its bomb fixture loads and the burning glyph
+  draws nothing, a known divergence from the browser that is #995's ground,
+  not this slice's. The caps guard per FD, so a bomb in any FD is caught by
+  its own depth.
+- The face's bytes are reproducible: the generator pins the head dates
+  FontBuilder would otherwise stamp with the build time, so every run
+  writes the same bytes and a regenerated fixture diffs empty against the
+  committed one.
 - Charset format 0 in a CID font carries CIDs, not SIDs; this engine reads
   glyphs by id through cmap and never consults the charset, as in 995.
 
@@ -81,8 +96,12 @@ suite list by its file) proves, against the same fixtures:
   doubled ink against the TrueType twin's bounds and the generator asserts
   the operand fontTools read back, recorded here rather than hidden.
 - A self-calling FD subroutine (glyph O calls FD 1's subr 0, whose body
-  calls itself) renders nothing under the depth guard while I and S, whose
-  FD is honest, draw.
+  calls itself) refuses the face whole, whatever the honest outlines of I
+  and S could still draw: the face loads in no browser, and the engine
+  refuses it at load, with the six malformed structures and 995's ROS-alone
+  face in the refusal corpus. 995's own non-CID bomb fixture keeps its
+  landed load-and-draw-nothing contract; its row against the browser is
+  #995's ground, mended in its own row, not here.
 - The refusal corpus refuses the face: an FDSelect format byte nobody knows,
   a format 3 sentinel disagreeing with `numGlyphs`, an FD the FDArray does
   not have, an emptied FDArray, an FD Private DICT outside the table, an FD

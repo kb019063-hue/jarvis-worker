@@ -329,6 +329,11 @@ def build_curve_ttf(path):
     fb.setupNameTable({"familyName": "Curve1042", "styleName": "Regular"})
     fb.setupOS2()
     fb.setupPost()
+    # FontBuilder stamps the build time into head; the corpus is regenerated
+    # byte for byte, so the dates are pinned to 0 (1904-01-01, the format's
+    # own epoch) and every run writes the same bytes.
+    fb.font["head"].created = 0
+    fb.font["head"].modified = 0
     fb.save(path)
 
     check = TTFont(path)
@@ -408,8 +413,10 @@ def main():
 
     # --- A local subroutine that calls itself, in FD 1's subrs, called by
     # glyph O: push -107 resolves through the bias to subr 0, whose own body
-    # does the same. The depth guard stops the recursion, not the container;
-    # I and S still draw through FD 1's honest outlines.
+    # does the same. A charstring that cannot be run to its end refuses the
+    # face whole -- the browser's sanitizer runs every glyph's charstring
+    # and refuses the font when one cannot -- so the face loads nowhere,
+    # whatever the honest outlines of I and S could still draw.
     bomb_subrs = [bytes([32, 10])]  # push -107; callsubr -> itself
     bomb_cs = []
     for name in curve_order:

@@ -5409,6 +5409,13 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
     // already works in. 0.001 with a 1000-upem head is the identity.
     for (int i = 0; i < 6; ++i) m_cff_matrix[i] = static_cast<float>(matrix[i] * m_units_per_em);
 
+    // A charstring that cannot be run to its end refuses the face. For a
+    // CID-keyed face every glyph's charstring is run to its end here, at
+    // load; a name-keyed face keeps the 995 contract (a bomb there loads
+    // and the burning glyph draws nothing -- the browser refuses it, and
+    // that row is #995's ground, not this slice's).
+    if (m_cff_cid && !cff_charstrings_run_to_end()) return false;
+
     m_cff_loaded = true;
     return true;
 }
@@ -5443,6 +5450,10 @@ struct TrueTypeFont::CffState {
     const CffIndex* lsubrs{nullptr};
     int lsubr_bias{107};
     const float* matrix{nullptr};
+    // load-time validation: the glyph's own bytes ended in a return, the way
+    // OTS distinguishes a charstring that ran off its end from one that ended
+    // (a subroutine's return ends the subroutine, not the glyph)
+    bool returned{false};
 
     bool push(float v) {
         if (sp >= 64) return false;
@@ -5771,6 +5782,7 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
                 break;
             }
             case 11: // return
+                if (depth == 0) st.returned = true;
                 return true;
             case 14: { // endchar
                 st.take_width(0);
@@ -5900,6 +5912,43 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
             default:
                 return false;
         }
+    }
+    return true;
+}
+
+// A charstring that cannot be run to its end refuses the face. The
+// browser's webfont sanitizer runs every glyph's charstring to its end
+// before the face is usable at all and refuses the font whole when one
+// cannot -- a subroutine that calls itself without end (OTS caps the
+// nesting; here the depth guard), a call to a subroutine the INDEX does
+// not have, a glyph that runs off its end without endchar or return --
+// and since a page can ask for any glyph of the face, the face is
+// validated here, at load, for every glyph, with its own FD's
+// subroutines and matrix. seac composition (endchar with operands) runs
+// to its end and draws nothing by design in this engine; it is not a
+// refusal. This grades the CID-keyed slice: a name-keyed face keeps the
+// 995 contract, whose bomb fixture loads and draws nothing.
+bool TrueTypeFont::cff_charstrings_run_to_end() const {
+    for (uint16_t g = 0; g < m_num_glyphs; ++g) {
+        CffState probe;
+        probe.self = this;
+        if (m_cff_cid) {
+            if (g >= m_cff_fdselect.size()) return false;
+            const uint8_t fdi = m_cff_fdselect[g];
+            if (fdi >= m_cff_fds.size()) return false;
+            probe.lsubrs = &m_cff_fds[fdi].lsubrs;
+            probe.lsubr_bias = m_cff_fds[fdi].lsubr_bias;
+            probe.matrix = m_cff_fds[fdi].have_matrix ? m_cff_fds[fdi].matrix : m_cff_matrix;
+        } else {
+            probe.lsubrs = &m_cff_lsubrs;
+            probe.lsubr_bias = m_cff_lsubr_bias;
+            probe.matrix = m_cff_matrix;
+        }
+        if (!cff_exec(m_cff_charstrings.start(g), m_cff_charstrings.end(g), probe, 0) &&
+            !probe.failed) {
+            return false;
+        }
+        if (!probe.done && !probe.returned && !probe.failed) return false;
     }
     return true;
 }

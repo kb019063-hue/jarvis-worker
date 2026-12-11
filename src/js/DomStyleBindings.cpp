@@ -1507,8 +1507,8 @@ bool canonical_content_strings(const std::string& value, std::string& out) {
 }
 
 // Resolve the conservative string/attr-only computed-content grammar.  Do not
-// rewrite a partial value: counters, typed attr(), fallback syntax and the
-// alternative-text grammar need their own parsing and keep their former value.
+// rewrite a partial value: counters, typed attr(), non-string fallbacks and
+// the alternative-text grammar need their own parsing and keep their former value.
 bool computed_content_text(const Element& element, const std::string& value, std::string& out) {
     std::string encoded;
     std::size_t at = 0;
@@ -1528,15 +1528,46 @@ bool computed_content_text(const Element& element, const std::string& value, std
             if (!canonical_content_strings(value.substr(start, at - start), token)) return false;
             encoded += token.substr(1, token.size() - 2);
         } else if (value.compare(at, 5, "attr(") == 0) {
-            const std::size_t close = value.find(')', at + 5);
-            if (close == std::string::npos) return false;
-            const std::string name = trim(value.substr(at + 5, close - at - 5));
-            // Only plain, lower-case ASCII attribute names. Escaped names,
-            // namespaces and modern attr() types are deliberately left alone.
-            if (name.empty() || !(name[0] == '_' || (name[0] >= 'a' && name[0] <= 'z'))) return false;
+            // The closing parenthesis or a comma inside a quoted fallback is
+            // part of the string, not the end of the function/argument.
+            std::size_t close = at + 5, comma = std::string::npos;
+            char quote = 0;
+            for (; close < value.size(); ++close) {
+                const char c = value[close];
+                if (quote) {
+                    if (c == '\\' && close + 1 < value.size()) ++close;
+                    else if (c == quote) quote = 0;
+                } else if (c == '\'' || c == '"') quote = c;
+                else if (c == ')') break;
+                else if (c == '(') return false; // nested functions are not this slice
+                else if (c == ',') {
+                    if (comma != std::string::npos) return false;
+                    comma = close;
+                }
+            }
+            if (close == value.size() || quote) return false;
+            const std::size_t name_end = comma == std::string::npos ? close : comma;
+            std::string name = trim(value.substr(at + 5, name_end - at - 5));
+            // Plain ASCII names only; XML/SVG names remain case-sensitive.
+            const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+            if (name.empty() || !(name[0] == '_' || letter(name[0]))) return false;
             for (char c : name)
-                if (!(c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
-            const std::string text = element.get_attribute(name);
+                if (!(c == '-' || c == '_' || letter(c) || (c >= '0' && c <= '9'))) return false;
+            if (element.element_namespace() == ElementNamespace::HTML) name = ascii_lower(name);
+            const std::string* attribute = element.attribute(name);
+            if (comma != std::string::npos) {
+                const std::string fallback = trim(value.substr(comma + 1, close - comma - 1));
+                std::string canonical, combined;
+                if (!canonical_content_strings(fallback, canonical) ||
+                    !computed_content_text(element, canonical, combined)) return false;
+                if (!attribute) {
+                    encoded += combined.substr(1, combined.size() - 2);
+                    at = close + 1;
+                    any = true;
+                    continue;
+                }
+            }
+            const std::string text = attribute ? *attribute : std::string();
             const char* digits = "0123456789abcdef";
             for (unsigned char c : text) {
                 if (c == 0) encoded += "\xef\xbf\xbd"; // CSSOM serializes NUL as U+FFFD.

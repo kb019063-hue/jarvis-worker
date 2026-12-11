@@ -89,9 +89,26 @@ it, in the computed path, at parse time.
   no selectors and their rules are dropped, a combinator list
   (`:host(.a .b)`) is dropped with them, and `:host(:not(.nomatch))` is kept
   and matches. The page answers **mended 4,444, LOST 20** — the twenty the
-  one `@namespace url(…svg); :host(x-a)` selector, a default-namespace
-  question this engine does not parse anywhere (a stylesheet feature of its
-  own, left on the open row).
+  one `@namespace url(…svg); :host(x-a)` selector. The fourth take sent the
+  divergence back instead of taking it: in a sheet whose default namespace
+  is not the host's, `:host(x-a)` matches nothing, because **a compound of
+  a sheet that declares a default namespace is of that namespace** — the
+  browser asked (`:host(*)`, `:host(h|x-a)`, `:host(*|x-a)`, `:host(|x-a)`,
+  `:host(.c)`, and the general `.c`, `span`, `*` of the same sheet) answers
+  one rule with one exempt: every compound is gated by the default
+  namespace, classes and ids and attributes included, an explicit
+  namespace form (`*|`, `|`, `prefix|`) overrides it for its compound, and
+  the one compound exempt is the one whose own part is `:host` — not of
+  the sheet's tree, so `:host` and `:host:host` style under any default
+  namespace where `:is(:host)` does not. The engine now parses
+  `@namespace` at the sheet level (a pre-scan of the text, so the
+  declarations hold wherever they appear), qualifies its compounds as they
+  are parsed — bare type, bare `*` and typeless compounds take the
+  default, `*|` any, `|` none, an undeclared prefix drops the rule — and
+  the gate sits in the compound match and in the host judgment with the
+  `:host` exemption. The layout resolver has its own parse and is
+  untouched, as before. The page answers **mended 4,455, LOST 0** of
+  23,630 on 5,401 hosts.
 - **the shadow tree's sheet joins the host's cascade**
   (`src/js/DomStyleBindings.cpp`): `compute_block`, after the document's and the
   adopted sheets, walks the element's own `shadow_root()` for `<style>` elements and
@@ -137,8 +154,8 @@ where it was — `querySelector(':host')` and a shadow-root query both `null`,
 - **Unit suites:** `All 947 engine test suites passed successfully!` on the merged
   head, `tests/suites/1018-getcomputedstyle-applies-a-host-rule-to-the-host.cpp`
   new among them — the row's table line by line, the meanings above, and the
-  three takes of the landing watch pinned (rows h18–h22 the first, h23–h29 the
-  second, h30–h42 the third).
+  four takes of the landing watch pinned (rows h18–h22 the first, h23–h29 the
+  second, h30–h42 the third, h43–h53 the fourth).
 - **Corpora:** DOM `678/678` (`100.0%`), JS `1154/1158` (`99.7%`, 0 crashes, 0
   timeouts) — the numbers main had before the phase, moved by nothing.
 - **Paint:** unchanged. The layout resolver has its own selector parse and its own

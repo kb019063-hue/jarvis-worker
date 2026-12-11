@@ -25,10 +25,6 @@ names the host) and lost none; the rest stand on `main` as they stand with
   answers: `el.matches(':host')` on the host is `false` from the document and
   `:not(:host)` matches the elements that are not hosts, inside a tree and
   out;
-- a default namespace in the tree's sheet (`@namespace url(…svg); :host(x-a)`)
-  leaves the host styled here where the browser leaves it alone: the engine has
-  no `@namespace` support at all, so the type in `:host()` is never qualified —
-  a stylesheet feature of its own, not a host one;
 - `&:host` in the tree's sheet: the browser keeps the rule (CSS Nesting's
   parent selector, with no nesting context here), this engine's stylesheet
   parser drops every `&` rule — the host's own computed answers agree either

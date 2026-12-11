@@ -24,6 +24,7 @@
 
 #include "litebird/dom/Element.hpp"
 
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -33,7 +34,27 @@ namespace litebird {
 
 class SelectorList;
 
+/// The `@namespace` declarations of one stylesheet (CSS Namespaces 1 §3):
+/// the default namespace and the prefix map its selectors are written
+/// against. Selectors are qualified when their rules are parsed, so a
+/// sheet's namespaces are fixed when the sheet is parsed — the browser
+/// qualifies at match time, which answers the same for a sheet whose
+/// declarations do not move.
+struct SelectorNamespaces {
+    bool has_default{false};
+    std::string default_uri;
+    std::map<std::string, std::string> prefixes;
+};
+
 namespace selector_detail {
+
+/// How the namespace of a compound's type part was written: `none` for a
+/// bare part — which a sheet that declares a default namespace qualifies
+/// (CSS Namespaces 1 §4) — `any` for `*|`, `uri` for `|`, `prefix|` and a
+/// bare part of a sheet with a default. The browser gates every compound
+/// of such a sheet by it (its `.c` under a default svg namespace matches
+/// no HTML element), which is what `uri` stands for here.
+enum class NamespaceForm { none, any, uri };
 
 struct AttributePart {
     std::string name;           // as written; compared lowercased on HTML elements
@@ -99,9 +120,12 @@ struct Compound {
     /// beside a `:host` matches nothing — the host has no features for it to
     /// match (CSS Scoping 1 §3.2, the watch's trial of 10 December).
     bool universal{false};
-    /// `|E` and `|*`: only an element in no namespace. (`*|E` is any
-    /// namespace, which is what `E` means where no default is declared.)
-    bool no_namespace{false};
+    /// The namespace the compound was written in: `any` matches whatever
+    /// namespace the element has, `uri` only `namespace_uri` (empty is an
+    /// element in no namespace), `none` whatever it has — the compound of a
+    /// sheet without a default namespace, or one written `*|`.
+    NamespaceForm ns_form{NamespaceForm::none};
+    std::string namespace_uri;
     std::vector<std::string> ids;
     std::vector<std::string> classes;
     std::vector<AttributePart> attributes;
@@ -133,8 +157,12 @@ struct Complex {
 class SelectorList {
 public:
     /// Parses a selector list. False when it is not a valid one; `out` is
-    /// then unusable.
-    static bool parse(std::string_view text, SelectorList& out);
+    /// then unusable. `namespaces` is the `@namespace` context of the sheet
+    /// the selector is part of, when it has one: the default namespace and
+    /// the prefixes qualify its type parts (CSS Namespaces 1 §4). A selector
+    /// a script gives has nowhere to declare one and parses without.
+    static bool parse(std::string_view text, SelectorList& out,
+                      const SelectorNamespaces* namespaces = nullptr);
 
     /// Whether `element` matches any selector of the list. `scope` is what
     /// `:scope` matches: the element a query was started on. With none,

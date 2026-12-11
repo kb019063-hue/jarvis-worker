@@ -46,9 +46,13 @@ answers nothing (`:is(*):host` refuses where `*:is(:host)` styles — the univer
 in the compound is the difference), and any other simple selector in the compound
 fails it. `:host()` takes one compound and nothing else — a list, a `:has()`, an
 empty argument and a combinator list are no selectors and their rules are dropped
-— and with that the page answers **mended 4,444, LOST 20**, the twenty the one
-`@namespace url(…svg); :host(x-a)` selector, a default-namespace question the
-engine does not parse anywhere. What it still finds around the mend is
+— and with that the page answered **mended 4,444, LOST 20**, the twenty the one
+`@namespace url(…svg); :host(x-a)` selector, which the fourth take then mended
+rather than declared: the browser gates every compound of a sheet that
+declares a default namespace by it — classes, ids and attributes included —
+an explicit namespace form overrides it, and the one compound exempt is the
+one whose own part is `:host`. The page answers **mended 4,455, LOST 0**.
+What it still finds around the mend is
 [another row](../tasks/1018-the-rest-of-the-host-cascade.md).
 
 ## What it leaves

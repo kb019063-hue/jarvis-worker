@@ -41,6 +41,11 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         "  document.getElementById(id).attachShadow({mode: mode || 'open'}).innerHTML ="
         "    '<style>' + css + '</style><span>s</span>';"
         "}"
+        "function treex(id, css) {"
+        "  var el = document.createElement('x-a'); el.id = id; el.className = 'c';"
+        "  document.body.appendChild(el);"
+        "  el.attachShadow({mode: 'open'}).innerHTML = '<style>' + css + '</style><span>s</span>';"
+        "}"
         "tree('h1', ':host(div){color:rgb(1,0,0)} :host{color:rgb(2,0,0)}');"
         "tree('h2', ':host{color:rgb(2,0,0)} :host(.k){color:rgb(1,0,0)} :host{color:rgb(3,0,0)}');"
         "tree('h3', ':host(#h3.k){color:rgb(1,0,0)} :host(div){color:rgb(2,0,0)}');"
@@ -80,6 +85,17 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         "tree('h40', ':is(:is(:host)){color:rgb(1,2,3)}');"
         "tree('h41', ':host:is(:host(.c)){color:rgb(1,2,3)}');"
         "tree('h42', ':host(.a .b){color:rgb(1,2,3)}');"
+        "treex('h43', '@namespace url(http://www.w3.org/2000/svg); :host(x-a){color:rgb(1,2,3)}');"
+        "treex('h44', '@namespace url(http://www.w3.org/2000/svg); :host{color:rgb(1,2,3)}');"
+        "treex('h45', '@namespace url(http://www.w3.org/1999/xhtml); :host(x-a){color:rgb(1,2,3)}');"
+        "treex('h46', '@namespace url(http://www.w3.org/2000/svg); :host(*){color:rgb(1,2,3)}');"
+        "treex('h47', '@namespace url(http://www.w3.org/2000/svg); @namespace h url(http://www.w3.org/1999/xhtml); :host(h|x-a){color:rgb(1,2,3)}');"
+        "treex('h48', '@namespace url(http://www.w3.org/2000/svg); :host(*|x-a){color:rgb(1,2,3)}');"
+        "treex('h49', '@namespace url(http://www.w3.org/2000/svg); :host(|x-a){color:rgb(1,2,3)}');"
+        "treex('h50', '@namespace url(http://www.w3.org/2000/svg); :host(.c){color:rgb(1,2,3)}');"
+        "treex('h51', '@namespace url(http://www.w3.org/2000/svg); span{color:rgb(4,5,6)}');"
+        "treex('h52', '@namespace url(http://www.w3.org/1999/xhtml); span{color:rgb(4,5,6)}');"
+        "treex('h53', '@namespace url(http://www.w3.org/2000/svg); :is(:host){color:rgb(1,2,3)}');"
         "</script></body></html>");
     js.notify_document_loaded();
     js.eval(R"JS(
@@ -88,6 +104,7 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
             if (String(got) !== String(want)) failures.push(label + ': ' + got + ' != ' + want);
         }
         function color(id) { return getComputedStyle(document.getElementById(id)).color; }
+        function innercolor(id) { return getComputedStyle(document.getElementById(id).shadowRoot.querySelector('span')).color; }
 
         // ---- the task row's table, line by line, the rules inside the tree ----
         // Line 1: `:host(div)` (0,1,1) beats `:host` (0,1,0) in the tree's own sheet.
@@ -190,6 +207,22 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         ok('host beside is of a host question matches', color('h41'), 'rgb(1, 2, 3)');
         var sheet42 = document.getElementById('h42').shadowRoot.querySelector('style');
         ok('host of a combinator argument drops the rule', sheet42.sheet.cssRules.length, 0);
+
+        // ---- the watch's fourth take: the sheet's default namespace. A
+        // compound of a sheet that declares one is of it, whatever its
+        // parts — the one exempt being the compound whose own part is
+        // :host, which is not of the sheet's tree. ----
+        ok('host of a type of another namespace is nothing', color('h43'), 'rgb(0, 0, 0)');
+        ok('bare host answers under a default namespace', color('h44'), 'rgb(1, 2, 3)');
+        ok('host of the default namespace is', color('h45'), 'rgb(1, 2, 3)');
+        ok('host of * is of the default namespace', color('h46'), 'rgb(0, 0, 0)');
+        ok('host of a prefixed type is of the prefix', color('h47'), 'rgb(1, 2, 3)');
+        ok('host of an any-namespace type is any', color('h48'), 'rgb(1, 2, 3)');
+        ok('host of a no-namespace type is none', color('h49'), 'rgb(0, 0, 0)');
+        ok('the default namespace gates the argument compound', color('h50'), 'rgb(0, 0, 0)');
+        ok('the default namespace gates a general compound', innercolor('h51'), 'rgb(0, 0, 0)');
+        ok('and passes when the element is of it', innercolor('h52'), 'rgb(4, 5, 6)');
+        ok('is of host is gated by the default namespace', color('h53'), 'rgb(0, 0, 0)');
         // A `:host` rule of the document styles nothing: the host is matched
         // from its own tree, and the document has none of it. The head's
         // `:host` is !important on purpose — had it matched, it would have

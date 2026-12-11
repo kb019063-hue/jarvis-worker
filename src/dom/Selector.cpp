@@ -11,6 +11,20 @@ namespace litebird {
 
 using namespace selector_detail;
 
+/// The namespace URI of an element, as `@namespace` writes them: HTML,
+/// SVG, MathML, or the URI an element of `Other` carries (empty for one in
+/// no namespace). A compound whose namespace is fixed is matched only
+/// against an element of it.
+std::string_view element_namespace_uri(const Element& element) {
+    switch (element.element_namespace()) {
+        case ElementNamespace::HTML: return "http://www.w3.org/1999/xhtml";
+        case ElementNamespace::SVG: return "http://www.w3.org/2000/svg";
+        case ElementNamespace::MathML: return "http://www.w3.org/1998/Math/MathML";
+        case ElementNamespace::Other: return element.other_namespace_uri();
+    }
+    return {};
+}
+
 namespace {
 
 bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
@@ -63,6 +77,9 @@ struct SelectorParser {
     std::string_view text;
     std::size_t pos{0};
     int depth{0};
+    /// The `@namespace` context of the sheet the selector is part of, when
+    /// it has one; a selector from a script parses without.
+    const SelectorNamespaces* namespaces{nullptr};
 
     bool at_end() const { return pos >= text.size(); }
     char peek(std::size_t ahead = 0) const { return pos + ahead < text.size() ? text[pos + ahead] : '\0'; }
@@ -247,22 +264,10 @@ struct SelectorParser {
         }
     }
 
-    bool parse_compound(Compound& out) {
-        bool any = false;
-        // A namespace before the type: `*|` for any and `|` for none. A
-        // named prefix would have to be declared, and a selector given to a
-        // script has nowhere to declare one, so `svg|a` is an error (it
-        // stops at the bar, below).
-        bool prefixed = false;
-        if (peek() == '*' && peek(1) == '|' && peek(2) != '=' && peek(2) != '|') {
-            pos += 2;
-            prefixed = true;
-        } else if (peek() == '|' && peek(1) != '=' && peek(1) != '|') {
-            ++pos;
-            prefixed = true;
-            out.no_namespace = true;
-        }
-        if (prefixed && peek() != '*' && !starts_identifier()) return false;
+    // The type or universal of a compound whose namespace was written
+    // before it: `*|` for any namespace, `|` for none, `p|` for the sheet's
+    // prefix. Returns false when what follows the bar is neither.
+    bool read_namespaced_type(Compound& out, NamespaceForm form, bool& any) {
         if (peek() == '*') {
             ++pos;
             any = true;
@@ -272,6 +277,76 @@ struct SelectorParser {
             out.type_lower = ascii_lower(out.type);
             out.any_type = false;
             any = true;
+        } else {
+            return false;
+        }
+        out.ns_form = form;
+        return true;
+    }
+
+    bool parse_compound(Compound& out) {
+        if (!parse_compound_parts(out)) return false;
+        // A sheet with a default namespace gates every compound of it: one
+        // whose type part was written bare — or that has no type part at
+        // all — is of the default namespace, whatever else it holds (the
+        // browser's `.c` and `:host(.c)` under a default svg namespace
+        // match no HTML element; CSS Namespaces 1 §4).
+        if (namespaces && namespaces->has_default && out.ns_form == NamespaceForm::none) {
+            out.ns_form = NamespaceForm::uri;
+            out.namespace_uri = namespaces->default_uri;
+        }
+        return true;
+    }
+
+    bool parse_compound_parts(Compound& out) {
+        bool any = false;
+        // A namespace before the type: `*|` for any and `|` for none. A
+        // named prefix has to be declared by the sheet (`@namespace p
+        // url(...)`), and a selector given to a script has nowhere to
+        // declare one, so `svg|a` is an error there (CSS Namespaces 1 §3.1).
+        // A bare type or universal is qualified by the sheet's default
+        // namespace when it declares one (§4) — and the browser gates the
+        // whole compound by it, classes and ids and attributes included:
+        // its `.c` under a default svg namespace matches no HTML element,
+        // which is what the uri form on a typeless compound stands for
+        // here.
+        if (peek() == '*' && peek(1) == '|' && peek(2) != '=' && peek(2) != '|') {
+            pos += 2;
+            if (!read_namespaced_type(out, NamespaceForm::any, any)) return false;
+        } else if (peek() == '|' && peek(1) != '=' && peek(1) != '|') {
+            ++pos;
+            if (!read_namespaced_type(out, NamespaceForm::uri, any)) return false;
+        } else if (starts_identifier()) {
+            std::string name;
+            if (!read_identifier(name)) return false;
+            if (peek() == '|' && peek(1) != '=' && peek(1) != '|') {
+                ++pos;
+                const std::string* found = nullptr;
+                if (namespaces) {
+                    auto it = namespaces->prefixes.find(name);
+                    found = it == namespaces->prefixes.end() ? nullptr : &it->second;
+                }
+                if (!found) return false;
+                if (!read_namespaced_type(out, NamespaceForm::uri, any)) return false;
+                out.namespace_uri = *found;
+            } else {
+                out.type = std::move(name);
+                out.type_lower = ascii_lower(out.type);
+                out.any_type = false;
+                any = true;
+                if (namespaces && namespaces->has_default) {
+                    out.ns_form = NamespaceForm::uri;
+                    out.namespace_uri = namespaces->default_uri;
+                }
+            }
+        } else if (peek() == '*') {
+            ++pos;
+            any = true;
+            out.universal = true;
+            if (namespaces && namespaces->has_default) {
+                out.ns_form = NamespaceForm::uri;
+                out.namespace_uri = namespaces->default_uri;
+            }
         }
         for (;;) {
             char c = peek();
@@ -541,9 +616,10 @@ struct SelectorParser {
     }
 };
 
-bool SelectorList::parse(std::string_view text, SelectorList& out) {
+bool SelectorList::parse(std::string_view text, SelectorList& out, const SelectorNamespaces* namespaces) {
     out.m_selectors.clear();
     SelectorParser parser{text};
+    parser.namespaces = namespaces;
     return parser.parse_list(out, false, '\0') && !out.m_selectors.empty();
 }
 
@@ -897,8 +973,8 @@ struct SelectorMatcher {
     }
 
     bool match_compound(const Compound& compound, const Element& element, bool skip_pseudo_element = false) const {
-        if (compound.no_namespace &&
-            (element.element_namespace() != ElementNamespace::Other || !element.other_namespace_uri().empty())) {
+        if (compound.ns_form == NamespaceForm::uri &&
+            element_namespace_uri(element) != compound.namespace_uri) {
             return false;
         }
         if (!compound.any_type) {
@@ -1148,6 +1224,20 @@ int SelectorList::host_question_compound(const selector_detail::Compound& compou
     if (!compound.pseudo_element.empty()) return 0;
     if (!compound.any_type || compound.universal || !compound.ids.empty() ||
         !compound.classes.empty() || !compound.attributes.empty()) {
+        return 0;
+    }
+    // The sheet's default namespace gates the compound (CSS Namespaces 1
+    // §4, as the browser answers it): one written bare — type or no type —
+    // is of that namespace, and the host is not of it, so `:is(:host)`
+    // under a default svg namespace asks nothing about the host at all.
+    // The one exempt is the compound whose own part is `:host` or
+    // `:host(...)`: it is not of the sheet's tree, and the browser styles
+    // through it under any default namespace (the watch's fourth probe —
+    // its `:host` and `:host:host` style where its `:is(:host)` does not).
+    if (compound.ns_form == NamespaceForm::uri &&
+        element_namespace_uri(element) != compound.namespace_uri &&
+        std::none_of(compound.pseudos.begin(), compound.pseudos.end(),
+                     [](const PseudoPart& part) { return part.kind == Pseudo::Host; })) {
         return 0;
     }
     int answer = 2;

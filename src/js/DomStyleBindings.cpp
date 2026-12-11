@@ -3705,7 +3705,32 @@ struct RawDeclaration {
     std::string name;
     std::string value;
     bool important{false};
+    // An escaped opening delimiter outside a string may be decoded before
+    // CSSOM serialization, changing how an adopted sheet reparses it.
+    bool escaped_opening{false};
 };
+
+bool has_escaped_opening_delimiter(const std::string& text) {
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '\\') {
+            std::string decoded;
+            css_consume_escape(text, i, decoded);
+            if (!quote && (decoded == "(" || decoded == "[" || decoded == "{")) return true;
+        } else if (quote) {
+            if (c == quote) quote = 0;
+            ++i;
+        } else if (c == '"' || c == '\'') {
+            quote = c; ++i;
+        } else if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 2;
+        } else ++i;
+    }
+    return false;
+}
 
 // A `}` token inside a calc() does not close the surrounding rule, but it
 // does not belong to the calc grammar either. This guard is used only when
@@ -3864,6 +3889,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             const bool old_var_priority = initial_bang != std::string::npos &&
                 eof_existing_var_path(trim(declaration.value.substr(0, initial_bang)));
             const bool old_var_path = eof_existing_var_path(source_value) || old_var_priority;
+            declaration.escaped_opening = !old_var_path && has_escaped_opening_delimiter(source_value);
             const bool open_calc = eof_length_math_property(declaration.name) &&
                                    unclosed_calc_source(source_value) && !old_var_path;
             if (check_stray_math_braces && !is_custom_property(declaration.name) && math_has_stray_brace(source_value)) {
@@ -9013,9 +9039,12 @@ std::string close_adopted_block_components(std::string block) {
 /// rule with its query and the rules inside it.
 std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
     if (!state.rule) return std::string();
+    const auto* declarations = rule_declarations(static_cast<const RuleState&>(state));
+    const bool escaped_opening = declarations && std::any_of(declarations->begin(), declarations->end(),
+        [](const RawDeclaration& declaration) { return declaration.escaped_opening; });
     if (state.rule->is_font_face()) {
         std::string block = rule_block_text(realm, state);
-        if (for_adoption) block = close_adopted_block_components(std::move(block));
+        if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         return block.empty() ? "@font-face { }" : "@font-face { " + block + " }";
     }
     if (state.rule->is_keyframes()) {
@@ -9034,13 +9063,13 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
     if (state.rule->is_keyframe()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
-        if (for_adoption) block = close_adopted_block_components(std::move(block));
+        if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         return state.rule->key_text + " { " + block + " }";
     }
     if (!state.rule->is_media() && !state.rule->is_container()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
-        if (for_adoption) block = close_adopted_block_components(std::move(block));
+        if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         return rule_selector_text(state) + (block.empty() ? " { }" : " { " + block + " }");
     }
     std::string inner;

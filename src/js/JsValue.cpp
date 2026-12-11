@@ -2241,8 +2241,14 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                     const bool answer = set_through_prototype(*this, name, val, handled);
                     if (handled) return answer;
                 }
+                // A dense hole, just like an index past the vector, is the
+                // absence of an own property. Creating it requires an
+                // extensible receiver. Ask this after the prototype walk:
+                // an inherited setter may handle the write without adding a
+                // property, even on a non-extensible array.
+                if (!obj->extensible &&
+                    (index >= obj->array_elements.size() || is_array_hole(index))) return false;
                 if (index >= obj->array_elements.size()) {
-                    if (!obj->extensible) return false;
                     // Growing the length to reach a new place: §10.4.2.4 step
                     // 4.a asks whether the length may be written, and a
                     // read-only one refuses the place rather than moving

@@ -41,5 +41,12 @@ second page and a 3,781-line delimiter page both have zero losses against
 Chromium 158 and main `79575bf` with this change. Other pre-existing invalid
 closed calculations remain outside this bounded repair.
 
+Junco found a third way the old parser could leak through recovery: it accepts
+`+ 1px` as a unary plus and a length, but CSS tokenization makes a standalone
+`+` delimiter there. The EOF path now requires a unary sign to be adjacent to
+a numeric token, while leaving the shared closed-calc parser unchanged. The
+1,800-line return page and a 9,600-line sign-and-nesting page both have zero
+losses on the change combined with main `d71ee55`, against Chromium 158.
+
 Phase: `docs/phases/998-recovering-length-calculations-at-eof.md`.
 Task: `docs/tasks/973-an-unclosed-calc-is-dropped.md`.

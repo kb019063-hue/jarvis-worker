@@ -32,6 +32,9 @@ If a later `)` closes the calculation, that stray brace is still invalid; a
 scoped guard prevents the old closed-function fallback from keeping it. The
 guard recognizes escaped function names without interpreting escaped braces,
 strings, or comments as delimiters, and does not rewrite custom properties.
+A sign at the start of an operand must be adjacent to its number: `+1px` is a
+signed dimension, but `+ 1px` is a delimiter and a dimension. This check is
+also restricted to EOF recovery, rather than changing closed-value behavior.
 
 ## Measurement
 
@@ -64,6 +67,16 @@ lost**. Its escaped `calc` name exposed another 12 losses before the guard
 recognized CSS escapes. Pre-existing invalid closed calculations involving
 other delimiters can still be accepted; this change does not claim to repair
 the general closed-function fallback.
+
+Junco found 15 losses in 1,800 answers when recovery accepted the invalid
+`calc( + 1px`. Run `tools/computed/calc_eof_junco_probe.py` in an output
+directory and try `calc`: on main `d71ee55`, this phase merged with that main,
+and Chromium 158, the page now has 188 mended and **zero lost**. With
+`--signs`, the same generator asks 800 cases (9,600 lines) of adjacent and
+separated signs, exponents, nested functions and operators: 926 mended and
+**zero lost**. The three earlier pages also have zero losses against that
+baseline. The focused suite includes invalid writes, signed-number controls,
+a nested operand, cssText and stylesheet parsing.
 
 `make diff-values` passes on the combined tree: 200 cases, 5,626 graded answers
 and zero disagreements. Main had 200 lines after Phase 996 fixed the 402

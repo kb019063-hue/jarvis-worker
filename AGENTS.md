@@ -715,7 +715,7 @@ was when the last watch ended.
 | | | | |
 | ~~**An elliptical `border-radius` is dropped, and a rule loses the declaration**~~ **Done in Phase 996** ([phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [finding](docs/findings/996-two-radii-on-every-corner.md)) ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
 | | | | |
-| **An unclosed `calc(` is dropped here, and both references keep it** ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
+| ~~**An unclosed `calc(` is dropped here, and both references keep it**~~ **Done in Phase 998** ([phase](docs/phases/998-recovering-length-calculations-at-eof.md), [finding](docs/findings/998-eof-recovery-must-keep-token-boundaries.md)) ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
 | | | | |
 | ~~**A backwards selection loses its anchor**~~ **Done in Phase 1044** ([phase](docs/phases/1044-a-script-leaves-the-selection-direction-chromium-has.md), [finding](docs/findings/1044-a-script-leaves-the-selection-direction-chromium-has.md)) ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |
@@ -773,9 +773,11 @@ was when the last watch ended.
 | | | | |
 | **An array's far place is lost by the readers that ask `js_array_get`** ([task](docs/tasks/1051-an-array-s-far-place-is-lost.md)) | | | |
 | | | | |
-| **A sealed array takes a write to a hole** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
+| ~~**A sealed array takes a write to a hole**~~ **Done in Phase 1069** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
 | | | | |
-| **`splice` on a dense array loses a place, a hole or its length** ([task](docs/tasks/1051-splice-on-a-dense-array-loses-a-place.md)) | | | |
+| **A sealed array cannot shrink across an absent tail index** ([task](docs/tasks/1069-a-sealed-array-cannot-shrink-across-a-hole.md)) | | | |
+| | | | |
+| ~~**`splice` on a dense array loses a place, a hole or its length**~~ **Done in Phase 1072** ([phase](docs/phases/1072-splice-on-a-dense-array-keeps-its-places.md), [finding](docs/findings/1072-the-dense-path-of-splice-moved-its-holes-from-the-wrong-place.md)) ([task](docs/tasks/1051-splice-on-a-dense-array-loses-a-place.md)) | | | |
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
@@ -909,7 +911,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |
-| **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` is still open** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
+| **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` moves and extends the way Chromium does since Phase 1064, and the rows it still gets wrong are the finding's — the row stays open for them** ([phase](docs/phases/1064-a-selection-modify-moves-the-way-chromium-moves.md), [finding](docs/findings/1064-a-selection-modify-moves-the-way-chromium-moves.md)) ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
 | | | | |
 | ~~**An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty**~~ **Done in Phase 943** ([phase](docs/phases/943-six-more-methods-a-point-and-the-box-of-what-is-drawn.md), [finding](docs/findings/943-the-svg-had-no-factory-six-methods-and-no-box.md)) ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |

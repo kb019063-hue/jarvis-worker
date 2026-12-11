@@ -39,6 +39,8 @@ TEST(unclosed_calc_at_eof) {
     // final ')' closes var(), even when calc itself reaches EOF.
     value("s.setProperty('width','calc(1px + var(--x, 2px)')", "calc(1px + var(--x, 2px)");
     value("s.cssText='width: calc(1px + var(--x, 2px)'", "calc(1px + var(--x, 2px)");
+    value("s.setProperty('width','calc(var(--x, [a])')", "calc(var(--x, [a])");
+    value(R"JS(s.setProperty('width','calc(1px + var(--x, \\32 px)'))JS", "calc(1px + var(--x, \\32 px)");
     value("s.setProperty('width','calc(1px; color:red')", "");
     value("s.setProperty('width','calc(1px + 2quux')", "");
     // Do not join tokens across comments or decode an escaped parenthesis

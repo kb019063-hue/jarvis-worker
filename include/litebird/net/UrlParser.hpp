@@ -36,11 +36,17 @@ struct Url {
     std::string fragment;
 
     /// Parses `input`, relative to `base` when there is one. False when it
-    /// is not a URL; `out` is then unspecified.
-    static bool parse(std::string_view input, const Url* base, Url& out);
+    /// is not a URL; `out` is then unspecified. `encoding_override_label` is
+    /// HTML §"resolve a URL"'s encoding override — the document's encoding —
+    /// and decides the bytes a query's non-ASCII characters become (§4.4
+    /// query state: "percent-encode after encoding"). It is consulted only
+    /// for a special URL that is not ws/wss, and only when it is not UTF-8.
+    static bool parse(std::string_view input, const Url* base, Url& out,
+                      std::string_view encoding_override_label = {});
     /// The same with the base as text; an empty base is no base, and a base
     /// that is not a URL makes the result a failure.
-    static bool parse(std::string_view input, std::string_view base, Url& out);
+    static bool parse(std::string_view input, std::string_view base, Url& out,
+                      std::string_view encoding_override_label = {});
 
     /// http, https, ws, wss, ftp and file: the schemes with a host and a
     /// path of segments, where `\` means `/`.

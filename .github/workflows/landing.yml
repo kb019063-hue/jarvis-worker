@@ -1,0 +1,57 @@
+name: The gate
+
+# The commit status `Lands through a watch`, without which GitHub merges
+# nothing into `main` once the rule there asks for it. tools/ci/gate.py says
+# what it is for, who gets it and what it is not; this file is only how it
+# runs.
+#
+# - `repository_dispatch`, type `landing`: a landing session's tool
+#   (tools/watch/watch.sh `land`, `once`, `gate W`) sends it right before it
+#   merges. GitHub runs this file as it is on `main` for that event, never a
+#   pull request's copy, with the checkout of `main`.
+# - `pull_request`, for one that changes the gate itself: its own copy runs
+#   once on its own head (the self-test, the board read for real, one status
+#   under another name), so that what `main` will run has run before it is
+#   there.
+on:
+  repository_dispatch:
+    types: [landing]
+  pull_request:
+    paths:
+      - .github/workflows/landing.yml
+      - tools/ci/gate.py
+      - tools/ci/check_pr.py
+
+# What the list of runs shows: who asked, and for which heads. `watch.sh`
+# finds its own run by this line.
+run-name: >-
+  ${{ github.event_name == 'repository_dispatch'
+      && format('The gate: {0}', github.event.client_payload.line)
+      || 'The gate, tried by a pull request that changes it' }}
+
+# The token of the run. `statuses: write` is the whole point: no session's
+# token may post a status. The rest is what reading the board and the pull
+# requests takes; naming any permission sets every other one to none.
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  gate:
+    name: "The gate (tools/ci/gate.py)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The two files it runs are in tools/ci; the checkout of everything is 5,000 files more.
+          sparse-checkout: tools/ci
+      - name: Open the gate for the heads a landing session named, or say why not
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          GATE_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -B tools/ci/gate.py run

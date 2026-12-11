@@ -28,4 +28,22 @@ reads `auto`:
 50 of the 54 boxes of the page differ in that line, and as many in the four
 logical names (`inset-inline-start` and the rest), which read the same way.
 
-**Still open:** both.
+**Done in Phase 994** ([phase](../phases/994-computed-insets-are-the-used-lengths.md),
+[finding](../findings/994-which-insets-a-box-uses.md)): the static position across
+a `vertical-rl` block is the block-start edge, and `getComputedStyle` answers the
+used `left`, `top`, `right` and `bottom` for a box the layout placed out of flow.
+Measured again on `main` at `a7a3bce`: the two boxes of the first table now stand
+at `left: 350` as Chromium has them, and a 400x200 containing block reads
+`10px 10px 340px 170px`, `0px 0px 350px 180px`, `10px 0px 340px 180px` and
+`340px 0px 10px 180px` for the four boxes of the second, Chromium's answers.
+A box in the flow still reads `auto` on all four, as it should.
+
+The suite is `tests/suites/994-computed-insets-of-a-positioned-box.cpp`; it is
+red on `a7a3bce` at its first assertion.
+
+**Still open:** the four *logical* names, which the last paragraph of this file
+groups with the physical ones and which Phase 994 did not change.
+`getComputedStyle(el).insetInlineStart` still reads `10px auto auto auto` for a
+box whose physical `left` now reads the used length. They need the same used
+value mapped back through the box's writing mode, which is a separate place from
+the physical four.

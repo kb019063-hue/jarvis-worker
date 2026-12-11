@@ -7,6 +7,7 @@
 #include "litebird/js/EventLoop.hpp"
 
 #include <chrono>
+#include <cmath>
 
 namespace litebird {
 namespace dom {
@@ -378,6 +379,41 @@ JsValue field_value(const char* name) {
     return value ? *value : undefined();
 }
 
+// `layerX` and `layerY` (Phase 1074), measured on Chromium 158. An event with no
+// target is at its page position: `clientX` plus the scroll of the view, or
+// `clientX` alone when the event has no view. An event with a target is at the
+// pointer less the origin of the layer the target is in: the nearest positioned
+// element, the target itself included, or the document (origin 0) when there is
+// none. Chromium leaves the scroll out of that difference: a script-built
+// event at `clientY` 80 over a positioned element at top 50 reads 30 with the
+// view scrolled by 100.
+double layer_coordinate(Realm& realm, EventState& state, bool horizontal) {
+    JsValue* client = state.field(horizontal ? "clientX" : "clientY");
+    double point = client ? to_double(*client) : 0;
+    Node* target = node_ptr(state.target);
+    if (!target) {
+        JsValue* view = state.field("view");
+        if (view && !view->is_nullish() && realm.document) {
+            point += horizontal ? realm.document->scroll_x() : realm.document->scroll_y();
+        }
+        return std::round(point);
+    }
+    // The layer is a layout box, and the layout runs on demand, as the geometry
+    // getters make it run (`getBoundingClientRect`).
+    if (auto document = document_of(realm, *target)) document->ensure_layout();
+    double origin = 0;
+    for (std::shared_ptr<Node> at = target->shared_from_this(); at; at = at->parent()) {
+        if (!at->is_element()) continue;
+        Element* el = at->as_element();
+        if (el->layout_positioned() && el->has_layout_box()) {
+            const Rect& box = el->bounding_box();
+            origin = horizontal ? box.x : box.y;
+            break;
+        }
+    }
+    return std::round(point - origin);
+}
+
 bool modifier_state(EventState& state, const std::string& key) {
     const char* field = key == "Control" ? "ctrlKey" : key == "Shift" ? "shiftKey" : key == "Alt" ? "altKey"
                       : key == "Meta" ? "metaKey" : nullptr;
@@ -449,6 +485,8 @@ void setup_event_class(Iface& I) {
         I.getter("y", [](Realm&) { return field_value("clientY"); });
         I.getter("offsetX", [](Realm&) { return field_value("clientX"); });
         I.getter("offsetY", [](Realm&) { return field_value("clientY"); });
+        I.getter("layerX", [](Realm& realm) { return num(layer_coordinate(realm, this_event(), true)); });
+        I.getter("layerY", [](Realm& realm) { return num(layer_coordinate(realm, this_event(), false)); });
         // UI Events §3.5's two legacy aliases, which read the same
         // `relatedTarget` from two sides: `fromElement` is the target the
         // pointer left and `toElement` the one it entered. Measured on
@@ -527,6 +565,41 @@ void setup_event_class(Iface& I) {
         I.method("getModifierState", 1, [](Realm&, Args args) {
             require_args(args, 1, "KeyboardEvent.getModifierState");
             return boolean(modifier_state(this_event(), to_str(args[0])));
+        });
+        // UI Events' legacy `initKeyboardEvent`, with the argument list Chromium 158
+        // has: the fifth argument is a `keyIdentifier`, which this event does not keep
+        // (its `key` stays as it was), and the modifiers follow `location`. Measured on
+        // Chromium 158: a refused argument leaves the event as it was, a missing one
+        // takes its default, and `initKeyboardEvent("keypress")` sets only the type.
+        // Every argument is converted before the event is touched (finding 1061).
+        // (Phase 1074.)
+        I.method("initKeyboardEvent", 1, [](Realm& realm, Args args) {
+            require_args(args, 1, "KeyboardEvent.initKeyboardEvent");
+            EventState& state = this_event();
+            const std::string type = to_str(args[0]);
+            const bool bubbles = to_bool(js_arg(args, 1));
+            const bool cancelable = to_bool(js_arg(args, 2));
+            const JsValue view = js_arg(args, 3);
+            if (!view.is_nullish() && !is_window(realm, view)) {
+                js_throw_type_error(
+                    "Failed to execute 'initKeyboardEvent' on 'KeyboardEvent': parameter 4 is not of type "
+                    "'Window'.");
+            }
+            (void)to_str(js_arg(args, 4));
+            const int32_t location = to_long(js_arg(args, 5));
+            bool keys[4];
+            for (int i = 0; i < 4; ++i) keys[i] = to_bool(js_arg(args, 6 + i));
+            if (state.dispatching) return undefined();
+            state.type = type;
+            state.bubbles = bubbles;
+            state.cancelable = cancelable;
+            state.set_field("view", view.is_nullish() ? null() : view);
+            state.set_field("detail", num(0));
+            state.set_field("location", num(location));
+            static const char* const kKeys[] = {"ctrlKey", "altKey", "shiftKey", "metaKey"};
+            for (int i = 0; i < 4; ++i) state.set_field(kKeys[i], boolean(keys[i]));
+            state.initialized = true;
+            return undefined();
         });
     } else if (name == "MessageEvent") {
         // HTML §10.2.8's two members this engine had neither of. The

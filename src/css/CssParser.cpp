@@ -271,11 +271,48 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     }();
 
     const std::string name = ascii_lower(css_trim_view(property));
+    if (name == "font-variant-ligatures") {
+        const std::string lower = ascii_lower(css_trim_view(value));
+        if (lower.empty()) return false;
+        if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
+            return true;
+        }
+        if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+        if (lower == "normal" || lower == "none") return true;
+        bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
+        std::size_t i = 0, count = 0;
+        while (i < lower.size()) {
+            while (i < lower.size() && css_is_space(lower[i])) ++i;
+            if (i >= lower.size()) break;
+            std::size_t j = i;
+            while (j < lower.size() && !css_is_space(lower[j])) ++j;
+            const std::string_view tok = std::string_view(lower).substr(i, j - i);
+            i = j;
+            ++count;
+            if (tok == "common-ligatures" || tok == "no-common-ligatures") {
+                if (seen_common) return false;
+                seen_common = true;
+            } else if (tok == "discretionary-ligatures" || tok == "no-discretionary-ligatures") {
+                if (seen_disc) return false;
+                seen_disc = true;
+            } else if (tok == "historical-ligatures" || tok == "no-historical-ligatures") {
+                if (seen_hist) return false;
+                seen_hist = true;
+            } else if (tok == "contextual" || tok == "no-contextual") {
+                if (seen_ctx) return false;
+                seen_ctx = true;
+            } else {
+                return false;
+            }
+        }
+        return count > 0;
+    }
     const auto found = s_keyword_values.find(name);
     if (found == s_keyword_values.end()) return true;
 
     const std::string lower = ascii_lower(css_trim_view(value));
     if (lower.empty()) return false;
+
     if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
         return true;
     }

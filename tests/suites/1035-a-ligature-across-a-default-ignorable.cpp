@@ -712,4 +712,101 @@ TEST(a_ligature_across_a_default_ignorable) {
         )JS");
         assert(page.js.eval("hi_lig > 10 && hi_zws > hi_lig + 6 && hi_rlo > hi_lig + 6").to_string() == "true");
     }
+
+    // ---- 8. `font-variant-ligatures` & `font` declaration-block grammar, reset,
+    //         collapse, canonical computed order, `@supports`, and `font-variant` ----
+    {
+        fr.clear_webfonts();
+        fr.register_webfont("row97", {[&] { return space_font_bytes; }});
+
+        TestPage page(TestPage::WithUrl{});
+        page.load(R"HTML(<!doctype html><html><head><style>
+            body { margin: 0; font-family: row97; font-size: 20px; }
+            .ibox { display: inline-block; white-space: pre; }
+            @supports (font-variant-ligatures: nonsense) { #bad_sup { font-variant-ligatures: none; } }
+            @supports (font-variant-ligatures: none common-ligatures) { #bad_sup2 { font-variant-ligatures: none; } }
+            @supports (font-variant-ligatures: common-ligatures no-contextual) { #good_sup { font-variant-ligatures: no-common-ligatures; } }
+            #fv_mixed { font-variant: small-caps no-common-ligatures; }
+            #fv_caps_reset_parent { font-variant-ligatures: none; }
+            #fv_caps_reset { font-variant: small-caps tabular-nums; }
+        </style></head><body>
+            <div id="bad_sup" class="ibox">AB</div>
+            <div id="bad_sup2" class="ibox">AB</div>
+            <div id="good_sup" class="ibox">AB</div>
+            <div id="fv_mixed" class="ibox">AB</div>
+            <div id="fv_caps_reset_parent"><span id="fv_caps_reset" class="ibox">AB</span></div>
+            <div id="probe"></div>
+        </body></html>)HTML");
+
+        auto w = [&](const char* id) {
+            return page.js.eval(std::string("Math.round(document.getElementById('") + id +
+                                "').getBoundingClientRect().width * 100) / 100")
+                .to_string();
+        };
+        assert(w("bad_sup") == "32");
+        assert(w("bad_sup2") == "32");
+        assert(w("good_sup") == "44");
+        assert(w("fv_mixed") == "44");
+        assert(w("fv_caps_reset") == "32");
+
+        // Invalid `font-variant-ligatures` values are rejected everywhere:
+        assert(page.js.eval(R"JS((function() {
+            var bad = ['nonsense', 'none common-ligatures', 'common-ligatures common-ligatures',
+                       'common-ligatures no-common-ligatures', 'only-common-ligatures', 'no-contextual-alt'];
+            for (var i = 0; i < bad.length; i++) {
+                var d = document.createElement('div');
+                document.body.appendChild(d);
+                d.setAttribute('style', 'font-variant-ligatures: ' + bad[i]);
+                if (d.style.length !== 0 || d.style.cssText !== '') return 'attr:' + bad[i];
+                if (getComputedStyle(d).fontVariantLigatures !== 'normal') return 'cs:' + bad[i];
+                document.body.removeChild(d);
+                var d2 = document.createElement('div');
+                d2.style.setProperty('font-variant-ligatures', bad[i]);
+                if (d2.style.length !== 0) return 'setp:' + bad[i];
+                var st = document.createElement('style');
+                st.textContent = '#r' + i + ' { font-variant-ligatures: ' + bad[i] + '; }';
+                document.head.appendChild(st);
+                var len = st.sheet.cssRules[0].style.length;
+                document.head.removeChild(st);
+                if (len !== 0) return 'sheet:' + bad[i];
+            }
+            return 'ok';
+        })())JS")
+                   .to_string() == "ok");
+
+        // Canonical computed order (`common -> discretionary -> historical -> contextual`)
+        // vs preserved authored order in declaration block:
+        assert(page.js.eval(R"JS((function() {
+            var d = document.getElementById('probe');
+            d.setAttribute('style', 'font-variant-ligatures: no-contextual common-ligatures');
+            return d.style.fontVariantLigatures + '|' + getComputedStyle(d).fontVariantLigatures;
+        })())JS")
+                   .to_string() == "no-contextual common-ligatures|common-ligatures no-contextual");
+
+        // `font` resets `font-variant-ligatures` in the declaration block, trailing `normal`
+        // collapses back into `font`, `removeProperty("font")` leaves an empty block,
+        // non-CSS2 `font-variant-*` or resettable font longhands prevent `getComputedStyle(el).font`
+        // serialization, and 5 prefix tokens (`normal` x5) are rejected:
+        assert(page.js.eval(R"JS((function() {
+            var d = document.getElementById('probe');
+            d.setAttribute('style', 'font-variant-ligatures: none; font: 12px serif');
+            if (d.style.cssText !== 'font: 12px serif;' || d.style.fontVariantLigatures !== 'normal') return 'r1';
+            d.setAttribute('style', 'font-variant-ligatures: none; font: inherit');
+            if (d.style.cssText !== 'font: inherit;') return 'r2:' + d.style.cssText;
+            d.setAttribute('style', 'font: italic 700 20px/2 serif; font-variant-ligatures: normal');
+            if (d.style.cssText !== 'font: italic 700 20px / 2 serif;') return 'c1:' + d.style.cssText;
+            d.style.removeProperty('font');
+            if (d.style.length !== 0 || d.style.cssText !== '') return 'rm:' + d.style.cssText;
+            d.setAttribute('style', 'font: 12px serif; font-variant-ligatures: none');
+            if (d.style.font !== '' || getComputedStyle(d).font !== '') return 'nc:' + getComputedStyle(d).font;
+            d.setAttribute('style', 'font: 12px serif; font-kerning: none');
+            if (getComputedStyle(d).font !== '') return 'kern:' + getComputedStyle(d).font;
+            d.setAttribute('style', 'font: normal normal normal normal normal 12px serif');
+            if (d.style.length !== 0) return 'p5';
+            d.setAttribute('style', 'font: oblique 14deg normal normal normal 12px serif');
+            if (d.style.length !== 19) return 'obl4:' + d.style.length;
+            return 'ok';
+        })())JS")
+                   .to_string() == "ok");
+    }
 }

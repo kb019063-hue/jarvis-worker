@@ -56,10 +56,25 @@ UAX #9 RTL/`U+2067` bidi runs.
     (`vis`).
 - **`include/litebird/css/StyleResolver.hpp`, `src/css/StyleResolver.cpp`, `src/css/CssParser.cpp`, `src/js/DomStyleBindings.cpp`, `include/litebird/render/PaintCommand.hpp`, `src/render/PaintCommand.cpp`, `src/render/BitmapRenderer.cpp`**:
   - Wired `font-variant-ligatures`, `font-feature-settings`, `@supports`, `font`
-    shorthand expansion/decomposition/reset, CSSOM `CSSStyleDeclaration`,
-    `all: inherit` / `font-family: initial|inherit|unset`, and
-    `DrawTextCommand::font_ligatures` through `StyleResolver` and `BitmapRenderer`
-    to `FontRenderer`.
+    and `font-variant` shorthand expansion/decomposition/reset, CSSOM
+    `CSSStyleDeclaration`, `all: inherit` / `font-family: initial|inherit|unset`,
+    and `DrawTextCommand::font_ligatures` through `StyleResolver`, `CssParser`,
+    `DomStyleBindings`, and `BitmapRenderer` to `FontRenderer` and
+    `GeneratedFont` pseudo-element measurement.
+  - Enforced CSS Fonts 4 §6.11 `font-variant-ligatures` grammar (`normal`,
+    `none`, or at most one keyword from each of the four groups, rejecting
+    bogus `only-*` / `no-contextual-alt` tokens and invalid combinations across
+    stylesheets, `@supports`, `setAttribute("style", ...)`, `setProperty`,
+    property setters, and `cssText =`), canonical computed serialization order
+    (`common` -> `discretionary` -> `historical` -> `contextual`), `font`
+    shorthand declaration-block reset and collapse with trailing
+    `font-variant-ligatures: normal`, the 4-prefix-slot limit in `font`, and
+    `put_together("font")` guards ensuring non-CSS2 `font-variant-*` or altered
+    resettable font longhands leave `getComputedStyle(el).font` empty (`""`).
+  - Extended `StyleResolver::expand_shorthand("font-variant")` to parse mixed
+    multi-keyword `font-variant` values (such as `small-caps no-common-ligatures`
+    or `small-caps tabular-nums`) into `font-variant-ligatures` (`normal` or
+    the ligature keywords).
 - **`src/layout/LayoutBox.cpp`, `src/layout/FloatTableLayout.cpp`**:
   - Updated `apply_bidi_to_line_impl` to track nested page isolate/embed
     depths separately from CSS `unicode-bidi` synthetic wrappers so unmatched page
@@ -88,22 +103,23 @@ UAX #9 RTL/`U+2067` bidi runs.
     DOM layout widths across `U+200F`/`U+202E`/`U+2066..U+2069`, Khmer `liga` vs
     `rlig` synthetic SFNTs, Latin/Arabic/Mongolian `ZWNJ`/`ZWJ`/`180B`/`180F`/`FE00`
     with `LookupFlag={0, IgnoreMarks}`, `font-variant-ligatures` /
-    `font-feature-settings` / `font` shorthand / CSSOM + painted bitmap checks,
-    `<bdo dir="rtl">` / `<bdo dir="ltr">` bidi-override shaping, and `Canvas2D`
-    `measureText`/`fillText` across Latin and Arabic controls.
+    `font-feature-settings` / `font` shorthand / `font-variant` / CSSOM grammar,
+    reset, collapse, canonical computed order, `@supports`, and painted bitmap
+    checks, `<bdo dir="rtl">` / `<bdo dir="ltr">` bidi-override shaping, and
+    `Canvas2D` `measureText`/`fillText` across Latin and Arabic controls.
 
 ## Verification
 
-All checks below ran on the current workspace rebased/merged onto `origin/main`
-at `12f83efe`:
+All checks below ran on the current workspace merged onto `origin/main` at
+`dfa8f4d9` (after `#1032`):
 
-- `make -j2 build/litebird build/test_suite build/shaping-probe`: exited `0`.
-- `make test`: **962/962** engine test suites passed plus **114/114**
+- `make -j"$(nproc)"`: exited `0`.
+- `make test`: **969/969** engine test suites passed plus **114/114**
   cross-origin checks.
-- `ASAN_OPTIONS=detect_leaks=0 make -j2 asan-suite SUITE=...`: passed cleanly
-  under AddressSanitizer + UndefinedBehaviorSanitizer across `1035`, `417`,
-  `467`, `468`, `977`, `796`, `871`, `890`, `912`, `1027` (both suites), and
-  `1034` (`one_suite.py` also passed all 12 in non-ASan builds).
+- `ASAN_OPTIONS=detect_leaks=0 python3 tools/ci/one_suite.py ./build-asan/test_suite ...`:
+  passed cleanly under AddressSanitizer + UndefinedBehaviorSanitizer across
+  12 suites (`1035`, `1032`, `417`, `467`, `468`, `796`, `871`, `888`, `890`,
+  `912`, `977`, `1034`).
 - `make shaping-oracle-self-test`: passed.
 - `make bidi-conformance`: **861,948/861,948** (`100.0%`).
 - `make render-conformance`: **77/78** + **41/41** reftests (exact ledger),
@@ -113,23 +129,23 @@ at `12f83efe`:
   ledgered (**0** unexpected).
 - `make diff-selectors diff-computed diff-style-api diff-declarations diff-values`:
   **5,542/5,542** selector questions (`0` drift) plus exact ledgers across
-  computed styles (`13`), style API (`7`), declarations (`7`), and values (`200`).
-- `make js-conformance`: **1,154/1,158**; `make dom-conformance`: **678/678**;
-  `make url-conformance`: **1,188/1,188**; `make xml-conformance`: **1,718/1,718**.
-- Chromium 158 comparison against `origin/main` (`12f83efe`):
-  - Full `lig` 5,311-case / 18,460-line matrix (`/tmp/lig/lig` across
-    `tests/font/977-space.ttf` and `DejaVuSans.ttf` in `plain`, `dir="rtl"`,
-    `<bdo dir="rtl">`, `<bdo dir="ltr">`, `letter-spacing`,
-    `font-variant-ligatures: none`, `unicode-bidi: isolate`, and `measureText`):
-    **10,342** differing lines on `main`, **9,563** with #1035 (**779 mended,
-    0 LOST**; **0 LOST** cases).
-  - 54-case `Canvas2D` `measureText` + `fillText` ink trial (`tests/font/977-space.ttf`,
-    108 lines): **66** differing on `main`, **8** with #1035 (**58 mended, 0 LOST**;
-    only the 4 out-of-font Hangul fillers remain).
-  - 61-case `--render-png` DOM ink comparison (`tests/font/977-space.ttf`
-    across `plain`, `font-variant-ligatures: none`, `<bdo dir="rtl">`,
-    `<bdo dir="ltr">`, and `dir="rtl"`): `main` **33** diffs, #1035 **0** diffs
-    (**61/61** match Chromium 158 pixel-for-pixel, **33 mended, 0 LOST**).
+  computed styles (`13`), style API (`0`), declarations (`0`), and values (`200`).
+- `make js-conformance dom-conformance url-conformance xml-conformance`:
+  `js` **1,154/1,158** (`99.7%`); `dom` **678/678** (`100.0%`); `url`
+  **1,188/1,188** (`100.0%`); `xml` **1,718/1,718** (`100.0%`).
+- Chromium 158 comparison (`tools/watch/try.sh`) against `origin/main` (`dfa8f4d9`):
+  - `lig` (18,460 lines): **10,342** differing on `main`, **9,563** with #1035
+    (**779 mended, LOST 0**).
+  - `font` (20,970 lines): **4,602** differing on `main`, **4,524** with #1035
+    (**78 mended, LOST 0**).
+  - `fsh2` (57,873 lines): **9,156** differing on `main`, **8,796** with #1035
+    (**360 mended, LOST 0**).
+  - `sup_lig` (66-line probe for `font-variant-ligatures` / `font-feature-settings`
+    / `font-kerning` / `font-variant`): **40** differing on `main`, **37**
+    with #1035 (**3 mended, LOST 0**).
+  - Prior to merging `#1032` (`ce08bc37` on `12f83efe`), the 54-case `Canvas2D`
+    trial (`58 mended, 0 LOST`) and 61-case `--render-png` DOM ink trial
+    (**61/61** match Chromium 158, `33 mended, 0 LOST`) also passed.
 - `check_docs.py`, `check_rows.py`, `check_suites.py`, `check_numbers.py`, and
   `check_ci_parts.py`: all passed with exit code `0`.
 

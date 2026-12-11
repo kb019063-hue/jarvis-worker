@@ -592,9 +592,6 @@ bool font_variant_word(const std::string& lower, std::size_t& index) {
         {"discretionary-ligatures", 0}, {"no-discretionary-ligatures", 0},
         {"historical-ligatures", 0}, {"no-historical-ligatures", 0},
         {"contextual", 0}, {"no-contextual", 0},
-        {"no-contextual-alt", 0},
-        {"only-common-ligatures", 0}, {"only-discretionary-ligatures", 0},
-        {"only-historical-ligatures", 0}, {"only-contextual-alt", 0},
         {"historical-forms", 1},
         {"stylistic", 1}, {"styleset", 1}, {"character-variant", 1}, {"swash", 1},
         {"ornaments", 1}, {"annotation", 1},
@@ -623,13 +620,10 @@ bool font_variant_word(const std::string& lower, std::size_t& index) {
 int font_variant_group(std::size_t slot, const std::string& lower) {
     if (slot == 0) {
         if (lower == "none") return 0;
-        if (lower == "common-ligatures" || lower == "no-common-ligatures" ||
-            lower == "only-common-ligatures") return 1;
-        if (lower == "discretionary-ligatures" || lower == "no-discretionary-ligatures" ||
-            lower == "only-discretionary-ligatures") return 2;
-        if (lower == "historical-ligatures" || lower == "no-historical-ligatures" ||
-            lower == "only-historical-ligatures") return 3;
-        return 4; // contextual, no-contextual, and the -alt spellings
+        if (lower == "common-ligatures" || lower == "no-common-ligatures") return 1;
+        if (lower == "discretionary-ligatures" || lower == "no-discretionary-ligatures") return 2;
+        if (lower == "historical-ligatures" || lower == "no-historical-ligatures") return 3;
+        return 4; // contextual, no-contextual
     }
     if (slot == 1) {
         // Each functional is a group of its own (`stylistic(a) styleset(b)`
@@ -2888,10 +2882,14 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         std::string style = "normal", weight = "normal", stretch = "normal";
         variant.assign(7, "normal");
         int filled = 0; // style 1, variant 2, weight 4, stretch 8: once each
+        std::size_t slots = 0;
         std::size_t at = 0;
         for (; at < parts.size(); ++at) {
             const std::string pl = ascii_lower(parts[at]);
-            if (pl == "normal") continue;
+            if (pl == "normal") {
+                if (++slots > 4) return false;
+                continue;
+            }
             int bit = 0;
             if (pl == "italic") { bit = 1; style = pl; }
             else if (pl == "oblique") {
@@ -2918,7 +2916,7 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
                     break;
                 }
             }
-            if (filled & bit) return false;
+            if ((filled & bit) || ++slots > 4) return false;
             filled |= bit;
         }
         if (at >= parts.size()) return false;
@@ -5699,6 +5697,10 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         const std::vector<std::string> variant(v.begin() + 1, v.begin() + 8);
         const std::string variant_text = font_variant_text(variant);
         if (variant_text.empty()) return std::string();
+        if (variant_text != "normal" && variant_text != "small-caps") return std::string();
+        for (std::size_t i = 13; i < v.size() && i <= 18; ++i) {
+            if (v[i] != font_reset_of(font_longhands()[i])) return std::string();
+        }
         std::string out;
         if (v[0] != "normal") out += v[0] + " ";
         if (variant_text != "normal") out += variant_text + " ";
@@ -7360,6 +7362,23 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         std::vector<std::string> repeated;
         for (std::size_t i = 0; i < count; ++i) repeated.push_back(values[i % values.size()]);
         return join_strings(repeated, ", ");
+    }
+    if (name == "font-variant-ligatures") {
+        if (lower == "normal" || lower == "none") return lower;
+        std::string common, disc, hist, ctx_val;
+        for (const auto& tok : split_components(lower)) {
+            if (tok == "common-ligatures" || tok == "no-common-ligatures") common = tok;
+            else if (tok == "discretionary-ligatures" || tok == "no-discretionary-ligatures") disc = tok;
+            else if (tok == "historical-ligatures" || tok == "no-historical-ligatures") hist = tok;
+            else if (tok == "contextual" || tok == "no-contextual") ctx_val = tok;
+            else return value;
+        }
+        std::vector<std::string> ordered;
+        if (!common.empty()) ordered.push_back(common);
+        if (!disc.empty()) ordered.push_back(disc);
+        if (!hist.empty()) ordered.push_back(hist);
+        if (!ctx_val.empty()) ordered.push_back(ctx_val);
+        return ordered.empty() ? value : join_strings(ordered, " ");
     }
     if (name == "background-repeat") {
         // CSSOM's computed value for `background-repeat` is not the text that

@@ -3780,16 +3780,57 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             out.emplace_back("font-variant-ligatures", "none");
             return true;
         }
-        if (lowered == "normal" || lowered == "small-caps") {
+        if (lowered == "normal") {
             out.emplace_back("font-variant-ligatures", "normal");
             return true;
         }
-        uint8_t unused = 0u;
-        if (parse_font_variant_ligatures(lowered, unused)) {
-            out.emplace_back("font-variant-ligatures", lowered);
-            return true;
+        std::string lig_tokens;
+        bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
+        const auto tokens = split_tokens(lowered);
+        if (tokens.empty()) return false;
+        for (const auto& tok : tokens) {
+            if (tok == "common-ligatures" || tok == "no-common-ligatures") {
+                if (seen_common) return false;
+                seen_common = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "discretionary-ligatures" || tok == "no-discretionary-ligatures") {
+                if (seen_disc) return false;
+                seen_disc = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "historical-ligatures" || tok == "no-historical-ligatures") {
+                if (seen_hist) return false;
+                seen_hist = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "contextual" || tok == "no-contextual") {
+                if (seen_ctx) return false;
+                seen_ctx = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "normal" || tok == "none") {
+                return false;
+            } else if (tok == "small-caps" || tok == "all-small-caps" || tok == "petite-caps" ||
+                       tok == "all-petite-caps" || tok == "unicase" || tok == "titling-caps" ||
+                       tok == "historical-forms" || tok == "lining-nums" || tok == "oldstyle-nums" ||
+                       tok == "proportional-nums" || tok == "tabular-nums" ||
+                       tok == "diagonal-fractions" || tok == "stacked-fractions" ||
+                       tok == "ordinal" || tok == "slashed-zero" || tok == "jis78" ||
+                       tok == "jis83" || tok == "jis90" || tok == "jis04" ||
+                       tok == "simplified" || tok == "traditional" || tok == "full-width" ||
+                       tok == "proportional-width" || tok == "ruby" || tok == "sub" ||
+                       tok == "super" || tok == "text" || tok == "emoji" || tok == "unicode" ||
+                       tok.rfind("stylistic(", 0) == 0 || tok.rfind("styleset(", 0) == 0 ||
+                       tok.rfind("character-variant(", 0) == 0 || tok.rfind("swash(", 0) == 0 ||
+                       tok.rfind("ornaments(", 0) == 0 || tok.rfind("annotation(", 0) == 0) {
+                continue;
+            } else {
+                return false;
+            }
         }
-        return false;
+        out.emplace_back("font-variant-ligatures", lig_tokens.empty() ? "normal" : lig_tokens);
+        return true;
     }
 
     if (prop == "flex-flow") {

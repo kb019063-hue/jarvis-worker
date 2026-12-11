@@ -31,7 +31,10 @@ ligature, bidi-override, and `Canvas2D` regressions:
    `IgnoreMarks` rather than unconditionally skipped. Furthermore, `orig_cont`
    cluster merging detached leading script-split continuation marks such as
    `U+17B4`/`U+180B`, and CSS `font-variant-ligatures` / `font-feature-settings`
-   were not wired into `StyleResolver` / `DomStyleBindings` / `FontRenderer`.
+   were not wired into `StyleResolver` / `CssParser` / `DomStyleBindings` /
+   `FontRenderer` with full CSSOM grammar validation, `font` shorthand
+   reset/collapse, canonical computed order (`common` -> `discretionary` ->
+   `historical` -> `contextual`), and `font-variant` multi-keyword expansion.
 4. **Pre-bidi inline measurement and RTL override visual shaping**: In
    `src/layout/LayoutBox.cpp`, `collect_items` measured a whole text word before
    `apply_bidi_to_line` split it across directional controls (`U+200F` RLM,

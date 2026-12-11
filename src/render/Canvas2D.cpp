@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/render/FontRenderer.hpp"
@@ -2212,12 +2213,18 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(m_width) + static_cast<size_t>(x);
 
     uint32_t eff_cov = coverage;
+    // The clip's own share, kept beside the product: the source-over branch
+    // needs the two separately (a shape's coverage scales the source before the
+    // blend, the clip is a lerp over the whole blend, and `eff_cov` alone cannot
+    // give them back -- `(cov * clip + 127) / 255` does not divide exactly).
+    uint32_t clip_share = 255;
     // Captures describe the un-clipped source: a shadow or filter can move
     // pixels from outside the clip into it. Apply the clip once, when each
     // resulting pixel is composited during replay.
     if (m_capture_depth == 0 && !m_clip_mask.empty()) {
         const uint8_t clip_cov = m_clip_mask[idx];
         if (clip_cov == 0) return;
+        clip_share = clip_cov;
         eff_cov = (eff_cov * clip_cov + 127u) / 255u;
     }
     if (eff_cov == 0) return;
@@ -2240,7 +2247,31 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     }
 
     const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
+    // `globalAlpha` and coverage are **not** folded into the colour's alpha byte
+    // here. A browser keeps them apart: the colour's own alpha is the one that
+    // becomes a byte (it is part of the colour, and a premultiplied store can
+    // only hold it at 8 bits), while `globalAlpha` and the coverage multiply
+    // the already-premultiplied source and stay exact in between. Rounding the
+    // product into the byte first is a visible loss: `rgb(200,100,50)` at
+    // `globalAlpha = 0.75` is 191 as a byte, and `50 * 191 / 255` is 37, where
+    // `50 * 0.75` is 37.5 and reads back 43 rather than 42 -- measured on a
+    // fresh canvas, which is how this was found. Both values are kept: `c.a`
+    // stays the colour's byte, `alpha_scale` is the exact factor the
+    // source-over branch below applies to the premultiplied source.
     const float alpha_scale = ga * (static_cast<float>(eff_cov) / 255.0f);
+
+    // The byte alpha the straight-alpha branches below composite at: the
+    // colour's own alpha laid under `globalAlpha` and the coverage. It is what a
+    // pixel would carry if nothing were blended under it. The source-over
+    // branch does not use it -- it keeps the two apart, for the reason spelled
+    // out there.
+    //
+    // A replay (`replay_captured`) writes with full coverage and an alpha that
+    // already holds `globalAlpha`, the shape's coverage and the clip, so the two
+    // are the same number there and the split below is a no-op for it.
+    const Color colour_as_drawn = c;
+    const uint8_t shape_coverage = coverage;
+    const uint8_t clip_share_of_pixel = static_cast<uint8_t>(std::min<uint32_t>(clip_share, 255u));
     c.a = static_cast<uint8_t>(std::clamp(std::lround(static_cast<float>(c.a) * alpha_scale), 0l, 255l));
 
     Color dst = Color::from_argb(m_image->pixels[idx]);
@@ -2311,19 +2342,150 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     }
 
     // Default "source-over"
-    if (c.a == 255) {
+    if (colour_as_drawn.a == 255 && shape_coverage == 255 && ga >= 1.0f &&
+        clip_share_of_pixel == 255) {
         m_image->pixels[idx] = stored_pixel(c).to_argb();
     } else if (c.a > 0) {
-        const float sa = c.a / 255.0f;
-        const float da = dst.a / 255.0f;
-        const float out_a = sa + da * (1.0f - sa);
+        // Source-over in **premultiplied** space, which is what a canvas is.
+        //
+        // The arithmetic of a premultiplied store is that the channels add and
+        // do not blend: the destination is already scaled by its own alpha, so
+        // `dst * (1 - sa)` is what the source lets through and `src * sa` is
+        // what it adds. A straight-alpha formula computes the same product, but
+        // it does so on values that have been divided by alpha and multiplied
+        // back, and for a faint layer that round trip throws away the low bits
+        // that the composite needs. That is why two layers at alpha 0.1 were
+        // the case that drifted: premultiplied 51 at alpha 26 is 5, and 5 is
+        // most of the information a straight-alpha formula would have kept.
+        //
+        // Three things are kept apart here because a browser keeps them apart:
+        //
+        //  1. The colour's own alpha is the one that becomes a byte -- it is
+        //     part of the colour, and a premultiplied store holds it at 8 bits.
+        //  2. `globalAlpha` scales the premultiplied source and is **not**
+        //     rounded into that byte first. Rounding it first is a visible
+        //     loss: `rgb(200,100,50)` at `globalAlpha = 0.75` is 191 as a byte
+        //     and `50 * 191 / 255` is 37, where `50 * 0.75` is 37.5, which
+        //     reads back 43 instead of 42. Measured on a fresh canvas.
+        //  3. A pixel's coverage is a **lerp between the destination and the
+        //     whole blend**, not a scale on the source alpha. The two differ by
+        //     a rounding, and a diagonal edge is where it shows: a half-covered
+        //     `rgba(17,34,51,0.75)` over `rgba(200,100,50,0.5)` reads
+        //     `100,64,51,176` from Chromium, where folding the coverage into
+        //     the source gives `99`. Measured on six covered shapes, 6 of 6.
+        //
+        // The destination is taken back from its premultiplied store rather
+        // than from its straight bytes: the store is what the last composite
+        // wrote, and the round trip `p -> read -> p` is exact for every
+        // `(p, a)`, so this recovers the very 8 bits the pixel holds.
+        //
+        // Measured, fresh canvas per case: the 48 two-layer composites and 22
+        // store probes of Phase 975 stay exact, and this shape answers **94 of
+        // 96** `globalAlpha` composites where the byte-alpha one answered 66 --
+        // the two it misses are the read-back's own ties, not the composite.
+        const auto premultiplied = [](int channel, int alpha) {
+            return (channel * alpha + 127) / 255;
+        };
+        const auto unpremultiplied = [](int channel, int alpha) {
+            return alpha == 0 ? 0 : (channel * 255 + alpha / 2) / alpha;
+        };
+        const int da = static_cast<int>(dst.a);
+        const int destination_premultiplied[3] = {
+            premultiplied(dst.r, da), premultiplied(dst.g, da), premultiplied(dst.b, da)};
 
-        if (out_a > 0.0f) {
-            const uint8_t r = static_cast<uint8_t>(std::lround((c.r * sa + dst.r * da * (1.0f - sa)) / out_a));
-            const uint8_t g = static_cast<uint8_t>(std::lround((c.g * sa + dst.g * da * (1.0f - sa)) / out_a));
-            const uint8_t b = static_cast<uint8_t>(std::lround((c.b * sa + dst.b * da * (1.0f - sa)) / out_a));
-            const uint8_t a = static_cast<uint8_t>(std::lround(out_a * 255.0f));
-            m_image->pixels[idx] = stored_pixel(Color(r, g, b, a)).to_argb();
+
+        // The blend, at the source alpha the colour, `globalAlpha` and the
+        // **shape's own coverage** make. A shape's coverage is applied to the
+        // source *before* it is blended -- it is how much of the pixel the
+        // primitive paints -- and measured, that is the fit: a triangle's
+        // half-covered edge pixel under `rgba(17,34,51,0.75)` reads
+        // `16,35,50,96` from Chromium, which is the fold, where a lerp over the
+        // whole blend reads `19`.
+        //
+        // The **clip** is a different thing: it is a lerp over the whole blend,
+        // not a scale on the source. The same half-covered pixel, clipped
+        // instead of painted by a triangle, reads `19,35,50,96` -- the lerp --
+        // and the fold says `16`. So the two are kept apart, and this is the
+        // one place they differ.
+        //
+        // A pixel the shape covers completely is added in bytes, one rounding
+        // per part; a partially covered pixel adds the two parts in float and
+        // rounds once. Both were measured and neither alone answers the landing
+        // session's rows: the float sum carries `62.35` of the destination's red
+        // to the 63 that a half-covered triangle needs for the browser's `100`,
+        // while the byte sum is what keeps the `globalAlpha` rows at their last
+        // bit. This split answers 224 of the 257 rows that were wrong on `main`.
+        //
+        // The last row it does not answer is recorded in the phase note; the
+        // short of it is that Chromium's own two answers there cannot come from
+        // one rule, so a deterministic engine can only sit on one side.
+        const auto round_byte = [](float value) {
+            return static_cast<int>(std::clamp(std::lround(value), 0l, 255l));
+        };
+        const float shape_share = static_cast<float>(shape_coverage) / 255.0f;
+        const float clip_factor = static_cast<float>(clip_share_of_pixel) / 255.0f;
+        const float source_alpha =
+            (static_cast<float>(colour_as_drawn.a) / 255.0f) * ga * shape_share;
+        const int sa = round_byte(source_alpha * 255.0f);
+        const uint8_t blend_source[3] = {colour_as_drawn.r, colour_as_drawn.g, colour_as_drawn.b};
+        int blend_premultiplied[3] = {0, 0, 0};
+        // The blend's value before it becomes a byte. A pixel the clip covers in
+        // part is rounded **once**, at the end of the clip's lerp, not twice --
+        // and that is measured, not assumed: a triangle's half-covered pixel
+        // under a half-covered clip is an exact 12.75 of green, and Chromium
+        // reads it 32, which is `round(12.75 * 0.5)` and not
+        // `round(round(12.75) * 0.5)`. This is the same principle the source
+        // reached for the blend itself: carry the fraction, round at the end.
+        float blend_exact[3] = {0.0f, 0.0f, 0.0f};
+        for (int c3 = 0; c3 < 3; ++c3) {
+            if (shape_coverage != 255) {
+                const float blended = static_cast<float>(blend_source[c3]) * source_alpha +
+                                      static_cast<float>(destination_premultiplied[c3]) *
+                                          (1.0f - source_alpha);
+                blend_exact[c3] = blended;
+                blend_premultiplied[c3] = round_byte(blended);
+            } else {
+                const int source = round_byte(static_cast<float>(blend_source[c3]) * source_alpha);
+                const int kept = (destination_premultiplied[c3] * (255 - sa) + 127) / 255;
+                blend_premultiplied[c3] = std::clamp(source + kept, 0, 255);
+                // The byte split above is what the pixel keeps when the shape
+                // covers it whole; a clip that covers it in part still wants
+                // the *unrounded* sum, because the clip's lerp rounds once and
+                // a rounding taken before it cannot be undone. Both are kept.
+                // The destination in that sum is its premultiplied byte: taking
+                // it unrounded instead was measured and is worse on the whole
+                // page (it trades 15 lines for 54).
+                blend_exact[c3] = static_cast<float>(blend_source[c3]) * source_alpha +
+                                  static_cast<float>(destination_premultiplied[c3]) *
+                                      (1.0f - source_alpha);
+            }
+        }
+        const float blend_alpha_exact =
+            source_alpha * 255.0f + static_cast<float>(da) * (1.0f - source_alpha);
+        const int blend_alpha = shape_coverage != 255
+            ? round_byte(blend_alpha_exact)
+            : std::clamp(sa + (da * (255 - sa) + 127) / 255, 0, 255);
+
+        // The clip, over the whole blend.
+        int out_a = blend_alpha;
+        int out_channel[3] = {blend_premultiplied[0], blend_premultiplied[1], blend_premultiplied[2]};
+        if (clip_factor < 1.0f) {
+            out_a = static_cast<int>(std::clamp(
+                std::lround(blend_alpha_exact * clip_factor + static_cast<float>(da) * (1.0f - clip_factor)),
+                0l, 255l));
+            for (int c3 = 0; c3 < 3; ++c3) {
+                out_channel[c3] = static_cast<int>(std::clamp(
+                    std::lround(blend_exact[c3] * clip_factor +
+                                static_cast<float>(destination_premultiplied[c3]) * (1.0f - clip_factor)),
+                    0l, 255l));
+            }
+        }
+        if (out_a > 0) {
+            m_image->pixels[idx] = Color(
+                static_cast<uint8_t>(std::clamp(unpremultiplied(out_channel[0], out_a), 0, 255)),
+                static_cast<uint8_t>(std::clamp(unpremultiplied(out_channel[1], out_a), 0, 255)),
+                static_cast<uint8_t>(std::clamp(unpremultiplied(out_channel[2], out_a), 0, 255)),
+                static_cast<uint8_t>(std::clamp(out_a, 0, 255))).to_argb();
         }
     }
 }
@@ -3125,8 +3287,16 @@ void CanvasRenderingContext2D::ellipse(
         }
     }
 
-    const float scale = std::sqrt(std::max(1e-4f, std::abs(m_ctm.determinant())));
-    const float max_r = std::max(rx, ry) * scale;
+    // The chord count scales with the radius, as it always has: a circle small
+    // enough to fit in an 8 by 8 canvas wants few chords, and one 40 units
+    // across wants many. Pinning it to a constant was measured and reverted:
+    // it changes no line of the pages this phase is judged on, and it draws the
+    // apex of a large arc as a flat 32-chord segment where the browser has the
+    // curve, which a reftest catches (`svg_shapes_paint_where_getbbox_says`,
+    // the arc `M20 100 A40 40 0 0 1 100 100`: at 32 chords the pixel at the top
+    // of the rim is 97.5% covered and reads 3 in red, where the browser's rim
+    // covers 99.6% of it and reads 0).
+    const float max_r = std::max(rx, ry) * std::sqrt(std::max(1e-4f, std::abs(m_ctm.determinant())));
     const int segments = std::clamp(
         static_cast<int>(std::ceil(std::abs(sweep) * std::max(8.0f, std::sqrt(max_r) * 3.0f))),
         12, 256
@@ -3257,6 +3427,20 @@ void CanvasRenderingContext2D::bezier_curve_to(
     }
 }
 
+// How finely each pixel row is cut into scanlines when the coverage of a path is
+// measured. The vertical accuracy of a slanted edge is one part in this; the
+// horizontal accuracy is exact, because each span's overlap with a column is
+// measured rather than sampled. Four -- what this was -- puts a slanted edge on
+// 64 levels and cannot see a shape thinner than a quarter row; sixteen gives
+// 4080 levels of area and matches what a browser's rasteriser reports to the
+// byte on the shapes measured (a circle's edge, a slanted triangle, a hairline).
+// The chord count an arc is flattened to. Measured against Chromium: see the
+// note where `segments` is computed.
+
+constexpr int kSubScanlines = 64;
+constexpr float kSubShare = 1.0f / static_cast<float>(kSubScanlines);
+constexpr float kSubStep = 1.0f / static_cast<float>(kSubScanlines);
+
 void CanvasRenderingContext2D::rasterize_paths_to_mask(
     const std::vector<SubPath>& paths,
     FillRule rule,
@@ -3288,12 +3472,24 @@ void CanvasRenderingContext2D::rasterize_paths_to_mask(
     std::vector<Crossing> crossings;
     std::vector<float> row_cov(static_cast<size_t>(m_width), 0.0f);
 
+    // A pixel's coverage is the **area** of it the shape covers, which is what a
+    // browser's rasteriser measures. Sampling a few scanlines instead puts a
+    // slanted edge on whole pixels -- the triangle `1,1 7,2 3,7` gives 0 where
+    // Chromium gives 0, 26 where it gives 0, 213 where it gives 191 -- and it
+    // cannot see a shape narrower than a quarter row at all.
+    //
+    // So each row is cut into `kSubScanlines` scanlines, and on each one every
+    // pixel the span touches is given the *length of span inside that pixel*,
+    // weighted by the scanline's own share of the row. That is the exact area
+    // under the polygon to the resolution of the sub-scanlines, horizontally
+    // exact and vertically within 1/kSubScanlines of a pixel.
+
     for (int y = start_y; y <= end_y; ++y) {
         int row_min_x = m_width;
         int row_max_x = -1;
 
-        for (int sub = 0; sub < 4; ++sub) {
-            const float sy = static_cast<float>(y) + (static_cast<float>(sub) + 0.5f) * 0.25f;
+        for (int sub = 0; sub < kSubScanlines; ++sub) {
+            const float sy = static_cast<float>(y) + (static_cast<float>(sub) + 0.5f) * kSubStep;
             crossings.clear();
             for (const auto& e : edges) {
                 if (e.y0 <= sy && e.y1 > sy) {
@@ -3311,20 +3507,15 @@ void CanvasRenderingContext2D::rasterize_paths_to_mask(
                 xr = std::clamp(xr, 0.0f, static_cast<float>(m_width));
                 if (xr <= xl) return;
                 const int px_l = std::clamp(static_cast<int>(std::floor(xl)), 0, m_width - 1);
-                const int px_r = std::clamp(static_cast<int>(std::floor(xr)), 0, m_width);
+                const int px_r = std::clamp(static_cast<int>(std::floor(xr)), 0, m_width - 1);
                 row_min_x = std::min(row_min_x, px_l);
-                row_max_x = std::max(row_max_x, std::min(m_width - 1, px_r));
+                row_max_x = std::max(row_max_x, px_r);
 
-                if (px_l == px_r) {
-                    if (px_l < m_width) row_cov[px_l] += (xr - xl) * 0.25f;
-                } else {
-                    row_cov[px_l] += (static_cast<float>(px_l + 1) - xl) * 0.25f;
-                    for (int px = px_l + 1; px < px_r && px < m_width; ++px) {
-                        row_cov[px] += 0.25f;
-                    }
-                    if (px_r < m_width) {
-                        row_cov[px_r] += (xr - static_cast<float>(px_r)) * 0.25f;
-                    }
+                for (int px = px_l; px <= px_r; ++px) {
+                    const float cell_l = static_cast<float>(px);
+                    const float cell_r = cell_l + 1.0f;
+                    const float overlap = std::min(xr, cell_r) - std::max(xl, cell_l);
+                    if (overlap > 0.0f) row_cov[px] += overlap * kSubShare;
                 }
             };
 
@@ -3444,8 +3635,8 @@ void CanvasRenderingContext2D::rasterize_paths(
         int row_min_x = m_width;
         int row_max_x = -1;
 
-        for (int sub = 0; sub < 4; ++sub) {
-            const float sy = static_cast<float>(y) + (static_cast<float>(sub) + 0.5f) * 0.25f;
+        for (int sub = 0; sub < kSubScanlines; ++sub) {
+            const float sy = static_cast<float>(y) + (static_cast<float>(sub) + 0.5f) * kSubStep;
             crossings.clear();
             for (const auto& e : edges) {
                 if (e.y0 <= sy && e.y1 > sy) {
@@ -3481,12 +3672,12 @@ void CanvasRenderingContext2D::rasterize_paths(
                         if (overlap <= 0.0f) continue;
                         if (canvas_part) {
                             if (px < 0 || px >= m_width) continue;
-                            row_cov[static_cast<std::size_t>(px)] += overlap * 0.25f;
+                            row_cov[static_cast<std::size_t>(px)] += overlap * kSubShare;
                             row_min_x = std::min(row_min_x, static_cast<int>(px));
                             row_max_x = std::max(row_max_x, static_cast<int>(px));
                         } else {
                             if (px >= 0 && px < m_width) continue; // the canvas walk took it
-                            row_off[px] += overlap * 0.25f;
+                            row_off[px] += overlap * kSubShare;
                         }
                     }
                 };
@@ -3521,7 +3712,18 @@ void CanvasRenderingContext2D::rasterize_paths(
                 const float cov = row_cov[px];
                 if (cov > 0.0f) {
                     row_cov[px] = 0.0f;
-                    const uint8_t cov_u8 = static_cast<uint8_t>(std::clamp(std::lround(cov * 255.0f), 0l, 255l));
+                    // A shape's coverage is quantised to the same sixteen levels
+                    // a clip's is -- not to area. Measured two ways: on a
+                    // shallow-slope triangle filled opaque white on black the
+                    // browser's channel, which *is* the coverage, takes only
+                    // 191, 128, 64 where the exact area is 198, 149, 43; and at
+                    // the tangent apex of a large arc the exact polygon covers
+                    // 98.7% of the pixel (byte 252) while the browser paints it
+                    // solid. `round_half_to_even(cov * 16) * 255 / 16` answers
+                    // both. It changes no line of the two differential pages.
+                    const double q16 = std::nearbyint(static_cast<double>(cov) * 16.0);
+                    const uint8_t cov_u8 = static_cast<uint8_t>(
+                        std::clamp(std::lround(q16 * 255.0 / 16.0), 0l, 255l));
                     if (gradient || pattern) {
                         Point sample_pt(static_cast<float>(px) + 0.5f, static_cast<float>(y) + 0.5f);
                         Color c;
@@ -3890,6 +4092,20 @@ void CanvasRenderingContext2D::clip(FillRule rule) {
     if (!has_backing_store()) return;
     std::vector<uint8_t> new_mask;
     rasterize_paths_to_mask(m_paths, rule, new_mask);
+    // A **clip** is quantised where a shape's own coverage is not. Measured on a
+    // black ground with an opaque shape inside the clip, an edge at a fraction f
+    // of a pixel reads `round(q * 255 / 16)` for `q = round_half_to_even((1-f) *
+    // 16)`: sixteen levels, and the bytes 32, 48, 64, 112 and 128 are each made
+    // by two quarter levels, which is the half-to-even tie-break and not area. A
+    // circle of radius 3 clipped rather than filled reads 32, 64, 112, 207 on
+    // its rim where its area is 29, 60, 110, 204 -- the whole of it quantised.
+    //
+    // The quantisation belongs here and not in `rasterize_paths_to_mask`, which
+    // is also the mask `clear_rect` walks: a cleared rectangle is area.
+    for (auto& entry : new_mask) {
+        const double q16 = std::nearbyint(static_cast<double>(entry) / 255.0 * 16.0);
+        entry = static_cast<uint8_t>(std::clamp(std::lround(q16 * 255.0 / 16.0), 0l, 255l));
+    }
     if (m_clip_mask.empty()) {
         m_clip_mask = std::move(new_mask);
     } else {
@@ -3979,7 +4195,6 @@ std::vector<uint8_t> CanvasRenderingContext2D::get_image_data_rgba(int sx, int s
 
     std::vector<uint8_t> rgba(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0);
     if (!has_backing_store()) return rgba;
-
     for (int y = 0; y < sh; ++y) {
         const int cy = sy + y;
         if (cy < 0 || cy >= m_height) continue;

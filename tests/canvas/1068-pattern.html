@@ -1,1 +1,17 @@
-<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style></head><body><canvas id="out" width="256" height="160"></canvas><script>
+(function(){
+var screen=document.getElementById('out').getContext('2d');
+function tile(){var c=document.createElement('canvas');c.width=2;c.height=2;var x=c.getContext('2d');x.fillStyle='red';x.fillRect(0,0,1,2);x.fillStyle='blue';x.fillRect(1,0,1,2);return c;}
+function fresh(){var c=document.createElement('canvas');c.width=32;c.height=32;return c.getContext('2d');}
+var matrices=[{}, {e:1}, {a:2,d:2}, {a:-1,e:2}, {m41:1}, {a:1,m11:1}, {f:1}, {a:1,d:1,e:0}];
+for(var i=0;i<8;i++){
+ var x=fresh(),p=x.createPattern(tile(),'repeat');x.imageSmoothingEnabled=false;p.setTransform(matrices[i]);x.fillStyle=p;x.fillRect(0,0,32,32);screen.putImageData(x.getImageData(0,0,32,32),32*i,0);
+ var ok=false;try{ok=i===0?typeof CanvasPattern==='function':i===1?p instanceof CanvasPattern:i===2?Object.keys(p).length===0:i===3?p.setTransform===CanvasPattern.prototype.setTransform:i===4?Object.prototype.toString.call(p)==='[object CanvasPattern]':i===5?Object.getPrototypeOf(p)===CanvasPattern.prototype:i===6?p.setTransform===x.createPattern(tile(),'repeat').setTransform:p.constructor===CanvasPattern;}catch(e){}
+ screen.fillStyle=ok?'#00cc66':'#ff0000';screen.fillRect(i*32,32,32,32);
+ x.clearRect(0,0,32,32);x.fillStyle=p;x.strokeStyle=p;x.save();x.fillStyle='#000000';x.strokeStyle='#ffffff';x.restore();x.fillRect(0,0,32,32);screen.putImageData(x.getImageData(0,0,32,32),32*i,64);
+ // Unchanged native paint and independent opaque neighbour controls.
+ var y=fresh(),q=y.createPattern(tile(),'repeat');y.imageSmoothingEnabled=false;y.fillStyle=q;y.fillRect(0,0,32,32);screen.putImageData(y.getImageData(0,0,32,32),32*i,96);
+}
+screen.fillStyle='#00cc66';screen.fillRect(0,128,256,32);
+})();
+</script></body></html>

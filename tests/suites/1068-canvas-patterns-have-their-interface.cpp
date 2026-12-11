@@ -49,6 +49,8 @@ TEST(canvas_patterns_have_their_interface) {
     assert(pattern->transform.a == std::numeric_limits<float>::max());
     js.eval("var edge=fresh();edge.imageSmoothingEnabled=false;edge.fillStyle=p;p.setTransform({a:-Infinity});edge.fillRect(0,0,8,8);");
     assert(js.eval("Array.prototype.join.call(edge.getImageData(0,0,1,1).data,',')").to_string() == "255,0,0,255");
+    js.eval("edge.clearRect(0,0,8,8);p.setTransform({b:Infinity});edge.fillRect(0,0,8,8);");
+    assert(js.eval("Array.prototype.join.call(edge.getImageData(7,0,1,1).data,',')").to_string() == "0,0,255,255");
     js.eval("edge.clearRect(0,0,8,8);p.setTransform({a:NaN});edge.fillRect(0,0,8,8);");
     assert(js.eval("edge.getImageData(0,0,1,1).data[3]").to_number() == 0);
     js.eval("edge=null;");

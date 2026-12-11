@@ -2376,11 +2376,18 @@ Color CanvasPattern::sample_at_device(float x, float y,
         // An unrestricted pattern matrix can put a sample outside int range;
         // integer conversion there is undefined, and a tiny negative coordinate
         // can round onto the repeat seam when translated back into the tile.
-        if (!std::isfinite(x) || !std::isfinite(y)) return Color(0, 0, 0, 0);
+        if (std::isnan(inverse_placement.a) || std::isnan(inverse_placement.b) ||
+            std::isnan(inverse_placement.c) || std::isnan(inverse_placement.d) ||
+            std::isnan(inverse_placement.e) || std::isnan(inverse_placement.f))
+            return Color(0, 0, 0, 0);
         auto texel = [](float coordinate, int extent, bool repeat) {
-            if (extent <= 0) return 0;
+            if (extent <= 0 || std::isnan(coordinate)) return 0;
             if (!repeat) return static_cast<int>(std::floor(std::clamp(
                 coordinate, 0.0f, static_cast<float>(extent - 1))));
+            // Finite inverse coefficients may still overflow one mapped
+            // axis. Keep that repeated axis on its seam, without discarding
+            // the other (still finite) axis or narrowing infinity to int.
+            if (!std::isfinite(coordinate)) return 0;
             float wrapped = std::fmod(coordinate, static_cast<float>(extent));
             if (wrapped < 0) wrapped += static_cast<float>(extent);
             return static_cast<int>(std::floor(wrapped)) % extent;

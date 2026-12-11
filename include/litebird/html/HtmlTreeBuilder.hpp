@@ -65,17 +65,19 @@ public:
     using ScriptHandler = std::function<void(const std::shared_ptr<Element>& script)>;
     void set_script_handler(ScriptHandler handler) { m_script_handler = std::move(handler); }
 
-    /// HTML §13.2.6.5: the encoding a `<meta>` element the prescan window
-    /// never reached asked the document to change to, named canonically —
-    /// empty when none asked, when the parse is a fragment's, when a script
-    /// element has been reached (`m_script_ran`: a fresh parse cannot keep
-    /// what a script has already done, so the change would break what the
-    /// parse got right — the partial restart that keeps them is the
-    /// follow-up task), or when a change was already asked for.
-    const std::string& pending_encoding_change() const {
-        static const std::string kNone;
-        return m_script_ran ? kNone : m_pending_encoding_change;
-    }
+    /// HTML §13.2.6.5: the change-the-encoding restart. When a `<meta>` names
+    /// an encoding the document is not already certain of, the responder is
+    /// asked for the bytes that follow the meta, re-decoded in the asked
+    /// encoding: it receives the offset just past the meta in the text being
+    /// parsed and the asked encoding's canonical name, and answers the
+    /// remainder as text (empty for "no restart"). The builder swaps the
+    /// tokenizer's remaining input for it and the same parse continues —
+    /// what a script has already run and written stands, which is the
+    /// browser's partial restart. Without a responder the change is recorded
+    /// on the document and the parse continues on the old text, which is a
+    /// fragment's only choice (there are no bytes to re-decode).
+    using EncodingRestart = std::function<std::string(std::size_t decoded_offset, const std::string& pending_encoding)>;
+    void set_encoding_restart(EncodingRestart restart) { m_encoding_restart = std::move(restart); }
 
     /// How deep the parser nests elements: <html> is at depth 1, and nothing
     /// the parser attaches is deeper than this. An element that would be is
@@ -378,9 +380,9 @@ private:
     bool m_skip_next_newline{false};
     bool m_saw_selectedcontent{false};
     bool m_script_ran{false};
-    /// HTML §13.2.6.5: the encoding a `<meta>` asked for, and the
-    /// cannot-change flag that keeps the change to one per parse.
-    std::string m_pending_encoding_change;
+    /// HTML §13.2.6.5: the change-the-encoding restart (see set_encoding_restart).
+    EncodingRestart m_encoding_restart;
+    std::string m_restart_input;
     bool m_cannot_change_encoding{false};
     std::unordered_map<const Element*, SelectState> m_select_states;
 };

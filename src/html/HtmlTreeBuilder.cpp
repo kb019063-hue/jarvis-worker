@@ -212,6 +212,16 @@ std::shared_ptr<Document> HtmlTreeBuilder::parse(std::string_view html) {
         HtmlToken token = tokenizer.next_token();
         if (token.type == HtmlTokenType::Character && token.data.empty()) continue;
         process_token(token);
+        // §13.2.6.5: a meta asked for the change and the responder answered —
+        // the rest of the stream is the re-decoded remainder, and the same
+        // parse continues (a script that has run is not run again, and what
+        // it wrote stands). The request is made at a meta's insertion, which
+        // is a void element in the data state, so the swap lands between
+        // tokens.
+        if (!m_restart_input.empty()) {
+            tokenizer.set_input_after_encoding_change(m_restart_input);
+            m_restart_input.clear();
+        }
         if (token.type == HtmlTokenType::EndOfFile) break;
     }
 

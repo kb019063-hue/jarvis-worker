@@ -1,6 +1,6 @@
 # The restart that keeps the script's element and writes
 
-**Still open:** the change-the-encoding restart of Phase 1024
+~~**Still open:** the change-the-encoding restart of Phase 1024
 ([phase](../phases/1024-a-late-meta-charset-restarts-the-parse-with-its-encoding.md),
 [finding](../findings/1024-the-late-meta-charset-the-prescan-window-never-reached-was-ignored.md))
 refuses the request once a script element has been reached, because a fresh
@@ -11,7 +11,19 @@ answers the shape anyway, as a *partial* restart: the script runs once
 and only the remainder of the page re-decodes. Matching that needs the
 re-decode to begin at the byte the meta ends at and the first parse's tree to
 stand — a re-decoder fed a sub-view and a tree that survives a second parse
-walking into it, neither of which this engine has today.
+walking into it, neither of which this engine has today.~~
+
+**Done in Phase 1058** ([phase](../phases/1058-the-change-the-encoding-restart-keeps-what-a-script-has-done.md),
+[finding](../findings/1058-the-change-the-encoding-restart-could-not-keep-what-a-script-had-done.md)):
+the restart is in place, and no second parse is needed for the tree to stand —
+the tree builder asks the byte-holder for the remainder re-decoded from the
+byte the meta ends at, the tokenizer's remaining input is swapped for it, and
+the same parse continues. The script runs once, its element and its
+`document.write` output stand, and only the tail re-decodes (`äéù`, no
+replacement characters), which is what the browser answers. The re-decode is
+deterministic — the transport label keeps its authority, no byte order mark
+and no prescan run again — and the swap-input copy keeps the CRLF
+normalisation the cursor's offsets count, on a `\r\n` page as on any other.
 
 What the gate costs: a windows-1252 page whose late meta is followed by a
 script keeps the transport encoding and the replacement characters, where the

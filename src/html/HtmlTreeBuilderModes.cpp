@@ -205,8 +205,8 @@ void HtmlTreeBuilder::process_in_head(const HtmlToken& token) {
                     // HTML §13.2.6.5: a meta the prescan window never reached
                     // still names the document's encoding. The restart itself
                     // belongs to whoever holds the raw bytes (see
-                    // HtmlParser::parse_into's pending_encoding_change out
-                    // argument); this is where the request is made.
+                    // set_encoding_restart); this is where the request is
+                    // made.
                     process_meta_encoding(token.attributes);
                     // HTML §6.5: a <meta name="referrer" content="…"> updates
                     // the document's referrer policy. Every meta is read in
@@ -315,12 +315,14 @@ void HtmlTreeBuilder::process_in_head(const HtmlToken& token) {
 /// `content`), mapped the way §13.2.3.2 maps UTF-16 labels to UTF-8 and
 /// `x-user-defined` to windows-1252. A meta that names the encoding the
 /// document already uses only sets the confidence; one that names another
-/// asks for the change, once per parse and never in a fragment. Whether the
-/// change is honored is the caller's: the restart re-decodes the raw bytes,
-/// which this layer never sees, and is refused when a script element has
-/// been reached, since a fresh parse cannot keep a script's effects.
+/// asks for the change, once per parse and never in a fragment. The change
+/// happens here: the responder re-decodes the raw bytes that follow this meta
+/// and the parse continues on them, so a script that has already run is not
+/// run again and what it wrote stands — the browser's partial restart. The
+/// old gate that refused the change once a script element had been reached is
+/// gone with the fresh parse it guarded: nothing is replayed any more.
 void HtmlTreeBuilder::process_meta_encoding(const std::vector<std::pair<std::string, std::string>>& attributes) {
-    if (m_fragment_case || m_cannot_change_encoding || !m_pending_encoding_change.empty()) return;
+    if (m_fragment_case || m_cannot_change_encoding) return;
     const std::string named = HtmlParser::encoding_from_meta_attributes(attributes);
     if (named.empty()) return;
     if (named == m_document->character_set()) {
@@ -333,8 +335,17 @@ void HtmlTreeBuilder::process_meta_encoding(const std::vector<std::pair<std::str
     // label, the byte order mark, the prescan or an earlier change named the
     // encoding, and a later meta cannot change it.
     if (m_document->encoding_confidence_certain()) return;
+    // The change commits only when the restart can: without a responder there
+    // are no bytes to re-decode (a load that never had them), and when the
+    // bytes cannot be placed the parse keeps what it is on. Nothing changes,
+    // and another meta may ask.
+    if (!m_encoding_restart) return;
+    std::string remainder = m_encoding_restart(m_tokenizer ? m_tokenizer->cursor() : 0, named);
+    if (remainder.empty()) return;
     m_cannot_change_encoding = true;
-    m_pending_encoding_change = named;
+    m_document->set_character_set(named);
+    m_document->set_encoding_confidence_certain(true);
+    m_restart_input = std::move(remainder);
 }
 
 void HtmlTreeBuilder::process_in_head_noscript(const HtmlToken& token) {

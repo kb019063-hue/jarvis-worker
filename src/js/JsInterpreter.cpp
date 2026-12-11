@@ -327,12 +327,6 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
         dom::reset_module_graph(dom::realm_of(*m_realm), this);
     }
 
-    // §13.2.6.5's change-the-encoding restart: when the parse asks for one
-    // (a meta the prescan window never reached, no script element reached —
-    // parse_into refuses the request then), the document is emptied and the
-    // bytes re-decoded with the asked encoding, and the page is parsed once
-    // more. The transport label still comes first in the restart's own
-    // determination, so a header keeps authority over a late meta.
     const auto on_script_parsed = [&](const std::shared_ptr<Element>& script) {
         if (!scripting) return;
         // Not in the page (inside a <template>, or an earlier script took
@@ -421,28 +415,25 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
     };
 
     std::string text(html);
-    for (int attempt = 1;; ++attempt) {
-        // Attempt 1's collected deferred scripts are attempt 1's tree's; the
-        // re-parse collects its own.
-        deferred_scripts.clear();
-        std::string pending;
-        HtmlParser::parse_into(document, text, scripting, on_script_parsed, &pending);
-        if (pending.empty() || !source_bytes || attempt >= 2) break;
-        std::string resolved;
-        std::string redecoded = HtmlParser::decode_bytes(*source_bytes, transport_charset, pending, &resolved);
-        if (resolved != pending || resolved == document->character_set()) break;
-        // The first attempt built nothing a script has touched (the request
-        // is refused once one was reached), so its tree is dropped whole and
-        // the re-parse's tree is the page.
-        document->take_children();
-        document->set_title("");
-        document->set_meta_referrer_policy("");
-        document->set_character_set(resolved);
-        // §13.2.6.5: the change settles the confidence — the re-parse's own
-        // metas ask for nothing.
-        document->set_encoding_confidence_certain(true);
-        text = std::move(redecoded);
+    // §13.2.6.5's change-the-encoding restart: when a meta the prescan window
+    // never reached names another encoding and the document's confidence is
+    // tentative, the parse continues on the raw bytes re-decoded from the
+    // meta on — in place, so a script that has run is not run again and what
+    // it wrote stands. The transport label still comes first in the
+    // remainder's own determination, so a header keeps authority.
+    HtmlTreeBuilder::EncodingRestart encoding_restart;
+    if (source_bytes) {
+        const std::string document_encoding = document->character_set();
+        const std::string transport(transport_charset);
+        encoding_restart = [source_bytes, &text, document_encoding, transport](std::size_t offset,
+                                                                              const std::string& pending) {
+            std::string remainder;
+            HtmlParser::redecode_remainder(*source_bytes, text, offset, document_encoding, transport, pending,
+                                           remainder);
+            return remainder;
+        };
     }
+    HtmlParser::parse_into(document, text, scripting, on_script_parsed, encoding_restart);
     notify_document_interactive();
 
     // Execute parser-inserted deferred classic scripts and non-`async` module

@@ -249,11 +249,11 @@ TEST(a_late_meta_charset_restarts_the_parse_with_its_encoding) {
               eval(page.js, "document.getElementById('a').search"), "?q=%C3%A4");
     }
 
-    // ---- a script that has been reached refuses the change ----
-    // The meta asks, but a script element follows it in the parse: a fresh
-    // parse cannot keep what the script has executed and written, so there is
-    // no restart — the script ran once, the transport encoding stands, and
-    // the page keeps the text the first parse built.
+    // ---- a script that has been reached does not stop the change ----
+    // The restart is in place (Phase 1058): the parse continues on the
+    // re-decoded remainder, so the script runs once and the page re-decodes.
+    // The script's own fate is the 1058 suite's; here the encoding is what
+    // this suite pins.
     {
         const std::string with_script = "<!doctype html><html><head>" + filler + filler +
                                         "<meta charset=\"windows-1252\">" +
@@ -261,10 +261,10 @@ TEST(a_late_meta_charset_restarts_the_parse_with_its_encoding) {
                                         "<body>" + body_bytes + "</body></html>";
         TestPage page;
         page.load(HtmlParser::decode_bytes(with_script, "", "UTF-8"), with_script);
-        check("a reached script refuses the change", eval(page.js, "document.characterSet"), "UTF-8");
+        check("a reached script does not stop the change", eval(page.js, "document.characterSet"), "windows-1252");
         check("the script ran once", eval(page.js, "window.__runs"), "1");
-        check("no restart keeps the broken text",
-              eval(page.js, "document.querySelector('p').textContent.length"), "3");
+        check("the tail re-decoded", eval(page.js, "document.querySelector('p').textContent"),
+              "\xc3\xa4\xc3\xa9\xc3\xb9");
     }
 
     assert(failures.empty());

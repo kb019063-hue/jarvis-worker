@@ -4963,7 +4963,14 @@ bool valid_declaration_name(const std::string& name) {
     return true;
 }
 
-std::vector<RawDeclaration> parse_declarations(const std::string& text) {
+// `block_shield` is how a declaration list is read when it is the sheet's
+// own text: a `{` block swallows its semicolons, a `}` under an open `(`
+// ends the declaration, closers are matched. An adopted sheet's record is
+// the sheet written back to CSS, already serialized, and is read the plain
+// way a `<style>`'s serial is in the other cascade -- `--x: {a` written
+// back as `--x: {a; }` reads as `{a`, not as the block `{a; }` (the eof2
+// replaceSync sheets, #1007).
+std::vector<RawDeclaration> parse_declarations(const std::string& text, bool block_shield = true) {
     std::vector<RawDeclaration> out;
     std::string current;
     // The `(`, `[` and `{` the declaration being read still has open. A `;`
@@ -5048,19 +5055,19 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             current += c;
         } else if (c == ')') {
             if (!open.empty() && open.back() == '(') open.pop_back();
-            else unmatched = true;
+            else if (block_shield) unmatched = true;
             current += c;
-        } else if (c == '[') {
+        } else if (block_shield && c == '[') {
             open.push_back('[');
             current += c;
-        } else if (c == ']') {
+        } else if (block_shield && c == ']') {
             if (!open.empty() && open.back() == '[') open.pop_back();
             else unmatched = true;
             current += c;
-        } else if (c == '{') {
+        } else if (block_shield && c == '{') {
             open.push_back('{');
             current += c;
-        } else if (c == '}') {
+        } else if (block_shield && c == '}') {
             if (!open.empty() && open.back() == '{') {
                 // The `{` block's own closer: part of the value.
                 open.pop_back();
@@ -5276,7 +5283,8 @@ void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
 
 /// The frames of a `@keyframes` block: `0%, 50% { … }` each, until the brace
 /// that ends the block. `at` is on the `{` that opened it.
-void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out);
+void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out,
+                            bool block_shield = true);
 
 /// The prelude of one `@namespace` rule, after the keyword: the prefix —
 /// empty for the default — and the namespace URI, which is a `<url>` or a
@@ -5383,7 +5391,7 @@ SelectorNamespaces scan_namespaces(const std::string& css) {
 }
 
 void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out, bool nested,
-                 const SelectorNamespaces* ns = nullptr) {
+                 const SelectorNamespaces* ns = nullptr, bool block_shield = true) {
     while (at < css.size()) {
         // The prelude: up to "{", ";" or the "}" that ends the block we are in.
         std::string prelude;
@@ -5505,7 +5513,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 }
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::FontFace;
-                rule->declarations = parse_declarations(body);
+                rule->declarations = parse_declarations(body, block_shield);
                 out.push_back(std::move(rule));
             } else if (is_keyframes) {
                 // A `@keyframes` block is a rule of the sheet, as it is in the
@@ -5522,7 +5530,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                     name = name.substr(1, name.size() - 2);
                 }
                 rule->keyframes_name = name;
-                parse_keyframe_blocks(css, at, rule->children);
+                parse_keyframe_blocks(css, at, rule->children, block_shield);
                 if (!name.empty()) out.push_back(std::move(rule));
             } else if (is_media) {
                 // A `@media` block is a rule of the sheet now, whether its
@@ -5533,13 +5541,13 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Media;
                 rule->media_text = trim(code.substr(6));
-                parse_rules(css, at, rule->children, true, ns);
+                parse_rules(css, at, rule->children, true, ns, block_shield);
                 out.push_back(std::move(rule));
             } else if (is_container) {
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Container;
                 rule->container_text = trim(code.substr(10));
-                parse_rules(css, at, rule->children, true, ns);
+                parse_rules(css, at, rule->children, true, ns, block_shield);
                 out.push_back(std::move(rule));
             } else if (is_supports) {
                 // A `@supports` block is a rule of the sheet as it is in the
@@ -5558,10 +5566,10 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 const std::size_t kw = ascii_lower(prelude).find("@supports");
                 rule->supports_text =
                     trim(prelude.substr(kw == std::string::npos ? 9 : kw + 9));
-                parse_rules(css, at, rule->children, true);
+                parse_rules(css, at, rule->children, true, nullptr, block_shield);
                 if (CssParser::supports_condition_valid(rule->supports_text)) out.push_back(std::move(rule));
             } else if (applies) {
-                parse_rules(css, at, out, true, ns);
+                parse_rules(css, at, out, true, ns, block_shield);
             } else {
                 // Skip the block of a rule that is not understood, by
                 // the rule a style rule's block is read by: a `}` under
@@ -5640,13 +5648,14 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         auto rule = std::make_shared<SheetRule>();
         if (!SelectorList::parse(code, rule->selector, ns)) continue;
         rule->selector_text = code;
-        rule->declarations = parse_declarations(body);
+        rule->declarations = parse_declarations(body, block_shield);
         filter_invalid_keyword_declarations(rule->declarations);
         out.push_back(std::move(rule));
     }
 }
 
-void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out) {
+void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out,
+                            bool block_shield) {
     while (at < css.size()) {
         std::string prelude;
         bool opened = false;
@@ -5702,7 +5711,7 @@ void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<
         auto frame = std::make_shared<SheetRule>();
         frame->kind = SheetRule::Kind::Keyframe;
         frame->key_text = trim(prelude);
-        frame->declarations = parse_declarations(body);
+        frame->declarations = parse_declarations(body, block_shield);
         filter_invalid_keyword_declarations(frame->declarations);
         if (!frame->key_text.empty()) out.push_back(std::move(frame));
     }
@@ -7343,7 +7352,8 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     cached_sheet = std::make_shared<ParsedSheet>();
                     std::size_t at = 0;
                     cached_sheet->namespaces = scan_namespaces(adopted->text);
-                    parse_rules(adopted->text, at, cached_sheet->rules, false, &cached_sheet->namespaces);
+                    parse_rules(adopted->text, at, cached_sheet->rules, false, &cached_sheet->namespaces,
+                                false);
                     cached_sheet->number_rules();
                     cached_sheet->generation = adopted->generation;
                 }

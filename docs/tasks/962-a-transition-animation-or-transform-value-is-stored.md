@@ -17,11 +17,19 @@ text-decoration-line answers of Phase 814's cause 1 (a value the grammar does no
 stored); these three grammars were never in that review's corpus, and the routed spellings
 fail exactly as the base ones do, which is all the vendor-prefix row promised.
 
-**Still open:** give `transform`, `transition` and `animation` (and their longhands) the
-grammar check their values have — a `<transform-function>` list for `transform`, a
-`<single-transition>` list for `transition`, a `<single-animation>` list for `animation`,
-`<time>` for the delay and duration longhands — as Phase 837 gave `width` and
-`text-decoration-line` theirs.
+**Done in Phase 1003 and closed by the review of [Phase 1003](../phases/1003-a-transition-animation-or-transform-value-is-checked.md)
+([finding](../findings/1003-what-the-three-families-accept.md)).** `transform`, `transition`
+and `animation` and their longhands take the grammar check their values have: a
+`<transform-function>` list for `transform`, a `<single-transition>` list for `transition`
+(a comma list is taken now — `transition: color 1s, opacity 2s` sets five comma-joined
+longhands and reads back `color 1s, opacity 2s`), a `<single-animation>` list for `animation`,
+`<time>` for the delay and duration longhands (nonnegative for the durations), `<custom-ident>`
+lists for the property and keyframes names, the easing-function list, the iteration count and
+the keyword lists. `steps(n, end)` writes `steps(n)` and `animation-iteration-count: 1e3`
+writes `1000`, as both references do. A `var()` keeps its value as written and now lists the
+longhands it covers. The routed `-webkit-` spellings fail exactly as the base ones do.
+
+**Still open:** nothing of this row.
 
 ## Files
 

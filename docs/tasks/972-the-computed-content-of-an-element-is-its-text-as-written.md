@@ -34,8 +34,18 @@ A present empty attribute still wins. The 273-line Chromium trial goes from
 199 to 113 differences, 86 mended and none lost; see
 [phase 1040](docs/phases/1040-computed-content-attr-fallback.md).
 
-**Still open:** the other rows of the table, including URL serialization,
-slash spacing and invalid declaration rejection; also mixed counter/URL/string
-lists, alternative text, replacement-element/pseudo inheritance and
+Phase 1045 computes adjacent string and supported `attr()` runs around
+counter functions and quote keywords, leaving declarations unchanged. On 729
+independent Chromium answers, differences fell from 459 to 27 with none lost;
+see [phase 1045](docs/phases/1045-computed-content-mixed.md).
+
+Phase 1056 combines string and supported attribute runs around simple URL
+tokens and serializes those URLs, with 165 mended and none lost in an
+891-answer Chromium matrix; see [phase 1056](docs/phases/1056-computed-content-url.md).
+
+**Still open:** relative URLs need their parse-time base, and escaped,
+non-ASCII or whitespace-bearing URLs remain unsupported; the other rows of
+the table include slash spacing and invalid declaration rejection; also
+counter argument serialization, alternative text, replacement-element/pseudo inheritance and
 typed, non-string-fallback or escaped-name `attr()` values, and uppercase
 SVG names lost by declaration storage.

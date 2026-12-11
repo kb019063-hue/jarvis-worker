@@ -1168,6 +1168,129 @@ bool parse_timing_function(std::string_view val, TimingFunction& out) {
     return false;
 }
 
+bool parse_font_variant_ligatures(std::string_view val, uint8_t& out) {
+    std::string_view trimmed = css_trim_view(val);
+    if (trimmed.empty()) return false;
+    if (ascii_iequals(trimmed, "normal")) {
+        out = FontVariantLigatures::Normal;
+        return true;
+    }
+    if (ascii_iequals(trimmed, "none")) {
+        out = FontVariantLigatures::None;
+        return true;
+    }
+    uint8_t mask = FontVariantLigatures::Normal;
+    bool seen_common = false;
+    bool seen_discretionary = false;
+    bool seen_historical = false;
+    bool seen_contextual = false;
+    std::size_t i = 0;
+    while (i < trimmed.size()) {
+        while (i < trimmed.size() && std::isspace(static_cast<unsigned char>(trimmed[i]))) ++i;
+        if (i >= trimmed.size()) break;
+        std::size_t j = i;
+        while (j < trimmed.size() && !std::isspace(static_cast<unsigned char>(trimmed[j]))) ++j;
+        const std::string_view tok = trimmed.substr(i, j - i);
+        i = j;
+        if (ascii_iequals(tok, "common-ligatures")) {
+            if (seen_common) return false;
+            seen_common = true;
+            mask |= FontVariantLigatures::Common;
+        } else if (ascii_iequals(tok, "no-common-ligatures")) {
+            if (seen_common) return false;
+            seen_common = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Common);
+        } else if (ascii_iequals(tok, "discretionary-ligatures")) {
+            if (seen_discretionary) return false;
+            seen_discretionary = true;
+            mask |= FontVariantLigatures::Discretionary;
+        } else if (ascii_iequals(tok, "no-discretionary-ligatures")) {
+            if (seen_discretionary) return false;
+            seen_discretionary = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Discretionary);
+        } else if (ascii_iequals(tok, "historical-ligatures")) {
+            if (seen_historical) return false;
+            seen_historical = true;
+            mask |= FontVariantLigatures::Historical;
+        } else if (ascii_iequals(tok, "no-historical-ligatures")) {
+            if (seen_historical) return false;
+            seen_historical = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Historical);
+        } else if (ascii_iequals(tok, "contextual")) {
+            if (seen_contextual) return false;
+            seen_contextual = true;
+            mask |= FontVariantLigatures::Contextual;
+        } else if (ascii_iequals(tok, "no-contextual")) {
+            if (seen_contextual) return false;
+            seen_contextual = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Contextual);
+        } else {
+            return false;
+        }
+    }
+    if (!seen_common && !seen_discretionary && !seen_historical && !seen_contextual) return false;
+    out = mask;
+    return true;
+}
+
+bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uint8_t& out_disable) {
+    std::string_view trimmed = css_trim_view(val);
+    if (trimmed.empty()) return false;
+    if (ascii_iequals(trimmed, "normal")) {
+        out_enable = 0u;
+        out_disable = 0u;
+        return true;
+    }
+    uint8_t en = 0u;
+    uint8_t dis = 0u;
+    std::size_t pos = 0;
+    while (pos < trimmed.size()) {
+        std::size_t comma = trimmed.find(',', pos);
+        if (comma == std::string_view::npos) comma = trimmed.size();
+        std::string_view item = css_trim_view(trimmed.substr(pos, comma - pos));
+        pos = comma + 1u;
+        if (item.empty()) return false;
+        const char q = item.front();
+        if (q != '"' && q != '\'') return false;
+        const std::size_t qend = item.find(q, 1);
+        if (qend == std::string_view::npos) return false;
+        const std::string_view tag = item.substr(1, qend - 1);
+        if (tag.size() != 4u) return false;
+        const std::string_view rest = css_trim_view(item.substr(qend + 1));
+        bool enabled = true;
+        if (!rest.empty()) {
+            if (ascii_iequals(rest, "0") || ascii_iequals(rest, "off")) enabled = false;
+            else if (ascii_iequals(rest, "1") || ascii_iequals(rest, "on")) enabled = true;
+            else {
+                // Any positive integer > 0 enables, negative is invalid.
+                std::size_t idx = 0;
+                while (idx < rest.size() && std::isdigit(static_cast<unsigned char>(rest[idx]))) ++idx;
+                if (idx != rest.size() || rest.empty()) return false;
+                bool all_zero = true;
+                for (char ch : rest) if (ch != '0') { all_zero = false; break; }
+                enabled = !all_zero;
+            }
+        }
+        uint8_t bit = 0u;
+        if (tag == "liga" || tag == "clig") bit = FontVariantLigatures::Common;
+        else if (tag == "calt") bit = FontVariantLigatures::Contextual;
+        else if (tag == "dlig") bit = FontVariantLigatures::Discretionary;
+        else if (tag == "hlig") bit = FontVariantLigatures::Historical;
+        if (bit != 0u) {
+            if (enabled) {
+                en |= bit;
+                dis &= static_cast<uint8_t>(~bit);
+            } else {
+                dis |= bit;
+                en &= static_cast<uint8_t>(~bit);
+            }
+        }
+    }
+    out_enable = en;
+    out_disable = dis;
+    return true;
+}
+
 } // namespace
 
 std::size_t ComputedStyle::hash() const {
@@ -1230,6 +1353,7 @@ std::size_t ComputedStyle::hash() const {
     // `font-kerning` measure to different widths, so they must not share a
     // cached style any more than they may share a cache of measured text.
     hash_combine(h, static_cast<std::size_t>(font_kerning));
+    hash_combine(h, static_cast<std::size_t>(ligature_flags()));
     if (!font_family.empty()) hash_combine(h, std::hash<std::string>{}(font_family));
     hash_combine(h, hash_float(line_height));
     hash_combine(h, hash_float(line_height_number));
@@ -1539,6 +1663,9 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // said it was.
     s.font_style = key->font_style;
     s.font_kerning = key->font_kerning;
+    s.font_variant_ligatures = key->font_variant_ligatures;
+    s.font_feature_lig_enable = key->font_feature_lig_enable;
+    s.font_feature_lig_disable = key->font_feature_lig_disable;
     s.line_height = key->line_height;
     s.line_height_number = key->line_height_number;
     s.text_align = key->text_align;
@@ -3648,6 +3775,69 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         // kerns again, which is what the specification says and not what
         // inheritance would do if the shorthand were only a bag of longhands.
         out.emplace_back("font-kerning", "auto");
+        out.emplace_back("font-variant-ligatures", "normal");
+        return true;
+    }
+
+    if (prop == "font-variant") {
+        std::string lowered;
+        for (char c : trim(val)) {
+            lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+        if (lowered == "none") {
+            out.emplace_back("font-variant-ligatures", "none");
+            return true;
+        }
+        if (lowered == "normal") {
+            out.emplace_back("font-variant-ligatures", "normal");
+            return true;
+        }
+        std::string lig_tokens;
+        bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
+        const auto tokens = split_tokens(lowered);
+        if (tokens.empty()) return false;
+        for (const auto& tok : tokens) {
+            if (tok == "common-ligatures" || tok == "no-common-ligatures") {
+                if (seen_common) return false;
+                seen_common = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "discretionary-ligatures" || tok == "no-discretionary-ligatures") {
+                if (seen_disc) return false;
+                seen_disc = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "historical-ligatures" || tok == "no-historical-ligatures") {
+                if (seen_hist) return false;
+                seen_hist = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "contextual" || tok == "no-contextual") {
+                if (seen_ctx) return false;
+                seen_ctx = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "normal" || tok == "none") {
+                return false;
+            } else if (tok == "small-caps" || tok == "all-small-caps" || tok == "petite-caps" ||
+                       tok == "all-petite-caps" || tok == "unicase" || tok == "titling-caps" ||
+                       tok == "historical-forms" || tok == "lining-nums" || tok == "oldstyle-nums" ||
+                       tok == "proportional-nums" || tok == "tabular-nums" ||
+                       tok == "diagonal-fractions" || tok == "stacked-fractions" ||
+                       tok == "ordinal" || tok == "slashed-zero" || tok == "jis78" ||
+                       tok == "jis83" || tok == "jis90" || tok == "jis04" ||
+                       tok == "simplified" || tok == "traditional" || tok == "full-width" ||
+                       tok == "proportional-width" || tok == "ruby" || tok == "sub" ||
+                       tok == "super" || tok == "text" || tok == "emoji" || tok == "unicode" ||
+                       tok.rfind("stylistic(", 0) == 0 || tok.rfind("styleset(", 0) == 0 ||
+                       tok.rfind("character-variant(", 0) == 0 || tok.rfind("swash(", 0) == 0 ||
+                       tok.rfind("ornaments(", 0) == 0 || tok.rfind("annotation(", 0) == 0) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        out.emplace_back("font-variant-ligatures", lig_tokens.empty() ? "normal" : lig_tokens);
         return true;
     }
 
@@ -4167,7 +4357,7 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "outline-width", "outline-style", "outline-color", "outline-offset",
         "box-shadow",
         "color", "font-family", "font-size", "font-weight", "font-style",
-        "font-kerning", "font-variant", "font-stretch", "font-feature-settings",
+        "font-kerning", "font-variant", "font-variant-ligatures", "font-stretch", "font-feature-settings",
         "line-height", "letter-spacing", "word-spacing", "text-align",
         "text-align-last", "text-decoration-line", "text-decoration-color",
         "text-decoration-style", "text-decoration-thickness",
@@ -5458,11 +5648,37 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "none") style.font_kerning = FontKerning::None;
         else if (val_lower == "normal") style.font_kerning = FontKerning::Normal;
         else if (val_lower == "auto") style.font_kerning = FontKerning::Auto;
+    } else if (prop == "font-variant-ligatures") {
+        if (val_lower == "initial") {
+            style.font_variant_ligatures = FontVariantLigatures::Normal;
+        } else if (val_lower != "inherit" && val_lower != "unset") {
+            uint8_t parsed = FontVariantLigatures::Normal;
+            if (parse_font_variant_ligatures(val_lower, parsed)) {
+                style.font_variant_ligatures = parsed;
+            }
+        }
+    } else if (prop == "font-feature-settings") {
+        if (val_lower == "initial") {
+            style.font_feature_lig_enable = 0u;
+            style.font_feature_lig_disable = 0u;
+        } else if (val_lower != "inherit" && val_lower != "unset") {
+            uint8_t en = 0u, dis = 0u;
+            if (parse_font_feature_ligatures(val_lower, en, dis)) {
+                style.font_feature_lig_enable = en;
+                style.font_feature_lig_disable = dis;
+            }
+        }
     } else if (prop == "font-family") {
         // Stored as written. `font-family` was on the list of known properties
         // for a long time and nothing ever read the value back — it is read
         // now, by FontRenderer, at the point a string is measured and drawn.
-        style.font_family = val;
+        // `initial` resets to default (empty), while `inherit`/`unset` keep
+        // the inherited value (or the copy restored by `all`).
+        if (val_lower == "initial") {
+            style.font_family.clear();
+        } else if (val_lower != "inherit" && val_lower != "unset") {
+            style.font_family = val;
+        }
     } else if (prop == "text-align") {
         parse_text_align(val_lower, style.text_align);
     } else if (prop == "text-indent") {
@@ -6849,6 +7065,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_weight = parent_style->font_weight;
         style.font_style = parent_style->font_style;
         style.font_kerning = parent_style->font_kerning;
+        style.font_variant_ligatures = parent_style->font_variant_ligatures;
+        style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
+        style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         style.text_align = parent_style->text_align;
         style.text_indent = parent_style->text_indent;
@@ -7129,6 +7348,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // the landing session's third point).
     const Color inherited_color = style.color;
     const float inherited_font_size = style.font_size;
+    const std::string inherited_font_family = style.font_family;
+    const FontKerning inherited_font_kerning = style.font_kerning;
+    const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
+    const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
+    const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
     for (const auto* declaration : font_decls) {
         std::string value = declaration->value;
         if (value.find("var(") != std::string::npos) {
@@ -7329,7 +7553,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             auto inherited = [](const char* name) {
                 static const std::unordered_set<std::string> s_inherited = {
                     "color", "font-size", "font-family", "font-weight", "font-style",
-                    "font-variant", "font-stretch", "line-height", "letter-spacing",
+                    "font-kerning", "font-variant", "font-variant-ligatures",
+                    "font-feature-settings", "font-stretch", "line-height", "letter-spacing",
                     "word-spacing", "text-align", "text-transform", "text-indent",
                     "white-space", "visibility", "cursor", "direction", "quotes",
                     "list-style-type", "list-style-position", "list-style-image",
@@ -7368,6 +7593,13 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     if (longhand == "font-size") style.font_size = inherited_font_size;
                     else if (longhand == "color") style.color = inherited_color;
                     else if (longhand == "color-scheme") style.dark_color_scheme = inherited_dark_color_scheme;
+                    else if (longhand == "font-family") style.font_family = inherited_font_family;
+                    else if (longhand == "font-kerning") style.font_kerning = inherited_font_kerning;
+                    else if (longhand == "font-variant-ligatures") style.font_variant_ligatures = inherited_font_variant_ligatures;
+                    else if (longhand == "font-feature-settings") {
+                        style.font_feature_lig_enable = inherited_font_feature_lig_enable;
+                        style.font_feature_lig_disable = inherited_font_feature_lig_disable;
+                    }
                     else apply_longhand(style, longhand, value);
                     continue;
                 }

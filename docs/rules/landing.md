@@ -88,6 +88,15 @@ of the board bears.** Only that one builds a lot, sends back and merges.
 board says OFF, when the hour has come, or when the other has not looked
 for 30 minutes.
 
+**A lot whose watch has fallen silent is not landed by the other
+session** (the person left it to Lander, 11 December 2026). The other
+begins its own watch when the lines above let it, and builds its own
+lot, of what it would itself land; the silent watch's `holds` lines
+stand, its lot does not. A lot costs one CI run. And on the morning the
+question was decided, Junco knew of two members of Lander's green lot
+that each was worse on a page of its own: the session that lands is the
+one that can say what it tried.
+
 **Beside the other's watch you write notes and nothing else.** You read,
 you try, you say in #N what you measured. You send nothing back and take
 nothing: the watch that is on read the board when it began and does not
@@ -125,6 +134,41 @@ with a page of its own, and answers every `for Lander` line. Where a
 pull request should not have gone back, or should not have landed, it
 says so in #N and on the board, and the report to the person names it,
 as it names Lander's own mistakes.
+
+## Agents wait while a watch is on
+
+**The person, 11 December 2026**: an agent that reports and ends its
+turn the moment its pull request is finished is not there when the
+trial's note or the return comes, and nothing wakes it but the person.
+So since that day an agent whose pull request is finished while a watch
+is on waits with `python3 tools/ci/check_pr.py landed N` **for as long
+as the watch is on** (until then: for an hour), and that command hands
+it everything a landing session writes about #N, in #N or on the board,
+not only a return (exit 4: a note; it answers in #N with one line, its
+name first). What that asks of the landing session:
+
+- **A verdict goes out when it is measured**: `holds`, the return or the
+  note is posted before the next pull request is tried, not at the end
+  of a round. The agent is there now.
+- **A finished pull request that this watch will not reach is told so**
+  as soon as that is known, in #N: its agent stops waiting for nothing.
+- **The freshest first, among those that are equal otherwise**: one
+  whose agent has written in the last quarter of an hour is tried before
+  one that has stood since yesterday, whose agent is gone.
+- **An agent's line in #N while #N is in a lot stops `land`** until it
+  is read and answered (`watch.sh answer N "…"`, which the agent's
+  `landed N` does not hand back to it: two sessions that each answer
+  every line would answer each other for as long as the lot stood).
+- **`landed N` looks every two minutes**, not every one: every session
+  asks GitHub with the person's one account, 5,000 answers an hour of
+  each kind, and a dozen agents waiting a whole watch at a look a minute
+  would take more than half of what the watch itself lands with.
+
+With no watch on, nothing changes: #N waits as it is, its agent ends the
+turn and says so. **The person's part**: a watch that is on while the
+agents work, or begun before they are woken, is what lets them be there
+for it; and the report of a watch names the agents to wake, each with
+its pull request.
 
 ## A watch, in order
 
@@ -225,6 +269,48 @@ Cases are cut to one thing that is asked (`tools/watch/compare.py` says
 why, and says so when they are cut too wide). `LOST 0` with `mended 0`
 has tried nothing. What the page could not reach is written in the note
 as **not tried**, and it is a reason to wait, not a caveat.
+
+## Where the standard leads
+
+**The person, 11 December 2026**, on two pull requests that had waited
+for their word (#1013: a feature Chromium 158 has not; #1024: a late
+`meta` that the standard takes and Chromium does not): "1,2 yes. Because
+we are not copying chromium exactly so some part will differ. (Unless
+maybe it's risky or it breaks how we test). So think about it."
+
+So the browser is the measure, and where the standard and Chromium 158
+part, the standard may lead, when three things hold. Lander says so, in
+#N and in the watch's report; Junco asks (`for Lander`), as before; where
+one of the three is in doubt it goes to the person.
+
+1. **The standard is settled there, and something other than this engine
+   says what it asks**: a finished feature and its own tests (test262,
+   WPT) run with both binaries, or answers worked out apart from the
+   engine (a second browser; the browser itself on a twin page, where it
+   does take what it otherwise refuses; a table another program
+   computes). "It differs from Chromium" is never by itself "it follows
+   the standard": the note shows the second measure line by line.
+2. **It is not risky for a page.** Nothing a reader sees gets worse for a
+   page that says what it is, and no script runs twice. What it costs a
+   page that does not is written in the note, plainly.
+3. **How we test stays whole.** The lines are named by a pattern in the
+   list below, and a page that asks them has a file `NAME.standard` with
+   that pattern beside it: `tools/watch/compare.py` sets such lines
+   apart, counted neither as lost nor as mended, whichever way they
+   change, and says how many there are. Every other line of the page is
+   measured by the browser as before, and one lost line outside the
+   pattern sends the pull request back. A pattern that is not in this
+   list sets nothing apart for whoever reads a note.
+
+| since | what | the standard, and the second measure | the page, and its pattern |
+| :--- | :--- | :--- | :--- |
+| #1013, 11 December | `Iterator.prototype.chunks` and `windows`, which Chromium 158 has not | ECMAScript (iterator chunking, Stage 4); test262 `built-ins/Iterator/prototype/chunks` and `windows`, 82 tests: 9 pass without it, 82 with it | `iter` (the note 7604594448 in #1013): `chunks\|windows` and `^iter Object\.getOwnPropertyNames\(Iterator\.prototype\)` |
+| #1024, 11 December | a `meta` that names an encoding, met by the tree builder outside the head and past the first 1,024 bytes while the encoding is tentative, changes it; Chromium 158 takes a late `meta` in the head only | HTML, "change the encoding" (a `meta` in the body is processed by the rules of the head); the browser on the twin page, with the same `meta` in the head at the same distance: 369 of 369 lines, and 44 lengths computed from the bytes (`twin.py`, in the note 7611651756 in #1024) | `enc` (the note 7599848407 in #1024): the ten encoding answers of the pages named in `enc.standard` (in the note 7611651756) |
+| #922, decided 11 December, not landed | `CSS.supports` and `@supports` answer for what this engine does, not for Chromium's list | CSS Conditional: a feature query asks the user agent about itself. The second measure is the engine: `CSS.supports(p, v)`, `@supports (p: v)` and whether a rule keeps the declaration `p: v` agree line by line; where this engine and Chromium both keep a declaration, Chromium measures as before | written when #922 is tried on a page that asks all three |
+
+Earlier and smaller, each said in its pull request: a `td` under
+`all: revert`; `(hover)` with no pointer; `removeProperty` of a
+shorthand; `emHeightAscent` and `emHeightDescent` (#1019).
 
 ## The gate
 
@@ -347,7 +433,13 @@ brings is the housekeeping (`full` writes it again for the next lot).
 - **Right by coincidence is right** (#930, #951): a case `main` answers
   as the browser does for the wrong reason is lost all the same when a
   pull request takes it away. Why `main` is right is not the landing
-  session's to weigh.
+  session's to weigh. **A fault of `main` seen through a new door is
+  such a case, and it goes back** (#994's 150 lines, #1010's four, 26 of
+  #1035's 39; the person left it to Lander on 11 December 2026, and each
+  of those returns was mended within a head or two, where a row would
+  still be open). The note says which of the lost lines are the old
+  fault, and that there are two mends for those: mend the fault, or
+  leave that case answering as `main` does and write the row.
 - **The browser is not followed where it is the one that deviates**, and
   that is Lander's to say, each time, in #N and in the report (a `td`
   under `all: revert`; `(hover)` with no pointer; on 8 December
@@ -356,10 +448,11 @@ brings is the housekeeping (`full` writes it again for the next lot).
   on the person's word, `emHeightAscent` and `emHeightDescent` of a
   measured text, which the HTML standard has and Chromium 158 lacks:
   #1019 made them read-only accessors like the other ten members, and
-  the six lines that changed with that were not counted). **Where it
-  hangs on a reading of a standard and no second browser can be asked,
-  the pull request waits for the person's word**: Lander puts it to the
-  person with a recommendation, and Junco does not take it.
+  the six lines that changed with that were not counted). Until 11
+  December 2026 a pull request that hung on a reading of a standard
+  waited for the person's word each time (#1013 for a day, #1024 for
+  two); since then Lander decides it by the three conditions of "Where
+  the standard leads" above, and Junco does not take it.
 
 **10 December 2026, three of six candidates lost something their own pages
 had not asked.** Each agent had run `try.sh` on a page of its own and
@@ -379,6 +472,34 @@ worse than any answer: it goes back whatever else it mends. And the agent's
 claim that the browser's answers are noise is measured before it is
 believed: the page was run four times in Chromium and gave the same 3,428
 lines each time.
+
+**11 December 2026, 04:22: two of a lot of three landed after the other
+session had said on the board that each was worse.** Junco tried #994
+and #1050 again on pages of its own while Lander's lot was in test, found
+56 and 30 lines lost, and wrote so at 04:06 and 04:15, "URGENT for
+Lander", with the pages. Lander had not read the board since the lot was
+pushed at 04:05: it wrote notes on three other pull requests, asked the
+run for its state once a minute, and ran `land` when the run was green.
+`land` asked the gate and GitHub. Both are on `main` with `made main
+worse`. Three steps came of it:
+
+- **`land` and `once` read the board and the pull requests first**
+  (`unread_about` in `tools/watch/watch.sh`): whatever another wrote of a
+  member since the lot was pushed, on the board where it names #N and in
+  #N itself, is printed, and nothing is merged until the session has
+  answered it there (`watch.sh answer N "what was read, and why #N
+  stays"`) or built the lot without #N. And the session reads the board
+  to its last line before `land` whatever the tool says: the tool finds
+  a line that names a number, not one that says "the lot".
+- **The table of "What a page asks" is followed for every pull request,
+  also the fourth time it comes back.** Both losses were in it: #1050
+  added methods and Lander's page listed members and called none with a
+  wrong argument; #994 changed where a box stands and Lander's three
+  pages read computed insets and no rectangle. Each had held on "the
+  pages it went back on", which ask what the last return was about.
+- **While a lot is in test, the other landing session tries its members
+  again**, on pages of its own, and that is not doubled work: it is the
+  only trial that is independent of the session that will merge.
 
 **9 December 2026, Junco's first watch: a page on which the pull request
 turned no line.** Junco tried #991 (an inline box takes a negative and a

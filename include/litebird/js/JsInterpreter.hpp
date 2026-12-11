@@ -745,8 +745,19 @@ public:
     /// notify_document_loaded(). `scripting` is the parser's scripting flag
     /// (<noscript>). `before` is called with each script's text just before
     /// it runs.
+    ///
+    /// When `source_bytes` is given (with the transport label the caller's
+    /// §13.2.3.1 determination used), the load carries HTML §13.2.6.5's one
+    /// change-the-encoding restart: a `<meta>` the prescan window never
+    /// reached names another encoding, no script element has been reached,
+    /// and the parse asked for the change — the document is emptied, the
+    /// bytes re-decoded with the asked encoding and the page parsed once
+    /// more. The transport label comes first in the restart's own
+    /// determination, so a header keeps authority over a late meta.
     void load_page(std::string_view html, bool scripting = true,
-                   const std::function<void(const std::string& source)>& before = nullptr);
+                   const std::function<void(const std::string& source)>& before = nullptr,
+                   const std::string* source_bytes = nullptr,
+                   std::string_view transport_charset = {});
 
     /// Parses an XML / XHTML / SVG document into `m_document` and, when
     /// `scripting` is true, executes classic `<script>` elements in tree order

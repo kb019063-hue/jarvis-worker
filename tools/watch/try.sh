@@ -26,6 +26,12 @@
 #                   other than 0 adds `PAGE | exit status => N`. For what is
 #                   decided before a page is text (its encoding; #1024).
 #
+# DIR/NAME.standard, when it is there: one regular expression a line. The
+# questions one of them finds are set apart, counted neither as lost nor as
+# mended (tools/watch/compare.py says why): where the standard leads and
+# not the browser, by the list of docs/rules/landing.md, "Where the
+# standard leads", and by nothing else.
+#
 # An agent runs this as the landing session does, before it calls a pull
 # request finished: main's binary is `git worktree add /tmp/m origin/main`,
 # built once, as $WATCH_STATE/pm/litebird, and its own is TRY_LOT=build/litebird.

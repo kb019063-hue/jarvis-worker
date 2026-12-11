@@ -220,7 +220,7 @@ struct SelectorParser {
         }
         for (;;) {
             Compound compound;
-            if (!parse_compound(compound)) return false;
+            if (!parse_compound(compound, relative)) return false;
             const bool names_pseudo_element = !compound.pseudo_element.empty();
             out.compounds.push_back(std::move(compound));
             const bool space = skip_space();
@@ -247,7 +247,7 @@ struct SelectorParser {
         }
     }
 
-    bool parse_compound(Compound& out) {
+    bool parse_compound(Compound& out, bool in_has) {
         bool any = false;
         // A namespace before the type: `*|` for any and `|` for none. A
         // named prefix would have to be declared, and a selector given to a
@@ -293,7 +293,7 @@ struct SelectorParser {
                 ++pos;
                 PseudoPart part;
                 std::string pseudo_element;
-                if (!parse_pseudo(part, &pseudo_element)) return false;
+                if (!parse_pseudo(part, &pseudo_element, in_has)) return false;
                 if (!pseudo_element.empty()) {
                     // One per compound, and the last thing in it: what
                     // follows would be a part of an element the
@@ -362,7 +362,7 @@ struct SelectorParser {
     /// `::backdrop` (CSS Positioned Layout 4 §3.2) -- the three this matcher
     /// gives a cascade of their own. The others stay what they were -- valid
     /// to write, and nothing an element is.
-    bool parse_pseudo(PseudoPart& out, std::string* pseudo_element) {
+    bool parse_pseudo(PseudoPart& out, std::string* pseudo_element, bool in_has) {
         bool element = false;
         if (peek() == ':') { ++pos; element = true; }
         std::string name;
@@ -438,6 +438,12 @@ struct SelectorParser {
             return true;
         }
         if (name == "not" || name == "is" || name == "where" || name == "matches" || name == "has") {
+            // A `:has()` inside a `:has()`'s argument is not a selector
+            // (Selectors 4): Chromium 158 answers `selector(:has(:has(a)))`
+            // false, and both references drop a style rule that names one.
+            // `in_has` is set only while a `:has()` argument is read, so
+            // `:has(a)` itself and `:not(:has(a))` stay selectors.
+            if (name == "has" && in_has) return false;
             out.kind = name == "not" ? Pseudo::Not : name == "has" ? Pseudo::Has : Pseudo::Is;
             out.no_specificity = name == "where";
             out.list = std::make_shared<SelectorList>();

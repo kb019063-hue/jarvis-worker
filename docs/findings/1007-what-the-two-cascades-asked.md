@@ -136,3 +136,24 @@ lost). `make test` 939/939 with suite 1007's new pins (the raw
 three decided rows); the six computed lanes exact — `diff-rules` after
 the selector fix — `check_docs`, `check_numbers`, `check_suites` 0
 failures.
+
+**Fifth round, 11 December: the independent page's last 31.** Junco's
+264-condition page — every atom in twelve forms — kept 31 answers at
+the fourth round's head, and each was this engine answering a
+declaration the browser knows: `(width: -1px)` (a width takes no
+negative length), `(margin: red)` (each margin piece is a length, a
+percentage, `auto` or a substitution), `(z-index: 1.5)` (an integer),
+`writing-mode` (a property the property list did not hold), and
+`selector(:has(:has(a)))` (a `:has()` may not sit inside a `:has()`'s
+argument — the selector parser now refuses it where Chromium refuses
+it, while `:has(a)`, `:not(:has(a))` and the suite's
+`selector(:nonsense)` stay what they were). With those, **both graded
+pages answer LOST 0**: the independent page 2,119 answers,
+`mended 967` (main's 1,276 differences unchanged), and the landing
+session's 625-condition page 5,007 answers, `mended 2660` — its atom
+list holds none of the five kinds, so its counts are byte-identical to
+the fourth round's and nothing regressed. The 309 differences left on
+the independent page are all lines where `main` is wrong too — the
+`CSS.supports` stub (row 922) among them — and none is lost. `make
+test` 939/939; `diff-selectors` and the six computed lanes exact;
+`check_docs`, `check_numbers`, `check_suites` 0 failures.

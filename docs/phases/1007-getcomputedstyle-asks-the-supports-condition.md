@@ -205,3 +205,11 @@ answers **LOST 0 with 2,660 mended**. What it asked for:
   unregistered name stays false in both — and `attr(` joined the
   length grammar's function shapes, and the landing page answers
   LOST 0.
+* **The independent page's last 31.** A width takes no negative
+  length, a margin's pieces are lengths, percentages, `auto` or
+  substitutions, a z-index is an integer, `writing-mode` joined the
+  property list, and the selector parser refuses a `:has()` inside a
+  `:has()`'s argument (`:has(a)` and `:not(:has(a))` unchanged) —
+  each measured on the 264-condition independent page, which now
+  answers LOST 0 with `mended 967`, and the 625-condition page
+  unchanged at `mended 2660`, LOST 0.

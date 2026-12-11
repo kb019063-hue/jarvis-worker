@@ -867,7 +867,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "font", "font-size", "font-weight", "font-style", "font-variant", "font-family",
         "line-height", "letter-spacing", "text-align", "text-decoration", "text-decoration-line",
         "text-decoration-style", "text-decoration-color", "text-decoration-thickness", "text-underline-position",
-        "text-underline-offset", "text-transform", "white-space",
+        "text-underline-offset", "text-transform", "white-space", "writing-mode",
         "list-style", "list-style-type", "list-style-position", "list-style-image",
         "flex", "flex-flow", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis",
         "justify-content", "align-items", "align-content", "align-self", "order",
@@ -913,9 +913,47 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         static const std::unordered_set<std::string> wide = {
             "inherit", "initial", "unset", "revert", "revert-layer"};
         if (wide.count(ascii_lower(val))) return true;
-        if (prop == "width") return supports_length_value(val);
+        if (prop == "width") {
+            // A width takes no negative length: both references answer
+            // `(width: -1px)` false, so `not (width: -1px)` holds —
+            // measured on the landing session's pages, 11 December 2026.
+            if (!val.empty() && val[0] == '-') return false;
+            return supports_length_value(val);
+        }
         CssColor parsed;
         return CssColor::parse(val, parsed);
+    }
+    // The margin shorthand takes a length, a percentage, `auto` or a
+    // substitution in each of its up-to-four pieces, and nothing else:
+    // both references answer `(margin: red)` false, so `not (margin: red)`
+    // holds, while `(margin: -1px)` and `(margin: 1px 2px)` hold.
+    if (prop == "margin") {
+        for (const auto piece : split_top_level(val, ' ')) {
+            const std::string_view one = css_trim_view(piece);
+            if (one.empty()) continue;
+            if (!supports_length_value(one)) return false;
+        }
+        return !val.empty();
+    }
+    // A z-index is an integer, `auto` or a substitution: both references
+    // answer `(z-index: 1.5)` false, so `not (z-index: 1.5)` holds.
+    if (prop == "z-index") {
+        static const std::unordered_set<std::string> zauto = {
+            "auto", "inherit", "initial", "unset", "revert", "revert-layer"};
+        if (zauto.count(val)) return true;
+        const std::size_t open = val.find('(');
+        if (open != std::string::npos && open > 0 && val.back() == ')') {
+            const std::string fn = ascii_lower(css_trim_view(std::string_view(val).substr(0, open)));
+            if (fn == "calc" || fn == "var" || fn == "env" || fn == "min" || fn == "max" ||
+                fn == "clamp" || fn == "attr")
+                return true;
+        }
+        std::size_t i = (!val.empty() && (val[0] == '-' || val[0] == '+')) ? 1 : 0;
+        if (i >= val.size()) return false;
+        for (; i < val.size(); ++i) {
+            if (!std::isdigit(static_cast<unsigned char>(val[i]))) return false;
+        }
+        return true;
     }
     return true;
 }

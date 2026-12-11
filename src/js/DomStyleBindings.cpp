@@ -337,6 +337,16 @@ bool unclosed_calc_source(const std::string& source) {
     return depth > 0;
 }
 
+// Preserve the existing deferred-variable path for an unclosed calc whose
+// written final ')' already let the old closed-function fallback take it.
+// This is not EOF math recovery: it retains the old decoder and validation,
+// including for escaped function names and tokens inside var() fallbacks.
+bool eof_existing_var_path(const std::string& source) {
+    if (!unclosed_calc_source(source)) return false;
+    const std::string decoded = ascii_lower(trim(css_decode_escapes(source)));
+    return decoded.starts_with("calc(") && decoded.ends_with(')') && decoded.find("var(") != std::string::npos;
+}
+
 // Locate the declaration separator in its original source, where a comment
 // can itself contain a colon. The comment-stripped text has different offsets.
 std::size_t raw_declaration_colon(const std::string& text) {
@@ -401,15 +411,9 @@ bool eof_calc_signs_are_numeric_tokens(const std::string& text) {
 EofMath recover_eof_length_math(const std::string& text, const std::string& property, std::string& out) {
     const std::string lower = ascii_lower(text);
     if (!unclosed_calc_source(text)) return EofMath::NotApplicable;
-    // Before this recovery was added, a literal calc ending in ')' could
-    // already reach the deferred var() path even when that ')' closed var(),
-    // not calc(). Preserve that existing behavior for unescaped, unambiguous
-    // values: resolving variables is outside this folded EOF slice. Do not
-    // send newly exposed escaped delimiters, comments or stray tokens through
-    // the permissive closed-function fallback.
-    if (lower.starts_with("calc(") && lower.ends_with(')') && lower.find("var(") != std::string::npos &&
-        lower.find_first_of("\\\\\"'[]{};!") == std::string::npos && lower.find("/*") == std::string::npos)
-        return EofMath::NotApplicable;
+    // Variable substitution is outside this slice; retain the old path for
+    // values which the old closed-function fallback already admitted.
+    if (eof_existing_var_path(text)) return EofMath::NotApplicable;
     int depth = 0;
     std::string clean;
     for (std::size_t i = 0; i < lower.size(); ++i) {
@@ -3824,19 +3828,28 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             const auto source_colon = raw_declaration_colon(source);
             const std::string source_value = source_colon == std::string::npos ? std::string() : trim(source.substr(source_colon + 1));
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
-            const bool open_calc = eof_length_math_property(declaration.name) && unclosed_calc_source(source_value);
+            const auto initial_bang = declaration.value.rfind('!');
+            // Preserve the old deferred-var declaration path, including its
+            // priority handling. Changing that parser is a separate slice.
+            const bool old_var_priority = initial_bang != std::string::npos &&
+                eof_existing_var_path(trim(declaration.value.substr(0, initial_bang)));
+            const bool old_var_path = eof_existing_var_path(source_value) || old_var_priority;
+            const bool open_calc = eof_length_math_property(declaration.name) &&
+                                   unclosed_calc_source(source_value) && !old_var_path;
             if (check_stray_math_braces && !is_custom_property(declaration.name) && math_has_stray_brace(source_value)) {
                 current.clear();
                 return;
             }
             if (open_calc) declaration.value = source_value;
-            else if (rule_comments_as_space && unclosed_calc_source(source_value))
+            else if (rule_comments_as_space && !old_var_path && unclosed_calc_source(source_value))
                 declaration.value = trim(declaration_without_comments(source_value));
             // "!important", in any case, with or without space after the "!".
             const auto bang = declaration.value.rfind('!');
             // A bang inside a function still open at EOF is part of its
-            // arguments, not the declaration's top-level priority.
-            if (!open_calc && bang != std::string::npos && priority_bang_at_top_level(declaration.value, bang) &&
+            // arguments, not the declaration's top-level priority, except
+            // for the pre-existing deferred-variable behavior noted above.
+            if (!open_calc && bang != std::string::npos &&
+                (old_var_priority || priority_bang_at_top_level(declaration.value, bang)) &&
                 ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
@@ -8657,7 +8670,8 @@ struct StyleState : JsExotic {
         // property's value keeps its source for GridGrammar, which reads the
         // escapes itself and needs them to tell `\31st` from `1st`.
         const std::string text = (is_grid_property(name) || css_is_custom_name(name) ||
-                                  (eof_length_math_property(name) && unclosed_calc_source(raw)))
+                                  (eof_length_math_property(name) && unclosed_calc_source(raw) &&
+                                   !eof_existing_var_path(raw)))
                                      ? raw : css_decode_escapes(raw);
         const bool blank = trim(raw).empty();
         if (font_face()) {

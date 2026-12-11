@@ -911,7 +911,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |
-| **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` is still open** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
+| **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` moves and extends the way Chromium does since Phase 1064, and the rows it still gets wrong are the finding's — the row stays open for them** ([phase](docs/phases/1064-a-selection-modify-moves-the-way-chromium-moves.md), [finding](docs/findings/1064-a-selection-modify-moves-the-way-chromium-moves.md)) ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
 | | | | |
 | ~~**An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty**~~ **Done in Phase 943** ([phase](docs/phases/943-six-more-methods-a-point-and-the-box-of-what-is-drawn.md), [finding](docs/findings/943-the-svg-had-no-factory-six-methods-and-no-box.md)) ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |

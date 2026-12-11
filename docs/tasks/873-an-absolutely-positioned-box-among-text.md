@@ -26,11 +26,17 @@ shape.
 anonymous blocks, one before the box and one after it, where the box is out
 of the flow and `text more` is one line.
 
-**Still open:** both, and the static position of an out-of-flow box inside a
-line, which Phase 774 left: the inline pass skips the box, so no static
-position is recorded for it and it is placed at the corner of its containing
-block (`InlineBox #a [x=0 y=0 …]` for the `span` of the first page with no
-offsets, where the line has it at 56, 8).
+**Done since (Phase 1060):** the static position of an out-of-flow box inside
+a line, which Phase 774 left — the inline pass now records the cursor the box
+reached, float intrusion included, and the box is placed there rather than at
+the corner of its containing block (`44.08, 0` for the `span` of the first page
+with no offsets, where it was `0, 0`). The first two defects above were already
+fixed on `main` at `10e357f` when Phase 1060 measured them: an inline box among
+text is painted, and an out-of-flow block no longer splits its line.
+
+**Still open:** a float's band does not cross a block boundary here, so the next
+block's line avoids the float in Chromium and not in this engine — float
+avoidance rather than static position, and a row of its own.
 
 ## Files
 
@@ -43,6 +49,8 @@ offsets, where the line has it at 56, 8).
 ## Described in
 
 - `docs/phases/774-an-absolutely-positioned-box-with-no-offsets-takes-its-static-position.md`,
+- `docs/phases/1060-an-out-of-flow-box-among-text-takes-the-inline-cursor.md`,
+- `docs/findings/1060-a-box-among-text-was-placed-at-its-blocks-corner.md`,
   "What is still open", the last paragraph.
 
 ## Note

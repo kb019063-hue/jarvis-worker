@@ -11,6 +11,25 @@ namespace litebird {
 /// var() are accepted for resolution by the cascade.
 bool css_keyword_value_is_valid(std::string_view property, std::string_view value);
 
+/// Whether this engine keeps a declaration of this property in a style: the
+/// names `element.style`, a `style` attribute and `setProperty` accept.
+/// CSS Conditional Rules 3 defines a declaration as supported when the
+/// processor accepts it in a style rule (the landing session's note, 10
+/// December 2026: the paragraph number was wrong in an earlier head), so
+/// `CSS.supports` and `@supports` ask this table as well as the cascade's own.
+bool css_property_is_known(std::string_view property);
+
+/// The engine's own parser for `property: value` in a style rule, as the style
+/// layer holds it: does a rule keep this declaration? The style layer installs
+/// it, because it is the layer that owns the per-property value grammars.
+/// `CssParser::supports_declaration` asks it, so that a feature query cannot
+/// answer yes to a declaration the engine would drop -- CSS Conditional Rules 3
+/// makes support exactly that question: a processor supports a declaration if
+/// it accepts it in a style rule. The name is asked as the style object knows
+/// it, aliases resolved, and the value is checked as well as the name.
+using CssDeclarationValidator = bool (*)(std::string_view property, std::string_view value);
+void install_css_declaration_validator(CssDeclarationValidator validator);
+
 /// Whether the property is one whose value GridGrammar.hpp parses from the
 /// source text with its escapes intact: `grid-column-end: \31st` is the
 /// ident `1st` and `grid-column-end: 1st` is a number and an ident and
@@ -30,6 +49,15 @@ ContainerPrelude parse_container_prelude(std::string_view prelude);
 class CssParser {
 public:
     static StyleSheet parse(std::string_view css);
+
+    /// Is this a declaration, or a condition over declarations, that this
+    /// engine understands? The one evaluator behind `@supports (...) { }` and
+    /// `CSS.supports(...)` (CSS Conditional Rules 3 §3, CSSOM §3.2): a
+    /// declaration `prop: value`, a `not`/`and`/`or` combination of those in
+    /// parentheses, or `selector(...)`. Both surfaces ask this same function,
+    /// so they cannot answer differently -- which is what the standard asks of
+    /// them, and what a page that features a rule and then writes it relies on.
+    static bool supports_condition(std::string_view condition);
 
 private:
     explicit CssParser(std::string_view css);

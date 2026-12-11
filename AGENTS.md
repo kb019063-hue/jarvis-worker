@@ -851,6 +851,8 @@ was when the last watch ended.
 | | | | |
 | ~~**`-webkit-background-clip: text` is not read, where `background-clip: text` is**~~ **Read as the same property in Phase 904** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) ([phase](docs/phases/904-webkit-background-clip-is-the-plain-name.md), [finding](docs/findings/904-the-prefixed-name-was-not-the-property.md)) | | | |
 | | | | |
+| **The `@supports` property list is kept by hand** ([task](docs/tasks/922-the-supports-property-list-is-kept-by-hand.md)) | | | |
+| | | | |
 | **Terminal viewport clipping and ink** ([task](docs/tasks/terminal-viewport-clipping-and-ink.md)) | | | |
 | | | | |
 | **GC leak audit & native-capture tracing** ([task](docs/tasks/gc-leak-audit-native-capture-tracing.md)) | | | |

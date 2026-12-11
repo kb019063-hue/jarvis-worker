@@ -77,6 +77,11 @@ struct SelectorParser {
     std::string_view text;
     std::size_t pos{0};
     int depth{0};
+    /// How many `:has()` lists are being parsed around this point. `:has()` is
+    /// not allowed inside `:has()` (Selectors 4 §4.5: "the `:has()` pseudo-class
+    /// cannot be nested"), and `selector(a:has(:has(b)))` was a selector here
+    /// where Chromium 158 answers false.
+    int has_depth{0};
     /// The `@namespace` context of the sheet the selector is part of, when
     /// it has one; a selector from a script parses without.
     const SelectorNamespaces* namespaces{nullptr};
@@ -526,6 +531,7 @@ struct SelectorParser {
             return true;
         }
         if (name == "not" || name == "is" || name == "where" || name == "matches" || name == "has") {
+            if (name == "has" && has_depth > 0) return false;
             out.kind = name == "not" ? Pseudo::Not : name == "has" ? Pseudo::Has : Pseudo::Is;
             out.no_specificity = name == "where";
             out.list = std::make_shared<SelectorList>();
@@ -533,7 +539,11 @@ struct SelectorParser {
             // as `::backdrop` has been since Phase 776, so `:not(::before)`
             // and `:has(::before)` are not selectors; `:is()` and `:where()`
             // take them, as both references do, and match nothing with them.
-            return parse_list(*out.list, out.kind == Pseudo::Has, ')', out.kind == Pseudo::Is);
+            if (out.kind != Pseudo::Has) return parse_list(*out.list, false, ')', out.kind == Pseudo::Is);
+            ++has_depth;
+            const bool parsed = parse_list(*out.list, true, ')', false);
+            --has_depth;
+            return parsed;
         }
         if (name == "lang") {
             // Selectors 4: `:lang( <language-range> )`. Phase 735: this used

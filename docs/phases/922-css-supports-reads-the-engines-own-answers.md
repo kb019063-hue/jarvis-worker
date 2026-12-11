@@ -1,0 +1,469 @@
+# Phase 922 — `CSS.supports` reads the engine's own answers
+
+Task: "`CSS.supports` is a stub: it answers true for every property and value and
+false for every condition". Finding 922; agent Chough. Taken back three times by
+the landing session (head `6a52156`, the review of 8 December 2026; head
+`2f32de80`, the review of 9 December; head `42d80c2`, the review of 10
+December), and this is that fix in it.
+
+## 1. What was wrong
+
+The binding was one line, and it never looked at a property or a value:
+
+```cpp
+css.define_property("supports", make_function(realm, "supports", 1, [](Realm&, Args args) {
+    require_args(args, 1, "CSS.supports");
+    return boolean(args.size() >= 2 && !to_str(args[1]).empty());
+```
+
+So `CSS.supports('display', 'nonsense')`, `CSS.supports('bogus-prop', '1')` and
+`CSS.supports('color', '')` were all true — the last one because the value was
+not empty, not because an empty value is a colour — and
+`CSS.supports('(display: grid)')` was false, because the one-argument form has
+no second argument to look at. A page that featured a rule and then wrote it
+took the wrong branch whichever form it asked with.
+
+`CSS.supports` is not a second implementation's question. CSSOM §3.2 defines it
+over the same `<supports-condition>` grammar as the `@supports` prelude, and
+CSS Conditional Rules 3 §3 defines that grammar; the engine already had the
+evaluator, `CssParser::evaluate_supports_condition`, which is what decides
+whether an `@supports` block applies. The two answers were free to disagree
+because they were two implementations, one of them a placeholder.
+
+Measured with `build/litebird --run-js`:
+
+| asked | before | after |
+| :--- | :--- | :--- |
+| `CSS.supports('display', 'grid')` | true | true |
+| `CSS.supports('display', 'nonsense')` | true | **false** |
+| `CSS.supports('bogus-prop', '1')` | true | **false** |
+| `CSS.supports('color', '')` | true | **false** |
+| `CSS.supports('(display: grid)')` | false | **true** |
+| `CSS.supports('(display: nonsense)')` | false | false |
+| `CSS.supports()` | — | `TypeError` |
+
+**Two more bugs sat behind that one.** Answering honestly turned the evaluator
+on declarations it had never been asked about:
+
+- `supports_declaration`'s property list had 143 names, and 28 of the 147
+  declarations `StyleResolver::apply_longhand` reads were not in it
+  (`background-clip`, `text-indent`, `grid-auto-columns`, `grid-template`,
+  `caption-side`, `direction`, the four `-webkit-` flex aliases, …), so the
+  answer was false for a declaration layout applies. WPT found it: the CSS Grid
+  computed-value tests gate every subtest on `assert_true(CSS.supports(property,
+  specified), …)` (`css/support/computed-testcommon.js`), and the run fell from
+  9570/9824 to 9497/9824, 73 unlisted subtests in five `css/css-grid/parsing/`
+  files.
+- **The store the page actually uses keeps more than the cascade applies.** The
+  landing session measured 148 declarations through `style.setProperty(p, v)`,
+  `style.length`, `getComputedStyle` and `CSS.supports`: at `6a52156` the answer
+  was false of **81** of them — `writing-mode: vertical-rl`, `aspect-ratio:
+  16 / 9`, `display: flow-root`, `object-fit: cover`, `clip-path: circle(5px)`,
+  `mix-blend-mode: multiply`, `fill: red`, and 73 besides — while `main` said
+  true of all 148 (by the stub) and Chromium 158 of 79 of the 81. CSS
+  Conditional Rules 3's "Definition of support" defines a supported declaration
+  as one the processor accepts *within a style rule*, and this engine's style object accepts those: the
+  declaration API's table has **312** names (308 when this head was written; `mask-image` and
+  `mask-repeat` are among the four `main` added), the cascade's had 147.
+- **The shape of the grammar was not read, only its terms.** The landing
+  session's second page (head `04a863c`) found three conditions that are no
+  conditions answering true: `(display: grid) and (display: flex) or (display:
+  block)`, `selector(a, b)` and `not(display: nonsense)`. The specification's
+  source settles all three — `<supports-condition>` is `not <supports-in-parens>`
+  or a chain of **one** operator (`[and …]*` or `[or …]*`), so the operators are
+  not mixed without a layer of parentheses; `not` "must be followed by space", so
+  `not(` is a single function token, a `<general-enclosed>` whose result is
+  false; and `selector()` takes one selector. Each was a page told that
+  something it could not read was supported.
+
+## 2. What changed
+
+- **One evaluator, named once.** `CssParser::supports_condition(std::string_view)`
+  is new and public (`include/litebird/css/CssParser.hpp`): a stateless
+  `CssParser("")` and a call to `evaluate_supports_condition`, the function
+  `@supports` itself calls. The binding sends both forms to it — the two-argument
+  form as `property + ": " + value`, which is exactly the declaration the
+  one-argument form `(property: value)` would carry, so the two forms cannot
+  answer differently for the same declaration (CSSOM §3.2).
+- **`not` takes a `<supports-in-parens>`, not a guess.** Conditional Rules 3
+  §3.1: what follows `not` is a parenthesised condition or `selector(...)`.
+  The evaluator negated whatever came after it, so `not garbage` was
+  `!evaluate("garbage")` — and "garbage" parses to nothing, so it answered true.
+  A `@supports not garbage { … }` block therefore applied in an engine that
+  could not read a word of it. Anything after `not` that is not `(`- or
+  `selector(`-led now answers false, in the prelude and in the script.
+- **The property table is the style object's, moved to `css`.** `CssParser.cpp`
+  holds `css_property_is_known()`, the 308 names `element.style`, a `style`
+  attribute and `setProperty` accept. It was `known_properties()` in
+  `src/js/DomStyleBindings.cpp`; it is the same table, moved so that the CSS side
+  can ask it, and `dom::is_css_property` now calls it — one table, two readers
+  (`#include "litebird/css/CssParser.hpp"` in `DomStyleBindings.cpp`).
+  `supports_declaration` answers yes when the name is in **either** that table or
+  the cascade's own 175-name `supported_props` list, so
+  `CSS.supports(p, v)` cannot be false of a declaration the style object keeps,
+  nor of one layout applies. `@supports (p: v)` is the same call and is fixed by
+  the same line.
+- **The operators' shape.** `and`/`or` mixed at one level, and a bare `not` as
+  one operand of a chain (`not (a) and (b)`), now answer false: the split into
+  operands is made once and both operators present at a level is not a
+  `<supports-condition>` (WPT at-supports-016, css-supports-013/014).
+  `not(x)` is refused as a function token (WPT at-supports-014,
+  css-supports-038), and `selector()` refuses a top-level comma while
+  `selector(div > p)` and `selector(a b)` stay true.
+- **One grammar for `display`.** `supports_declaration` had a second `display`
+  keyword list beside `css_keyword_value_is_valid`'s, and the second one was
+  missing `flow-root` and the two-keyword forms — which is how `display:
+  flow-root` was kept by the style object and refused by the at-rule. The second
+  list is gone. `!important` is stripped from the value before any grammar sees
+  it (`@supports (display: grid !important)` asks about `display: grid`), once,
+  for every property.
+- **The cascade's list brought up to the cascade.** `supported_props` gained the
+  28 declarations `apply_longhand` reads and the compatibility names the cascade
+  reads as their standard properties; WPT is 9570/9824 with 0 unlisted.
+
+## 3. What is deliberately unchanged
+
+- **The value grammar.** A known property accepts any non-empty value unless
+  `css_keyword_value_is_valid` has a keyword table for it. `CSS.supports('width',
+  'nonsense')` is true and the cascade drops the declaration. This phase did not
+  give every property a grammar. Section 5, and the task row, say what is left.
+- **Two lists, not one.** The style object's 308 names and the cascade's 175 are
+  still separate: 8 names are in one and not the other (`-webkit-background-clip`
+  and the four `-webkit-` flex names are cascade-side; `-moz-appearance` and the
+  `-webkit-` text ones are style-side). `supports_declaration` reads both, which
+  is what makes the answer safe from either side; making the cascade and the
+  style object read one list is the row's.
+- **`getComputedStyle`.** It still reads a sheet whose
+  `@supports` blocks are flattened into their children (the group-rule object
+  model, the landing session's row: `@supports (display: nonsense) { #s2 {
+  color: rgb(2, 2, 2) } }` is read `rgb(2, 2, 2)`, Chromium `rgb(0, 0, 0)`), and
+  a `CSSSupportsRule` has no `conditionText`. Both are older than this phase; the
+  suite therefore asks `DocumentStyles::build_resolver`, the cascade layout uses,
+  and not `getComputedStyle`.
+- **No new interface.** No `CSSOMString` overloads, no `matchMedia` work, no
+  `document.styleSheets` change.
+
+## 4. Verification
+
+- `make -j2 all`: exit 0. `make -j2 test`: **948/948 suites** pass (947 on `main`
+  after the last merge: this phase adds the 948th), 114 cross-origin checks, 0
+  failures.
+  failures.
+- `main` moved ahead three times while this was open — eleven pull requests,
+  then thirty-five more, then six — and was merged at `3d20e9a1`, `0082292b`
+  and `e4cdbe64`; every line below was re-run on the last merge.
+- `make -j2 asan-suite SUITE=tests/suites/922-css-supports-reads-the-engines-own-answers.cpp`:
+  PASSED.
+- **The suite fails on each reverted hunk, in its own build** — three hunks,
+  three controls, the test binary relinked each time (no compile errors before
+  the run, so the failure is the assertion):
+  - the binding put back to `args.size() >= 2 && !to_str(args[1]).empty()`:
+    `922-…cpp:86: Assertion '!supports("display", "nonsense")' failed`;
+  - the `not` branch put back to negating what follows it:
+    `922-…cpp:122: Assertion '!supports_condition("not garbage")' failed`;
+  - `supports_declaration` asking only the cascade's list:
+    `922-…cpp:210: Assertion 'disagreements.empty()' failed` — the 61 pairs the
+    style object keeps against the answers.
+- The corpora, all at their baseline on the merged tree:
+
+| target | result |
+| :--- | :--- |
+| `make conformance` | 1973/1973 (62 files) |
+| `make js-conformance` | 1154/1158, 90/90 everyday probes |
+| `make dom-conformance` | 678/678, 68/68 everyday probes |
+| `make url-conformance` | 1188/1188 |
+| `make xml-conformance` | 1718/1718 |
+| `make wpt` | 9570/9824, 254 as listed, **0 unlisted** |
+| `make diff-trees` | 6000/6000 trees equal to parse5, 0 differ |
+| `make render-conformance` | 77/78 (1 known) and 41/41; canvas 45016/45016 |
+
+- The page the review ran, over its 16 named pairs and 45 more: `style.setProperty`
+  keeps the declaration exactly when `CSS.supports` says true, 0 disagreements
+  (this is part 5 of the suite, pinned).
+- **The grammar has two controls that bite, and one branch that does not.** With
+  the mixed-operator refusal removed, the suite fails at line 130 on
+  `!supports_condition("(display: grid) and (display: flex) or (display: block)")`;
+  with the selector's comma refusal removed, at line 137 on
+  `!supports_condition("selector(a, b)")`. The explicit "`not(` is one function
+  token" branch is redundant: with it removed every one of the 948 suites still
+  passes, because `not(display: nonsense)` then reaches `supports_declaration`
+  with the property `not(display` and no such property is known. It stays as the
+  statement of the token rule, and the write-up says it is not what answers.
+- The three conditions of the second review, by `build/litebird --run-script`:
+  `(display: grid) and (display: flex) or (display: block)`, `selector(a, b)` and
+  `not(display: nonsense)` are false, and `not (display: nonsense)`,
+  `(not (display: nonsense)) and (color: red)`,
+  `((display: grid) and (display: flex)) or (bogus-prop: 1)`,
+  `(display: grid) and ((color: red) or (bogus-prop: 1))` and
+  `(display: grid !important)` are true.
+- **Merging `main` on 10 December found the table stale within a day.** The
+  copy in `CssParser.cpp` was taken on 8 December; `main` had since added
+  `mask-image` and `mask-repeat` to the style object's table, and suite 1005
+  (`mask-repeat`) failed on the merge — the style object kept the declaration and
+  the answer was false. The table now comes from `main`'s own, 312 names. That is the row's point exactly: a copy of a hand-kept table drifts,
+  and a suite noticed rather than a person.
+
+## 5. What is still open
+
+- **The value is checked by the style layer's parser, and that parser is lax
+  where the engine has no grammar for a property.** The answer is now the
+  engine's own — `declaration_is_accepted` in `DomStyleBindings.cpp` asks the
+  very `Block::set` a rule and a style attribute go through — so the two can no
+  longer disagree. What that leaves is a gap between the engine and a browser
+  rather than between two surfaces: for 106 of the names a browser has and this
+  engine keeps, the engine's grammar takes any value, so `(accent-color:
+  nonsense)` is true here and false in Chromium 158. Teaching the engine those
+  grammars is what closes it, and that is a phase of its own; answering `false`
+  in the query instead would be the same mistake the 378 absent properties were
+  (see section 6).
+- **Two lists, and the cascade's is the one that can drift.** `supported_props`
+  is hand-kept beside the style object's table; the suite pins the agreement over
+  61 pairs, and a property added to `apply_longhand` and to neither list is still
+  silent until a page asks. One source of truth for "properties this engine has"
+  — read by the cascade, the declaration API and `supports_declaration` — is the
+  row's.
+- **System colours** are the other direction and are already on row 714: a
+  system-colour keyword that `@supports` accepts and `StyleResolver` drops.
+
+The row: `docs/tasks/922-the-supports-property-list-is-kept-by-hand.md`.
+
+## 6. The third review, 10 December 2026
+
+Head `42d80c2` was sent back with 589 lines of the review's page (comment on
+#922, 20:48Z): with it a condition was true for a value a browser refuses —
+`(color: nonsense)`, `(width: -1px)`, `(width: -moz-fit-content)`, `(margin:
+red)`, `(z-index: 1.5)`, `(transform: rotate(10))` — `@supports not foo(bar)`
+stopped applying its rules, and `CSS.supports('-webkit-flex', 'inherit')` was
+false for twenty-two `-webkit-` names the style object takes. The landing
+session's sentence is the mend: *a condition is true when the engine's own
+parser takes that declaration, the name as the style object knows it and the
+value*. Three answers were false or true for the wrong reason:
+
+1. **The value was checked for some properties and not for the rest**, because
+   `supports_declaration` had a second value check of its own —
+   `css_keyword_value_is_valid`, a keyword table with 175 names in a 244-name
+   question. The check is gone from the query's path: the CSS layer now hands
+   the question to the style layer (`install_css_declaration_validator`,
+   `CssParser.hpp`), which installs `declaration_is_accepted` at program start.
+   It resolves the name the way the style object does (`-webkit-flex` is
+   `flex`), then asks `Block::set(name, value, false, inline_mode = true)` — the
+   table a rule's own style reads its declarations through (section 7 says why
+   it is that one and not the other), shorthands and all. One parser, one
+   answer: `(font: 12px)` and `(border: 1px 1px)` are false because the
+   shorthand grammar refuses them, `(color: #12)` because the colour grammar
+   does.
+2. **`not` over a `<general-enclosed>` was refused rather than negated.** A
+   function token this engine does not know is a general-enclosed, false as a
+   feature, so `not foo(bar)` and `not font-format(nonsense)` are true and their
+   rules apply, as in Chromium. The `not` branch read only `(` and
+   `selector(` as operands; it now reads a function token too, balanced to its
+   last `)`. `not garbage` is still false — a bare ident is not a
+   general-enclosed.
+3. **The twenty-two `-webkit-` names** are resolved through the style object's
+   own alias tables (`canonicalize_property_name`) before the grammar sees them,
+   so `-webkit-flex`, `-webkit-animation`, `-webkit-border-radius` and the rest
+   answer as their base properties do. Two more names joined the style object's
+   table on the way: `counter-set`, which `StyleResolver` has read all along, and
+   `-webkit-backdrop-filter`, which is the same property as `backdrop-filter`.
+
+The page's condition grammar had five more answers wrong, all of them now
+pinned:
+
+| condition | Chromium 158 | `42d80c2` | now |
+| :--- | :--- | :--- | :--- |
+| `(width: 1px;)`, `(width: 1px; height: 1px)` | false | true | false |
+| `(--a: [)`, `(--a: ])` | false | true | false |
+| `(--a: ;)`, `(--: x)`, `(--a b: x)` | false | true | false |
+| `(--v:)`, `not (--v:)` | true, false | false, true | true, false |
+| `selector(a:has(:has(b)))` | false | true | false |
+
+The first three rows are CSS Syntax 3's component values, which is what a
+`<declaration>` is read with: a `;` outside every block is not part of a value,
+and a block is closed by its own kind. The fourth is the other way round — a
+custom property's value is any token sequence and the empty one is a sequence —
+and the fifth is Selectors 4 §4.5, where `:has()` may not be nested.
+
+Four properties the engine kept anything for were given the grammar the review
+named, and each is a browser answer rather than a guess: `font-weight` is a
+number in [1, 1000] (CSS Fonts 4 §2.2), `aspect-ratio` is a `<ratio>` (CSS
+Sizing 4 §4.1), `content` is a `<content-list>`, and a math function has to
+parse (`calc(1px + )` is not a length). The last one is careful about what it
+refuses: a `calc()` carrying a `var()` or an `env()`, or nested deeper than the
+folder reads, stays for the cascade, which is Phase 932's rule and is pinned by
+`computed_style_answers_for_every_property`.
+
+**What is not mended, and why.** 106 names the engine keeps still answer true
+to a value a browser refuses (`accent-color`, `animation-delay`, `transform`,
+`fill`, `tab-size`, `zoom`, …). Every one of them is the engine's own answer:
+`style.setProperty('accent-color', 'nonsense')` keeps it in this engine and
+`style.setProperty` in Chromium does not. The query is measured against what the
+engine does — the person's answer of 10 December on the 378 absent properties —
+so the mend is the engine's grammar and not the query's answer, and answering
+`false` here would be the same lie in the other direction. The list is in
+`docs/tasks/922-the-supports-property-list-is-kept-by-hand.md`.
+
+Two more lines remain of that kind and are the engine disagreeing with itself:
+`(background: red red)` and `(transition: 1s 1s 1s)` are refused by the style
+attribute's grammar and taken by the rule's, because `Block::set` has two
+shorthand tables and the rule's is the looser. The two paths agreeing is a
+shorthand-grammar phase; the query has to pick one, and a feature query asks
+about a rule.
+
+**Verification on this head.** `make -j2 test`: 948/948 and 114/114.
+`make wpt` 9570/9824 with 254 listed and none unlisted; js 1154/1158, dom
+678/678, url 1188/1188, xml 1718/1718, conformance 1973/1973, diff-trees
+6000/6000, canvas 45016/45016; the three differentials (`diff-computed`,
+`diff-declarations`, `diff-style-api`) agree with their ledgers exactly, and
+`diff-selectors` has 0 cascade drift in 794 pairs. `make asan-suite` on this
+suite: PASSED. Four negative controls bite in their own builds: with the
+validator not asked, `922-…cpp:236 Assertion '!supports_condition("(color:
+nonsense)")' failed`; with the `not` branch's function arm removed,
+`922-…cpp:168 Assertion 'applies("t")' failed`; with the custom property's name
+check removed, `922-…cpp:276 Assertion '!supports_condition("(--: x)")' failed`;
+with the `:has` nesting refusal removed, `922-…cpp:287 Assertion
+'!supports_condition("selector(a:has(:has(b)))")' failed`.
+
+## 7. The fourth review, 11 December 2026 — one answer behind every door
+
+The landing session's comment in #922 (7611926923, 06:15Z) settled the question
+that had kept this open — what a feature query asks about — and named how it is
+measured:
+
+> `CSS.supports` and `@supports` answer for what this engine does, not for
+> Chromium's list … Where this engine keeps a declaration and Chromium keeps it
+> too, Chromium measures as before, and a line lost there sends it back like any
+> other.
+
+The lines where this engine refuses what Chromium 158 takes are set apart, by
+`docs/rules/landing.md`'s list; the query's own measure is the engine, **three
+ways that must agree line by line**: `CSS.supports(p, v)` in both forms,
+`@supports (p: v)` in a sheet, and whether a rule keeps the declaration `p: v`
+(`style.setProperty`, and a rule's `cssText`).
+
+**The page.** `tools/watch/try.sh`, Chromium 158 through
+`tools/watch/chrome.sh`, 335 cases and five questions each — 1,675 lines. The
+cases are the 244 names of the third review at `1px 1px`, and 91 more
+declarations: a value the engine's grammar refuses (`width: -1px`), a value a
+browser refuses (`accent-color: 1px`), the shorthands the two tables disagreed
+about (`background: red red`, `border-image: url(a.png) 30`), custom properties
+including the empty one, the `-webkit-` aliases, and the names this engine has
+no property for (`border-block`, `text-emphasis`, `contain-intrinsic-size`). The
+sheet question is asked of the cascade layout uses (`getComputedStyle` still
+flattens `@supports` blocks into their children — section 3), by a `height` the
+block alone can set.
+
+| asked | count |
+| :--- | :--- |
+| cases where the engine's own doors disagree | **0** of 335 |
+| cases where `setProperty` disagrees with the query | 1: `--x: `, where a rule keeps the declaration and `setProperty('--x', '')` removes it (CSSOM §2) — Chromium 158 parts in the same place |
+| lines where this engine keeps the declaration, Chromium keeps it too, and this head differs | **0** |
+| lines `main` has as the browser has them and this head does not | 140, all three of the kinds below |
+
+The 140 are: **132** where the engine keeps a declaration Chromium refuses (the
+106 names with no grammar of their own, `zoom`, `accent-color`, `word-wrap`, …
+— the person's rule of 10 December, and the engine's own answer); **7** where
+the engine refuses what Chromium keeps (`border-block: 1px`, `border-inline:
+1px`, `text-emphasis: dot`, `contain-intrinsic-size: 1px`,
+`list-style-type: nonsense`, `border-image: url(a.png) 30`, `mask: 1px 1px` —
+names and values it has not, the class `docs/rules/landing.md` sets apart); and
+**1**, the two-argument form of `CSS.supports('--x', '')`, which Chromium
+answers `false` while its one-argument form, its sheet and its rule answer true
+— the engine keeps the two forms identical, as CSSOM §3.2 says they are.
+
+**The hunk: six declarations, one table.** The page found six declarations the
+query said yes to that every rule of this engine refuses, and Chromium refuses:
+`outline: 1px 1px`, `overflow: 1px 1px`, `columns: 1px 1px`, `place-items: 1px
+1px`, `border-image: url(a.png) 30` and `background: red red`.
+`declaration_is_accepted` asked `Block::set(…, inline_mode = false)` — the
+cascade's shorthand table. A rule's own style does not read its declarations
+through that table: `StyleState::load` puts each of them through
+`set_while_parsing(…, inline_mode = true)`, the table a style attribute shares.
+The same table is asked now, so the query, the sheet and the rule give one
+answer. The suite pins it over twenty pairs (part 7) and the empty custom
+property (part 8); with `inline_mode` false the suite fails at
+`922-…cpp:346: Assertion '!supports_condition(condition)' failed`.
+
+**The merge.** `main` (`10e357f3`) conflicted twice, both in files this phase
+had touched: `src/dom/Selector.cpp`, where this branch's `has_depth` (the
+`:has()` nesting count) and main's `namespaces` (the `@namespace` map) are both
+kept; and `src/js/DomStyleBindings.cpp`, where main's `known_properties()` met
+this phase's move of that same table to `CssParser.cpp`. The table stays in
+`CssParser.cpp` — one list, three readers — and main's eight new names are
+carried into it: `font-language-override`, `font-optical-sizing`,
+`font-variant-alternates`, `font-variant-east-asian`, `font-variant-emoji`,
+`font-variant-ligatures`, `font-variant-position`, `font-variation-settings`,
+which suite 1032 (the `font` shorthand's nineteen longhands) needs. It is 323
+names now, the cascade's list 175, 329 between them.
+
+**Verification on the merged head.** `make -j2 test`: **973/973** suites and
+114/114 cross-origin checks. Corpora, all at their baseline: `make wpt`
+9570/9824 (254 listed, **0 unlisted**), `make js-conformance` 1154/1158 and
+90/90, `make dom-conformance` 678/678 and 68/68, `make url-conformance`
+1188/1188, `make xml-conformance` 1718/1718, `make conformance` 1973/1973,
+`make diff-computed` 13 disagreements and its ledger exact, `make
+diff-declarations` and `make diff-style-api` 0 and their ledgers exact, `make
+diff-selectors` 0 cascade drift in 794 pairs. `make -j2 asan-suite
+SUITE=tests/suites/922-…cpp`: PASSED. `check_numbers`, `check_suites` and
+`check_docs`: 0 failures.
+
+## 8. The fifth review, 11 December 2026 — the sup3 page
+
+The landing session tried the head again on a page of their own (comment
+7614265987 in #922): **every property name Chromium 158 knows (741) and 16
+values** — 11,856 declarations, 23,713 lines — each asked by `CSS.supports(p,
+v)`, by `CSS.supports("(p: v)")`, by `@supports (p: v)` in a sheet (by the
+height its block gives a box, and by `getComputedStyle`), by whether a rule
+keeps `p: v`, and by whether `setProperty` keeps it. The first three are set
+apart by `sup3.standard`; the last two the browser measures.
+
+Their run of the head `542c1ce1`: 22 lines LOST, all of them in what a rule and
+`setProperty` keep, and 60 mended. The eleven declarations, and why each broke
+the rule the decision of 11 December made:
+
+- **`aspect-ratio: inherit`, `aspect-ratio: var(--x)` and `content: inherit`**
+  were dropped by the rule and by `setProperty`, where `main` and Chromium keep
+  them. Each of the two grammars this phase wrote (`normalize_aspect_ratio` for
+  CSS Sizing 4 §4.1's `<ratio>`, `content_value_is_valid` for CSS Generated
+  Content 3 §2's `<content-list>`) sits *before* the path every other property
+  takes, and that path is where a CSS-wide keyword and a `var()` are read: CSS
+  Values 4 §2.1 and §2.2 make `inherit` as much a declaration as `16 / 9`, and
+  CSS Variables 1 §3 makes a `var()` one the grammar may look through later. The
+  two guards are hoisted above every grammar now, which is what the path below
+  them already answered — the grammars had only come first. This is the whole
+  class, not two properties: `(contain: inherit)`, `(font-variant-ligatures:
+  var(--x))` and any later grammar are covered by the same two lines.
+- **Eight values of `counter-set`** were kept by a rule where the browser and
+  `main` refuse them: `0`, `1px`, `-1px`, `1.5`, `50%`, `calc(1px)`, `"s"` and
+  `1px 1px 1px 1px 1px`. `counter-set` joined the names the style object knows
+  in this phase, because `StyleResolver` reads it, and it had no grammar of its
+  own: any value was kept. CSS Lists 3 §5.2 gives it one — `none | [
+  <counter-name> <integer>? ]+`, a `<counter-name>` being a `<custom-ident>` —
+  and `normalize_counter_set` reads it. A counter is a name first, which is why
+  `0` is refused: it is an integer and no counter, and `w 1 v 2` is two counters
+  and their integers.
+
+**Verification on this head.** The same page, run here with `tools/watch/try.sh`
+(Chromium 158 through `tools/watch/chrome.sh`, `main`'s binary from
+`origin/main` at `f5b9dbd3`, the branch's own from `build/litebird`):
+
+```text
+sup3: 23713 lines; differ from the browser: main 5442, with it 5382; mended 60, LOST 0
+sup3: 47424 line(s) set apart by sup3.standard, where the standard leads and not the browser
+```
+
+The eleven declarations are the browser's answer now, in all five lines each:
+`aspect-ratio: inherit`, `aspect-ratio: var(--x)` and `content: inherit` kept by
+the query, the sheet, a rule and `setProperty`; the eight `counter-set` values
+refused by all five. The decision's own measure is better than it was asked for:
+the three questions agree with what a rule keeps *and* with what `setProperty`
+keeps in **11,856 of 11,856** pairs (the review's run had them agreeing with a
+rule in 11,856 of 11,856 and part on `setProperty` nowhere).
+
+`make -j2 test`: 973/973 and 114/114. `make wpt` 9570/9824, 254 listed, 0
+unlisted; `make conformance` 1973/1973; `make js-conformance` 1154/1158;
+`make dom-conformance` 678/678; `make url-conformance` 1188/1188; `make
+xml-conformance` 1718/1718; `make diff-computed` 13 with its ledger exact;
+`make diff-declarations` and `make diff-style-api` 0 with their ledgers exact;
+`make diff-selectors` 0 cascade drift in 794 pairs. Suite 922 pins the eleven
+declarations and their four doors (parts 9), and `counter-set`'s grammar
+(`none`, `w`, `w 1`, `w 1 v 2` kept; `0`, `1` refused) beside it.

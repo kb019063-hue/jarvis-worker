@@ -142,7 +142,66 @@ void register_layer_name(std::vector<std::string>& layers, const std::string& na
     }
 }
 
+// The style layer's parser for a declaration, once it has handed itself over:
+// null in a program that links the CSS layer alone (a tool that reads
+// stylesheets), which is the one case the older table in
+// `supports_declaration` still answers.
+CssDeclarationValidator g_declaration_validator = nullptr;
+
+// A `<supports-decl>` is `( <declaration> )`, and a declaration is read with
+// CSS Syntax 3's component values. Two things follow that a text scan for the
+// colon does not: a `;` outside every block is not part of a value (it would
+// have ended the declaration), and a block has to be closed by its own kind —
+// `(--a: [)` closes a `[` with a `)` and `(--a: ])` a `(` with a `]`. Chromium
+// refuses `(width: 1px;)`, `(width: 1px; height: 1px)`, `(--a: [)` and
+// `(--a: ])`, and this function answered true to all four.
+bool declaration_is_well_formed(std::string_view text) {
+    std::vector<char> open;
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(' || c == '[' || c == '{') { open.push_back(c); continue; }
+        if (c == ')' || c == ']' || c == '}') {
+            const char want = c == ')' ? '(' : c == ']' ? '[' : '{';
+            if (open.empty() || open.back() != want) return false;
+            open.pop_back();
+            continue;
+        }
+        if (c == ';' && open.empty()) return false;
+    }
+    return quote == '\0' && open.empty();
+}
+
+// `<dashed-ident>`: `--` and at least one name character. `(--: x)` and
+// `(--a b: x)` are not custom property declarations, and this answered true to
+// both. An escape is taken as one name character, whatever it stands for.
+bool is_custom_property_name(std::string_view name) {
+    if (name.size() <= 2 || name[0] != '-' || name[1] != '-') return false;
+    for (std::size_t i = 2; i < name.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(name[i]);
+        if (c == '\\') {
+            if (i + 1 >= name.size()) return false;
+            ++i;
+            continue;
+        }
+        if (c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c >= 0x80) continue;
+        return false;
+    }
+    return true;
+}
+
 } // namespace
+
+void install_css_declaration_validator(CssDeclarationValidator validator) {
+    g_declaration_validator = validator;
+}
 
 bool is_grid_property(const std::string& property) {
     static const std::unordered_set<std::string> kNames = {
@@ -485,13 +544,128 @@ std::string CssParser::read_prelude_before_brace_or_semicolon() {
     return out;
 }
 
+bool css_property_is_known(std::string_view property) {
+    // The names the declaration API keeps in a style (`element.style`, a
+    // `style` attribute, `setProperty`), which is the set CSS Conditional
+    // Rules 3's "Definition of support" asks about: "A CSS processor is
+    // considered to support a declaration ... if it accepts that declaration
+    // ... within a style rule." (The heading, not a paragraph number: the
+    // number an earlier head carried came from the landing session's note and
+    // was wrong; the sentence was read in the specification's source on 10
+    // December 2026.) `dom::is_css_property` asks this, and so
+    // does `CssParser::supports_declaration` -- one table, two readers.
+    static const std::unordered_set<std::string> s_names = {
+        "accent-color", "content-visibility",
+        "align-content", "align-items", "align-self", "all", "animation", "animation-delay", "animation-direction",
+        "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
+        "animation-play-state", "animation-timing-function", "appearance", "aspect-ratio", "backdrop-filter",
+        "backface-visibility", "background", "background-attachment", "background-blend-mode", "background-clip",
+        "background-color", "background-image", "background-origin", "background-position", "background-position-x",
+        "background-position-y", "background-repeat", "background-repeat-x", "background-repeat-y",
+        "background-size", "block-size", "border", "border-bottom", "border-bottom-color",
+        "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style", "border-bottom-width",
+        "border-collapse", "border-color", "border-image", "border-image-outset", "border-image-repeat",
+        "border-image-slice", "border-image-source", "border-image-width", "border-left", "border-left-color",
+        "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color",
+        "border-right-style", "border-right-width", "border-spacing", "border-style", "border-top",
+        "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style",
+        "border-top-width", "border-width",
+        "bottom", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side",
+        "caret-color", "clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill",
+        "column-gap", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
+        "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "counter-set", "cursor", "direction",
+        "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
+        "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
+        "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
+        "font-variant-caps", "font-variant-numeric",
+        // The eight names `main` added to the style object's table with the
+        // font shorthand's nineteen longhands (Phase 1032), carried into this
+        // copy when `main` was merged on 11 December.
+        "font-language-override", "font-optical-sizing", "font-variant-alternates",
+        "font-variant-east-asian", "font-variant-emoji", "font-variant-ligatures",
+        "font-variant-position", "font-variation-settings",
+        "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
+        "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
+        "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
+        "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",
+        "image-rendering", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",
+        "inset-inline", "inset-inline-end", "inset-inline-start", "isolation", "justify-content", "justify-items",
+        "justify-self",
+        "left", "letter-spacing", "line-break", "line-height", "list-style", "list-style-image",
+        "list-style-position", "list-style-type", "margin", "margin-block", "margin-block-end",
+        "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end", "margin-inline-start",
+        "margin-left", "margin-right", "margin-top", "mask", "mask-image", "mask-repeat", "max-block-size", "max-height",
+        "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
+        "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "orphans", "outline",
+        "outline-color", "outline-offset", "outline-style", "outline-width", "overflow", "overflow-anchor",
+        "overflow-wrap", "overflow-x", "overflow-y", "overscroll-behavior", "padding", "padding-block",
+        "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline", "padding-inline-end",
+        "padding-inline-start", "padding-left", "padding-right", "padding-top", "page-break-after",
+        "page-break-before", "page-break-inside", "perspective", "perspective-origin", "place-content",
+        "place-items", "place-self", "pointer-events", "position", "quotes", "resize", "right", "rotate", "row-gap",
+        "scale", "scroll-behavior", "scroll-margin", "scroll-margin-bottom", "scroll-margin-left",
+        "scroll-margin-right", "scroll-margin-top", "scroll-padding", "scroll-padding-bottom",
+        "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align", "scroll-snap-type",
+        "scrollbar-width", "shape-outside", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap",
+        "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
+        "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
+        "text-decoration-style", "text-decoration-thickness", "text-indent", "text-overflow", "text-rendering",
+        "text-shadow", "text-size-adjust", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
+        "transform-box", "transform-origin", "transform-style", "transition", "transition-behavior", "transition-delay",
+        "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
+        "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",
+        "word-break", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
+        // The vendor-prefixed names the two references accept. A name that is
+        // not here is refused like any unknown property, however much it
+        // looks like a property: `-moz-appearance`, `-moz-user-select` and
+        // `-webkit-overflow-scrolling` were listed so `el.style.MozAppearance`
+        // and its like had a property to write, but jsdom 31.0.0 and Chromium
+        // 158.0 both refuse every value of them, and a camel accessor that
+        // stands for no property is an expando in both (`d.style.MozAppearance
+        // = 'none'` reads `none` back and serialises nothing). Four of these
+        // are properties of their own and keep their prefix —
+        // `-webkit-text-fill-color`, `-webkit-box-orient`, `-webkit-line-clamp`
+        // and `-webkit-tap-highlight-color` — and the rest are aliases routed
+        // to the base name below (Phase 962, finding 962).
+        "-webkit-appearance", "-webkit-box-shadow", "-webkit-line-clamp", "-webkit-box-orient",
+        "-webkit-border-top-left-radius", "-webkit-border-top-right-radius",
+        "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius",
+        "-webkit-tap-highlight-color", "-webkit-text-fill-color",
+        "-webkit-text-size-adjust", "-webkit-transform", "-webkit-transition", "-webkit-user-select",
+    };
+    return s_names.count(std::string(property)) != 0;
+}
+
 bool CssParser::supports_declaration(std::string_view decl) const {
+    if (!declaration_is_well_formed(decl)) return false;
     auto colon = decl.find(':');
     if (colon == std::string_view::npos) return false;
     std::string prop = ascii_lower(css_trim_view(decl.substr(0, colon)));
     std::string val = ascii_lower(css_trim_view(decl.substr(colon + 1)));
-    if (prop.empty() || val.empty()) return false;
-    if (prop.starts_with("--")) return true;
+    // `!important` is part of a declaration and not of its value: `@supports
+    // (display: grid !important)` asks about `display: grid`. One strip, before
+    // the grammar sees it, so that the property's own parser answers -- and so
+    // that `display` has one grammar here, the one `css_keyword_value_is_valid`
+    // already holds, not a second in this function.
+    if (const auto bang = val.find('!'); bang != std::string::npos) {
+        val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
+    }
+    if (prop.empty()) return false;
+    // A custom property's value is any token sequence, empty included: `(--v:)`
+    // is a declaration and Chromium says true to it, which is why `not (--v:)`
+    // is false. Its name is a `<dashed-ident>` all the same.
+    if (prop.starts_with("--")) {
+        if (!is_custom_property_name(prop)) return false;
+        return true;
+    }
+    if (val.empty()) return false;
+
+    // The style layer's parser answers when it is installed: the name as the
+    // style object knows it -- `-webkit-flex` is `flex` -- and the value by the
+    // same grammars that decide whether a rule keeps the declaration. A value
+    // check of this function's own would be a second answer to the question the
+    // page asks when it writes the rule.
+    if (g_declaration_validator) return g_declaration_validator(prop, val);
 
     static const std::unordered_set<std::string> supported_props = {
         "display", "position", "float", "clear", "overflow", "overflow-x", "overflow-y",
@@ -505,40 +679,52 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "border-radius", "border-top-left-radius", "border-top-right-radius",
         "border-bottom-right-radius", "border-bottom-left-radius",
         "border-collapse", "border-spacing", "box-shadow", "outline", "outline-width", "outline-style", "outline-color",
+        "outline-offset", "caption-side", "empty-cells", "table-layout", "color-scheme",
+        "direction", "unicode-bidi",
         "top", "right", "bottom", "left", "inset", "z-index", "visibility", "opacity",
         "color", "background", "background-color", "background-image", "background-repeat",
         "background-position", "background-size",
+        "background-attachment", "background-clip", "background-origin",
         "font", "font-size", "font-weight", "font-style", "font-variant",
-        "font-variant-ligatures", "font-kerning", "font-feature-settings", "font-family",
+        "font-variant-ligatures", "font-feature-settings", "font-family",
         "line-height", "letter-spacing", "text-align", "text-decoration", "text-decoration-line",
         "text-decoration-style", "text-decoration-color", "text-decoration-thickness", "text-underline-position",
-        "text-underline-offset", "text-transform", "white-space",
+        "text-underline-offset", "text-transform", "white-space", "text-indent", "font-kerning",
         "list-style", "list-style-type", "list-style-position", "list-style-image",
         "flex", "flex-flow", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis",
         "justify-content", "align-items", "align-content", "align-self", "order",
+        // The legacy flex names are aliases the cascade reads as the standard
+        // properties (css-flexbox §3.1.1), and `-webkit-background-clip` as
+        // `background-clip` since Phase 904: a declaration the cascade applies
+        // is one this answer says yes to, under whichever of its two names.
+        "-webkit-align-content", "-webkit-align-items", "-webkit-align-self", "-webkit-justify-content",
+        "-webkit-background-clip",
         "gap", "row-gap", "column-gap", "grid-gap", "grid-row-gap", "grid-column-gap",
         "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-area",
         "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
+        "grid", "grid-template", "grid-auto-flow", "grid-auto-columns", "grid-auto-rows",
+        "justify-items", "justify-self", "place-content", "place-items", "place-self",
         "transform", "transform-origin", "filter", "backdrop-filter", "-webkit-backdrop-filter",
         "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-iteration-count",
         "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
-        "contain", "cursor", "content", "pointer-events", "user-select", "vertical-align", "all"
+        "contain", "container", "container-type", "counter-increment", "counter-reset", "counter-set",
+        "cursor", "content", "pointer-events", "user-select", "vertical-align", "all"
     };
-    if (!supported_props.count(prop)) return false;
+    // The cascade's list, and the style object's: `CSS.supports(p, v)` must not
+    // say false of a declaration `style.setProperty(p, v)` keeps, nor of one
+    // this engine's layout applies.
+    if (!supported_props.count(prop) && !css_property_is_known(prop)) return false;
     if (!css_keyword_value_is_valid(prop, val)) return false;
 
-    if (prop == "display") {
-        // Strip !important if present
-        auto bang = val.find('!');
-        if (bang != std::string::npos) val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
-        static const std::unordered_set<std::string> disp = {
-            "block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid",
-            "table", "table-row", "table-cell", "table-row-group", "table-header-group",
-            "table-footer-group", "none", "list-item", "contents", "inherit", "initial", "unset"
-        };
-        return disp.count(val) > 0;
-    }
     return true;
+}
+
+bool CssParser::supports_condition(std::string_view condition) {
+    // The at-rule's evaluator reads the text alone: the parser's own state is
+    // the stylesheet cursor, and a condition from `CSS.supports` has none. The
+    // one construction cost is the remembered view.
+    CssParser parser("");
+    return parser.evaluate_supports_condition(condition);
 }
 
 bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) const {
@@ -628,7 +814,27 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
         return parts;
     };
 
+    // `<supports-condition>` is `not <supports-in-parens>`, or a chain of one
+    // operator: `<supports-in-parens> [and ...]*` or `[... or ...]*`. The
+    // operators are not mixed without a layer of parentheses -- "the syntax
+    // does not allow and, or, and not operators to be mixed without a layer of
+    // parentheses" (CSS Conditional Rules 3, `@supports`; WPT at-supports-016,
+    // css-supports-013/014) -- and a bare `not` is not one operand of a chain
+    // (`not (a) and (b)` is `not` of `(a) and (b)`, which is not a
+    // `<supports-in-parens>`). Both read as one condition, and a condition that
+    // does not parse is false: `(display: grid) and (display: flex) or
+    // (display: block)` was true here and false in Chromium.
     auto or_parts = split_bool_op(s, "or");
+    auto and_parts = split_bool_op(s, "and");
+    const auto bare_not = [](std::string_view part) {
+        part = css_trim_view(part);
+        return part.size() > 3 && (part[0] | 0x20) == 'n' && (part[1] | 0x20) == 'o' &&
+               (part[2] | 0x20) == 't' && css_is_space(part[3]);
+    };
+    if (or_parts.size() > 1 && and_parts.size() > 1) return false;
+    if (or_parts.size() > 1) for (const auto& part : or_parts) if (bare_not(part)) return false;
+    if (and_parts.size() > 1) for (const auto& part : and_parts) if (bare_not(part)) return false;
+
     if (or_parts.size() > 1) {
         for (auto part : or_parts) {
             if (evaluate_supports_condition(part, depth + 1)) return true;
@@ -636,7 +842,6 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
         return false;
     }
 
-    auto and_parts = split_bool_op(s, "and");
     if (and_parts.size() > 1) {
         for (auto part : and_parts) {
             if (!evaluate_supports_condition(part, depth + 1)) return false;
@@ -644,15 +849,68 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
         return true;
     }
 
-    // Leading "not "
+    // Leading "not ". What follows is a `<supports-in-parens>` -- a
+    // parenthesised condition or `selector(...)` -- and `not` over bare text is
+    // not a condition at all (CSS Conditional Rules 3 §3.1). Negating "nothing
+    // here parses" made `not garbage` answer true, so a page -- or a `@supports`
+    // prelude -- that said `not` and then nothing it could read applied.
+    // `not(` is a single function token, not `not` and a parenthesis: "Not must
+    // be followed by space" (CSS Conditional Rules 3, WPT at-supports-014 and
+    // css-supports-038), and a function this engine does not know is a
+    // `<general-enclosed>`, whose result is false. `not(display: nonsense)` was
+    // true here and false in Chromium.
+    if (s.size() > 3 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') &&
+        ((s[2] | 0x20) == 't') && s[3] == '(') return false;
     if (s.size() >= 4 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') &&
-        ((s[2] | 0x20) == 't') && (css_is_space(s[3]) || s[3] == '(')) {
-        return !evaluate_supports_condition(s.substr(3), depth + 1);
+        ((s[2] | 0x20) == 't') && css_is_space(s[3])) {
+        const std::string_view rest = css_trim_view(s.substr(3));
+        // What `not` negates is a `<supports-in-parens>`: a parenthesised
+        // condition, `selector(...)`, or a `<general-enclosed>` -- a function
+        // token with balanced brackets, or a parenthesised anything. A
+        // general-enclosed is false as a feature, so `not foo(bar)` and `not
+        // font-format(nonsense)` are true and their rules apply, as they do in
+        // Chromium; this answered false to both and a page's `@supports not
+        // font-format(...)` rule stopped applying. A bare ident is not a
+        // general-enclosed and still ends the condition.
+        const bool parenthesised = !rest.empty() && rest.front() == '(';
+        const bool function = [](std::string_view text) {
+            std::size_t i = 0;
+            if (i < text.size() && (text[i] == '-' || text[i] == '_' || std::isalpha(static_cast<unsigned char>(text[i])))) {
+                while (i < text.size() && (text[i] == '-' || text[i] == '_' ||
+                                           std::isalnum(static_cast<unsigned char>(text[i])))) ++i;
+            } else {
+                return false;
+            }
+            if (i >= text.size() || text[i] != '(') return false;
+            return declaration_is_well_formed(text) && text.back() == ')';
+        }(rest);
+        if (rest.empty() || (!parenthesised && !function && ascii_lower(rest.substr(0, 9)) != "selector(")) {
+            return false;
+        }
+        return !evaluate_supports_condition(rest, depth + 1);
     }
 
     // selector(...)
     if (s.size() >= 10 && ascii_lower(s.substr(0, 9)) == "selector(" && s.back() == ')') {
         std::string_view inner = css_trim_view(s.substr(9, s.size() - 10));
+        // `selector()` takes one selector; a comma is a list and no selector at
+        // all ("selector() takes one selector and not a list" -- the landing
+        // session's reading, 10 December; `selector(a, b)` was true here and
+        // false in Chromium).
+        int depth = 0;
+        char quote = '\0';
+        for (size_t i = 0; i < inner.size(); ++i) {
+            const char c = inner[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < inner.size()) ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; continue; }
+            if (c == '(' || c == '[') ++depth;
+            else if (c == ')' || c == ']') --depth;
+            else if (c == ',' && depth == 0) return false;
+        }
         if (inner == ":host" || inner.starts_with(":host(")) return true;
         SelectorList tmp;
         return SelectorList::parse(inner, tmp);

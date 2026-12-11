@@ -17,6 +17,7 @@
 // rgb(), a length is in px. It knows nothing of layout, so `width: auto` and
 // `50%` stay what they are.
 
+#include "litebird/css/CssParser.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/TreeWalk.hpp"
@@ -43,89 +44,6 @@ namespace litebird {
 namespace dom {
 
 namespace {
-
-// ---------------------------------------------------------------------------
-// Property names
-// ---------------------------------------------------------------------------
-
-const std::unordered_set<std::string>& known_properties() {
-    static const std::unordered_set<std::string> s_names = {
-        "accent-color", "content-visibility",
-        "align-content", "align-items", "align-self", "all", "animation", "animation-delay", "animation-direction",
-        "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
-        "animation-play-state", "animation-timing-function", "appearance", "aspect-ratio", "backdrop-filter",
-        "backface-visibility", "background", "background-attachment", "background-blend-mode", "background-clip",
-        "background-color", "background-image", "background-origin", "background-position", "background-position-x",
-        "background-position-y", "background-repeat", "background-repeat-x", "background-repeat-y",
-        "background-size", "block-size", "border", "border-bottom", "border-bottom-color",
-        "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style", "border-bottom-width",
-        "border-collapse", "border-color", "border-image", "border-image-outset", "border-image-repeat",
-        "border-image-slice", "border-image-source", "border-image-width", "border-left", "border-left-color",
-        "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color",
-        "border-right-style", "border-right-width", "border-spacing", "border-style", "border-top",
-        "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style",
-        "border-top-width", "border-width",
-        "bottom", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side",
-        "caret-color", "clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill",
-        "column-gap", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
-        "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
-        "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
-        "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
-        "font-kerning", "font-language-override", "font-optical-sizing", "font-size", "font-size-adjust",
-        "font-stretch", "font-style", "font-variant", "font-variant-alternates", "font-variant-caps",
-        "font-variant-east-asian", "font-variant-emoji", "font-variant-ligatures", "font-variant-numeric",
-        "font-variant-position", "font-variation-settings", "font-weight",
-        "gap", "grid", "grid-area", "grid-auto-columns",
-        "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
-        "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
-        "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",
-        "image-rendering", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",
-        "inset-inline", "inset-inline-end", "inset-inline-start", "isolation", "justify-content", "justify-items",
-        "justify-self",
-        "left", "letter-spacing", "line-break", "line-height", "list-style", "list-style-image",
-        "list-style-position", "list-style-type", "margin", "margin-block", "margin-block-end",
-        "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end", "margin-inline-start",
-        "margin-left", "margin-right", "margin-top", "mask", "mask-image", "mask-repeat", "max-block-size", "max-height",
-        "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
-        "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "orphans", "outline",
-        "outline-color", "outline-offset", "outline-style", "outline-width", "overflow", "overflow-anchor",
-        "overflow-wrap", "overflow-x", "overflow-y", "overscroll-behavior", "padding", "padding-block",
-        "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline", "padding-inline-end",
-        "padding-inline-start", "padding-left", "padding-right", "padding-top", "page-break-after",
-        "page-break-before", "page-break-inside", "perspective", "perspective-origin", "place-content",
-        "place-items", "place-self", "pointer-events", "position", "quotes", "resize", "right", "rotate", "row-gap",
-        "scale", "scroll-behavior", "scroll-margin", "scroll-margin-bottom", "scroll-margin-left",
-        "scroll-margin-right", "scroll-margin-top", "scroll-padding", "scroll-padding-bottom",
-        "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align", "scroll-snap-type",
-        "scrollbar-width", "shape-outside", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap",
-        "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
-        "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
-        "text-decoration-style", "text-decoration-thickness", "text-indent", "text-overflow", "text-rendering",
-        "text-shadow", "text-size-adjust", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
-        "transform-box", "transform-origin", "transform-style", "transition", "transition-behavior", "transition-delay",
-        "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
-        "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",
-        "word-break", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
-        // The vendor-prefixed names the two references accept. A name that is
-        // not here is refused like any unknown property, however much it
-        // looks like a property: `-moz-appearance`, `-moz-user-select` and
-        // `-webkit-overflow-scrolling` were listed so `el.style.MozAppearance`
-        // and its like had a property to write, but jsdom 31.0.0 and Chromium
-        // 158.0 both refuse every value of them, and a camel accessor that
-        // stands for no property is an expando in both (`d.style.MozAppearance
-        // = 'none'` reads `none` back and serialises nothing). Four of these
-        // are properties of their own and keep their prefix —
-        // `-webkit-text-fill-color`, `-webkit-box-orient`, `-webkit-line-clamp`
-        // and `-webkit-tap-highlight-color` — and the rest are aliases routed
-        // to the base name below (Phase 962, finding 962).
-        "-webkit-appearance", "-webkit-box-shadow", "-webkit-line-clamp", "-webkit-box-orient",
-        "-webkit-border-top-left-radius", "-webkit-border-top-right-radius",
-        "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius",
-        "-webkit-tap-highlight-color", "-webkit-text-fill-color",
-        "-webkit-text-size-adjust", "-webkit-transform", "-webkit-transition", "-webkit-user-select",
-    };
-    return s_names;
-}
 
 std::string canonical_css_property(const std::string& lower) {
     // Where a prefixed name is an alias for a base property, the base's name
@@ -180,6 +98,7 @@ const std::unordered_map<std::string, std::string>& webkit_aliases() {
         // one pages have written for years, and it is the same property as the
         // plain one -- read, written and read back as `background-clip`.
         {"-webkit-background-clip", "background-clip"},
+        {"-webkit-backdrop-filter", "backdrop-filter"},
         {"-webkit-flex", "flex"},
         {"-webkit-flex-basis", "flex-basis"},
         {"-webkit-flex-direction", "flex-direction"},
@@ -199,7 +118,7 @@ std::string canonicalize_property_name(const std::string& name) {
 }
 
 bool is_css_property(const std::string& name) {
-    return is_custom_property(name) || known_properties().count(name) != 0;
+    return is_custom_property(name) || css_property_is_known(name);
 }
 
 // The CSS name a script property stands for: "fontSize" and "font-size" are
@@ -226,7 +145,7 @@ std::string css_name_for(const std::string& property) {
         if (property.find('-') != std::string::npos) return std::string();
     }
     dashed = canonicalize_property_name(dashed);
-    return known_properties().count(dashed) ? dashed : std::string();
+    return css_property_is_known(dashed) ? dashed : std::string();
 }
 
 // ---------------------------------------------------------------------------
@@ -299,6 +218,28 @@ bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
     if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
         is_function_value(lower, "clamp")) {
+        // A math function has to parse: `calc(1px + )` is not a length, and
+        // this kept it as one. What the grammar does not understand at all --
+        // a function of its own, a `var()` inside -- is left to the buyer, as
+        // before: the parse is asked only of the functions that are math.
+        litebird::CalcNode ast;
+        if (!litebird::calc_parse(lower, ast)) {
+            // A form the folder cannot read is not a grammar error: Phase 932
+            // keeps it as it was written, and the suite pins that for a value
+            // written 100,000 parentheses deep, past the 32 levels Calc.hpp's
+            // parser reads. What is refused is a math function shallow enough
+            // to be read and still not a length -- `calc(1px + )`.
+            int depth = 0;
+            int deepest = 0;
+            for (const char c : lower) {
+                if (c == '(') deepest = std::max(deepest, ++depth);
+                else if (c == ')' && depth > 0) --depth;
+            }
+            // A `var()` or an `env()` is not a number the folder can read, and
+            // a declaration with one in it is kept for the cascade to resolve.
+            const bool deferred = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
+            if (!deferred && deepest <= 32) return false;
+        }
         // The echo is the folded, sorted form both references write (Phase 932,
         // include/litebird/css/Calc.hpp). A form that form does not cover keeps
         // the text as it was written.
@@ -1530,6 +1471,53 @@ bool normalize_will_change(const std::string& value, std::string& out) {
     return true;
 }
 
+// `counter-set = none | [ <counter-name> <integer>? ]+` (CSS Lists 3 §5.2), a
+// `<counter-name>` being a `<custom-ident>`. The name joined the properties the
+// style object knows without a grammar of its own, so every value was kept:
+// `0`, `1.5`, `1px`, `-1px`, `50%`, `calc(1px)`, `"s"` and `1px 1px 1px 1px
+// 1px` are eight values a rule kept that Chromium 158 and `main` both refuse
+// (the landing session's page of 11 December). `0` is the one worth naming: a
+// counter is a name, and an integer alone starts no counter.
+bool normalize_counter_set(const std::string& value, std::string& out) {
+    const std::string text = trim(value);
+    const std::string lower = ascii_lower(text);
+    if (lower.empty()) return false;
+    if (lower == "none") {
+        out = lower;
+        return true;
+    }
+    std::vector<std::string> words;
+    bool want_name = true;
+    for (const auto& part : split_components(text)) {
+        const std::string word = trim(part);
+        if (word.empty()) continue;
+        const std::string as_lower = ascii_lower(word);
+        std::size_t at = 0;
+        double number = 0;
+        const bool integer = parse_css_number(as_lower, at, number) && at == as_lower.size() &&
+                             number == static_cast<double>(static_cast<long long>(number));
+        if (integer && !want_name) {
+            want_name = true;
+            words.push_back(as_lower);
+            continue;
+        }
+        if (integer && want_name) return false;
+        // `-1px` is a dimension token and not a name, and `is_custom_ident`
+        // alone takes it: an ident may begin with `-`, a number may not.
+        const bool dashed_number = as_lower.size() > 1 && as_lower[0] == '-' &&
+                                   ((as_lower[1] >= '0' && as_lower[1] <= '9') || as_lower[1] == '.');
+        if (dashed_number || !is_custom_ident(as_lower) || is_global_keyword(as_lower) || as_lower == "none") {
+            return false;
+        }
+        want_name = false;
+        words.push_back(word);
+    }
+    // A list may end on an integer (`w 1`), and never on nothing.
+    if (words.empty()) return false;
+    out = join_strings(words, " ");
+    return true;
+}
+
 // `quotes`, CSS 2 §12.2: `none`, or an even number of strings, each one
 // between `"` or `'`. The computed value is those strings written with `"`,
 // a `"` inside one escaped (CSSOM §6.2: a string is serialised the way
@@ -1801,6 +1789,110 @@ bool canonical_content_strings(const std::string& value, std::string& out) {
     return true;
 }
 
+// `<ratio> | auto`, `<ratio> = <number [0,∞]> [ / <number [0,∞]> ]?`
+// (CSS Sizing 4 §4.1). `16 / 9`, `16` and `auto 16 / 9` are ratios; `16 /` is
+// a number and a slash and nothing else, and this answered true to it
+// (Chromium 158 refuses it).
+bool normalize_aspect_ratio(const std::string& text, std::string& out) {
+    const std::string lower = ascii_lower(trim(text));
+    if (lower.empty()) return false;
+    const auto plain_number = [](std::string_view part) {
+        std::size_t at = 0;
+        double number = 0;
+        return parse_css_number(std::string(part), at, number) && at == part.size() && number >= 0;
+    };
+    std::string_view rest = lower;
+    bool has_auto = false;
+    if (rest.size() > 4 && rest.substr(0, 5) == "auto ") {
+        has_auto = true;
+        rest = css_trim_view(rest.substr(5));
+    } else if (rest == "auto") {
+        out = "auto";
+        return true;
+    }
+    if (rest.empty()) return has_auto ? (out = "auto", true) : false;
+    if (const std::size_t slash = rest.find('/'); slash != std::string_view::npos) {
+        if (rest.find('/', slash + 1) != std::string_view::npos) return false;
+        const std::string_view before = css_trim_view(rest.substr(0, slash));
+        const std::string_view after = css_trim_view(rest.substr(slash + 1));
+        if (before.empty() || after.empty()) return false;
+        if (!plain_number(before) || !plain_number(after)) return false;
+        // A ratio of zero is a ratio (`0 / 1` is what a browser stores), and
+        // the text is kept as written, as a ratio serializes.
+        out = text;
+        return true;
+    }
+    if (!plain_number(rest)) return false;
+    out = text;
+    return true;
+}
+
+// `<content-list> = [ <string> | <image> | <counter> | <quote> | <target> |
+// <attr()> | contents ]+ | none | normal` (CSS Generated Content 3 §2). A bare
+// ident is none of those: `content: a` was a declaration here and is not one in
+// Chromium 158. A string list is what `canonical_content_strings` already
+// writes back, so what is left here is the keyword and the function forms.
+bool content_value_is_valid(const std::string& value, std::string& out) {
+    // `<content-list> [ / <string> ]?` (CSS Generated Content 3 §2): what
+    // follows a bare `/` is the alternative text, read but not drawn, and a
+    // string is the only thing it can be. `content: "x" / "alt"` is the
+    // declaration Phase 930's suite asks for.
+    std::string body = trim(value);
+    {
+        int depth = 0;
+        char quote = '\0';
+        for (std::size_t i = 0; i < body.size(); ++i) {
+            const char c = body[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < body.size()) ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; continue; }
+            if (c == '(') ++depth;
+            else if (c == ')') { if (depth > 0) --depth; }
+            else if (c == '/' && depth == 0) {
+                const std::string alt = trim(body.substr(i + 1));
+                if (alt.size() < 2 || (alt.front() != '"' && alt.front() != '\'') || alt.back() != alt.front()) {
+                    return false;
+                }
+                body = trim(body.substr(0, i));
+                break;
+            }
+        }
+    }
+    if (body.empty()) return false;
+    const std::string lower = ascii_lower(body);
+    static const std::unordered_set<std::string> s_keywords = {
+        "normal", "none", "open-quote", "close-quote", "no-open-quote", "no-close-quote", "contents",
+    };
+    if (s_keywords.count(lower)) {
+        out = lower;
+        return true;
+    }
+    for (const auto& part : split_components(body)) {
+        const std::string word = ascii_lower(trim(part));
+        if (word.empty()) continue;
+        if (word.front() == '"' || word.front() == '\'') {
+            if (word.size() < 2 || word.back() != word.front()) return false;
+            continue;
+        }
+        if (s_keywords.count(word)) continue;
+        // `attr()`, `counter()`, `counters()`, `url()` and the image functions:
+        // a function token is taken as one, the way every other unimplemented
+        // grammar of this layer takes a function it does not open.
+        const std::size_t open = word.find('(');
+        if (open == std::string::npos || open == 0 || word.back() != ')') return false;
+        if (!balanced_parens(word)) return false;
+    }
+    // The text a script writes back is the browser's serialisation of it, not
+    // the text it wrote: `url(img.png)` reads `url("img.png")` and a function's
+    // argument is lowercased, as `canonicalize_css_value` already does for the
+    // declarations this layer keeps whole (Chromium 158, and main's Phase 1056).
+    out = canonicalize_css_value("content", value);
+    return true;
+}
+
 // Resolve the conservative string/attr-only computed-content grammar.  Do not
 // rewrite a partial value: counters, typed attr(), non-string fallbacks and
 // the alternative-text grammar need their own parsing and keep their former value.
@@ -2009,18 +2101,13 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     if (value.empty()) return false;
     const std::string lower = ascii_lower(value);
-    if (is_grid_property(property)) {
-        if (is_global_keyword(lower)) {
-            out = lower;
-            return true;
-        }
-        if (is_function_value(lower, "var")) {
-            out = value;
-            return true;
-        }
-        return grid_property_canonical(property, value, out);
-    }
-    if (property == "content" && canonical_content_strings(value, out)) return true;
+    // A CSS-wide keyword and a `var()` are declarations whatever the property's
+    // grammar is (CSS Values 4 §2.1, §2.2, CSS Variables 1 §3), so they are
+    // read before any grammar: `aspect-ratio: inherit` and `content: inherit`
+    // were dropped by their own grammars, in a rule and in `setProperty`, where
+    // `main` and Chromium 158 both keep them (the landing session's page of 11
+    // December, the sup3 lines LOST). This is what the path below every grammar
+    // already answered -- the grammars simply came first.
     if (is_global_keyword(lower)) {
         out = lower;
         return true;
@@ -2029,6 +2116,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         out = value;
         return true;
     }
+    if (is_grid_property(property)) return grid_property_canonical(property, value, out);
+    if (property == "content" && canonical_content_strings(value, out)) return true;
+    if (property == "content") return content_value_is_valid(value, out);
+    if (property == "aspect-ratio") return normalize_aspect_ratio(value, out);
     // The seven `font-variant-*` longhands take the words of §6.11's grammar
     // that name them, in the order written (Phase 1032; the vocabulary and
     // the conflict rules, Phase 1032's mend). `none` belongs to the
@@ -2105,6 +2196,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "mask") return normalize_mask(value, out);
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
+    if (property == "counter-set") return normalize_counter_set(value, out);
     if (property == "quotes") return normalize_quotes(value, out);
     if (property == "box-shadow") return normalize_box_shadow(value, out);
     if (property == "text-size-adjust") return normalize_text_size_adjust(value, out);
@@ -2304,6 +2396,9 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             if (parse_css_number(lower, at, number)) {
                 const std::string unit = lower.substr(at);
                 if (!unit.empty() && !(unit == "%" && property == "opacity")) return false;
+                // `font-weight` is `<number [1,1000]>` (CSS Fonts 4 §2.2): a
+                // weight of 0 or of 1001 is not one, and this kept both.
+                if (property == "font-weight" && (number < 1 || number > 1000)) return false;
                 out = format_number(number);
                 return true;
             }
@@ -11531,6 +11626,37 @@ void setup_style_sheet(Iface& I) {
     });
     I.alias("removeRule", "deleteRule");
 }
+
+// The question `CSS.supports` and `@supports` ask, answered by the parser that
+// decides whether a rule keeps a declaration: the name as the style object
+// knows it -- `-webkit-flex` is `flex`, `-webkit-border-radius` is
+// `border-radius`, and the four `-webkit-` names that are properties of their
+// own stay themselves -- and the value by the same grammars, shorthands
+// included, that decide whether the style attribute and a rule keep it. What
+// is asked here is a style rule's declaration. A rule's own style does not read
+// its declarations through the cascade's table: `StyleState::load` puts each of
+// them through `set_while_parsing` with `inline_mode` true, so a rule and a
+// style attribute share that table and the cascade's shorthand table is the
+// other one. Asking it with `inline_mode` false made the query say yes to
+// `outline: 1px 1px`, `overflow: 1px 1px`, `columns: 1px 1px`, `place-items:
+// 1px 1px`, `border-image: url(a.png) 30` and `background: red red` -- every one
+// refused by every rule this engine writes (the person's three doors, 11
+// December). A block of its own, thrown away: the question is about the
+// declaration and not about what the element had.
+bool declaration_is_accepted(std::string_view property, std::string_view value) {
+    const std::string name = canonicalize_property_name(std::string(property));
+    if (!is_css_property(name)) return false;
+    Block block;
+    return block.set(name, std::string(value), false, /*inline_mode=*/true);
+}
+
+// Handed to the CSS layer when the program starts, so that a binary which
+// links this layer answers a feature query as the layer does, whichever of
+// `@supports` and `CSS.supports` asks.
+struct DeclarationValidatorInstaller {
+    DeclarationValidatorInstaller() { install_css_declaration_validator(&declaration_is_accepted); }
+};
+const DeclarationValidatorInstaller k_declaration_validator_installer;
 
 JsValue make_style(Realm& realm, Element& element, bool computed, std::string_view pseudo_element = {}) {
     auto state = std::make_shared<StyleState>();

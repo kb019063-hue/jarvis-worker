@@ -65,24 +65,44 @@ public:
     using ScriptHandler = std::function<void(const std::shared_ptr<Element>& script)>;
     void set_script_handler(ScriptHandler handler) { m_script_handler = std::move(handler); }
 
+    /// HTML §13.2.6.5: what the byte-holder answers when the tree builder
+    /// asks for the change-the-encoding restart.
+    struct EncodingRestartAnswer {
+        /// The re-decoded text the parse continues on; empty for "no restart".
+        std::string text;
+        /// Whether every byte before the asked offset reads the same in the
+        /// encoding the document was decoded in and in the asked one. The
+        /// standard's change-the-encoding changes the decoder on the fly only
+        /// where this holds; a parse in which a script has executed has no
+        /// road that both keeps the script and reads the page again, so where
+        /// this does not hold there the change is refused (the standard's
+        /// "set the confidence to certain and ignore the new encoding", which
+        /// is also what the browser answers).
+        bool bytes_so_far_read_the_same{false};
+    };
     /// HTML §13.2.6.5: the change-the-encoding restart. When a `<meta>` names
     /// an encoding the document is not already certain of, the responder is
-    /// asked for the bytes that follow the meta, re-decoded in the asked
-    /// encoding: it receives the offset the asked bytes begin at in the text
-    /// being parsed (zero when the whole page is asked for — see below) and
-    /// the asked encoding's canonical name, and answers the re-decoded text
-    /// (empty for "no restart"). A script that has executed pins what stands —
-    /// its effects cannot be rebuilt without running it again — so the parse
-    /// continues on the re-decoded tail after the meta, which is the browser's
-    /// partial restart. Nothing has executed: the browser reads the page again
-    /// from its first byte (the bytes read so far are not the same in both
-    /// encodings — the title before a late meta re-decodes; with the
-    /// `replacement` encoding the document is empty), and the responder is
-    /// asked for the whole page, which the builder parses from the beginning
-    /// (see restart_the_parse_from_the_beginning). Without a responder the
-    /// change is refused and the parse continues, which is a fragment's only
-    /// choice (there are no bytes to re-decode).
-    using EncodingRestart = std::function<std::string(std::size_t decoded_offset, const std::string& pending_encoding)>;
+    /// asked for the raw bytes re-decoded in the asked encoding: it receives
+    /// the offset the asked bytes begin at in the text being parsed (zero
+    /// when the whole page is asked for — see below) and the asked encoding's
+    /// canonical name. A script that has executed pins what stands — its
+    /// effects cannot be rebuilt without running it again — so the responder
+    /// is asked for the bytes from the asking meta on, and the parse
+    /// continues on the tail: the document, its open element stack, its forms
+    /// and everything a script has run and written stand, which is the
+    /// browser's partial restart — and, by the standard's own condition, the
+    /// change is kept only where every byte read up to the meta reads the
+    /// same in both encodings (the answer says so). Nothing has executed: the
+    /// browser reads the page again from its first byte — the bytes read so
+    /// far are not the same in both encodings, so the title before a late
+    /// meta re-decodes with the rest; with the `replacement` encoding the
+    /// document is empty — and the responder is asked for the whole page,
+    /// which the builder parses from the beginning (see
+    /// restart_the_parse_from_the_beginning). Without a responder the change
+    /// is refused and the parse continues, which is a fragment's only choice
+    /// (there are no bytes to re-decode).
+    using EncodingRestart = std::function<EncodingRestartAnswer(std::size_t decoded_offset,
+                                                                const std::string& pending_encoding)>;
     void set_encoding_restart(EncodingRestart restart) { m_encoding_restart = std::move(restart); }
 
     /// How deep the parser nests elements: <html> is at depth 1, and nothing
@@ -398,6 +418,11 @@ private:
     /// goes back to its beginning and the whole page is read again in the
     /// asked encoding (see restart_the_parse_from_the_beginning).
     bool m_restart_rewind{false};
+    /// The tokens being processed come from a `document.write` the running
+    /// script made: for the change-the-encoding rule they count as script
+    /// activity, because a restart that would re-read the page would run the
+    /// writing script a second time.
+    bool m_in_parser_write{false};
     bool m_cannot_change_encoding{false};
     std::unordered_map<const Element*, SelectState> m_select_states;
 };

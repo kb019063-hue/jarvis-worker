@@ -281,6 +281,9 @@ void HtmlTreeBuilder::restart_the_parse_from_the_beginning() {
 
 void HtmlTreeBuilder::write_into_parser(std::string_view text) {
     if (text.empty()) return;
+    // The writing script is running: for the change-the-encoding rule these
+    // tokens count as script activity (see process_meta_encoding).
+    m_in_parser_write = true;
     HtmlTokenizer tokenizer(text);
     while (true) {
         HtmlToken token = tokenizer.next_token();
@@ -288,6 +291,7 @@ void HtmlTreeBuilder::write_into_parser(std::string_view text) {
         if (token.type == HtmlTokenType::Character && token.data.empty()) continue;
         process_token(token);
     }
+    m_in_parser_write = false;
 }
 
 std::shared_ptr<Node> HtmlTreeBuilder::parse_fragment(std::string_view html,

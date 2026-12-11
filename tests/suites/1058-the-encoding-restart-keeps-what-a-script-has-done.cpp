@@ -131,6 +131,43 @@ TEST(the_encoding_restart_keeps_what_a_script_has_done) {
         check("the body re-parsed once", eval(page.js, "document.querySelectorAll('i#i2').length"), "1");
     }
 
+    // ---- once a script has run, the change is taken only where the bytes
+    // ---- read so far mean the same in both encodings ----
+    // The standard's on-the-fly change is safe only there; where the bytes
+    // differ, a parse in which a script has executed has no road that both
+    // keeps the script and reads the page again, so the change is refused —
+    // the standard's "set the confidence to certain and ignore the new
+    // encoding", which is what the browser answers. The title before the
+    // meta does not read the same, so a body meta after a script is refused.
+    {
+        const std::string raw = "<!doctype html><html><head><title>T" + body_bytes + "</title>"
+                                "<script>window.__runs = (window.__runs || 0) + 1;</script>" + filler + filler +
+                                "</head><body><p id=p>" + body_bytes + "</p>"
+                                "<meta charset=\"windows-1252\"></body></html>";
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(raw, "", "UTF-8"), raw);
+        check("the scripted body meta is refused", eval(page.js, "document.characterSet"), "UTF-8");
+        check("the script ran once", eval(page.js, "window.__runs"), "1");
+        check("the refused page keeps its text length",
+              eval(page.js, "document.getElementById('p').textContent.length"), "3");
+    }
+
+    // ---- a meta a script writes counts as script activity ----
+    // The writing script would run a second time if the page were read
+    // again, so the written meta asks under the same condition as a meta
+    // met after a script — and where the bytes read up to it differ, it is
+    // refused.
+    {
+        const std::string raw = "<!doctype html><html><head><title>T" + body_bytes + "</title>"
+                                "<script>document.write('<meta charset=\"windows-1252\">');</script>" + filler +
+                                filler + "</head><body><p id=p>" + body_bytes + "</p></body></html>";
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(raw, "", "UTF-8"), raw);
+        check("the written meta is refused", eval(page.js, "document.characterSet"), "UTF-8");
+        check("the refused page's text length", eval(page.js, "document.getElementById('p').textContent.length"),
+              "3");
+    }
+
     // ---- without the bytes there is still no restart ----
     // A load that cannot re-decode — no raw bytes with the text — keeps the
     // transport encoding, as Phase 1024 left it.

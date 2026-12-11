@@ -56,13 +56,20 @@ asked with.
 in use sets the confidence to certain and asks for nothing; a document whose
 confidence is certain — the transport label, the byte order mark, the prescan
 or an earlier change named its encoding — cannot change; a fragment parse
-never asks. Then it asks the responder, and the change commits only when the
-answer is not empty: the cannot-change flag, the document's character set and
-its certain confidence are all written after the answer, so a load with no
-bytes to re-decode keeps its encoding and its tentative confidence, and a meta
-whose bytes cannot be placed leaves the field to a later meta. The
-script-reached refusal of Phase 1024 is deleted — the in-place restart is the
-answer it stood for.
+never asks. Then it asks the responder, and what commits depends on what a
+script has done. Nothing has executed: the whole page is asked for and the
+parse begins again on it, whatever the bytes read so far mean — that is the
+standard's "begin again", and nothing has run whose effects a rebuild would
+lose. A script has executed — its end tag processed, or the tokens written by
+the running script's own `document.write`, which count as script activity
+because a page read again would run the writing script a second time: the
+re-decode begins at the meta, and the change is kept only where every byte
+read up to the meta reads the same in both encodings (the answer says so,
+§1); where they do not, the change is refused — the standard's remaining road,
+"set the confidence to certain and ignore the new encoding", which is what
+the browser answers on those pages. The cannot-change flag, the document's
+character set and its certain confidence are written only after a taken
+answer, so a refused ask changes nothing and a later meta may still ask.
 
 ### 4. The byte-holder answers with a deterministic re-decode (`src/html/HtmlParser.cpp`, `include/litebird/html/HtmlParser.hpp`, `src/js/JsInterpreter.cpp`)
 

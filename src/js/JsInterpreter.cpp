@@ -429,6 +429,7 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
         const std::string transport(transport_charset);
         encoding_restart = [source_bytes, &text, document_encoding, transport,
                             &deferred_scripts](std::size_t offset, const std::string& pending) {
+            HtmlTreeBuilder::EncodingRestartAnswer answer;
             if (offset == 0) {
                 // The rewind restart: the tree built so far is dropped whole,
                 // and the deferred scripts collected from it with it — the
@@ -437,8 +438,9 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             }
             std::string remainder;
             HtmlParser::redecode_remainder(*source_bytes, text, offset, document_encoding, transport, pending,
-                                           remainder);
-            return remainder;
+                                           remainder, &answer.bytes_so_far_read_the_same);
+            answer.text = std::move(remainder);
+            return answer;
         };
     }
     HtmlParser::parse_into(document, text, scripting, on_script_parsed, encoding_restart);

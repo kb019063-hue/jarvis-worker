@@ -183,7 +183,7 @@ void HtmlParser::parse_into(const std::shared_ptr<Document>& document, std::stri
 bool HtmlParser::redecode_remainder(const std::string& raw, const std::string& decoded,
                                     std::size_t decoded_offset, std::string_view document_encoding,
                                     std::string_view transport_label, const std::string& pending_encoding,
-                                    std::string& remainder) {
+                                    std::string& remainder, bool* bytes_so_far_read_the_same) {
     remainder.clear();
     if (decoded_offset > decoded.size()) return false;
     // §13.2.3.1's sniffs belong to the first attempt only. The re-decode is
@@ -246,6 +246,17 @@ bool HtmlParser::redecode_remainder(const std::string& raw, const std::string& d
             if (transport_label.empty() || !get_encoding_from_label(transport_label, chosen)) {
                 if (!get_encoding_from_label(pending_encoding, chosen)) return false;
             }
+            if (bytes_so_far_read_the_same) {
+                // The standard's on-the-fly condition: every byte read up to
+                // the placed position means the same in the encoding the
+                // document was decoded in and in the asked one. The prefix
+                // under the first attempt's encoding is `prefix` itself — j
+                // was placed by comparing against it.
+                EncodingId pending_chosen = prefix_chosen;
+                if (!get_encoding_from_label(pending_encoding, pending_chosen)) pending_chosen = prefix_chosen;
+                *bytes_so_far_read_the_same =
+                    (prefix == normalize(decode_plain(std::string_view(raw).substr(0, j), pending_chosen)));
+            }
             // The raw bytes go out as they are: the tokenizer's swap-input
             // copy normalises the newlines when it takes them.
             remainder = decode_plain(std::string_view(raw).substr(j), chosen);
@@ -280,9 +291,12 @@ std::shared_ptr<Document> HtmlParser::parse_document_bytes(const std::string& by
     const std::string transport(transport_charset_label);
     HtmlTreeBuilder::EncodingRestart restart =
         [&bytes, &text, document_encoding, transport](std::size_t offset, const std::string& pending) {
+            HtmlTreeBuilder::EncodingRestartAnswer answer;
             std::string remainder;
-            redecode_remainder(bytes, text, offset, document_encoding, transport, pending, remainder);
-            return remainder;
+            redecode_remainder(bytes, text, offset, document_encoding, transport, pending, remainder,
+                               &answer.bytes_so_far_read_the_same);
+            answer.text = std::move(remainder);
+            return answer;
         };
     parse_into(document, text, scripting, nullptr, restart);
     if (resolved_encoding_out) *resolved_encoding_out = document->character_set();

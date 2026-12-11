@@ -65,6 +65,22 @@ bound a scope or is special — still belonged to the dropped parse, and the
 adoption agency chased a "furthest block" past the end of the fresh stack.
 The indexes go back with the rest.
 
+The second trial settled the scripted half by the landing rules. A meta met in
+the body after a script, and one a script wrote, are pages read in two
+encodings whose `characterSet` names one of them — the tail re-decoded where
+the browser refuses the meta whole. The standard has three roads there and
+none of them is that page: the on-the-fly change, only where every byte read
+so far reads the same in both encodings; beginning again, which runs the
+script a second time; or "set the confidence to certain and ignore the new
+encoding", the browser's answer. The engine takes the first where it can: the
+responder's answer says whether the bytes before the meta read the same in
+both encodings, and once a script has executed — its end tag processed, or
+the tokens written by the running script's own `document.write` — the change
+is kept only there and refused everywhere else. Where the bytes agree, the
+kept parse is the twin's whole page in the asked encoding; where they do not,
+the refusal is the browser's answer, and the landing session takes those lines
+by the same pattern.
+
 ## The fix
 
 The restart is in place: the builder carries a responder

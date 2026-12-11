@@ -17,15 +17,19 @@ walking into it, neither of which this engine has today.~~
 [finding](../findings/1058-the-change-the-encoding-restart-could-not-keep-what-a-script-had-done.md)):
 the restart is in place, and no second parse is needed for the tree to stand —
 the tree builder asks the byte-holder for the raw bytes re-decoded in the
-asked encoding, and where the ask begins is what the browser keeps: a script
-that has executed pins what stands (the parse continues on the tail after the
-meta — the script runs once, its element and its `document.write` output
-stand), and when nothing has, the browser reads the page again from its first
-byte (the tree built so far is dropped whole and the parse begins again on the
-re-decoded page — the title before a late meta re-decodes with the rest). The
-re-decode is deterministic — the transport label keeps its authority, no byte
-order mark and no prescan run again — and the swap-input copy keeps the CRLF
-normalisation the cursor's offsets count, on a `\r\n` page as on any other.
+asked encoding, and where the ask begins is what a script has done. Nothing
+has executed: the browser reads the page again from its first byte — the tree
+built so far is dropped whole and the parse begins again on the re-decoded
+page, the title before a late meta re-decodes with the rest. A script has
+executed — its end tag processed, or the tokens written by the running
+script's own `document.write` — it pins what stands, and the parse continues
+on the tail after the meta only where every byte read up to the meta reads
+the same in both encodings (the standard's on-the-fly change); where they do
+not, the change is refused, as the browser refuses it and the standard's last
+road says. The re-decode is deterministic — the transport label keeps its
+authority, no byte order mark and no prescan run again — and the swap-input
+copy keeps the CRLF normalisation the cursor's offsets count, on a `\r\n`
+page as on any other.
 
 What the gate costs: a windows-1252 page whose late meta is followed by a
 script keeps the transport encoding and the replacement characters, where the

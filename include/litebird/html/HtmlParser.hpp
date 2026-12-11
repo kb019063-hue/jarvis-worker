@@ -36,11 +36,15 @@ public:
     /// `raw` decoded in `pending_encoding` (the transport label still comes
     /// first in that determination, so a header keeps authority over a late
     /// meta). False, with `remainder` empty, when the bytes cannot be placed
-    /// or the determination does not give the asked encoding.
+    /// or the determination does not give the asked encoding. When
+    /// `bytes_so_far_read_the_same` is given it answers whether every byte
+    /// before the placed position reads the same in `document_encoding` and in
+    /// `pending_encoding` — the condition the standard's on-the-fly decoder
+    /// change asks for.
     static bool redecode_remainder(const std::string& raw, const std::string& decoded,
                                    std::size_t decoded_offset, std::string_view document_encoding,
                                    std::string_view transport_label, const std::string& pending_encoding,
-                                   std::string& remainder);
+                                   std::string& remainder, bool* bytes_so_far_read_the_same = nullptr);
 
     /// Fragment parsing with a context element given by name, returning a
     /// DocumentFragment. The corpus runner and the tests use this.

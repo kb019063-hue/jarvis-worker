@@ -340,21 +340,29 @@ void HtmlTreeBuilder::process_meta_encoding(const std::vector<std::pair<std::str
     // bytes cannot be placed the parse keeps what it is on. Nothing changes,
     // and another meta may ask.
     if (!m_encoding_restart) return;
-    // What the re-decode begins at is what the browser keeps. Nothing has
-    // executed: the browser reads the page again from its first byte in the
-    // asked encoding — the bytes read so far are not the same in both
-    // encodings, so the title before this meta re-decodes with the rest, and
-    // nothing has run whose effects a rebuild would lose — and the whole page
-    // is asked for (offset zero). A script that has executed pins what
+    // What the re-decode begins at is what the browser keeps, and what a
+    // script has done decides it. Nothing has executed: the browser reads the
+    // page again from its first byte in the asked encoding — the bytes read
+    // so far are not the same in both encodings, so the title before this
+    // meta re-decodes with the rest, and nothing has run whose effects a
+    // rebuild would lose — and the whole page is asked for (offset zero). A
+    // script that has executed — its end tag processed, or the tokens of this
+    // ask written by the running script's own `document.write` — pins what
     // stands: its effects cannot be rebuilt without running it again, so the
-    // re-decode begins at this meta and the parse continues on the tail.
-    const std::size_t ask_offset = m_script_ran ? (m_tokenizer ? m_tokenizer->cursor() : 0) : 0;
-    std::string remainder = m_encoding_restart(ask_offset, named);
-    if (remainder.empty()) return;
+    // only road the standard has left is the on-the-fly change, and that one
+    // is safe only where every byte read up to this meta reads the same in
+    // both encodings; where they do not, the change is refused (the
+    // standard's "set the confidence to certain and ignore the new encoding",
+    // which is what the browser answers), and another meta may still ask.
+    const bool script_has_run = m_script_ran || m_in_parser_write;
+    const std::size_t ask_offset = script_has_run ? (m_tokenizer ? m_tokenizer->cursor() : 0) : 0;
+    const EncodingRestartAnswer answer = m_encoding_restart(ask_offset, named);
+    if (answer.text.empty()) return;
+    if (script_has_run && !answer.bytes_so_far_read_the_same) return;
     m_cannot_change_encoding = true;
     m_document->set_character_set(named);
     m_document->set_encoding_confidence_certain(true);
-    m_restart_input = std::move(remainder);
+    m_restart_input = std::move(answer.text);
     m_restart_rewind = (ask_offset == 0);
 }
 

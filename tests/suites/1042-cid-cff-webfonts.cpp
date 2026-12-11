@@ -154,6 +154,26 @@ TEST(cid_cff_webfonts_reach_the_glyph_pipeline) {
         require(ink_empty == 0, __LINE__);
     }
 
+    // -- CSS 2.1 section 10.8.1: the baseline sits ascent + leading/2 below
+    // an inline box's top, the leading taken from the box's own used
+    // line-height, negative when the content area is taller. The world
+    // subsets taught this: with line-height:1 their 0.88em ascent put the
+    // old 1.25em ink-box baseline at 1.005em and the span measured 12.06px
+    // at a 12px font, where the browser measures 12. The offset is shared
+    // by the strut, the fragment's paint command and the decorations. The
+    // metrics that expose it are pinned here: a 0.88em ascent over a
+    // 1.0em content area.
+    {
+        litebird::TrueTypeFont world_probe;
+        require(world_probe.load_memory(read("tests/font/1042-world-notocjk-subset.otf")), __LINE__);
+        const float upem = static_cast<float>(world_probe.units_per_em());
+        const float asc = static_cast<float>(world_probe.ascent()) / upem;
+        const float desc = -static_cast<float>(world_probe.descent()) / upem;
+        require(std::fabs(asc - 0.88f) < 0.001f, __LINE__);
+        require(std::fabs(desc - 0.12f) < 0.001f, __LINE__);
+        require(std::fabs(asc + desc - 1.0f) < 0.001f, __LINE__);
+    }
+
     // -- The refusal corpus refuses the face. --------------------------------
     // An FDSelect format byte nobody knows, a format 3 sentinel disagreeing
     // with numGlyphs, an FD the FDArray does not have, an emptied FDArray,

@@ -6863,6 +6863,18 @@ std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int fon
     return {asc, desc};
 }
 
+float FontRenderer::css_baseline_offset(float font_size, int font_weight,
+                                        std::string_view css_family, bool italic,
+                                        int width_class, float line_height) const {
+    const auto [ascent, descent] =
+        em_ascent_descent(font_size, font_weight, css_family, italic, width_class);
+    // CSS 2.1 section 10.8.1: the leading is the line box's height less the
+    // content area's, half above and half below -- negative when the content
+    // area is the taller, which is how a face with a high ascent still fits
+    // the line-height its span asked for.
+    return ascent + (line_height - (ascent + descent)) * 0.5f;
+}
+
 std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font_weight,
                                                       std::string_view css_family, bool italic,
                                                       int width_class) {
@@ -7387,7 +7399,8 @@ void FontRenderer::draw_text(
     bool kerning,
     bool visual_rtl,
     bool pre_reversed,
-    int width_class
+    int width_class,
+    float baseline_offset
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -7405,15 +7418,19 @@ void FontRenderer::draw_text(
                    ? &m_bold
                    : (m_regular.is_loaded() ? &m_regular : nullptr);
     }
-    // Position baseline comfortably inside the `1.25 * font_size` CSS line box.
-    float baseline_offset = font_size * 0.92f;
+    // Position the baseline inside the line box: a run laid out by the inline
+    // formatting context carries its CSS baseline offset (`ascent +
+    // (line-height - (ascent + descent)) / 2`, the used line-height's own);
+    // a run without one keeps the `1.25 * font_size` ink-box convention.
+    float ink_box_offset = font_size * 0.92f;
     if (font) {
         const float scale = font_size / static_cast<float>(font->units_per_em());
         const float asc = static_cast<float>(font->ascent()) * scale;
         const float desc = static_cast<float>(-font->descent()) * scale;
         const float leading = std::max(0.0f, font_size * 1.25f - (asc + desc));
-        baseline_offset = asc + leading * 0.5f;
+        ink_box_offset = asc + leading * 0.5f;
     }
+    if (baseline_offset < 0.0f) baseline_offset = ink_box_offset;
 
     float pen_x = top_x;
     const int baseline_y = static_cast<int>(std::lround(top_y + baseline_offset));

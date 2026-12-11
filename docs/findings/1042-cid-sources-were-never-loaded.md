@@ -60,7 +60,15 @@ must ignore the operators it does not read (TN 5176 section 4), because
 real faces carry Notice, FullName, XUID and the CID keys, and refusing
 those refused both Noto Sans CJK subsets the sanitizer's own corpus
 harvests; with the operators ignored, both subsets load and their mapped
-glyph rasterizes within a pixel of fontTools' independent bounds. One tool
+glyph rasterizes within a pixel of fontTools' independent bounds. The
+world faces taught a third lesson, and it is not a font one: the line box
+must take its half-leading from the box's own used line-height (CSS 2.1
+section 10.8.1), not from the painter's 1.25em ink box -- with
+`line-height: 1` the subsets' 0.88em ascent put the old baseline at 1.005em
+and the span measured 12.06px at a 12px font, where the browser measures
+12. The baseline offset is one shared answer now (`css_baseline_offset`),
+asked by layout's strut, the fragment's paint command and the text
+decorations alike, so the three cannot drift apart. One tool
 limitation is recorded
 rather than hidden: fontTools 4.69.1 reads a Font DICT's FontMatrix operand
 but applies only the Top DICT's when drawing, so the matrix fixture is

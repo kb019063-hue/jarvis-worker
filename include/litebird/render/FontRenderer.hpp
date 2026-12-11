@@ -869,6 +869,15 @@ public:
                                               std::string_view css_family = {},
                                               bool italic = false, int width_class = 5) const;
 
+    /// CSS 2.1 section 10.8.1: where the face's baseline sits below an inline
+    /// box's top -- `ascent + (line-height - (ascent + descent)) / 2`, with
+    /// negative leading when the content area is taller than the line box.
+    /// Layout's strut and the painter's fragment baseline both ask this, so
+    /// the two cannot drift apart.
+    float css_baseline_offset(float font_size, int font_weight,
+                              std::string_view css_family, bool italic,
+                              int width_class, float line_height) const;
+
     /// Where a face wants a `text-decoration` line drawn, as a signed offset
     /// from the baseline in px at `font_size`: negative above it, positive
     /// below. `'x'` is the x-height (the top of the lowercase glyphs, which is
@@ -959,7 +968,8 @@ public:
         bool kerning = true,
         bool visual_rtl = true,
         bool pre_reversed = false,
-        int width_class = 5
+        int width_class = 5,
+        float baseline_offset = -1.0f
     );
 
     /// The rasterized glyph, cached by (family, size, weight, width class,

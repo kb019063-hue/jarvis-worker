@@ -554,8 +554,9 @@ void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList&
     const bool italic = s.font_style != FontStyle::Normal;
     const auto [ascent, descent] =
         fonts.em_ascent_descent(font_size, weight, family, italic);
-    const float leading = std::max(0.0f, font_size * 1.25f - (ascent + descent));
-    const float baseline = ascent + leading * 0.5f;
+    // The decoration rides the line box's own baseline, as layout placed it.
+    const float baseline = fonts.css_baseline_offset(
+        font_size, weight, family, italic, 5, s.effective_line_height());
 
     // A zero thickness paints nothing. The colour is `currentcolor` unless
     // the cascade set one.
@@ -615,6 +616,10 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 if (frag.text.empty()) continue;
                 DrawTextCommand cmd;
                 cmd.position = Point(frag.rect.x, frag.rect.y);
+                cmd.baseline_offset = FontRenderer::instance().css_baseline_offset(
+                    fs.font_size > 0.0f ? fs.font_size : 16.0f, fs.font_weight,
+                    fs.font_family, fs.font_style != FontStyle::Normal, 5,
+                    fs.effective_line_height());
                 cmd.text = frag.text;
                 cmd.color = fs.color;
                 cmd.font_size = fs.font_size;
@@ -1258,6 +1263,10 @@ if (!box->line_boxes.empty()) {
             if (!frag.text.empty()) {
                 DrawTextCommand text_cmd;
                 text_cmd.position = Point(frag.rect.x, frag.rect.y);
+                text_cmd.baseline_offset = FontRenderer::instance().css_baseline_offset(
+                    fs.font_size > 0.0f ? fs.font_size : 16.0f, fs.font_weight,
+                    fs.font_family, fs.font_style != FontStyle::Normal, 5,
+                    fs.effective_line_height());
                 text_cmd.text = frag.text;
                 text_cmd.color = fs.color;
                 text_cmd.font_size = fs.font_size;

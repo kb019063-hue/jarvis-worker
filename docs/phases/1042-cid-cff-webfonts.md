@@ -62,7 +62,13 @@ comment:
   cmap-mapped Hangul codepoint within a pixel of fontTools 4.69.1's
   charstring bounds for the same glyph — per-FD hinted Private DICTs, real
   local subroutines and FDSelect format 3, all read from the wild — and
-  grades the outlineless glyph it maps as drawing nothing.
+  grades the outlineless glyph it maps as drawing nothing. They also pulled
+  a line-layout defect out with them: the inline box's baseline now takes
+  its half-leading from the used line-height (CSS 2.1 §10.8.1), through one
+  shared `css_baseline_offset` the strut, the paint command and the
+  decorations all ask, so a `line-height: 1` span measures its font size
+  and not the painter's old 1.25em ink box (the trial page graded the span
+  heights of every fixture at 12/20/37 px, Chromium's own answers).
 - The face's bytes are reproducible: the generator pins the head dates
   FontBuilder would otherwise stamp with the build time, so every run
   writes the same bytes and a regenerated fixture diffs empty against the

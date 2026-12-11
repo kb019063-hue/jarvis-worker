@@ -2659,6 +2659,9 @@ void update_legacy(const Program& program, const Utf16View& subject, bool matche
     slot.match_start = static_cast<size_t>(captures[0]);
     slot.match_end = static_cast<size_t>(captures[1]);
     slot.captures.clear();
+    // `group_count` counts group 0, so `captures[i]` is the span `$i` reads for
+    // every `i` from 1 to the expression's own count, and `captures[0]` is the
+    // whole match — which `lastParen` must not take for a paren.
     for (int g = 0; g < program.group_count; ++g) {
         const size_t at = static_cast<size_t>(g) * 2;
         if (at + 1 < captures.size()) slot.captures.emplace_back(captures[at], captures[at + 1]);
@@ -3367,6 +3370,8 @@ void install_regexp_builtins(JsIntrinsics& realm) {
             // that participated: `/(a)|(b)/.exec("a")` answers "" and
             // `/(a)(b)?/.exec("a")` answers "", both measured on Node v22.22.3.
             const auto& s = *statics;
+            // `captures[0]` is group 0, which is not a paren; two entries is one
+            // expression with no groups at all.
             if (!s.matched || s.captures.size() < 2) return JsValue::make_string(JsString());
             const auto& last = s.captures.back();
             return JsValue::make_string(span_string(s, last.first, last.second));

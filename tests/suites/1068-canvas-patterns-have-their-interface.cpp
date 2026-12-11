@@ -39,7 +39,7 @@ TEST(canvas_patterns_have_their_interface) {
     const TransformMatrix2D kept = pattern->transform;
     for (const char* init : {"{a:NaN}", "{a:NaN,m11:NaN}"}) {
         assert(js.eval(std::string("p.setTransform(") + init + ")===undefined").is_truthy());
-        assert(std::isnan(pattern->transform.a));
+        assert(pattern->transform.a == 0);
     }
     js.eval("p.setTransform({a:Infinity});");
     assert(pattern->transform.a == std::numeric_limits<float>::max());
@@ -53,6 +53,8 @@ TEST(canvas_patterns_have_their_interface) {
     assert(js.eval("Array.prototype.join.call(edge.getImageData(7,0,1,1).data,',')").to_string() == "0,0,255,255");
     js.eval("edge.clearRect(0,0,8,8);p.setTransform({a:NaN});edge.fillRect(0,0,8,8);");
     assert(js.eval("edge.getImageData(0,0,1,1).data[3]").to_number() == 0);
+    js.eval("p.setTransform({b:NaN,c:NaN,e:NaN,f:NaN});edge.fillRect(0,0,8,8);");
+    assert(js.eval("Array.prototype.join.call(edge.getImageData(0,0,1,1).data,',')").to_string() == "255,0,0,255");
     js.eval("edge=null;");
     js.eval("p.setTransform({a:2,d:3,e:4,f:5});");
     for (const char* init : {"2", "'x'", "true", "Symbol()", "{a:1,m11:2}", "{e:2,m41:3}", "{a:Symbol()}"}) {

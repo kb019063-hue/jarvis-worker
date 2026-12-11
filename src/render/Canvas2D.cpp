@@ -2366,6 +2366,10 @@ Color CanvasPattern::sample_at_device(float x, float y,
     // magnified tile was never filtered at all (Phase 752, finding 752);
     // until Phase 764 the CTM was not applied to the tile at all, so a
     // scaled fill drew more, smaller tiles where the browsers magnify.
+    // A collapsed pattern placement has no area to sample. The general
+    // matrix inverse uses identity as its singular fallback, which must not
+    // turn a zero-scale pattern into an untransformed opaque tile.
+    if (transform.determinant() == 0) return Color(0, 0, 0, 0);
     const Point p = inverse_placement.map_point(x, y);
     x = p.x;
     y = p.y;

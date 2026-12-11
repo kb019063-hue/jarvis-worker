@@ -3183,8 +3183,11 @@ void setup_canvas_pattern(Iface& I) {
         // DOMMatrix2DInit has unrestricted doubles. Saturate at the renderer's
         // float boundary (including infinities), rather than making infinity a
         // no-op or introducing infinite coefficients through a narrowing cast.
-        // NaN remains NaN; singular/noninvertible sampling is not repaired here.
+        // At this graphics-scalar boundary NaN becomes zero, as in the
+        // browser's saturated scalar conversion; alias validation above still
+        // compares the unrestricted values before this narrowing.
         auto scalar = [](double value) {
+            if (std::isnan(value)) return 0.0f;
             const double limit = std::numeric_limits<float>::max();
             return static_cast<float>(std::clamp(value, -limit, limit));
         };

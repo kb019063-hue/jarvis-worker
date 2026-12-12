@@ -772,7 +772,17 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
         apply(pixels.left, percent.left, calc_static.left, basis, non_negative);
     };
 
-    apply(updated.width, updated.width_percent, updated.calc_parts.width, width_basis, true);
+    // A `width` share of an **indefinite** basis computes to `auto` (CSS
+    // Sizing §5.2; CSS 2.1 §10.3.3 for a replaced element). A table cell's
+    // content width is settled by its own content, so a share of it is
+    // indefinite: a 40 by 20 picture with `width: 100%` in a `<td>` is 40 by
+    // 20 in Chromium 158, not 400 by 200. The guard for `min-`/`max-` shares
+    // is `percentage_floor_holds` in `layout_image`.
+    const bool width_share_indefinite =
+        parent.lock() && parent.lock()->box_type == BoxType::TableCellNode;
+    if (!width_share_indefinite) {
+        apply(updated.width, updated.width_percent, updated.calc_parts.width, width_basis, true);
+    }
     apply(updated.min_width, updated.min_width_percent, updated.calc_parts.min_width, width_basis, true);
     apply(updated.max_width, updated.max_width_percent, updated.calc_parts.max_width, width_basis, true);
     apply(updated.height, updated.height_percent, updated.calc_parts.height, height_basis, true);

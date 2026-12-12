@@ -4,6 +4,7 @@
 
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/css/CssParser.hpp"
+#include "litebird/css/CssText.hpp"
 #include "litebird/css/StyleSheet.hpp"
 #include "litebird/js/DomLive.hpp"
 #include "litebird/dom/ProcessingInstruction.hpp"
@@ -104,16 +105,32 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
         // those plus digits.
         std::string ident() {
             skip_ws();
-            std::size_t start = i;
-            if (i < s.size() && (isalpha(static_cast<unsigned char>(s[i])) ||
-                                 s[i] == '-' || s[i] == '_')) {
+            const std::size_t start = i;
+            const auto is_name_char = [](unsigned char c) {
+                return std::isalnum(c) != 0 || c >= 0x80 || c == '-' || c == '_';
+            };
+            while (i < s.size()) {
+                if (is_name_char(static_cast<unsigned char>(s[i]))) {
+                    ++i;
+                    continue;
+                }
+                if (s[i] != '\\' || i + 1 >= s.size() || s[i + 1] == '\n' ||
+                    s[i + 1] == '\r' || s[i + 1] == '\f') break;
                 ++i;
-                while (i < s.size() && (isalnum(static_cast<unsigned char>(s[i])) ||
-                                        s[i] == '-' || s[i] == '_')) {
+                int digits = 0;
+                while (i < s.size() && digits < 6 &&
+                       std::isxdigit(static_cast<unsigned char>(s[i]))) {
+                    ++i;
+                    ++digits;
+                }
+                if (digits == 0) {
+                    if (i < s.size()) ++i;
+                } else if (i < s.size() && is_space(s[i])) {
                     ++i;
                 }
             }
-            return s.substr(start, i - start);
+            if (i == start) return {};
+            return css_decode_escapes(std::string_view(s).substr(start, i - start));
         }
         // A keyword of the grammar: the ident, with whitespace or the end
         // behind it — `not(` is a function token, not the keyword, and the
@@ -323,6 +340,8 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
         const std::string bare = bare_name(name);
         const bool want_min = is_min(name);
         const bool want_max = is_max(name);
+        // The min-/max- feature names are ranges, not boolean features.
+        if (bool_ctx && (want_min || want_max)) return MediaAnswer::Unknown;
 
         auto compare = [&](double wanted, double actual) -> MediaAnswer {
             if (want_min) return answer_of(actual >= wanted);
@@ -410,9 +429,10 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
             return MediaAnswer::Unknown;
         }
         if (name == "inverted-colors") {
-            // This screen has no inverted-colors preference: the discrete
-            // value is `none`, while the boolean feature is false.
-            if (bool_ctx) return MediaAnswer::False;
+            // This discrete feature has no boolean form. Treating the
+            // valueless query as false would make `not (inverted-colors)`
+            // incorrectly match; as an unknown query it stays non-matching.
+            if (bool_ctx) return MediaAnswer::Unknown;
             if (ascii_lower(value) == "none") return MediaAnswer::True;
             if (ascii_lower(value) == "active") return MediaAnswer::False;
             return MediaAnswer::Unknown;
@@ -625,8 +645,8 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
                 else if (text[j] == ':' && depth == 0) { colon = j; break; }
             }
             if (colon != std::string::npos) {
-                const std::string name = text.substr(0, colon);
-                const std::string value = text.substr(colon + 1);
+                const std::string name = css_decode_escapes(text.substr(0, colon));
+                const std::string value = css_decode_escapes(text.substr(colon + 1));
                 if (strip_ascii_space(value).empty()) return MediaAnswer::Unknown;
                 return eval_feature(name, value);
             }
@@ -651,8 +671,8 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
                 }
             }
             if (op_at != std::string::npos) {
-                const std::string left = strip_ascii_space(text.substr(0, op_at));
-                const std::string after = strip_ascii_space(text.substr(op_at + (inclusive ? 2 : 1)));
+                const std::string left = css_decode_escapes(strip_ascii_space(text.substr(0, op_at)));
+                const std::string after = css_decode_escapes(strip_ascii_space(text.substr(op_at + (inclusive ? 2 : 1))));
                 // A second operator makes it a chain `a <= name <= b`, with
                 // the name in the middle.
                 std::size_t op2_at = std::string::npos;
@@ -672,6 +692,8 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
                                           isalpha(static_cast<unsigned char>(left.front()));
                 double actual = 0;
                 if (op2_at != std::string::npos && !equality && !equality2) {
+                    // A chained media range must compare in one direction.
+                    if (less_than != (after[op2_at] == '<')) return MediaAnswer::Unknown;
                     const std::string name = ascii_lower(strip_ascii_space(after.substr(0, op2_at)));
                     if (!range_value(name, actual)) return MediaAnswer::Unknown;
                     const std::string bare = bare_name(name);
@@ -733,7 +755,7 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
             // A media type. `only` is its modifier; a second modifier (`not
             // only screen`) does not parse.
             const std::string type = ascii_lower(c.ident());
-            if (type.empty()) {
+            if (type.empty() || type == "and" || type == "or" || type == "not" || type == "only") {
                 c.failed = true;
                 return MediaAnswer::False;
             }
@@ -755,12 +777,20 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
         // follow.
         MediaAnswer acc = first;
         bool or_phase = false;
+        bool and_phase = false;
         std::vector<MediaAnswer> ors;
         while (!c.at_end()) {
             // An operand may carry its own `not`, before its group: `screen
             // and not (monochrome)` is screen and (not (monochrome)).
             auto operand = [&]() -> MediaAnswer {
                 if (!c.peek('(') && c.keyword("not")) {
+                    // A bare condition can begin with `not`, but cannot put
+                    // it after an `and`/`or` operator. The media-type form
+                    // retains its legacy `screen and not (feature)` branch.
+                    if (!type_form) {
+                        c.failed = true;
+                        return MediaAnswer::False;
+                    }
                     return negate(eval_group_inner(read_group(c)));
                 }
                 if (!c.peek('(')) {
@@ -784,9 +814,10 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
                     c.failed = true;
                     break;
                 }
+                and_phase = true;
                 acc = combine_and(acc, operand());
             } else if (c.keyword("or")) {
-                if (type_form) {
+                if (type_form || and_phase) {
                     // `screen or print`: no `or` behind a media type.
                     c.failed = true;
                     break;
@@ -819,8 +850,6 @@ bool evaluate_media_query(const std::string& query, float viewport_width, float 
                 // An empty alternative is `not all`: it does not match.
                 continue;
             }
-            const MediaQuery parsed = CssParser::parse_media_query_list(alternative, viewport_width, viewport_height);
-            if (parsed.syntax_invalid) continue;
             if (eval_condition_text(alternative) == MediaAnswer::True) {
                 any = true;
                 break;

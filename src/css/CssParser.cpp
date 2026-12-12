@@ -2593,12 +2593,16 @@ MediaQuery CssParser::parse_media_query(std::string_view str, float viewport_wid
     std::string cleaned = strip_css_comments(str);
     auto parts = split_top_level(cleaned, ',');
     if (parts.size() <= 1) {
-        return parse_single_media_query(parts.empty() ? std::string_view{} : parts[0], viewport_width, viewport_height);
+        MediaQuery query = parse_single_media_query(parts.empty() ? std::string_view{} : parts[0],
+                                                   viewport_width, viewport_height);
+        query.source_text = std::string(str);
+        return query;
     }
     MediaQuery list;
     for (auto part : parts) {
         list.alternatives.push_back(parse_single_media_query(part, viewport_width, viewport_height));
     }
+    list.source_text = std::string(str);
     return list;
 }
 

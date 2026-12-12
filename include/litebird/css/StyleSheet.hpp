@@ -11,6 +11,11 @@
 namespace litebird {
 
 class SelectorList;
+namespace dom {
+// The browser-visible media-query evaluator shared by matchMedia, stylesheet
+// gating, @media rules, and the layout cascade.
+bool evaluate_media_query(const std::string& query, float viewport_width, float viewport_height);
+}
 
 enum class Combinator : uint8_t {
     Descendant = 0,
@@ -205,6 +210,9 @@ struct MediaQuery {
     /// cannot be made to match by a leading `not`.
     bool syntax_invalid{false};
     int orientation{0}; // 0 = any, 1 = portrait, 2 = landscape
+    // Preserve the original list text so all readers ask the same evaluator;
+    // the structured fields below remain useful to CSSOM and parser checks.
+    std::string source_text;
     std::vector<MediaQuery> alternatives; // comma-separated media-query list
     std::vector<MediaQuery> condition_and;
     std::vector<std::vector<MediaQuery>> condition_or_groups;
@@ -266,10 +274,12 @@ struct MediaQuery {
     }
 
     bool matches_single(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
+        if (!source_text.empty()) return dom::evaluate_media_query(source_text, viewport_w, viewport_h);
         return state_single(viewport_w, viewport_h, type) == MatchState::True;
     }
 
     bool matches(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
+        if (!source_text.empty()) return dom::evaluate_media_query(source_text, viewport_w, viewport_h);
         if (!alternatives.empty()) {
             for (const auto& alt : alternatives) {
                 if (alt.state_single(viewport_w, viewport_h, type) == MatchState::True) return true;

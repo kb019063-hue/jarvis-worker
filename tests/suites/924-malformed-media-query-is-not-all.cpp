@@ -6,6 +6,7 @@ TEST(malformed_media_queries_are_not_negatable) {
         "screen and",
         "and",
         "not",
+        "not and",
         "only",
         "not not screen",
         "not only screen",
@@ -29,7 +30,8 @@ TEST(malformed_media_queries_are_not_negatable) {
         "(hover: maybe)",
         "(prefers-color-scheme: purple)",
         "(100px < width > 50px)",
-        "(color)and (hover)",
+        "(height > 100px) and not (width < 100px)",
+        "(height > 100px) or not (width < 100px)",
         "(monochrome)",
         "(grid)",
         "(scan: progressive)",
@@ -90,7 +92,18 @@ TEST(malformed_media_queries_are_not_negatable) {
         "(aspect-ratio > 1)", "(-webkit-device-pixel-ratio: 1)",
         "(-webkit-min-device-pixel-ratio: 1)", "(min-color-index: 0)",
         "(monochrome: 0)", "(prefers-color-scheme)",
-        "(not (width: red)) or (color)"
+        "(not (width: red)) or (color)", "(color)and (hover)",
+        "all and ((height > 100px) and (width > 100px))",
+        "screen and ((height > 100px) and (width > 100px))",
+        "only screen and ((height > 100px) and (width > 100px))",
+        "not print and ((height > 100px) and (width > 100px))",
+        "not print and ((height > 100px) and (unknown))",
+        "(width >= calc(50em - 1px))", "(color >= 8)", "(color > 0)",
+        "(color-index >= 0)", "(monochrome >= 0)", "(max-monochrome: 0)",
+        "(min-monochrome: 0)", "(color-gamut)", "(overflow-inline)",
+        "(overflow-block)", "(scripting)", "(update)", "(display-mode)",
+        "(-webkit-device-pixel-ratio)", "((pointer: none))", "((any-pointer: none))",
+        "(not func(x)) or (height > 100px)", "(height > 100px)and (width > 100px)"
     };
     for (const auto& query : browser_true) {
         assert(page.js.eval("matchMedia('" + query + "').matches").to_string() == "true");
@@ -98,6 +111,8 @@ TEST(malformed_media_queries_are_not_negatable) {
     }
     assert(page.js.eval("matchMedia('not (inverted-colors: none)').matches").to_string() == "false");
     assert(!CssParser::parse_media_query_list("not (inverted-colors: none)").matches(800.0f, 600.0f));
+    assert(page.js.eval("matchMedia('not (inverted-colors)').matches").to_string() == "false");
+    assert(!CssParser::parse_media_query_list("not (inverted-colors)").matches(800.0f, 600.0f));
     assert(page.js.eval("matchMedia('not (bogus), print').matches").to_string() == "false");
     assert(page.js.eval("matchMedia('not (bogus)').matches").to_string() == "false");
     TestPage resized_page;
@@ -105,13 +120,13 @@ TEST(malformed_media_queries_are_not_negatable) {
     assert(resized_page.js.eval("matchMedia('(max-width: 50vw)').matches").to_string() == "false");
     assert(resized_page.js.eval("matchMedia('(min-width: 10vw)').matches").to_string() == "true");
 
-    // The fifteen @media cases the lander called out stay false when read by
+    // The malformed @media cases the lander called out stay false when read by
     // getComputedStyle, even though valid adjacent conditions still apply.
     const std::vector<std::string> browser_false_rules = {
         "(foo)", "(foo: bar)", "screen and (foo)",
         "(min-width: 100px) and (foo)", "(min-width)", "(color: red)",
         "(hover: maybe)", "(prefers-color-scheme: purple)",
-        "(100px < width > 50px)", "(color)and (hover)", "(monochrome)",
+        "(100px < width > 50px)", "(monochrome)",
         "(grid)", "(scan: progressive)",
         "(max-aspect-ratio: 1/1)"
     };
@@ -143,14 +158,21 @@ TEST(malformed_media_queries_are_not_negatable) {
         "(aspect-ratio > 1)", "(-webkit-device-pixel-ratio: 1)",
         "(-webkit-min-device-pixel-ratio: 1)", "(min-color-index: 0)",
         "(monochrome: 0)", "(prefers-color-scheme)",
-        "(not (width: red)) or (color)"
+        "(not (width: red)) or (color)",
+        "all and ((height > 100px) and (width > 100px))",
+        "(width >= calc(50em - 1px))", "(color >= 8)", "(color-index >= 0)",
+        "(monochrome >= 0)", "(max-monochrome: 0)", "(min-monochrome: 0)",
+        "(color-gamut)", "(overflow-inline)", "(overflow-block)", "(scripting)",
+        "(update)", "(display-mode)", "(-webkit-device-pixel-ratio)",
+        "((pointer: none))", "((any-pointer: none))",
+        "(not func(x)) or (height > 100px)", "(height > 100px)and (width > 100px)"
     };
     std::string consistency_html = "<!doctype html>";
     for (std::size_t i = 0; i < evaluator_consistency.size(); ++i) {
         const std::string id = std::to_string(i);
         const std::string& query = evaluator_consistency[i];
-        consistency_html += "<style media='" + query + "'>#attr" + id + "{color:green}</style>";
-        consistency_html += "<style>@media " + query + "{#rule" + id + "{color:green}}</style>";
+        consistency_html += "<style media='" + query + "'>#attr" + id + "{color:green;margin-left:7px}</style>";
+        consistency_html += "<style>@media " + query + "{#rule" + id + "{color:green;margin-left:7px}}</style>";
         consistency_html += "<div id='attr" + id + "'>a</div><div id='rule" + id + "'>r</div>";
     }
     TestPage consistency_page;

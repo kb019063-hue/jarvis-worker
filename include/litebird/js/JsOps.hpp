@@ -296,11 +296,14 @@ bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::ve
 /// the caller holds nothing of the array across the call.
 JsValue js_array_get(const JsValue& array, size_t index);
 
-/// True when every hole of `array` reads `undefined`: it has no accessor on
-/// an index of its own, and nothing on its prototype chain has an index.
-/// Then js_array_get is `array_element` and runs no script, and a loop over
-/// many holes asks this once instead of looking each one up by name. The
-/// answer holds only as long as no script runs.
+/// True when every hole of `array` reads `undefined`: its own property map
+/// holds no key that begins with a digit (a far place written more than
+/// 65,536 past its element vector, or what `Object.defineProperty` put on an
+/// index), it has no accessor on an index of its own, and nothing on its
+/// prototype chain has an index. Then js_array_get is `array_element` and
+/// runs no script, and a loop over many holes asks this once instead of
+/// looking each one up by name. The answer holds only as long as no script
+/// runs.
 bool js_array_holes_read_undefined(const JsValue& array);
 
 /// GetMethod(value, @@iterator) (ECMA-262 7.3.11): the function `value` hands

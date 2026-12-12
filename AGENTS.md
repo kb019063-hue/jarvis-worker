@@ -754,8 +754,6 @@ was when the last watch ended.
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
 | | | | |
-| ~~**A late `<meta charset>` restarts the parse since Phase 1024; the partial restart that keeps a reached script's element and its `document.write` output does not**~~ **Done in Phase 1058 ([phase](docs/phases/1058-the-change-the-encoding-restart-keeps-what-a-script-has-done.md), [finding](docs/findings/1058-the-change-the-encoding-restart-could-not-keep-what-a-script-had-done.md))** ([task](docs/tasks/1024-a-restart-that-keeps-the-scripts-element-and-writes.md)) | | | |
-| | | | |
 | **Array destructuring reads the places since Phase 137** ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
@@ -764,7 +762,9 @@ was when the last watch ended.
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
-| **An array's far place is lost by the readers that ask `js_array_get`** ([task](docs/tasks/1051-an-array-s-far-place-is-lost.md)) | | | |
+| ~~**An array's far place is lost by the readers that ask `js_array_get`**~~ **Done in Phase 1078** ([phase](docs/phases/1078-an-arrays-far-place-is-read-by-every-reader.md), [finding](docs/findings/1078-a-far-place-was-undefined-to-every-reader-that-asked.md)) ([task](docs/tasks/1051-an-array-s-far-place-is-lost.md)) | | | |
+| | | | |
+| **`push`, `pop`, `shift` and `unshift` leave an array's `length` behind** ([task](docs/tasks/1078-push-pop-shift-and-unshift-leave-an-array-s-length-behind.md)) | | | |
 | | | | |
 | ~~**A sealed array takes a write to a hole**~~ **Done in Phase 1069** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
 | | | | |

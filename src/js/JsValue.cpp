@@ -237,7 +237,10 @@ PropertyMap::Entry& PropertyMap::entry(const std::string& key) {
             if (it->first == key) return *it;
         }
     }
-    if (!key.empty() && key[0] >= '0' && key[0] <= '9') g_index_named_keys.fetch_add(1, std::memory_order_relaxed);
+    if (!key.empty() && key[0] >= '0' && key[0] <= '9') {
+        ++m_index_keys;
+        g_index_named_keys.fetch_add(1, std::memory_order_relaxed);
+    }
     m_entries.emplace_back();
     m_entries.back().first = key;
     auto back = std::prev(m_entries.end());
@@ -255,6 +258,7 @@ bool PropertyMap::erase(const std::string& key) {
     if (node == m_entries.end()) return false;
     m_entries.erase(node);         // O(1), every other iterator and index entry stays valid
     if (m_index_built) m_index.erase(key);
+    if (!key.empty() && key[0] >= '0' && key[0] <= '9') --m_index_keys;
     if (m_entries.size() <= kIndexThreshold / 2) {
         // Drop the bucket array once the map is small again; rebuilding it is
         // bounded by the threshold and avoids keeping a large table alive.
@@ -268,6 +272,7 @@ void PropertyMap::clear() {
     m_entries.clear();
     m_index.clear();
     m_index_built = false;
+    m_index_keys = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -892,8 +897,9 @@ JsValue js_array_get(const JsValue& array, size_t index) {
     }
     // A hole, or a place past the end. Nearly always nothing answers for it,
     // and that is known without looking the index up by name; otherwise the
-    // long way, which finds what `Object.defineProperty` made of the index
-    // and what the prototype has.
+    // long way, which finds what the property map holds for the index — a far
+    // place written more than 65,536 past the elements, or what
+    // `Object.defineProperty` made of the index — and what the prototype has.
     if (js_array_holes_read_undefined(array)) return JsValue::make_undefined();
     return array.get_property(std::to_string(index));
 }
@@ -901,7 +907,15 @@ JsValue js_array_get(const JsValue& array, size_t index) {
 bool js_array_holes_read_undefined(const JsValue& array) {
     const JsObject* cell = array.object_val.get();
     if (!cell || !cell->is_array) return true;
-    // Its own: an index is in the property map only after define_accessor.
+    // Its own: an index is in the property map when a place was written more
+    // than kMaxDenseGap past the element vector (`a[70000] = 1` on `[1, 2, 3]`),
+    // which is a data property like any other, and when `Object.defineProperty`
+    // put one there. The map counts the keys that begin with a digit, so the
+    // question costs one load; until Phase 1078 the answer was taken to be no
+    // unless an accessor was on the object, and every reader that asks
+    // `js_array_get` — `for…of`, spread, `JSON.stringify`, `pop`, `shift`,
+    // `reverse` — lost a far place.
+    if (cell->properties.index_keys() != 0) return false;
     if (cell->has_accessors || cell->exotic || cell->has_legacy_getters || cell->lookup_fallback) return false;
     // The chain: an array with elements, or a property whose name is a
     // number. What an object is and whether an array has elements is looked

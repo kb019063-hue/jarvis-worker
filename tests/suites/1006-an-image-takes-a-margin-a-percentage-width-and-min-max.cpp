@@ -385,6 +385,30 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         }
     }
 
+    // A **share** of an indefinite basis computes to `auto` (CSS Sizing §5.2;
+    // CSS 2.1 §10.3.3 for a replaced element), and a table cell's content
+    // width is settled by its own content, so `width: 100%` in one is
+    // indefinite. Chromium 158 gives a 40 by 20 picture in a table cell its
+    // own 40 by 20 — computed height `20px` — not the 400 by 200 that a share
+    // of the 400px row overhead it made. `main` had this right and the phase
+    // lost it, so it is written down here.
+    {
+        const std::string html =
+            "<!doctype html><body style=\"margin:0;font-size:0;line-height:0\">"
+            "<div style=\"width:400px\"><div style=\"display:table-cell\">"
+            "<img id=t src=\"" + wide_image + "\" style=\"width:100%;display:block\">"
+            "</div></div>";
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        const Rect t = box_of(root, "t");
+        if (std::abs(t.width - 40.0f) > 0.02f || std::abs(t.height - 20.0f) > 0.02f) {
+            failures += "width:100% in a table cell: " + std::to_string(t.width) + "x" +
+                        std::to_string(t.height) + " != 40x20 (a share of an indefinite "
+                        "basis is auto)\n";
+        }
+    }
+
     // A `display: block` image is *blockified* (CSS 2.1 §9.2.1.1): it does not
     // join the line, it stands between two lines, and the marker after it starts
     // a line of its own that is as wide as the image. The row here is the one a

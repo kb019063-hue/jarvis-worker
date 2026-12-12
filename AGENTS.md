@@ -834,6 +834,8 @@ was when the last watch ended.
 | | | | |
 | **`Iterator.prototype[Symbol.dispose]` exists** ([task](docs/tasks/1062-iterator-prototype-symbol-dispose-exists.md)) | | | |
 | | | | |
+| **`take` and `drop` refuse a limit above `MAX_SAFE_INTEGER`** ([task](docs/tasks/1088-take-and-drop-refuse-a-limit-above-max-safe-integer.md)) | | | |
+| | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |

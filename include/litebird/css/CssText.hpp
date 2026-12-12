@@ -111,6 +111,7 @@ inline std::size_t css_escaped_important_bang(std::string_view text) {
     };
     std::string blocks;
     char quote = 0;
+    bool earlier_bang = false;
     for (std::size_t i = 0; i < text.size();) {
         char c = text[i];
         if (c == '\\') {
@@ -156,7 +157,8 @@ inline std::size_t css_escaped_important_bang(std::string_view text) {
             }
             trivia(i);
             for (char& ch : ident) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
-            if (valid && escaped && ident == "important" && i == text.size()) return bang;
+            if (!earlier_bang && valid && escaped && ident == "important" && i == text.size()) return bang;
+            earlier_bang = true;
             continue;
         }
         ++i;
@@ -235,6 +237,40 @@ inline std::string css_decode_escapes(std::string_view text) {
         ++i;
     }
     return out;
+}
+
+// These declaration grammars cannot take an unescaped backslash delimiter
+// before a newline. Strings can contain line continuations and a var() or
+// env() fallback keeps a token stream for later substitution, so neither is
+// rejected here. A final backslash after the background-image keyword `none`
+// makes an identifier other than `none`, not a valid image.
+inline bool css_invalid_name_or_image_escape(std::string_view property, std::string_view text) {
+    if (property != "animation-name" && property != "transition-property" &&
+        property != "counter-reset" && property != "background-image") return false;
+    std::string decoded = css_decode_escapes(text);
+    for (char& c : decoded) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    if (decoded.find("var(") != std::string::npos || decoded.find("env(") != std::string::npos) return false;
+    if (property == "background-image" && css_trim_view(decoded) == "none\\") return true;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '\\') {
+            if (!quote && i + 1 < text.size() &&
+                (text[i + 1] == '\n' || text[i + 1] == '\r' || text[i + 1] == '\f')) return true;
+            std::string ignored;
+            css_consume_escape(text, i, ignored);
+        } else if (quote) {
+            if (c == quote) quote = 0;
+            ++i;
+        } else if (c == '"' || c == '\'') {
+            quote = c; ++i;
+        } else if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string_view::npos) break;
+            i = end + 2;
+        } else ++i;
+    }
+    return false;
 }
 
 } // namespace litebird

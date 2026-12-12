@@ -1866,12 +1866,20 @@ Declaration CssParser::parse_declaration() {
         decl.value += advance();
     }
 
+    // Do this before trimming: a backslash before a final newline is not a
+    // trailing backslash escape, and invalidates the name/image declaration.
+    if (css_invalid_name_or_image_escape(decl.property, decl.value)) {
+        decl.property.clear();
+        if (peek() == ';') advance();
+        return decl;
+    }
     css_trim(decl.value);
 
     // An escaped identifier may spell the trailing priority too. The bang
     // and identifier are separate tokens; a string, block or escaped bang is
     // not a priority. Leave the existing literal-priority path unchanged.
-    const auto escaped_bang = css_escaped_important_bang(decl.value);
+    const auto escaped_bang = css_is_custom_name(decl.property) ? css_escaped_important_bang(decl.value)
+                                                                : std::string_view::npos;
     if (escaped_bang != std::string_view::npos) {
         decl.value = std::string(css_trim_view(std::string_view(decl.value).substr(0, escaped_bang)));
         decl.important = true;

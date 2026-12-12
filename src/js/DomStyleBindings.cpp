@@ -5286,8 +5286,13 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             declaration.value = trim(current.substr(colon + 1));
             const std::string source = text.substr(segment_start, segment_end - segment_start);
             const auto source_colon = raw_declaration_colon(source);
-            const std::string source_value = source_colon == std::string::npos ? std::string() : trim(source.substr(source_colon + 1));
+            const std::string raw_value = source_colon == std::string::npos ? std::string() : source.substr(source_colon + 1);
+            const std::string source_value = trim(raw_value);
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
+            if (css_invalid_name_or_image_escape(declaration.name, raw_value)) {
+                current.clear();
+                return;
+            }
             const auto initial_bang = declaration.value.rfind('!');
             // Preserve the old deferred-var declaration path, including its
             // priority handling. Changing that parser is a separate slice.
@@ -5309,7 +5314,8 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // A bang inside a function still open at EOF is part of its
             // arguments, not the declaration's top-level priority, except
             // for the pre-existing deferred-variable behavior noted above.
-            const bool escaped_priority = css_escaped_important_bang(source_value) != std::string_view::npos;
+            const bool escaped_priority = is_custom_property(declaration.name) &&
+                css_escaped_important_bang(source_value) != std::string_view::npos;
             if (!open_calc && bang != std::string::npos &&
                 (escaped_priority ||
                  ((old_var_priority || priority_bang_at_top_level(declaration.value, bang)) &&
@@ -10667,6 +10673,7 @@ struct StyleState : JsExotic {
     void set_value(const std::string& name, const std::string& raw, bool important) {
         refuse_write();
         load();
+        if (css_invalid_name_or_image_escape(name, raw)) return;
         // The value a script hands a setter is parsed like any other value:
         // CSS Syntax 3 §4.3.8 decodes its escapes outside a string, so
         // `setProperty('color', '\72 ed')` sets `red` (Phase 944). Whether the

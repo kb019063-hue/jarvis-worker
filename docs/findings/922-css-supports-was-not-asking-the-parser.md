@@ -186,3 +186,31 @@ them. Two places did: the content grammar's `balanced_parens`, and the parser's
 table of keyword values, which dropped any value that had a `var()` in it for a
 keyword property — so a rule kept nothing where the query and `setProperty`
 kept the declaration, and the three doors parted again.
+## The seventh review: what a `var()` is made of
+
+The `var` page asks the six doors one property/value at a time, and 84 of its
+1,769 answers were lost -- all of them in what a rule or `setProperty` keeps,
+none in a query. Four reasons, each a rule about the token rather than about
+the property:
+
+- A comment is no part of a variable name, so `var(--x/**/)` is `var(--x)`.
+- A `var()` inside a `url()` token is no substitution: the token is one token
+  (CSS Syntax 3 §4), and a value that asks to be kept as a var-substitution and
+  cannot be is no declaration (`color: url(var(--x))`).
+- A string is not a function token, so `"var(--x)"` holds no var-function, and
+  a comment beside a length is nothing (`/*var(--x)*/ 1px` is `1px`); the
+  parser's keyword table had asked `find("var(")`, which sees both.
+- `)` with nothing open is an error token, and `var(` with no name is not a
+  var-function.
+
+Then two about where the input ends. The end closes a `var(` as it closes any
+function token, so `margin-left: var(--n` is a declaration that stands for what
+`--n` holds -- and for nothing when it holds nothing, which is `0px`, not the
+raw text the style attribute used to read back. And a `!` inside a block still
+open is part of the value: in `#t { width: var(--u !important` the var's name is
+`--u !important`, so nothing is declared.
+
+Both layers now ask one scan, `css_scan_var_functions`, which answers *present*,
+*broken* or *no var-function at all*; only the last leaves the question to the
+property's grammar, which is what keeps `font-family: a)b` and
+`width: calc((1px + 2px) * 2` as they were.

@@ -30,6 +30,20 @@ bool css_property_is_known(std::string_view property);
 using CssDeclarationValidator = bool (*)(std::string_view property, std::string_view value);
 void install_css_declaration_validator(CssDeclarationValidator validator);
 
+/// What a value's `var()` functions say about the declaration that holds it
+/// (CSS Variables 1 §3). `Present`: at least one well-formed `var()`, and
+/// nothing the declaration grammar of §3 refuses -- the declaration is kept as
+/// it stands, whatever property it is (its validity is decided when the
+/// substitution is known). `Broken`: a `var()` whose argument is not
+/// `<custom-property-name> [, <declaration-value>?]?`, or a `var()` left open
+/// with something after its name, or one inside a `url()` token, or a `)` at
+/// the top level -- the declaration is invalid. `None`: no `var()`; the
+/// property's own grammar answers. Strings and comments are their own tokens:
+/// `"var(--x)"` holds no var-function, and `/*var(--x)*/ 1px` holds none
+/// either.
+enum class CssVarScan { None, Present, Broken };
+CssVarScan css_scan_var_functions(std::string_view value);
+
 /// Whether the property is one whose value GridGrammar.hpp parses from the
 /// source text with its escapes intact: `grid-column-end: \31st` is the
 /// ident `1st` and `grid-column-end: 1st` is a number and an ident and

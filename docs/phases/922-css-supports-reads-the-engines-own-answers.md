@@ -525,3 +525,53 @@ The decided part holds on both pages: the three questions agree with what a
 rule keeps *and* with what `setProperty` keeps in **11,952 of 11,952** rows of
 `sup3` and of `sup4` (the review's own `judge3.py`/`judge4.py` read the same
 lines), against 0 of 11,952 on `main`.
+
+## 10. The seventh review, 12 December 2026
+
+The landing session's `var` page asks 442 property/value cases and 1,769
+answers of six doors each (rule keeps and its value, `setProperty` keeps and
+its value, the two queries), with the queries set apart under the person's
+engine-answer decision. The sixth review's head lost 84 of them, in four
+classes, and this head loses none:
+
+```text
+var:  1769 lines; differ from the browser: main 533, with it 150; mended 383, LOST 0
+sup3: 23905 lines; differ from the browser: main 4430, with it 4370; mended 60,  LOST 0
+sup4: 23905 lines; differ from the browser: main 7896, with it 5778; mended 2118, LOST 0
+eofc: 8142 lines; differ from the browser: main 2009, with it 2009; mended 0,   LOST 0
+eof2: 20035 lines; differ from the browser: main 6127, with it 5754; mended 373, LOST 0
+eof3: 14653 lines; differ from the browser: main 6337, with it 6299; mended 38,  LOST 0
+```
+
+What was wrong, made one rule at a time:
+
+- **A comment is no part of a variable name.** `var(--x/**/)` is `var(--x)`;
+  the scan skipped a comment between functions but not inside a `var()`'s
+  argument, so `setProperty('content', 'var(--x/**/)')` dropped a declaration
+  the browser and `main` both keep.
+- **A `var()` inside a `url()` token is no substitution.** `url(` is opaque
+  (CSS Syntax 3 §4, CSS Values 4 §6.4): `color: url(var(--x))` is refused by
+  Chromium 158 and was kept here, which is the largest class (32 answers).
+- **`"var(--x)"` is a string, and `/*var(--x)*/ 1px` is a comment beside a
+  length.** The parser's keyword table asked `lower.find("var(")`, which sees
+  a var-function inside both; it asks `css_scan_var_functions` now, so
+  `position: "var(--x)"` and `position: /*var(--x)*/ 1px` are refused, and
+  `var(` with no name is refused with them.
+- **A `)` with nothing open is an error token.** `counter-set: var(--x))` was
+  kept; a value that asks to be kept as a var-substitution and carries one is
+  no declaration.
+- **The end of the input closes a `var(` too.** `margin-left: var(--n` is a
+  var-function with no fallback: the declaration is kept as written, the
+  computed value is what the name holds, and it is `0px` when the name holds
+  nothing -- `main`'s answer, which the style attribute, `insertRule` and the
+  sheet that ends in it read back as the raw text before.
+- **A `!` inside a block still open is part of the value.** `#t { width:
+  var(--u !important` declares nothing, because the name of that var-function
+  is `--u !important`; the parser stripped it as a priority and kept a
+  declaration Chromium refuses.
+
+`css_scan_var_functions` (`CssParser.hpp`) is the one scan both layers ask:
+`CssVarScan::Present` keeps the declaration whatever the property,
+`Broken` refuses it, and `None` leaves the question to the property's grammar
+-- which is why `font-family: a)b` is still kept and `width: calc((1px + 2px)
+* 2` is still a length.

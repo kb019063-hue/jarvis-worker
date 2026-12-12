@@ -542,7 +542,77 @@ TEST(css_supports_reads_the_engines_own_answers) {
     assert(CssParser::supports_condition("(counter-set: var(--x) inherit)"));
     assert(!CssParser::supports_condition("(counter-set: default)"));
 
-    // 11. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
+    // 11. The seventh review's `var` page (the landing session's note of 12
+    //     December 2026, 442 property/value cases and 1,769 answers): what a
+    //     `var()` is made of, and where one is not. A comment is no part of a
+    //     variable name (`var(--x/**/)` is `var(--x)`, kept by rule and by
+    //     `setProperty`); a `var()` inside a `url()` token is no substitution
+    //     and the declaration is invalid (`color: url(var(--x))` is refused by
+    //     Chromium 158); a `)` with nothing open is an error token, so
+    //     `counter-set: var(--x))` is refused; `var(` with no name is refused;
+    //     a string is not a var-function (`position: "var(--x)"` is refused,
+    //     and a comment is not one either: `position: /*var(--x)*/ 1px`); a
+    //     `var(` whose name is the last thing in the value is a var-function
+    //     the end of the input closes, so `margin-left: var(--n` with no `--n`
+    //     computes to 0px and the declaration is kept as written; and a `!`
+    //     inside a block still open is part of the value, not a priority
+    //     (`#t { width: var(--u !important` declares nothing).
+    {
+        const std::string var_doors = js.eval(R"JS((function () {
+  var bad = [];
+  var d = document.createElement('div');
+  document.body.appendChild(d);
+  function ruleKeeps(prop, value) {
+    var st = document.createElement('style');
+    st.textContent = '#vv { ' + prop + ':' + value + '}';
+    document.head.appendChild(st);
+    var keeps = st.sheet.cssRules[0].style.length > 0;
+    document.head.removeChild(st);
+    return keeps;
+  }
+  if (!ruleKeeps('content', 'var(--x/**/)')) bad.push('rule drops var(--x/**/)');
+  d.removeAttribute('style');
+  d.style.setProperty('content', 'var(--x/**/)');
+  if (d.style.getPropertyValue('content') !== 'var(--x/**/)') bad.push('setProperty var(--x/**/) reads ' + d.style.getPropertyValue('content'));
+  d.removeAttribute('style');
+  if (ruleKeeps('color', 'url(var(--x))')) bad.push('rule keeps url(var(--x))');
+  d.style.setProperty('color', 'url(var(--x))');
+  if (d.style.length !== 0) bad.push('setProperty keeps url(var(--x))');
+  d.removeAttribute('style');
+  if (ruleKeeps('counter-set', 'var(--x))')) bad.push('rule keeps var(--x))');
+  d.style.setProperty('counter-set', 'var(--x))');
+  if (d.style.length !== 0) bad.push('setProperty keeps var(--x))');
+  d.removeAttribute('style');
+  if (ruleKeeps('display', 'var(')) bad.push('rule keeps var(');
+  d.style.setProperty('display', 'var(');
+  if (d.style.length !== 0) bad.push('setProperty keeps var(');
+  d.removeAttribute('style');
+  if (ruleKeeps('position', '"var(--x)"')) bad.push('rule keeps "var(--x)"');
+  d.style.setProperty('position', '"var(--x)"');
+  if (d.style.length !== 0) bad.push('setProperty keeps "var(--x)"');
+  d.removeAttribute('style');
+  if (ruleKeeps('position', '/*var(--x)*/ 1px')) bad.push('rule keeps /*var(--x)*/ 1px');
+  d.style.setProperty('position', '/*var(--x)*/ 1px');
+  if (d.style.length !== 0) bad.push('setProperty keeps /*var(--x)*/ 1px');
+  d.removeAttribute('style');
+  d.setAttribute('style', 'margin-left: var(--n');
+  if (d.style.getPropertyValue('margin-left') !== 'var(--n') bad.push('bare var reads ' + d.style.getPropertyValue('margin-left'));
+  if (getComputedStyle(d).marginLeft !== '0px') bad.push('bare var computes ' + getComputedStyle(d).marginLeft);
+  d.removeAttribute('style');
+  d.setAttribute('style', '--n: 5px; margin-left: var(--n');
+  if (getComputedStyle(d).marginLeft !== '5px') bad.push('bare var with a value computes ' + getComputedStyle(d).marginLeft);
+  d.removeAttribute('style');
+  var st = document.createElement('style');
+  st.textContent = '#vv { width: var(--u !important';
+  document.head.appendChild(st);
+  if (st.sheet.cssRules.length && st.sheet.cssRules[0].style.length !== 0) bad.push('var(--u !important declares ' + st.sheet.cssRules[0].style.getPropertyValue('width'));
+  document.head.removeChild(st);
+  return bad.join('; ');
+})())JS").to_string();
+        assert(var_doors.empty());
+    }
+
+    // 12. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
     assert(js.eval("(function () { try { CSS.supports(); return 'no throw'; } catch (e) { return e.name; } })()")
                .to_string() == "TypeError");
 }

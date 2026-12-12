@@ -6135,8 +6135,30 @@ std::string StyleResolver::resolve_var_functions(
         const std::size_t content_start = var_pos + 4;
         const std::size_t content_end = closes_at[var_pos + 3];
         if (content_end == kNotClosed) {
-            // Never closed: the text stays, and a var( inside it may still
-            // be a complete one.
+            // The end of the input closes it (CSS Syntax 3 §4.3.9): a `var(`
+            // that is the whole value, holding a name and nothing else, is a
+            // var-function all the same. It stands for what the name holds --
+            // and for nothing, invalid at computed-value time, when the name
+            // holds nothing, which is Chromium 158's answer for
+            // `margin-left: var(--n` with no `--n` (0px).
+            const std::string bare_name = trimmed(value, content_start, value.size());
+            bool bare = trimmed(value, 0, var_pos).empty() && bare_name.size() > 2 &&
+                        bare_name.compare(0, 2, "--") == 0;
+            for (std::size_t b = bare ? 2 : bare_name.size(); bare && b < bare_name.size(); ++b) {
+                const char d = bare_name[b];
+                const bool name_char = (d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || (d >= '0' && d <= '9') ||
+                                       d == '-' || d == '_' || static_cast<unsigned char>(d) >= 0x80;
+                if (!name_char) bare = false;
+            }
+            if (bare) {
+                auto bare_it = custom_props.find(bare_name);
+                if (bare_it != custom_props.end())
+                    result += resolve_var_functions(bare_it->second, custom_props, depth + 1);
+                pos = value.size();
+                break;
+            }
+            // Otherwise the text stays, and a var( inside it may still be a
+            // complete one.
             result.append("var(");
             pos = content_start;
             continue;

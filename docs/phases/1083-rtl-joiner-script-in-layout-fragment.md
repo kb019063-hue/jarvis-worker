@@ -87,11 +87,11 @@ Three related gaps surfaced alongside fragment splitting:
 
 - `make test`: **988 / 988** engine test suites + **114 / 114** cross-origin checks pass (`0` failures).
 - ASan + UBSan (`build-asan/test_suite`, `ASAN_OPTIONS=detect_leaks=0`):
-  `1083-rtl-joiner-script-in-layout-fragment`, `977`, `1035`, `890`, `912`, `927`,
+  `1083-rtl-joiner-script-in-layout-fragment`, `977`, `1035`, `955`, `890`, `912`, `927`,
   `854`, `863`, `871`, `476`, `501`, `canvas_measure_text_arguments_alignment_and_baseline_metrics`,
   `bidi_reorders_hebrew_and_arabic_runs`, `canvas2d_and_html_paint_arabic_cursive_and_contextual_glyphs`,
   `multiscript_itemization_visual_rtl_and_bidi_mixed_runs`, `shared_computed_style_deduplicates_boxes_and_fragments`,
-  and `per_glyph_font_fallback` all pass with zero sanitizer findings.
+  and `per_glyph_font_fallback` (18/18 suites) pass with zero sanitizer findings.
 - `tests/font/977-check-ignorable-render.py --binary build/977-cli`: **516 / 516** PASS;
   `--diagnostic-fragments`: **10 / 10** PASS (formerly `0 / 10`).
 - `tests/font/977-check-browser-ink.py`: **526** cases vs Chromium `158.0.0`,

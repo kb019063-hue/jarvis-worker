@@ -719,6 +719,8 @@ was when the last watch ended.
 | | | | |
 | ~~**A backwards selection loses its anchor**~~ **Done in Phase 1044** ([phase](docs/phases/1044-a-script-leaves-the-selection-direction-chromium-has.md), [finding](docs/findings/1044-a-script-leaves-the-selection-direction-chromium-has.md)) ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |
+| ~~**A refused property write says the same thing whatever refused it, and leaves the object out of it**~~ **Done in Phase 1073** ([phase](docs/phases/1073-a-refused-write-says-why.md), [finding](docs/findings/1073-a-refusal-said-the-same-thing-four-ways.md)) ([task](docs/tasks/999-a-refused-write-says-why.md)) | | | |
+| | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
 | **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |

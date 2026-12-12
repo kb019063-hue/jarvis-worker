@@ -577,6 +577,52 @@ public:
     /// False when the write was refused; see the definition for what that
     /// means for strict-mode assignments.
     bool set_property(const std::string& name, JsValue val);
+
+    /// Why the last `set_property` on this value that was *refused* (`false`)
+    /// was refused. `[[Set]]` has five ways to say no, and the language's
+    /// exception for each is a different sentence: a non-writable property, an
+    /// accessor with no setter, an object that is not extensible, an array
+    /// whose `length` may not move, and an exotic object (a string's
+    /// characters, a typed array's refusal) that answers on its own. A caller
+    /// that must throw asks this, so that `Object.assign`, a strict
+    /// assignment, and `Array.prototype.push` all say the same thing about the
+    /// same cause — and so that a message is never invented where the reason
+    /// was never observed. It is the value's own last answer, not a per-thread
+    /// fact: a write that succeeded leaves the previous reason standing, which
+    /// is why a caller reads it only after `false`.
+    ///
+    /// Chrome and Node word these for a page's error log; the strings below are
+    /// theirs, measured against Node v22.22.3 (finding 1073).
+    enum class SetFailure {
+        None,           ///< no refusal seen: a write that failed for a reason not listed here
+        NotWritable,    ///< 'x' is a data property whose [[Writable]] is false
+        GetterOnly,     ///< 'x' is an accessor, or an inherited one, with no setter
+        NotExtensible,  ///< 'x' is not an own property and the object is not extensible
+        ReadOnlyLength, ///< an array's own `length` may not move
+        Exotic,         ///< an exotic object refused (a string's characters, a typed array)
+    };
+    SetFailure set_failure() const { return m_set_failure; }
+    void set_failure(SetFailure why) { m_set_failure = why; }
+    /// The sentence for a refused `[[Set]]` of `name` on `receiver`, as V8
+    /// words it. `why` is `set_failure()`. `receiver_name` is how the object is
+    /// named inside it (`#<Object>`, `#<C>`, `[object Array]`).
+    static std::string set_failure_message(const JsValue& named, const std::string& name, SetFailure why);
+    /// What a strict assignment to `name` on this value throws when `[[Set]]`
+    /// answered false, worded as Chrome and Node word it. The reason is read
+    /// off this value's own property chain *after* the refusal, the way V8's
+    /// `Object::SetProperty` reads it off its `LookupIterator`: the chain is
+    /// inspected, never run, so naming the cause cannot execute a getter the
+    /// write itself would not have. `name` is the property as the language
+    /// spells it (`Symbol(s)` for a symbol key), `key` the same name as the
+    /// engine spells it (`@@sym:s`), which only a symbol key makes different.
+    ///
+    /// This stands in for a reason carried out of `set_property` because the
+    /// answer is visible afterwards either way — the chain is what refused.
+    /// What it cannot see is a host object whose `SetResult::Refused` is about
+    /// something the chain does not hold (a collection's index, a `DOMTokenList`
+    /// entry); for those `set_property` leaves `set_failure()` saying so, and
+    /// that answer wins.
+    std::string set_refusal_text(const std::string& name, const std::string& key) const;
     /// Create a new own data property with the default writable, enumerable
     /// and configurable attributes, without consulting the prototype chain.
     /// Used by OrdinarySetWithOwnDescriptor when the receiver has no own key.
@@ -645,6 +691,11 @@ private:
     Extra& mutable_extra();
     FunctionData& mutable_function_data();
     const Extra* extra() const { return m_extra.get(); }
+    /// @see SetFailure above. This is the one reason the chain cannot show —
+    /// a host object's refusal — so it is the only one carried; everything
+    /// else is read back off the chain at the throw, which costs nothing on
+    /// the writes that succeed.
+    SetFailure m_set_failure = SetFailure::None;
 };
 
 /// An insertion-ordered property table.

@@ -77,11 +77,13 @@ graded only on the answers the two agree on — 1,549 graded answer lines:
 * `make diff-declarations`: 200 cases, 5,937 graded, **0 disagreements**.
 * `make diff-values`: 200 cases, 4,626 graded, **200 ledger rows, exact** —
   the debt did not move.
-* `make diff-computed`: 200 cases, 2,646 graded, 0 disagreements against the
-  references, and **two debt rows healed** — `case-0046 :: q0-e:transition`
-  and `case-0133 :: q3-e:transition` are deleted from
-  `tests/computed/ledger.txt`, which goes from 13 rows to 11. The debt may
-  only fall, so the rows that started agreeing had to go.
+* `make diff-computed`: 200 cases, 2,646 graded, **0 disagreements**, and the
+  lane's ledger is now **empty**. Two rows were this row's own debt —
+  `case-0046 :: q0-e:transition` and `case-0133 :: q3-e:transition` — and both
+  answers agree now; on `main` as this landed (96dec67) the eleven
+  `q:margin-top` rows above them had already been healed, and the two lines
+  left in the file were these. A ledger line that starts agreeing fails the
+  run until it is deleted, and a ledger may only fall.
 * The four lanes' `--mutation` controls: every perturbed answer reported and
   nothing else.
 

@@ -111,6 +111,9 @@ struct DrawTextCommand {
     /// painter must draw the text layout measured, and `font-kerning: none`
     /// changes the width of a run, not only its appearance.
     bool font_kerning{true};
+    /// Active OpenType ligature flags (`TrueTypeFont::LigatureFlags` /
+    /// `FontVariantLigatures` bits: `Common | Contextual` = `normal`).
+    uint8_t font_ligatures{0x03u};
     /// True when UAX #9 bidi already wrote this run's characters in visual
     /// left-to-right order (mirrored and reversed); `FontRenderer` restores
     /// logical order for OpenType shaping before reordering clusters visually.

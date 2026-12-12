@@ -104,13 +104,13 @@ run passed on. With no watch on, a finished one waits for the next.
    **Take `WIP:` off, and `gh pr ready N`, with your last push, and not
    before**: while a watch is on, the pull request can be taken from that
    moment, as it is.
-   - **`do not merge: a watch is on …`** The landing session takes #N as it
-     is. Push nothing more to it, not an empty commit "to start CI" either,
-     and do not merge `main` into it, however far `main` has moved. **If you
-     find a fault in it after that, take it back before you push**:
-     `gh pr ready N --undo`, and `WIP:` in front of its title again. Wait
-     with `python3 tools/ci/check_pr.py landed N`, which looks for up to
-     four minutes and says one of five things:
+   - **`do not merge: …`** #N is taken as it is, by the watch that is on
+     or by the next. Push nothing more to it, not an empty commit "to start
+     CI" either, and do not merge `main` into it, however far `main` has
+     moved. **If you find a fault in it after that, take it back before you
+     push**: `gh pr ready N --undo`, and `WIP:` in front of its title
+     again. Wait with `python3 tools/ci/check_pr.py landed N`, which looks
+     for up to four minutes and says one of five things:
      - it has landed: tell the person, and end the turn. Your next task
        begins with their Continue;
      - it is yours again, and what the landing session wrote about it. Do
@@ -118,15 +118,14 @@ run passed on. With no watch on, a finished one waits for the next.
        conflict is in documents only**: merge `main`, resolve it as the
        line says, and push the merge **without** `[skip ci]`;
      - a note that is no return: read it, answer in #N, run it again;
-     - no watch is on any more: as in the next point;
-     - nothing yet: run it again, **for as long as the watch is on**. You
+     - nothing yet: run it again, **while a watch is on and for an hour
+       after one has ended**: the next often begins within minutes. You
        do not report and end the turn while a watch can still send #N
-       back: nothing wakes you (the person, 11 December).
-   - **`do not merge: no watch is on …`** #N waits as it is for the next
-     watch: push nothing more to it, do not merge `main` into it, end the
-     turn and tell the person. From 8 to 9 December five pull requests
-     their agents merged with no watch on lost cases `main` had right;
-     only a watch tries one in the browser.
+       back: nothing wakes you (the person, 11 December);
+     - no watch has been on for an hour: end the turn and tell the person.
+       **When they write to you again, whatever they write, begin with
+       `python3 tools/ci/check_pr.py`**: it says what was written about
+       #N meanwhile.
    - **`not ready`, because GitHub will not merge it** ("it reports
      BLOCKED"): a rule on `main` lets GitHub merge a head commit only when
      `Build & unit tests` and `Documentation shape` have passed on it. A
@@ -560,10 +559,10 @@ python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take
   it. What has to happen is done before the reply, and the reply, which is
   all that reaches the person, says which pull request is merged, which is
   still open and why, and what they have to do before you can go on.
-- **Every turn begins with a look at `main`**:
-  `python3 tools/ci/check_pr.py` ends with a line that begins `!!` when a
-  job of `main`'s newest run has failed, and "Working together", point 6,
-  says what to do then.
+- **Every turn begins with `python3 tools/ci/check_pr.py`**, whatever the
+  person wrote. Its last lines begin `!!` when a job of `main`'s newest
+  run has failed ("Working together", point 6) and when your pull request
+  was sent back or written about while you were away: read that first.
 - **When your pull request has landed or is closed, the platform cuts the
   branch off**, minutes later, in the middle of the turn. Everything that
   needs GitHub comes before `landed N` says so. After it comes the reply:
@@ -713,12 +712,6 @@ was when the last watch ended.
 | **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
 | | | | |
-| ~~**An elliptical `border-radius` is dropped, and a rule loses the declaration**~~ **Done in Phase 996** ([phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [finding](docs/findings/996-two-radii-on-every-corner.md)) ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
-| | | | |
-| **An unclosed `calc(` is dropped here, and both references keep it** ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
-| | | | |
-| ~~**A backwards selection loses its anchor**~~ **Done in Phase 1044** ([phase](docs/phases/1044-a-script-leaves-the-selection-direction-chromium-has.md), [finding](docs/findings/1044-a-script-leaves-the-selection-direction-chromium-has.md)) ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
-| | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
 | **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
@@ -728,8 +721,6 @@ was when the last watch ended.
 | **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | Phase 1065: a `transition` of many layers, the five longhands recomposed into the shorthand, computed times in seconds and easings canonical, the grammar per CSS Transitions 1 §2; 1,549 graded browser answers, nothing lost | | |
 | | | | |
 | ~~**The computed value of a `-webkit-` property of its own is not mapped**~~ **Done in Phase 989** ([phase](docs/phases/989-computed-legacy-webkit.md), [finding](docs/findings/989-legacy-webkit-computed-values.md)) ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
-| | | | |
-| ~~**A transition, animation or transform value is stored where both references refuse it**~~ **Done in Phase 1003** ([phase](docs/phases/1003-a-transition-animation-or-transform-value-is-checked.md), [finding](docs/findings/1003-what-the-three-families-accept.md)) ([task](docs/tasks/962-a-transition-animation-or-transform-value-is-stored.md)) | | | |
 | | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** — it sets all nineteen, and resets the longhands it does not spell, since Phase 1032 ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |
@@ -763,8 +754,6 @@ was when the last watch ended.
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
 | | | | |
-| **A late `<meta charset>` restarts the parse since Phase 1024; the partial restart that keeps a reached script's element and its `document.write` output does not** ([task](docs/tasks/1024-a-restart-that-keeps-the-scripts-element-and-writes.md)) | | | |
-| | | | |
 | **Array destructuring reads the places since Phase 137** ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
@@ -772,6 +761,16 @@ was when the last watch ended.
 | **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) | | | |
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
+| | | | |
+| ~~**An array's far place is lost by the readers that ask `js_array_get`**~~ **Done in Phase 1078** ([phase](docs/phases/1078-an-arrays-far-place-is-read-by-every-reader.md), [finding](docs/findings/1078-a-far-place-was-undefined-to-every-reader-that-asked.md)) ([task](docs/tasks/1051-an-array-s-far-place-is-lost.md)) | | | |
+| | | | |
+| **`push`, `pop`, `shift` and `unshift` leave an array's `length` behind** ([task](docs/tasks/1078-push-pop-shift-and-unshift-leave-an-array-s-length-behind.md)) | | | |
+| | | | |
+| ~~**A sealed array takes a write to a hole**~~ **Done in Phase 1069** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
+| | | | |
+| **A sealed array cannot shrink across an absent tail index** ([task](docs/tasks/1069-a-sealed-array-cannot-shrink-across-a-hole.md)) | | | |
+| | | | |
+| **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
@@ -829,11 +828,11 @@ was when the last watch ended.
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
-| ~~**An `arguments` object's `length` follows a place written past its end**~~ **Done in Phase 1027** ([phase](docs/phases/1027-an-arguments-length-is-the-count-of-arguments.md), [finding](docs/findings/1027-the-count-is-not-raised-by-a-place.md)) ([task](docs/tasks/1015-an-arguments-length-is-raised-by-a-place.md)) | | | |
-| | | | |
 | **`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist** ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
 | | | | |
 | **`Iterator.prototype.windows` and `Iterator.prototype.chunks` exist** ([task](docs/tasks/1013-iterator-windows-and-chunks-exist.md)) | | | |
+| | | | |
+| **`Iterator.prototype[Symbol.dispose]` exists** ([task](docs/tasks/1062-iterator-prototype-symbol-dispose-exists.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
@@ -871,11 +870,11 @@ was when the last watch ended.
 | | | | |
 | **A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear** ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
 | | | | |
-| **A ligature is formed across seven default-ignorable code points where the browser forms none, and not across four where it does** ([task](docs/tasks/999-a-ligature-across-a-default-ignorable.md)) | | | |
-| | | | |
 | **A `mask` shorthand does not set its longhands** ([task](docs/tasks/1005-mask-shorthand-does-not-set-its-longhands.md)) | | | |
 | | | | |
 | **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
+| | | | |
+| **An `init…Event` that throws has already changed the event: `initMessageEvent` sets six fields before it converts `ports`, so a page that catches the browser's `TypeError` keeps a different event; the same order is unchecked in `initUIEvent` and `initMouseEvent`, which also take no arguments at all** ([task](docs/tasks/1061-an-init-event-converts-its-arguments-before-it-touches-the-event.md)) | | | |
 | | | | |
 | **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
 | | | | |
@@ -901,7 +900,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |
-| **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` is still open** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
+| **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` moves and extends the way Chromium does since Phase 1064, and the rows it still gets wrong are the finding's — the row stays open for them** ([phase](docs/phases/1064-a-selection-modify-moves-the-way-chromium-moves.md), [finding](docs/findings/1064-a-selection-modify-moves-the-way-chromium-moves.md)) ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
 | | | | |
 | ~~**An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty**~~ **Done in Phase 943** ([phase](docs/phases/943-six-more-methods-a-point-and-the-box-of-what-is-drawn.md), [finding](docs/findings/943-the-svg-had-no-factory-six-methods-and-no-box.md)) ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |

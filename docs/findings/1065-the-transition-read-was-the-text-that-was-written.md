@@ -66,5 +66,7 @@ Two smaller things on the same road, both measured:
 
 The two computed-style rows this healed were already written down as debt:
 `tests/computed/ledger.txt` held `case-0046 :: q0-e:transition` and
-`case-0133 :: q3-e:transition`, and both answers agree now, so both rows are
-deleted and the ledger falls from 13 to 11.
+`case-0133 :: q3-e:transition`. Both answers agree now — on the merge with
+`main` (96dec67), where the eleven `q:margin-top` rows above them had already
+been healed — so both lines are deleted, and that ledger is empty: 2,646
+graded answers and none of them a disagreement.

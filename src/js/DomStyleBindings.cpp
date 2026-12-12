@@ -294,6 +294,164 @@ bool is_length_unit(const std::string& unit) {
     return false;
 }
 
+// Recover a subset of math functions at EOF, not arbitrary text. CSS Syntax
+// 3 consumes a function or a parenthesized block at EOF; it does not make an
+// otherwise invalid calculation valid. Only accept a recovered value when the
+// shared parser can type-check and serialize it as a length-percentage. Keep
+// escapes, strings, other blocks and non-foldable forms out of this subset.
+enum class EofMath { NotApplicable, Rejected, Accepted };
+
+// Decide whether the *source* has an open calc before escapes or comments
+// are discarded. Decoding them first can turn an escaped delimiter into a
+// real block, or join two separate tokens into a dimension.
+bool unclosed_calc_source(const std::string& source) {
+    const std::string text = trim(source);
+    // Decode the function name alone, never its arguments. An escaped name
+    // can still spell calc, but an escaped argument is not an operator token.
+    std::size_t end = 0;
+    std::string name;
+    while (end < text.size()) {
+        if (text[end] == '\\') css_consume_escape(text, end, name);
+        else if (css_is_ident_char(text[end])) name += text[end++];
+        else break;
+    }
+    if (ascii_lower(name) != "calc" || end >= text.size() || text[end] != '(') return false;
+    int depth = 0;
+    char quote = 0;
+    for (std::size_t i = end; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\\') {
+            std::string ignored;
+            css_consume_escape(text, i, ignored);
+            --i; // the loop's increment advances to the next token
+            continue;
+        }
+        if (quote) { if (c == quote) quote = 0; continue; }
+        if (c == '"' || c == '\'') { quote = c; continue; }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+            continue;
+        }
+        if (c == '(') ++depth;
+        else if (c == ')' && --depth <= 0) return false;
+    }
+    return depth > 0;
+}
+
+// Preserve the existing deferred-variable path for an unclosed calc whose
+// written final ')' already let the old closed-function fallback take it.
+// This is not EOF math recovery: it retains the old decoder and validation,
+// including for escaped function names and tokens inside var() fallbacks.
+bool eof_existing_var_path(const std::string& source) {
+    if (!unclosed_calc_source(source)) return false;
+    const std::string decoded = ascii_lower(trim(css_decode_escapes(source)));
+    return decoded.starts_with("calc(") && decoded.ends_with(')') && decoded.find("var(") != std::string::npos;
+}
+
+// Locate the declaration separator in its original source, where a comment
+// can itself contain a colon. The comment-stripped text has different offsets.
+std::size_t raw_declaration_colon(const std::string& text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\') {
+            if (i + 1 < text.size()) ++i;
+        } else if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) return std::string::npos;
+            i = end + 1;
+        } else if (text[i] == ':') {
+            return i;
+        }
+    }
+    return std::string::npos;
+}
+
+bool eof_length_math_property(const std::string& property) {
+    return property == "width" || property == "height" || property == "min-width" || property == "max-width" ||
+           property == "min-height" || property == "max-height" || property == "margin-top" ||
+           property == "margin-right" || property == "margin-bottom" || property == "margin-left";
+}
+
+// These units need computed-value resolution that this engine does not yet
+// provide for every property. Do not expose those existing closed-value gaps
+// through the EOF recovery path; a rejected write keeps its old value.
+bool eof_calc_has_unresolved_units(const litebird::CalcNode& node, bool height) {
+    if (node.kind == litebird::CalcNode::Dimension) {
+        const std::string& unit = node.unit;
+        if (height && unit == "%") return true;
+        if (unit == "vw" || unit == "vh" || unit == "vmin" || unit == "vmax" ||
+            unit == "dvw" || unit == "dvh" || unit == "svw" || unit == "svh" ||
+            unit == "lvw" || unit == "lvh") return true;
+    }
+    for (const auto& child : node.children) {
+        if (eof_calc_has_unresolved_units(child, height)) return true;
+    }
+    return false;
+}
+
+// The shared math parser permits whitespace after unary signs. CSS instead
+// tokenizes a signed number as one token: `+1px` is a dimension, but `+ 1px`
+// is a delimiter followed by a dimension and cannot start a calc operand.
+// Restrict only the EOF-recovery path; closed calculations keep their existing
+// behavior. The folded serializer separately checks binary operator spacing.
+bool eof_calc_signs_are_numeric_tokens(const std::string& text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '+' && text[i] != '-') continue;
+        std::size_t before = i;
+        while (before > 0 && css_is_space(text[before - 1])) --before;
+        if (before != 0 && std::strchr("(,*/+-", text[before - 1]) == nullptr) continue;
+        const std::size_t next = i + 1;
+        if (next >= text.size()) return false;
+        if (std::isdigit(static_cast<unsigned char>(text[next]))) continue;
+        if (text[next] == '.' && next + 1 < text.size() &&
+            std::isdigit(static_cast<unsigned char>(text[next + 1]))) continue;
+        return false;
+    }
+    return true;
+}
+
+EofMath recover_eof_length_math(const std::string& text, const std::string& property, std::string& out) {
+    const std::string lower = ascii_lower(text);
+    if (!unclosed_calc_source(text)) return EofMath::NotApplicable;
+    // Variable substitution is outside this slice; retain the old path for
+    // values which the old closed-function fallback already admitted.
+    if (eof_existing_var_path(text)) return EofMath::NotApplicable;
+    int depth = 0;
+    std::string clean;
+    for (std::size_t i = 0; i < lower.size(); ++i) {
+        char c = lower[i];
+        if (c == '/' && i + 1 < lower.size() && lower[i + 1] == '*') {
+            const auto end = lower.find("*/", i + 2);
+            if (end == std::string::npos) break; // comment consumes through EOF
+            // Removing a comment between tokens could join them, or make an
+            // operator appear whitespace-separated when it was not. Only
+            // handle a trailing comment; leave other cases for a tokenizer.
+            if (!trim(lower.substr(end + 2)).empty()) return EofMath::Rejected;
+            break;
+        } else if (c == '(') {
+            if (++depth > 32) return EofMath::Rejected;
+            clean += c;
+        } else if (c == ')') {
+            if (--depth < 0) return EofMath::NotApplicable;
+            clean += c;
+        } else {
+            // Avoid treating escaped delimiters or string contents as syntax.
+            if (c == '\\' || c == '\'' || c == '"' || c == '[' || c == ']' || c == '{' || c == '}')
+                return EofMath::Rejected;
+            clean += c;
+        }
+    }
+    if (depth == 0) return EofMath::NotApplicable;
+    clean.append(static_cast<std::size_t>(depth), ')');
+    if (!eof_calc_signs_are_numeric_tokens(clean)) return EofMath::Rejected;
+    litebird::CalcNode node;
+    if (!litebird::calc_parse(clean, node) || litebird::calc_classify(node) != 1 ||
+        eof_calc_has_unresolved_units(node, property == "height") ||
+        !litebird::canonicalize_calc_folded(clean, out)) return EofMath::Rejected;
+    return EofMath::Accepted;
+}
+
 // A length or percentage. "0" becomes "0px"; any other bare number is not one.
 bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
@@ -302,7 +460,20 @@ bool normalize_length(const std::string& text, std::string& out) {
         // The echo is the folded, sorted form both references write (Phase 932,
         // include/litebird/css/Calc.hpp). A form that form does not cover keeps
         // the text as it was written.
-        if (!litebird::canonicalize_calc_folded(lower, out)) out = text;
+        if (!litebird::canonicalize_calc_folded(lower, out)) {
+            // A form the folded form does not cover is kept as written, unless
+            // a sign has whitespace after it where a term must begin: then it
+            // is no value of a length (`margin-top: calc( + 1px)`), and the
+            // declaration is invalid, as Chromium 158 has it. (Depth is not
+            // asked here: a calc() nested past the parser's limit keeps its text.)
+            // A var() or env() not yet replaced is not a number: the `-` of a
+            // custom property's name (`calc(var(--a) * 2)`) is no sign, so the
+            // check waits for the substituted text, which the computed value
+            // is checked by.
+            const bool unresolved = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
+            if (!unresolved && !litebird::calc_detail::operator_spacing_ok(lower)) return false;
+            out = text;
+        }
         return true;
     }
     if (is_function_value(lower, "var") || is_function_value(lower, "env")) {
@@ -592,9 +763,6 @@ bool font_variant_word(const std::string& lower, std::size_t& index) {
         {"discretionary-ligatures", 0}, {"no-discretionary-ligatures", 0},
         {"historical-ligatures", 0}, {"no-historical-ligatures", 0},
         {"contextual", 0}, {"no-contextual", 0},
-        {"no-contextual-alt", 0},
-        {"only-common-ligatures", 0}, {"only-discretionary-ligatures", 0},
-        {"only-historical-ligatures", 0}, {"only-contextual-alt", 0},
         {"historical-forms", 1},
         {"stylistic", 1}, {"styleset", 1}, {"character-variant", 1}, {"swash", 1},
         {"ornaments", 1}, {"annotation", 1},
@@ -623,13 +791,10 @@ bool font_variant_word(const std::string& lower, std::size_t& index) {
 int font_variant_group(std::size_t slot, const std::string& lower) {
     if (slot == 0) {
         if (lower == "none") return 0;
-        if (lower == "common-ligatures" || lower == "no-common-ligatures" ||
-            lower == "only-common-ligatures") return 1;
-        if (lower == "discretionary-ligatures" || lower == "no-discretionary-ligatures" ||
-            lower == "only-discretionary-ligatures") return 2;
-        if (lower == "historical-ligatures" || lower == "no-historical-ligatures" ||
-            lower == "only-historical-ligatures") return 3;
-        return 4; // contextual, no-contextual, and the -alt spellings
+        if (lower == "common-ligatures" || lower == "no-common-ligatures") return 1;
+        if (lower == "discretionary-ligatures" || lower == "no-discretionary-ligatures") return 2;
+        if (lower == "historical-ligatures" || lower == "no-historical-ligatures") return 3;
+        return 4; // contextual, no-contextual
     }
     if (slot == 1) {
         // Each functional is a group of its own (`stylistic(a) styleset(b)`
@@ -1888,9 +2053,10 @@ bool normalize_count_list(const std::string& text, std::string& out);
 bool normalize_keyword_list(const std::string& text, std::string& out,
                             std::initializer_list<const char*> options);
 
-// Resolve adjacent string/attr runs around counters and quote keywords. Only
-// this complete, bounded grammar is rewritten: URLs, slash alternatives,
-// unknown tokens and unresolvable attr() expressions retain their old value.
+// Resolve adjacent string/attr runs around counters, quotes and plain URLs.
+// Relative URLs are not resolved against the current document base: that base
+// may have changed since the declaration was parsed. Slash alternatives,
+// unknown tokens, escaped URLs and unsupported attr() retain their old value.
 bool computed_content_mixed(const Element& element, const std::string& value, std::string& out) {
     std::string result, strings;
     bool separator = false;
@@ -1939,19 +2105,42 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
         } else if (value.compare(at, 5, "attr(") == 0) {
             if (!function_end(at + 4, at)) return false;
         } else {
-            bool counter = false;
+            bool counter = false, url = false;
+            std::string url_value;
             std::size_t open = at;
             if (value.compare(at, 8, "counter(") == 0) { counter = true; open = at + 7; }
             else if (value.compare(at, 9, "counters(") == 0) { counter = true; open = at + 8; }
-            if (counter) {
-                if (!function_end(open, at) || trim(value.substr(open + 1, at - open - 2)).empty()) return false;
+            else if (value.compare(at, 4, "url(") == 0) { url = true; open = at + 3; }
+            if (counter || url) {
+                if (!function_end(open, at)) return false;
+                const std::string argument = trim(value.substr(open + 1, at - open - 2));
+                if (counter && argument.empty()) return false;
+                if (url) {
+                    const bool quoted = argument.size() >= 2 &&
+                                        (argument.front() == '\'' || argument.front() == '"') &&
+                                        argument.back() == argument.front();
+                    const std::string inner = quoted ? argument.substr(1, argument.size() - 2) : argument;
+                    // Escaped/non-ASCII/whitespace-bearing URL syntax needs a
+                    // CSS URL-token parser, not the document URL parser.
+                    for (unsigned char c : inner) {
+                        if (c <= 0x20 || c >= 0x7f || c == '\\' || c == '\'' || c == '"' ||
+                            (!quoted && (c == '(' || c == ')'))) return false;
+                    }
+                    // Absolute addresses can be normalized without knowing a
+                    // declaration's original base; a relative address cannot.
+                    Url absolute;
+                    if (!inner.empty() && inner.front() != '#' && Url::parse(inner, nullptr, absolute))
+                        url_value = absolute.href();
+                    else url_value = inner;
+                }
             } else {
                 while (at < value.size() && ((value[at] >= 'a' && value[at] <= 'z') || value[at] == '-')) ++at;
                 const std::string token = value.substr(start, at - start);
                 if (!one_of(token, {"open-quote", "close-quote", "no-open-quote", "no-close-quote"})) return false;
             }
             if (!flush()) return false;
-            append(value.substr(start, at - start));
+            const std::string token = value.substr(start, at - start);
+            append(url ? "url(\"" + url_value + "\")" : token);
             separator = true;
             continue;
         }
@@ -1964,8 +2153,11 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
 }
 
 // Checks `text` against what `property` accepts and gives it back the way
-// it is stored. False when the declaration must be dropped.
-bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
+// it is stored. False when the declaration must be dropped. EOF recovery is
+// only for a declaration's original input, not text produced by later var()
+// substitution, which has no new CSS input boundary.
+bool normalize_value(const std::string& property, const std::string& text, std::string& out,
+                     bool inline_mode = false, bool at_declaration_eof = false) {
     const std::string value = trim(text);
     // CSS Variables 1 §2: any token sequence is a custom property's value,
     // including none — `--x: ` is the declaration the references write back
@@ -2159,6 +2351,12 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             out = lower;
             return true;
         }
+    }
+    // These longhands accept a length-percentage. Other grammars (including
+    // length-only and number-valued properties) need their own type checks.
+    if (at_declaration_eof && eof_length_math_property(property)) {
+        const EofMath recovered = recover_eof_length_math(value, property, out);
+        if (recovered != EofMath::NotApplicable) return recovered == EofMath::Accepted;
     }
     switch (rule.kind) {
         case ValueKind::Any:
@@ -3419,7 +3617,7 @@ std::string canonical_decoration_lines(const std::string& lines) {
 
 // One value of a radius list, normalised as the longhand's grammar has it.
 bool radius_component(const std::string& part, std::string& out) {
-    return normalize_value("border-top-left-radius", part, out, true);
+    return normalize_value("border-top-left-radius", part, out, true, true);
 }
 
 // One radius list — one to four `<length-percentage>`s — as the four corners
@@ -3533,7 +3731,7 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         std::vector<std::string> sides;
         for (const auto& part : parts) {
             std::string normalized;
-            if (!normalize_value(def.longhands[0], part, normalized, true)) return false;
+            if (!normalize_value(def.longhands[0], part, normalized, true, true)) return false;
             sides.push_back(normalized);
         }
         const std::string& top = sides[0];
@@ -3552,8 +3750,8 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         name == "padding-block" || name == "padding-inline") {
         if (parts.size() > 2) return false;
         std::string a, b;
-        if (!normalize_value(def.longhands[0], parts[0], a, true)) return false;
-        if (!normalize_value(def.longhands[1], parts.back(), b, true)) return false;
+        if (!normalize_value(def.longhands[0], parts[0], a, true, true)) return false;
+        if (!normalize_value(def.longhands[1], parts.back(), b, true, true)) return false;
         out.emplace_back(def.longhands[0], a);
         out.emplace_back(def.longhands[1], b);
         return true;
@@ -3624,12 +3822,12 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
             if (pl == "auto") {
                 continue;
             }
-            if (!seen_width && normalize_value("column-width", part, normalized, true)) {
+            if (!seen_width && normalize_value("column-width", part, normalized, true, true)) {
                 width = normalized;
                 seen_width = true;
                 continue;
             }
-            if (!seen_count && normalize_value("column-count", part, normalized, true)) {
+            if (!seen_count && normalize_value("column-count", part, normalized, true, true)) {
                 count = normalized;
                 seen_count = true;
                 continue;
@@ -3757,10 +3955,14 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         std::string style = "normal", weight = "normal", stretch = "normal";
         variant.assign(7, "normal");
         int filled = 0; // style 1, variant 2, weight 4, stretch 8: once each
+        std::size_t slots = 0;
         std::size_t at = 0;
         for (; at < parts.size(); ++at) {
             const std::string pl = ascii_lower(parts[at]);
-            if (pl == "normal") continue;
+            if (pl == "normal") {
+                if (++slots > 4) return false;
+                continue;
+            }
             int bit = 0;
             if (pl == "italic") { bit = 1; style = pl; }
             else if (pl == "oblique") {
@@ -3787,7 +3989,7 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
                     break;
                 }
             }
-            if (filled & bit) return false;
+            if ((filled & bit) || ++slots > 4) return false;
             filled |= bit;
         }
         if (at >= parts.size()) return false;
@@ -3812,8 +4014,8 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         }
         if (raw_size.empty() || at >= parts.size()) return false;
         std::string norm_size, norm_line;
-        if (!normalize_value("font-size", raw_size, norm_size, true)) return false;
-        if (!normalize_value("line-height", raw_line, norm_line, true)) return false;
+        if (!normalize_value("font-size", raw_size, norm_size, true, true)) return false;
+        if (!normalize_value("line-height", raw_line, norm_line, true, true)) return false;
         std::string family;
         for (; at < parts.size(); ++at) {
             if (!family.empty()) family += ' ';
@@ -4617,7 +4819,7 @@ public:
             return true;
         }
         std::string value;
-        if (!normalize_value(name, text, value, inline_mode)) return false;
+        if (!normalize_value(name, text, value, inline_mode, true)) return false;
         bool covered = false;
         for (const auto& shorthand : shorthands()) {
             if (covers(shorthand, name) && find(shorthand.name)) {
@@ -4913,7 +5115,7 @@ private:
                 std::vector<std::string> sides;
                 for (std::size_t i = 0; i < parts.size(); ++i) {
                     std::string normalized;
-                    if (!normalize_value(shorthand.longhands[0], parts[i], normalized)) return false;
+                    if (!normalize_value(shorthand.longhands[0], parts[i], normalized, false, true)) return false;
                     sides.push_back(normalized);
                 }
                 const std::string& top = sides[0];
@@ -5042,14 +5244,172 @@ struct RawDeclaration {
     std::string name;
     std::string value;
     bool important{false};
+    // An escaped opening delimiter outside a string may be decoded before
+    // CSSOM serialization, changing how an adopted sheet reparses it.
+    bool escaped_opening{false};
 };
 
-std::vector<RawDeclaration> parse_declarations(const std::string& text) {
+bool has_escaped_opening_delimiter(const std::string& text) {
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '\\') {
+            std::string decoded;
+            css_consume_escape(text, i, decoded);
+            if (!quote && (decoded == "(" || decoded == "[" || decoded == "{")) return true;
+        } else if (quote) {
+            if (c == quote) quote = 0;
+            ++i;
+        } else if (c == '"' || c == '\'') {
+            quote = c; ++i;
+        } else if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 2;
+        } else ++i;
+    }
+    return false;
+}
+
+// A `}` token inside a calc() does not close the surrounding rule, but it
+// does not belong to the calc grammar either. This guard is used only when
+// the rule scanner encountered such a token: the legacy closed-function
+// fallback otherwise keeps some unparseable calculations verbatim.
+bool math_has_stray_brace(const std::string& text) {
+    int parens = 0, math_depth = 0, curlies = 0;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') { quote = c; continue; }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+            continue;
+        }
+        // Decode only the identifier token, not its surrounding syntax: an
+        // escaped brace remains an identifier character, not a brace token.
+        if (css_is_ident_char(c) || c == '\\') {
+            std::string ident;
+            std::size_t end = i;
+            while (end < text.size()) {
+                if (text[end] == '\\') css_consume_escape(text, end, ident);
+                else if (css_is_ident_char(text[end])) ident += text[end++];
+                else break;
+            }
+            if (end < text.size() && text[end] == '(' && ascii_lower(ident) == "calc") {
+                ++parens;
+                if (!math_depth) math_depth = parens;
+                i = end;
+            } else i = end - 1;
+            continue;
+        }
+        if (c == '(') {
+            ++parens;
+        } else if (c == ')') {
+            if (math_depth == parens) math_depth = 0;
+            if (parens > 0) --parens;
+        } else if (c == '{') {
+            ++curlies;
+        } else if (c == '}') {
+            if (curlies > 0) --curlies;
+            else if (math_depth) return true;
+        }
+    }
+    return false;
+}
+
+// The parser's splitting depth predates EOF recovery and counts escaped
+// parentheses. Priority needs the actual tokens instead: an escaped `(` is
+// part of an identifier and cannot put !important inside a function.
+bool priority_bang_at_top_level(const std::string& value, std::size_t bang) {
+    int depth = 0;
+    char quote = 0;
+    for (std::size_t i = 0; i < bang;) {
+        const char c = value[i];
+        if (c == '\\') {
+            std::string ignored;
+            css_consume_escape(value, i, ignored);
+            if (i > bang) return false;
+            continue;
+        }
+        ++i;
+        if (quote) { if (c == quote) quote = 0; continue; }
+        if (c == '"' || c == '\'') { quote = c; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')' && depth > 0) --depth;
+    }
+    return depth == 0 && !quote;
+}
+
+// A shorthand can put an open calculation after another component. Find
+// that function without mistaking quoted text or a comment for a function.
+bool contains_unclosed_calc(const std::string& text) {
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) i += 2;
+            else { if (c == quote) quote = 0; ++i; }
+        } else if (c == '"' || c == '\'') {
+            quote = c; ++i;
+        } else if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 2;
+        } else if (css_is_ident_char(c) || c == '\\') {
+            const std::size_t start = i;
+            std::string ident;
+            while (i < text.size()) {
+                if (text[i] == '\\') css_consume_escape(text, i, ident);
+                else if (css_is_ident_char(text[i])) ident += text[i++];
+                else break;
+            }
+            if (ascii_lower(ident) == "calc" && i < text.size() && text[i] == '(' &&
+                unclosed_calc_source(text.substr(start))) return true;
+        } else ++i;
+    }
+    return false;
+}
+
+// Before rule EOF retained its source, parse_declarations removed comments
+// rather than adding whitespace. Preserve that behavior for open calc values
+// on properties outside the bounded recovery slice, so a comment cannot turn
+// an invalid operator into a whitespace-separated one.
+std::string declaration_without_comments(const std::string& text) {
+    std::string out;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            out += c;
+            if (c == '\\' && i + 1 < text.size()) out += text[++i];
+            else if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+            out += c;
+        } else if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+        } else out += c;
+    }
+    return out;
+}
+
+std::vector<RawDeclaration> parse_declarations(const std::string& text, bool check_stray_math_braces = false,
+                                               bool rule_comments_as_space = false) {
     std::vector<RawDeclaration> out;
     std::string current;
     int depth = 0;
     char quote = 0;
-    auto finish = [&]() {
+    std::size_t segment_start = 0;
+    auto finish = [&](std::size_t segment_end) {
         const auto colon = css_find_colon(current);
         if (colon != std::string::npos) {
             RawDeclaration declaration;
@@ -5058,10 +5418,34 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             // custom property's `--\78 ` the property `--x` (Phase 944).
             declaration.name = css_decode_escapes(trim(current.substr(0, colon)));
             declaration.value = trim(current.substr(colon + 1));
+            const std::string source = text.substr(segment_start, segment_end - segment_start);
+            const auto source_colon = raw_declaration_colon(source);
+            const std::string source_value = source_colon == std::string::npos ? std::string() : trim(source.substr(source_colon + 1));
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
+            const auto initial_bang = declaration.value.rfind('!');
+            // Preserve the old deferred-var declaration path, including its
+            // priority handling. Changing that parser is a separate slice.
+            const bool old_var_priority = initial_bang != std::string::npos &&
+                eof_existing_var_path(trim(declaration.value.substr(0, initial_bang)));
+            const bool old_var_path = eof_existing_var_path(source_value) || old_var_priority;
+            declaration.escaped_opening = !old_var_path && has_escaped_opening_delimiter(source_value);
+            const bool open_calc = eof_length_math_property(declaration.name) &&
+                                   unclosed_calc_source(source_value) && !old_var_path;
+            if (check_stray_math_braces && !is_custom_property(declaration.name) && math_has_stray_brace(source_value)) {
+                current.clear();
+                return;
+            }
+            if (open_calc) declaration.value = source_value;
+            else if (rule_comments_as_space && !old_var_path && contains_unclosed_calc(source_value))
+                declaration.value = trim(declaration_without_comments(source_value));
             // "!important", in any case, with or without space after the "!".
             const auto bang = declaration.value.rfind('!');
-            if (bang != std::string::npos && ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
+            // A bang inside a function still open at EOF is part of its
+            // arguments, not the declaration's top-level priority, except
+            // for the pre-existing deferred-variable behavior noted above.
+            if (!open_calc && bang != std::string::npos &&
+                (old_var_priority || priority_bang_at_top_level(declaration.value, bang)) &&
+                ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
             }
@@ -5072,9 +5456,8 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             // does a grid property's value: GridGrammar reads the source with
             // its escapes intact, which is how `\31st` (the ident `1st`) and
             // `1st` (a number and an ident, invalid) stay distinguishable.
-            // A custom property's value keeps its source (CSS Variables 1 §2): the
-            // escapes in `--x: r\\65 d` are written back as they were (Phase 957).
-            if (!is_grid_property(declaration.name) && !css_is_custom_name(declaration.name)) {
+            // Custom properties and recovered open calculations keep their source.
+            if (!is_grid_property(declaration.name) && !css_is_custom_name(declaration.name) && !open_calc) {
                 declaration.value = css_decode_escapes(declaration.value);
             }
             // An empty value is invalid for every property but a custom one:
@@ -5097,6 +5480,10 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
         }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
             const auto end = text.find("*/", i + 2);
+            // An unfinished rule retains source for calc validation, but the
+            // rest of its declarations must see the same comment separator
+            // the rule scanner supplied before EOF recovery was added.
+            if (rule_comments_as_space) current += ' ';
             if (end == std::string::npos) break;
             i = end + 1;
             continue;
@@ -5111,12 +5498,13 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             if (depth > 0) --depth;
             current += c;
         } else if (c == ';' && depth == 0) {
-            finish();
+            finish(i);
+            segment_start = i + 1;
         } else {
             current += c;
         }
     }
-    finish();
+    finish(text.size());
     return out;
 }
 
@@ -5534,8 +5922,13 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             }
             continue;
         }
+        const std::size_t body_start = at;
         std::string body;
         int depth = 1;
+        int parens = 0;
+        int brackets = 0;
+        bool closed = false;
+        bool stray_brace = false;
         char quote = 0;
         while (at < css.size()) {
             const char c = css[at++];
@@ -5554,18 +5947,43 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             } else if (c == '\\' && at < css.size()) {
                 body += c;
                 body += css[at++];
+            } else if (c == '(') {
+                ++parens;
+                body += c;
+            } else if (c == ')' && parens > 0) {
+                --parens;
+                body += c;
+            } else if (c == '[') {
+                ++brackets;
+                body += c;
+            } else if (c == ']' && brackets > 0) {
+                --brackets;
+                body += c;
             } else if (c == '{') {
                 ++depth;
                 body += c;
             } else if (c == '}') {
-                if (--depth == 0) break;
-                body += c;
+                // A close brace inside a function or block is a component of
+                // that value, not the end of the surrounding rule. Only EOF
+                // may recover an open function.
+                if (depth == 1 && (parens > 0 || brackets > 0)) {
+                    stray_brace = true;
+                    body += c;
+                } else if (--depth == 0) {
+                    closed = true;
+                    break;
+                } else {
+                    body += c;
+                }
             } else body += c;
         }
+        // Preserve the original token boundaries when the source ended inside
+        // a rule. In particular a comment is not whitespace for calc's +/−.
+        if (!closed) body = css.substr(body_start, at - body_start);
         auto rule = std::make_shared<SheetRule>();
         if (!SelectorList::parse(prelude, rule->selector, ns)) continue;
         rule->selector_text = prelude;
-        rule->declarations = parse_declarations(body);
+        rule->declarations = parse_declarations(body, stray_brace, !closed);
         filter_invalid_keyword_declarations(rule->declarations);
         out.push_back(std::move(rule));
     }
@@ -5747,7 +6165,7 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
 /// leaves the ones that already have one alone.
 void number_inserted_rules(ParsedSheet& sheet, std::vector<SheetRulePtr>& list);
 
-std::string rule_css_text(Realm& realm, RuleState& state);
+std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption = false);
 
 /// The declarations a rule currently has, or null for a rule that has none.
 std::vector<RawDeclaration>* rule_declarations(RuleState& state) {
@@ -6359,8 +6777,8 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         name == "padding-block" || name == "padding-inline") {
         if (parts.size() > 2) return false;
         std::string first, second;
-        if (!normalize_value((*longhands)[0], parts[0], first, true) ||
-            !normalize_value((*longhands)[1], parts.back(), second, true)) {
+        if (!normalize_value((*longhands)[0], parts[0], first, true, true) ||
+            !normalize_value((*longhands)[1], parts.back(), second, true, true)) {
             return false;
         }
         out.emplace_back((*longhands)[0], first);
@@ -6468,7 +6886,7 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         // an arbitrary final identifier (such as `display`) was stored as a
         // flex-basis and made the invalid shorthand look valid.
         std::string normalized_basis;
-        if (!normalize_value("flex-basis", basis, normalized_basis, true)) return false;
+        if (!normalize_value("flex-basis", basis, normalized_basis, true, true)) return false;
         basis = std::move(normalized_basis);
         out.emplace_back("flex-grow", grow);
         out.emplace_back("flex-shrink", shrink);
@@ -6590,6 +7008,10 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         const std::vector<std::string> variant(v.begin() + 1, v.begin() + 8);
         const std::string variant_text = font_variant_text(variant);
         if (variant_text.empty()) return std::string();
+        if (variant_text != "normal" && variant_text != "small-caps") return std::string();
+        for (std::size_t i = 13; i < v.size() && i <= 18; ++i) {
+            if (v[i] != font_reset_of(font_longhands()[i])) return std::string();
+        }
         std::string out;
         if (v[0] != "normal") out += v[0] + " ";
         if (variant_text != "normal") out += variant_text + " ";
@@ -7666,13 +8088,18 @@ double root_font_size(Realm& realm, const Element& element) {
 // The font size of an element, in px. The declared sizes from the element up
 // to the first that does not depend on its parent, and then back down: a
 // loop, because the chain is as long as the tree is deep.
+bool substitute_var_functions(Realm& realm, const Element& element, const Block& block,
+                              const std::string& value, int depth, std::string& out, bool merge_is_invalid = true);
+std::string substituted_declared_text(Realm& realm, const Element& at, const Block& source, const std::string& text);
+
 double font_size_px(Realm& realm, const Element& element, const Block* own = nullptr) {
     // A pseudo-element that inherits from nothing: its own declaration, if it
     // has one, against the initial 16px. No parent, no chain.
     if (own && own->orphan) {
         double own_size = 16;
         const Entry* declared = own->find("font-size");
-        const std::string text = declared ? ascii_lower(declared->value) : std::string();
+        const std::string text = declared ? ascii_lower(substituted_declared_text(realm, element, *own, declared->value))
+                                          : std::string();
         if (absolute_font_size(text, own_size)) return own_size;
         const bool in_rem = text.size() > 3 && text.compare(text.size() - 3, 3, "rem") == 0;
         return relative_font_size(text, 16, in_rem ? root_font_size(realm, element) : 16);
@@ -7734,7 +8161,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             }
             lower = std::string();
         } else {
-            lower = entry ? ascii_lower(entry->value) : std::string();
+            lower = entry ? ascii_lower(substituted_declared_text(realm, at, source, entry->value)) : std::string();
         }
         if (absolute_font_size(lower, size)) return true;
         chain.push_back(lower);
@@ -7767,7 +8194,8 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     if (own && own->orphan) {
         // No parent to step from: `bolder` and `lighter` step from 400.
         const Entry* declared = own->find("font-weight");
-        const std::string text = declared ? ascii_lower(declared->value) : std::string();
+        const std::string text = declared ? ascii_lower(substituted_declared_text(realm, element, *own, declared->value))
+                                          : std::string();
         if (text == "normal" || text == "initial") return 400;
         if (text == "bold") return 700;
         if (is_plain_number(text)) return std::strtod(text.c_str(), nullptr);
@@ -7782,7 +8210,8 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     // true when the walk ends there.
     const auto step = [&](const Block& source, const Element& at) -> bool {
         const Entry* entry = source.find("font-weight");
-        std::string lower = entry ? ascii_lower(entry->value) : std::string();
+        std::string lower = entry ? ascii_lower(substituted_declared_text(realm, at, source, entry->value))
+                                  : std::string();
         // An `all` written after a `font-weight` wins over it, and `revert`
         // asks the user-agent sheet -- where an `h1` is 700 -- rather than
         // stepping to the parent (finding 893: this path had no `all` in it
@@ -7986,7 +8415,11 @@ Found declared_in(const Block& block, const std::string& name, std::string& valu
     // `all` covers when it applies it, so an entry of this name that is still
     // here was written *after* the `all` and outranks it. Only with no entry
     // of its own does `all` answer.
-    if (const Entry* entry = block.find(name); entry && !entry->value.empty()) {
+    // An empty custom property is a value (CSS Variables 1 §2: the value may
+    // be empty), so the element's own `--a: ;` is what `var(--a)` finds, and
+    // it is not passed over for the inherited one. Any other empty value was
+    // dropped at parse time and is not here.
+    if (const Entry* entry = block.find(name); entry && (!entry->value.empty() || is_custom_property(name))) {
         value = entry->value;
         return Found::Yes;
     }
@@ -8220,6 +8653,121 @@ std::string absolute_url_tokens(Realm& realm, const Element& subject, const std:
     return out;
 }
 
+// The declared text `text` of a block, with its var() replaced where it was
+// declared. Empty when a var() is invalid: the walks that read raw declarations
+// (font-size, font-weight) take an empty text as the parent's value, which is
+// what an inherited property with an invalid value takes.
+std::string substituted_declared_text(Realm& realm, const Element& at, const Block& source, const std::string& text) {
+    if (ascii_lower(text).find("var(") == std::string::npos) return text;
+    std::string out;
+    if (!substitute_var_functions(realm, at, source, text, 0, out)) return std::string();
+    return trim(out).empty() ? std::string() : out;
+}
+
+// Whether a custom property is set on `element`, or inherited from an
+// ancestor: a declaration of the name that applies, even an empty one. An
+// empty custom property is set, so its fallback is not used.
+bool custom_property_is_set(Realm& realm, const Element& element, const Block& block, const std::string& name) {
+    if (block.find(name)) return true;
+    const Node* top = tree_root_of(element);
+    std::shared_ptr<Node> next;
+    std::shared_ptr<Node> keep;
+    for (const Element* at = parent_element_of(element, next); at; at = parent_element_of(*at, next)) {
+        keep = next;
+        Block above;
+        compute_block(realm, *at, above, top);
+        if (above.find(name)) return true;
+    }
+    return false;
+}
+
+// CSS Variables 1 §3: a `var()` is replaced during value computation, by the
+// custom property it names, computed on the element that declared the value,
+// or by its fallback when that property is not set. `out` is the text with
+// every `var()` replaced. False when a reference is not set and has no
+// fallback, which makes the value invalid at computed-value time.
+bool substitute_var_functions(Realm& realm, const Element& element, const Block& block,
+                              const std::string& value, int depth, std::string& out, bool merge_is_invalid) {
+    if (depth > 12) return false;
+    const std::string lower = ascii_lower(value);
+    // A var( that follows an ident, digit or `#` is part of another token
+    // (`1var(`, `#var(`), not a function, so it is not replaced (CSS Syntax 3 §4).
+    auto is_ident = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '#';
+    };
+    // The substituted tokens do not join the tokens written after the `)`: a
+    // word, number, `%`, `#` or `.` there is a token of its own (CSS Variables 1 §3),
+    // so `calc(1px + var(--a)px)` with `--a: 1` is invalid, as Chromium 158 has it.
+    auto joins_next = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '%' || c == '#' || c == '.';
+    };
+    out.clear();
+    std::size_t pos = 0;
+    while (true) {
+        std::size_t at = lower.find("var(", pos);
+        while (at != std::string::npos && at > 0 && is_ident(lower[at - 1])) at = lower.find("var(", at + 1);
+        if (at == std::string::npos) {
+            out.append(value, pos, std::string::npos);
+            return true;
+        }
+        out.append(value, pos, at - pos);
+        // The parenthesis that closes this var(, past any nested one.
+        const std::size_t open = at + 3;
+        std::size_t close = std::string::npos;
+        int nest = 0;
+        for (std::size_t i = open; i < value.size(); ++i) {
+            if (value[i] == '(') {
+                ++nest;
+            } else if (value[i] == ')' && --nest == 0) {
+                close = i;
+                break;
+            }
+        }
+        if (close == std::string::npos) {
+            // Never closed: the text stays as it was written.
+            out.append(value, at, std::string::npos);
+            return true;
+        }
+        // The name ends at the first comma outside parentheses; the rest is
+        // the fallback, which may itself hold commas.
+        std::size_t comma = std::string::npos;
+        nest = 0;
+        for (std::size_t i = open + 1; i < close; ++i) {
+            if (value[i] == '(') {
+                ++nest;
+            } else if (value[i] == ')') {
+                --nest;
+            } else if (value[i] == ',' && nest == 0) {
+                comma = i;
+                break;
+            }
+        }
+        const std::string name = trim(value.substr(open + 1, (comma == std::string::npos ? close : comma) - open - 1));
+        // A custom property is set when its computed value is not empty; a
+        // name that is not a custom property is never set.
+        const std::string text = name.rfind("--", 0) == 0
+                                     ? computed_value(realm, element, block, name, depth + 1)
+                                     : std::string();
+        const bool is_set = !text.empty() || (name.rfind("--", 0) == 0 &&
+                                              custom_property_is_set(realm, element, block, name));
+        std::string replaced;
+        if (is_set) {
+            if (!substitute_var_functions(realm, element, block, text, depth + 1, replaced, merge_is_invalid)) return false;
+        } else if (comma != std::string::npos) {
+            if (!substitute_var_functions(realm, element, block,
+                                          trim(value.substr(comma + 1, close - comma - 1)), depth + 1, replaced,
+                                          merge_is_invalid))
+                return false;
+        } else {
+            return false;
+        }
+        if (merge_is_invalid && close + 1 < value.size() && joins_next(value[close + 1]) && !trim(replaced).empty())
+            return false;
+        out += replaced;
+        pos = close + 1;
+    }
+}
+
 // `value` is what the cascade (or inheritance, or the table of initial
 // values) gave `subject` for `name`; it was declared on `from`, whose block
 // is `block`. This makes the computed value of it: an absolute colour, an
@@ -8251,6 +8799,23 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         std::vector<std::string> repeated;
         for (std::size_t i = 0; i < count; ++i) repeated.push_back(values[i % values.size()]);
         return join_strings(repeated, ", ");
+    }
+    if (name == "font-variant-ligatures") {
+        if (lower == "normal" || lower == "none") return lower;
+        std::string common, disc, hist, ctx_val;
+        for (const auto& tok : split_components(lower)) {
+            if (tok == "common-ligatures" || tok == "no-common-ligatures") common = tok;
+            else if (tok == "discretionary-ligatures" || tok == "no-discretionary-ligatures") disc = tok;
+            else if (tok == "historical-ligatures" || tok == "no-historical-ligatures") hist = tok;
+            else if (tok == "contextual" || tok == "no-contextual") ctx_val = tok;
+            else return value;
+        }
+        std::vector<std::string> ordered;
+        if (!common.empty()) ordered.push_back(common);
+        if (!disc.empty()) ordered.push_back(disc);
+        if (!hist.empty()) ordered.push_back(hist);
+        if (!ctx_val.empty()) ordered.push_back(ctx_val);
+        return ordered.empty() ? value : join_strings(ordered, " ");
     }
     if (name == "background-repeat") {
         // CSSOM's computed value for `background-repeat` is not the text that
@@ -8826,6 +9391,39 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         from = &element;
         from_block = &block;
     }
+    // A var() is replaced where the value was declared, by the custom property
+    // it names there. A reference to a property that is not set, with no
+    // fallback, makes the value invalid at computed-value time, and the
+    // property takes its initial value.
+    if (ascii_lower(value).find("var(") != std::string::npos) {
+        std::string substituted;
+        const bool valid = substitute_var_functions(realm, *from, *from_block, value, depth + 1, substituted,
+                                                    !is_custom_property(name));
+        // The substituted text is a value of the property like any other, so
+        // it is checked by the grammar a script's write is checked by (a margin
+        // takes one length, not two). An empty value is no value for a property
+        // other than a custom one.
+        std::string checked;
+        if (valid && is_custom_property(name)) {
+            value = substituted;
+        } else if (valid && !trim(substituted).empty() && normalize_value(name, substituted, checked, true)) {
+            value = checked;
+        } else {
+            // Invalid at computed-value time: an inherited property takes the
+            // parent's computed value, any other its initial value.
+            if (inherited) {
+                std::shared_ptr<Node> parent_keep;
+                if (const Element* parent = parent_element_of(element, parent_keep)) {
+                    Block parent_block;
+                    compute_block(realm, *parent, parent_block, tree_root_of(element));
+                    return computed_longhand(realm, *parent, parent_block, name, depth + 1);
+                }
+            }
+            value = initial_value(name);
+            from = &element;
+            from_block = &block;
+        }
+    }
     // Inherited currentcolor remains the keyword, not the parent's resolved
     // color; it resolves against the subject's color when read back.
     if ((name == "text-decoration-color" || name == "-webkit-text-fill-color" ||
@@ -9098,6 +9696,7 @@ struct GeneratedFont {
     std::string family;
     bool italic{false};
     bool kerning{true};
+    uint8_t ligature_flags{FontVariantLigatures::Normal};
     double line_height{20.0};
     bool wrap{true};
 };
@@ -9105,7 +9704,7 @@ struct GeneratedFont {
 double measure_generated(const GeneratedFont& font, const std::string& text) {
     if (text.empty()) return 0.0;
     return FontRenderer::instance().measure_text(text, static_cast<float>(font.size), font.weight, font.family,
-                                                 font.italic, font.kerning);
+                                                 font.italic, font.kerning, 5, true, false, font.ligature_flags);
 }
 
 /// The preferred minimum width of a text: its widest word, for a text that
@@ -9445,6 +10044,66 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         const std::string style = value("font-style");
         font.italic = style == "italic" || style == "oblique";
         font.kerning = value("font-kerning") != "none";
+        {
+            const std::string lig_val = ascii_lower(value("font-variant-ligatures"));
+            if (lig_val == "none") font.ligature_flags = FontVariantLigatures::None;
+            else if (!lig_val.empty() && lig_val != "normal") {
+                uint8_t mask = FontVariantLigatures::Normal;
+                std::istringstream iss(lig_val);
+                std::string tok;
+                while (iss >> tok) {
+                    if (tok == "common-ligatures") mask |= FontVariantLigatures::Common;
+                    else if (tok == "no-common-ligatures") mask &= static_cast<uint8_t>(~FontVariantLigatures::Common);
+                    else if (tok == "contextual") mask |= FontVariantLigatures::Contextual;
+                    else if (tok == "no-contextual") mask &= static_cast<uint8_t>(~FontVariantLigatures::Contextual);
+                    else if (tok == "discretionary-ligatures") mask |= FontVariantLigatures::Discretionary;
+                    else if (tok == "no-discretionary-ligatures") mask &= static_cast<uint8_t>(~FontVariantLigatures::Discretionary);
+                    else if (tok == "historical-ligatures") mask |= FontVariantLigatures::Historical;
+                    else if (tok == "no-historical-ligatures") mask &= static_cast<uint8_t>(~FontVariantLigatures::Historical);
+                }
+                font.ligature_flags = mask;
+            }
+            const std::string ffs = trim(value("font-feature-settings"));
+            if (!ffs.empty() && ascii_lower(ffs) != "normal") {
+                uint8_t en = 0u, dis = 0u;
+                bool ok = true;
+                std::size_t pos = 0;
+                while (pos < ffs.size()) {
+                    std::size_t comma = ffs.find(',', pos);
+                    if (comma == std::string::npos) comma = ffs.size();
+                    const std::string item = trim(ffs.substr(pos, comma - pos));
+                    pos = comma + 1u;
+                    if (item.empty() || (item.front() != '"' && item.front() != '\'')) { ok = false; break; }
+                    const std::size_t qend = item.find(item.front(), 1);
+                    if (qend == std::string::npos || qend - 1u != 4u) { ok = false; break; }
+                    const std::string tag = item.substr(1, 4);
+                    const std::string rest = ascii_lower(trim(item.substr(qend + 1u)));
+                    bool enabled = true;
+                    if (!rest.empty()) {
+                        if (rest == "0" || rest == "off") enabled = false;
+                        else if (rest == "1" || rest == "on") enabled = true;
+                        else if (std::all_of(rest.begin(), rest.end(), [](unsigned char c) { return std::isdigit(c); })) {
+                            enabled = std::any_of(rest.begin(), rest.end(), [](char c) { return c != '0'; });
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    uint8_t bit = 0u;
+                    if (tag == "liga" || tag == "clig") bit = FontVariantLigatures::Common;
+                    else if (tag == "calt") bit = FontVariantLigatures::Contextual;
+                    else if (tag == "dlig") bit = FontVariantLigatures::Discretionary;
+                    else if (tag == "hlig") bit = FontVariantLigatures::Historical;
+                    if (bit != 0u) {
+                        if (enabled) { en |= bit; dis &= static_cast<uint8_t>(~bit); }
+                        else { dis |= bit; en &= static_cast<uint8_t>(~bit); }
+                    }
+                }
+                if (ok) {
+                    font.ligature_flags = static_cast<uint8_t>((font.ligature_flags | en) & ~dis);
+                }
+            }
+        }
         const std::string white_space = value("white-space");
         font.wrap = white_space != "nowrap" && white_space != "pre";
         // `normal` is what the layout takes it for (LayoutBox.cpp).
@@ -10278,7 +10937,10 @@ struct StyleState : JsExotic {
         // is a value, not the empty one that removes the property. A grid
         // property's value keeps its source for GridGrammar, which reads the
         // escapes itself and needs them to tell `\31st` from `1st`.
-        const std::string text = (is_grid_property(name) || css_is_custom_name(name)) ? raw : css_decode_escapes(raw);
+        const std::string text = (is_grid_property(name) || css_is_custom_name(name) ||
+                                  (eof_length_math_property(name) && unclosed_calc_source(raw) &&
+                                   !eof_existing_var_path(raw)))
+                                     ? raw : css_decode_escapes(raw);
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();
@@ -10289,7 +10951,7 @@ struct StyleState : JsExotic {
                 std::string value;
                 if (font_face_descriptor(name)) {
                     if (!font_face_value(name, text, value)) return;
-                } else if (!is_css_property(name) || !normalize_value(name, text, value, true)) return;
+                } else if (!is_css_property(name) || !normalize_value(name, text, value, true, true)) return;
                 font_face_put(block, name, value, important);
             }
             if (block_text() != before) store();
@@ -10547,12 +11209,53 @@ std::string rule_block_text(Realm& realm, RuleState& state) {
     return style_state->block_text();
 }
 
+// The CSSOM's serializer can emit a decoded escaped '(' without re-escaping
+// it, or leave an EOF-recovered function unclosed. When this internal text is
+// reparsed for an adopted sheet, that open component must not absorb a later
+// rule. Close only the serialized block's remaining components before its
+// terminating semicolon; public cssText is unchanged.
+std::string close_adopted_block_components(std::string block) {
+    std::string closing;
+    char quote = 0;
+    for (std::size_t i = 0; i < block.size();) {
+        const char c = block[i];
+        if (c == '\\') {
+            std::string ignored;
+            css_consume_escape(block, i, ignored);
+            continue;
+        }
+        if (quote) { if (c == quote) quote = 0; ++i; continue; }
+        if (c == '"' || c == '\'') { quote = c; ++i; continue; }
+        if (c == '/' && i + 1 < block.size() && block[i + 1] == '*') {
+            const auto end = block.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 2; continue;
+        }
+        if (c == '(') closing += ')';
+        else if (c == '[') closing += ']';
+        else if (c == '{') closing += '}';
+        else if (!closing.empty() && c == closing.back()) closing.pop_back();
+        ++i;
+    }
+    if (quote) closing += quote;
+    if (!closing.empty()) {
+        std::reverse(closing.begin(), closing.end());
+        const auto end = block.rfind(';');
+        block.insert(end == std::string::npos ? block.size() : end, closing);
+    }
+    return block;
+}
+
 /// A rule as `cssText` writes it: a style rule with its block, and a `@media`
 /// rule with its query and the rules inside it.
-std::string rule_css_text(Realm& realm, RuleState& state) {
+std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
     if (!state.rule) return std::string();
+    const auto* declarations = rule_declarations(static_cast<const RuleState&>(state));
+    const bool escaped_opening = declarations && std::any_of(declarations->begin(), declarations->end(),
+        [](const RawDeclaration& declaration) { return declaration.escaped_opening; });
     if (state.rule->is_font_face()) {
-        const std::string block = rule_block_text(realm, state);
+        std::string block = rule_block_text(realm, state);
+        if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         return block.empty() ? "@font-face { }" : "@font-face { " + block + " }";
     }
     if (state.rule->is_namespace()) {
@@ -10570,18 +11273,20 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
             frame_state.rule = frame;
             frame_state.parent = state.rule;
             if (!inner.empty()) inner += ' ';
-            inner += rule_css_text(realm, frame_state);
+            inner += rule_css_text(realm, frame_state, for_adoption);
         }
         return "@keyframes " + state.rule->keyframes_name + " { " + inner + " }";
     }
     if (state.rule->is_keyframe()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
+        if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         return state.rule->key_text + " { " + block + " }";
     }
     if (!state.rule->is_media() && !state.rule->is_container()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
+        if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         return rule_selector_text(state) + (block.empty() ? " { }" : " { " + block + " }");
     }
     std::string inner;
@@ -10593,7 +11298,7 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         child_state.parent = state.rule;
         // Each child receives a prefix, not a recursive indentation of its
         // subsequent lines: nested groups serialize identically on their own.
-        inner += "  " + rule_css_text(realm, child_state) + "\n";
+        inner += "  " + rule_css_text(realm, child_state, for_adoption) + "\n";
     }
     const std::string prelude = state.rule->is_media() ? "@media " + state.rule->media_text
                                                         : "@container " + state.rule->container_text;
@@ -10918,7 +11623,7 @@ std::string sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& she
         RuleState state;
         state.sheet = sheet;
         state.rule = rule;
-        std::string text = rule_css_text(realm, state);
+        std::string text = rule_css_text(realm, state, true);
         if (text.empty()) continue;
         out += text;
         out += '\n';
@@ -11460,8 +12165,15 @@ void setup_style_sheet(Iface& I) {
         require_args(args, 1, "CSSStyleSheet.insertRule");
         SheetState& state = this_state<SheetState>("CSSStyleSheet");
         const std::string text = trim(to_str(args[0]));
-        std::size_t index = state.sheet->rules.size();
+        // CSSOM: the index is optional and defaults to 0, so a rule with no
+        // index goes first, as Chromium 158 and jsdom 31 put it (Phase 1075).
+        // Bridge: an @import with no index keeps the end of the sheet, where
+        // it was refused by position before. This engine does not store
+        // @import or @layer statements (task 947), so at 0 it could not tell
+        // that the browser refuses one in front of an @layer statement.
+        std::size_t index = 0;
         if (args.size() > 1 && !args[1].is_undefined()) index = to_ulong(args[1]);
+        else if (recognized_import_rule(text)) index = state.sheet->rules.size();
         if (index > state.sheet->rules.size()) {
             throw_dom(realm, "IndexSizeError",
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': the index (" + std::to_string(index) +

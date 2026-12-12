@@ -41,6 +41,22 @@ TEST(css_escaped_priority) {
     assert(page.js.eval("getComputedStyle(e).counterReset").to_string() == "none");
     page.js.eval("st.remove(); s.backgroundImage='none'; s.backgroundImage='none'+String.fromCharCode(92)");
     assert(page.js.eval("s.backgroundImage").to_string() == "none");
+    page.js.eval("s.cssText=''; st=document.createElement('style'); st.textContent='#e { background-image: none'+String.fromCharCode(92)+' }'; document.head.appendChild(st)");
+    assert(page.js.eval("st.sheet.cssRules[0].style.backgroundImage").to_string().empty());
+    assert(page.js.eval("getComputedStyle(e).backgroundImage").to_string() == "none");
+    page.js.eval("st.remove()");
+    // The four names in the original finding, via both declaration doors.
+    page.js.eval("var cases=[['animation-name','n','one','animationName','none'],['counter-reset','n','one','counterReset','none'],['transition-property','a','ll','transitionProperty','all'],['background-image','n','one','backgroundImage','none']]");
+    for (int i = 0; i < 4; ++i) {
+        const auto n = std::to_string(i);
+        page.js.eval("var c=cases[" + n + "]; e.setAttribute('style',c[0]+': '+c[1]+String.fromCharCode(92,10)+c[2])");
+        assert(page.js.eval("e.style.getPropertyValue(c[0])").to_string().empty());
+        assert(page.js.eval("getComputedStyle(e)[c[3]]").to_string() == (i == 2 ? "all" : "none"));
+        page.js.eval("e.removeAttribute('style'); st=document.createElement('style'); st.textContent='#e { '+c[0]+': '+c[1]+String.fromCharCode(92,10)+c[2]+' }'; document.head.appendChild(st)");
+        assert(page.js.eval("st.sheet.cssRules[0].style.getPropertyValue(c[0])").to_string().empty());
+        assert(page.js.eval("getComputedStyle(e)[c[3]]").to_string() == (i == 2 ? "all" : "none"));
+        page.js.eval("st.remove()");
+    }
     // A custom property's token stream and a var() fallback are not an
     // ordinary property's grammar; neither is rejected by this narrow check.
     page.js.eval("s.setProperty('--x',bad); s.setProperty('counter-reset','var(--u, '+bad+')')");

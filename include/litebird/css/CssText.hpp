@@ -250,7 +250,15 @@ inline bool css_invalid_name_or_image_escape(std::string_view property, std::str
     std::string decoded = css_decode_escapes(text);
     for (char& c : decoded) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     if (decoded.find("var(") != std::string::npos || decoded.find("env(") != std::string::npos) return false;
-    if (property == "background-image" && css_trim_view(decoded) == "none\\") return true;
+    // Trim the source before decoding: in a closed rule the backslash can
+    // consume the space immediately before `}`, yielding an identifier
+    // `none `, not the keyword `none`.
+    const std::string_view source = css_trim_view(text);
+    if (property == "background-image" && !source.empty() && source.back() == '\\') {
+        std::string prefix = css_decode_escapes(source.substr(0, source.size() - 1));
+        for (char& c : prefix) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (prefix == "none") return true;
+    }
     char quote = 0;
     for (std::size_t i = 0; i < text.size();) {
         const char c = text[i];

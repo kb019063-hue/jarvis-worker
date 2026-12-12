@@ -320,7 +320,8 @@ WATCH_OFF_TEXT = (
     "No watch is on, and nobody merges their own pull request (since 10 December 2026): everything lands "
     "through a watch. A pull request that is finished (no `WIP:` in its title, no draft), green on its head "
     "commit and mergeable waits as it is for the next watch: push nothing more to it, do not merge `main` "
-    "into it, end the turn and tell the person. (AGENTS.md, \"Working together\".)"
+    "into it, and go on waiting with `python3 tools/ci/check_pr.py landed N`, which says when to end the turn "
+    "(an hour after this watch ended, if no other has begun). (AGENTS.md, \"Working together\".)"
 )
 
 
@@ -598,7 +599,7 @@ def on_main() -> Main:
 
 def open_pull_requests() -> list[dict]:
     return gh_json("pr", "list", "--state", "open", "--limit", "100",
-                   "--json", "number,title,body,headRefOid,files,isDraft")
+                   "--json", "number,title,body,headRefOid,files,isDraft,headRefName,createdAt")
 
 
 def draft_note(number: int, title: str, is_draft: bool) -> str | None:
@@ -729,13 +730,44 @@ def asked_already(comments: list[dict], agent: str | None, pushed: str) -> tuple
     return (len(others), others[-1][0], others[-1][1]) if others else None
 
 
+COMMENT_PAGES = 10
+
+
+def all_pages(fetch, most: int = COMMENT_PAGES) -> list[dict]:
+    """What `fetch(1)`, `fetch(2)`, ... give, a hundred to a page, up to the
+    first page that is not full; nothing at all when one of them is no list.
+
+    Half of it would be worse than none: the newest comments are on the
+    last page, and what `written_since` shows is what stands after the
+    agent's last word."""
+    found: list[dict] = []
+    for page in range(1, most + 1):
+        more = fetch(page)
+        if not isinstance(more, list):
+            return []
+        found += more
+        if len(more) < 100:
+            break
+    return found
+
+
 def comments_on(number: int) -> list[dict]:
-    """The comments on a pull request, oldest first; none when they cannot be read."""
-    try:
-        comments = json.loads(gh("api", f"{REPO}/issues/{number}/comments?per_page=100", check=False))
-    except ValueError:
-        return []
-    return comments if isinstance(comments, list) else []
+    """The comments on a pull request, oldest first, all of them; none when
+    they cannot be read.
+
+    Until 11 December 2026 these were the first hundred: GitHub gives a
+    hundred to a page, and one page was asked for. A note written as the
+    hundred-and-first comment or later would have been shown to nobody:
+    not by `merge N`, not by `landed N`, which an agent runs for as long as
+    it waits. No open pull request had as many that day (#998 had 52); it
+    was seen while reading this for another reason, and mended before one
+    did."""
+    def page(at: int):
+        try:
+            return json.loads(gh("api", f"{REPO}/issues/{number}/comments?per_page=100&page={at}", check=False))
+        except ValueError:
+            return None
+    return all_pages(page)
 
 
 def written_since(comments: list[dict], agent: str | None, width: int = 280) -> list[str]:
@@ -1658,7 +1690,52 @@ def show_claims() -> int:
     broken = main_run_note()
     if broken:
         print(f"\n!! {broken}")
+    mine = own_pull_request(prs, git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
+    if mine:
+        board = board_number(prs)
+        for line in written_to_you(mine, board, board_comments(board, back_to=mine.get("createdAt") or ""),
+                                   comments_on(mine["number"])):
+            print(f"\n{line}")
     return 0
+
+
+def own_pull_request(prs: list[dict], branch: str) -> dict | None:
+    """The open pull request of the branch this checkout is on, when it is
+    somebody's work: not the board, and not a landing session's own."""
+    if not branch or branch == "HEAD":
+        return None
+    return next((pr for pr in prs if pr.get("headRefName") == branch and not NOT_A_CLAIM_RE.match(pr["title"])), None)
+
+
+def written_to_you(pr: dict, board: int | None, comments: list[dict] | None, in_it: list[dict]) -> list[str]:
+    """The last lines of `check_pr.py` with no argument, for the agent whose
+    branch this is: that its pull request was sent back at the head it has,
+    and what else was written about it since the agent's last word there.
+
+    Every turn begins with that command (AGENTS.md, "The turn"). Until
+    11 December 2026 it said what `main` holds and nothing of what had been
+    written to the one who asked: an agent whose pull request went back
+    after its turn had ended was woken by the person, and the person had to
+    tell it, each time, to go and read what the landing session had written
+    ("right now I'm still telling an AI agent to check what lander has told
+    it"). Now any word of the person's will do."""
+    number = pr["number"]
+    lines: list[str] = []
+    back = sent_back(comments or [], number)
+    if back and pr.get("headRefOid", "").startswith(back[0]):
+        lines.append(f"!! #{number}, your pull request, is yours again. The landing session wrote:\n\n{back[1]}\n\n"
+                     f"Read the note above that line in #{number} first (`gh pr view {number} --comments`): the cases, "
+                     "what a mend wants asked, the page. Change it, push, make it ready again if that line made it a draft "
+                     f"(`gh pr ready {number}`), let CI pass on the new head commit, and then: "
+                     f"python3 tools/ci/check_pr.py merge {number}")
+    notes = notes_about(number, in_it, comments or [], claim_of(pr).get("agent"))
+    if notes:
+        lines.append(f"!! written about #{number}, your pull request, since your last word there, in #{number} or on the board"
+                     + (f" (#{board})" if board is not None else "") + ":\n\n"
+                     + "\n".join(f"  {line}" for line in notes)
+                     + f"\n\nRead it whole where it stands (`gh pr view {number} --comments`), do what it asks of you, and "
+                     f"answer in #{number} in one line, your name first: these lines stay until you have.")
+    return lines
 
 
 def staleness(head: str, main_sha: str) -> tuple[int, str]:
@@ -2552,6 +2629,32 @@ def watch_state(comments: list[dict], now: datetime) -> Watch:
     return Watch("none", "", None, None, None)
 
 
+def ended_at(watch: Watch) -> datetime | None:
+    """When the watch the board had last came to its end: the minute of its
+    OFF line; the hour it was announced to, when that passed with no OFF
+    line; the minute it went quiet. None while one is on, and when the
+    board never had one or its OFF line gives no minute."""
+    if watch.state == "off" and watch.comment is not None:
+        found = WATCH_OFF_AT_RE.match(first_line(watch.comment))
+        return datetime.strptime(found.group(1), STAMP).replace(tzinfo=timezone.utc) if found else None
+    if watch.state == "over":
+        return watch.until
+    if watch.state == "quiet" and watch.looked is not None:
+        return watch.looked + timedelta(minutes=QUIET_AFTER_MINUTES)
+    return None
+
+
+def waits_on_until(watch: Watch, now: datetime) -> datetime | None:
+    """Until when the agent of a finished pull request waits on though no
+    watch is on: WAIT_ON_MINUTES after the last one ended. None when that
+    is past, when a watch is on, and when there never was one."""
+    ended = ended_at(watch)
+    if ended is None:
+        return None
+    until = ended + timedelta(minutes=WAIT_ON_MINUTES)
+    return until if now < until else None
+
+
 def sent_back(comments: list[dict], number: int) -> tuple[str, str] | None:
     """(the head commit #number was sent back at, what was written), from the last such comment."""
     for comment in reversed(comments):
@@ -3017,6 +3120,23 @@ NOTICE_RE = re.compile(r"^\w+: (#\d+ is (taken|carried)\b|#\d+: read\.|lot of \d
 # the watch is on, not for an hour: twelve agents at a look a minute would
 # take more than half of what the landing session itself has to land with.
 LANDED_POLL = 120
+# How long the agent of a finished pull request goes on waiting with
+# `landed N` after a watch has ended. On 11 December 2026 the person, whose
+# rule it is that an agent does not end its turn while a watch can still
+# send its pull request back, found that they were "still telling an AI
+# agent to check what lander has told it". The rule was kept, and it leaked
+# at every end of a watch: `landed N` said "no watch is on, end the turn"
+# the minute the status said OFF, and that day the next watch began two or
+# three minutes after the last one's end, three times out of five (04:30
+# and 04:32, 06:35 and 06:38, 07:37 and 07:39; once 42 minutes, once six
+# hours). #922 and #1000 were made ready at 07:36 and 07:35; whoever waited
+# was told at 07:37 that no watch was on; and at 08:17 and 08:34 the watch
+# that had begun at 07:39 sent both back to nobody. Four more went back
+# that morning within an hour of a watch's end (#990, #975, #1021, #1007),
+# and seven hours later none of the six had been answered.
+# docs/rules/working-together.md, "A watch that ends does not end the wait".
+WAIT_ON_MINUTES = 60
+WATCH_OFF_AT_RE = re.compile(r"^\w+: WATCH OFF since (\d{4}-\d\d-\d\d \d\d:\d\d) UTC\b")
 
 
 def notes_about(number: int, in_it: list[dict], board: list[dict], agent: str | None) -> list[str]:
@@ -3121,8 +3241,17 @@ def check_landed(number: int, wait: int) -> int:
             return 4
         watch = watch_state(comments, now_utc())
         if not watch.on:
-            print(waits_for_a_watch(number, watch.says()))
-            return 2
+            on_until = waits_on_until(watch, now_utc())
+            if on_until is None:
+                print(waits_for_a_watch(number, watch.says()))
+                return 2
+            # Between two watches: a return and a note were looked for above,
+            # and the next watch's are found here as this one's were.
+            if time.monotonic() >= deadline:
+                print(between_watches(number, watch.says(), on_until))
+                return 3
+            time.sleep(min(LANDED_POLL, max(1, deadline - time.monotonic())))
+            continue
         why = why_not_taken(pr, comments, lambda pr: leans_on(pr["number"], pr["headRefOid"], main_commit()),
                             retired_names(main_table(path=RETIRED)))
         if why and not why.startswith("CI is still running"):
@@ -3137,15 +3266,28 @@ def check_landed(number: int, wait: int) -> int:
 
 
 def waits_for_a_watch(number: int, says: str) -> str:
-    """What the agent of a finished #number is told when no watch is on."""
+    """What the agent of a finished #number is told when no watch is on and
+    none has been for WAIT_ON_MINUTES (or there never was one)."""
     return (f"{says}, and {NOBODY_MERGES}.\n"
             f"#{number} is finished and green, and the next watch takes it as it is: push nothing more to it, "
             "do not merge main into it,\n"
             f"end the turn and tell the person that #{number} is finished and waits for a watch. "
-            "(AGENTS.md, \"Working together\", point 3.)")
+            "When the person writes to you again, whatever they write,\n"
+            f"begin with `python3 tools/ci/check_pr.py`: its last lines say what a landing session has written about #{number} "
+            "meanwhile. (AGENTS.md, \"Working together\", point 3.)")
 
 
-def last_lines(number: int, watch: "Watch") -> str:
+def between_watches(number: int, says: str, until: datetime) -> str:
+    """What the agent of a finished #number is told between two watches:
+    the last one ended less than WAIT_ON_MINUTES ago."""
+    return (f"{says}; the last one ended less than {WAIT_ON_MINUTES} minutes ago, and {NOBODY_MERGES}.\n"
+            f"#{number} is finished and green, and the next watch takes it as it is: push nothing more to it, "
+            "do not merge main into it.\n"
+            f"Do not end the turn yet: a watch often follows another within minutes, and what it sends back reaches you only "
+            f"while you are here. Run this again, until {until:%H:%M} UTC; after that it tells you to end the turn.")
+
+
+def last_lines(number: int, watch: "Watch", now: datetime | None = None) -> str:
     """The last lines of `merge N` for an agent whose pull request is finished
     and green. Never "ready": until 10 December 2026 an agent was told
     `ready: gh pr merge N --merge` when no watch was on, and merged."""
@@ -3153,6 +3295,11 @@ def last_lines(number: int, watch: "Watch") -> str:
         return (f"do not merge: {watch.says()}.\n"
                 f"#{number} is finished and green, and the landing session takes it as it is: push nothing more to it,\n"
                 f"do not merge main into it, and wait for the answer:  python3 tools/ci/check_pr.py landed {number}")
+    if waits_on_until(watch, now or now_utc()) is not None:
+        return (f"do not merge: {watch.says()}; the last one ended less than {WAIT_ON_MINUTES} minutes ago, and {NOBODY_MERGES}.\n"
+                f"#{number} is finished and green, and the next watch takes it as it is: push nothing more to it,\n"
+                f"do not merge main into it, and wait for it:  python3 tools/ci/check_pr.py landed {number}\n"
+                "(it says when to stop waiting: a watch often follows another within minutes)")
     return "do not merge: " + waits_for_a_watch(number, watch.says())
 
 
@@ -4091,6 +4238,87 @@ def self_test() -> int:
         ("...an end that does not reach back to what was read: the board is read anew",
          joined(asked[:1], asked[2:]), None),
         ("...and nothing read before, or no end: the other", [joined([], asked[2:]) == asked[2:], joined(asked[:1], []) == asked[:1]], [True, True]),
+    ]
+
+    # A watch that ends does not end the wait (11 December 2026): an hour
+    # after it, counted from the minute of its OFF line.
+    quiet_board = [said("Lander: WATCH ON until 2026-11-23 12:00 UTC. Last look 2026-11-23 05:00 UTC.")]
+    old_off = [said("Lander: WATCH OFF. It landed #1 and #2.")]
+    waited = [(waits_on_until(watch_state(lines, at(when)), at(when)) or at("2000-01-01 00:00")).strftime("%H:%M")
+              for lines, when in (([off_now], "2026-11-23 06:01"), ([off_now], "2026-11-23 07:00"), ([off_now], "2026-11-23 07:01"),
+                                  (quiet_board, "2026-11-23 12:01"), (quiet_board, "2026-11-23 13:00"),
+                                  (quiet_board, "2026-11-23 05:31"), (quiet_board, "2026-11-23 05:10"),
+                                  ([said("Heron: hello")], "2026-11-23 07:00"), (old_off, "2026-11-23 06:02"))]
+    cases += [
+        ("a watch that ended: its agent waits on for an hour, from the minute of the OFF line; over, from its announced end; "
+         "quiet, from the minute it went quiet; not while one is on, not when there never was one, not on an OFF line with no minute",
+         waited, ["07:01", "07:01", "00:00", "13:00", "00:00", "06:30", "00:00", "00:00", "00:00"]),
+        ("...`merge N` within that hour: wait with `landed N`, and nothing of ending the turn",
+         [(text.startswith("do not merge: no watch is on"), "check_pr.py landed 7" in text, "end the turn" in text, NOBODY_MERGES in text)
+          for text in [last_lines(7, watch_state([off_now], at("2026-11-23 06:30")), at("2026-11-23 06:30"))]],
+         [(True, True, False, True)]),
+        ("...and after it: end the turn, and begin the next one with the command that says what was written meanwhile",
+         [(text.startswith("do not merge: no watch is on"), "check_pr.py landed 7" in text, "end the turn" in text,
+           "begin with `python3 tools/ci/check_pr.py`" in text)
+          for text in [last_lines(7, watch_state([off_now], at("2026-11-23 07:30")), at("2026-11-23 07:30"))]],
+         [(True, False, True, True)]),
+        ("...`landed N` between two watches: run it again until the hour is up, with the hour",
+         [word in between_watches(7, "no watch is on", at("2026-11-23 07:01"))
+          for word in ("no watch is on; the last one ended less than 60 minutes ago", "Do not end the turn yet", "until 07:01 UTC",
+                       "push nothing more to it")],
+         [True] * 4),
+        ("...and the status comment of a watch that is off says so too",
+         "go on waiting with `python3 tools/ci/check_pr.py landed N`" in WATCH_OFF_TEXT and "end the turn and tell the person" not in WATCH_OFF_TEXT,
+         True),
+    ]
+
+    # Every comment of a pull request, a hundred to a page.
+    asked_pages: list[int] = []
+
+    def pages_of(sizes: list):
+        def fetch(page: int):
+            asked_pages.append(page)
+            size = sizes[page - 1] if page <= len(sizes) else 0
+            return None if size is None else [{"n": (page - 1) * 100 + i} for i in range(size)]
+        return fetch
+    counted = []
+    for sizes in ([3], [100, 100, 40], [100, 0], [100, None], [100] * 12):
+        del asked_pages[:]
+        counted.append((len(all_pages(pages_of(sizes))), len(asked_pages)))
+    cases += [
+        ("the comments of a pull request, all of them: one page that is not full; three pages; a full page and an empty one; "
+         "a page that cannot be read is none at all; and no more than ten pages",
+         counted, [(3, 1), (240, 3), (100, 2), (0, 2), (1000, 10)]),
+        ("...in the order GitHub gives them", [c["n"] for c in all_pages(pages_of([100, 2]))][98:], [98, 99, 100, 101]),
+    ]
+
+    # The first command of a turn says what was written about the branch's own pull request.
+    theirs = [{"number": 7, "title": "A change (Phase 7, finding 7)", "headRefName": "arena/abc", "headRefOid": "abc1234" + "0" * 33,
+               "body": "Task: a row\nFiles: src/a.cpp\nPhase and finding: this pull request's number\nAgent: Heron\n"},
+              {"number": 8, "title": "WATCH: 11 December", "headRefName": "arena/def", "headRefOid": "d" * 40, "body": ""},
+              {"number": 9, "title": "BOARD: finished pull requests are handed over here", "headRefName": "board", "headRefOid": "e" * 40, "body": ""}]
+    returned = [on_board("Lander: #7 is yours again (head abc1234): 56 lines lost on a page of every property", "2026-12-11T04:09:00Z", 5)]
+    cases += [
+        ("the pull request of the branch a checkout is on: its own; none on a branch with none, on a detached head, "
+         "and a landing session's own is not one",
+         [(own_pull_request(theirs, branch) or {}).get("number") for branch in ("arena/abc", "arena/xyz", "HEAD", "", "arena/def", "board")],
+         [7, None, None, None, None, None]),
+        ("check_pr.py with no argument, on the branch of a pull request that was sent back at its head: says so, with what was written",
+         [(len(lines), lines[0].startswith("!! #7, your pull request, is yours again. The landing session wrote:\n\nLander: #7 is yours again (head abc1234): 56 lines lost"),
+           "check_pr.py merge 7" in lines[0]) for lines in [written_to_you(theirs[0], 9, returned, [])]],
+         [(1, True, True)]),
+        ("...not when the head has moved since",
+         written_to_you(dict(theirs[0], headRefOid="f" * 40), 9, returned, []), []),
+        ("...a note that is no return, in #7 or on the board: the lines, and that they stay until they are answered",
+         [(len(lines), lines[0].startswith("!! written about #7, your pull request, since your last word there, in #7 or on the board (#9):"),
+           lines[0].count("2026-12-11 04:0"), "your name first" in lines[0]) for lines in [written_to_you(theirs[0], 9, asked, inside)]],
+         [(1, True, 3, True)]),
+        ("...both, the return first", [line[:22] for line in written_to_you(theirs[0], 9, asked + returned, inside)],
+         ["!! #7, your pull reque", "!! written about #7, y"]),
+        ("...and nothing when its agent has answered, or when the board could not be read and #7 says nothing",
+         [written_to_you(theirs[0], 9, asked, inside + [in_pr("Heron: read both; the 56 are mine to mend", "2026-12-11T04:08:00Z")]),
+          written_to_you(theirs[0], 9, None, [])],
+         [[], []]),
     ]
 
     def check(name: str, conclusion: str | None, status: str = "COMPLETED", started: str = "2026-11-23T05:00:00Z") -> dict:

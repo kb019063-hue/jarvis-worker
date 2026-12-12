@@ -8,13 +8,11 @@
 #
 case-0019 :: q5-e:margin-top
 case-0021 :: q7-e:margin-top
-case-0046 :: q0-e:transition
 case-0076 :: q8-e:margin-top
 case-0091 :: q1-e:margin-top
 case-0115 :: q8-e:margin-top
 case-0124 :: q1-e:margin-top
 case-0127 :: q9-e:margin-top
-case-0133 :: q3-e:transition
 case-0151 :: q8-e:margin-top
 case-0158 :: q2-e:margin-top
 case-0165 :: q4-e:margin-top

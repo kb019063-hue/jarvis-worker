@@ -63,3 +63,8 @@ Two smaller things on the same road, both measured:
   §2.1), and both references refuse the declaration. `animation-name: none,
   spin` *is* a value (CSS Animations 1 §3) — the two lists take different
   grammars, and a reader that refuses `none` in both breaks animation.
+
+The two computed-style rows this healed were already written down as debt:
+`tests/computed/ledger.txt` held `case-0046 :: q0-e:transition` and
+`case-0133 :: q3-e:transition`, and both answers agree now, so both rows are
+deleted and the ledger falls from 13 to 11.

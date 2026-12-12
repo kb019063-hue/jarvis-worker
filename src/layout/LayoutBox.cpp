@@ -461,6 +461,8 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     std::vector<float> measured(line.fragments.size(), 0.0f);
     std::vector<InlineFragment> visual;
     visual.reserve(ordered_runs.size());
+    std::vector<FragmentSource> sources;
+    sources.reserve(ordered_runs.size());
     for (Run& run : ordered_runs) {
         const InlineFragment& source = line.fragments[run.fragment];
         const DecodedFragment& decoded_source = decoded[run.fragment];
@@ -499,6 +501,9 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
                 5, true, piece.is_rtl_visual, style.ligature_flags());
         }
+        sources.push_back(FragmentSource{source.text, static_cast<uint32_t>(run.fragment),
+                                         static_cast<uint32_t>(run.first_char),
+                                         static_cast<uint32_t>(run.last_char)});
         measured[run.fragment] += run.width;
         visual.push_back(std::move(piece));
     }
@@ -524,6 +529,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         cursor += piece.rect.width;
     }
     line.fragments = std::move(visual);
+    line.sources = std::move(sources);
 }
 
 void apply_bidi_to_line(LineBox& line, const ComputedStyle& para_style) {

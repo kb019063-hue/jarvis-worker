@@ -11,6 +11,7 @@
 #include "litebird/render/FontRenderer.hpp"
 #include "litebird/render/TerminalGraphemeTables.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
+#include "litebird/js/RegExpUnicodeTables.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1180,6 +1181,22 @@ inline bool match_frag(const std::u16string& units, const std::u16string& frag,
     return true;
 }
 
+// The UTF-16 offset of the first `codepoints` code points of `units`.
+inline std::size_t utf16_offset(const std::u16string& units, std::size_t codepoints) {
+    std::size_t u = 0;
+    std::size_t cp = 0;
+    while (u < units.size() && cp < codepoints) {
+        if (units[u] >= 0xD800 && units[u] <= 0xDBFF && u + 1 < units.size() &&
+            units[u + 1] >= 0xDC00 && units[u + 1] <= 0xDFFF) {
+            u += 2;
+        } else {
+            u += 1;
+        }
+        ++cp;
+    }
+    return u;
+}
+
 // The paragraph-level facts a modify call needs: layout lines in document
 // order, every rendered text node with its visible extent, and the
 // segments (lines grouped per block, split at <br>) that word, sentence
@@ -1194,6 +1211,11 @@ struct Ctx {
         std::size_t text_index{0};
         std::size_t begin{0};  // node offsets [begin, end)
         std::size_t end{0};
+        // The visual fragment index a bidi-rewritten line's piece came from,
+        // so caret_x and line_points can find the piece's own slice even when
+        // one source fragment split into several level runs; the sentinel for
+        // a piece matched the plain (visual == logical) way.
+        std::size_t visual_fragment{static_cast<std::size_t>(-1)};
     };
     struct LineRef {
         LayoutBox* block{nullptr};
@@ -1277,7 +1299,9 @@ struct Ctx {
         std::unordered_map<const Node*, std::size_t> consumed;
         for (std::size_t line_id = 0; line_id < lines.size(); ++line_id) {
             LineRef& ref = lines[line_id];
+            const bool bidi_line = !ref.line->sources.empty();
             for (const InlineFragment& frag : ref.line->fragments) {
+                if (bidi_line) continue;  // matched through its source below
                 if (!frag.box || !frag.box->node || !frag.box->node->is_text()) continue;
                 const Node* node = frag.box->node.get();
                 auto found = text_pos.find(node);
@@ -1296,6 +1320,60 @@ struct Ctx {
                 if (!match_frag(ti.units, frag_units, cursor, begin)) continue;
                 if (cursor <= begin) continue;
                 ref.pieces.push_back(Piece{found->second, begin, cursor});
+            }
+            // A line apply_bidi_to_line rewrote: its fragments are in visual
+            // order and an odd-level piece's text is written backwards, so
+            // the match runs on each piece's source fragment instead. The
+            // groups go up in the source's index order — the node's own
+            // order — and a fragment split into several runs is matched once
+            // for all of its pieces.
+            std::unordered_map<std::size_t, std::vector<std::size_t>> groups;
+            std::vector<std::size_t> group_keys;
+            for (std::size_t fi = 0; fi < ref.line->fragments.size() && fi < ref.line->sources.size(); ++fi) {
+                const InlineFragment& frag = ref.line->fragments[fi];
+                if (!frag.box || !frag.box->node || !frag.box->node->is_text()) continue;
+                if (text_pos.find(frag.box->node.get()) == text_pos.end()) continue;
+                const std::size_t key = ref.line->sources[fi].source_fragment;
+                if (groups.find(key) == groups.end()) group_keys.push_back(key);
+                groups[key].push_back(fi);
+            }
+            std::sort(group_keys.begin(), group_keys.end());
+            for (const std::size_t key : group_keys) {
+                const std::vector<std::size_t>& indexes = groups[key];
+                const InlineFragment& head = ref.line->fragments[indexes.front()];
+                const FragmentSource& head_src = ref.line->sources[indexes.front()];
+                const Node* node = head.box->node.get();
+                auto found = text_pos.find(node);
+                TextInfo& ti = info[node];
+                if (ti.units.empty()) {
+                    ti.units = units_of(*node);
+                    grapheme_bounds(ti.units, ti.bounds);
+                    ti.vis1 = ti.units.size();
+                    ti.block = ref.block;
+                }
+                if (!ref.block) ref.block = ti.block;
+                std::size_t& cursor = consumed[node];
+                std::size_t begin = cursor;
+                const std::u16string src_units = js_utf8_to_utf16(head_src.text);
+                if (!match_frag(ti.units, src_units, cursor, begin)) continue;
+                if (cursor <= begin) continue;
+                // Pieces of one source, in the source's own order: the last
+                // one pushed is the logically last, which line_ends_with_br
+                // reads as the line's end.
+                std::vector<std::size_t> ordered = indexes;
+                std::sort(ordered.begin(), ordered.end(), [&](std::size_t a, std::size_t b) {
+                    const FragmentSource& sa = ref.line->sources[a];
+                    const FragmentSource& sb = ref.line->sources[b];
+                    if (sa.logical_first != sb.logical_first) return sa.logical_first < sb.logical_first;
+                    return sa.logical_last < sb.logical_last;
+                });
+                for (const std::size_t fi : ordered) {
+                    const FragmentSource& src = ref.line->sources[fi];
+                    const std::size_t u_first = utf16_offset(src_units, src.logical_first);
+                    const std::size_t u_last = utf16_offset(src_units, src.logical_last);
+                    if (u_last <= u_first) continue;
+                    ref.pieces.push_back(Piece{found->second, begin + u_first, begin + u_last, fi});
+                }
             }
         }
         // Trim block-edge whitespace: the block's first text loses its
@@ -1543,6 +1621,17 @@ struct Ctx {
             if (jt == info.end() || jt->second.vis1 <= jt->second.vis0) continue;
             if (jt->second.block == ti.block) {
                 out = present(Boundary(texts[j], jt->second.vis0));
+                if (compare_points(out, cur) == 0) {
+                    // No <br> between the two inline siblings: texts[j]@vis0 is
+                    // already this caret, so step one grapheme into texts[j].
+                    for (std::size_t b : jt->second.bounds) {
+                        if (b > jt->second.vis0 && b <= jt->second.vis1) {
+                            out = present(Boundary(texts[j], b));
+                            return true;
+                        }
+                    }
+                    continue;
+                }
             } else {
                 out = Boundary(jt->second.block ? jt->second.block->node : texts[j], 0);
                 if (!out.node) out = Boundary(texts[j], jt->second.vis0);
@@ -1557,6 +1646,14 @@ struct Ctx {
         if (!cur.node || !cur.node->is_text()) return false;
         auto it = info.find(cur.node.get());
         if (it == info.end()) return false;
+        if (cur.offset == it->second.vis0) {
+            const Boundary joined = present(cur);
+            if (joined.node && joined.node->is_text() && joined.node != cur.node) {
+                cur = joined;
+                it = info.find(cur.node.get());
+                if (it == info.end()) return false;
+            }
+        }
         const TextInfo& ti = it->second;
         const std::size_t off = cur.offset;
         if (off > ti.vis0) {
@@ -1716,7 +1813,24 @@ struct Ctx {
             return WClass::Punct;
         }
         if (terminal_gcb_extend(first_cp) && first_cp != 0x200D) return WClass::Mark;
-        if (unicode::is_cased(first_cp) || ascii_alpha(first_cp) || ascii_digit(first_cp)) return WClass::Word;
+        if (ascii_alpha(first_cp) || ascii_digit(first_cp) || unicode::is_cased(first_cp)) return WClass::Word;
+        if (first_cp > 0x7F) {
+            static const regexp_unicode::PropertyRangesView alpha =
+                regexp_unicode::lookup_unicode_property("", "Alphabetic", false).ranges;
+            static const regexp_unicode::PropertyRangesView dec =
+                regexp_unicode::lookup_unicode_property("", "Decimal_Number", false).ranges;
+            auto in_ranges = [](const regexp_unicode::PropertyRangesView& v, uint32_t cp) {
+                std::size_t lo = 0, hi = v.count;
+                while (lo < hi) {
+                    const std::size_t mid = lo + (hi - lo) / 2;
+                    if (cp < v.data[mid].lo) hi = mid;
+                    else if (cp > v.data[mid].hi) lo = mid + 1;
+                    else return true;
+                }
+                return false;
+            };
+            if (in_ranges(alpha, first_cp) || in_ranges(dec, first_cp)) return WClass::Word;
+        }
         return WClass::Other;
     }
 
@@ -1834,6 +1948,31 @@ struct Ctx {
         const auto pit = text_pos.find(p.node.get());
         if (pit == text_pos.end()) return false;
         FontRenderer& fonts = FontRenderer::instance();
+        if (!ref.line->sources.empty()) {
+            const Piece* chosen = nullptr;
+            for (const Piece& piece : ref.pieces) {
+                if (piece.text_index != pit->second || piece.visual_fragment >= ref.line->fragments.size()) continue;
+                if (p.offset >= piece.begin && p.offset < piece.end) {
+                    chosen = &piece;
+                    break;
+                }
+                if (p.offset == piece.end) chosen = &piece;
+            }
+            if (!chosen) return false;
+            const InlineFragment& frag = ref.line->fragments[chosen->visual_fragment];
+            const TextInfo& ti = info.at(texts[chosen->text_index].get());
+            const SharedComputedStyle& style = frag.style ? frag.style : style_for(ref, *chosen);
+            const float fs = style ? style->font_size : 16.0f;
+            const int fw = style ? style->font_weight : 400;
+            const std::string fam = style ? style->font_family : std::string();
+            const bool it = style && style->font_style != FontStyle::Normal;
+            const std::size_t upto = std::min(p.offset, chosen->end);
+            const std::string slice = frag.is_rtl_visual
+                ? utf8_prefix(ti.units, upto, chosen->end)
+                : utf8_prefix(ti.units, chosen->begin, upto);
+            x_out = frag.rect.x + fonts.measure_text(slice, fs, fw, fam, it, false);
+            return true;
+        }
         float x = ref.line->rect.x;
         for (const Piece& piece : ref.pieces) {
             const TextInfo& ti = info.at(texts[piece.text_index].get());
@@ -1895,7 +2034,14 @@ struct Ctx {
     // x — trailing and leading collapsible-space fragments hang off the
     // line ends and are not landable (measured: lineboundary stops before
     // the trailing space of "wrapping words ").
-    struct LinePoint { float x; Boundary point; };
+    struct LinePoint {
+        float x;
+        Boundary point;
+        std::size_t frag{0};
+        float x0{0.0f};
+        float x1{0.0f};
+        bool rtl{false};
+    };
     std::vector<LinePoint> line_points(std::size_t line_id) const {
         std::vector<LinePoint> out;
         const LineRef& ref = lines[line_id];
@@ -1911,6 +2057,14 @@ struct Ctx {
         std::unordered_map<std::size_t, std::size_t> cursor;
         for (const Piece& piece : ref.pieces) {
             cursor.emplace(piece.text_index, piece.begin);
+        }
+        // The ranges build_text_info recorded for a line apply_bidi_to_line
+        // rewrote, keyed by visual fragment index: a visual piece's own text
+        // cannot be matched back to the node, its range can.
+        std::unordered_map<std::size_t, std::pair<std::size_t, std::size_t>> vis_ranges;
+        for (const Piece& piece : ref.pieces) {
+            if (piece.visual_fragment == static_cast<std::size_t>(-1)) continue;
+            vis_ranges.emplace(piece.visual_fragment, std::make_pair(piece.begin, piece.end));
         }
         float x = ref.line->rect.x;
         for (std::size_t fi = first; fi < last; ++fi) {
@@ -1930,12 +2084,22 @@ struct Ctx {
             if (cit == cursor.end()) continue;
             std::size_t begin = cit->second;
             std::size_t end = begin;
-            const std::u16string frag_units = js_utf8_to_utf16(frag.text);
-            if (!match_frag(ti.units, frag_units, end, begin)) {
-                x += frag.rect.width;
-                continue;
+            if (fi < ref.line->sources.size()) {
+                auto rit = vis_ranges.find(fi);
+                if (rit == vis_ranges.end()) {
+                    x += frag.rect.width;
+                    continue;
+                }
+                begin = rit->second.first;
+                end = rit->second.second;
+            } else {
+                const std::u16string frag_units = js_utf8_to_utf16(frag.text);
+                if (!match_frag(ti.units, frag_units, end, begin)) {
+                    x += frag.rect.width;
+                    continue;
+                }
+                cit->second = begin;  // leading dropped space sits before this fragment
             }
-            cit->second = begin;  // leading dropped space sits before this fragment
             if (end > ti.vis1) end = ti.vis1;
             if (end < begin) end = begin;
             const SharedComputedStyle& style = frag.style;
@@ -1943,41 +2107,86 @@ struct Ctx {
             const int fw = style ? style->font_weight : 400;
             const std::string fam = style ? style->font_family : std::string();
             const bool ital = style && style->font_style != FontStyle::Normal;
+            const float frag_w = fonts.measure_text(utf8_prefix(ti.units, begin, end), fs, fw, fam, ital, false);
+            const bool from_source = fi < ref.line->sources.size();
+            const float fx0 = from_source ? frag.rect.x : x;
+            const float fx1 = fx0 + frag_w;
             std::vector<std::size_t> candidates;
             candidates.push_back(begin);
             for (std::size_t b : ti.bounds) {
                 if (b > begin && b < end) candidates.push_back(b);
             }
-            if (fi + 1 == last) candidates.push_back(end);
+            // A rewritten line carries every fragment's own ends: in visual
+            // order the logically last fragment is not the array's last.
+            if (from_source || fi + 1 == last) candidates.push_back(end);
             for (std::size_t o : candidates) {
                 Boundary point;
                 if (!visible_text_at(texts[text_index], o, point)) continue;
-                const std::string prefix = utf8_prefix(ti.units, begin, o);
-                out.push_back(LinePoint{x + fonts.measure_text(prefix, fs, fw, fam, ital, false), point});
+                float px = 0.0f;
+                if (from_source && frag.is_rtl_visual) {
+                    // The piece's logical start sits at its right edge, so a
+                    // boundary is the width of the logical tail past it.
+                    const std::string tail = utf8_prefix(ti.units, o, end);
+                    px = fx0 + fonts.measure_text(tail, fs, fw, fam, ital, false);
+                } else {
+                    const std::string prefix = utf8_prefix(ti.units, begin, o);
+                    px = fx0 + fonts.measure_text(prefix, fs, fw, fam, ital, false);
+                }
+                out.push_back(LinePoint{px, point, fi, fx0, fx1, from_source && frag.is_rtl_visual});
             }
-            x += fonts.measure_text(utf8_prefix(ti.units, begin, end), fs, fw, fam, ital, false);
+            x += frag_w;
             cit->second = end;
         }
-        std::sort(out.begin(), out.end(), [](const LinePoint& a, const LinePoint& b) { return a.x < b.x; });
+        std::stable_sort(out.begin(), out.end(), [](const LinePoint& a, const LinePoint& b) { return a.x < b.x; });
+        // Adjacent fragments of one node meet at the same boundary; a
+        // rewritten line pushes both of their ends, so drop the twins.
+        out.erase(std::unique(out.begin(), out.end(), [](const LinePoint& a, const LinePoint& b) {
+            return a.x == b.x && compare_points(a.point, b.point) == 0;
+        }), out.end());
         return out;
     }
 
-    // Column -> position on a line: nearest boundary by x, ties to the
-    // earlier one, clamped to the line's visible ends (measured
-    // r5-bwd -> l@3, a3-line-fwd -> b@3, h24-fwd-line -> v@3).
+    // Column -> position on a line: a column outside the line's inline span
+    // clamps to the logical edge on that side (an LTR line's start on the
+    // left and end on the right, an RTL line's end on the left and start on
+    // the right — measured q1/q7 -> q4:11, bot -> ltr1:11); inside the span,
+    // hit the fragment under the column and pick its nearest boundary.
     bool map_column(std::size_t line_id, float col, Boundary& out) const {
         const std::vector<LinePoint> points = line_points(line_id);
         if (points.empty()) return false;
-        // Nearest boundary, ties to the first; but a column that lands
-        // exactly on a boundary shared by several of them (the k fixture's
-        // space and mark both sit at 28.8px -> k@4) takes the last.
+        const bool line_rtl = lines[line_id].block && lines[line_id].block->style &&
+                              lines[line_id].block->style->direction == Direction::Rtl;
+        if (col < points.front().x - 0.001f) return line_edge(line_id, line_rtl, out);
+        if (col > points.back().x + 0.001f) return line_edge(line_id, !line_rtl, out);
+        bool any_in_frag = false;
+        for (const LinePoint& lp : points) {
+            if (col >= lp.x0 - 0.001f && col <= lp.x1 + 0.001f) {
+                any_in_frag = true;
+                break;
+            }
+        }
         std::size_t best = 0;
-        float best_d = std::fabs(points[0].x - col);
+        float best_d = 0.0f;
+        bool have_best = false;
         bool exact = false;
-        for (std::size_t i = 1; i < points.size(); ++i) {
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            if (any_in_frag && !(col >= points[i].x0 - 0.001f && col <= points[i].x1 + 0.001f)) continue;
             const float d = std::fabs(points[i].x - col);
-            if (d <= 0.001f) {
+            if (!have_best) {
                 best = i;
+                best_d = d;
+                exact = d <= 0.001f;
+                have_best = true;
+                continue;
+            }
+            if (d <= 0.001f) {
+                // Same-fragment ties (the k fixture's space and mark both sit
+                // at 28.8px -> k@4) take the last; at a bidi seam between two
+                // fragments, keep the one whose direction matches the line.
+                if (!exact || points[i].frag == points[best].frag ||
+                    (points[i].rtl == line_rtl && points[best].rtl != line_rtl)) {
+                    best = i;
+                }
                 exact = true;
             } else if (!exact && d < best_d) {
                 best_d = d;
@@ -1991,7 +2200,14 @@ struct Ctx {
     bool line_edge(std::size_t line_id, bool at_end, Boundary& out) const {
         const std::vector<LinePoint> points = line_points(line_id);
         if (points.empty()) return false;
-        out = at_end ? points.back().point : points.front().point;
+        // The line's ends are its logical first and last positions: the
+        // points are sorted by x, and on an RTL line x runs opposite to
+        // the text, so the array's ends are not the line's ends.
+        out = points.front().point;
+        for (const LinePoint& p : points) {
+            const int cmp = compare_points(p.point, out);
+            if (at_end ? cmp > 0 : cmp < 0) out = p.point;
+        }
         return true;
     }
 
@@ -2212,7 +2428,6 @@ struct Ctx {
         if (gran == "lineboundary") {
             Boundary edge;
             if (!line_edge(line_id, fwd, edge)) return false;
-            if (!fwd) edge = present_line_start(line_id, edge);
             if (compare_points(edge, base) == 0) return false;
             target = edge;
             return true;
@@ -2252,16 +2467,25 @@ struct Ctx {
             }
             return line_edge(line_id, false, target) && compare_points(target, base) != 0;
         }
-        // paragraph: the next/previous segment's first/last line at col.
+        // paragraph: the next/previous segment's first/last line at col;
+        // past either end of the paragraph list the caret stops on the
+        // segment's own edge (measured: q4 right -> q4:11, the segment
+        // end, not a refusal to move).
         const std::size_t seg_id = segment_of_line(line_id);
         if (fwd) {
-            if (seg_id + 1 >= segments.size()) return false;
+            if (seg_id + 1 >= segments.size()) {
+                const std::vector<std::size_t>& cur = segments[seg_id];
+                if (cur.empty()) return false;
+                return line_edge(cur.back(), true, target) && compare_points(target, base) != 0;
+            }
             const std::vector<std::size_t>& next = segments[seg_id + 1];
             if (next.empty()) return false;
             if (!map_column(next.front(), col, target)) return false;
             target = present_line_start(next.front(), target);
             return true;
         }
+        // The first segment clamps: a backward move from it does not go
+        // to its start, it stays (measured: a@3 -> a@3).
         if (seg_id == 0) return false;
         const std::vector<std::size_t>& prev = segments[seg_id - 1];
         if (prev.empty()) return false;
@@ -2293,14 +2517,23 @@ inline void apply_modify(Realm& r, SelectionState& selection, RangeState* range,
     if (!focus.node) return;
     Ctx ctx(r, focus.node);
     if (!ctx.ok) return;
-    // left and right are visual: right steps forward in a left-to-right
-    // paragraph and backward in a right-to-left one, left the other way
-    // round (measured: Chromium moves in 466 of 504 left/right calls the
-    // Lander's smod page made, this engine in none before this mend).
+    // left and right, by granularity (Chromium 158,
+    // third_party/blink/.../selection_modifier.cc, and the matrix over
+    // nine granularities in the finding): character, word and
+    // lineboundary are visual — right steps forward in a left-to-right
+    // line and backward in a right-to-left one, left the other way
+    // round; sentence, line, paragraph, sentenceboundary,
+    // paragraphboundary and documentboundary take right as forward and
+    // left as backward whatever the direction is (Blink's branch with
+    // the TODO: "Implement all of the above?").
     bool fwd = dir == "forward";
     if (dir == "left" || dir == "right") {
         const bool right = dir == "right";
-        fwd = ctx.rtl_at(focus) ? !right : right;
+        if (gran == "character" || gran == "word" || gran == "lineboundary") {
+            fwd = ctx.rtl_at(focus) ? !right : right;
+        } else {
+            fwd = right;
+        }
     }
     Boundary target;
     if (type == "move" && gran == "character" && !range->collapsed()) {

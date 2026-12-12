@@ -1,0 +1,116 @@
+# Phase 1081 — `Selection.prototype.modify` moves over RTL runs and bidi lines
+
+**Finding:** [`docs/findings/1081-bidi-lines-had-no-source-pieces-and-left-right-mirrored-every-granularity.md`](../findings/1081-bidi-lines-had-no-source-pieces-and-left-right-mirrored-every-granularity.md)
+
+Phase 1064 implemented `Selection.prototype.modify` and mended the
+visual `left`/`right` pair and `paragraphboundary`, leaving row 935 open
+for the two gap families its finding named:
+
+1. In a `dir="rtl"` paragraph, Chromium 158 mirrors `left` and `right`
+   on `character`, `word` and `lineboundary`, and keeps `right` as
+   `forward` and `left` as `backward` on `sentence`, `line`,
+   `paragraph`, `sentenceboundary`, `paragraphboundary` and
+   `documentboundary`; Phase 1064 mirrored all nine.
+2. Whenever `apply_bidi_to_line` rewrote a line containing an odd bidi
+   level (any Hebrew or Arabic run, whether in `dir="rtl"` or in an LTR
+   paragraph), `Ctx::build_text_info` could not match the reordered and
+   reversed visual fragments back onto the DOM text node, leaving zero
+   line pieces so `word`, `sentence`, `sentenceboundary`, `line`,
+   `lineboundary`, `paragraph` and `paragraphboundary` did not move at
+   all over RTL-script runs.
+
+On `<p id="q1">one two three. Four five</p><p id="q4" dir="rtl">אבג דהו abc</p><p id="q7">אבג דהו</p>`,
+against Chromium 158 (`tools/watch/chrome.sh`):
+
+| call (after `s.collapse(...)`) | Chromium 158 | `main` (`96dec67b`) |
+| :--- | :--- | :--- |
+| `q4@2`, `modify('move', 'right', 'word')` | `q4@0` | `q4@2` (no pieces) |
+| `q4@2`, `modify('move', 'left', 'word')` | `q4@3` | `q4@2` (no pieces) |
+| `q4@2`, `modify('move', 'right', 'lineboundary')` | `q4@0` | `q4@2` (no pieces) |
+| `q4@2`, `modify('move', 'left', 'lineboundary')` | `q4@11` | `q4@2` (no pieces) |
+| `q4@2`, `modify('move', 'right', 'sentence')` | `q4@11` | `q4@2` (mirrored + no pieces) |
+| `q4@2`, `modify('move', 'right', 'paragraphboundary')` | `q4@11` | `q4@2` (mirrored + no pieces) |
+| `q7@2`, `modify('move', 'right', 'word')` | `q7@3` | `q7@2` (no pieces) |
+| `q7@2`, `modify('move', 'left', 'line')` | `q4@11` | `q7@2` (no pieces) |
+
+## What changed
+
+- **`include/litebird/layout/LayoutBox.hpp`, `src/layout/LayoutBox.cpp`
+  — `FragmentSource` and `LineBox::sources`.** When
+  `apply_bidi_to_line_impl` rewrites a line into visual order, it
+  populates `line.sources` parallel to `line.fragments` with each visual
+  piece's `FragmentSource` (`source.text` in logical order,
+  `source_fragment` index, and `[logical_first, logical_last)` in code
+  points). Plain LTR lines return before `apply_bidi_to_line_impl`
+  touches `line.sources`, leaving it empty, and keeping the record on
+  `LineBox` preserves `static_assert(sizeof(InlineFragment) < 128)`.
+- **`src/js/DomTraversalBindings.cpp` — granularity-split `left`/`right`
+  in `apply_modify`.** Mirrors by `ctx.rtl_at(focus)` on `character`,
+  `word` and `lineboundary`; resolves `right` to `forward` and `left` to
+  `backward` on `sentence`, `line`, `paragraph`, `sentenceboundary`,
+  `paragraphboundary` and `documentboundary`, matching Blink's
+  `selection_modifier.cc` for both `move` and `extend`.
+- **`src/js/DomTraversalBindings.cpp` — bidi piece mapping and visual
+  geometry in `Ctx`.**
+  - `build_text_info` groups a rewritten line's fragments by
+    `source_fragment` ascending, runs `match_frag` once per source
+    fragment against the node's UTF-16 units, converts each piece's
+    code-point slice via `utf16_offset` in logical order (so
+    `pieces.back()` remains logically last for `line_ends_with_br`), and
+    tags each `Piece` with its visual fragment index `fi` so a source
+    fragment split across several bidi runs (`"אבג123דהו"`) keeps
+    distinct slices;
+  - `caret_x` and `line_points` place boundaries on a rewritten line
+    from `frag.rect.x`, measuring the logical tail `[o, end)` when
+    `frag.is_rtl_visual` and `[begin, o)` otherwise;
+  - `line_edge` picks the logical first or last boundary on the line via
+    `compare_points` (visual `x` order is reversed on RTL lines),
+    `lineboundary` keeps raw `text@0` like `paragraphboundary`, and
+    `paragraph` forward on the last segment lands on its logical end
+    while backward on the first segment clamps;
+  - `map_column` clamps columns outside `[min_x, max_x]` to the logical
+    edge on that side (an LTR line's start on the left and end on the
+    right, an RTL line's end on the left and start on the right —
+    `q1`/`q7` → `q4@11`, and past a mixed-LTR line's right edge onto its
+    logical end) and restricts in-span matching to the fragment under
+    the column;
+  - `class_of_cluster` consults Unicode `Alphabetic` and
+    `Decimal_Number` ranges (`RegExpUnicodeTables.hpp`) so uncased
+    scripts join word runs (`"אבג123דהו"` and
+    `<span>אבג</span><b>abc</b><span>דהו</span>` are each one word), and
+    `next_raw` / `prev_raw` step across shared inline-sibling boundaries
+    without stalling at `a@3` / `b@0`.
+
+## What the suite pins
+
+[`tests/suites/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.cpp`](../../tests/suites/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.cpp)
+pins 66 assertions verified against Chromium 158: the `left`/`right`
+split across all nine granularities in `dir="rtl"` (`move` and
+`extend`), Hebrew runs in an LTR paragraph (`q7`), split-fragment
+mixed-bidi words (`"אבג123דהו"` in `dir="rtl"` and LTR), inline-sibling
+mixed-bidi word and character steps, multi-line `<br>` RTL `line`
+navigation, and cross-direction out-of-span column clamping.
+
+## How it was verified
+
+- **Chromium 158 differential probes** (`tools/watch/chrome.sh`, kept in
+  `/tmp`): 90 `move` rows and 180 `extend` rows on `q4` across all nine
+  granularities, 42 rows on `q7` (Hebrew in LTR, including cross-block
+  clamping onto `q4`), and 223 rows on split-fragment `"אבג123דהו"`,
+  inline-sibling `<span>אבג</span><b>abc</b><span>דהו</span>` and
+  `dir="rtl"` Latin — **535/535 rows match Chromium 158 (0 diffs)**.
+- **The suite alone:**
+  `make -j2 suite SUITE=selection_modify_moves_over_rtl_runs_and_bidi_lines`
+  prints `one_suite: 1 suite(s) passed, each alone`.
+- **Plain-build targets and document checks** on the merge with `main`
+  (`96dec67b`): `make -j2 test` (988 suites, 114 cross-origin checks),
+  `make conformance` (1973/1973), `make js-conformance` (1154/1158),
+  `make dom-conformance` (678/678), `make url-conformance` (1188/1188),
+  `make xml-conformance` (1718/1718), `make wpt` (9570/9824 in 190
+  files, 254 fail as listed), `make diff-trees` (4 × 1500, 0 differ),
+  `make security-worker` (17/0), `make check-numbers`,
+  `python3 tools/ci/check_suites.py`, and
+  `python3 tools/ci/check_docs.py --base origin/main` all clean; plus
+  `make -j2 asan-suite SUITE=tests/suites/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.cpp`
+  after the push.
+- **Still open:** nothing from row 935; the row is struck through.

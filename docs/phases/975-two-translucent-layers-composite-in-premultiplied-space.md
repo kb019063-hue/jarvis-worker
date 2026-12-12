@@ -534,3 +534,33 @@ rather than a rule to apply.
 mended, 56 LOST. The sandbox has no reference browser, so none of the constants
 above could be confirmed against Chromium here; they are read from the landing
 session's own rows.
+
+### Settled: the constant stands, and round nine's 32 was not free
+
+The question above is answered by this phase's own findings note,
+`docs/findings/975-the-reference-that-changed-its-mind.md`, which records how
+`114,68,47,49` was measured: **a fresh canvas per case**, after the phase had
+already learned that Chromium changes its answer on the third draw. The note
+puts the premultiplied model at 70 of 70 exact on that fresh canvas, zero delta.
+
+That makes the two measurements comparable, and it settles the float sum:
+
+| model | case 0, fresh canvas | |
+| :--- | :--- | :--- |
+| byte split, two bytes (shipped) | `114,68,47,49` | Chromium |
+| float sum, round once (round nine) | `114,68,52,49` | **the straight-alpha bug this phase exists to fix** |
+
+The float sum does not merely disagree with a constant, it reproduces the exact
+wrong answer — `68,52` — that finding 975 was written about. Round nine's
+LOST 32 was therefore not a free gain: it bought 24 lines on the H page by
+putting back a defect the phase has a measured, documented reason to keep out.
+The revert was right.
+
+So the remaining 56 are **not** reachable by choosing between the two roundings,
+and the output-alpha line observed in both tables above is not a threshold the
+engine can act on by switching models. The browser is carrying a wider
+intermediate than either model reproduces, and the two-byte split is the closer
+approximation below the line while the float is closer above it — which is why
+each dial preferred a different model at a different alpha. Reproducing that
+needs a wider store or a deferred rounding, not a choice between two 8-bit
+paths. That is a design change, and it is where this branch stops.

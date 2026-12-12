@@ -1364,7 +1364,8 @@ uint32_t classify_codepoint_script(uint32_t cp) {
     return kTagCommon;
 }
 
-std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps) {
+std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps,
+                                                uint32_t script_context = 0u) {
     const std::size_t n = cps.size();
     std::vector<uint32_t> out(n, kTagLatn);
     if (n == 0) return out;
@@ -1372,15 +1373,27 @@ std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps
     for (std::size_t i = 0; i < n; ++i) {
         out[i] = classify_codepoint_script(cps[i]);
     }
-    // Attach Inherited (combining marks, ZWJ/ZWNJ) to preceding strong/common script.
+    // Attach Inherited (combining marks, ZWJ/ZWNJ, CGJ, variation selectors)
+    // to the active strong script, skipping Common spans (spaces, digits,
+    // punctuation, U+FFFC) and honoring caller script context before looking
+    // forward to the first strong script in this run.
+    uint32_t active_strong =
+        (script_context != kTagCommon && script_context != kTagInherited &&
+         script_context != kTagZzzz) ? script_context : 0u;
     for (std::size_t i = 0; i < n; ++i) {
         if (out[i] == kTagInherited) {
-            if (i > 0) out[i] = out[i - 1];
-            else {
+            if (active_strong != 0u) {
+                out[i] = active_strong;
+            } else {
                 std::size_t k = i + 1;
-                while (k < n && out[k] == kTagInherited) ++k;
+                while (k < n && (out[k] == kTagInherited || out[k] == kTagCommon ||
+                                 out[k] == kTagZzzz)) {
+                    ++k;
+                }
                 out[i] = (k < n) ? out[k] : kTagLatn;
             }
+        } else if (out[i] != kTagCommon && out[i] != kTagZzzz) {
+            active_strong = out[i];
         }
     }
     // Resolve Common spans: spaces/punctuation bounded by identical strong scripts
@@ -3506,7 +3519,7 @@ bool TrueTypeFont::apply_gpos_lookup_at(uint16_t lookup_index,
 
 std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     const std::vector<uint32_t>& original, bool kerning, bool visual_rtl,
-    uint8_t ligature_flags) const {
+    uint8_t ligature_flags, std::span<const uint32_t> pre_itemized_scripts) const {
     std::vector<PositionedGlyph> result;
     if (!m_loaded || original.empty()) return result;
 
@@ -3827,7 +3840,14 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         return false;
     };
 
-    const auto original_scripts = itemize_codepoint_scripts(original);
+    const std::vector<uint32_t> computed_scripts =
+        (pre_itemized_scripts.size() == original.size())
+            ? std::vector<uint32_t>{}
+            : itemize_codepoint_scripts(original);
+    const std::span<const uint32_t> original_scripts =
+        (pre_itemized_scripts.size() == original.size())
+            ? pre_itemized_scripts
+            : std::span<const uint32_t>(computed_scripts);
 
     // HarfBuzz `hb_set_unicode_props` + `hb_form_clusters`
     // (`HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES`, `hb-ot-shape.cc:295-408`):
@@ -6792,12 +6812,32 @@ bool FontRenderer::font_kerning(std::string_view css_family, int font_weight, bo
     return face && face->has_kerning();
 }
 
+uint32_t FontRenderer::classify_codepoint_script(uint32_t codepoint) {
+    return litebird::classify_codepoint_script(codepoint);
+}
+
+std::pair<uint32_t, uint32_t> FontRenderer::strong_script_endpoints(std::string_view utf8_text) {
+    uint32_t first = 0u;
+    uint32_t last = 0u;
+    std::size_t pos = 0u;
+    while (pos < utf8_text.size()) {
+        const uint32_t cp = next_utf8_codepoint(utf8_text, pos);
+        const uint32_t sc = litebird::classify_codepoint_script(cp);
+        if (sc != kTagCommon && sc != kTagInherited && sc != kTagZzzz) {
+            if (first == 0u) first = sc;
+            last = sc;
+        }
+    }
+    return {first, last};
+}
+
 std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view utf8_text,
                                                                 float font_size, int font_weight,
                                                                 int family_id, bool italic,
                                                                 bool kerning, bool visual_rtl,
                                                                 bool pre_reversed, int width_class,
-                                                                uint8_t ligature_flags) const {
+                                                                uint8_t ligature_flags,
+                                                                uint32_t script_context) const {
     std::vector<ShapedGlyph> out;
     if (utf8_text.empty()) return out;
 
@@ -6816,7 +6856,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         std::reverse(cps.begin(), cps.end());
         std::reverse(cp_byte_offsets.begin(), cp_byte_offsets.end());
     }
-    const std::vector<uint32_t> scripts = itemize_codepoint_scripts(cps);
+    const std::vector<uint32_t> scripts = itemize_codepoint_scripts(cps, script_context);
 
     struct FaceRun {
         const TrueTypeFont* face{nullptr};
@@ -6825,6 +6865,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         bool is_rtl{false};
         bool has_devanagari{false};
         std::vector<uint32_t> cps;
+        std::vector<uint32_t> scripts;
         std::vector<uint32_t> byte_offsets;
         std::vector<ShapedGlyph> glyphs;
     };
@@ -7007,8 +7048,9 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             cur_shear = shear;
             cur_rtl = rtl;
         }
-        if (sc == kTagDev2 && classify_codepoint_script(cp) == kTagDev2) runs.back().has_devanagari = true;
+        if (sc == kTagDev2 && litebird::classify_codepoint_script(cp) == kTagDev2) runs.back().has_devanagari = true;
         runs.back().cps.push_back(matched_composite ? matched_composite : cp);
+        runs.back().scripts.push_back(sc);
         runs.back().byte_offsets.push_back(cp_byte_offsets[k]);
         prev_script = sc;
         // Step 1.2 uses the supported canonical glyph, not unsupported
@@ -7038,18 +7080,24 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 c = ce;
             }
             std::vector<uint32_t> rev_cps;
+            std::vector<uint32_t> rev_scripts;
             std::vector<uint32_t> rev_offs;
             rev_cps.reserve(fr.cps.size());
+            rev_scripts.reserve(fr.scripts.size());
             rev_offs.reserve(fr.byte_offsets.size());
             for (auto it = clusters.rbegin(); it != clusters.rend(); ++it) {
                 rev_cps.insert(rev_cps.end(),
                                fr.cps.begin() + static_cast<std::ptrdiff_t>(it->first),
                                fr.cps.begin() + static_cast<std::ptrdiff_t>(it->second));
+                rev_scripts.insert(rev_scripts.end(),
+                                   fr.scripts.begin() + static_cast<std::ptrdiff_t>(it->first),
+                                   fr.scripts.begin() + static_cast<std::ptrdiff_t>(it->second));
                 rev_offs.insert(rev_offs.end(),
                                 fr.byte_offsets.begin() + static_cast<std::ptrdiff_t>(it->first),
                                 fr.byte_offsets.begin() + static_cast<std::ptrdiff_t>(it->second));
             }
             fr.cps = std::move(rev_cps);
+            fr.scripts = std::move(rev_scripts);
             fr.byte_offsets = std::move(rev_offs);
         }
         const bool face_visual_rtl = visual_rtl && (!pre_reversed || fr.is_rtl);
@@ -7057,7 +7105,8 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             const float upem = static_cast<float>(fr.face->units_per_em());
             const float scale = (upem > 0.0f) ? (font_size / upem) : 0.0f;
             const std::vector<TrueTypeFont::PositionedGlyph> positioned =
-                fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags);
+                fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags,
+                                      fr.scripts);
             fr.glyphs.reserve(positioned.size());
             for (const TrueTypeFont::PositionedGlyph& pg : positioned) {
                 ShapedGlyph shaped;
@@ -7142,10 +7191,11 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                bool visual_rtl,
                                                                bool pre_reversed,
                                                                int width_class,
-                                                               uint8_t ligature_flags) const {
+                                                               uint8_t ligature_flags,
+                                                               uint32_t script_context) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                      visual_rtl, pre_reversed, width_class, ligature_flags);
+                      visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -7195,12 +7245,12 @@ float FontRenderer::advance_in_family(uint32_t codepoint, float font_size, int f
 float FontRenderer::measure_text(std::string_view utf8_text, float font_size, int font_weight,
                                  std::string_view css_family, bool italic, bool kerning,
                                  int width_class, bool visual_rtl, bool pre_reversed,
-                                 uint8_t ligature_flags) {
+                                 uint8_t ligature_flags, uint32_t script_context) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed, width_class, ligature_flags);
+                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
     float total = 0.0f;
     for (const ShapedGlyph& sg : shaped) {
         total += sg.advance;
@@ -7251,7 +7301,8 @@ void FontRenderer::draw_text(
     bool visual_rtl,
     bool pre_reversed,
     int width_class,
-    uint8_t ligature_flags
+    uint8_t ligature_flags,
+    uint32_t script_context
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -7288,7 +7339,7 @@ void FontRenderer::draw_text(
     // ink agree to the pixel.
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed, width_class, ligature_flags);
+                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
         const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight);
         if (g.width > 0 && g.height > 0) {

@@ -493,6 +493,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
     bool line_has_content = false;
     bool pending_collapsed_space = false;
     float pending_space_width = 0.0f;
+    uint32_t active_strong_script = 0u;
 
     auto finish_line = [&] {
         widest_line = std::max(widest_line, line_width);
@@ -529,9 +530,14 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
             if (pending_collapsed_space && line_has_content) line_width += pending_space_width;
             pending_collapsed_space = false;
             pending_space_width = 0.0f;
+            const auto [first_s, last_s] = FontRenderer::strong_script_endpoints(word);
+            const uint32_t ctx = active_strong_script != 0u
+                ? active_strong_script
+                : (first_s != 0u ? 0u : FontRenderer::kDfltScriptTag);
             line_width += font.measure_text(word, style.font_size, style.font_weight,
                                             style.font_family, italic, kerning, 5, true, false,
-                                            style.ligature_flags());
+                                            style.ligature_flags(), ctx);
+            if (last_s != 0u) active_strong_script = last_s;
             line_has_content = true;
             word.clear();
         };
@@ -659,6 +665,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
             if (!child || child->style->is_out_of_flow() || child->style->is_floated()) continue;
             if (child->style->is_block_level() && !child->style->is_inline_block()) {
                 finish_line();
+                active_strong_script = 0u;
                 widest_line = std::max(
                     widest_line,
                     max_content_width(*child, 0.0f) +

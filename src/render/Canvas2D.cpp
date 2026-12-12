@@ -921,12 +921,12 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
         }
 
         auto shape_canvas_run = [&](std::size_t cp0, std::size_t cp1, uint32_t b0, uint32_t b1,
-                                  bool vis_rtl) -> std::vector<FontRenderer::ShapedGlyph> {
+                                  bool vis_rtl, uint32_t script_ctx) -> std::vector<FontRenderer::ShapedGlyph> {
             if (!vis_rtl) {
                 const std::string_view slice(text.data() + b0, b1 - b0);
                 return FontRenderer::instance().shape_text(
                     slice, size_px, parsed.weight, parsed.family, italic, kern, false, false,
-                    width_class);
+                    width_class, TrueTypeFont::kLigNormal, script_ctx);
             }
             // Bidi odd-level runs pass codepoints in visual (reversed) order with
             // `pre_reversed=true` so FontRenderer restores logical order for RTL
@@ -938,12 +938,32 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
                 rev.append(text.data() + byte_starts[ci], byte_ends[ci] - byte_starts[ci]);
             }
             return FontRenderer::instance().shape_text(
-                rev, size_px, parsed.weight, parsed.family, italic, kern, true, true, width_class);
+                rev, size_px, parsed.weight, parsed.family, italic, kern, true, true, width_class,
+                TrueTypeFont::kLigNormal, script_ctx);
+        };
+
+        auto run_script_context = [&](std::size_t cp0, std::size_t cp1) -> uint32_t {
+            for (std::size_t k = cp0; k-- > 0;) {
+                const uint32_t sc = FontRenderer::classify_codepoint_script(cps[k]);
+                if (FontRenderer::is_strong_script_tag(sc)) return sc;
+            }
+            for (std::size_t k = cp0; k < cp1; ++k) {
+                const uint32_t sc = FontRenderer::classify_codepoint_script(cps[k]);
+                if (FontRenderer::is_strong_script_tag(sc)) return 0u;
+            }
+            for (std::size_t k = cp1; k < cps.size(); ++k) {
+                const uint32_t sc = FontRenderer::classify_codepoint_script(cps[k]);
+                if (FontRenderer::is_strong_script_tag(sc)) return sc;
+            }
+            // Isolated default-ignorables with no strong script anywhere in the
+            // draw call must shape under OpenType `DFLT`, not synthesize `latn`.
+            return FontRenderer::kDfltScriptTag;
         };
 
         if (runs.size() == 1u && runs[0].start_cp == 0u && runs[0].end_cp == cps.size()) {
             const bool vis_rtl = (runs[0].level % 2 == 1);
-            return shape_canvas_run(0u, cps.size(), 0u, static_cast<uint32_t>(text.size()), vis_rtl);
+            return shape_canvas_run(0u, cps.size(), 0u, static_cast<uint32_t>(text.size()), vis_rtl,
+                                    run_script_context(0u, cps.size()));
         }
 
         std::vector<FontRenderer::ShapedGlyph> combined;
@@ -951,8 +971,9 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
             const uint32_t b0 = byte_starts[r.start_cp];
             const uint32_t b1 = byte_ends[r.end_cp - 1u];
             const bool vis_rtl = (r.level % 2 == 1);
+            const uint32_t ctx = run_script_context(r.start_cp, r.end_cp);
             std::vector<FontRenderer::ShapedGlyph> part =
-                shape_canvas_run(r.start_cp, r.end_cp, b0, b1, vis_rtl);
+                shape_canvas_run(r.start_cp, r.end_cp, b0, b1, vis_rtl, ctx);
             for (FontRenderer::ShapedGlyph& sg : part) {
                 if (!vis_rtl) sg.cluster += b0;
                 else sg.cluster = b0;

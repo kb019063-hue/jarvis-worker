@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <cstdint>
 #include "litebird/dom/Node.hpp"
 #include "litebird/css/StyleResolver.hpp"
 #include "litebird/layout/Dimensions.hpp"
@@ -73,6 +74,9 @@ struct InlineFragment {
     bool is_space{false};
     bool preserve_space{false};     // Preserved whitespace or inline margin/padding advance (not stripped)
     bool is_rtl_visual{false};      // True when `apply_bidi_to_line` rewrote an odd-level run visually
+    /// Inherited script context propagated from the enclosing inline formatting
+    /// context (`0` = none, `kDfltScriptTag` = `DFLT`, or an OpenType script tag).
+    uint32_t script_context{0};
 };
 
 struct LineBox {

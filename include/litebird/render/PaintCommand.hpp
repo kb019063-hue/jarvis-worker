@@ -118,6 +118,9 @@ struct DrawTextCommand {
     /// left-to-right order (mirrored and reversed); `FontRenderer` restores
     /// logical order for OpenType shaping before reordering clusters visually.
     bool is_rtl_visual{false};
+    /// Inherited OpenType script context propagated from the inline formatting
+    /// context (`0` = none, `DFLT`, or a strong OpenType script tag).
+    uint32_t script_context{0};
 };
 
 struct DrawImageCommand {

@@ -188,7 +188,7 @@ phase had introduced and two rules the suite never asked:
                        differ   mended   LOST
 main (53da8c9)         8,404      —        —
 #1006, before          7,156    1,348      100
-#1006, after           2,123    6,283        2
+#1006, after           2,119    6,286        1
 ```
 
 - **A floated image with no declared height was 0 high.** Every `<img>` is an
@@ -222,10 +222,13 @@ because the working tree's numbers being right says nothing about the branch's.
 
 ## Still open
 
-Two of Lander's 12,721 answers, and they are one rule:
+One of Lander's 12,721 answers, and Lander's return of 11 December had it in
+his table of eighteen. **A share of an indefinite basis, inside an
+inline-block**: `width: 10px; min-width: 50%`. The table cell's `width: 100%`
+that shared the row is mended — a share of an indefinite basis is `auto`
+(CSS Sizing §5.2), so the picture keeps its own 40 by 20.
 
-- **A share of an indefinite basis.** `width: 100%` in a table cell, and
-  `width: 10px; min-width: 50%` inside an inline-block. The width the share is
+- **A share of an indefinite basis.** `width: 10px; min-width: 50%` inside an inline-block. The width the share is
   of is the width the container settles on, and it settles on it from the
   picture — so this is a two-pass question that one pass of
   `max_content_width` cannot answer. Passing the containing width down to it

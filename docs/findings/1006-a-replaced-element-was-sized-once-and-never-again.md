@@ -123,10 +123,13 @@ into the style; now that the style says `auto`, the box type has to be asked.
 
 ## Still open
 
-Two answers of Lander's 12,721, listed on #1006 with their shapes, and they
-are one rule: a **share of an indefinite basis** — a table cell's `width: 100%`
-and `min-width: 50%` inside an inline-block. The share is a two-pass question
-that one pass of `max_content_width` cannot answer. The float that shared that
+One answer of Lander's 12,721: a **share of an indefinite basis**,
+`min-width: 50%` inside an inline-block. The table cell's `width: 100%` is
+mended — a share of an indefinite basis is `auto` (CSS Sizing §5.2) and the
+picture keeps its own size. The inline-block's is the two-pass question: the
+box has no settled width when it collects its items (it is measured by the
+line its parent is laying out), so the share resolves against the containing
+width and the picture comes out at the wrong size before any settle exists. The float that shared that
 shape is mended, by the baseline rule below rather than by the share.
 
 A replaced element's baseline is the bottom of its **margin** box (§10.8.1).

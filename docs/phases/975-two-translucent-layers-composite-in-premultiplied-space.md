@@ -496,3 +496,41 @@ the float sum is right, and LOST 32 is free. This sandbox has no reference
 browser (`tools/watch/chrome.sh` reports none), so it cannot be settled here.
 The branch is left at round seven's arithmetic, which is what the landing
 session measured: 1,455 right, 409 mended, 56 LOST.
+
+### The grouping, seen from the clip side
+
+The same split shows up a second way, from the clip's coverage rather than the
+blend, which is why it is worth writing down: two independent dials land on the
+same line.
+
+A diagonal clip edge through a pixel is an exact half by geometry — the triangle
+`0,0 8,0 0,8` cuts the pixels `3,4`, `4,3` and `0,7` at precisely 0.5 — and the
+engine gives it a mask of 128. Chromium's answers are not what a mask of 128
+produces. Taking that mask as 127 instead answers three of the five clip rows
+exactly and none of the others wrongly:
+
+| clip row | output alpha | mask 127 | mask 128 | Chromium |
+| :--- | ---: | :--- | :--- | :--- |
+| `rgba(200,100,50,0.5)`, `globalAlpha` 0.5 | 144 | **198,99,50,144** | 200,99,51,144 | **198,99,50,144** |
+| `rgba(255,0,0,0.25)` | 144 | **211,78,39,144** | 213,76,39,144 | **211,78,39,144** |
+| `rgba(200,100,50,0.5)`, `globalAlpha` 0.75 | 152 | 198,99,50,152 | **200,101,50,152** | **200,101,50,152** |
+
+The two rows that want 127 have an output alpha of 144; the row that wants 128
+has 152. That is the same shape as the blend table above, where 49 wanted the
+two-byte split and 176 wanted the float. **Both dials move together with the
+output alpha**, which is why neither is a coverage bug and neither is a rounding
+bug on its own: the engine's error is that it rounds into 8 bits before it knows
+the output alpha, and a browser that keeps more precision holds the fraction
+until the end.
+
+**The rule this suggests, for whoever can measure it:** carry the clip coverage
+*and* the blend as exact floats, do the lerp, and round exactly once at the end —
+but keep the two-byte split as a lower bound, and take whichever of the two is
+nearer the unrounded result. That is a guess fitted to five rows, not a
+measurement, and it is written here as the hypothesis the next round should test
+rather than a rule to apply.
+
+**Unchanged:** the branch is at round seven's arithmetic, 1,455 right, 409
+mended, 56 LOST. The sandbox has no reference browser, so none of the constants
+above could be confirmed against Chromium here; they are read from the landing
+session's own rows.

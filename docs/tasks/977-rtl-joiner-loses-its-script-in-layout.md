@@ -12,7 +12,7 @@ strong script exists in the formatting context/canvas call) through
 `977-check-ignorable-render.py --diagnostic-fragments` improves **0/10 → 10/10**,
 `977-check-ignorable-render.py` passes **516/516**, `977-check-browser-ink.py`
 passes **526/526** (`0 wrong, 0 LOST` against Chromium `158.0.0`), `make test`
-passes **987/987** suites + **114/114** cross-origin checks, and `tests/suites/1083-rtl-joiner-script-in-layout-fragment.cpp`
+passes **988/988** suites + **114/114** cross-origin checks, and `tests/suites/1083-rtl-joiner-script-in-layout-fragment.cpp`
 verifies all paths under release and ASan/UBSan.
 
 Previously on `main`, layout could shape a trailing ZWJ separately from its strong

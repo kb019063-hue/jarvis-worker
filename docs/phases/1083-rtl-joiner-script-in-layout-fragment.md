@@ -85,7 +85,7 @@ Three related gaps surfaced alongside fragment splitting:
 
 ## Verification
 
-- `make test`: **987 / 987** engine test suites + **114 / 114** cross-origin checks pass (`0` failures).
+- `make test`: **988 / 988** engine test suites + **114 / 114** cross-origin checks pass (`0` failures).
 - ASan + UBSan (`build-asan/test_suite`, `ASAN_OPTIONS=detect_leaks=0`):
   `1083-rtl-joiner-script-in-layout-fragment`, `977`, `1035`, `890`, `912`, `927`,
   `854`, `863`, `871`, `476`, `501`, `canvas_measure_text_arguments_alignment_and_baseline_metrics`,

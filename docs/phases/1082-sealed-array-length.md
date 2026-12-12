@@ -30,7 +30,8 @@ space and time in that length. No prototype properties count as own indices.
   271 to zero, none lost. `1082-length-matrix` has 15,876 lines, 1,534 to
   364 differences, 1,170 mended, none lost; `1082-length-descriptors` has
   576, 132 to zero, none lost; `1082-length-sparse` has 60, 60 to zero,
-  none lost. Node agrees with Chromium on every answer. Previous phase 1069's
+  none lost. `1082-length-coercion` has 264 answers, 50 to zero, none lost.
+  Node agrees with Chromium on every answer. Previous phase 1069's
   three controls ask 4,524 answers, 64 mended and none lost.
 
 ## Still open
@@ -39,3 +40,20 @@ Other array-method and sparse-length faults in the neighbour matrix remain;
 this change does not change species, `Proxy`, or general array-object
 semantics. The assignment path's unrelated, pre-existing error messages remain
 separately claimed by #1073.
+
+A test262 differential ran 1,876 tests across Array length and methods,
+`Object.defineProperty`, `Reflect.defineProperty`, `Object.seal` and
+assignment (`python3 tools/conformance/run_test262.py --jobs 2 --binary
+before=/tmp/1082-watch/pm/litebird --binary after=build/litebird
+built-ins/Array/length built-ins/Array/prototype/pop
+built-ins/Array/prototype/shift built-ins/Array/prototype/splice
+built-ins/Object/defineProperty built-ins/Reflect/defineProperty
+built-ins/Object/seal language/expressions/assignment`): 1,850 passed on
+both binaries, none lost.
+
+Local verification passed: the focused ASan/UBSan suite, all 987 engine
+suites and 114 cross-origin checks, HTML/JS/DOM/URL/XML conformance, WPT
+(9,570/9,824; zero unlisted failures), tree/XML differentials, fuzz, and six
+CSSOM differential targets. The independent jsdom differential agrees on all
+2,000 focused answers (`tools/conformance/compare_with_jsdom.py` with the
+`1082-array-length` HTML and JS paths).

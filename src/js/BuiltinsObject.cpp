@@ -2019,9 +2019,12 @@ void install_object_builtins(JsIntrinsics& realm) {
                 // now — a Proxy that answers differently twice — is not copied.
                 if (!from.has_own_property(key)) continue;
                 JsValue value = from.get_property(key);
-                // `Set(target, key, value, true)`: no silent failures.
+                // `Set(target, key, value, true)`: no silent failures. The
+                // sentence says which of [[Set]]'s five refusals it was, read
+                // off the target's chain the way Node reads it (finding 1073);
+                // a symbol key is spelled as the language spells it.
                 if (!target.set_property(key, value)) {
-                    js_throw_type_error("Cannot assign to read only property '" + key + "' of object");
+                    js_throw_type_error(target.set_refusal_text(key, key));
                 }
             }
         }

@@ -712,6 +712,8 @@ was when the last watch ended.
 | **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
 | | | | |
+| ~~**A refused property write says the same thing whatever refused it, and leaves the object out of it**~~ **Done in Phase 1073** ([phase](docs/phases/1073-a-refused-write-says-why.md), [finding](docs/findings/1073-a-refusal-said-the-same-thing-four-ways.md)) ([task](docs/tasks/1073-a-refused-write-says-why.md)) | | | |
+| | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
 | **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |

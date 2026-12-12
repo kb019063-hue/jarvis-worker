@@ -684,6 +684,24 @@ void set_length_or_throw(JsValue object, size_t length) {
     }
 }
 
+/// Leave `length` where a dense branch leaves the elements.
+///
+/// An array's `length` is its element count until a write makes it an entry
+/// of the property map (Phase 288: `a.length = 5` on `[1]`, which holds no
+/// place past the first). A write at the index that length names grows the
+/// vector up to the entry, and the entry stays beside it: `dense_path` sees
+/// as many elements as the length says and takes the dense branch, which
+/// changes the vector and never writes `length`. `push`, `pop`, `shift` and
+/// `unshift` call this at the end of that branch, for the write the
+/// standard's path makes last, Set(O, "length", n); it leaves no entry
+/// behind when the count is the length again. An array with no entry — nearly
+/// every array — is asked one question and nothing is written.
+void leave_length_as_element_count(const JsValue& array) {
+    const JsObject* cell = array.object_val;
+    if (cell == nullptr || cell->properties.find("length") == cell->properties.end()) return;
+    set_length_or_throw(array, elements_of(array).size());
+}
+
 /// True when a loop over the places of `object` may visit only the places
 /// that are there, in the order the standard's loop visits them, instead of
 /// asking about every index up to the length.
@@ -1591,6 +1609,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         const size_t start = elements.size();
         elements.insert(elements.end(), args.begin(), args.end());
         for (size_t i = start; i < elements.size(); ++i) array.clear_array_hole(i);
+        leave_length_as_element_count(array);
         return JsValue::make_number(static_cast<double>(elements.size()));
     });
     js_define_method(ap, "pop", 0, [](Args) {
@@ -1616,6 +1635,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         if (!array.is_array_hole(last_index)) {
             JsValue last = std::move(elements.back());
             elements.pop_back();
+            leave_length_as_element_count(array);
             return last;
         }
         JsValue last = js_array_get(array, last_index);
@@ -1632,6 +1652,7 @@ void install_array_builtins(JsIntrinsics& realm) {
                 }
             }
             elements.pop_back();
+            leave_length_as_element_count(array);
         }
         return last;
     });
@@ -1676,6 +1697,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         if (elements.empty()) return first;       // a getter emptied the array
         elements.erase(elements.begin());
         if (array.object_val->array_holes) array.object_val->array_holes->shift(0, -1);
+        leave_length_as_element_count(array);
         return first;
     });
     js_define_method(ap, "unshift", 1, [](Args args) {
@@ -1731,6 +1753,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         }
         elements.insert(elements.begin(), args.begin(), args.end());
         for (size_t i = 0; i < args.size(); ++i) array.clear_array_hole(i);
+        leave_length_as_element_count(array);
         return JsValue::make_number(static_cast<double>(elements.size()));
     });
 

@@ -62,10 +62,56 @@ each class naming its own dictionary, measured on `Event`, `MouseEvent`,
 in the tree quoted either, and both are written in the one function this phase
 was already in, so they are mended here.
 
-**The measure.** 34 lines, both browsers, one script, identical: `tests/suites/
+**The mend the landing session's `mport` page asked for.** Sitting this pull
+request on a page of its own (1151 lines), the landing session lost two lines of
+1151, both one case — `new MessageEvent('m', {source: frame.contentWindow})` is
+made in the browser, and `source` is the frame's window, and this engine threw —
+and then found a fault a page can stop the engine with:
+
+```js
+var n = 0, it = {};
+it[Symbol.iterator] = function () { return { next: function () { n++; return { done: false, value: 1 }; } }; };
+new MessageEvent('m', {ports: it});   // Chromium: TypeError after 1 next
+                                     // here, before the mend: nothing, for ever
+```
+
+- **A frame's window is a window.** The test knew this realm's own global object
+  only; `is_window` now asks the realm table (`live_realms()`) for every realm's,
+  so a frame's window is taken by `source` in the constructor and in
+  `initMessageEvent`, while `Object.create(window)` and a document are not.
+  `view` is a `Window?` and gets the same answer.
+- **The first value that is no port ends the reading.** `convert_ports` pulls one
+  value at a time (`IterationCursor`) and refuses it before asking for the next,
+  so an endless iterable is asked once, as in the browser, instead of being read
+  to its end and hanging the process.
+- **A member is branded by its interface.** `MessageEvent.prototype.ports.get
+  .call(new Event('x'))` answered `undefined` where the browser throws
+  `Illegal invocation`, and `MessageEvent.prototype.initMessageEvent.call(new
+  Event('x'), 'a')` filled in an `Event` where the browser throws. Both are
+  measured four ways: the brand comes before the argument count and before any
+  conversion. `CustomEvent.prototype.detail` read on a `UIEvent` is refused for
+  belonging to another interface even though a `UIEvent` has a `detail` of its
+  own.
+- **`source` has two noes, and they are not the same no.** An `Event` and a
+  `MessageChannel` are refused by `initMessageEvent` — neither is an event target
+  in this engine's prototype chains, which is where Chromium's own line falls too
+  (Blink's C++ `Event` and `MessageChannel` do not derive from `EventTarget`) —
+  while a `document`, an element and a `new EventTarget()` are taken there and
+  refused by the constructor as *neither a Window nor MessagePort*.
+
+The measure of the mend: `mport` 1151 lines, main 502 differing and 30 with this
+pull request, **LOST 0**; `init` 2940 lines, main 342 and 112, **LOST 0**.
+
+**The measure.** 52 lines, both browsers, one script, identical: `tests/suites/
 1076-a-messageevents-ports-is-a-frozen-array.cpp`.
 
 **Still open, and named so it is not mistaken for done:** the message event a
-worker dispatches makes a plain array of its own at `src/js/Worker.cpp:2689`; and
+worker dispatches makes a plain array of its own at `src/js/Worker.cpp:2689`;
 `require_args`'s sentence for a *method's* missing argument is still this
-engine's (finding 1061's task document says why it is a task of its own).
+engine's (finding 1061's task document says why it is a task of its own);
+`Illegal invocation` here names the interface it wanted and Chromium says only
+the two words; and of the 30 lines of `mport` that still differ, 26 are `Proxy`
+and `BroadcastChannel` not being defined at all, and four are one case where
+**the standard leads and the browser does not** — an array with its own
+`Symbol.iterator` given as `ports` yields that iterator's values in Web IDL, and
+Blink reads the array's elements instead.

@@ -1,25 +1,31 @@
 // Phase 1076, finding 1076: `MessageEvent.ports` is a `FrozenArray<MessagePort>`,
-// and its constructor converts `source` and `ports` as HTML §10.2.8 asks.
+// its constructor converts `source` and `ports` as HTML §10.2.8 asks, and the
+// mend the landing session's `mport` page asked for: a frame's window is a
+// window, an iterable given as `ports` is read only as far as its first value
+// that is no port, and a member asked of a receiver that is not its interface
+// is an `Illegal invocation`.
 //
-// The landing session's `init` page, slipping #1061, named this one: of 49
-// lines of `initMessageEvent` that still differed from Chromium 158, every one
-// was that the browser's `ports` array is **frozen** and the engine's was not,
-// on `main` and with #1061 alike. A page could write to the list the browser
-// hands it: `e.ports.push(…)` returned a length here and threw there.
+// The landing session's `init` page, slipping #1061, named the first of these:
+// of 49 lines of `initMessageEvent` that still differed from Chromium 158,
+// every one was that the browser's `ports` array is **frozen**. Its `mport`
+// page then lost two lines to a frame's window — "it is the source a page sees
+// most, a message from a frame" — and, separately, found that an iterable with
+// no end hung the engine where the browser calls `next` once.
 //
-// The 34 lines below are Chromium 158's, line for line: the same script printed
+// The 52 lines below are Chromium 158's, line for line: the same script printed
 // them through `tools/watch/chrome.sh` and through `build/litebird`, and the
 // two outputs were identical before this suite was written. They are the four
 // ways a `MessageEvent` is made (the constructor, the constructor given a list,
 // `document.createEvent`, `initMessageEvent`) read eleven ways each; the
-// constructor's `ports` refusals and its two `source` sentences; and the order
-// the dictionary is read in, which a page with two failing properties sees.
+// constructor's `ports` refusals and its two `source` sentences; the order the
+// dictionary is read in; and then the mend — a frame's window, an endless
+// iterable, and the brand of each member.
 //
-// Two of the sentences are shared by every event constructor and are fixed here
-// because this is the function that writes them: `Failed to construct 'X': 1
-// argument required, but only 0 present.` and `Failed to construct 'X': The
-// provided value is not of type 'XInit'.` — the last three lines ask a class
-// other than `MessageEvent` for each.
+// Two sentences are this engine's and not the browser's, both older than this
+// phase: the `Illegal invocation` says which interface it wanted
+// (`throw_illegal_invocation`, `DomBindings.cpp`) where Chromium says only
+// `Illegal invocation`, and a missing method argument is `require_args`'s
+// sentence. The lines that carry them print the error's name only.
 TEST(a_messageevents_ports_is_a_frozen_array) {
     using namespace litebird;
 
@@ -92,6 +98,42 @@ function OUT(s) { window.__r.lines.push(s); }
   o('Event: no arguments', function () { new Event(); });
   o('MouseEvent: init a number', function () { new MouseEvent('m', 5); });
   o('CustomEvent: init a number', function () { new CustomEvent('c', 5); });
+
+  // The mend (finding 1076, the landing session's mport page): a frame's window
+  // is a window, an iterable given as `ports` is read only as far as its first
+  // value that is no port, and a member asked of a receiver that is not its
+  // interface is an Illegal invocation.
+  var frame = document.createElement('iframe');
+  document.body.appendChild(frame);
+  try {
+    var from_frame = new MessageEvent('m', { source: frame.contentWindow });
+    OUT('ctor: source a frame window => ok | ' + (from_frame.source === frame.contentWindow ? 'the frame window' : 'other') + ' | ports ' + from_frame.ports.length + ' frozen ' + Object.isFrozen(from_frame.ports));
+  } catch (x) { OUT('ctor: source a frame window => ' + x.name); }
+  try {
+    var init_frame = document.createEvent('MessageEvent');
+    init_frame.initMessageEvent('n', false, false, 'd', '', '', frame.contentWindow, []);
+    OUT('initMessageEvent: a frame window as source => ok | ' + (init_frame.source === frame.contentWindow ? 'the frame window' : 'other'));
+  } catch (x) { OUT('initMessageEvent: a frame window as source => ' + x.name); }
+  var endless_next = 0, endless = {};
+  endless[Symbol.iterator] = function () { return { next: function () { endless_next++; return { done: false, value: 1 }; } }; };
+  try { new MessageEvent('m', { ports: endless }); OUT('ctor: an iterable with no end as ports => returned after ' + endless_next + ' next'); }
+  catch (x) { OUT('ctor: an iterable with no end as ports => threw ' + x.name + ' after ' + endless_next + ' next'); }
+  function brand(label, f) { try { f(); OUT(label + ' => ok'); } catch (x) { OUT(label + ' => ' + x.name); } }
+  brand('the ports getter on an Event', function () { Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'ports').get.call(new Event('x')); });
+  brand('the ports getter on a plain object', function () { Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'ports').get.call({}); });
+  brand('the detail getter on an Event', function () { Object.getOwnPropertyDescriptor(UIEvent.prototype, 'detail').get.call(new Event('x')); });
+  brand('the detail getter on a MouseEvent', function () { Object.getOwnPropertyDescriptor(UIEvent.prototype, 'detail').get.call(new MouseEvent('x', { detail: 3 })); });
+  brand('initMessageEvent on an Event', function () { MessageEvent.prototype.initMessageEvent.call(new Event('x'), 'a'); });
+  brand('initMessageEvent on an Event with no argument', function () { MessageEvent.prototype.initMessageEvent.call(new Event('x')); });
+  brand('initUIEvent on an Event', function () { UIEvent.prototype.initUIEvent.call(new Event('x'), 'a'); });
+  brand('initMouseEvent on a UIEvent', function () { MouseEvent.prototype.initMouseEvent.call(new UIEvent('x'), 'a'); });
+  brand('initCustomEvent on an Event', function () { CustomEvent.prototype.initCustomEvent.call(new Event('x'), 'a'); });
+  brand('initEvent on an Event', function () { Event.prototype.initEvent.call(new Event('x'), 'a'); });
+  o('ctor: source an object that inherits from the window', function () { new MessageEvent('m', { source: Object.create(window) }); });
+  o('initMessageEvent: source an object that inherits from the window', function () { var x = document.createEvent('MessageEvent'); x.initMessageEvent('n', false, false, 'd', '', '', Object.create(window), []); });
+  o('initMessageEvent: source a MessageChannel', function () { var x = document.createEvent('MessageEvent'); x.initMessageEvent('n', false, false, 'd', '', '', new MessageChannel(), []); });
+  o('initMessageEvent: source an Event', function () { var x = document.createEvent('MessageEvent'); x.initMessageEvent('n', false, false, 'd', '', '', new Event('x'), []); });
+  o('initMessageEvent: source a new EventTarget and a port', function () { var x = document.createEvent('MessageEvent'); x.initMessageEvent('n', false, false, 'd', '', '', new EventTarget(), [port]); });
 })();
 
         </script>
@@ -136,9 +178,29 @@ function OUT(s) { window.__r.lines.push(s); }
            "ctor: type throws and init a number => RangeError: t|"
            "Event: no arguments => TypeError: Failed to construct 'Event': 1 argument required, but only 0 present.|"
            "MouseEvent: init a number => TypeError: Failed to construct 'MouseEvent': The provided value is not of type 'MouseEventInit'.|"
-           "CustomEvent: init a number => TypeError: Failed to construct 'CustomEvent': The provided value is not of type 'CustomEventInit'.");
+           "CustomEvent: init a number => TypeError: Failed to construct 'CustomEvent': The provided value is not of type 'CustomEventInit'.|"
+           "ctor: source a frame window => ok | the frame window | ports 0 frozen true|"
+           "initMessageEvent: a frame window as source => ok | the frame window|"
+           "ctor: an iterable with no end as ports => threw TypeError after 1 next|"
+           "the ports getter on an Event => TypeError|"
+           "the ports getter on a plain object => TypeError|"
+           "the detail getter on an Event => TypeError|"
+           "the detail getter on a MouseEvent => ok|"
+           "initMessageEvent on an Event => TypeError|"
+           "initMessageEvent on an Event with no argument => TypeError|"
+           "initUIEvent on an Event => TypeError|"
+           "initMouseEvent on a UIEvent => TypeError|"
+           "initCustomEvent on an Event => TypeError|"
+           "initEvent on an Event => ok|"
+           "ctor: source an object that inherits from the window => TypeError: Failed to construct 'MessageEvent': Failed to read the 'source' property from 'MessageEventInit': Failed to convert value to 'EventTarget'.|"
+           "initMessageEvent: source an object that inherits from the window => TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of type 'EventTarget'.|"
+           "initMessageEvent: source a MessageChannel => TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of type 'EventTarget'.|"
+           "initMessageEvent: source an Event => TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of type 'EventTarget'.|"
+           "initMessageEvent: source a new EventTarget and a port => ok");
 
-    // The line that mattered: a page that writes to the list the browser gives
-    // it is refused, on every event this engine makes — and the array is the
-    // same object at every read, which is what `[SameObject]` buys.
+    // The lines that mattered: a page that writes to the list the browser gives
+    // it is refused, on every event this engine makes; a message from a frame
+    // has the frame's window as its source; and an iterable with no end is read
+    // once, not to its end, because the first value that is no port ends the
+    // reading.
 }

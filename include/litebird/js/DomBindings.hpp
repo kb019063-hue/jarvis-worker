@@ -172,6 +172,12 @@ Realm& realm_of(JsIntrinsics& intrinsics);
 Realm& current_realm();
 /// The live realm with this id, or null.
 Realm* find_realm(uint64_t id);
+
+/// Every realm the engine still holds, in the order they were made, for the
+/// questions a *value* asks rather than a realm: "is this object the global
+/// object of some realm?" is the first of them, because a frame's window is a
+/// window and `source` takes any of them (finding 1076).
+std::vector<Realm*> live_realms();
 /// The realm whose objects `node` and its tree belong to: the one that made
 /// its script object, else its document's, else the current one.
 Realm& realm_for_node(const Node& node);

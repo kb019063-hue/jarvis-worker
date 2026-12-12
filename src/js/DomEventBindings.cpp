@@ -4,6 +4,7 @@
 
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/DomEventDispatch.hpp"
+#include "litebird/js/IterationCursor.hpp"
 #include "litebird/js/EventLoop.hpp"
 
 #include <chrono>
@@ -149,6 +150,27 @@ EventState& this_event() {
     return this_state<EventState>("Event");
 }
 
+// The brand the browser checks *before* it converts an argument or counts
+// them: the receiver has to be an instance of the interface the member
+// belongs to, or of one that inherits from it. Measured on Chromium 158
+// (finding 1076): `MessageEvent.prototype.initMessageEvent.call(new Event
+// ('x'), …)` is an `Illegal invocation` with a good argument, with a bad one
+// and with none at all, and `Event.prototype.initEvent.call(new Event('x'),
+// 'a')` is not asked at all, because every event is an `Event`.
+EventState& this_event_of(Realm& realm, const char* iface) {
+    EventState& state = this_event();
+    const JsValue self = JsValue::current_this();
+    JsObject* wanted = realm.proto(iface);
+    if (self.is_object_like() && self.object_val) {
+        int guard = 0;
+        for (JsObject* at = self.object_val->prototype; at && guard < kMaxPrototypeChain;
+             at = at->prototype, ++guard) {
+            if (at == wanted) return state;
+        }
+    }
+    throw_illegal_invocation(iface);
+}
+
 // The closed shadow root whose tree `node` is in — itself, when `node` is
 // one — else nullptr: a node under an open root, or anywhere in the light,
 // has none.
@@ -221,12 +243,23 @@ std::vector<const EventClass*> class_chain(const std::string& name) {
     return {chain.rbegin(), chain.rend()};
 }
 
-// A `Window?` argument's own test: the realm's window and nothing else, a
-// document included (the browser's answer for `initUIEvent(…, document, …)`
-// is a TypeError, measured on Chromium 158).
+// A `Window?` argument's own test, `MessageEventSource`'s too: the global
+// object of a realm, and nothing that merely looks like one. A frame's window
+// is a window — the source a page sees most, a message from a frame — and this
+// engine answered a TypeError for it until finding 1076 (the landing session
+// lost two readings to it), because the test knew only this realm's own window.
+// `Object.create(window)`, `new Proxy(window, {})` and a document are refused,
+// as the browser refuses them: the identity of a global object is the test, and
+// none of those three is one.
 static bool is_window(Realm& realm, const JsValue& value) {
-    return value.is_object_like() && realm.window.is_object() &&
-           value.object_val == realm.window.object_val;
+    if (!value.is_object_like() || !value.object_val) return false;
+    if (realm.window.is_object() && value.object_val == realm.window.object_val) return true;
+    for (Realm* other : live_realms()) {
+        if (other->alive && other->window.is_object() && other->window.object_val == value.object_val) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // A `MessagePort`, or nothing: the transfer list's own test for one
@@ -235,6 +268,27 @@ static bool is_window(Realm& realm, const JsValue& value) {
 bool is_message_port(const JsValue& value) {
     if (!value.is_object_like() || !value.object_val || !value.object_val->exotic) return false;
     return static_cast<bool>(std::dynamic_pointer_cast<MessagePortState>(value.object_val->exotic));
+}
+
+// An object this engine built, and nothing that merely inherits from one: the
+// value's own prototype is an interface prototype of a realm, which is what
+// `realm.make()` gives every wrapper and what `Object.create(window)` — its
+// prototype is the window itself — does not have. Measured as `source` in two
+// directions (Chromium 158, finding 1076): a `document`, an element and a
+// `new EventTarget()` are taken by `initMessageEvent` and refused by the
+// constructor as things that are neither a window nor a port, and
+// `Object.create(window)` is refused by both — so the brand is asked for the
+// sentence the browser gives, and `is_event_target`'s chain walk is asked
+// beside it where a listener is meant.
+static bool is_wrapped_dom_object(const JsValue& value) {
+    if (!value.is_object_like() || !value.object_val || !value.object_val->prototype) return false;
+    const JsObject* proto = value.object_val->prototype;
+    for (Realm* realm : live_realms()) {
+        for (const auto& entry : realm->protos) {
+            if (entry.second.is_object() && entry.second.object_val.get() == proto) return true;
+        }
+    }
+    return false;
 }
 
 // `sequence<MessagePort>`, converted as WebIDL converts it and refused in the
@@ -254,9 +308,20 @@ std::vector<JsValue> convert_ports(const JsValue& list, const std::string& who) 
     if (!list.get_property(kIteratorKey).is_callable()) {
         js_throw_type_error(who + "The object must have a callable @@iterator property.");
     }
-    for (const JsValue& entry : js_iterable_to_vector(list)) {
-        if (!is_message_port(entry)) js_throw_type_error(who + "Failed to convert value to 'MessagePort'.");
-        ports.push_back(entry);
+    // A value is refused as it is read, not after the last one: an iterator
+    // with no end was read to its end here, so `new MessageEvent('m', {ports:
+    // anEndlessIterable})` never returned and the browser calls `next` once
+    // and throws (measured, Chromium 158; finding 1076 — the landing session
+    // stopped the engine from outside). IterationCursor pulls one value at a
+    // time, and asks for the next only once the one before it is a port.
+    IterationCursor cursor(list);
+    while (!cursor.done()) {
+        const JsValue value = cursor.pull();
+        if (cursor.done()) break;
+        if (!is_message_port(value)) {
+            js_throw_type_error(who + "Failed to convert value to 'MessagePort'.");
+        }
+        ports.push_back(value);
     }
     return ports;
 }
@@ -294,7 +359,7 @@ JsValue convert_message_source(Realm& realm, const JsValue& value) {
     const std::string prefix = "Failed to construct 'MessageEvent': ";
     if (value.is_nullish()) return null();
     if (is_message_port(value) || is_window(realm, value)) return value;
-    if (!is_event_target(realm, value)) {
+    if (!is_wrapped_dom_object(value)) {
         js_throw_type_error(prefix + "Failed to read the 'source' property from 'MessageEventInit': "
                                      "Failed to convert value to 'EventTarget'.");
     }
@@ -488,10 +553,17 @@ void setup_event(Iface& I) {
     });
 }
 
-JsValue field_value(const char* name) {
-    EventState& state = this_event();
+// One field of the event, read behind the interface's brand: the browser's
+// answer to `Object.getOwnPropertyDescriptor(MessageEvent.prototype, "ports")
+// .get.call(new Event("x"))` is an `Illegal invocation`, not `undefined`
+// (measured, Chromium 158; finding 1076), and `CustomEvent.prototype.detail`
+// read on a `UIEvent` is refused for belonging to another interface even
+// though a `UIEvent` has a `detail` of its own.
+JsValue field_value(Realm& realm, const char* name, const char* iface) {
+    EventState& state = this_event_of(realm, iface);
     JsValue* value = state.field(name);
-    return value ? *value : undefined();
+    if (!value) throw_illegal_invocation(iface);
+    return *value;
 }
 
 bool modifier_state(EventState& state, const std::string& key) {
@@ -507,7 +579,7 @@ void setup_event_class(Iface& I) {
     const auto* cls = static_cast<const EventClass*>(I.def.data);
     for (const auto& field : cls->fields) {
         const char* name = field.name;
-        I.getter(name, [name](Realm&) { return field_value(name); });
+        I.getter(name, [name, iface = cls->name](Realm& realm) { return field_value(realm, name, iface); });
     }
     const std::string name = cls->name;
     if (name == "UIEvent") {
@@ -531,8 +603,8 @@ void setup_event_class(Iface& I) {
         I.method("initUIEvent", 1, [](Realm& realm, Args args) {
             // `1 argument required` is the browser's answer and this method
             // had none, which no suite asked (finding 1061).
+            EventState& state = this_event_of(realm, "UIEvent");
             require_args(args, 1, "UIEvent.initUIEvent");
-            EventState& state = this_event();
             // Converted first, in the order the arguments come in, and
             // written after the last one has succeeded: `detail` is a `long`
             // and a `valueOf` that throws used to leave `type`, `bubbles`,
@@ -559,12 +631,12 @@ void setup_event_class(Iface& I) {
             return undefined();
         });
     } else if (name == "MouseEvent") {
-        I.getter("pageX", [](Realm&) { return field_value("clientX"); });
-        I.getter("pageY", [](Realm&) { return field_value("clientY"); });
-        I.getter("x", [](Realm&) { return field_value("clientX"); });
-        I.getter("y", [](Realm&) { return field_value("clientY"); });
-        I.getter("offsetX", [](Realm&) { return field_value("clientX"); });
-        I.getter("offsetY", [](Realm&) { return field_value("clientY"); });
+        I.getter("pageX", [](Realm& realm) { return field_value(realm, "clientX", "MouseEvent"); });
+        I.getter("pageY", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
+        I.getter("x", [](Realm& realm) { return field_value(realm, "clientX", "MouseEvent"); });
+        I.getter("y", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
+        I.getter("offsetX", [](Realm& realm) { return field_value(realm, "clientX", "MouseEvent"); });
+        I.getter("offsetY", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
         // UI Events §3.5's two legacy aliases, which read the same
         // `relatedTarget` from two sides: `fromElement` is the target the
         // pointer left and `toElement` the one it entered. Measured on
@@ -591,8 +663,8 @@ void setup_event_class(Iface& I) {
             return boolean(modifier_state(this_event(), to_str(args[0])));
         });
         I.method("initMouseEvent", 1, [](Realm& realm, Args args) {
+            EventState& state = this_event_of(realm, "MouseEvent");
             require_args(args, 1, "MouseEvent.initMouseEvent");
-            EventState& state = this_event();
             // Fifteen arguments, every one converted before the event is
             // touched: six of them are numbers, and a `valueOf` that throws
             // in any of those positions used to leave the event half written
@@ -654,8 +726,8 @@ void setup_event_class(Iface& I) {
         // `Object.getOwnPropertyNames(MessageEvent.prototype)` (Phase 1050).
         I.getter("userActivation", [](Realm&) { return JsValue(null()); });
         I.method("initMessageEvent", 1, [](Realm& realm, Args args) {
+            EventState& state = this_event_of(realm, "MessageEvent");
             require_args(args, 1, "MessageEvent.initMessageEvent");
-            EventState& state = this_event();
             // WebIDL converts every argument *before* the operation runs, so
             // an argument that fails to convert leaves the event exactly as
             // it was. This method did it the other way round for one merge:
@@ -687,7 +759,8 @@ void setup_event_class(Iface& I) {
             // and a plain object is not — and anything else is the browser's
             // "parameter 7 is not of type 'EventTarget'".
             JsValue source = js_arg(args, 6);
-            if (!source.is_nullish() && !is_event_target(realm, source)) {
+            if (!source.is_nullish() && !is_message_port(source) && !is_window(realm, source) &&
+                !(is_wrapped_dom_object(source) && is_event_target(realm, source))) {
                 js_throw_type_error(
                     "Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of "
                     "type 'EventTarget'.");
@@ -724,9 +797,9 @@ void setup_event_class(Iface& I) {
         I.constant("DOM_DELTA_LINE", 1);
         I.constant("DOM_DELTA_PAGE", 2);
     } else if (name == "CustomEvent") {
-        I.method("initCustomEvent", 1, [](Realm&, Args args) {
+        I.method("initCustomEvent", 1, [](Realm& realm, Args args) {
+            EventState& state = this_event_of(realm, "CustomEvent");
             require_args(args, 1, "CustomEvent.initCustomEvent");
-            EventState& state = this_event();
             // Converted first, like every other initialiser (finding 1061);
             // `detail` is `any` and cannot throw, so the order here is only
             // the rule kept.

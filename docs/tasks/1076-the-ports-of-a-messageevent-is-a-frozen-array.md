@@ -18,6 +18,15 @@ non-event-target, and an event target that is neither a window nor a port), and
 the order it reads the dictionary in, which a page with two failing properties
 sees. Chromium 158.
 
+**The mend the landing session's `mport` page asked for** (1151 lines; it lost 2
+of them, both a frame's window given as `source`, and found that an iterable
+given as `ports` with no end stopped the engine): a frame's window is a window in
+both doors and in `view`; `convert_ports` reads one value at a time, so the first
+value that is no port ends the reading after one `next`; and a field getter or an
+`init…Event` asked of a receiver that is not its interface is an `Illegal
+invocation`, before the argument count and before any conversion. `mport` and
+`init` lose nothing.
+
 **Still open after this phase:**
 
 - The message event a **worker** dispatches makes its own plain array at
@@ -27,6 +36,13 @@ sees. Chromium 158.
 - `require_args`'s sentence for a method's missing argument is still the
   engine's; the constructors no longer use it, the methods do (#1061's task
   document has the measurement and why it moves every suite that quotes one).
+- `Illegal invocation` here names the interface it wanted; Chromium says only the
+  two words. One function, and every DOM interface's brand check quotes it.
+- Four lines of `mport` are a case where the standard leads and the browser does
+  not: an array with its own `Symbol.iterator` given as `ports`. This engine
+  follows the iterator; Blink reads the array's elements.
+- `Proxy` and `BroadcastChannel` are not defined in this engine (row 96), which
+  is 26 more lines of that page.
 - `initKeyboardEvent`, `layerX`/`layerY`, `EventTarget.prototype.when`, and the
   canvas half of row 96: open as Phase 1050 left them.
 

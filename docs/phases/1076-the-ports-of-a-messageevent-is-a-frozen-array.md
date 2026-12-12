@@ -62,11 +62,49 @@ shared sentences are now the browser's. `fill_defaults` makes a frozen empty
 array, and `initMessageEvent` converts through `convert_ports` and stores through
 `frozen_ports`, so both doors give a page the same list.
 
+## The mend the landing session asked for
+
+The landing session tried this pull request on a new page of its own, `mport`
+(1151 lines: every shape of `ports` and of `source`, every other member of the
+dictionary, the same after a dispatch, and the order the members are read), and
+lost **2 lines of 1151** to one case — then found a second fault a page can stop
+the engine with. Four things are mended here, all measured:
+
+| what was wrong | Chromium 158 | this engine, before the mend |
+| :--- | :--- | :--- |
+| a **frame's window** as `source` | made, `source` the frame's window | `TypeError: … parameter 7 is not of type 'EventTarget'` — the test knew only this realm's own window |
+| an iterable given as `ports` with **no end** | `TypeError` after **1** `next` | the engine stopped: the whole iterable was read before its first value was refused |
+| the `ports` getter, and every field getter, asked of a receiver that is not its interface | `TypeError: Illegal invocation` | `undefined` — `MessageEvent.prototype.ports.get.call(new Event('x'))` |
+| an `init…Event` asked of a receiver that is not its interface | `TypeError: Illegal invocation`, before the argument count and before any conversion | it ran: `MessageEvent.prototype.initMessageEvent.call(new Event('x'), 'a')` filled in an `Event` |
+
+The two that needed a new kind of test, and what the test is:
+
+- **A window is a window whatever realm made it.** `is_window` now asks the realm
+  table (`live_realms()`, new in `DomBindings.cpp`) for every realm's global
+  object, so a frame's window is a window, `Object.create(window)` and a
+  `document` are not. `initMessageEvent` refused a frame's window for the same
+  reason and takes it now.
+- **`source` has two noes and they are not the same no.** A `document`, an
+  element and a `new EventTarget()` are taken by `initMessageEvent` and refused
+  by the constructor as *neither a Window nor MessagePort*; `Object.create
+  (window)`, `{}` and a number are refused by both as *Failed to convert value
+  to 'EventTarget'*; an `Event` and a `MessageChannel` are refused by both,
+  because neither is an event target in this engine's prototype chains — which
+  is where Chromium's own line falls too, `Event` and `MessageChannel` deriving
+  from `ScriptWrappable` and not from C++ `EventTarget` in Blink. The brand asked
+  for the sentence is `is_wrapped_dom_object`: the value's own prototype is an
+  interface prototype of a realm, which is what `realm.make()` gives every
+  wrapper and what `Object.create(window)` — its prototype *is* the window —
+  does not have.
+- **A field getter and every `init…Event` are branded by their interface**
+  (`this_event_of`), before the argument count and before any conversion, as the
+  browser checks them.
+
 ## How it was verified
 
     WATCH_SANDBOX=$PWD WATCH_STATE=/tmp/watch bash tools/watch/chrome.sh \
-        /tmp/probe/trial/1076.html /tmp/probe/trial/1076.js   # 34 lines
-    ./build/litebird /tmp/probe/trial/1076.html               # the same 34
+        /tmp/probe/mend.html /tmp/probe/mend.js   # 52 lines
+    ./build/litebird /tmp/probe/mend.html         # the same 52
 
 The two outputs are identical, line for line: the four ways a `MessageEvent` is
 made — the constructor, the constructor given a list, `document.createEvent` and
@@ -77,16 +115,35 @@ array after all of it); the constructor's `ports` refusals; its two `source`
 sentences; the reading order; and the two shared sentences asked of `Event`,
 `MouseEvent` and `CustomEvent`.
 
-    tools/watch/try.sh --cases " => " /tmp/probe/trial/1076
-    1076: 34 lines; differ from the browser: main 31, with it 0; mended 31, LOST 0
-    1076: 34 cases; as the browser has them: main 3, with it 34; LOST 0 case(s)
+    tools/watch/try.sh --cases " => " /tmp/probe/mp/mport
+    mport: 1151 lines; differ from the browser: main 502, with it 30; mended 472, LOST 0
+    mport: 1151 cases; as the browser has them: main 649, with it 1121; LOST 0 case(s)
+    tools/watch/try.sh --cases " | " /tmp/probe/in/init
+    init: 2940 lines; differ from the browser: main 342, with it 112; mended 230, LOST 0
+    init: 1034 cases; as the browser has them: main 777, with it 992; LOST 0 case(s)
 
-`tests/suites/1076-a-messageevents-ports-is-a-frozen-array.cpp` holds the 34
-lines as one string. `make test`: all 980 engine test suites pass, the
-cross-origin suite 114 checks and 0 failures.
+`mport` is the landing session's page and `init` the one #1061 was held on, both
+regenerated from the generators in its notes. Nothing is lost on either, and the
+mend moves `init` from 142 lines differing to 112. `tests/suites/1076-a-
+messageevents-ports-is-a-frozen-array.cpp` holds the 52 lines of the page above
+as one string. `make test`: all 988 engine test suites pass, the cross-origin
+suite 114 checks and 0 failures.
 
 ## What is still open
 
+- **The 30 lines of `mport` that still differ** are three faults this engine has
+  and the page records, none of them this file's: `Proxy` and `BroadcastChannel`
+  are not defined at all (row 96), so their cases are a `ReferenceError` where
+  the browser answers; and four lines are one case where the **standard leads
+  and the browser does not** — an array with its own `Symbol.iterator` given as
+  `ports` yields that iterator's values in Web IDL, and Chromium reads the
+  array's elements instead (Blink's fast path for a `JSArray` in a sequence
+  conversion). This engine follows the iterator; `tools/watch/try.sh`'s
+  `NAME.standard` is where that belongs if the page is kept.
+- **`Illegal invocation`** is `throw_illegal_invocation`'s sentence here
+  (`Illegal invocation: the receiver is not a valid instance of MessageEvent`)
+  where Chromium says the two words and nothing else. One function in
+  `DomBindings.cpp`, and every DOM interface's brand check quotes it.
 - **The message event a worker dispatches** makes its own array at
   `src/js/Worker.cpp:2689` (`event.set_property("ports", JsValue::make_array({}))`),
   so `Object.isFrozen` is false on that one. The helper is in this file's

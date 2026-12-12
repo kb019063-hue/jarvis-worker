@@ -1,4 +1,13 @@
-# `splice` on a dense array loses a place, a hole or its length
+# ~~`splice` on a dense array loses a place, a hole or its length~~ **Done in Phase 1072**
+
+**Done in Phase 1072** ([phase](../phases/1072-splice-on-a-dense-array-keeps-its-places.md),
+[finding](../findings/1072-the-dense-path-of-splice-moved-its-holes-from-the-wrong-place.md)).
+The dense branch now clears the removed places' holes before it shifts the rest,
+and shifts from `start + dropped` instead of `start`, and it writes the receiver's
+`length` as `length - dropped + inserted` through `set_length_or_throw`. The five
+programs above answer Node v22.22.3; `tests/suites/1072-splice-on-a-dense-array-keeps-its-places.cpp`
+holds them and two controls, and fails at its first assertion when either defect
+is put back.
 
 Found by Phase 1051 (the cost audit of the methods that move elements) on
 `main` at `58d2b05` and with its change: both answer the same. The dense path
@@ -34,7 +43,7 @@ Two causes, both in that branch:
   (since Phase 288) keeps the old one, and a later `push` writes over a place
   `splice` made.
 
-**Still open:** all of it. The holes at and after `start + dropped` shift by
+**Still open:** nothing. The holes at and after `start + dropped` shift by
 `inserted - dropped`, the holes of the removed places are dropped, and the
 receiver's `length` is written as `length - dropped + inserted`, whatever the
 standard's step 8 asks of a read-only one. The generic path of `splice` (the
@@ -42,7 +51,8 @@ one Phase 1051 bounded) answers Node for these five programs.
 
 ## Files
 
-`src/js/BuiltinsArray.cpp` (`splice`, the dense branch), a suite of its own.
+`src/js/BuiltinsArray.cpp` (`splice`, the dense branch),
+`tests/suites/1072-splice-on-a-dense-array-keeps-its-places.cpp`.
 
 ## Described in
 

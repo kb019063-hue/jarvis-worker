@@ -8,13 +8,16 @@ The length setter in `src/js/JsValue.cpp` refuses every sealed shrink before
 examining which indices actually exist. Non-configurable own indices must
 still stop a shrink at the correct point; holes do not.
 
-**Still open:** all of it. Measure sparse and dense holes, mapped properties,
-partial shrinks across a non-configurable index, and strict, reflective and
-array-method writes before changing the ArraySetLength logic.
+**Done in Phase 1082:** assignment and definition now shrink across holes,
+stopping just after the highest non-configurable own index and preserving
+partial effects and length writability. On 2,000 Chromium and Node answers,
+271 differences were mended and none lost; see
+[phase 1082](../phases/1082-sealed-array-length.md). Other array-method and
+sparse-length issues remain separate.
 
 ## Files
 
-`src/js/JsValue.cpp` (array length setter), tests of its own.
+`src/js/JsValue.cpp`, `src/js/BuiltinsObject.cpp` and `include/litebird/js/Heap.hpp` (array length paths), tests of its own.
 
 ## Described in
 

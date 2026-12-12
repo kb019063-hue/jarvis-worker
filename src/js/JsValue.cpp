@@ -463,6 +463,28 @@ thread_local int t_to_string_depth = 0;
 
 } // namespace
 
+size_t js_sealed_array_shrink_limit(const JsObject& cell, size_t requested, size_t previous) {
+    size_t keep = requested;
+    // Dense elements have no individual attribute bits, but seal makes each
+    // existing one non-configurable. Holes, including descriptor-backed holes,
+    // are not dense elements and must not stop the scan.
+    for (size_t end = std::min(cell.array_elements.size(), previous); end > requested; --end) {
+        const size_t index = end - 1;
+        if (!cell.array_holes || !cell.array_holes->empty_slot(index)) {
+            keep = end;
+            break;
+        }
+    }
+    // Seal applies to mapped and sparse own properties too, even when their
+    // stored configurable bit predates the integrity-level change.
+    for (const auto& entry : cell.properties) {
+        size_t index = 0;
+        if (parse_array_index(entry.first, index) && index >= keep && index < previous)
+            keep = index + 1;
+    }
+    return keep;
+}
+
 const JsValue& JsValue::current_this() {
     return t_call_context.this_val;
 }
@@ -2509,13 +2531,14 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                     if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
                 }
                 if (!length_writable) return next == previous;
-                // A sealed array's length may still be written, and only a
-                // grow is possible: every place it holds is non-configurable,
-                // so the deletion a shorter length asks for fails at
-                // §10.4.2.4 step 4.c and the length stays where it was. The
-                // dense places have no attribute bits, which is why this asks
-                // the cell rather than the map (Phase 428).
-                if (obj->sealed && next < previous) return false;
+                // Seal makes existing indices non-configurable, not the
+                // holes above them. Stop just after the highest own index;
+                // deleting absent tail indices may still shorten the length.
+                bool refused = false;
+                if (obj->sealed && next < previous) {
+                    const size_t keep = js_sealed_array_shrink_limit(*obj, next, previous);
+                    if (keep != next) { next = keep; refused = true; }
+                }
                 // What `Object.defineProperty` made of an index is in the
                 // property map (has_own_property), and so is a plain data
                 // index written past the dense storage (`a[4294967294] = 1`):
@@ -2527,7 +2550,6 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 // ArraySetLength has it. Phase 680: this sweep used to run only
                 // when `has_accessors` was set, and skipped every non-hole entry,
                 // so a plain sparse index survived the shrink. Node deletes it.
-                bool refused = false;
                 if (next < previous) {
                     std::vector<std::string> lost;
                     for (const auto& entry : obj->properties) {
@@ -2558,15 +2580,10 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 // `array_elements` as the hole it is.
                 const size_t from_elements = obj->array_elements.size();
                 if (next <= from_elements) {
-                    // Shrinking does lose elements — the places past the new
-                    // length are gone, and their hole bits with them.
+                    // Shrinking loses the dense places past the new length.
                     obj->array_elements.resize(next, JsValue::make_undefined());
-                    if (obj->array_holes) {
-                        for (size_t i = next; i < from_elements; ++i) obj->array_holes->clear(i);
-                    }
-                } else if (obj->array_holes) {
-                    for (size_t i = next; i < previous; ++i) obj->array_holes->clear(i);
                 }
+                if (next < previous && obj->array_holes) obj->array_holes->clear_from(next);
                 // The entry is the length now, whichever way it moved. Its
                 // attributes are an array's `length`: writable, not
                 // enumerable, not configurable — so a later length write comes

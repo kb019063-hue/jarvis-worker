@@ -68,3 +68,8 @@ computed value. The generator is in the note in #993.
 Done is: the table reads as the browser's column, with a suite that holds
 it, and the page above (or a wider one) loses no line that `main` has
 right. `tools/watch/try.sh` runs such a page three ways.
+
+**Done in Phase 1087.** The table now matches Chromium through the style
+attribute and stylesheet; the original 9,650-answer page loses no lines.
+See `docs/phases/1087-invalid-escapes-and-priority.md` for scope and the
+remaining, unrelated CSS grammar and serialization differences.

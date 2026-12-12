@@ -82,6 +82,27 @@ LOST 0; `host`, `namespaces` as they were, LOST 0. The four standing pages
 without a shadow tree cannot move: the crossing is behind `tree_host`, which
 is null on them, and the suite run above pins the rest.
 
+## The eighth take: the host asked once, not at every ancestor
+
+The watch's lot run failed on time in the two deep-page jobs its own run
+skips: `closest()` took the square of the depth — 16 s at 40,000 deep where
+`main` takes 2 ms — because the walk up asked the tree's host at every
+ancestor, and each ask climbed to the top to find it. The mend is the
+threading the walk already had, completed: `closest` derives the host once
+and hands it to every step; and `compute_block` takes a `tree_host_known`
+flag beside the host — the same device the matcher entry points already had —
+because a walk that climbs a document tree derives a *null* host, and a null
+that means "not derived yet" would have every step deriving again. The
+measurements after: `closest`, `querySelector(All)` and a `getComputedStyle`
+of an inherited property each read in milliseconds at 40,000 and 200,000
+deep (the page the lot lost, `xml: namespaces looked up from the bottom`,
+0.5 s where it ran out of 60); `tools/fuzz/deep_pages.py` as the two jobs run
+it — all 165 pages of each kind, dumps and terminal — pass with nothing
+failed; and the seven pages of the sixth and seventh takes answer as they
+did, LOST 0 of all (`hde2` 717, `hde` 1,058, `hin` 4,433, `host` 2,067,
+`namespaces` 90 mended; `sel` and `asel` unchanged, as a no-shadow page must
+be).
+
 ## What the suite also caught
 
 The 1018 suite's `h58` row named an element nothing ever created, so the

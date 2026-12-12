@@ -7266,7 +7266,8 @@ bool media_query_matches(const std::string& query, float viewport_width, float v
 /// window: a sheet's block is asked about by every element the cascade
 /// computes, and its text does not change between them.
 void compute_block(Realm& realm, const Element& element, Block& block, const Node* root,
-                   std::string_view pseudo_element, const Element* tree_host = nullptr);
+                   std::string_view pseudo_element, const Element* tree_host = nullptr,
+                   bool tree_host_known = false);
 bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px, const Block* own);
 const Element* parent_element_of(const Element& el, std::shared_ptr<Node>& keep);
 const Element* parent_element_of(const Node& n, std::shared_ptr<Node>& keep);
@@ -7362,7 +7363,8 @@ private:
 /// itself; `::backdrop` has no parent to inherit from, and the UA sheet's
 /// rules for it apply only while the element is in the top layer.
 void compute_block(Realm& realm, const Element& element, Block& block, const Node* root = nullptr,
-                   std::string_view pseudo_element = {}, const Element* tree_host_in) {
+                   std::string_view pseudo_element = {}, const Element* tree_host_in,
+                   bool tree_host_known) {
     ReadScope scope;
     if (!root) root = tree_root_of(element);
     // The tree context `:host` is judged in for every rule of this block.
@@ -7370,7 +7372,13 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // container query) passes its tracked answer on, and asking about an
     // element two hundred thousand levels down must not take the square of
     // that.
-    const Element* const tree_host = tree_host_in ? tree_host_in : tree_host_of(element);
+    // `tree_host_known` says the caller did the deriving — the answer is
+    // `tree_host_in` even when it is null, which is what an element of the
+    // document tree's is; without the flag a null means "not derived yet",
+    // and deriving here per call would make a walk that climbs a deep tree
+    // take the square of the depth (the landing watch's measure: 16 s of
+    // `closest` at 40,000 deep where main takes 2 ms).
+    const Element* const tree_host = tree_host_known ? tree_host_in : tree_host_of(element);
     StyleRead* read = active_read;
     const StyleRead::BlockKey key{&element, root, std::string(pseudo_element)};
     if (read) {
@@ -7381,6 +7389,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
     block.clear();
+
     block.generated = pseudo_element == "before" || pseudo_element == "after";
     // A generated box has its originating element to inherit from; every
     // other pseudo-element the reader computes (`::backdrop`) has nothing.
@@ -8065,7 +8074,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             walked_root = tree_root_of(*at);
             walked_host = tree_host_of(*at);
         }
-        compute_block(realm, *at, scratch, walked_root, {}, walked_host);
+        compute_block(realm, *at, scratch, walked_root, {}, walked_host, true);
         done = link(scratch, *at);
     }
     double root = -1;
@@ -8146,7 +8155,7 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
             walked_root = tree_root_of(*at);
             walked_host = tree_host_of(*at);
         }
-        compute_block(realm, *at, scratch, walked_root, {}, walked_host);
+        compute_block(realm, *at, scratch, walked_root, {}, walked_host, true);
         done = step(scratch, *at);
     }
     for (auto it = steps.rbegin(); it != steps.rend(); ++it) {
@@ -8441,7 +8450,7 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
                 walked_root = tree_root_of(*at);
                 walked_host = tree_host_of(*at);
             }
-            compute_block(realm, *at, block, walked_root, {}, walked_host);
+            compute_block(realm, *at, block, walked_root, {}, walked_host, true);
             if (!q.has_condition) {
                 // A name alone: any ancestor that has the name answers it,
                 // whatever its `container-type`.
@@ -9189,7 +9198,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
                 walked_root = tree_root_of(*at);
                 walked_host = tree_host_of(*at);
             }
-            compute_block(realm, *at, above, walked_root, {}, walked_host);
+            compute_block(realm, *at, above, walked_root, {}, walked_host, true);
             found = declared_in(above, name, value);
             if (found == Found::Unknown) return std::string();
             if (found == Found::Yes) {
@@ -10217,7 +10226,7 @@ bool cascade_keeps_box_out_of_flow(Realm& realm, const Element& element) {
             walked_root = tree_root_of(*at);
             walked_host = tree_host_of(*at);
         }
-        compute_block(realm, *at, scratch, walked_root, {}, walked_host);
+        compute_block(realm, *at, scratch, walked_root, {}, walked_host, true);
         if (ascii_lower(trim(computed_longhand(realm, *at, scratch, "display", 0))) == "none")
             return false;
     }

@@ -448,3 +448,51 @@ round does not spend itself on the same gate.
 
 **What was kept:** nothing. The tree is back at `6c30b7f5`, and the page
 scores 1,455 right, 409 mended, 56 LOST on the landing session's H page.
+
+## The ninth round: the 56 split on the output alpha, and one of them is phase 975's own constant
+
+The landing session returned the branch on the 56 lost answers, so this round
+went at them family by family. Three things came out, and the third is the one
+that matters.
+
+**Most of the 56 are not round seven's fault.** Rebuilding round six and scoring
+it shows 53 of the 56 were already lost there; round seven introduced three and
+fixed thirty-five. The unclipped `triangle` and `quadratic` families were never
+round seven's, which is why round seven's note could not account for them.
+
+**One arithmetic change moves LOST 56 → 32 and cannot ship.** The byte split
+(`round(src * sa)` plus `(dst_premul * (255 - sa) + 127) / 255`) is off by one on
+the unclipped triangles and quadratics: a half-covered `rgba(17,34,51,0.75)`
+under `globalAlpha` 0.5 over `rgba(200,100,50,0.5)` is an exact 68.916 of red,
+the split gives 6 + 62 = 68, and Chromium's 100 needs 69. Rounding the float sum
+once gets both rows of that family right and takes LOST to 32 — the triangle and
+quadratic families mended outright, with only the clip families and `line 1 wide`
+left. It was reverted because of the constant below, not because it is wrong on
+that page.
+
+**The two demands are incompatible, and the alpha says where the line is.** With
+the float sum, phase 975's own finding fails:
+
+| case | sa | dest premul | exact | split | float | Chromium |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 975's case 0, blue | 26 | 5 | 9.588 | **9** | 10 | **9** |
+| H page triangle, red | 96 | 100 | 68.753 | 68 | **69** | **69** |
+
+Both pixels are fully covered. The first composites to an output alpha of 49,
+the second to 176. Under 49 the byte split is right and the float sum is one
+high; at 176 it is the other way round. So the grouping is by **output alpha**,
+not by shape, colour or coverage — and it is the same threshold phase 975 was
+built on: the note there records that straight alpha gave `114,68,52` for two
+layers at alpha 0.1 and that the premultiplied, two-byte answer `114,68,47` is
+Chromium's. That constant is 975's reason to exist, and the float sum contradicts
+it.
+
+**What is not known.** Whether phase 975's `114,68,47` was measured on the same
+Chromium and the same fresh canvas as the H page's rows. If it was, a browser
+keeps more precision than a premultiplied byte pair below some output alpha and
+sheds it above, and that threshold is the thing to find — the float sum is then
+only the high-alpha half of the rule. If it was not, the constant is wrong and
+the float sum is right, and LOST 32 is free. This sandbox has no reference
+browser (`tools/watch/chrome.sh` reports none), so it cannot be settled here.
+The branch is left at round seven's arithmetic, which is what the landing
+session measured: 1,455 right, 409 mended, 56 LOST.

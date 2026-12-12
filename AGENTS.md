@@ -768,7 +768,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A sealed array takes a write to a hole**~~ **Done in Phase 1069** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
 | | | | |
-| **A sealed array cannot shrink across an absent tail index** ([task](docs/tasks/1069-a-sealed-array-cannot-shrink-across-a-hole.md)) | | | |
+| ~~**A sealed array cannot shrink across an absent tail index**~~ **Done in Phase 1082** ([task](docs/tasks/1069-a-sealed-array-cannot-shrink-across-a-hole.md)) | | | |
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |

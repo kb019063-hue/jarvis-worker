@@ -742,8 +742,8 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
         // `length` that is not writable refuses every *new* value. It is not
         // the same question as "nothing can be deleted": `Object.freeze` makes
         // the length read-only, and `Object.seal` leaves it writable while
-        // making every place non-configurable, so a sealed array may grow and
-        // may not shrink. What says "read-only" is the entry a
+        // making every existing place non-configurable, so a sealed array may
+        // grow or shrink across holes. What says "read-only" is the entry a
         // `{ writable: false }` definition wrote, or the cell `freeze` marked —
         // `seal` marks the cell but not the entry.
         bool length_writable = !cell->frozen;
@@ -766,8 +766,8 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
         // Steps 4.a-c, which the assignment path already had and this one did
         // not: shortening an array *deletes* every place at or above the new
         // length, and a place that is not configurable cannot be deleted — the
-        // deletion stops there, that place and the ones above it stay, the
-        // length ends up just past the last of them, and the whole request is
+        // deletion stops there after removing the configurable places above it;
+        // the length ends up just past that index, and the whole request is
         // refused with a TypeError. This is the step that answers the
         // `defineProperties` family: `Object.defineProperties(arr, { length:
         // { value: 1 } })` over a non-configurable `arr[1]`.
@@ -790,11 +790,10 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
             // §10.4.2.4 step 4.c for the places that are *elements*. `seal`
             // and `freeze` mark the cell and never write an attribute onto a
             // dense place, so a sealed array's elements are not configurable
-            // even though the map says nothing about them: the deletion the
-            // shrink asks for fails at the last element, and the whole request
-            // is refused (Phase 428). Without this, `Object.seal([1,2,3])`
-            // then `length: 1` shrank the array, which is the one thing
-            // sealing is for.
+            // even though the map says nothing about them. Deletion stops at
+            // the last existing index; holes above it do not stop a shrink.
+            // Mapped properties are sealed too, even if their stored flags
+            // still say configurable.
             if (cell->sealed) {
                 const size_t keep = js_sealed_array_shrink_limit(*cell, asked_length, previous);
                 if (keep > asked_length) {

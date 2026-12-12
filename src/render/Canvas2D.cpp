@@ -2292,7 +2292,10 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
             } else {
                 const int source = round_byte(static_cast<float>(blend_source[c3]) * source_alpha);
                 const int kept = (destination_premultiplied[c3] * (255 - sa) + 127) / 255;
-                blend_premultiplied[c3] = std::clamp(source + kept, 0, 255);
+                blend_premultiplied[c3] = std::clamp(
+                    round_byte(static_cast<float>(blend_source[c3]) * source_alpha +
+                               static_cast<float>(destination_premultiplied[c3]) *
+                                   (1.0f - source_alpha)), 0, 255);
                 // The byte split above is what the pixel keeps when the shape
                 // covers it whole; a clip that covers it in part still wants
                 // the *unrounded* sum, because the clip's lerp rounds once and

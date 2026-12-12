@@ -112,10 +112,10 @@ memory.
   before=/tmp/mainwt/build/litebird --binary now=build/litebird` (the default
   directories, 15,686 tests): before **15453**, now **15453**, **0 gained, 0
   lost** — read three times, on the branch point (`c28f7f4`) and after each
-  merge of `main` (`6fb21c2c`, `96dec67b`), the same to the test every time. The
-  directories are the ones a change to functions, classes, prototypes and
-  property definition can move, and `annexB` is not among them; the directory
-  that asks about this feature is run below.
+  merge of `main` (`6fb21c2c`, `96dec67b`, `05acccec`), the same to the test
+  every time. The directories are the ones a change to functions, classes,
+  prototypes and property definition can move, and `annexB` is not among them;
+  the directory that asks about this feature is run below.
 - `python3 tools/conformance/run_test262.py --binary before=… --binary now=…
   annexB/built-ins/RegExp`: **36 → 37 of 62, 1 gained, 0 lost**. The one is
   `annexB/built-ins/RegExp/prototype/compile/B.RegExp.prototype.compile.js`.
@@ -128,7 +128,7 @@ memory.
   does not provide (`this-cross-realm-*`), and `this-subclass-instance.js` is
   the one the standard and Node disagree about and this engine follows Node
   on.
-- `make -j2 test` after merging `main` to `96dec67b`: **988** suites, all
+- `make -j2 test` after merging `main` to `05acccec`: **995** suites, all
   passed. `make conformance` 1973/1973, `make js-conformance` 1154/1158,
   `make dom-conformance` 678/678, `make url-conformance` 1188/1188,
   `make xml-conformance` 1718/1718, `make wpt` 9570/9824 with 0 unlisted,
@@ -136,10 +136,10 @@ memory.
   the merged tree, unchanged.
 - The whole suite, `python3 tools/conformance/run_test262.py --binary
   before=/tmp/mainwt/build/litebird --binary now=build/litebird
-  built-ins language annexB`: before **39,085**, now **39,086**, **1 gained, 0
-  lost**, and the one is the `compile` file named above — read the same on the tree of
-  `main` at `6fb21c2c` and again at `96dec67b`. `docs/metrics.json` carries
-  the figure.
+  built-ins language annexB`: before **39,091**, now **39,092**, **1 gained, 0
+  lost**, and the one is the `compile` file named above — read the same on the
+  trees of `main` at `6fb21c2c`, `96dec67b` and `05acccec`. `docs/metrics.json`
+  carries the figure.
 
 ## What is still open
 

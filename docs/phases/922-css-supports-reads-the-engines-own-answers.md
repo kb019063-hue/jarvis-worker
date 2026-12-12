@@ -467,3 +467,61 @@ xml-conformance` 1718/1718; `make diff-computed` 13 with its ledger exact;
 `make diff-selectors` 0 cascade drift in 794 pairs. Suite 922 pins the eleven
 declarations and their four doors (parts 9), and `counter-set`'s grammar
 (`none`, `w`, `w 1`, `w 1 v 2` kept; `0`, `1` refused) beside it.
+
+## 9. The sixth review, 11 December 2026 — sup4, eofc and eof2
+
+The review (note 7630872512) was taken on head `a3a3818`, alone on `main`
+`9ed249f`: 113 lines lost on three pages, every one of them in what a rule
+keeps, and every one in the grammars this phase wrote or in the table the
+parser keeps beside them.
+
+- **`sup4`, 14 lines — a value that *has* a `var()` in it.** The mend of the
+  fifth review read a CSS-wide keyword and a `var()` that *is* the value; a
+  value that *has* one beside something else (`var(--x) inherit`,
+  `calc(var(--x) + 1px)`, `var(--x) 1px`) is a declaration of any property,
+  its validity decided when the substitution is known (CSS Variables 1 §3), and
+  Chromium 158 keeps it. The grammars of `aspect-ratio`, `content` and
+  `counter-set` dropped it. `normalize_value` now reads every `var()` of a value
+  before any grammar: well formed (`var(--x)`, `var(--x, <fallback>)`) it keeps
+  the value as it stands; not (`var()`, `var(x)`, `var(--x --y)`) it refuses
+  the declaration. `var(--x` left open by the end of the input is neither: the
+  grammar reads it, which is why `width: var(--u, 3px` is still no declaration
+  and `content: var(--x` still is one.
+- **`counter-set`** kept `default`, which CSS Values 4 §3.1 leaves out of
+  `<custom-ident>`; the four refused forms (`default`, `default 1`, `a
+  default`, and the malformed `var()`) are refused now.
+- **`eofc`, 50 lines — `content: counter(a\()`.** The `\(` is an escaped
+  parenthesis that opens nothing. `balanced_parens` counted it, so the value
+  read unbalanced and the declaration went; the content grammar is a token
+  scan now, where an escape is one character.
+- **`eof2`, 49 lines — `content: url(x`, `content: url("x"`, `content: attr(x`
+  where the sheet ends.** CSS Syntax 3 closes what is open at the end of the
+  input, so these are declarations; the scan reads a function token to its
+  close *or to the end*, and the text a script reads back is the browser's
+  (`url(x` reads `url("x")`, `attr(x` reads `attr(x`). A comment is no part of
+  the value and is not stored (`content: "abc" /* open` reads `"abc"`), and a
+  `}` or a `;` inside a `var()` fallback ends the declaration, as Chromium's
+  declaration parser takes it.
+- **The rule path and the query had parted.** `css_keyword_value_is_valid`, the
+  parser's table beside the style layer, dropped a value that *has* a `var()`
+  for a keyword property, so a rule kept nothing where `setProperty` and the
+  query kept the declaration (`align-content: var(--x) inherit`). The table
+  takes any value with a `var()` in it now, as §3 says it must.
+
+**Measured with the same pages, the merged head against `main` (`8409768`,
+`#1079`) and Chromium 158** (`tools/watch/try.sh`, 747 names from the
+browser's own style object, so the sup3/sup4 lines are 23,905 rather than the
+review's 23,713):
+
+```text
+sup3: 23905 lines; differ from the browser: main 4430, with it 4370; mended 60, LOST 0
+sup4: 23905 lines; differ from the browser: main 7896, with it 5778; mended 2118, LOST 0
+eofc: 8142 lines; differ from the browser: main 2009, with it 2009; mended 0, LOST 0
+eof2: 20035 lines; differ from the browser: main 6127, with it 5833; mended 294, LOST 0
+eof3: 14653 lines; differ from the browser: main 6337, with it 6333; mended 4, LOST 0
+```
+
+The decided part holds on both pages: the three questions agree with what a
+rule keeps *and* with what `setProperty` keeps in **11,952 of 11,952** rows of
+`sup3` and of `sup4` (the review's own `judge3.py`/`judge4.py` read the same
+lines), against 0 of 11,952 on `main`.

@@ -459,7 +459,90 @@ TEST(css_supports_reads_the_engines_own_answers) {
 )JS").to_string();
     assert(eleven_doors.empty());
 
-    // 10. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
+    // 10. The sixth review's three pages (the landing session's note of 11
+    //     December 2026): a value that *has* a `var()` in it is a declaration of
+    //     any property whatever stands beside it (CSS Variables 1 §3) -- kept by
+    //     a rule, by `setProperty` and by the query, which `sup4` found dropped
+    //     for `aspect-ratio`, `content` and `counter-set`; a `var()` §3's
+    //     grammar refuses is refused by all three (`var()`, `var(x)`,
+    //     `var(--x --y)`), and so is `counter-set: default` (`default` is
+    //     excluded from `<custom-ident>`, CSS Values 4 §3.1); a function or a
+    //     string the end of the input closes is kept, and its text is the
+    //     browser's (`content: url(x` reads `url("x")`, `content: counter(a\()`
+    //     keeps its escaped parenthesis, `content: "abc" /* open` reads
+    //     `"abc"`).
+    const std::string mend_doors = js.eval(R"JS(
+(function () {
+  var kept = [['aspect-ratio', 'var(--x) inherit'], ['aspect-ratio', 'calc(var(--x) + 1px)'],
+              ['content', 'var(--x) inherit'], ['counter-set', 'var(--x) inherit'],
+              ['counter-set', 'var(--x, 1)'], ['counter-set', 'n var(--x)'],
+              ['counter-set', 'var(--x) 1px'], ['width', 'var(--x) 1px'],
+              ['content', 'counter(a\\( )'], ['content', 'counter(a\\()'],
+              ['content', 'url(x'], ['content', 'attr(x'], ['content', 'url("x'],
+              ['content', '"abc" /* open']];
+  var refused = [['counter-set', 'default'], ['counter-set', 'default 1'],
+                 ['counter-set', 'a default'], ['counter-set', 'var()'],
+                 ['counter-set', 'var(x)'], ['counter-set', 'var(--x --y)'],
+                 ['counter-set', 'var(--)']];
+  var style = document.createElement('style');
+  document.head.appendChild(style);
+  var sheet = style.sheet, d = document.createElement('div'), bad = [];
+  document.body.appendChild(d);
+  function doors(p, v) {
+    var rule = false;
+    try {
+      var idx = sheet.insertRule('#q { ' + p + ': ' + v + ' }', 0);
+      rule = sheet.cssRules[idx].style.length > 0;
+      sheet.deleteRule(idx);
+    } catch (e) { rule = false; }
+    var st = document.createElement('style');
+    st.textContent = '#q { ' + p + ': ' + v + ' }';
+    document.head.appendChild(st);
+    var rule2 = st.sheet.cssRules[0].style.length > 0;
+    document.head.removeChild(st);
+    d.removeAttribute('style');
+    d.style.setProperty(p, v);
+    var kept = d.style.length > 0;
+    d.removeAttribute('style');
+    return [rule, rule2, kept];
+  }
+  function check(p, v, want) {
+    var got = doors(p, v);
+    for (var i = 0; i < got.length; i++) {
+      if (got[i] !== want) bad.push(p + ': ' + v + ' door ' + i + ' is ' + got[i]);
+    }
+  }
+  kept.forEach(function (pv) { check(pv[0], pv[1], true); });
+  refused.forEach(function (pv) { check(pv[0], pv[1], false); });
+  d.removeAttribute('style');
+  d.style.setProperty('content', 'url(x');
+  if (d.style.getPropertyValue('content') !== 'url("x")') bad.push('content: url(x reads ' + d.style.getPropertyValue('content'));
+  d.removeAttribute('style');
+  d.style.setProperty('content', '"abc" /* open');
+  if (d.style.getPropertyValue('content') !== '"abc"') bad.push('content: comment reads ' + d.style.getPropertyValue('content'));
+  d.removeAttribute('style');
+  d.style.setProperty('counter-set', 'var(--x) inherit');
+  if (d.style.getPropertyValue('counter-set') !== 'var(--x) inherit') bad.push('counter-set keeps ' + d.style.getPropertyValue('counter-set'));
+  d.removeAttribute('style');
+  return bad.join('; ');
+})()
+)JS").to_string();
+    assert(mend_doors.empty());
+
+    // The query answers for those too: a value that has a `var()` in it, and
+    // the four `counter-set` forms both references refuse.
+    assert(supports("aspect-ratio", "var(--x) inherit"));
+    assert(supports("content", "var(--x) inherit"));
+    assert(supports("counter-set", "var(--x) inherit"));
+    assert(supports("width", "var(--x) 1px"));
+    assert(!supports("counter-set", "default"));
+    assert(!supports("counter-set", "var()"));
+    assert(!supports("counter-set", "var(x)"));
+    assert(!supports("counter-set", "var(--x --y)"));
+    assert(CssParser::supports_condition("(counter-set: var(--x) inherit)"));
+    assert(!CssParser::supports_condition("(counter-set: default)"));
+
+    // 11. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
     assert(js.eval("(function () { try { CSS.supports(); return 'no throw'; } catch (e) { return e.name; } })()")
                .to_string() == "TypeError");
 }

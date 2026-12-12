@@ -337,6 +337,12 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
             return true;
         }
         if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+        // A value that *contains* a `var()` is a declaration of the property
+        // whatever stands beside it (CSS Variables 1 §3): the substitution is
+        // what decides it, at computed-value time. `align-content: var(--x)
+        // inherit` was dropped by this table here -- a rule kept nothing while
+        // `setProperty` and the query kept it -- and Chromium 158 keeps it.
+        if (lower.find("var(") != std::string::npos) return true;
         if (lower == "normal" || lower == "none") return true;
         bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
         std::size_t i = 0, count = 0;
@@ -376,6 +382,12 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         return true;
     }
     if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+    // A value that *contains* a `var()` is a declaration of the property
+    // whatever stands beside it (CSS Variables 1 §3), and a rule keeps it as
+    // it stands: `align-content: var(--x) inherit` was dropped by this table
+    // here while `setProperty` and the query kept it (the sup4 rows of 11
+    // December), and Chromium 158 keeps it through every door.
+    if (lower.find("var(") != std::string::npos) return true;
     // `cursor` (CSS UI 4 §5.7): every entry but the last is an image, a
     // `url()` and an optional hot spot of two numbers, and the last is a
     // keyword of the table. The image's own text is not checked here.

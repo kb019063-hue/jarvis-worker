@@ -165,3 +165,24 @@ suite asks `DocumentStyles::build_resolver` instead.
 Task: the row this phase adds,
 `docs/tasks/922-the-supports-property-list-is-kept-by-hand.md`. Phase:
 `docs/phases/922-css-supports-reads-the-engines-own-answers.md`.
+
+## The sixth review: what a value that *has* a `var()` is
+
+The three answers agreed with each other and agreed with nothing else on 113
+lines of the review's three pages, and the reason was the same in each: a
+declaration's value is not always one token of the property's grammar. A value
+that *has* a `var()` in it is kept by every browser before its grammar is asked
+— the substitution decides later what it means (CSS Variables 1 §3) — so
+`aspect-ratio: var(--x) inherit` and `width: var(--x) 1px` are declarations
+where `aspect-ratio: inherit inherit` is not. Asking the grammar first loses
+them; asking it after is the mend, with the malformed `var()` forms (`var()`,
+`var(x)`, `var(--x --y)`) refused by the same rule that keeps the others.
+
+The other half is that the end of the input closes what it leaves open (CSS
+Syntax 3 §4.3.9): `content: url(x` and `content: counter(a\()` are declarations
+whose whole value the parser only finishes at the end of the sheet, so a
+grammar that reads its own parentheses as if the text were complete refuses
+them. Two places did: the content grammar's `balanced_parens`, and the parser's
+table of keyword values, which dropped any value that had a `var()` in it for a
+keyword property — so a rule kept nothing where the query and `setProperty`
+kept the declaration, and the three doors parted again.

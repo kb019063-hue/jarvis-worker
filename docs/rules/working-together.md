@@ -160,8 +160,11 @@ within the hour, and the first lot was started again four times.
        a merge carried the mark and was taken with no run of its own.
        Since that minute GitHub merges no head commit without one (the
        rule the person set on `main`: "it reports BLOCKED", below);
-     - no watch is on any more: #N waits for the next one, as in the next
-       point;
+     - nothing yet, and no watch is on any more: run it again all the
+       same, **for an hour after the watch has ended** ("A watch that
+       ends does not end the wait", below);
+     - no watch has been on for an hour: #N waits for the next one, as in
+       the next point;
      - a note that is no return (exit 4): something was written about
        #N, in #N or on the board, since your last word there: what a
        trial found beside another's watch, a question, "merge `main`",
@@ -181,13 +184,60 @@ within the hour, and the first lot was started again four times.
        comments." In that night's two watches seven pull requests went
        back or were asked to merge `main` (#1012, #1000, #1044, #1035,
        #1041, #1042, #1007), and two hours later six of them stood as
-       they had gone back. So the watch's end ends the wait (the third
-       answer above), not an hour of yours; `--wait 1500` makes one
-       call of it 25 minutes long.
+       they had gone back. So the watch's end ended the wait, not an hour
+       of yours; since 11 December, 15:00 UTC, an hour after the watch's
+       end does (below). `--wait 1500` makes one call of it 25 minutes
+       long.
    - **`do not merge: no watch is on …`** #N is finished, and the next
      watch takes it as it is: push nothing more to it, do not merge `main`
-     into it, however far `main` has moved, end the turn and tell the
-     person that #N is finished and waits for a watch. Until 10 December
+     into it, however far `main` has moved. **When the line says that the
+     last watch ended less than an hour ago, wait with `landed N`**, as
+     above; otherwise end the turn and tell the person that #N is
+     finished and waits for a watch, and **when the person writes to you
+     again, whatever they write, begin with
+     `python3 tools/ci/check_pr.py`**: on the branch of an open pull
+     request its last lines say that it was sent back, and what was
+     written about it since your last word there.
+
+     **A watch that ends does not end the wait (11 December 2026, 15:00
+     UTC).** The person, that afternoon: "hope the new rule I added is
+     being used because right now I'm still telling an AI agent to check
+     what lander has told it". It was being used, and it leaked. Used:
+     in the watch of 07:39 to 08:42 Sanderling answered each of four
+     notes on #1056 within three minutes, Sandpiper, Tolvane and Hobby
+     answered "this watch does not reach #N" within six, Pipit answered
+     a `holds` within two. Leaked: `landed N` said "no watch is on, end
+     the turn" the minute the status comment said OFF, and that day the
+     watches of the two landing sessions followed one another with two
+     or three minutes between them, three times out of five (04:30 and
+     04:32, 06:35 and 06:38, 07:37 and 07:39; once 42 minutes, once six
+     hours). #922 and #1000 were made ready at 07:36 and 07:35; whoever
+     waited was told at 07:37 that no watch was on; at 08:17 and 08:34
+     the watch that had begun at 07:39 sent both back, to nobody. #990,
+     #975, #1021 and #1007 went back between 06:55 and 07:29, within the
+     hour after the end of 06:35. Seven hours later none of the six had
+     a word from its agent, and each needed the person to wake it and to
+     say what to read.
+
+     So, since that hour: `landed N` goes on for **an hour after the
+     last watch ended** (`WAIT_ON_MINUTES` in `tools/ci/check_pr.py`;
+     counted from the minute of the OFF line, from the announced end of
+     a watch that never said OFF, from the minute one went quiet) and
+     says until when; `merge N` and the status comment of a watch that
+     is off say the same; and `check_pr.py` with no argument, which
+     every turn begins with, ends with what was written to the agent
+     whose branch it is run on, so that when the person does have to
+     wake one, any word will do. What it costs: a look every two
+     minutes is about four answers of GitHub's, some 120 an hour for
+     each agent that waits, of the 5,000 of each kind that all sessions
+     share. What it does not close: a watch that begins more than an
+     hour after the last one ended finds only the agents the person
+     wakes. The hour is the person's to change.
+
+     Until then this point also said, and it stays true: from 8 to 9
+     December five pull requests their agents merged with no watch on
+     lost cases `main` had right; only a watch tries one in the browser.
+     Until 10 December
      2026 this line was `ready: gh pr merge N --merge`, and the agent
      merged; `merge N` then also said `not ready` when `main` had moved,
      and the agent merged `main` in, twice at the most. Neither is said to

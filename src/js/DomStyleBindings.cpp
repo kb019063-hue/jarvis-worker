@@ -9173,6 +9173,51 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 // the value (Phase 1065). An entry is assembled with `all` and the initial
 // values left out -- both references do, on the page that asked -- and one
 // that is `all` at every initial value is the whole text `all`.
+// The five longhands of a `transition` whose declaration holds a `var()`.
+//
+// A declaration the grammar cannot look through is kept whole under the
+// shorthand's own name, with no longhands beside it -- and that is right for
+// the style attribute and for `cssText`, which both answer the text that was
+// written. The *computed* value is not that text: `var()` is substituted
+// first, and the substituted value is then a `transition` like any other,
+// taken apart into its layers (CSS Variables 1 §3, CSS Transitions 1 §2). So
+// `--t: color 3s; transition: var(--t)` computes to `color 3s` with
+// `transition-property` `color` and `transition-duration` `3s`, which is what
+// Chromium 158 answers and what `main` answered for the shorthand by echoing
+// the text while leaving all five longhands empty (the Lander's page, Phase
+// 1065's mend).
+//
+// A `var()` that resolves to nothing is left for the caller: the declaration
+// is then invalid at computed-value time and the longhands are their initial
+// values.
+bool transition_from_var(Realm& realm, const Element& element, const Block& block,
+                         std::vector<std::pair<std::string, std::string>>& out) {
+    const Entry* kept = block.find("transition");
+    if (!kept || kept->value.empty()) return false;
+    if (ascii_lower(kept->value).find("var(") == std::string::npos) return false;
+    std::string substituted;
+    if (!substitute_var_functions(realm, element, block, kept->value, 0, substituted, true)) return false;
+    if (ascii_lower(substituted).find("var(") != std::string::npos) return false;
+    const std::string trimmed = trim(substituted);
+    if (trimmed.empty() || is_global_keyword(ascii_lower(trimmed))) return false;
+    std::vector<std::string> props, durs, tims, dels, behs;
+    for (const auto& item : split_top_level_commas(trimmed)) {
+        std::string prop, dur, tim, del, beh;
+        if (!single_transition_parts(item, prop, dur, tim, del, beh)) return false;
+        props.push_back(prop);
+        durs.push_back(dur);
+        tims.push_back(tim);
+        dels.push_back(del);
+        behs.push_back(beh);
+    }
+    out.emplace_back("transition-property", join_strings(props, ", "));
+    out.emplace_back("transition-duration", join_strings(durs, ", "));
+    out.emplace_back("transition-timing-function", join_strings(tims, ", "));
+    out.emplace_back("transition-delay", join_strings(dels, ", "));
+    out.emplace_back("transition-behavior", join_strings(behs, ", "));
+    return true;
+}
+
 std::string computed_transition(Realm& realm, const Element& element, const Block& block, int depth) {
     // A longhand that computes to nothing has no declaration of its own: it
     // takes its initial value, and the shorthand reads as that would write it.
@@ -9264,6 +9309,23 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 
     std::string value;
     Found found = declared_in(block, name, value);
+    // A `transition` the block kept whole for a `var()` has no longhands beside
+    // it, so a longhand's computed value is what the *substituted* shorthand
+    // says: a declaration substitutes its `var()`s before anything else (CSS
+    // Variables 1 §3), and the layers of what comes out are these longhands
+    // (Phase 1065, the Lander's page: on `main` all five were empty where
+    // Chromium 158 answers `color`/`3s`/`ease`/`0s`/`normal`).
+    if (found == Found::Unknown &&
+        (name == "transition-property" || name == "transition-duration" ||
+         name == "transition-timing-function" || name == "transition-delay" ||
+         name == "transition-behavior")) {
+        std::vector<std::pair<std::string, std::string>> layers;
+        if (transition_from_var(realm, element, block, layers)) {
+            for (const auto& [longhand, text] : layers) {
+                if (longhand == name) return text;
+            }
+        }
+    }
     if (name == "line-height" && found != Found::Yes) {
         // A system font's shorthand resets `line-height` to `normal`: the
         // entry it leaves is present but empty (the `""` both references
@@ -10618,11 +10680,13 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         // here, before they are put together (Phase 1065). A value of the
         // shorthand kept whole for a `var()` has no longhands; it answers as
         // it was written, which is what both references do.
-        // A value the block kept whole for a `var()` has no longhands of its
-        // own. An unresolved `var()` makes the declaration invalid at
-        // computed-value time, so every longhand takes its initial value --
-        // which is what both references answer for `transition: var(--t)`
-        // (`all`) and for the five longhands of it (Phase 1065).
+        // The computations of the five longhands, which for a declaration the
+        // block kept whole for a `var()` are the layers the substituted value
+        // names; a `var()` that resolves to nothing makes the declaration
+        // invalid at computed-value time, and then every longhand is at its
+        // initial value, which is what both references answer for
+        // `transition: var(--t)` (`all`) and for the five longhands of it
+        // (Phase 1065).
         return computed_transition(realm, element, block, depth);
     }
     if (name == "transition-property" || name == "transition-behavior") {

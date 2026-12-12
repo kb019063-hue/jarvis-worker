@@ -99,3 +99,33 @@ path (`StyleResolver`'s `expand_shorthand` for `transition`) still reads only
 one layer into its four fields; nothing in the three pages reached it, because
 the computed answers come from `DomStyleBindings`, but it is the same row's
 work and is left named here rather than claimed.
+
+## The `var()` the Lander's page found
+
+A `transition` whose declaration holds a `var()` is one the grammar cannot
+look through, so the block keeps it whole under the shorthand's own name and
+no longhand is beside it. On `main` that made the *computed shorthand* right
+for the wrong reason — it echoed the declaration's text — while all five
+computed longhands answered `""`. Reading the shorthand back from the
+longhands, as this row does, then answered `all` where Chromium 158 answers
+`color 3s`. Two lines of the Lander's `tr` page, and both of them
+`transition: var(--t)`.
+
+The mend is the standard's: a declaration substitutes its `var()`s first
+(CSS Variables 1 §3), and what comes out is a `transition` like any other,
+taken apart into its layers. `transition_from_var` substitutes through the
+same `substitute_var_functions` the rest of the file uses, takes the result
+apart with `single_transition_parts`, and `computed_longhand` asks it when a
+`transition-*` longhand has no declaration of its own. A `var()` that resolves
+to nothing still leaves the declaration invalid at computed-value time, so
+`transition: var(--t)` stays `all` with five initial-valued longhands — which
+is what both references answer, and what the suite already asserted.
+
+On the Lander's `tr`: 560 lines, `main` 149 differing, with this change 62,
+85 mended then 87, **LOST 0**. The six lines between 85 and 87 are the same
+two declarations' longhands, which now answer `color`/`3s`/`ease`/`0s`/`normal`
+and `width`/`4s` where `main` answered five empty strings. The 62 that remain
+are all in the Lander's own "still wrong, on `main` too, none of it a loss"
+list: the `linear()` easings and a `cubic-bezier()` with odd spacing, the
+refused `none, all` and `width, none`, a negative duration, the `animation`
+shorthand, and the specified-value faults of `cssText`.

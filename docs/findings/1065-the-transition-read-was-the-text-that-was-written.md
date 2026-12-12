@@ -70,3 +70,33 @@ The two computed-style rows this healed were already written down as debt:
 `main` (96dec67), where the eleven `q:margin-top` rows above them had already
 been healed — so both lines are deleted, and that ledger is empty: 2,646
 graded answers and none of them a disagreement.
+
+## A declaration holding a `var()`, and the two faults it hid
+
+The Lander's page of 12 December found the place this change made worse, and
+it is worth writing down because it is a fault of `main`'s that only a new
+reader could see.
+
+A shorthand that holds a `var()` cannot be taken apart when the declaration is
+parsed: the token stream is not known to be a `transition` until the variable
+is substituted, and substitution happens at computed-value time (CSS
+Variables 1 §3). So the block keeps the declaration whole under `transition`
+and writes no longhand beside it. On `main` the computed shorthand was then
+the declaration's own text, `var()` and all, which read right; the five
+computed longhands, which nothing had ever asked to recompose, answered `""`.
+
+That is two faults cancelling in the one direction anybody looked. Read the
+shorthand back from the longhands — which is the whole point of this row, and
+what Chromium 158 does — and the cancellation stops: `transition: var(--t)`
+answered `all`, the shorthand of five initial values.
+
+The lesson is that echoing the written text is not a neutral fallback. It
+agreed with the browser on exactly the case where the rest of the model was
+missing, and it would have hidden the hole in `transition-property` and
+`transition-duration` for as long as the echo stayed.
+
+The mend is to do what the browser does, in the order the standard does it:
+substitute, then take the shorthand apart. `--t: color 3s; transition:
+var(--t)` computes to `color 3s` with `color` and `3s` beside it, and a
+`var()` that does not resolve still makes the declaration invalid at
+computed-value time, so `transition: var(--t)` alone stays `all`.

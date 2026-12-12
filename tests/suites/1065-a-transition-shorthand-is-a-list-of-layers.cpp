@@ -160,6 +160,22 @@ TEST(a_transition_shorthand_is_a_list_of_layers) {
     assert(js.eval("var d = document.getElementById('a');"
                    "d.setAttribute('style', 'transition: var(--t)');"
                    "d.style.getPropertyValue('transition')").to_string() == "var(--t)");
+    // A `var()` that does resolve is substituted, and what comes out is a
+    // `transition` like any other: its layers are the longhands. Chromium 158
+    // answers `color 3s` here with `color` and `3s` beside it, and `main`
+    // answered the shorthand by echoing the text while leaving all five
+    // longhands empty (the Lander's page, the mend after 2b1c21d).
+    assert(read("--t: color 3s; transition: var(--t)", "transition") == "color 3s");
+    assert(read("--t: color 3s; transition: var(--t)", "transition-property") == "color");
+    assert(read("--t: color 3s; transition: var(--t)", "transition-duration") == "3s");
+    assert(read("--t: color 3s; transition: var(--t)", "transition-timing-function") == "ease");
+    assert(read("--d: 4s; transition: width var(--d)", "transition") == "width 4s");
+    assert(read("--d: 4s; transition: width var(--d)", "transition-duration") == "4s");
+    // A `var()` that resolves to several layers gives that many longhands.
+    assert(read("--t: width 1s, color 2s; transition: var(--t)",
+                "transition") == "width 1s, color 2s");
+    assert(read("--t: width 1s, color 2s; transition: var(--t)",
+                "transition-delay") == "0s, 0s");
     // A `calc()` over times is the time it means.
     assert(read("transition: width calc(1s + 500ms)", "transition-duration") == "1.5s");
     assert(read("transition: width calc(1s + 500ms)", "transition") == "width 1.5s");

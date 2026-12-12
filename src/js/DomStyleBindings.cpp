@@ -5309,9 +5309,11 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // A bang inside a function still open at EOF is part of its
             // arguments, not the declaration's top-level priority, except
             // for the pre-existing deferred-variable behavior noted above.
+            const bool escaped_priority = css_escaped_important_bang(source_value) != std::string_view::npos;
             if (!open_calc && bang != std::string::npos &&
-                (old_var_priority || priority_bang_at_top_level(declaration.value, bang)) &&
-                ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
+                (escaped_priority ||
+                 ((old_var_priority || priority_bang_at_top_level(declaration.value, bang)) &&
+                  ascii_lower(trim(declaration.value.substr(bang + 1))) == "important"))) {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
             }

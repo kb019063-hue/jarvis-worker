@@ -1868,8 +1868,16 @@ Declaration CssParser::parse_declaration() {
 
     css_trim(decl.value);
 
+    // An escaped identifier may spell the trailing priority too. The bang
+    // and identifier are separate tokens; a string, block or escaped bang is
+    // not a priority. Leave the existing literal-priority path unchanged.
+    const auto escaped_bang = css_escaped_important_bang(decl.value);
+    if (escaped_bang != std::string_view::npos) {
+        decl.value = std::string(css_trim_view(std::string_view(decl.value).substr(0, escaped_bang)));
+        decl.important = true;
+    }
     // Strip trailing "!important" (with optional whitespace between '!' and 'important')
-    {
+    if (!decl.important) {
         std::string_view v(decl.value);
         size_t end = v.size();
         while (end > 0 && css_is_space(v[end - 1])) --end;

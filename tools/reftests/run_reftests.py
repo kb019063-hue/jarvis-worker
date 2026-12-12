@@ -165,6 +165,39 @@ def read_ledger(root: str) -> set[str]:
             if line.strip() and not line.startswith("#")}
 
 
+def ledger_pin(root: str) -> str | None:
+    """The upstream commit `ledger.txt` says it was written against, or None.
+
+    The ledger's header carries `# against web-platform-tests at <sha12>, <n>
+    pairs graded.` A re-vendor changes the commit `MANIFEST.txt` names without
+    re-writing the ledger, and this is the string that would then disagree with
+    the manifest's pin — the one failure mode nothing asked about.
+    """
+    path = ledger_path(root)
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("#") and " at " in line:
+                after = line.split(" at ", 1)[1]
+                sha = after.split(",", 1)[0].split(" ", 1)[0].strip()
+                if sha:
+                    return sha
+    return None
+
+
+def ledger_pin_mismatch(recorded_pin: str | None, sha: str, write: bool = False) -> bool:
+    """Whether the ledger's pin disagrees enough to stop a run.
+
+    The explicit whole-corpus `--write` is the *repair* path, not a graded run:
+    it exists to rewrite the ledger to match a re-vendored manifest, so
+    refusing it would strand a valid re-vendor with a stale ledger in a
+    catch-22 — the gate would tell you to run `make reftests-write` and then
+    block that same command. A normal run still stops on a mismatch.
+    """
+    return (not write) and recorded_pin is not None and recorded_pin != sha[:12]
+
+
 def write_ledger(root: str, failing: list[str], sha: str, total: int) -> None:
     """Refresh the ledger from this run. `make reftests-write`, and nothing else.
 
@@ -341,6 +374,19 @@ def self_test(binary: str, viewport: str) -> int:
         outcomes = {}
         for pair in pairs:
             outcomes[pair.test] = grade(root=str(root), pair=pair, renderer=renderer)[1]
+        # The pin gate: a ledger written against one commit, a manifest pinned
+        # to another, must be caught by the real gate before any page is
+        # painted — and the explicit `--write` repair path must be allowed
+        # through, because that is the command that would fix the ledger.
+        (root / "MANIFEST.txt").write_text(
+            "# web-platform-tests/wpt at aaaaaaaaaaaa\n"
+            "0000000000000000000000000000000000000000  same.html\n",
+            encoding="utf-8")
+        (root / "ledger.txt").write_text(
+            "# against web-platform-tests at bbbbbbbbbbbb, 0 pairs graded.\n",
+            encoding="utf-8")
+        ledger_sha = ledger_pin(str(root))
+
         # 6 pairs expected: `two-refs` declares two, and both are graded.
         verdicts = [
             ("same page against itself passes", outcomes.get("same.html") == "pass"),
@@ -351,6 +397,13 @@ def self_test(binary: str, viewport: str) -> int:
             ("a missing reference is not a pass",
              "missing.html" not in outcomes
              and any(rel == "missing.html" for rel, _why in skipped)),
+            ("the ledger's pin is read", ledger_sha == "bbbbbbbbbbbb"),
+            ("a ledger pin that disagrees refuses a graded run",
+             ledger_pin_mismatch(ledger_sha, "aaaaaaaaaaaa", write=False)),
+            ("a ledger pin that agrees does not refuse",
+             not ledger_pin_mismatch("aaaaaaaaaaaa", "aaaaaaaaaaaa", write=False)),
+            ("the write repair path is not refused a stale ledger",
+             not ledger_pin_mismatch(ledger_sha, "aaaaaaaaaaaa", write=True)),
         ]
     width = max(len(name) for name, _ in verdicts)
     failed = 0
@@ -527,6 +580,15 @@ def main(argv: list[str]) -> int:
             print(f"  {problem}", file=sys.stderr)
         print("  tools/reftests/vendor.py --check says the same thing; restore the "
               "files or re-vendor on purpose", file=sys.stderr)
+        return 2
+
+    recorded_pin = ledger_pin(root)
+    if ledger_pin_mismatch(recorded_pin, sha, write=args.write):
+        print("reftests: the ledger was written against a different commit than the pin",
+              file=sys.stderr)
+        print(f"  manifest: {sha[:12]}, ledger: {recorded_pin}", file=sys.stderr)
+        print("  a re-vendor must come with a re-write (`make reftests-write`) "
+              "in the same change", file=sys.stderr)
         return 2
 
     pairs, skipped = discover(root)

@@ -530,7 +530,8 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
             pending_collapsed_space = false;
             pending_space_width = 0.0f;
             line_width += font.measure_text(word, style.font_size, style.font_weight,
-                                            style.font_family, italic, kerning);
+                                            style.font_family, italic, kerning, 5, true, false,
+                                            style.ligature_flags());
             line_has_content = true;
             word.clear();
         };

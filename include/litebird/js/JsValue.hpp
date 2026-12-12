@@ -307,6 +307,9 @@ public:
     }
     /// The function a bound function was made from; empty for anything else.
     const JsValue& bound_target() const;
+    /// True when this is a bound function: `bind` kept the target here for
+    /// `instanceof`, and it is also what `IsConstructor` has to ask (§10.2.3).
+    bool has_bound_target() const;
     void set_bound_target(const JsValue& target);
     /// The node this value is the script object of; empty for anything else.
     const std::shared_ptr<Node>& dom_node_value() const;
@@ -704,6 +707,17 @@ public:
     bool empty() const { return m_entries.empty(); }
     void clear();
 
+    /// How many keys of this map begin with a digit — an array index, or a
+    /// name so like one that it is taken for one. Kept exact as keys enter
+    /// (`entry`, the one place a key enters a map) and leave (`erase`,
+    /// `clear`), so that the question "may an index read find something in
+    /// this map?" costs one load and no walk of the keys. An array's far
+    /// place — an index written more than 65,536 past its element vector —
+    /// is such a key, and so is what `Object.defineProperty` puts on an
+    /// index. Phase 1078: `js_array_get` answered `undefined` for a far place
+    /// because nothing asked this.
+    size_t index_keys() const { return m_index_keys; }
+
 private:
     // `delete` was quadratic: entries lived in a vector and the index was
     // discarded and rebuilt on every erase. A list keeps insertion order for
@@ -715,6 +729,7 @@ private:
     std::list<Entry> m_entries;
     std::unordered_map<std::string, std::list<Entry>::iterator> m_index;
     bool m_index_built{false};
+    size_t m_index_keys{0};
 };
 
 /// Upper bound on a walk up a prototype chain. Chains cannot be circular (see

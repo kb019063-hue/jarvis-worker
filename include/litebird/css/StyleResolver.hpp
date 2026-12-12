@@ -322,6 +322,16 @@ enum class FontKerning : uint8_t {
     None
 };
 
+/// CSS `font-variant-ligatures`: bitmask matching `TrueTypeFont::LigatureFlags`.
+struct FontVariantLigatures {
+    static constexpr uint8_t None = 0u;
+    static constexpr uint8_t Common = 1u << 0;        // `liga`, `clig`
+    static constexpr uint8_t Contextual = 1u << 1;    // `calt`
+    static constexpr uint8_t Discretionary = 1u << 2; // `dlig`
+    static constexpr uint8_t Historical = 1u << 3;    // `hlig`
+    static constexpr uint8_t Normal = Common | Contextual;
+};
+
 enum class TextAlign : uint8_t {
     Left,
     Center,
@@ -643,6 +653,17 @@ struct ComputedStyle {
 
     /// Whether the pair adjustments of the face are applied to this text.
     bool kerning_enabled() const { return font_kerning != FontKerning::None; }
+
+    /// CSS `font-variant-ligatures` and `font-feature-settings` ligature toggles.
+    /// Inherited, matching the rest of the font group (`Normal` = Common | Contextual).
+    uint8_t font_variant_ligatures{FontVariantLigatures::Normal};
+    uint8_t font_feature_lig_enable{0u};
+    uint8_t font_feature_lig_disable{0u};
+
+    uint8_t ligature_flags() const {
+        return static_cast<uint8_t>((font_variant_ligatures | font_feature_lig_enable) &
+                                    ~font_feature_lig_disable);
+    }
     /// The `font-family` list exactly as it was written — quotes, commas and
     /// all. It is not resolved here: which file on the host answers to a name
     /// is the font layer's business, and layout is where it is asked, once per

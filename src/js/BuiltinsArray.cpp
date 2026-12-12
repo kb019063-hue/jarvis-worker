@@ -694,11 +694,15 @@ void set_length_or_throw(JsValue object, size_t length) {
 /// changes the vector and never writes `length`. `push`, `pop`, `shift` and
 /// `unshift` call this at the end of that branch, for the write the
 /// standard's path makes last, Set(O, "length", n); it leaves no entry
-/// behind when the count is the length again. An array with no entry — nearly
-/// every array — is asked one question and nothing is written.
+/// behind when the count is the length again. An array with no named property
+/// at all — nearly every array — answers the first question and nothing is
+/// written.
 void leave_length_as_element_count(const JsValue& array) {
     const JsObject* cell = array.object_val;
-    if (cell == nullptr || cell->properties.find("length") == cell->properties.end()) return;
+    if (cell == nullptr || cell->properties.empty() ||
+        cell->properties.find("length") == cell->properties.end()) {
+        return;
+    }
     set_length_or_throw(array, elements_of(array).size());
 }
 

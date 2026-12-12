@@ -18,7 +18,7 @@ measured.
 ## The oracle
 
 `make diff-vars` — the fourteenth differential, and the third that asks what a declaration
-gives **back**. `tools/computed/vars_corpus.py` holds 47 questions, two fields each: a
+gives **back**. `tools/computed/vars_corpus.py` holds 49 questions, two fields each: a
 custom property read with `getPropertyValue('--name')`, and the longhand it was written
 into read with `getComputedStyle`. Every question builds its own element, so no answer
 depends on another's declaration.
@@ -44,6 +44,7 @@ depends on another's declaration.
 | `empty-fallback-value` | an empty fallback is a value: `--x: var(--z,)` and `--y: a var(--x) b` is `a  b` |
 | `cycle-with-fallbacks`, `cycle-fallback-used` | a cycle is invalid for every property in it, fallbacks inside it included, and a reference *to* a cyclic name takes its fallback |
 | `minus-after-a-substitution` | `calc(var(--a)- 1px)` is no subtraction: the `-` has no space before it, and the declaration is refused |
+| `doublings-under-the-limit`, `doublings-past-the-limit` | a chain that names the one before it twice doubles the text, and a substitution that grows past 2,097,151 characters is invalid at computed-value time |
 | `in-a-shorthand`, `in-a-font`, `in-a-calc`, `invalid-value` | `margin: var(--m)` with a two-component `--m`, `font: var(--f)`, `calc(var(--x) * 2)`, a value the grammar will not take |
 | `cycle`, `unsettled-important` | `--a: var(--b); --b: var(--a)`, and an `!important` on one side of a pair |
 
@@ -280,6 +281,47 @@ At this send-back, against `main` `a223d7b` and the same harness:
 | `var3` | 6,558 | 1,276 | 1,212 | 64 | **0** |
 | `var` | 30,297 | 3,628 | 2,610 | 1,018 | **0** |
 | `var2` | 28,081 | 6,609 | 6,157 | 452 | **0** |
+
+## The fifth send-back: the browser's limit on a substitution
+
+No line of any of the eight pages was lost this time — 160,601 lines, 3,586 of them mended —
+and what was lost was **time**. Fifty short declarations that each name the one before it twice
+(`--a1: var(--a0) var(--a0); --a2: var(--a1) var(--a1); …`) are 2^n characters at n levels.
+Chromium 158 answers 2,097,151 characters at 19 doublings, makes the value invalid at 20 and
+answers at once; `main` answers 3 characters in a millisecond at every size (with a value that
+is not the browser's); this branch doubled on: 4 s at 20, 7 s at 21, 17 s at 22, and at 24 it
+had not answered in 30 seconds when the landing session stopped it.
+
+Two things were wrong, and both were the shape of the reader rather than the answer:
+
+- **There is a limit, and it is the browser's.** A substitution that would grow past
+  2,097,151 characters makes the property invalid at computed-value time — the empty value,
+  and a property that uses it invalid in turn. The check is made **while the text is put
+  together** (`kSubstitutionLimit`, in `app`, before a piece is appended), so the failing
+  level is never built and the levels above it inherit the failure the way they inherit a
+  cycle's: `--r` is empty, and so is `margin-left: var(--a24)`.
+- **A name was resolved once for every reference to it.** The value of `--a19` was computed
+  twice per reference to it, so the work grew with the number of references rather than with
+  the text. One outermost substitution now caches what each name resolved to
+  (`g_var_cache`, cleared with the cycle flag), which is what brings 19 doublings from 462 ms
+  to 13 ms and 20 from 376 ms to 7 ms.
+
+At this head, against `main` `96dec67` and the same harness:
+
+| page | lines | `main` differs | with this branch | mended | LOST |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `var5` | 1,281 | 279 | 156 | 123 | **0** |
+| `var4` | 1,823 | 182 | 114 | 68 | **0** |
+| `var3` | 6,558 | 1,276 | 1,212 | 64 | **0** |
+| `var` | 30,297 | 3,628 | 2,610 | 1,018 | **0** |
+| `var2` | 28,081 | 6,609 | 6,157 | 452 | **0** |
+| `fsh2` | 57,873 | 8,762 | 6,996 | 1,766 | **0** |
+| `eof2` | 20,035 | 6,127 | 6,075 | 52 | **0** |
+| `eof3` | 14,653 | 6,337 | 6,294 | 43 | **0** |
+
+and the doubling page at the sizes the landing session measured — 16: 262,143 characters in
+2 ms; 19: 2,097,151 in 13 ms; 20, 21, 24: empty in 5–7 ms; 34: empty in 1 ms — Chromium 158's
+answers at every size.
 
 ## Files
 

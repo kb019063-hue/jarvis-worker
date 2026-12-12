@@ -190,6 +190,24 @@ READS: list[tuple[str, str]] = [
                             " return comp(e, 'margin-left') + '|' + comp(e, '--a');"),
     ("minus-after-a-substitution", "var e = mk(); e.setAttribute('style', '--a: 5px;"
                                    " margin-left: calc(var(--a)- 1px)'); return comp(e, 'margin-left');"),
+    # A substitution that grows past what the browser will hold is invalid at
+    # computed-value time, and the reader has to stop while it builds rather than
+    # after: fifty short declarations that each name the one before it twice are
+    # 2^n characters at n levels (Chromium 158 holds 2,097,151 and refuses
+    # 2,097,152). Asked as a length, so the page stays small.
+    # A chain four deep, where both references answer: the text doubles and the
+    # tokens keep their space, so the value is 63 characters (4 * 2^4 - 1).
+    ("doublings-under-the-limit", "var e = mk(); var css = '--a0: 1px;';"
+                                  " for (var i = 1; i <= 4; i++) css += '--a' + i + ': var(--a' + (i - 1) + ')"
+                                  " var(--a' + (i - 1) + ');';"
+                                  " css += '--r: var(--a4)'; e.setAttribute('style', css);"
+                                  " return String(comp(e, '--r').length);"),
+    ("doublings-past-the-limit", "var e = mk(); var css = '--a0: 1px;';"
+                                 " for (var i = 1; i <= 24; i++) css += '--a' + i + ': var(--a' + (i - 1) + ')"
+                                 " var(--a' + (i - 1) + ');';"
+                                 " css += '--r: var(--a24); margin-left: 9px; margin-left: var(--a24)';"
+                                 " e.setAttribute('style', css);"
+                                 " return String(comp(e, '--r').length) + '|' + comp(e, 'margin-left');"),
     ("upper-var", "var e = mk(); e.style.setProperty('--a', V);"
                   " e.style.setProperty('--x', 'VAR(--a)'); return comp(e, '--x');"),
     ("upper-name", "var e = mk(); e.style.setProperty('--a', V);"

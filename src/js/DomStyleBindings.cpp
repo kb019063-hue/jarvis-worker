@@ -8484,12 +8484,29 @@ bool inside_math_function(const std::string& text) {
 }
 
 // The custom properties being resolved, outermost first, and how many times a
-// cycle has been found. A cycle is not a missing name: CSS Variables 1 §3 makes
-// every member of a cycle invalid at computed-value time, whatever fallback it
-// was written with, so the reader has to know that a failure it sees was a
-// cycle and not an undefined name -- only the latter takes the fallback.
+// value has been found invalid for a reason that is not a missing name. Two
+// reasons: a cycle -- CSS Variables 1 §3 makes every member of a cycle invalid
+// at computed-value time, whatever fallback it was written with -- and a
+// substitution that grows past the browser's limit. Neither is an undefined
+// name, and only the latter takes the fallback.
 thread_local std::vector<std::string> g_var_names;
-thread_local int g_var_cycles = 0;
+thread_local int g_var_invalid = 0;
+// What each name resolved to, for the length of one outermost substitution: a
+// page can name the same custom property twice over, and without this the work
+// grows with the number of references rather than with the text (`--a1:
+// var(--a0) var(--a0); --a2: var(--a1) var(--a1); …` is 2^n references and
+// n levels). The subject and the block do not change inside one call, so the
+// name alone is the key. Cleared with `g_var_invalid`.
+thread_local std::unordered_map<std::string, std::pair<bool, std::string>> g_var_cache;
+
+// Chromium 158's limit for the text a custom property's substitution may build:
+// 2,097,152 characters is too long and the property is invalid at computed-value
+// time; 2,097,151 is answered. The check is made while the text is put together,
+// which is what keeps a page from doubling its way past it -- `--a1: var(--a0)
+// var(--a0); --a2: var(--a1) var(--a1); …` is 50 declarations and, unchecked,
+// 8 million characters at 21 and no answer at all at 24 (the landing session's
+// finding of 12 December).
+constexpr std::size_t kSubstitutionLimit = (std::size_t{1} << 21) - 1;
 
 /// Substitute every `var()` in `text`, in place. False when a reference cannot be
 /// substituted, which is the invalid-at-computed-value-time case. `parsed` says
@@ -8504,9 +8521,18 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
     // token boundary is watched wherever one falls: a `var()` that follows a
     // substituted token is as much a place two tokens could run together as a
     // letter written after the `)`.
-    if (g_var_names.empty()) g_var_cycles = 0;   // an outermost substitution
-    const auto app = [&](const std::string& piece) {
-        if (piece.empty()) return;
+    if (g_var_names.empty()) {   // an outermost substitution
+        g_var_invalid = 0;
+        g_var_cache.clear();
+    }
+    const auto app = [&](const std::string& piece) -> bool {
+        if (piece.empty()) return true;
+        if (piece.size() > kSubstitutionLimit - out.size()) {
+            // Past the limit: the property is invalid at computed-value time, and
+            // the work stops here -- the rest of the doubling is never built.
+            ++g_var_invalid;
+            return false;
+        }
         // A sign left at the end of the text and the number a substitution brings
         // next: `margin-left: +var(--a)`. Written together they are one number,
         // and the declaration would read a value it does not have; a space keeps
@@ -8518,7 +8544,7 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
                                     piece.front() == '.');
         if (sign_boundary && inside_math_function(out)) {
             out += piece;
-            return;
+            return true;
         }
         // A sign written in the page and met by a substitution is not the same
         // thing for a value that is parsed: `calc(var(--a)- 1px)` with
@@ -8536,14 +8562,12 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
             out += parsed ? " " : "/**/";
         }
         out += piece;
+        return true;
     };
     while (at < text.size()) {
         const std::size_t open = find_var_function(text, at);
-        if (open == std::string::npos) {
-            app(text.substr(at));
-            return true;
-        }
-        app(text.substr(at, open - at));
+        if (open == std::string::npos) return app(text.substr(at));
+        if (!app(text.substr(at, open - at))) return false;
         // The matching `)` of this `var(`, parens and quotes respected.
         std::size_t close = open + 4;
         int parens = 1;
@@ -8587,7 +8611,16 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
         // bound, which is what stops `--a: var(--b); --b: var(--a)`.
         std::string replacement;
         bool defined = false;   // the name is given a value, empty or not
-        if (depth < 32) {
+        const auto cached = g_var_cache.find(name);
+        if (cached != g_var_cache.end()) {
+            defined = cached->second.first;
+            replacement = cached->second.second;
+            if (defined) {
+                if (!app(replacement)) return false;
+                at = close + 1;
+                continue;
+            }
+        } else if (depth < 32) {
             std::string raw;
             const Custom state = custom_declared(realm, subject, block, name, depth + 1, raw);
             if (state == Custom::Empty) {
@@ -8601,15 +8634,15 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
                 // gives nothing for either, as both references have them.
                 for (const auto& above : g_var_names) {
                     if (above == name) {
-                        ++g_var_cycles;
+                        ++g_var_invalid;
                         return false;
                     }
                 }
                 g_var_names.push_back(name);
-                const int cycles_before = g_var_cycles;
+                const int invalid_before = g_var_invalid;
                 defined = substitute_vars(realm, subject, block, raw, depth + 1, replacement, parsed, in_custom);
                 g_var_names.pop_back();
-                if (g_var_cycles > cycles_before) {
+                if (g_var_invalid > invalid_before) {
                     replacement.clear();
                     // A cycle makes every custom property in it invalid at
                     // computed-value time (§3) -- the empty stream, not a
@@ -8625,6 +8658,7 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
                 if (!defined) replacement.clear();
             }
         }
+        if (depth < 32) g_var_cache[name] = {defined, replacement};
         if (!defined) {
             if (comma == std::string::npos) return false;   // nothing to substitute, no fallback
             // An empty fallback is a value like any other: `var(--z,)` with no
@@ -8633,7 +8667,7 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
             const std::string fallback = trim(inner.substr(comma + 1));
             if (!substitute_vars(realm, subject, block, fallback, depth + 1, replacement, parsed, in_custom)) return false;
         }
-        app(replacement);
+        if (!app(replacement)) return false;
         at = close + 1;
     }
     return true;
@@ -8668,7 +8702,7 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
                 value = substituted;
                 return Found::Yes;
             }
-            if (g_var_cycles > 0) {
+            if (g_var_invalid > 0) {
                 // A declaration of this element is in a cycle: the property is
                 // invalid at computed-value time, which for a custom property is
                 // the empty stream and *not* the parent's value -- `--a: var(--a)`

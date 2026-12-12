@@ -2,7 +2,7 @@
 
 ## What was measured
 
-The fourteenth differential, `make diff-vars`: 200 pages, 47 questions, **2,981 graded
+The fourteenth differential, `make diff-vars`: 200 pages, 49 questions, **2,981 graded
 answers**, of which **2,068** disagreed on the build before this phase and **0** after.
 Both references (jsdom 31.0.0 and Chromium 158.0.0) agree with each other on every one of
 them, so there is no expectation to record and nothing to re-record.
@@ -104,6 +104,20 @@ cannot resolve* (fallback), *a name whose value is the guaranteed-invalid value*
 *an empty value* (substitutes nothing, and is a value), and *a cycle* (nothing for every
 property in it, no fallback inside it). And it must not repair the page's own token stream
 where it splices its own tokens in.
+
+## The sixth trial: what a substitution may cost
+
+The fifth page (`var5`, 1,281 lines) lost nothing, and the finding was **time**: fifty short
+declarations that each name the one before it twice are 2^n characters at n levels, and this
+branch went on doubling where the browser stops. Two causes, neither of them an answer:
+
+| | was | now |
+| :--- | :--- | :--- |
+| the size of a substitution | no limit: 4 s at 20 doublings, 7 s at 21, 17 s at 22, nothing in 30 s at 24 | 2,097,151 characters is the limit (Chromium 158's), checked while the text is built; 20, 21 and 24 doublings are empty in a few milliseconds |
+| a name resolved | once for every reference to it, so the work grew with the references rather than with the text | once per outermost substitution: 19 doublings 462 ms → 13 ms |
+
+The limit is not a detail of this engine: a *computed* value is a value, and a page may ask
+for one in fifty declarations.
 
 ## The lesson
 

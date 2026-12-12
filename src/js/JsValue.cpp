@@ -463,6 +463,28 @@ thread_local int t_to_string_depth = 0;
 
 } // namespace
 
+size_t js_sealed_array_shrink_limit(const JsObject& cell, size_t requested, size_t previous) {
+    size_t keep = requested;
+    // Dense elements have no individual attribute bits, but seal makes each
+    // existing one non-configurable. Holes, including descriptor-backed holes,
+    // are not dense elements and must not stop the scan.
+    for (size_t end = std::min(cell.array_elements.size(), previous); end > requested; --end) {
+        const size_t index = end - 1;
+        if (!cell.array_holes || !cell.array_holes->empty_slot(index)) {
+            keep = end;
+            break;
+        }
+    }
+    // Seal applies to mapped and sparse own properties too, even when their
+    // stored configurable bit predates the integrity-level change.
+    for (const auto& entry : cell.properties) {
+        size_t index = 0;
+        if (parse_array_index(entry.first, index) && index >= keep && index < previous)
+            keep = index + 1;
+    }
+    return keep;
+}
+
 const JsValue& JsValue::current_this() {
     return t_call_context.this_val;
 }
@@ -2002,6 +2024,381 @@ bool set_through_prototype(const JsValue& receiver, const std::string& name, con
 
 }   // namespace
 
+namespace {
+
+// -- Naming an object for a thrown message, as V8 names it --------------------
+//
+// V8 builds these sentences in two halves: a template from message-template.h
+// ("Cannot assign to read only property '%' of % '%'", kStrictReadOnlyProperty)
+// and, for the receiver, Object::NoSideEffectsToString. The second half is the
+// one that surprises: an ordinary object is "object '#<Map>'" when its
+// `constructor` is a named function and "[object Array]" when it is not — a
+// class instance names its class, an array names its builtin tag, and a
+// plain `{}` names Object. This is measured, not guessed: the module comment
+// in docs/phases/1073-*.md has the matrix (finding 1073).
+
+/// The `[[Class]]`-style tag Object.prototype.toString falls back to: the
+/// builtin's name, which a `@@toStringTag` may replace. Read without running a
+/// getter, because naming a cause runs inside a throw.
+std::string builtin_class_tag(const JsValue& value) {
+    if (value.is_function()) return "Function";
+    const JsObject* o = value.object_val.get();
+    if (o == nullptr) return "Object";
+    if (o->is_array) return "Array";
+    switch (o->klass) {
+        case ObjectClass::Error: return "Error";
+        case ObjectClass::DOMException: return "DOMException";
+        case ObjectClass::Date: return "Date";
+        case ObjectClass::RegExp: return "RegExp";
+        case ObjectClass::Boolean: return "Boolean";
+        case ObjectClass::Number: return "Number";
+        case ObjectClass::String: return "String";
+        case ObjectClass::Arguments: return "Arguments";
+        default: return "Object";
+    }
+}
+
+/// `@@toStringTag` off the chain, getters not run (`GetDataProperty`: a data
+/// property's value, and an accessor is passed over as though absent).
+bool data_to_string_tag(const JsValue& value, std::string& out) {
+    const JsObject* o = value.object_val.get();
+    int guard = 0;
+    for (const JsObject* p = o; p != nullptr && guard < 1000; p = p->prototype, ++guard) {
+        const auto it = p->properties.find("@@toStringTag");
+        if (it == p->properties.end()) continue;
+        if (it->flags & PropertyMap::Accessor) continue;
+        if (it->second.type == JsType::String) {
+            out = it->second.string_val.str();
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+/// `constructor` off the chain as a *data* property, getters not run.
+bool data_constructor(const JsValue& value, JsValue& out) {
+    const JsObject* o = value.object_val.get();
+    int guard = 0;
+    for (const JsObject* p = o; p != nullptr && guard < 1000; p = p->prototype, ++guard) {
+        const auto it = p->properties.find("constructor");
+        if (it == p->properties.end()) continue;
+        if (it->flags & PropertyMap::Accessor) continue;
+        out = it->second;
+        return true;
+    }
+    return false;
+}
+
+/// Is this the very function V8 calls `Object.prototype.toString`? The engine
+/// keeps built-in methods as `NativeFunction` values with no object cell, so
+/// identity is the callable inside them. `std::function::target` cannot carry
+/// the engine's capturing lambdas (they are trivially copyable, so it answers
+/// null), and `target_type` names every one of them the same — so what is
+/// compared is the *value* at the prototype's own key, which is the function
+/// V8 would be comparing, by identity.
+bool is_object_proto_to_string(const JsValue& candidate) {
+    if (!candidate.is_function()) return false;
+    const JsIntrinsics& intrinsics = JsIntrinsics::get();
+    if (intrinsics.object_proto == nullptr) return false;
+    const auto it = intrinsics.object_proto->properties.find("toString");
+    if (it == intrinsics.object_proto->properties.end()) return false;
+    const JsValue& builtin = it->second;
+    if (!builtin.is_function()) return false;
+    // `identity()` is what `===` compares, so a script's `o.toString ===
+    // Object.prototype.toString` and this answer agree — including for two
+    // cell-less natives, which `object_val` cannot tell apart.
+    return candidate.identity() == builtin.identity();
+}
+
+/// What V8's `NoSideEffectsToString` answers for this receiver — the third slot
+/// of every refusal sentence. Never runs a getter, never calls a `toString`: a
+/// message about a refusal must not have effects of its own.
+std::string set_refusal_object_name(const JsValue& value) {
+    if (value.is_function()) {
+        // V8 prints the function's source, and caps it at 128 characters with
+        // the middle elided. A native function has no source text and prints
+        // as `function name() { [native code] }`, which is what to_string
+        // already answers for one.
+        const JsValue::FunctionData* fd = value.function_data();
+        const std::string source =
+            fd && fd->node ? js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get())
+                           : std::string();
+        if (source.empty()) return value.to_string();
+        if (source.size() > 128) return source.substr(0, 111) + "...<omitted>..." + source.substr(source.size() - 2);
+        return source;
+    }
+    const JsObject* o = value.object_val.get();
+    if (o == nullptr) return "[object Object]";
+    // An error is described by its own toString, side-effect free: `Error: e`.
+    if (o->klass == ObjectClass::Error || o->klass == ObjectClass::DOMException) {
+        std::string message;
+        const auto it = o->properties.find("message");
+        if (it != o->properties.end() && !(it->flags & PropertyMap::Accessor) &&
+            !it->second.is_object_like() && it->second.type != JsType::Undefined) {
+            message = it->second.to_string();
+        }
+        // An error's name is not an own property: `new TypeError('x')` has
+        // none, and the name is the one its prototype carries. The seven
+        // builtin prototypes are indexed by kind, so the common case is a
+        // pointer comparison rather than a lookup — and no getter runs, which
+        // a sentence about a refusal must not do.
+        std::string name;
+        for (int kind = 0; kind < 7; ++kind) {
+            if (JsIntrinsics::get().error_protos[kind] == o->prototype) {
+                static const char* const kNames[7] = {"Error", "TypeError", "RangeError", "SyntaxError",
+                                                     "ReferenceError", "EvalError", "URIError"};
+                name = kNames[kind];
+                break;
+            }
+        }
+        // A `class E extends Error {}` keeps its own name on its class
+        // prototype; that one is a plain data property there.
+        if (name.empty()) {
+            const auto own_name = o->properties.find("name");
+            if (own_name != o->properties.end() && !(own_name->flags & PropertyMap::Accessor) &&
+                own_name->second.type == JsType::String) {
+                name = own_name->second.string_val.str();
+            }
+        }
+        if (name.empty()) name = "Error";
+        if (name.empty()) return message;
+        if (message.empty()) return name;
+        return name + ": " + message;
+    }
+    // The `#<Ctor>` route: an own "toString" that still is
+    // Object.prototype.toString, and a named function for `constructor`.
+    bool plain_to_string = false;
+    for (const JsObject* p = o; p != nullptr; p = p->prototype) {
+        const auto it = p->properties.find("toString");
+        if (it == p->properties.end()) continue;
+        // `GetDataProperty`: a data property that is the native
+        // Object.prototype.toString. V8 compares the function; an accessor, or
+        // any other function, means a page has taken over how `toString`
+        // answers, and then no `#<Ctor>` is used.
+        plain_to_string = !(it->flags & PropertyMap::Accessor) && it->second.is_function() &&
+                          is_object_proto_to_string(it->second);
+        break;
+    }
+    if (plain_to_string) {
+        JsValue ctor;
+        if (data_constructor(value, ctor) && ctor.is_function()) {
+            // A script function keeps its name in its function data; a native
+            // one keeps it as the own `name` property `js_make_native` defines
+            // on it. V8's `JSFunction::GetName` reads the same two places.
+            std::string ctor_name;
+            if (const JsValue::FunctionData* fd = ctor.function_data()) {
+                ctor_name = fd->name;
+            } else {
+                // A native's own `name`: `define_property` puts a native's
+                // properties in the function's cell, not the cell the raw map
+                // of `object_val` is.
+                const JsObject* cc = ctor.function_cell();
+                if (cc != nullptr) {
+                    const auto name_it = cc->properties.find("name");
+                    if (name_it != cc->properties.end() && name_it->second.type == JsType::String) {
+                        ctor_name = name_it->second.string_val.str();
+                    }
+                }
+            }
+            if (!ctor_name.empty()) return "#<" + ctor_name + ">";
+        }
+    }
+    std::string tag;
+    if (!data_to_string_tag(value, tag)) tag = builtin_class_tag(value);
+    return "[object " + tag + "]";
+}
+
+}   // namespace
+
+namespace {
+
+/// V8's `Object::TypeOf`, which is the middle slot of every refusal sentence:
+/// "of object", "of function", "of number".
+std::string set_refusal_type_name(const JsValue& value) {
+    switch (value.type) {
+        case JsType::Number: return "number";
+        case JsType::String: return "string";
+        case JsType::Boolean: return "boolean";
+        case JsType::Symbol: return "symbol";
+        case JsType::Undefined: return "undefined";
+        case JsType::Null: return "object";
+        default: return value.is_function() ? "function" : "object";
+    }
+}
+
+/// Where a refusal comes from, and what it was: the cause, and the object V8
+/// names in the sentence. For a non-writable property that is the *holder* of
+/// the descriptor, not the receiver — a getter on `A.prototype` says "#<A>"
+/// even when the instance written to is a `B` — and for the other two causes
+/// there is no holder and the receiver is the one named. Measured against Node
+/// v22.22.3 (finding 1073).
+struct SetRefusal {
+    JsValue::SetFailure why = JsValue::SetFailure::None;
+    JsValue named;    ///< the object the sentence names; empty means the receiver
+};
+
+/// Read off the chain after the fact, as V8 reads it off its `LookupIterator`:
+/// the own descriptor first, then the first prototype that has one. Reads
+/// only — a getter is never run and a proxy is never asked — so naming the
+/// cause cannot have effects the failed write did not have.
+SetRefusal refusal_of(const JsValue& receiver, const std::string& name) {
+    SetRefusal out;
+    out.named = receiver;
+    // A function in this engine keeps its properties in a cell of its own,
+    // not in `object_val` — `property_cell()` is the map everything else
+    // writes to, and the one a refusal was decided in.
+    const JsObject* o = receiver.is_function() ? receiver.function_cell() : receiver.object_val.get();
+    if (o == nullptr) {
+        // A primitive or `null`: there is no chain, and V8 words the refusal
+        // as `#<Object>` (a strict `undefined = 1`).
+        out.named = JsValue();
+        out.why = JsValue::SetFailure::NotWritable;
+        return out;
+    }
+    const auto own = o->properties.find(name);
+    if ((own != o->properties.end() && (own->flags & PropertyMap::Accessor)) || is_wrapped_string_index(o, name)) {
+        // An accessor with no setter, or a string object's character, which V8
+        // holds as a read-only accessor on the wrapper itself (kStrictReadOnlyProperty:
+        // "of object '[object String]'").
+        out.named = receiver;
+        out.why = is_wrapped_string_index(o, name) ? JsValue::SetFailure::NotWritable
+                                                  : JsValue::SetFailure::GetterOnly;
+        return out;
+    }
+    if (own != o->properties.end()) {
+        // An own descriptor that is writable data does not refuse a write —
+        // so this is one that does, and the order below is the write path's
+        // own: extensibility is asked before the map (a function's own `name`
+        // is a non-writable entry, yet V8 says "not extensible" for a write to
+        // a non-extensible function, because nothing can be added to it).
+        // The property it is about exists, so the refusal is about that
+        // property: read-only. Extensibility is only the answer for a name the
+        // object does not have (next branch down and the walk below).
+        out.named = receiver;
+        out.why = JsValue::SetFailure::NotWritable;
+        return out;
+    }
+    // An array's own index: a dense element it has, or a length that would
+    // have to move for a place past the end. The length case names `length`
+    // and the array, never the index.
+    if (o->is_array) {
+        const auto length_entry = o->properties.find("length");
+        const bool length_writable = !o->frozen && (length_entry == o->properties.end() ||
+                                                    (length_entry->flags & PropertyMap::Writable));
+        size_t index = 0;
+        if (parse_array_index(name, index)) {
+            const bool is_hole = o->array_holes != nullptr && o->array_holes->empty_slot(index);
+            if (index < o->array_elements.size() && !is_hole) {
+                out.named = receiver;
+                out.why = JsValue::SetFailure::NotWritable;
+                return out;
+            }
+            const double length_now = length_entry != o->properties.end()
+                                          ? js_to_number(length_entry->second)
+                                          : static_cast<double>(o->array_elements.size());
+            if (!length_writable && static_cast<double>(index) >= length_now && o->klass != ObjectClass::Arguments) {
+                out.named = receiver;
+                out.why = JsValue::SetFailure::ReadOnlyLength;
+                return out;
+            }
+        }
+        if (name == "length" && !length_writable) {
+            out.named = receiver;
+            out.why = JsValue::SetFailure::ReadOnlyLength;
+            return out;
+        }
+    }
+    int guard = 0;
+    for (const JsObject* p = o->prototype; p != nullptr && guard < kMaxPrototypeChain; p = p->prototype, ++guard) {
+        const auto it = p->properties.find(name);
+        if (it == p->properties.end()) continue;
+        out.named = JsValue::make_object(const_cast<JsObject*>(p));
+        if (it->flags & PropertyMap::Accessor) {
+            out.why = JsValue::SetFailure::GetterOnly;
+        } else if (!(it->flags & PropertyMap::Writable)) {
+            out.why = JsValue::SetFailure::NotWritable;
+        } else {
+            out.why = JsValue::SetFailure::None;
+        }
+        return out;
+    }
+    // Nothing in the chain, so the refusal is extensibility: a frozen object
+    // is sealed too, and a name it lacks is refused by the same sentence
+    // whatever the chain says.
+    out.why = JsValue::SetFailure::NotExtensible;
+    return out;
+}
+
+}   // namespace
+
+std::string JsValue::set_refusal_text(const std::string& name, const std::string& key) const {
+    // `name` is the key as the language spells it only when the caller had the
+    // symbol in hand. `Object.assign` walks the engine's key list, so a
+    // `@@sym:` key is turned back into the symbol here rather than printed as
+    // the internal number; `js_symbol_from_key` is an exact inverse of the
+    // minting, so this only ever fails for a key no symbol made.
+    //
+    // Both strings are copied before anything else runs. `key` can be a
+    // reference into a property map or into the symbol registry, and
+    // `js_symbol_from_key` takes that registry's lock and may grow it — a
+    // rehash would leave the reference pointing at a moved-from node, and the
+    // comparisons below would then be reading freed memory. (Found the hard
+    // way: a `@@sym:1` key compared unequal to itself.)
+    const std::string property_name = name;
+    const std::string property_key = key;
+    std::string shown = property_name;
+    if (property_key.compare(0, 6, "@@sym:") == 0) {
+        JsValue symbol;
+        if (js_symbol_from_key(property_key, symbol)) {
+            shown = symbol.to_string();
+        } else if (property_key.size() > 6) {
+            // The registry is permanent, so this is a key no symbol minted;
+            // there is no description to print.
+            shown = "Symbol()";
+        }
+    }
+    SetRefusal refusal = refusal_of(*this, property_key);
+
+    // A host object's refusal is the one the chain cannot show: its set hook
+    // answers for a property that is not in any map.
+    if (refusal.why == SetFailure::None && m_set_failure == SetFailure::Exotic) {
+        refusal.why = SetFailure::Exotic;
+        refusal.named = *this;
+    }
+    const JsValue& named = refusal.named.type == JsType::Undefined && refusal.named.object_val == nullptr
+                               ? *this
+                               : refusal.named;
+    return set_failure_message(named, shown, refusal.why);
+}
+
+std::string JsValue::set_failure_message(const JsValue& named, const std::string& name, SetFailure why) {
+    switch (why) {
+        case SetFailure::GetterOnly:
+            // kNoSetterInCallback: no quotes around the name, and the object
+            // that holds the accessor named after it.
+            return "Cannot set property " + name + " of " + set_refusal_object_name(named) +
+                   " which has only a getter";
+        case SetFailure::ReadOnlyLength:
+            return "Cannot assign to read only property 'length' of " + set_refusal_type_name(named) + " '" +
+                   set_refusal_object_name(named) + "'";
+        case SetFailure::NotExtensible:
+            // kObjectNotExtensible. (V8 words it "Cannot define property" when
+            // defining rather than setting — that is Object.defineProperty's
+            // message, not this one.)
+            return "Cannot add property " + name + ", object is not extensible";
+        case SetFailure::NotWritable:
+        case SetFailure::Exotic:
+        case SetFailure::None:
+            break;
+    }
+    // kStrictReadOnlyProperty: "of object '[object Array]'" for an array and
+    // "of object '#<Map>'" for a Map are one sentence with the object named
+    // differently, so the word after "of " is the type and the quoting is V8's.
+    return "Cannot assign to read only property '" + name + "' of " + set_refusal_type_name(named) + " '" +
+           set_refusal_object_name(named) + "'";
+}
+
 // Returns false when the write was refused — nothing was stored, and a
 // strict-mode assignment must throw a TypeError, as [[Set]]'s false requires.
 bool JsValue::set_property(const std::string& name, JsValue val) {
@@ -2134,13 +2531,14 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                     if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
                 }
                 if (!length_writable) return next == previous;
-                // A sealed array's length may still be written, and only a
-                // grow is possible: every place it holds is non-configurable,
-                // so the deletion a shorter length asks for fails at
-                // §10.4.2.4 step 4.c and the length stays where it was. The
-                // dense places have no attribute bits, which is why this asks
-                // the cell rather than the map (Phase 428).
-                if (obj->sealed && next < previous) return false;
+                // Seal makes existing indices non-configurable, not the
+                // holes above them. Stop just after the highest own index;
+                // deleting absent tail indices may still shorten the length.
+                bool refused = false;
+                if (obj->sealed && next < previous) {
+                    const size_t keep = js_sealed_array_shrink_limit(*obj, next, previous);
+                    if (keep != next) { next = keep; refused = true; }
+                }
                 // What `Object.defineProperty` made of an index is in the
                 // property map (has_own_property), and so is a plain data
                 // index written past the dense storage (`a[4294967294] = 1`):
@@ -2152,7 +2550,6 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 // ArraySetLength has it. Phase 680: this sweep used to run only
                 // when `has_accessors` was set, and skipped every non-hole entry,
                 // so a plain sparse index survived the shrink. Node deletes it.
-                bool refused = false;
                 if (next < previous) {
                     std::vector<std::string> lost;
                     for (const auto& entry : obj->properties) {
@@ -2183,15 +2580,10 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 // `array_elements` as the hole it is.
                 const size_t from_elements = obj->array_elements.size();
                 if (next <= from_elements) {
-                    // Shrinking does lose elements — the places past the new
-                    // length are gone, and their hole bits with them.
+                    // Shrinking loses the dense places past the new length.
                     obj->array_elements.resize(next, JsValue::make_undefined());
-                    if (obj->array_holes) {
-                        for (size_t i = next; i < from_elements; ++i) obj->array_holes->clear(i);
-                    }
-                } else if (obj->array_holes) {
-                    for (size_t i = next; i < previous; ++i) obj->array_holes->clear(i);
                 }
+                if (next < previous && obj->array_holes) obj->array_holes->clear_from(next);
                 // The entry is the length now, whichever way it moved. Its
                 // attributes are an array's `length`: writable, not
                 // enumerable, not configurable — so a later length write comes

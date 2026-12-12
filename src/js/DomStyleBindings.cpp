@@ -6380,7 +6380,9 @@ std::string user_agent_value(const Element& element, const std::string& name) {
         return std::string();
     }
     if (name == "margin-left" || name == "margin-right") {
-        if (name == "margin-left" && one_of({"blockquote", "ul", "ol", "dl"})) return "40px";
+        // HTML §Rendering: a blockquote takes the margin. A list's 40px is its
+        // padding-left, and a dl has no margin-left (Chromium 158, jsdom 31).
+        if (name == "margin-left" && one_of({"blockquote"})) return "40px";
         return std::string();
     }
     if (name == "padding-left") {

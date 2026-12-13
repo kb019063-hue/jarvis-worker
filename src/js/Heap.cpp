@@ -26,14 +26,10 @@ std::atomic<uint64_t> g_epoch{0};
 }
 
 void ArrayElements::report_growth(size_t before) {
-    constexpr size_t batch = 256;
-    const size_t previous_batches = before / batch;
-    const size_t current_batches = size() / batch;
-    if (!m_heap || current_batches <= previous_batches) return;
-    const size_t count = current_batches - previous_batches;
-    constexpr size_t bytes_per_batch = batch * sizeof(JsValue);
-    const size_t bytes = count > std::numeric_limits<size_t>::max() / bytes_per_batch
-        ? std::numeric_limits<size_t>::max() : count * bytes_per_batch;
+    if (!m_heap) return;
+    const size_t places = std::bit_floor(size()) - std::bit_floor(before);
+    const size_t bytes = places > std::numeric_limits<size_t>::max() / sizeof(JsValue)
+        ? std::numeric_limits<size_t>::max() : places * sizeof(JsValue);
     m_heap->account_array_growth(m_agent, bytes);
 }
 

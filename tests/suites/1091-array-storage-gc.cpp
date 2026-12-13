@@ -1,7 +1,7 @@
 // Phase 1091: large element stores request collection only at a safe point.
 TEST(array_storage_arms_the_owning_agents_auto_collector) {
     Heap heap;
-    const size_t count = Heap::kDefaultAutoGcMinBytes / sizeof(JsValue) + 512;
+    const size_t count = std::bit_ceil(Heap::kDefaultAutoGcMinBytes / sizeof(JsValue) + 1);
     JsValue kept = JsValue::make_object(heap.allocate_object());
     kept.object_val->array_elements.resize(count, JsValue::make_number(17));
     assert(heap.take_gc_stress_request());
@@ -12,7 +12,7 @@ TEST(array_storage_arms_the_owning_agents_auto_collector) {
     // A live large array raises the byte budget: an equally large new one can
     // request at most one collection, instead of collecting on every push.
     JsValue another = JsValue::make_object(heap.allocate_object());
-    for (size_t i = 0; i < count + 256; ++i)
+    for (size_t i = 0; i < count; ++i)
         another.object_val->array_elements.push_back(JsValue::make_number(3));
     assert(heap.take_gc_stress_request());
     assert(!heap.take_gc_stress_request());
@@ -37,4 +37,17 @@ TEST(array_storage_arms_the_owning_agents_auto_collector) {
     phase.store(2, std::memory_order_release);
     worker.join();
     assert(worker_fired);
+    // Copying the public deque creates detached C++ storage; it must not
+    // retain a pointer to a heap that can die before that copy does.
+    std::unique_ptr<ArrayElements> detached;
+    {
+        Heap temporary;
+        JsValue value = JsValue::make_object(temporary.allocate_object());
+        value.object_val->is_array = true;
+        value.array_elements().push_back(JsValue::make_number(7));
+        detached = std::make_unique<ArrayElements>(value.array_elements());
+    }
+    detached->resize(count, JsValue::make_number(9));
+    assert((*detached)[0].to_number() == 7);
+    assert((*detached)[count - 1].to_number() == 9);
 }

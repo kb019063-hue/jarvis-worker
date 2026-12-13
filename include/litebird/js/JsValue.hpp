@@ -5,6 +5,8 @@
 #include <vector>
 #include <list>
 #include <deque>
+#include <bit>
+#include <utility>
 #include <unordered_map>
 #include <memory>
 #include <functional>
@@ -699,19 +701,24 @@ private:
     SetFailure m_set_failure = SetFailure::None;
 };
 
-// The deque is the array's backing store. Count growth in batches so a dense
-// push loop does not acquire the heap lock once per place; shrinking never
-// subtracts allocation traffic. A request is only served at a safe point.
+// The deque is the array's backing store. Charge growth at powers of two:
+// at least half of every nonempty store is counted, while a long push loop
+// acquires the heap lock only logarithmically often. Shrinking never subtracts
+// allocation traffic. Requests are served only at safe points.
 class ArrayElements : public std::deque<JsValue> {
     using Base = std::deque<JsValue>;
     Heap* m_heap;
     uint32_t m_agent;
     void report_growth(size_t before);
     void note_growth(size_t before) {
-        if (size() / 256 > before / 256) report_growth(before);
+        if (std::bit_floor(size()) > std::bit_floor(before)) report_growth(before);
     }
 public:
     explicit ArrayElements(Heap* heap = nullptr, uint32_t agent = 0) : m_heap(heap), m_agent(agent) {}
+    // A C++ copy is an independent temporary, not a heap-owned array. It may
+    // outlive the originating heap, so it must not retain that heap's pointer.
+    ArrayElements(const ArrayElements& other) : Base(other), m_heap(nullptr), m_agent(0) {}
+    ArrayElements(ArrayElements&& other) : Base(std::move(other)), m_heap(nullptr), m_agent(0) {}
     ArrayElements& operator=(const ArrayElements& other) {
         const size_t before = size();
         Base::operator=(static_cast<const Base&>(other));

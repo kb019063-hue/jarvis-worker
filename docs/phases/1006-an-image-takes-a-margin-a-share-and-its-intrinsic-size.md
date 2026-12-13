@@ -210,13 +210,23 @@ Both were answered by rule, and each rule is named by the case that found it:
   picture in a `height: 0` block came out 20 high where the browser, `main`
   and the page's own computed height all say 0.
 
+Three more rules came out of the second return, and they are the larger
+family: **a replaced element in a line had no containing height**, so a
+picture's `height: 50%` never resolved at all (`layout_as_inline_item`
+resolved percentages against `-1.0f` whatever its caller knew); a **share that
+resolved to `auto` is not a declared height**, though the percentage field
+keeps its number after `resolve_percentages` answers `-1`; and with
+`box-sizing: border-box` the ratio is asked of the **content** height, not the
+border-box number. On the near page that is 21 lost down to 18 and 2,573
+mended up to 3,368.
+
 Measured against the `main` this branch now merges (`57654dcc`):
 
 ```
                          lines   main   with it   mended   LOST
-img (Lander)            12,721  7,612    2,321     5,291      0
-img3 (Lander)            5,884  4,417    3,713       711      7
-near (Junco)             9,601  5,214    2,662     2,573     21
+img (Lander)            12,721  7,612    2,318     5,294      0
+img3 (Lander)            5,884  4,417    3,711       713      7
+near (Junco)             9,601  5,214    1,864     3,368     18
 ```
 
 The seven and the twenty-one are one family each: `box-sizing: border-box`
@@ -235,7 +245,7 @@ phase had introduced and two rules the suite never asked:
                        differ   mended   LOST
 main (53da8c9)         8,404      —        —
 #1006, before          7,156    1,348      100
-#1006, after           2,321    5,291        0
+#1006, after           2,318    5,294        0
 ```
 
 - **A floated image with no declared height was 0 high.** Every `<img>` is an

@@ -145,9 +145,14 @@ that measure (§10.3.5) without joining the line, a share not being a length for
 containing height of **zero** being definite (the default argument `0.0f` made
 a real zero and "not known" the same value, and `layout_float` passed `0.0f`
 whatever its caller knew). Against `57654dcc`: `img` 0 lost of 5,291 mended,
-`img3` 7 lost of 711, near 21 lost of 2,573. The 7 and 21 are one family —
+`img3` 7 lost of 713, near 18 lost of 3,368. The 7 and 21 are one family —
 `box-sizing: border-box` with a percentage height and padding or border — and
-are a rule of their own.
+were the bulk of the second return. They are carried now: a replaced element
+in a line had **no containing height** (`layout_as_inline_item` resolved
+against `-1.0f` whatever its caller knew), a share that resolved to `auto` is
+not a declared height, and with `border-box` the ratio is asked of the
+content height. The seven left on `img3` are byte-identical to the seven
+before that work and want the second pass through the formatting context.
 
 A replaced element's baseline is the bottom of its **margin** box (§10.8.1).
 An earlier attempt mended 241 answers and lost 50 for two reasons that are both

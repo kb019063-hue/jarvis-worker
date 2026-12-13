@@ -34,24 +34,38 @@ case, to keep a case's CSS out of its neighbour's. The cases after the 255th
 had no rule. 341 of the 596 lines #990 left wrong on the 11 December page were
 that, and were as wrong on `main`.
 
-## The fix, and why bytes
+## The fix, and the fix that was wrong first
 
-```cpp
-constexpr std::size_t kMaxStylesheetBytesPerDocument = 8u * 1024u * 1024u;
-```
+**The byte budget.** The first attempt bounded the document's CSS *text* — 8
+MiB summed over the document, in however many `<style>`, `<link>` and
+`xml-stylesheet` elements it came. It read the 300-sheet page, and it was
+still wrong: Junco's trial of that head lost 2 of 8 readings on a document
+whose first sheet is an 8 MiB comment and whose second is
+`#target { color: rgb(7,17,27); width: 77px }`. The comment spent the whole
+budget, so the rule after it was never parsed — `784px` and `784` where `main`
+and Chromium both say `77px` and `77`. A budget summed over a document makes
+every sheet a bid against every other, and one oversized sheet starves all of
+them. The old count of 256 never did that, and a bound that makes one case
+worse than the thing it replaces is not a fix.
 
-The counter becomes the sum of the CSS text the resolver took, and the walk
-stops when the sum passes the bound rather than when the number of elements
-does. This is the measure the cost actually has: the parser and the rule index
-are linear in text, so 8 MiB is 8 MiB whether it arrives as one `<style>` or
-as three thousand. A hostile page is still stopped, at a bound far above any
-real page (the largest sheet in this repository's own corpora is a few hundred
-kilobytes).
+**What the bound was for.** Two jobs, and the count did neither:
+stopping a *hostile* document, and stopping a *large* page. The first is a
+fetching problem — a `<link>` or an `@import` is a network round trip of
+unbounded response size, already bounded here by
+`StyleSheetCache::kMaxExternalFetches` (128 fetches) and by the loader's own
+response limits. The second was never real: an inline `<style>`'s text is
+already in the document's memory before any CSS is parsed, so reading it into
+the cascade costs one parse, and the parse is linear in text the document
+already paid for. 100,000 tiny `<style>` elements (2.9 MB of markup) lay out
+here in 0.36 s.
 
-The number is a choice, not a measurement, and it is written down here so that
-the next person can change it with its reason in front of them rather than
-finding it as a constant in a function. The count of 256 had no such note,
-which is why it survived from Phase 36 to here.
+**The fix.** `kMaxCascadeSheets = 2^20`: a count, so that nothing that sums
+over a document can starve the sheet after it, and high enough that no
+document meets it. The cascade reads every sheet the document has.
+
+The number is a choice, not a measurement, and it is written down here with its
+reason so the next person can change it knowingly. The 256 had no such note,
+which is why it survived from Phase 36 to here unexamined.
 
 ## What did not change
 
@@ -60,4 +74,14 @@ which is why it survived from Phase 36 to here.
 - A document past the bound keeps the sheets it read first — a stop, not a
   refusal, as the count was.
 - `@import` depth (4) and the external fetch budget (`kMaxExternalFetches`,
-  128) are separate bounds on separate things and are untouched.
+  128) are separate bounds on separate things and are untouched; they are what
+  bounds a document's fetching now that the cascade's count does not.
+
+## The lesson this pull request earned twice
+
+A bound has to measure the thing that costs, and it has to be *per item*, not
+per document, or it becomes a way for one item to deny the others. The first
+attempt here fixed the count's blindness (sheets are cheap, text is what is
+parsed) and introduced the opposite defect (one sheet's text denies the next
+sheet). The trial found it in 8 readings because it asked the boundary
+question directly instead of the middle of the page.

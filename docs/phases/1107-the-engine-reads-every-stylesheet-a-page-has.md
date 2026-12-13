@@ -38,30 +38,28 @@ page, and only one of them had the cap.
 
 ## What changed
 
-`src/css/DocumentStyles.cpp` only. `kMaxTotalSheets` becomes
-`kMaxStylesheetBytesPerDocument` — 8 MiB of author CSS text per document — and
-the counter becomes the sum of the text the resolver took:
+`src/css/DocumentStyles.cpp` only. The count of 256 becomes a count far above
+any document — `kMaxCascadeSheets = 2^20` — so that it is no longer a bound a
+real page can meet, and the cascade reads every sheet a document has.
 
-```cpp
-constexpr std::size_t kMaxStylesheetBytesPerDocument = 8u * 1024u * 1024u;
-...
-std::size_t sheet_bytes = 0;
-for_each_descendant(doc, [&](const Node& node) {
-    if (sheet_bytes >= kMaxStylesheetBytesPerDocument) return false;
-    ...
-    sheet_bytes += css_text.size();      // a <style>, a <link>, a PI
-```
+A byte budget was tried first, and it was wrong: `kMaxStylesheetBytesPerDocument`
+= 8 MiB summed over the document. Junco's trial of that head (2 LOST of 8)
+found the case it breaks — a document whose *first* sheet is an 8 MiB comment
+and whose second sheet is one small rule: the comment spent the budget, the
+rule was dropped, and the `width: 77px` it sets was not applied where `main`
+and Chromium both apply it. A bound summed over a document lets one huge sheet
+starve every sheet after it, which the count of 256 never did. Bytes are the
+cost of *fetching*, and an inline `<style>`'s text is already in the document's
+memory before any CSS is parsed; the fetch is already bounded by
+`StyleSheetCache::kMaxExternalFetches` (128) and by the loader's own response
+sizes. So the count goes away as a practical bound and nothing new takes its
+place.
 
-with the same question asked of the adopted sheets. Bytes are what cost memory
-and time — the parser's work and the rule index are linear in the CSS text, not
-in the number of elements it was split across — so a hostile document is still
-bounded, by what it actually sends. A page whose CSS is spread over three
-thousand `<style>` elements is not a page with more CSS than one whose CSS is
-one sheet of the same size, which is the whole of the defect.
-
-The bound is a stop, not a refusal: a document past it keeps the sheets it read
-first, as the count did, and nothing about the CSSOM changes. `document.
-styleSheets` was never capped in the first place.
+That trade is deliberate and is the finding's: the two things the old constant
+did — stop a hostile document and stop a large page — are not the same job,
+and a count of elements did neither well. A page with 100,000 tiny `<style>`
+elements (2.9 MB of markup) parses and lays out in 0.36 s here, at the same
+time as the 300-sheet page.
 
 ## Verification
 

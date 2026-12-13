@@ -11,15 +11,22 @@
 // `<style>` element, as the landing session's pages of 10 and 11 December do,
 // lost every case after its 255th to it.
 //
-// The bound is now the document's CSS text in bytes (8 MiB), not a count of
-// sheets: what a page costs is the CSS it sends, and no real page is anywhere
-// near that. The script-facing cascade (`src/js/DomStyleBindings.cpp`) never
-// had a count at all, which is why `getComputedStyle` and the layout agreed on
-// the wrong answer here rather than disagreeing.
+// The count is now far above what any document has (2^20), and it is a count
+// again rather than a byte budget because a byte budget was tried first and
+// lost a case: a document whose *first* sheet is an 8 MiB comment starved its
+// second, small sheet, where a count of 256 read both (measured by Junco's
+// trial of this pull request's first head, 2 LOST of 8). What is worth
+// bounding is the fetching -- an inline `<style>` is already in memory in the
+// document -- and `StyleSheetCache::kMaxExternalFetches` bounds that.
+//
+// The script-facing cascade (`src/js/DomStyleBindings.cpp`) never had a count
+// at all, which is why `getComputedStyle` and the layout agreed on the wrong
+// answer here rather than disagreeing.
 //
 // The page is 300 sheets and one rule each, plus the last sheet's rule read
 // twice: through `getComputedStyle` and through `getBoundingClientRect`, so
-// that the two cascades are both held to it.
+// that the two cascades are both held to it. The second half is the case the
+// byte budget lost: a sheet of 8 MiB of comment, then a sheet of one rule.
 TEST(a_page_reads_every_stylesheet_it_has) {
     using namespace litebird;
     const auto root = std::filesystem::temp_directory_path() /
@@ -59,4 +66,27 @@ TEST(a_page_reads_every_stylesheet_it_has) {
     // 256 here as the cascade did.
     assert(js.eval("document.styleSheets.length").to_string() == "301");
     assert(js.eval("document.styleSheets[300].cssRules.length").to_string() == "1");
+
+    // A gigantic sheet before a small one does not starve it. This is the case
+    // a document-wide byte budget lost: the comment is 8 MiB and one rule
+    // follows it, so a bound summed over the document read the comment and
+    // dropped the rule.
+    {
+        std::ofstream page(root / "big-then-small.html");
+        page << "<!doctype html><html><head></head><body><div id=target>x</div></body></html>";
+    }
+    assert(shell.navigate_to("http://1107-sheets.test/big-then-small.html"));
+    JsInterpreter& js2 = *shell.js_engine();
+    js2.eval(R"JS(
+        var target = document.getElementById('target');
+        var big = document.createElement('style');
+        var small = document.createElement('style');
+        big.textContent = '/*' + 'x'.repeat(8 * 1024 * 1024) + '*/';
+        small.textContent = '#target { color: rgb(7, 17, 27); width: 77px }';
+        document.head.appendChild(big);
+        document.head.appendChild(small);
+    )JS");
+    assert(js2.eval("getComputedStyle(target).width").to_string() == "77px");
+    assert(js2.eval("String(target.getBoundingClientRect().width)").to_string() == "77");
+    assert(js2.eval("getComputedStyle(target).color").to_string() == "rgb(7, 17, 27)");
 }

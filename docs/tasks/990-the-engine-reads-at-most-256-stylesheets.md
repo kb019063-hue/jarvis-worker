@@ -15,19 +15,20 @@ December puts one `<style>` element a case, so its cases after the 255th have
 no generated box in either engine. 341 of the 596 lines this pull request
 leaves wrong on that page are those cases, and are as wrong on `main`.
 
-**Done in Phase 1107:** `kMaxTotalSheets = 256` in
-`DocumentStyles::build_resolver` is a count of sheets, and the cost it was
-meant to stop is the CSS text: 300 sheets of one rule each are 300 rules, which
-one sheet of 300 rules parses faster. The bound is now
-`kMaxStylesheetBytesPerDocument` — 8 MiB of author CSS text per document, in
-however many `<style>`, `<link>` and `xml-stylesheet` elements it comes — and
-the walk stops when the sum passes it, the adopted sheets included. Nothing
-about the CSSOM changes (`document.styleSheets` was never capped), and a
-document past the bound keeps the sheets it read first, as before. The suite is
+**Done in Phase 1107:** the count of 256 in `DocumentStyles::build_resolver`
+was neither the bound a hostile page needs nor the bound a big one needs, and
+it cut a page whose CSS is one small `<style>` per case at the 256th case while
+a page with the same rules in one sheet read in full. It is now
+`kMaxCascadeSheets = 2^20` — a count still, so that no sheet can starve the one
+after it, and far above what any document has — and the cascade reads every
+sheet the document has, the adopted sheets included. A document-wide 8 MiB byte
+budget was tried first and lost a case (an 8 MiB comment before a small sheet
+dropped the small sheet's rule; found by Junco's trial of that head), which is
+why the bound did not become a sum. What bounds a document's fetching is
+`StyleSheetCache::kMaxExternalFetches`. The suite is
 `tests/suites/1107-a-page-reads-every-stylesheet-it-has.cpp`: 300 `<style>`
-elements, one rule each, and `#h256` and `#h299` read `50px` through
-`getComputedStyle` **and** through `getBoundingClientRect`, where they read
-`20px` before.
+elements, one rule each, read through `getComputedStyle` **and**
+`getBoundingClientRect`, plus a big-sheet-then-small-sheet case.
 
 ## Files
 

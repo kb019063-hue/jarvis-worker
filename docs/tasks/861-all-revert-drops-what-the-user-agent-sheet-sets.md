@@ -102,3 +102,5 @@ the previous origin); the notes of 6 December in #817 (05:20 UTC, where
 `display` was named, and the one of this watch).
 
 **Done in Phase 1085:** `margin-left` under `all: revert` for `ul`, `ol` and `dl`: the reader's fallback gave them 40px, where the browser has it as padding and has no margin on a `dl` (see [phase 1085](../phases/1085-all-revert-gives-a-list-no-margin-left.md)). Still open: an `h1`, `h2` or `h3` under `all: revert` in a 30px parent reads the sizes of a 16px parent (32px, 24px, 18.72px, against 60px, 45px, 35.1px); `small`, `sub` and `sup` read 13.3333px where 25px; a `td` reads `vertical-align: inherit` where `middle`. Found beside it, and not a row yet: a plain `ul`'s `li` is at 8px in layout where Chromium has 48px.
+
+**Done in Phase 1098:** the `font-size` of a reverted heading and `small`, `sub` and `sup`: the sheet's relative size is taken against the parent, and `font-size: revert` alone too (see [phase 1098](../phases/1098-all-revert-reads-a-heading-size-from-its-parent.md)). Still open: the `td` `vertical-align` (`inherit` read where the references read `middle`).

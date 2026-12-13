@@ -8028,6 +8028,20 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
     Block scratch;
     std::shared_ptr<Node> keep;
     std::shared_ptr<Node> next;
+    // `revert` for `font-size`: the reader's own sheet answers for this element,
+    // then the user-agent answer, and where neither says anything the keyword is
+    // `unset` and the size inherits (CSS Cascade 5 §7.3.1), so the walk goes on.
+    // True when the size is absolute and the chain ends there.
+    const auto revert_size = [&](const Block& source, const Element& at) -> bool {
+        std::string lower;
+        const auto in_sheet = source.user_agent.find("font-size");
+        if (in_sheet != source.user_agent.end()) lower = ascii_lower(in_sheet->second);
+        else lower = ascii_lower(user_agent_value(at, "font-size"));
+        if (lower.empty()) return false;
+        if (absolute_font_size(lower, size)) return true;
+        chain.push_back(lower);
+        return false;
+    };
     // What one block says about `font-size`, as the next link of the chain:
     // true when the chain ends there.
     const auto link = [&](const Block& source, const Element& at) -> bool {
@@ -8054,32 +8068,11 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
                 size = 16;
                 return true;
             }
-            if (all_keyword == "revert" || all_keyword == "revert-layer") {
-                // The reader's own sheet first: `h1 { font-size: 2em }` is
-                // 32px there, against this element's parent.
-                const auto in_sheet = source.user_agent.find("font-size");
-                if (in_sheet != source.user_agent.end()) {
-                    lower = ascii_lower(in_sheet->second);
-                    if (absolute_font_size(lower, size)) return true;
-                    chain.push_back(lower);
-                    return true;
-                }
-                const std::string from_sheet = user_agent_value(at, "font-size");
-                if (!from_sheet.empty()) {
-                    lower = ascii_lower(from_sheet);
-                    if (absolute_font_size(lower, size)) return true;
-                    chain.push_back(lower);
-                    return true;
-                }
-                // The sheet says nothing: §7.3.1 makes the keyword `unset`,
-                // and `font-size` inherits, so the walk goes on to the parent
-                // -- answering 16px here read a reverting span at 48px under
-                // a 72px parent (finding 893, on the pair page).
-                lower = std::string();
-            }
+            if (all_keyword == "revert" || all_keyword == "revert-layer") return revert_size(source, at);
             lower = std::string();
         } else if (entry) {
             lower = ascii_lower(entry->value);
+            if (lower == "revert" || lower == "revert-layer") return revert_size(source, at);
             // A `var()` in `font-size` is substituted before the number is read
             // (CSS Variables 1 §3), so `font-size: var(--s)` with `--s: 12px` is
             // a 12px step, not a missing one. A substitution that cannot be made

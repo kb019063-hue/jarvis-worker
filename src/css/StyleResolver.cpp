@@ -6559,13 +6559,16 @@ static bool inherits_from_a_slot(const Element& el) {
 }
 
 ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
-                                                 const ComputedStyle& base) const {
+                                                 const ComputedStyle& base,
+                                                 const ComputedStyle* inherit_from) const {
     ComputedStyle style = base;
-    // `inherit` on a generated box takes the element's own value.
+    // `inherit` on a generated box takes the element's own value, which is
+    // `base` itself unless the caller passes a base that is only what the
+    // element inherits.
     const ComputedStyle* saved_inherit_parent = m_inherit_parent;
     const bool saved_is_slot = m_inherit_parent_is_slot;
     const ComputedStyle* saved_flat_parent = m_flat_parent;
-    m_inherit_parent = &base;
+    m_inherit_parent = inherit_from ? inherit_from : &base;
     m_inherit_parent_is_slot = false;
     m_flat_parent = nullptr;
     struct RestoreInheritParent {

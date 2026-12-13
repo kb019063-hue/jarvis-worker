@@ -929,13 +929,9 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
-| ~~**A block-level generated box is not counted in the element's height**~~ **Done in Phase 990** ([phase](docs/phases/990-a-block-level-generated-box-is-in-the-elements-flow.md), [finding](docs/findings/990-a-generated-box-was-a-text-box-whatever-its-display.md)) ([task](docs/tasks/930-a-block-level-generated-box-is-not-counted-in-the-elements-height.md)) | | | |
-| | | | |
 | **The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th** ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
 | | | | |
 | **An inline generated box takes no padding, border or margin: it is laid out as its text alone** ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
-| | | | |
-| ~~**An inline generated box in a grid or flex container is not blockified: its `height`, margins and padding are not applied**~~ **Done in Phase 990** ([phase](docs/phases/990-a-block-level-generated-box-is-in-the-elements-flow.md), [finding](docs/findings/990-a-generated-box-was-a-text-box-whatever-its-display.md)) ([task](docs/tasks/990-an-inline-generated-box-in-a-grid-or-flex-container-is-not-blockified.md)) | | | |
 | | | | |
 | **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
 | | | | |
@@ -998,4 +994,10 @@ was when the last watch ended.
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
 | **A generator's value is a hand-over between two threads: seven times slower on an idle machine than pinned to one core** ([task](docs/tasks/a-generators-value-is-a-hand-over-between-two-threads.md)) | | | |
+| | | | |
+| **A frame's window does not follow its box: sized by CSS, hidden or resized it is 300 by 150, and its `device-width` is its own width** ([task](docs/tasks/a-frames-window-does-not-follow-its-box.md)) | | | |
+| | | | |
+| **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
+| | | | |
+| **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
 | | | | |

@@ -762,6 +762,8 @@ was when the last watch ended.
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
+| **`Array.fromAsync` reads its source lazily** ([task](docs/tasks/1103-array-fromasync-reads-its-source-lazily.md)) | | | |
+| | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |

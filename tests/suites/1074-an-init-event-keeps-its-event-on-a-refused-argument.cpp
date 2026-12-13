@@ -1,29 +1,21 @@
-// Phase 1074, finding 1074: the three open items of row 101 of AGENTS.md, the
-// rest of Phase 1061's `init…Event` work, which the mend in finding 1061 left
-// out. The first is `KeyboardEvent.prototype.initKeyboardEvent`, and the other
-// two are `layerX` and `layerY` on `MouseEvent.prototype`.
+// Phase 1074, finding 1074: two of the open items that Phase 1061's task file
+// names for its own work: `KeyboardEvent.prototype.initKeyboardEvent`, and the
+// call's refusals. The expected lines are Chromium 158's, from the probe in
+// this test.
 //
-// A refused argument must leave the event as it was, as Phase 1061 holds the
-// other `init…Event` methods to. This suite runs the refusals of
-// `initKeyboardEvent` at the positions that can refuse (the type, `view`, the
-// `keyIdentifier` in position five, and `location`), a call with no arguments,
-// a call with one argument, and a call on an event that is being dispatched.
-// The four positions that are booleans cannot refuse, so they are not refused
-// here. `layerX` and `layerY` are read on a target inside an absolutely
-// positioned element, on a target in a relatively positioned root-level box, on
-// a target with no positioned ancestor, and on an event with no target.
+// The test is what a refused call does to the event. A refused argument (the
+// type, the `view` that is not a window, a `keyIdentifier` or a `location` whose
+// conversion throws) leaves the event as it was. A call with no arguments is a
+// TypeError, and a call with one argument sets only the type. A call on an event
+// that is being dispatched changes nothing. The four boolean positions cannot
+// refuse, so they are not refused here.
 //
-// The lines below are Chromium 158's, line for line: the same script printed
-// them through `tools/watch/chrome.sh` and through `build/litebird`, and the
-// two outputs were identical before this suite was written. A line is what the
-// probe printed, with the event's state before and after each refusal.
-//
-// Not asserted here, and not claimed. The page's scroll: `window.scrollTo` is
-// a no-op in this engine, so the scrolled case of `layerX` cannot be set up
-// (Chromium answers 30 for `clientY` 80 over a positioned element at top 50 with
-// the view scrolled to 100, which the engine cannot reproduce). `offsetX` on a
-// target inside a positioned element: Chromium answers 10, this engine answers
-// the page coordinate 130, a gap of its own that this phase does not touch.
+// The `layerX` and `layerY` rules are in the second suite of this phase,
+// tests/suites/1074-a-layer-is-fixed-at-the-dispatch-and-a-transform-is-a-layer.cpp.
+// The trial `kbl` (645 lines) differs from Chromium 158 on 95 lines: scrolled
+// lines, `position: sticky` lines, the BigInt literal (a SyntaxError here, a
+// TypeError in Chromium), and `DragEvent`. Those are not in this test.
+
 TEST(an_init_event_keeps_its_event_on_a_refused_argument) {
     using namespace litebird;
 

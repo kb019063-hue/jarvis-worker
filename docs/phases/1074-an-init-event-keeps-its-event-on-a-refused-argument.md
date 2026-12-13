@@ -1,129 +1,159 @@
-# A refused argument leaves the event as it was, and the two open items of Phase 1061 are measured
+# A refused argument leaves the event as it was, and `layerX` and `layerY` follow the layer
 
-**Phase 1074, finding 1074.** Closes the two items that Phase 1061 left open
-on its own row: `KeyboardEvent.prototype.initKeyboardEvent`, and `layerX` and
-`layerY` on `MouseEvent.prototype`. Both are absent from the engine, and
-both are measured on the same page as the rest of the event family in
-`src/js/DomEventBindings.cpp`.
+**Phase 1074, finding 1074.** Closes two of the open items that Phase 1061's
+task file names for its own work: `KeyboardEvent.prototype.initKeyboardEvent`,
+and `layerX` and `layerY` on `MouseEvent.prototype`. Neither was in the engine.
+Lander's trial of the first version of this phase (head `82e5fa8`, comments of
+12 December 2026 on #1074) found eight lines lost against `main` and several
+rules not yet right. This version answers each of them. The `require_args`
+sentence is out of scope, as the task file says.
 
 ## What was missing
 
-- **`initKeyboardEvent` does not exist.** `KeyboardEvent.prototype` has its
+- **`initKeyboardEvent` did not exist.** `KeyboardEvent.prototype` had its
   constants and `getModifierState`, and no `initKeyboardEvent`. A page that
-  calls it gets a `TypeError` before anything happens, so there is no event
-  state to leave wrong. The method is the legacy UI Events one, and Chromium
-  158 takes its arguments in this order: type, bubbles, cancelable, view
-  (`Window?`), `keyIdentifier` (a string the event does not keep, so `key`
-  stays as it was), `location` (`unsigned long`), then the four modifiers.
-- **`layerX` and `layerY` do not exist.** `MouseEvent` has `pageX`, `offsetX`
-  and their kin. `layerX` and `layerY` are the coordinates of the pointer
-  relative to the nearest positioned element, and this engine does not have
-  them.
+  called it got a `TypeError` for a missing function.
+- **`layerX` and `layerY` did not exist.** `MouseEvent` had `pageX`, `offsetX`
+  and their kin, and no layer coordinates.
+
+The gaps are in the base this branch was cut from, `c28f7f4` (main, 11 December
+2026). That commit's `src/js/DomEventBindings.cpp` has `initMouseEvent`,
+`getModifierState` and the `KeyboardEvent` branch, and its `src` and `include`
+have no `initKeyboardEvent` and no `layerX`. This clone is shallow and starts at
+`c28f7f4`, so the commit that first left the two names out cannot be named from
+here. Phase 1050 measured both names as missing and left them open; see
+`docs/phases/1050-the-event-interfaces-keep-their-members.md`, "What is still
+open".
 
 ## What Chromium 158 does
 
-Measured with `tools/watch/chrome.sh` on one page (`#p` absolutely positioned
-at left 100, top 50, with a 7px border, and a static `#s` inside it; a
-relatively positioned root-level `#r` with `#rin` inside it; `#d` for the
-dispatch cases). The engine's output for the same script was identical line
-for line.
+The rules below are measured on Chromium 158 with `tools/watch/chrome.sh`, in
+the trial `kbl` (645 lines; the generator is `.scratch-1074/gen_kbl.py`, and the
+trial is Lander's, with the same count).
 
-- **A refused argument leaves the event unchanged.** A `view` that is not a
-  window (a number), a `keyIdentifier` whose `toString` throws, and a
-  `location` whose `valueOf` throws each throw a `TypeError` and leave the
-  event as it was. The four booleans cannot refuse, so they are not refused.
-- **A call with no arguments leaves the event unchanged** and throws a
-  `TypeError`. A call with one argument succeeds and takes the defaults for the
-  others.
-- **A call on an event that is being dispatched is a no-op.** A valid call
-  returns without changing the event, a call with no arguments throws, and a
-  refused conversion throws (the conversions run first, as Phase 1061 has them
-  do for the other `init…Event` methods). After the dispatch the event is
-  what it was before it.
-- **`layerX` and `layerY`** are the pointer less the origin of the nearest
-  positioned element, the target itself included, or the document (origin 0)
-  when there is none. The origin is the border box. Measured: a target at
-  `clientX` 130, `clientY` 80 inside `#p` reads 30 and 30; a target in the
-  relatively positioned root-level `#r` at `clientX` 30, `clientY` 20 reads 25
-  and 17; a static target with no positioned ancestor reads the pointer less
-  the document origin, so `(30, 20)` at `#s` (inside `#p`) reads `-70, -30`.
-- **With no target**, `layerX` is `pageX`: `clientX` plus the view's scroll, or
-  `clientX` alone when the event has no view. A fresh `MouseEvent` at
-  `(30, 20)` reads `30, 20`. `initMouseEvent` with a null target at `(44, 55)`
-  reads `44, 55` at scroll 0.
-- **The scroll is left out of the target case.** Chromium reads a target inside
-  `#p` at `clientY` 80 as 30 with the view scrolled to 100, which is `80 − 50`,
-  not `80 + 100 − 50`. The scroll is added only for the no-target case, which
-  is what the code below does.
+**`initKeyboardEvent`:**
+
+- Its receiver is checked before anything else. On a MouseEvent, an Event, a
+  UIEvent (new or from `createEvent`), a plain object, `null`, `undefined` and
+  `KeyboardEvent.prototype` it is a `TypeError`, and nothing changes. On a
+  KeyboardEvent (new, from `createEvent`, or one that was dispatched and
+  prevented) it works.
+- A call with no arguments is a `TypeError`. A call with one argument sets only
+  the type, and the others take their defaults.
+- The arguments are converted in order: type, `bubbles`, `cancelable`, `view`
+  (a `Window` or `null`; anything else is a `TypeError`), `keyIdentifier` (a
+  string, which the event does not keep, so its `key` stays as it was),
+  `location` (an `unsigned long`: `-1` reads `4294967295`, `1.9` reads `1`,
+  `4294967297` reads `1`, `NaN` reads `0`), then `ctrlKey`, `altKey`,
+  `shiftKey` and `metaKey`.
+- A refused conversion (a `view` that is not a window, a `keyIdentifier` or a
+  `location` whose conversion throws) leaves the event as it was. The
+  conversions all run before the event is touched (finding 1061).
+- After a call the event's `repeat` is `false`, and the flags of
+  `preventDefault` and `stopPropagation` are cleared: an event that was
+  prevented reads `defaultPrevented` `false` after the call.
+- A call during a dispatch changes nothing.
+
+**`layerX` and `layerY`:**
+
+- They are accessors named `get layerX` and `get layerY`. Their receiver is
+  checked: a MouseEvent, a PointerEvent, a WheelEvent or a DragEvent is
+  accepted, and an Event, a UIEvent, a KeyboardEvent or a FocusEvent is a
+  `TypeError`. They are not own properties of an event; `layerX in e` is true
+  on the MouseEvent family.
+- The layer is the nearest element-or-self that is positioned or transformed.
+  A transformed box is a layer in Chromium, and its layer origin moves by the
+  `translate` of its transform (on a 50 by 20 box with `translate(15px, 25px)`,
+  an event at 0,0 reads -15,-85 in the probe of the second suite).
+- The value is the pointer less the layer's origin. With a view, the pointer is
+  the page position, which includes the scroll. Lander's measurement: with the
+  page scrolled to 100, an event at 100,80 on a `position: relative` box reads
+  30,145 with `view: window` and 30,45 without a view.
+- A fraction is cut towards minus infinity: 250.7 with an origin at 100 reads
+  150.
+- The value is fixed when the event is dispatched. Moving the target afterwards
+  changes nothing the listeners and the event read later.
 
 ## What changed
 
-- `include/litebird/dom/Element.hpp`: `Element` keeps a `layout_positioned`
-  flag next to its layout box, set by `set_layout_positioned` and cleared with
-  the box in `clear_layout_box`. A box is positioned when its `position` is not
-  `static`.
-- `src/layout/LayoutTree.cpp`: the layout sync that sets an element's box also
-  sets that flag from the box's style, so the flag is there whenever the box is.
-- `src/js/DomEventBindings.cpp`:
-  - `initKeyboardEvent` in the `KeyboardEvent` branch, with the argument order
-    above. It converts every argument before it writes one, and it asks whether
-    the event is dispatching after the conversions, as `initMouseEvent` does.
-  - `layerX` and `layerY` in the `MouseEvent` branch, from `layer_coordinate`:
-    no target gives `clientX` (plus the view's scroll when there is a view),
-    a target gives the pointer less the nearest positioned element's origin
-    (the layout runs first, as `getBoundingClientRect` runs it).
+Three source files, two suites and the docs:
 
-- `tests/suites/1050-the-event-interfaces-keep-their-members.cpp`: Phase 1050's
-  suite quoted the number of names on `MouseEvent.prototype` as 24, with
-  `layerX` and `layerY` open. Chromium 158 has 26 (measured for this phase:
-  `counts 22|8|7|26|18` for `Event`, `MessageEvent`, `UIEvent`, `MouseEvent`
-  and `KeyboardEvent`, identical in the engine after this change). The expected
-  value is 26 and its comment says the two names came with this phase. Nothing
-  else in 1050 changes.
+- `include/litebird/dom/Element.hpp`: an element keeps its layer flag and the
+  `translate` of its transform, set when its layout box is set and cleared with
+  it.
+- `src/layout/LayoutTree.cpp`: the layout sync sets the layer flag from the
+  box's style: positioned or transformed, with the translation of the transform.
+- `src/js/DomEventBindings.cpp`:
+  - `EventState` records the interface the event was made as, so a receiver
+    can be checked against it; `this_event_as` is the brand check, which runs
+    before the arguments.
+  - `initKeyboardEvent` checks its receiver, converts every argument before it
+    writes one, sets `location` with ToUint32, clears `repeat` and the flags,
+    and sets the four modifiers from their booleans.
+  - `layerX` and `layerY` are the accessors `get layerX` and `get layerY`.
+    `layer_value` computes the value from the pointer and the layer, and the
+    dispatch fixes the two values in `EventState`.
+- `tests/suites/1074-an-init-event-keeps-its-event-on-a-refused-argument.cpp`:
+  the refusals, the no-argument call, the one-argument call, and the call on a
+  dispatching event.
+- `tests/suites/1074-a-layer-is-fixed-at-the-dispatch-and-a-transform-is-a-layer.cpp`:
+  the receivers, `repeat` and the flags, `location`, the floor, the value fixed
+  at the dispatch, and the transformed box.
+
+The commits of this phase on the branch are `85ca82a` (claim), `2ff763b`
+(the implementation and the first suite), `490d41a` (suite 1050's expected
+count of `MouseEvent.prototype` names, 24 to 26, because `layerX` and `layerY`
+are two of Chromium 158's 26 names), and the later commits of the mend.
 
 ## How it was verified
 
-- `make -j2 all` builds `build/litebird`; the probes in the suite's header were
-  run on Chromium 158 and on the engine, and the 17 lines of the keyboard,
-  dispatching and layer probe are identical.
-- `tests/suites/1074-an-init-event-keeps-its-event-on-a-refused-argument.cpp`
-  holds those 17 lines. `make suite SUITE=…` passes it, and
-  `make -j2 asan-suite SUITE=…` passes it with no sanitizer report.
-- The lanes of "What done means", on the tree this phase ends with:
-  - `make test`: 980 suites passed. Its first run failed on suite 1050's count
-    (see above), and passed after that count was made 26.
-  - `make conformance`, `js-conformance`, `dom-conformance`, `url-conformance`,
-    `xml-conformance`, `wpt` and `diff-trees`: exit 0.
-  - `make diff-xml`: exit 0, with lxml installed. Its first run stopped because
-    lxml was not in the sandbox.
-  - `make fuzz`: exit 0, 0 findings in every fuzzer, run on
-    `build-asan/litebird` (`make asan-build`, which builds the engine with the
-    sanitizers and no unit suites).
-  - `tools/ci/check_suites.py` and `tools/ci/check_docs.py --base origin/main`:
-    exit 0.
+- `make -j2 all` builds `build/litebird` (the build is current).
+- The trial `kbl`, run through `build/litebird --run-script .scratch-1074/kbl.js
+  .scratch-1074/kbl.html`, gives 645 lines, the same as the saved run. Against
+  Chromium 158 it differs on 95 lines:
+  - 77 scrolled lines. This engine cannot scroll the view (`window.scrollTo`,
+    `scrollBy` and `scrollTop` leave `scrollY` at 0), so the scrolled cases
+    cannot be run here.
+  - 6 lines on a `position: sticky` box and 6 on a box nested inside one. The
+    engine parses `sticky`, but treats a sticky box as not a layer, so its
+    `layerX` is taken from the box above it.
+  - 4 BigInt lines. `10n` is a SyntaxError here; Chromium 158 answers a
+    TypeError. `main` has the same SyntaxError.
+  - 2 lines on `DragEvent`, which this engine does not have.
+- The probe `.scratch-1074/mend.html` gives the same lines on Chromium and on
+  the engine, for the receivers, `repeat`, the flags, `location`, the floor,
+  the fixed value and the transformed box.
+- Before this mend, Lander's trial found 236 differing lines against Chromium
+  and 8 lines lost on the first version of the phase. This version has no
+  lost line of the kinds Lander named. I have not re-run `main` on the trial
+  in this session, so the claim that no line `main` gets right is lost is
+  not re-checked here.
+- The checks of "What done means" are listed in the pull request. Those run on
+  this tree (see the next section).
 
 ## What is still open
 
-- **The scroll case of `layerX` and `layerY`.** `window.scrollTo` is a no-op
-  in this engine, so a test cannot scroll the view. The formula is measured on
-  Chromium (above) and the code follows it, but the suite does not assert the
-  scrolled values.
-- **`offsetX` and `offsetY` on a target inside a positioned element.** Chromium
-  reads 10 and 0 there, the coordinate relative to the target's padding edge,
-  and this engine reads the page coordinate (130 and 80), because `offsetX` is
-  still the `clientX` alias it was written as in `5c319ff48`. That is a
-  different gap, not row 101's, and it is not touched here.
-- **The `require_args` sentence for a missing argument** (`'MessageEvent.initMessageEvent': 1
-  argument required…`) is still this engine's wording, as Phase 1061 left it.
-  The 1061 task file calls it a separate task because every suite that quotes
-  it would change. Row 884 therefore stays open for that sentence and is not
-  struck.
+- **`position: sticky`.** A sticky box is not a layer in this engine, which
+  accounts for the 12 sticky lines of the trial.
+- **The scroll of the view.** The formula includes the scroll, but this engine
+  cannot scroll, so no suite checks the scrolled values.
+- **Rotate and scale.** Only the `translate` of a transform moves the layer
+  origin here; a rotate or a scale is not measured.
+- **`DragEvent`, and the BigInt literal** in `location` (the trial's 6 lines).
+- **The `require_args` sentence** for a missing argument is still this engine's
+  wording. That is the separate task named in `docs/tasks/1061-…`.
+- **The `initKeyboardEvent` modifier string.** Phase 1050 measured that
+  Chromium's legacy initialiser reads a modifier string (`'Shift Control'`)
+  and leaves `shiftKey` alone. The trial's lines with a modifier argument agree
+  with Chromium; the string form is not otherwise measured here.
 
 ## Files
 
-`src/js/DomEventBindings.cpp`, `include/litebird/dom/Element.hpp`,
-`src/layout/LayoutTree.cpp`,
-`tests/suites/1050-the-event-interfaces-keep-their-members.cpp` (one count),
+`include/litebird/dom/Element.hpp`, `src/layout/LayoutTree.cpp`,
+`src/js/DomEventBindings.cpp`,
+`tests/suites/1050-the-event-interfaces-keep-their-members.cpp` (the count, in
+`490d41a`),
 `tests/suites/1074-an-init-event-keeps-its-event-on-a-refused-argument.cpp`,
+`tests/suites/1074-a-layer-is-fixed-at-the-dispatch-and-a-transform-is-a-layer.cpp`,
 `docs/phases/1074-an-init-event-keeps-its-event-on-a-refused-argument.md`,
 `docs/findings/1074-an-init-event-keeps-its-event-on-a-refused-argument.md`.

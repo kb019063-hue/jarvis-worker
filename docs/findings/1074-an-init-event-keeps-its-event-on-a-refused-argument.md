@@ -1,59 +1,56 @@
-# The two open items of Phase 1061 were never written
+# `initKeyboardEvent` and `layerX`/`layerY` were missing, and their rules were guessed from the arguments
 
-**Finding 1074.** Measured on Chromium 158 with `tools/watch/chrome.sh`, on
-one page of 17 answers, and printed identically by the browser and by
-`build/litebird` after this phase.
+**Finding 1074.** Measured on Chromium 158 with `tools/watch/chrome.sh`, and on
+this engine with `build/litebird --run-script`. The trial `kbl` (645 lines)
+and the probe `mend.html` are the evidence; the phase doc has the rules.
 
-**What was missing, and where it came from.** The event family was written in
-one commit, `5c319ff48` ("DOM bindings: events, Node and character data, lists
-and attribute objects; not linked yet", 13 November 2026). That commit added
-`initUIEvent` and `initMouseEvent`, the `pageX` and `offsetX` getters (which it
-wrote as aliases of `clientX`), and the `KeyboardEvent` branch with its
-constants and `getModifierState`. It did not add `initKeyboardEvent`, and it
-did not add `layerX` or `layerY`. Checked with `git log -S`:
+**What was missing.** At the base of this branch, `c28f7f4` (main), the event
+family in `src/js/DomEventBindings.cpp` has `initMouseEvent`,
+`getModifierState` and the `KeyboardEvent` branch with its constants, and its
+`src` and `include` have no `initKeyboardEvent` and no `layerX`. A page that
+called `initKeyboardEvent` got a `TypeError` for a missing function. A page that
+read `layerX` got `undefined`.
 
-```
-git log --oneline -S'"initMouseEvent"' -- src/js/DomEventBindings.cpp   -> 5c319ff48
-git log --oneline -S'"getModifierState"' -- src/js/DomEventBindings.cpp -> 5c319ff48
-git log --oneline -S'"layerX"' -- src/ include/                         -> (none)
-git log --oneline -S'"initKeyboardEvent"'                               -> (none)
-```
+**Where it came from.** This clone is shallow and starts at `c28f7f4`, so the
+commit that first left the two names out of the engine cannot be named from
+here (`git log -S` finds nothing before the base). Phase 1050 measured both
+names as missing and left them open with the reason: `layerX` and `layerY`
+are not in any standard, and this engine does not name a layer; and
+`initKeyboardEvent` is a legacy initialiser whose one measured run did not
+state a rule. Phase 1061's task file names both as its own open items.
 
-Neither method was ever in the engine, so the origin is an omission, not a
-change that broke them. Phase 1061 found the other order problem in the same
-family, the one `initMessageEvent` made, and left these two as its open items.
+**What Lander's trial showed on the first version (head `82e5fa8`).** The
+first version of this phase was measured against Chromium 158 by Lander, who
+found:
 
-**What a page sees.** A page that calls `initKeyboardEvent` gets a
-`TypeError` and never gets a keyboard event with its own fields. A page that
-reads `layerX` gets `undefined` where Chromium gives the coordinate relative to
-the nearest positioned element:
+- eight lines lost on a new page, all of one kind: the two members took any
+  receiver, so a `KeyboardEvent` method could initialise a `MouseEvent`, and
+  the `layerX` getter answered `0` on an `Event`, where the browser throws;
+- `repeat` survived the call, where the browser sets it to `false`;
+- `location` was not an unsigned long, so `-1` did not read `4294967295`;
+- fractions of a layer coordinate were rounded where the browser cuts them;
+- a transformed box is a layer in the browser, which the first version did not
+  treat as one;
+- the value was not fixed at the dispatch, where the browser fixes it.
 
-```
-<div id="p" style="position:absolute;left:100px;top:50px;border:7px solid">
-  <div id="s" style="margin:30px 0 0 20px;width:50px;height:20px"></div>
-</div>
-s.dispatchEvent(new MouseEvent('click', {clientX: 130, clientY: 80}))
-// Chromium 158:  layerX = 30, layerY = 30   (130 - 100, 80 - 50)
-// before this phase: layerX undefined
-```
+Each of these was a rule the first version had not measured. The second
+version measures them (the phase doc, "What Chromium 158 does") and the two
+suites check them against Chromium's lines.
 
-**What the measurement separated.** Three things were measured because a
-wrong guess would have looked right on the simple case:
+**What the measurement separated.**
 
-- **`layerX` is not `pageX` when there is a target.** Chromium reads a target
-  inside a positioned element from the target's origin, not from the page. With
-  no target it is `pageX`, which includes the view's scroll.
-- **The scroll is not added in the target case.** With the view scrolled to 100,
-  a target at `clientY` 80 inside a positioned element at top 50 reads 30, not
-  130. The scroll enters only with no target (`initMouseEvent` at `clientY` 55
-  reads 155 at that scroll).
-- **`initKeyboardEvent`'s fifth argument is `keyIdentifier`, not `key`.** A
-  value in the fifth position is converted as a string and refused like any
-  other argument if it cannot be, but the method never sets `key` from it: the
-  `key` of the event is the same after the call as before.
+- The receiver of `layerX` is the family that has the layer members:
+  MouseEvent, PointerEvent, WheelEvent and DragEvent. An Event, a UIEvent, a
+  KeyboardEvent and a FocusEvent are a `TypeError`.
+- With a view, the pointer includes the page's scroll; without one, it does
+  not. Lander's measurement at scroll 100: an event at 100,80 reads 30,145 with
+  the view and 30,45 without it.
+- `initKeyboardEvent`'s fifth argument is a `keyIdentifier`, which this event
+  does not keep, so the event's `key` stays as it was.
 
-**Also found, and not part of this finding.** `offsetX` on a target inside a
-positioned element reads the page coordinate in this engine (130) and the
-target's padding-edge coordinate in Chromium (10). It has the same origin
-commit, `5c319ff48`, which wrote it as an alias of `clientX`. It is open and is
-not fixed here.
+**Still not right, and not this finding's.** A `position: sticky` box is not a
+layer in this engine (the trial's 12 sticky lines), and the view cannot be
+scrolled in this engine, so the scrolled values are measured on Chromium only.
+The BigInt literal in `location` is a SyntaxError here and a TypeError in
+Chromium, which `main` also gets wrong. `DragEvent` is absent from the engine.
+The phase doc lists these.

@@ -64,8 +64,8 @@ below the top of the line box. `inline_content_area` does that, and
 - positions the picture in the **whole of the box's fragments on the line**,
   each fragment clipping it, so that it runs on across the words of a line;
 - gives the box whole-pixel edges, as the browser snaps them: a fragment
-  19.28px wide that starts 24.28px into the line is painted over columns
-  24 to 43, and its picture starts at 24;
+  19.28px wide whose left edge is at 24.28 is painted over columns 24 to
+  43, and its picture starts at column 24;
 - starts each line of a box that wraps where the line before it ended, as
   though the lines stood one after another with no space between: the
   origin is the line's left edge less the widths of the box's fragments on

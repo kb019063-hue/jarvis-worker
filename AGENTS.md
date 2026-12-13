@@ -970,3 +970,5 @@ was when the last watch ended.
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
+| **A generator's value is a hand-over between two threads: seven times slower on an idle machine than pinned to one core** ([task](docs/tasks/a-generators-value-is-a-hand-over-between-two-threads.md)) | | | |
+| | | | |

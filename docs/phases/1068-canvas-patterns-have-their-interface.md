@@ -293,7 +293,7 @@ Candidate (`7dd38fa46`) SHA256:
 Timing dispersion is substantial here, including the **identical copy**.
 Every positive nearest-median difference is within the baseline/control
 variation; the 400-scale row's +12ms is below main's 15ms measured spread.
-The earlier CPU1 nine-round check has 800-nearest medians
+The earlier preflight-cut CPU1 nine-round check has 800-nearest medians
 304/316/302ms (identity),360/380/371 (scale),379/416/372 (shear),301/344/295
 (tile64). It is a sensitivity check, not a chosen replacement for CPU0.
 No general speedup or noise-free equality is claimed. Millisecond rounding
@@ -319,7 +319,7 @@ not carried forward as an accepted regression.
 ```sh
 # Generate once in an ignored trial directory:
 (cd build/1068-lander && python3 ../../tests/canvas/1068-generate-ties.py)
-printf '^ties tie\b\n' > build/1068-lander/ties.standard
+printf '%s\n' '^ties tie\b' > build/1068-lander/ties.standard
 # Run try.sh there with the approved pattern, then independently check:
 python3 tests/canvas/check_1068_ties.py build/1068-lander/ties.js build/1068-lander/ties.chrome build/1068-lander/ties.lot
 # Run alone, with the exact archived baseline binary:

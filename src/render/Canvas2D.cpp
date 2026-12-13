@@ -2235,25 +2235,8 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
             return alpha == 0 ? 0 : (channel * 255 + alpha / 2) / alpha;
         };
         const int da = static_cast<int>(dst.a);
-        // The destination's premultiplied value is carried **unrounded** into
-        // the blend's float sums. Rounding it into a byte first destroys about
-        // a tenth of a count of red on a translucent ground, and that tenth is
-        // what decides a read-back: the landing session's translucent triangle
-        // over `rgba(200,100,50,0.5)` is `100,64,51,176` there and `99` with
-        // the byte. Measured on that page: 14 lines mended and one broken, so
-        // the byte is kept as well -- the byte split below still uses it, and
-        // the source is still rounded into a byte, which is what keeps phase
-        // 975's two-layer constant (`114,68,47,49`) exact. Carrying the source
-        // unrounded too reads 19 losses on that page but breaks that constant,
-        // so it is not taken.
-        const auto premultiplied_exact = [](int channel, int alpha) {
-            return static_cast<float>(channel) * static_cast<float>(alpha) / 255.0f;
-        };
         const int destination_premultiplied[3] = {
             premultiplied(dst.r, da), premultiplied(dst.g, da), premultiplied(dst.b, da)};
-        const float destination_premultiplied_exact[3] = {
-            premultiplied_exact(dst.r, da), premultiplied_exact(dst.g, da),
-            premultiplied_exact(dst.b, da)};
 
 
         // The blend, at the source alpha the colour, `globalAlpha` and the
@@ -2302,7 +2285,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         for (int c3 = 0; c3 < 3; ++c3) {
             if (shape_coverage != 255) {
                 const float blended = static_cast<float>(blend_source[c3]) * source_alpha +
-                                      destination_premultiplied_exact[c3] *
+                                      static_cast<float>(destination_premultiplied[c3]) *
                                           (1.0f - source_alpha);
                 blend_exact[c3] = blended;
                 blend_premultiplied[c3] = round_byte(blended);
@@ -2318,7 +2301,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
                 // it unrounded instead was measured and is worse on the whole
                 // page (it trades 15 lines for 54).
                 blend_exact[c3] = static_cast<float>(blend_source[c3]) * source_alpha +
-                                  destination_premultiplied_exact[c3] *
+                                  static_cast<float>(destination_premultiplied[c3]) *
                                       (1.0f - source_alpha);
             }
         }

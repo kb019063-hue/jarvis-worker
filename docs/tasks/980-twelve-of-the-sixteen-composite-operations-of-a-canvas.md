@@ -34,5 +34,38 @@ other blend modes of the standard (`color-dodge`, `color-burn`,
 `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`,
 `color`, `luminosity`) were not asked.
 
-**Still open:** the twelve, with translucent sources and destinations; and
-the ten that were not asked, which whoever takes this asks first.
+**Resolved in Phase 1092** ([phase](../phases/1092-compose-in-premultiplied-space.md),
+[finding](../findings/1092-composite-operations-were-not-premultiplied.md)):
+`set_pixel_safe`'s per-operation ladder is one compositor now, in
+premultiplied space the way Skia's raster pipeline composes — integer stages
+for Porter-Duff and the simple blends, float stages for the seven without a
+lowp stage — and all of the table's cells, the ten unasked blends, and
+`source-over`'s one-off channel now print what Chromium 158 prints. The
+engine was probed over 27 operations x 3 scenarios (81 cells) against that
+browser and differs on none; `tests/suites/1092-twelve-of-the-sixteen-composite-operations.cpp`
+holds it to all 81. The probe measured `multiply` on the empty scenario as
+`85,0,85,191` where the table above records `192`; the suite pins the
+measured `191`.
+
+**Still open:** nothing in this task — all sixteen, and the ten that were
+not asked, are answered as the browser answers them on the recipe's
+full-coverage pixels. What the probe did not ask stays outside: edge pixels
+the antialiaser only partly covers (the engine folds coverage into the
+source alpha before the blend, Skia after it), `globalAlpha` folded the same
+pre-way, and gradients or patterns as the source of the float seven.
+
+## Files
+
+`src/render/Canvas2D.cpp`, `tests/suites/1092-twelve-of-the-sixteen-composite-operations.cpp`.
+
+## Described in
+
+[Phase 1092](../phases/1092-compose-in-premultiplied-space.md),
+[finding 1092](../findings/1092-composite-operations-were-not-premultiplied.md).
+
+## Note
+
+The independent oracle is Chromium 158 (`@sparticuz/chromium` 158.0.0,
+headless), not this engine's own earlier answers: the table's "here" column
+was the bug. The suite's 81 expected cells are that browser's bytes.
+

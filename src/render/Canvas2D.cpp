@@ -2521,12 +2521,62 @@ Color CanvasPattern::sample_at_device(float x, float y,
     // magnified tile was never filtered at all (Phase 752, finding 752);
     // until Phase 764 the CTM was not applied to the tile at all, so a
     // scaled fill drew more, smaller tiles where the browsers magnify.
+    // A collapsed pattern placement has no area to sample. The general
+    // matrix inverse uses identity as its singular fallback, which must not
+    // turn a zero-scale pattern into an untransformed opaque tile.
+    if (transform.determinant() == 0) return Color(0, 0, 0, 0);
     const Point p = inverse_placement.map_point(x, y);
     x = p.x;
     y = p.y;
+    if (!smooth) {
+        // Wrap continuous coordinates before narrowing to an integer texel.
+        // An unrestricted pattern matrix can put a sample outside int range;
+        // integer conversion there is undefined, and a tiny negative coordinate
+        // can round onto the repeat seam when translated back into the tile.
+        if (std::isnan(inverse_placement.a) || std::isnan(inverse_placement.b) ||
+            std::isnan(inverse_placement.c) || std::isnan(inverse_placement.d) ||
+            std::isnan(inverse_placement.e) || std::isnan(inverse_placement.f))
+            return Color(0, 0, 0, 0);
+        auto texel = [](float coordinate, int extent, bool repeat) {
+            if (extent <= 0 || std::isnan(coordinate)) return 0;
+            if (!repeat) return static_cast<int>(std::floor(std::clamp(
+                coordinate, 0.0f, static_cast<float>(extent - 1))));
+            // Finite inverse coefficients may still overflow one mapped
+            // axis. Keep that repeated axis on its seam, without discarding
+            // the other (still finite) axis or narrowing infinity to int.
+            if (!std::isfinite(coordinate)) return 0;
+            // Ordinary coordinates need no floating remainder. Positive
+            // coordinates can be narrowed directly; sample_at does the integer
+            // wrap. For negative coordinates, preserve the rounding of the
+            // old continuous wrap when adding the extent. Removing the integer
+            // quotient first is exact while the coordinate fits an int, and
+            // coordinate-floor(coordinate) is exact by Sterbenz for x <= -1/2.
+            // Tiny negative coordinates deliberately retain the slow path:
+            // subtracting -1 there can round the fraction to 1 and double-round
+            // an answer across a texel boundary. Oversized extents likewise
+            // retain the floating rule rather than rounding an integer extent.
+            if (extent <= 16777216 && coordinate >= -2147483648.0f &&
+                coordinate < 2147483648.0f) {
+                const float whole = std::floor(coordinate);
+                const int integral = static_cast<int>(whole);
+                if (coordinate >= 0) return integral;
+                if (coordinate <= -0.5f) {
+                    const int remainder = integral % extent;
+                    if (remainder == 0) return 0;
+                    const float negative = static_cast<float>(remainder) + (coordinate - whole);
+                    const float positive = negative + static_cast<float>(extent);
+                    return static_cast<int>(std::floor(positive)) % extent;
+                }
+            }
+            float wrapped = std::fmod(coordinate, static_cast<float>(extent));
+            if (wrapped < 0) wrapped += static_cast<float>(extent);
+            return static_cast<int>(std::floor(wrapped)) % extent;
+        };
+        return sample_at(texel(x, width, repetition == "repeat" || repetition == "repeat-x"),
+                         texel(y, height, repetition == "repeat" || repetition == "repeat-y"));
+    }
     const float fw = std::hypot(inverse_placement.a, inverse_placement.b);
     const float fh = std::hypot(inverse_placement.c, inverse_placement.d);
-    if (!smooth) return sample_at(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
     // A tile drawn at 1:1 is its own pixels, whatever the quality says —
     // which is what §4.12.5.1's half-pixel placement is for — and a pattern
     // has no destination rectangle to read a magnification off, so this is
@@ -2784,6 +2834,74 @@ std::shared_ptr<CanvasPattern> CanvasRenderingContext2D::create_pattern(
     return pattern;
 }
 
+// A draw-local proof, never a cache on a mutable/shared pattern. The common
+// nearest fill maps a bounded rectangle of half-integer device centres to
+// ordinary tile coordinates. Decide its narrowing/wrapping safety once, not
+// once per pixel. Captures can visit distant source bands and use the guarded
+// scalar route instead; so do tiny seams, extreme transforms and big tiles.
+class PatternFillSampler {
+public:
+    PatternFillSampler(const CanvasPattern* pattern, const TransformMatrix2D& inverse,
+                       bool smooth, const std::string& quality, int width, int height,
+                       bool canvas_only)
+        : pattern_(pattern), inverse_(inverse), smooth_(smooth), quality_(quality) {
+        if (!pattern || smooth || !canvas_only || width <= 0 || height <= 0 ||
+            pattern->transform.determinant() == 0) return;
+        // This conservative absolute bound also bounds intermediate products
+        // and sums, with ample room inside the int domain. No overflow or NaN
+        // can be hidden by cancellation in the corner tests below.
+        auto bounded = [&](float a, float b, float c) {
+            const double bound = std::abs(static_cast<double>(a)) * (width + 1.0) +
+                                 std::abs(static_cast<double>(b)) * (height + 1.0) +
+                                 std::abs(static_cast<double>(c));
+            return std::isfinite(bound) && bound < 1048576.0;
+        };
+        if (!bounded(inverse.a, inverse.c, inverse.e) ||
+            !bounded(inverse.b, inverse.d, inverse.f)) return;
+        float min_x = INFINITY, min_y = INFINITY;
+        for (float x : {0.5f, static_cast<float>(width) + 0.5f}) {
+            for (float y : {0.5f, static_cast<float>(height) + 0.5f}) {
+                const Point p = inverse.map_point(x, y);
+                min_x = std::min(min_x, p.x);
+                min_y = std::min(min_y, p.y);
+            }
+        }
+        // A 1/256 matrix takes half-integer centres to a 1/512 grid (rounding
+        // can coarsen, not refine it). Within a 16384-pixel tile all those
+        // fractions are representable, so adding its extent to a negative
+        // remainder is exact too. Other matrices are still eligible on an
+        // axis whose mapped coordinates are nonnegative: no addition there.
+        auto on_grid = [](float v) { return std::floor(v * 256.0f) == v * 256.0f; };
+        const bool grid = on_grid(inverse.a) && on_grid(inverse.b) &&
+                          on_grid(inverse.c) && on_grid(inverse.d) &&
+                          on_grid(inverse.e) && on_grid(inverse.f);
+        auto safe_axis = [&](int extent, float minimum, bool repeats) {
+            return extent > 0 && extent <= 16777216 &&
+                (!repeats || minimum >= 0 || (grid && extent <= 16384));
+        };
+        integer_ = safe_axis(pattern->width, min_x,
+                            pattern->repetition == "repeat" || pattern->repetition == "repeat-x") &&
+                   safe_axis(pattern->height, min_y,
+                            pattern->repetition == "repeat" || pattern->repetition == "repeat-y");
+    }
+
+    Color sample(float x, float y) const {
+        if (integer_) {
+            const Point p = inverse_.map_point(x, y);
+            return pattern_->sample_at(static_cast<int>(std::floor(p.x)),
+                                       static_cast<int>(std::floor(p.y)));
+        }
+        return pattern_->sample_at_device(x, y, inverse_, smooth_, quality_);
+    }
+
+private:
+    const CanvasPattern* pattern_;
+    TransformMatrix2D inverse_;
+    bool smooth_;
+    const std::string& quality_;
+    bool integer_{false};
+};
+
 void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
     if (!has_backing_store()) return;
     if (!is_finite_f(x) || !is_finite_f(y) || !is_finite_f(w) || !is_finite_f(h)) return;
@@ -2824,6 +2942,8 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
                 // placement inverse is the pattern's own transform's.
                 const TransformMatrix2D pattern_inv = fill_pattern
                     ? fill_pattern->transform.inverse() : TransformMatrix2D();
+                const PatternFillSampler sampler(fill_pattern.get(), pattern_inv,
+                    image_smoothing_enabled, image_smoothing_quality, m_width, m_height, true);
                 for (int py = y0; py < y1; ++py) {
                     for (int px = x0; px < x1; ++px) {
                         // A gradient is sampled at the pixel's own point (the
@@ -2831,10 +2951,8 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
                         // placement inverse, which here is its own transform's.
                         const Color c = fill_gradient
                             ? fill_gradient->sample_at(static_cast<float>(px), static_cast<float>(py))
-                            : fill_pattern->sample_at_device(static_cast<float>(px) + 0.5f,
-                                                             static_cast<float>(py) + 0.5f,
-                                                             pattern_inv,
-                                                             image_smoothing_enabled, image_smoothing_quality);
+                            : sampler.sample(static_cast<float>(px) + 0.5f,
+                                             static_cast<float>(py) + 0.5f);
                         set_pixel_safe(px, py, c);
                     }
                 }
@@ -3435,6 +3553,9 @@ void CanvasRenderingContext2D::rasterize_paths(
     const bool use_inv_ctm = (gradient != nullptr && !grad_inv_ctm.is_identity());
     const TransformMatrix2D pattern_placement = pattern
         ? pattern->transform.inverse().multiply(grad_inv_ctm) : TransformMatrix2D();
+    const PatternFillSampler sampler(pattern.get(), pattern_placement,
+        image_smoothing_enabled, image_smoothing_quality, m_width, m_height, m_capture_depth == 0);
+
 
     for (const auto& row_iv_r : row_iv) {
         const long long y_lo = std::max(row_iv_r.first, scan_lo);
@@ -3529,8 +3650,7 @@ void CanvasRenderingContext2D::rasterize_paths(
                             if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
                             c = gradient->sample_at(sample_pt.x, sample_pt.y);
                         } else {
-                            c = pattern->sample_at_device(sample_pt.x, sample_pt.y, pattern_placement,
-                                                          image_smoothing_enabled, image_smoothing_quality);
+                            c = sampler.sample(sample_pt.x, sample_pt.y);
                         }
                         set_pixel_safe(px, y, c, cov_u8);
                     } else {
@@ -3555,8 +3675,7 @@ void CanvasRenderingContext2D::rasterize_paths(
                     if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
                     c = gradient->sample_at(sample_pt.x, sample_pt.y);
                 } else {
-                    c = pattern->sample_at_device(sample_pt.x, sample_pt.y, pattern_placement,
-                                                  image_smoothing_enabled, image_smoothing_quality);
+                    c = sampler.sample(sample_pt.x, sample_pt.y);
                 }
             }
             record_captured_off_pixel(px, y, c, cov_u8);

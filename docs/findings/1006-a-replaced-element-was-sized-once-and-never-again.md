@@ -124,7 +124,7 @@ into the style; now that the style says `auto`, the box type has to be asked.
 ## Still open
 
 **Nothing lost** of Lander's 12,721 on the `main` this branch merges, and
-5,313 of them mended. His watch of 13 December returned eleven; ten were one
+5,291 of them mended. His watch of 13 December returned eleven; ten were one
 rule of mine, a replaced inline's baseline at its bottom margin edge (§10.8.1),
 and it is **out of this change**: on his page it pushes the mark before an
 inline picture in a table cell or an inline-block 5 to 220 pixels down, because
@@ -144,8 +144,8 @@ that measure (§10.3.5) without joining the line, a share not being a length for
 `max_content_width`, a block-level picture taking auto margins, and a
 containing height of **zero** being definite (the default argument `0.0f` made
 a real zero and "not known" the same value, and `layout_float` passed `0.0f`
-whatever its caller knew). Against `5da8354`: `img` 0 lost of 5,313 mended,
-`img3` 7 lost of 724, near 21 lost of 2,580. The 7 and 21 are one family —
+whatever its caller knew). Against `57654dcc`: `img` 0 lost of 5,291 mended,
+`img3` 7 lost of 711, near 21 lost of 2,573. The 7 and 21 are one family —
 `box-sizing: border-box` with a percentage height and padding or border — and
 are a rule of their own.
 

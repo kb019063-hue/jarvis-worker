@@ -718,7 +718,7 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| **`transition` sets four longhands where both references set five** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
+| **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | Phase 1065: a `transition` of many layers, the five longhands recomposed into the shorthand, computed times in seconds and easings canonical, the grammar per CSS Transitions 1 §2; 1,549 graded browser answers, nothing lost | | |
 | | | | |
 | ~~**The computed value of a `-webkit-` property of its own is not mapped**~~ **Done in Phase 989** ([phase](docs/phases/989-computed-legacy-webkit.md), [finding](docs/findings/989-legacy-webkit-computed-values.md)) ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
 | | | | |
@@ -929,7 +929,43 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
-| **A block-level generated box is not counted in the element's height** ([task](docs/tasks/930-a-block-level-generated-box-is-not-counted-in-the-elements-height.md)) | | | |
+| **The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th** ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
+| | | | |
+| **An inline generated box takes no padding, border or margin: it is laid out as its text alone** ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
+| | | | |
+| **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
+| | | | |
+| **A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height** ([task](docs/tasks/990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md)) | | | |
+| | | | |
+| **A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it** ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
+| | | | |
+| **A table box's `height` is not laid out: an empty table with `height: 10px` is `0px` high, and one with a line is `10px` where Chromium has `20px`** ([task](docs/tasks/990-a-table-box-takes-no-height.md)) | | | |
+| | | | |
+| **`font: inherit` on a `button` is not applied by the layout: the user-agent font stays** ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
+| | | | |
+| **The layout does not read `writing-mode`: a `vertical-rl` block is laid out as a horizontal one** ([task](docs/tasks/990-the-layout-does-not-read-writing-mode.md)) | | | |
+| | | | |
+| **A word that does not fit beside a float stays on the float's line** ([task](docs/tasks/990-a-word-that-does-not-fit-beside-a-float-stays-on-its-line.md)) | | | |
+| | | | |
+| **A float inside an inline box is not laid out** ([task](docs/tasks/990-a-float-inside-an-inline-box-is-not-laid-out.md)) | | | |
+| | | | |
+| **The widest word is estimated at 0.55em a character, so a min-content width is narrower than the word** ([task](docs/tasks/990-the-widest-word-is-estimated-at-0-55em-a-character.md)) | | | |
+| | | | |
+| **An inline generated box collapses the text that `white-space: pre` keeps** ([task](docs/tasks/990-an-inline-generated-box-collapses-white-space-pre-text.md)) | | | |
+| | | | |
+| **A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text** ([task](docs/tasks/990-a-generated-boxs-used-size-is-not-answered-for-counter-content.md)) | | | |
+| | | | |
+| **A block box that holds inline content takes no `min-height`, `max-height` or `box-sizing: border-box` height** ([task](docs/tasks/990-a-block-box-of-inline-content-takes-no-min-or-max-height.md)) | | | |
+| | | | |
+| **A grid container lays its raw text out at `line-height: normal`** ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
+| | | | |
+| **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
+| | | | |
+| **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
+| | | | |
+| **A table wraps a block-level child and its raw text in one anonymous cell** ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |
+| | | | |
+| **A table cell's 1px padding is answered by `getComputedStyle` and not laid out** ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
 | | | | |
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
@@ -958,4 +994,10 @@ was when the last watch ended.
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
 | **A generator's value is a hand-over between two threads: seven times slower on an idle machine than pinned to one core** ([task](docs/tasks/a-generators-value-is-a-hand-over-between-two-threads.md)) | | | |
+| | | | |
+| **A frame's window does not follow its box: sized by CSS, hidden or resized it is 300 by 150, and its `device-width` is its own width** ([task](docs/tasks/a-frames-window-does-not-follow-its-box.md)) | | | |
+| | | | |
+| **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
+| | | | |
+| **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
 | | | | |

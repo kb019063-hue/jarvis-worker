@@ -1,3 +1,5 @@
+// Phase 1068: use DOMMatrix2DInit, not the old nonstandard six-number pattern overload.
+// All sampling/paint expectations below are unchanged.
 // Phase 764: a pattern's tile follows the CTM. A pattern fill is subject to
 // the current transformation matrix — the tile is placed by the CTM composed
 // with the pattern's own `setTransform`, so scale(4, 4) magnifies the tile to
@@ -193,7 +195,7 @@ TEST(a_patterns_tile_follows_the_ctm) {
                                        "pg.imageSmoothingQuality = 'high';"
                                        "pg.scale(4, 4);"
                                        "var pat = pg.createPattern(tile, 'repeat');"
-                                       "pat.setTransform(0.25, 0, 0, 0.25, 0, 0);");
+                                       "pat.setTransform({a:0.25,b:0,c:0,d:0.25,e:0,f:0});");
     const std::string expected_tile =
         "255,0,255,0,255,0,255,0\n"
         "0,255,0,255,0,255,0,255\n"

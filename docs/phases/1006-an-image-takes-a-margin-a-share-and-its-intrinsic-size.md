@@ -210,13 +210,13 @@ Both were answered by rule, and each rule is named by the case that found it:
   picture in a `height: 0` block came out 20 high where the browser, `main`
   and the page's own computed height all say 0.
 
-Measured against `main` `5da8354`:
+Measured against the `main` this branch now merges (`57654dcc`):
 
 ```
                          lines   main   with it   mended   LOST
-img (Lander)            12,721  7,615    2,302     5,313      0
-img3 (Lander)            5,884  4,429    3,712       724      7
-near (Junco)             9,601  5,221    2,662     2,580     21
+img (Lander)            12,721  7,612    2,321     5,291      0
+img3 (Lander)            5,884  4,417    3,713       711      7
+near (Junco)             9,601  5,214    2,662     2,573     21
 ```
 
 The seven and the twenty-one are one family each: `box-sizing: border-box`
@@ -235,7 +235,7 @@ phase had introduced and two rules the suite never asked:
                        differ   mended   LOST
 main (53da8c9)         8,404      —        —
 #1006, before          7,156    1,348      100
-#1006, after           2,302    5,313        0
+#1006, after           2,321    5,291        0
 ```
 
 - **A floated image with no declared height was 0 high.** Every `<img>` is an

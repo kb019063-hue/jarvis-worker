@@ -88,25 +88,36 @@ Three related gaps surfaced alongside fragment splitting:
     Latin positive controls (`"A\u200d"`, `"A\u200c"`, `"A\u034f"`), unsubstituted
     `977-no-space.ttf` deletion, cross-fragment propagation across `<span>`, `<bdi>`,
     `<br>`, `white-space: pre`, inline-blocks, block isolation, flex/fit-content/
-    float/table sizing, `dir="rtl"` X9 fragment preservation, `Canvas2D` `measureText`/
-    `fillText`, and direct `TrueTypeFont::shape_glyphs(..., pre_itemized_scripts)`.
+    float/table sizing, `dir="rtl"` X9 fragment preservation and DOM
+    `getClientRects()`/`getBoundingClientRect()` placement across standalone X9-removed
+    spans and mixed bidi runs, `Canvas2D` `measureText`/`fillText`, and direct
+    `TrueTypeFont::shape_glyphs(..., pre_itemized_scripts)`.
 
 ## Verification
 
-- `make test`: **999 / 999** engine test suites + **114 / 114** cross-origin checks pass (`0` failures).
+- `make test` (`f5593f6f`, clean merge of `origin/main` `57654dcc` atop `f0f4b785`):
+  **1001 / 1001** engine test suites + **114 / 114** cross-origin checks pass (`0` failures).
 - ASan + UBSan (`build-asan/test_suite`, `ASAN_OPTIONS=detect_leaks=0`):
   `1083-rtl-joiner-script-in-layout-fragment`, `977`, `1035`, `1042`, `955`, `890`, `912`, `927`,
-  `854`, `863`, `871`, `476`, `501`, `canvas_measure_text_arguments_alignment_and_baseline_metrics`,
+  `854`, `863`, `871`, `476`, `501`, `990`, `canvas_measure_text_arguments_alignment_and_baseline_metrics`,
   `bidi_reorders_hebrew_and_arabic_runs`, `canvas2d_and_html_paint_arabic_cursive_and_contextual_glyphs`,
   `multiscript_itemization_visual_rtl_and_bidi_mixed_runs`, `shared_computed_style_deduplicates_boxes_and_fragments`,
-  and `per_glyph_font_fallback` (19/19 suites) pass with zero sanitizer findings.
+  and `per_glyph_font_fallback` (**20 / 20** suites) pass with zero sanitizer findings.
 - `tests/font/977-check-ignorable-render.py --binary build/977-cli`: **516 / 516** PASS;
   `--diagnostic-fragments`: **10 / 10** PASS (formerly `0 / 10`).
-- `tests/font/977-check-browser-ink.py`: **526** cases vs Chromium `158.0.0`,
-  candidate **0 wrong, 0 LOST** (all 10 RTL joiner cases match Chromium `160` area / `10` extent).
+- `tests/font/977-check-browser-ink.py --before /tmp/watch/pm/litebird --after build/litebird`:
+  **526** cases vs Chromium `158.0.0`, `main 0 wrong, now 0 wrong; 0 mended, 0 LOST`
+  (all 10 RTL joiner cases match Chromium `160` area / `10` extent).
 - `tests/font/927-check-devanagari-script-render.py --binary build/927-cli`: **211 / 211** PASS;
   `--diagnostic-normalization`: **10 / 10** PASS.
-- Standalone Chromium `158.0.0` probes (`cmp7` 11/11 pixel-exact across `<br>`, `fit-content`,
-  `<bdi>`, `white-space: pre`, and standalone `\u200d`/`\u034f`/`\u200c`; Canvas2D
-  `measureText`/`fillText` `0`/`160`/`356` parity).
-- `python3 tools/ci/check_suites.py` and `python3 tools/ci/check_docs.py` pass cleanly.
+- Lander Chromium `158.0.0` layout/fragment trial pages on `f5593f6f` vs `origin/main` `57654dcc`:
+  - `wr` (`17,660` lines / `5,994` `--cases ' | '` cases): `main 8,552, with it 7,789; mended 763, LOST 0`
+    (`LOST 0 case(s)`); across all `1,526` shared differing lines, `farther=0, nearer=1,526`.
+  - `fr` (`2,101` lines): `main 900, with it 900; mended 0, LOST 0`.
+  - `fr3` (`1,299` lines): `main 746, with it 736; mended 10, LOST 0`.
+- Standalone Chromium `158.0.0` probes (`p3` 11/11 DOM rect parity across standalone `dir="rtl"`
+  X9-removed fragments; `cmp7` 11/11 pixel-exact across `<br>`, `fit-content`, `<bdi>`,
+  `white-space: pre`, and standalone `\u200d`/`\u034f`/`\u200c`; Canvas2D `measureText`/`fillText`
+  `0`/`160`/`356` parity).
+- `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py`, and
+  `python3 tools/ci/check_numbers.py` pass cleanly.

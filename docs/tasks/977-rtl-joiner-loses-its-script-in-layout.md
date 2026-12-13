@@ -11,9 +11,13 @@ strong script exists in the formatting context/canvas call) through
 `FontRenderer::shape_text` and `TrueTypeFont::shape_glyphs(..., pre_itemized_scripts)`.
 `977-check-ignorable-render.py --diagnostic-fragments` improves **0/10 → 10/10**,
 `977-check-ignorable-render.py` passes **516/516**, `977-check-browser-ink.py`
-passes **526/526** (`0 wrong, 0 LOST` against Chromium `158.0.0`), `make test`
-passes **999/999** suites + **114/114** cross-origin checks, and `tests/suites/1083-rtl-joiner-script-in-layout-fragment.cpp`
-verifies all paths under release and ASan/UBSan.
+passes **526/526** (`0 wrong, 0 LOST` against Chromium `158.0.0`), Lander's
+`wr`/`fr`/`fr3` Chromium `158.0.0` fragment trials pass with **0 LOST**
+(`wr`: `763 mended, 0 LOST`, `diff_both=1,526, farther=0`; `fr`: `0 LOST`; `fr3`:
+`10 mended, 0 LOST`), `make test` passes **1001/1001** suites + **114/114**
+cross-origin checks, and `tests/suites/1083-rtl-joiner-script-in-layout-fragment.cpp`
+verifies all paths under release and ASan/UBSan (`20/20` shaping/bidi/layout
+suites).
 
 Previously on `main`, layout could shape a trailing ZWJ separately from its strong
 RTL neighbor. A font with a Latin-only `ccmp` substitution for the joiner

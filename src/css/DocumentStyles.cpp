@@ -101,6 +101,17 @@ std::string sniff_css_at_charset(std::string_view bytes) {
 /// page uses (a handful of weights of one or two families).
 constexpr std::size_t kMaxFontFacesPerDocument = 64;
 
+/// How much author CSS text one document may put into the cascade.
+///
+/// The bound used to be a count of sheets -- 256 of them, since Phase 36 --
+/// and a count is the wrong measure: it cut a page whose CSS is one small
+/// `<style>` per case at the 256th case, while a page with the same rules in
+/// one sheet read in full, and no real page is anywhere near 8 MiB of CSS.
+/// The cascade the script sees (`sheet_of`, `src/js/DomStyleBindings.cpp`)
+/// has never had a count either. Bytes are what cost memory and time, so a
+/// hostile document is still bounded, by what it actually sends.
+constexpr std::size_t kMaxStylesheetBytesPerDocument = 8u * 1024u * 1024u;
+
 /// Whether the engine can read the format a source claims. The known hints
 /// are CSS Fonts 4's own keywords -- `woff2`, `woff`, `truetype`,
 /// `opentype`, `collection` -- the set a browser accepts; a hint outside it
@@ -754,9 +765,8 @@ StyleResolver DocumentStyles::build_resolver(
 
     const ResourceRequestContext base_ctx = request_context(doc, RequestMode::NoCors, false);
     const std::string doc_policy = base_ctx.referrer_policy;
-    std::size_t sheet_count = 0;
+    std::size_t sheet_bytes = 0;
     std::size_t font_face_count = 0;
-    static constexpr std::size_t kMaxTotalSheets = 256;
 
     auto add_chunks = [&](std::vector<SheetChunk>& chunks, const std::string& wrapped_media) {
         for (SheetChunk& chunk : chunks) {
@@ -776,7 +786,7 @@ StyleResolver DocumentStyles::build_resolver(
     };
 
     for_each_descendant(doc, [&](const Node& node) {
-        if (sheet_count >= kMaxTotalSheets) return false;
+        if (sheet_bytes >= kMaxStylesheetBytesPerDocument) return false;
 
         if (node.is_processing_instruction()) {
             const auto& pi = static_cast<const ProcessingInstruction&>(node);
@@ -806,7 +816,7 @@ StyleResolver DocumentStyles::build_resolver(
                         collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
                                            origin, sheet_cs, cache, visited, 0, chunks);
                         add_chunks(chunks, wrapped_media);
-                        ++sheet_count;
+                        sheet_bytes += css_text.size();
                     }
                 }
             }
@@ -830,7 +840,7 @@ StyleResolver DocumentStyles::build_resolver(
             collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
                                origin, doc.character_set(), cache, visited, 0, chunks);
             add_chunks(chunks, wrapped_media);
-            ++sheet_count;
+            sheet_bytes += css_text.size();
             return true;
         }
 
@@ -874,7 +884,7 @@ StyleResolver DocumentStyles::build_resolver(
                 collect_css_chunks(css_text, link_ctx.document_url, doc_policy,
                                    origin, sheet_cs, cache, visited, 0, chunks);
                 add_chunks(chunks, wrapped_media);
-                ++sheet_count;
+                sheet_bytes += css_text.size();
             }
             return true;
         }
@@ -894,12 +904,12 @@ StyleResolver DocumentStyles::build_resolver(
     // `@media` rule inside it needs no wrapper: `add_stylesheet` reads the
     // media rules the parser found.
     for (const auto& adopted : doc.adopted_sheets()) {
-        if (sheet_count >= kMaxTotalSheets) break;
+        if (sheet_bytes >= kMaxStylesheetBytesPerDocument) break;
         if (!adopted || adopted->text.empty()) continue;
         const StyleSheet parsed = CssParser::parse(adopted->text);
         resolver.add_stylesheet(parsed);
         register_font_faces(parsed, doc.url(), base_ctx, font_face_count);
-        ++sheet_count;
+        sheet_bytes += adopted->text.size();
     }
 
     return resolver;

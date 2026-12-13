@@ -321,12 +321,41 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
             continue;
         }
         if (name == "env") {
-            // `env()`'s argument is an environment variable's name and its
-            // fallback, never a substitution, so `color: env(var(--x))` is no
-            // declaration (Chromium 158 refuses it, and a feature query does
-            // too). `calc(env(x) + var(--y))` has its var() beside the env()
-            // and is kept.
-            if (scan_functions(argument, true) != CssVarScan::None) return CssVarScan::Broken;
+            // `env()` takes an environment variable's name and then, after a
+            // comma, a fallback. A `var()` in the name is no substitution and
+            // no declaration (`color: env(var(--x))`, refused by Chromium 158
+            // and by a feature query); a `var()` in the fallback is one, and
+            // the declaration is kept as written (`width: env(foo,
+            // var(--missing))`, which browser and `main` both keep).
+            // `calc(env(x) + var(--y))` has its var() beside the env().
+            int env_depth = 0;
+            char env_quote = '\0';
+            std::size_t env_comma = std::string_view::npos;
+            for (std::size_t k = 0; k < argument.size(); ++k) {
+                const char d = argument[k];
+                if (env_quote) {
+                    if (d == '\\' && k + 1 < argument.size()) ++k;
+                    else if (d == env_quote) env_quote = '\0';
+                    continue;
+                }
+                if (d == '\'' || d == '"') { env_quote = d; continue; }
+                if (d == '/' && k + 1 < argument.size() && argument[k + 1] == '*') {
+                    const std::size_t end = argument.find("*/", k + 2);
+                    k = end == std::string_view::npos ? argument.size() : end + 1;
+                    continue;
+                }
+                if (d == '(' || d == '[' || d == '{') { ++env_depth; continue; }
+                if (d == ')' || d == ']' || d == '}') { if (env_depth > 0) --env_depth; continue; }
+                if (d == ',' && env_depth == 0) { env_comma = k; break; }
+            }
+            const std::string_view env_name = env_comma == std::string_view::npos ? argument
+                                                                                  : argument.substr(0, env_comma);
+            if (scan_functions(env_name, true) != CssVarScan::None) return CssVarScan::Broken;
+            if (env_comma != std::string_view::npos) {
+                const CssVarScan in_fallback = scan_functions(argument.substr(env_comma + 1), inside_url);
+                if (in_fallback == CssVarScan::Broken) return CssVarScan::Broken;
+                if (in_fallback == CssVarScan::Present) present = true;
+            }
             i = at;
             continue;
         }

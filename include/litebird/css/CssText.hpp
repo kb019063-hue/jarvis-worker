@@ -218,6 +218,27 @@ inline std::string css_decode_escapes(std::string_view text) {
                 (before == 0 || !css_is_ident_char(out[before - 1]))) {
                 out.resize(before);
                 out.append(text.substr(start, i - start));
+                continue;
+            }
+            // An escape that spells a delimiter stays as written in a value
+            // that holds a `var()`: the substitution is read as tokens, and a
+            // `)` spelled `\29 ` inside a fallback is a token of the fallback
+            // and not the close of the `var(` (`display: var(--missing,
+            // \29 red)` is kept by Chromium 158, and the fallback is what the
+            // browser's computed value reads as invalid).
+            if (out.size() == before + 1 && (out[before] == '(' || out[before] == ')' || out[before] == '[' ||
+                                             out[before] == ']' || out[before] == '{' || out[before] == '}' ||
+                                             out[before] == ';' || out[before] == '!') &&
+                [&] {
+                    for (std::size_t k = 0; k + 3 < text.size(); ++k) {
+                        if ((text[k] | 0x20) == 'v' && (text[k + 1] | 0x20) == 'a' && (text[k + 2] | 0x20) == 'r' &&
+                            text[k + 3] == '(')
+                            return true;
+                    }
+                    return false;
+                }()) {
+                out.resize(before);
+                out.append(text.substr(start, i - start));
             }
             continue;
         }

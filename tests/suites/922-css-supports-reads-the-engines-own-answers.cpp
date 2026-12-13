@@ -669,7 +669,52 @@ TEST(css_supports_reads_the_engines_own_answers) {
         assert(near_doors.empty());
     }
 
-    // 13. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
+    // 13. The `tokens` page of 13 December: an `env()` fallback may hold a
+    // `var()`, a `var()` may not be `env()`'s name, and an escape that spells
+    // a delimiter inside a `var()` value is a token of the fallback and not
+    // the close of the `var(` (all four answers are Chromium 158's).
+    {
+        const std::string tokens = js.eval(
+            R"JS((function () {
+  var bad = [];
+  var d = document.createElement('div');
+  document.body.appendChild(d);
+  function ruleKeeps(prop, value) {
+    var st = document.createElement('style');
+    st.textContent = '#dd { ' + prop + ': ' + value + ' }';
+    document.head.appendChild(st);
+    var keeps = st.sheet.cssRules[0].style.length > 0;
+    document.head.removeChild(st);
+    return keeps;
+  }
+  if (!ruleKeeps('width', 'env(foo, var(--missing))')) bad.push('rule drops env(foo, var(--missing))');
+  d.style.setProperty('width', 'env(foo, var(--missing))');
+  if (d.style.getPropertyValue('width') !== 'env(foo, var(--missing))')
+    bad.push('setProperty env(foo, var(--missing)) reads ' + d.style.getPropertyValue('width'));
+  d.removeAttribute('style');
+  if (ruleKeeps('width', 'env(var(--missing))')) bad.push('rule keeps env(var(--missing))');
+  if (!ruleKeeps('display', 'var(--missing, \\29 red)')) bad.push('rule drops var(--missing, \\29 red)');
+  d.style.setProperty('display', 'var(--missing, \\29 red)');
+  if (d.style.getPropertyValue('display') !== 'var(--missing, \\29 red)')
+    bad.push('setProperty display reads ' + d.style.getPropertyValue('display'));
+  if (getComputedStyle(d).display !== 'inline')
+    bad.push('computed display from var(--missing, \\29 red) is ' + getComputedStyle(d).display);
+  d.removeAttribute('style');
+  if (!ruleKeeps('color', 'v\\61r(--x)')) bad.push('rule drops v\\61r(--x)');
+  d.style.setProperty('color', 'v\\61r(--x)');
+  // Chromium 158 reads the value back as written (`v\\61r(--x)`); this engine
+  // and `main` read the decoded name (`var(--x)`): the same declared var()
+  // function, a serialization difference noted in the phase document.
+  if (d.style.length !== 1 || d.style.getPropertyValue('color') !== 'var(--x)')
+    bad.push('setProperty v\\61r(--x) reads ' + d.style.getPropertyValue('color'));
+  d.removeAttribute('style');
+  document.body.removeChild(d);
+  return bad.join('; ');
+})())JS").to_string();
+        assert(tokens.empty());
+    }
+
+    // 14. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
     assert(js.eval("(function () { try { CSS.supports(); return 'no throw'; } catch (e) { return e.name; } })()")
                .to_string() == "TypeError");
 }

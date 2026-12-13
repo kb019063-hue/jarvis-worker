@@ -627,3 +627,35 @@ What the 74 were, and the rule each one became:
   a `[` or `{` left open (`(--x: calc[1px)` is false) and allows a `(` left open
   (`(--x: var(--u)` is true). Both doors ask the same declaration parser and
   differ only in what the outside of the text closes.
+
+## 12. The ninth review's `tokens` page (13 December)
+
+Nineteen hours after the eighth review the landing session's page `tokens`
+crosses ten properties with thirty-five block, fallback, EOF, escape and
+env-token shapes through a rule and the setter, with the declaration priority
+and the computed value: 350 cases, 1,751 answers, 183 mended and **13 LOST**
+on `b010a66`. Twelve were one shape through two doors and six properties, one
+was a computed reading; all thirteen are mended at the head that answers this
+review, and the page now reads 1,751 answers, **208 mended, 0 LOST**.
+
+- **An `env()` fallback may hold a `var()`.** `width: env(foo,
+  var(--missing))` is kept by Chromium 158 and by `main`, through the rule and
+  the setter; the trial refused it because the env rule refused a `var()`
+  anywhere in the function. Only a `var()` **before the first top-level
+  comma** — where the variable's name stands — is refused (`env(var(--x))`,
+  which the browser refuses), and one in the fallback is a substitution and
+  the declaration is kept as written.
+- **An escape that spells a delimiter inside a `var()` value is a token of
+  the fallback, not the close of the `var(`.** `display: var(--missing,
+  \29 red)` is kept by browser and `main` (`\29 ` is `)`), and its computed
+  value is the initial `inline`: the substituted fallback `)red` is invalid at
+  computed-value time. Decoding the escape before the scan turned the value
+  into `var(--missing, )red)`, whose stray `)` refused the declaration and
+  left the `div` at the UA's `block`. `css_decode_escapes` now keeps an escape
+  that spells `(`, `)`, `[`, `]`, `{`, `}`, `;` or `!` as written in a value
+  that holds a `var(`, while an escape that spells a name character still
+  decodes (`color: v\61r(--x)` is `var(--x)`, kept and queried true).
+- **A serialization difference is not a refusal.** Chromium reads
+  `setProperty('color', 'v\61r(--x)')` back as the author wrote it; this
+  engine and `main` read the decoded name `var(--x)`. It is the same declared
+  `var()` function and the pin asks for that, not for the spelling.

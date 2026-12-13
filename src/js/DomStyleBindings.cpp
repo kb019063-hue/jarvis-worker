@@ -11538,7 +11538,10 @@ struct StyleState : JsExotic {
         // argument is blank stays the raw text's own answer: an escaped space
         // is a value, not the empty one that removes the property. A grid
         // property's value keeps its source for GridGrammar, which reads the
-        // escapes itself and needs them to tell `\31st` from `1st`.
+        // escapes itself and needs them to tell `\31st` from `1st`. A value
+        // that holds a `var()` keeps its source too: the substitution is read
+        // as tokens, and Chromium 158 reads `setProperty('color',
+        // 'v\61r(--x)')` back as written while it answers the query true.
         const std::string text = (is_grid_property(name) || css_is_custom_name(name) ||
                                   (eof_length_math_property(name) && unclosed_calc_source(raw) &&
                                    !eof_existing_var_path(raw)))

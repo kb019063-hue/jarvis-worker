@@ -241,3 +241,16 @@ true; a condition is read as tokens inside its parentheses, so
 `(--x: calc[1px)` is false while `(--x: var(--u)` is true — the `(` left open
 is a function the end of the input closes, the `[` left open swallows the `)`
 that was meant for the condition.
+
+Two more, from the `tokens` page of 13 December. First: an `env()` has a name
+and then a fallback, and only the name may not be a `var()` — so
+`env(foo, var(--missing))` is a declaration the browser keeps, and a rule that
+refuses the function outright is too broad by twelve answers over six
+properties. Second: a text-shaped reader cannot decode escapes before it scans
+for `var()`: `\29 ` is a `)` token of a fallback, not the close of the
+`var(`, so `display: var(--missing, \29 red)` is a kept declaration whose
+substituted fallback is invalid at computed-value time and whose computed
+value is therefore the initial `inline`. Decode the delimiters first and the
+same value becomes `var(--missing, )red)` — refused where the browser keeps
+it. Name characters still decode, so `v\61r(--x)` is `var(--x)` to the query,
+the rule and the setter.

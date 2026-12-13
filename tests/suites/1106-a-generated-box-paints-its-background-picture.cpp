@@ -16,16 +16,21 @@
 //
 // The oracle is Chromium 158.0.0, the install `make diff-selectors` uses
 // (`build/reference`), measured on 13 December 2026 at 800x600. Every expected
-// pixel below is the browser's: for a page of 33 generated inline boxes with
+// pixel below is the browser's: on a page of 33 generated inline boxes with
 // line-heights from 12px to 40px, font sizes from 10px to 32px, three font
-// families, `no-repeat`, `background-size`, two layers, `background: inherit`
-// and wrapping hosts, every pixel that is a flat tile or cell colour in both
-// pictures is the same colour in both.
+// families and wrapping hosts, every pixel that is a flat tile or cell colour
+// in both pictures is the same colour in both, on 32 of the 33 hosts, and on
+// all 19 hosts of a second page of wrapping boxes. The thirty-third host, a
+// 32px font at `line-height: 20px` that wraps, has its second line 1px lower
+// here: the engine's line box is 21.078px high where the browser's is 20px
+// (docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md).
 //
 // Still open, and not asserted here: a real inline element's `url()` picture
-// is not painted; a gradient on a generated inline box is not painted; an
-// inline box's background colour is painted over its line box, where the
-// browser paints the content area (docs/tasks/1106-....md).
+// is not painted; a gradient on an inline box is not painted; an inline box's
+// background colour is painted over its line box, where the browser paints
+// the content area
+// (docs/tasks/1106-a-real-inline-elements-url-picture-is-not-painted.md,
+// docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md).
 TEST(a_generated_box_paints_its_background_picture) {
     using namespace litebird;
 

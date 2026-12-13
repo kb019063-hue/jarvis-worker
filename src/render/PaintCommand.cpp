@@ -1307,7 +1307,7 @@ if (!box->line_boxes.empty()) {
                 if (text_clip && text_clip_runs.empty()) continue;
                 // A `url()` layer. A gradient layer on a generated inline box
                 // is not painted, as it was not before: it is a gap of its own
-                // (docs/tasks/1106-....md).
+                // (docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md).
                 if (layer.url.empty()) continue;
                 const std::shared_ptr<ImageData> image = idx < images.size() ? images[idx] : nullptr;
                 if (text_clip) {

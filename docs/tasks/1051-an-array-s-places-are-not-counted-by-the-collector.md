@@ -22,11 +22,16 @@ weighs about 92 bytes, so a receiver of 100,000 places is 8.7 MB and its
 `toReversed()` answer as much again. Phase 1051's fuzzer of the far places was
 killed at 3.9 GB for this reason, on both builds.
 
-**Still open:** all of it. What a cell holds beside itself — an array's
-elements, a property map's entries, a string's bytes — is to weigh in the
-threshold, or the threshold is to have a bound in bytes beside the count of
-cells, so that a loop which makes large arrays is collected while it runs.
-`gc()` stays what it is.
+**Phase 1091 (in progress):** array-place growth contributes to an
+independent per-agent byte budget, and collections are still requested only at
+safe points. The bounded reproduction is collected without an explicit `gc()`;
+see [phase 1091](../phases/1091-array-storage-gc.md) and
+[finding 1091](../findings/1091-array-storage-gc.md).
+
+**Still open:** property maps, strings, hole bitmaps, deque overhead and other
+variable-sized storage do not contribute. Array places are estimated, not a
+strict byte or resident-memory cap; a collection also waits for a safe point.
+`gc()` is unchanged.
 
 ## Files
 

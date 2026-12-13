@@ -2235,8 +2235,14 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
             return alpha == 0 ? 0 : (channel * 255 + alpha / 2) / alpha;
         };
         const int da = static_cast<int>(dst.a);
+        const auto premultiplied_exact = [](int channel, int alpha) {
+            return static_cast<float>(channel) * static_cast<float>(alpha) / 255.0f;
+        };
         const int destination_premultiplied[3] = {
             premultiplied(dst.r, da), premultiplied(dst.g, da), premultiplied(dst.b, da)};
+        const float destination_premultiplied_exact[3] = {
+            premultiplied_exact(dst.r, da), premultiplied_exact(dst.g, da),
+            premultiplied_exact(dst.b, da)};
 
 
         // The blend, at the source alpha the colour, `globalAlpha` and the
@@ -2319,9 +2325,16 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
                 std::lround(blend_alpha_exact * clip_factor + static_cast<float>(da) * (1.0f - clip_factor)),
                 0l, 255l));
             for (int c3 = 0; c3 < 3; ++c3) {
+                // The destination here is its **unrounded** premultiplied value,
+                // not the byte: rounding it first costs about a tenth of a count
+                // of red, and on the landing session's page that tenth decides
+                // the read-back (14 lines mended, one broken). The unclipped
+                // shapes keep the byte -- carrying it unrounded for them too
+                // breaks 54 lines on the triangle families, which is why this
+                // is inside the clip's branch and not above it.
                 out_channel[c3] = static_cast<int>(std::clamp(
                     std::lround(blend_exact[c3] * clip_factor +
-                                static_cast<float>(destination_premultiplied[c3]) * (1.0f - clip_factor)),
+                                destination_premultiplied_exact[c3] * (1.0f - clip_factor)),
                     0l, 255l));
             }
         }

@@ -17,8 +17,9 @@ adds its nonconstructible realm-local interface and shared receiver-checked
 `setTransform`, retaining native payload/clone refusal and accepting
 DOMMatrix2DInit. A bounded nearest-pattern coordinate fix avoids unsafe integer
 narrowing and preserves repeat seams through extreme transforms. Sampling at
-exact nearest-neighbour ties is awaiting Lander judgment at handoff, without
-a self-applied standards exception. NaN scalar and zero-area pattern cases
+exact nearest-neighbour ties was accepted by Lander (7663581200); the
+landing return instead requires ordinary nearest-fill cost to recover, with
+bounded per-draw checks and guarded extreme-coordinate fallback. NaN scalar and zero-area pattern cases
 are guarded by a four-colour pixel probe.
 
 **Still open:** all remaining context/canvas/Path2D/worker/broadcast/shared-worker

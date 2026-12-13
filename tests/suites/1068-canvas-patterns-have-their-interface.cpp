@@ -1,5 +1,89 @@
 // Phase 1068, finding 1068: pattern methods belong to a branded prototype.
 TEST(canvas_patterns_have_their_interface) {
+    // Cost repair: the bounded integer route must keep the exact continuous
+    // wrapping result, including rounding at negative seams. This reference
+    // computes only the old scalar rule, independently of the optimized route.
+    {
+        CanvasPattern tile;
+        tile.height = 1;
+        auto expected = [](float coordinate, int extent) {
+            if (!std::isfinite(coordinate)) return 0;
+            float wrapped = std::fmod(coordinate, static_cast<float>(extent));
+            if (wrapped < 0) wrapped += static_cast<float>(extent);
+            return static_cast<int>(std::floor(wrapped)) % extent;
+        };
+        std::mt19937 bits(1068);
+        for (int extent : {1, 2, 3, 4, 7, 64, 255}) {
+            tile.width = extent;
+            tile.pixels.resize(extent);
+            for (int i = 0; i < extent; ++i) tile.pixels[i] = Color(i, 0, 0, 255).to_argb();
+            for (int i = 0; i < 4096; ++i) {
+                const uint32_t word = bits();
+                float coordinate;
+                std::memcpy(&coordinate, &word, sizeof(coordinate));
+                // Use translation, not map_point(NaN, ...): an overflowing
+                // mapped axis must not turn its other finite axis into NaN.
+                TransformMatrix2D placement(1, 0, 0, 1, coordinate, 0);
+                const float mapped = 0.5f + coordinate;
+                const Color actual = tile.sample_at_device(0.5f, 0.5f, placement, false);
+                if (std::isnan(coordinate)) assert(actual.a == 0);
+                else assert(actual.r == expected(mapped, extent));
+            }
+            for (int exponent : {-149, -126, -25, -24, -23, -2, -1, 0, 20, 30, 31}) {
+                const float seam = -std::ldexp(1.0f, exponent);
+                for (float coordinate : {seam, std::nextafter(seam, -INFINITY),
+                                          std::nextafter(seam, INFINITY)}) {
+                    // Direct coordinates avoid translation rounding hiding
+                    // a tiny negative half-ulp boundary.
+                    const Color actual = tile.sample_at_device(coordinate, 0.5f,
+                                                               TransformMatrix2D::identity(), false);
+                    assert(actual.r == expected(coordinate, extent));
+                }
+            }
+        }
+    }
+    // Draw-local admission and fallback boundaries: a per-draw fast sample
+    // must agree with the guarded scalar route at every pixel. Opaque tiles
+    // make this also an exact paint/readback check, with and without capture.
+    for (int width : {3, 64, 16384, 16385}) {
+        auto tile = std::make_shared<CanvasPattern>();
+        tile->width = width; tile->height = 2;
+        tile->pixels.resize(width * 2);
+        for (int y = 0; y < 2; ++y) for (int x = 0; x < width; ++x)
+            tile->pixels[y * width + x] = Color(x % 256, x / 256, y * 127, 255).to_argb();
+        for (const char* repeat : {"repeat", "repeat-x", "repeat-y", "no-repeat"}) {
+            tile->repetition = repeat;
+            for (const TransformMatrix2D& placement : {
+                    TransformMatrix2D(), TransformMatrix2D(-1, 0, 0, 1, 0, 0),
+                    TransformMatrix2D(1, 0, 1, 1, 0, 0), TransformMatrix2D(3, 0, 0, 3, 0.5f, 0),
+                    TransformMatrix2D(1, 0, 0, 1, std::nextafter(0.5f, 1.0f), 0),
+                    TransformMatrix2D(1, 0, 0, 1, std::nextafter(0.5f, 0.0f), 0),
+                    TransformMatrix2D(1, 0, 0, 1, 1.0f / 256, -1.0f / 256),
+                    TransformMatrix2D(1, 0, 0, 1, 1048575.0f, -1048576.0f),
+                    TransformMatrix2D(1, 0, 0, 1, 1e30f, -1e30f)}) {
+                tile->transform = placement;
+                for (const TransformMatrix2D& ctm : {TransformMatrix2D(),
+                        TransformMatrix2D(3, 0, 0, 3, 0.5f, 0), TransformMatrix2D(1, 0, 1, 1, 0, 0)}) {
+                    const auto inverse = placement.inverse().multiply(ctm.inverse());
+                    for (bool capture : {false, true}) {
+                        CanvasRenderingContext2D target(8, 8);
+                        target.image_smoothing_enabled = false;
+                        target.fill_pattern = tile;
+                        if (capture) target.shadow_color = Color(0, 0, 0, 1);
+                        target.set_transform(ctm);
+                        target.fill_rect(-100, -100, 200, 200);
+                        const auto pixels = target.get_image_data_rgba(0, 0, 8, 8);
+                        for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) {
+                            const auto expected = tile->sample_at_device(x + 0.5f, y + 0.5f, inverse, false);
+                            const int i = (y * 8 + x) * 4;
+                            assert(pixels[i] == expected.r && pixels[i + 1] == expected.g &&
+                                   pixels[i + 2] == expected.b && pixels[i + 3] == expected.a);
+                        }
+                    }
+                }
+            }
+        }
+    }
     TestPage page;
     auto& js = page.js;
     js.eval(R"JS(

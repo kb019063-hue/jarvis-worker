@@ -66,3 +66,16 @@ Other singular/noninvertible sampling,
 source/repetition factory conversions, missing offscreen pattern factories
 and every other interface in the original task remain open. No test floor or
 browser expectation has been weakened.
+
+## Landing return and cost repair
+
+Lander accepted the exact-nearest tie decision (7663581200/7663611177); Junco
+returned `67740386` for unsmoothed fill cost (7663618173): 737–738 ms versus
+448–457 ms for ten untransformed 800x800 fills. The earlier recorded raster
+overhead was not acceptable. The new draw-local safety proof hoists bounds /
+grid checks out of ordinary nearest fills and retains guarded sampling for
+capture, extreme and tiny-seam cases. The fallback avoids floating remainder
+when integer reduction is exact and nearest sampling no longer computes a
+smoothing footprint. New native equivalence/paint checks pass; fresh sanitizer,
+broad, fuzz and final cost results are pending. See the phase's return section
+for the committed independent rational oracle and exact pinned timing script.

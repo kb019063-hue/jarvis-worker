@@ -195,3 +195,40 @@ sampling and general context matrix/mirror/setter semantics remain open. This
 is not a general rasterization or matrix-inversion repair. The task is not
 closed. Only a landing session merges; after handoff the agent waits through
 active-watch feedback and handles returns without ending the turn.
+
+## Landing return: exact ties accepted, nearest-fill cost must recover
+
+Lander's independent trial (comment 7663581200; pattern correction 7663611177)
+accepts `^matrix/[012]/10/pixel/` and `^ties tie\b`: legal equidistant texels
+count neither way. His Fraction-generated 62-transform, sixteen-colour page
+has 4864 unique-nearest pixels and 3072 exact ties over pattern/context roads.
+The old head `67740386` passed those pixels but was returned by Junco
+(7663618173) for **time**, not for the standards decision. Ten ordinary
+unsmoothed 800x800 fills cost 737–738 ms versus main's 448–457 ms; the earlier
++47% local raster figure was not acceptable overhead. This supersedes the
+older pending-judgment/readiness language above.
+
+The cost repair adds a draw-local nearest sampler: bounded, nonnegative
+coordinates can narrow before integer wrap; negative repeated coordinates
+also qualify when a binary matrix grid proves extent addition exact. Bounds,
+NaNs, singularity and grid admission are decided once per draw. Captures,
+tiny negative seams, oversized tiles and extreme transforms retain the guarded
+scalar route. That route also avoids floating remainder for ordinary integers
+without double-rounding tiny negative fractions. Smoothing footprints are
+not computed for nearest sampling. No filter, mip, coverage or compositing
+algorithm changes, and no cache is retained on a shared mutable pattern.
+
+Native additions compare the guarded scalar rule on 28903 scalar inputs and
+55296 painted pixels across all repetitions, admission limits, adjacent floats,
+pattern/context matrices and capture/non-capture roads. A separate 39-million
+random scalar experiment also found no change to the continuous wrap result.
+The canonical sanitizer, final broad gates, exclusive fuzz and final isolated
+costs are being rerun; this section does not count the old head's passes as
+new-head acceptance.
+
+Reproducible independent return fixtures are committed:
+`tests/canvas/1068-generate-ties.py`, `check_1068_ties.py`, Lander's exact
+`1068-fill-cost.js` and pinned/interleaved `cost_1068_fill.py` (identical
+main-copy hash control, all raw rows printed). The exact `89bd0c6` main
+source used by Lander was archived and built separately for this repair, not
+silently substituted for the earlier baseline of uncertain provenance.

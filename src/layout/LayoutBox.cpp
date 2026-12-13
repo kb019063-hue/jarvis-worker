@@ -1,5 +1,6 @@
 #include "litebird/layout/LayoutBox.hpp"
 #include "litebird/common/StackLimit.hpp"
+#include "litebird/dom/Document.hpp"
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/render/FontRenderer.hpp"
 #include "litebird/text/Bidi.hpp"
@@ -870,6 +871,52 @@ bool LayoutBox::establishes_ifc() const {
     return has_inline_content;
 }
 
+
+namespace {
+// CSS 2.1 §8.3.1 has no quirks case, but the HTML rendering rules do: in a
+// quirks-mode document a paragraph's *default* top margin is ignored where it
+// would collapse with the top edge of the body, so `<body><p>first</p>` puts the
+// paragraph at the body's own 8px margin rather than at their collapsed
+// maximum. A margin the page declares is ordinary and does collapse. `main` used
+// to get the same answer by accident, from a fixed `8px` that happened to equal
+// `body`'s margin (Phase 1070).
+bool quirks_paragraph_drops_its_margin(const LayoutBox* child) {
+    if (!child || !child->node || !child->node->is_element()) return false;
+    const Element* el = child->node->as_element();
+    if (el->tag_name() != "p") return false;
+    auto doc = child->node->owner_document();
+    if (!doc || doc->quirks_mode() != QuirksMode::Quirks) return false;
+    const ComputedStyle& s = *child->style;
+    // In a vertical writing mode the paragraph's block axis is horizontal, so
+    // its top margin is not the block-start one and this quirk does not apply.
+    const std::string& wm = s.writing_mode;
+    if (wm == "vertical-rl" || wm == "vertical-lr" || wm == "sideways-rl" ||
+        wm == "sideways-lr" || wm == "tb" || wm == "tb-rl")
+        return false;
+    // A margin the page declares is ordinary and does collapse; only the
+    // user-agent sheet's default is ignored. The engine records no cascade
+    // origin, so ask the one place a page writes it: a `margin`, `margin-top`,
+    // `margin-block` or `margin-block-start` in its own `style` attribute.
+    // `revert` puts the user-agent value back, so it does not count.
+    const std::string declared = el->get_attribute("style");
+    for (const char* prop : {"margin", "margin-top", "margin-block", "margin-block-start"}) {
+        const std::string key = std::string(prop) + ":";
+        for (size_t at = declared.find(key); at != std::string::npos;
+             at = declared.find(key, at + 1)) {
+            const size_t value_at = at + key.size();
+            std::string value = declared.substr(value_at, declared.find(';', value_at) - value_at);
+            const size_t first = value.find_first_not_of(" \t");
+            if (first == std::string::npos) continue;
+            if (value.compare(first, 6, "revert") == 0) continue;
+            return false;
+        }
+    }
+    // The user-agent sheet's value: one em of the paragraph's own font size.
+    return s.margin_percent.top == kNoPercent && s.margin.top > 0.0f &&
+           s.margin.top == s.font_size;
+}
+}  // namespace
+
 void LayoutBox::layout_block(float containing_width) {
     const ComputedStyle& s = *style;
     const bool parent_is_flex_or_grid = [&]() {
@@ -1215,7 +1262,14 @@ void LayoutBox::layout_block(float containing_width) {
         child->layout(dimensions.content.width, definite_height);
 
         MarginStrut combined = pending_margin;
-        combined.append(child->collapsed_margin_top);
+        // It is the *leading* child the quirk is about, and the parent's own
+        // top edge may be closed by a border or padding: the browser still
+        // ignores the default margin there (`<body style="padding:1px">` puts
+        // the paragraph at 1, not at 17).
+        const bool leading_quirks_paragraph =
+            !has_non_empty_child && quirks_paragraph_drops_its_margin(child.get());
+        if (!leading_quirks_paragraph)
+            combined.append(child->collapsed_margin_top);
         const float hypothetical_border_top = at_parent_top ? 0.0f : (y_cursor + combined.value());
         const bool has_clearance =
             (cs.clear_type != ClearType::None) && (clear_to > hypothetical_border_top);
@@ -1231,7 +1285,11 @@ void LayoutBox::layout_block(float containing_width) {
                 // bottom border (using `collapsed_margin_top`, before merging its
                 // own bottom margin into `pending_margin`).
                 child_border_top = at_parent_top ? 0.0f : (y_cursor + combined.value());
-                pending_margin.append(child->collapsed_margin_bottom);
+                // A quirks-mode body also ignores an empty leading paragraph's
+                // margin: the paragraph stands at the body's margin, at 0 here.
+                pending_margin.append(quirks_paragraph_drops_its_margin(child.get())
+                                          ? MarginStrut{}
+                                          : child->collapsed_margin_bottom);
             }
         } else {
             if (has_clearance) {

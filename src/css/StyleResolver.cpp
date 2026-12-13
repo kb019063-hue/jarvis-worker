@@ -1774,8 +1774,15 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             font-weight: 700;
             margin: 10px 0;
         }
+        /* HTML's Rendering section gives `p` `margin-block: 1em`, resolved
+           against the element's own font size: 16px at the default text size,
+           and 10px inside a `font-size:10px` block, which is what Chromium
+           answers. The old fixed `8px` was half the default, and because a
+           paragraph's top margin collapses up through `body` and `html` it put
+           every box on a page that begins with a paragraph 8px too high
+           (Phase 1070). */
         p {
-            margin: 8px 0;
+            margin: 1em 0;
         }
         dialog p {
             margin: 16px 0;
@@ -5299,6 +5306,39 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (tokens[1] == "auto") style.margin_right_auto = true;
             if (tokens[2] == "auto") style.margin_bottom_auto = true;
             if (tokens[3] == "auto") style.margin_left_auto = true;
+        }
+    } else if (prop == "margin-block-start" || prop == "margin-block-end") {
+        // CSS Logical 1 §4: the block axis is the physical side the writing
+        // mode names. `margin-block-start` was accepted by the grammar and then
+        // dropped here, so a page could not replace the user-agent margin:
+        // `<p style="margin-block-start:3px">` computed 3px and laid out at the
+        // default (Phase 1070).
+        const std::string mode = style.writing_mode;
+        const bool horizontal = mode.empty() || mode == "horizontal-tb" || mode == "lr" ||
+                                mode == "lr-tb" || mode == "rl" || mode == "rl-tb";
+        // Only the horizontal writing mode is mapped. A vertical mode turns the
+        // block axis on its side and the physical side then depends on the box's
+        // own writing mode and its parent's; such a mode keeps the old
+        // behaviour until that is mended (docs/tasks/a-paragraph-s-margin-in-a-vertical-writing-mode.md).
+        if (!horizontal) return;
+        bool* is_auto = nullptr; float* pixels = nullptr; float* percent = nullptr;
+        float* calc_static = nullptr;
+        if (prop == "margin-block-start") {
+            is_auto = &style.margin_top_auto; pixels = &style.margin.top;
+            percent = &style.margin_percent.top; calc_static = &style.calc_parts.margin.top;
+        } else {
+            is_auto = &style.margin_bottom_auto; pixels = &style.margin.bottom;
+            percent = &style.margin_percent.bottom; calc_static = &style.calc_parts.margin.bottom;
+        }
+        if (val == "auto") {
+            *is_auto = true;
+        } else if (deferred) {
+            *percent = deferred_percent; *pixels = 0.0f; *calc_static = deferred_pixels;
+        } else if (is_percentage_value(val)) {
+            *percent = parse_length(val, 0.0f); *pixels = 0.0f;
+        } else {
+            *pixels = parse_length(val, style.font_size);
+            *percent = kNoPercent;
         }
     } else if (prop == "margin-top" || prop == "margin-right" ||
                prop == "margin-bottom" || prop == "margin-left") {

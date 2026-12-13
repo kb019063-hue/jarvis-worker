@@ -305,3 +305,45 @@ production fix. Rebuild baseline and candidate separately, then use the H3,
 row gates reject their candidate even where total differences decrease;
 `--require-equal` additionally requires full-frame equality. Exact H3 parity
 remains unmet.
+
+## Actual engine glyph masks against FreeType (13 December)
+
+The consolidated advice in `h3-chromium-parity-advice.md` recommends testing
+coverage separately before changing glyph placement. On engine `5da8354b2`,
+`rasterize_glyph_index` still uses four vertical samples with analytic horizontal
+spans and rounds the result to a byte; `draw_text` rounds the glyph size. This
+was checked in the actual current code, not inferred from the Python replica in
+the advice.
+
+`glyph_coverage_probe.cpp` now calls the actual TrueType parser and rasterizer.
+`glyph_coverage_oracle.py` compares its byte masks in baseline-relative pixel
+coordinates with FreeType's **unhinted, non-bitmap grayscale** glyph masks,
+using the same font file and verifying glyph IDs. For the 15 distinct letters
+`U p d a t e C n c l o f i r m` at **13px, integer origin**, DejaVu Sans on
+this host and FreeType 2.13.2, there were **481 differing coverage bytes in
+616 union-ink positions**, 150 differing by at least four levels. Individual
+max deltas range from 8 to 31. These are sums of individual glyph masks, not a
+composited string or a count of H3 pixels. Strict zero-byte equality fails as
+expected; this corroborates the coverage discrepancy directly on the engine.
+
+This does **not** establish that Chromium's text equals this FreeType setup,
+or that it uses the same fractional phases, font file, hinting or blend; the
+oracle must be compared to Chromium separately before a renderer port. The
+engine's current rasterizer has no fractional phase/size API, so this first
+measurement deliberately does not claim those comparisons. Exact H3 parity
+remains unmet; no reference frames or renderer were changed.
+
+```sh
+H=tools/real_pages/holdout-01
+python3 -m pip install --target build/python-deps freetype-py
+make -j2 all
+g++ -std=c++20 -Iinclude "$H/glyph_coverage_probe.cpp" $(find build -mindepth 2 -name '*.o') -o build/glyph-coverage-probe
+F=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+build/glyph-coverage-probe "$F" 13 55 70 64 61 74 65 43 6e 63 6c 6f 66 69 72 6d > build/glyphs-13.json
+PYTHONPATH=build/python-deps python3 "$H/test_glyph_coverage_oracle.py"
+# Exits 1 when any byte differs; this baseline is expected to fail.
+PYTHONPATH=build/python-deps python3 "$H/glyph_coverage_oracle.py" "$F" build/glyphs-13.json
+```
+
+The control checks origin alignment, empty masks, a one-level delta, a four-level
+ delta, and malformed values. It is a diagnostic, not the final H3 gate.

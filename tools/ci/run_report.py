@@ -248,13 +248,32 @@ def jobs_for_row(identity: int, head: str) -> list[dict]:
     return of_run(gh_json(f"{REPO}/commits/{head}/check-runs?per_page=100")["check_runs"], identity)
 
 
+THE_WORKFLOW = "CI"
+
+
+def the_run_of(runs: list[dict]) -> dict:
+    """The run of a commit that is asked about: the newest run of the
+    workflow `CI`, and the newest of any when it has none of that.
+
+    A commit can have two runs. A pull request that changes the gate's tool
+    starts the gate's own test on its head (the workflow `The gate`, which
+    passes in six seconds) beside `CI`, and until 11 December 2026 "the
+    newest run" was whichever of the two GitHub had made last. That morning
+    `watch.sh landed` wrote the gate's test, 48726788636, into the line of
+    the lot of #1013, #1024, #1044 and #1003 on the board, into four notes
+    and into the table of lots; the lot's run was 48726788672. All six were
+    put right by hand."""
+    ci = [run for run in runs if run.get("name") == THE_WORKFLOW]
+    return max(ci or runs, key=lambda run: run["created_at"])
+
+
 def newest_run_on(head: str, called: str) -> int:
     runs = gh_json(f"{REPO}/actions/runs?head_sha={head}&per_page=30")["workflow_runs"]
     if not runs:
         print(f"no run on {head[:7]}{called}. A push starts none while the pull request conflicts with main, "
               "or when its message has the mark that skips CI.", file=sys.stderr)
         sys.exit(2)
-    return max(runs, key=lambda run: run["created_at"])["id"]
+    return the_run_of(runs)["id"]
 
 
 def newest_run_of(number: int) -> int:
@@ -348,6 +367,15 @@ def self_test() -> int:
     cases.append(("the check runs of a commit that are one run's jobs", [check["id"] for check in of_run(checks, 7)] == [1, 2, 3]
                   and len(of_run(checks, 70)) == 3 and of_run(checks, 8) == []))
     cases.append(("...give the same row when GitHub does not list the jobs", row_of(run, of_run(checks, 7)) == "02:00\t02:04\t7, 4.0 min"))
+
+    two = [{"id": 48726788672, "name": "CI", "created_at": "2026-12-11T06:14:49Z"},
+           {"id": 48726788636, "name": "The gate, tried by a pull request that changes it", "created_at": "2026-12-11T06:14:49Z"}]
+    cases.append(("the run of a commit that has two: the workflow CI's, whichever of the two GitHub lists first (both were made in one second)",
+                  the_run_of(two)["id"] == 48726788672 and the_run_of(two[::-1])["id"] == 48726788672))
+    cases.append(("...the newer of two runs of CI (a run started again by the label)",
+                  the_run_of(two + [dict(two[0], id=5, created_at="2026-12-11T06:20:00Z")])["id"] == 5))
+    cases.append(("...and of a commit with no run of CI, the newest there is",
+                  the_run_of([dict(two[1], id=6, created_at="2026-12-11T06:10:00Z"), two[1]])["id"] == 48726788636))
 
     failed_count = 0
     for name, ok in cases:

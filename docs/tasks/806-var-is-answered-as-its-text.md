@@ -12,17 +12,35 @@ computed value ever contains one. This engine's `getComputedStyle` answers `var(
 for `var(--nope, 3px)` (both read `3px`), and `var(--x)` for a custom property holding a `calc()`
 (both read `21px` at a 10px font). Eleven answers of Phase 806's differential.
 
-**Done in Phase 1010** ([phase](docs/phases/1010-var-is-answered-as-substituted.md),
-[finding](docs/findings/1010-var-is-answered-as-its-text.md)): the `var()` is substituted on the read
-path. The eleven answers of this differential are gone (`diff-computed` 13 to 2, the two left being
-row 962's `transition`). A value through two custom properties, an inherited custom property, a
+**Done in Phases 1010 and 1012** ([phase 1010](../phases/1010-var-is-answered-as-substituted.md),
+[finding 1010](../findings/1010-var-is-answered-as-its-text.md);
+[phase 1012](../phases/1012-a-var-is-substituted-before-a-value-is-computed.md),
+[finding 1012](../findings/1012-what-a-custom-property-gives-back.md)): the row was worked twice, by
+two agents given it in turn, and the first that held landed. Phase 1010 substituted the reference on
+the read path; the eleven answers of this differential are gone (`diff-computed` 13 to 2, the two left
+being row 962's `transition`). A value through two custom properties, an inherited custom property, a
 fallback with a comma or a `var()`, an empty custom property, `font-size` and `font-weight` through a
-`var()`, and a fallback that is not a value of its property are measured on all three and agree.
-An element's own empty custom property over an inherited one (`--a: ; font-size: var(--a)` under
-`--a: 99px`) was wrong on `d2bdb83` and is fixed in this phase (found by review, Lander; `16px` as Chromium 158).
-A sign with whitespace after it (`calc( + 1px)`, `calc(1px * - 2)`, `max(1px, - 2px)`) was taken as a
-term in `margin-top` and `font-size`; it is refused now, as Chromium 158 refuses it (found by review of `9cdb682`).
-After the merge with `main` (`10e357f`), Lander's `var` and `var2` pages found three more shapes of this read, all fixed in this phase: a `calc()` that names a custom property (`calc(var(--a) * 2)`) was dropped by the sign refusal of `5db83ec`, a `#var(` is a hash token, and the substituted tokens of a `var()` do not join the tokens after its `)`. Both pages read LOST 0 against `main` on this tree.
+`var()`, and a fallback that is not a value of its property are measured on all three and agree. An
+element's own empty custom property over an inherited one (`--a: ; font-size: var(--a)` under
+`--a: 99px`) was wrong on `d2bdb83` and is fixed there (found by review, Lander; `16px` as Chromium
+158). A sign with whitespace after it (`calc( + 1px)`, `calc(1px * - 2)`, `max(1px, - 2px)`) was taken
+as a term in `margin-top` and `font-size`; it is refused now, as Chromium 158 refuses it (found by
+review of `9cdb682`). After the merge with `main` (`10e357f`), Lander's `var` and `var2` pages found
+three more shapes of this read: a `calc()` that names a custom property (`calc(var(--a) * 2)`) was
+dropped by the sign refusal of `5db83ec`, a `#var(` is a hash token, and the substituted tokens of a
+`var()` do not join the tokens after its `)`.
+
+Phase 1012 is the second of the two. It built the oracle for the rest — `make diff-vars`, 200 pages,
+ten to fourteen questions each from 43, 2,981 graded answers from jsdom 31.0.0 and Chromium 158.0.0 —
+and after 1010 landed it merged `main` and kept the token-aware substitution it had written
+(`substitute_vars`, `declared_value`; the landing session's `substitute_var_functions` and
+`substituted_declared_text` are now calls into it). Lander's `var` and `var2` pages, run at the merge
+on `main` `c215a2e8`, read **LOST 0 on both**, with 1,040 lines mended on `var` (30,297 lines) and 452
+on `var2` (28,081). The three shapes a merge can still get wrong, all measured against Chromium 158:
+a `%` is a token of its own after a name or a dimension and joins a number (`10` and `%` is `10/**/%`,
+`10px` and `%` is `10px%`); a `+` beside a number from a substitution is a sign written apart (`+ 88px`
+is no value, and inside a `calc()` the missing whitespace already refuses the declaration); and the
+whitespace a substitution leaves is part of a custom property's value (`--a: ; --x: 1 var(--a)` is `1 `).
 
 **Still open:** a `var()` in a shorthand is not decomposed after substitution. `border-radius: var(--v)`
 with `--v: 5px` reads `5px` from `border-radius`, but `border-top-left-radius` reads empty where both

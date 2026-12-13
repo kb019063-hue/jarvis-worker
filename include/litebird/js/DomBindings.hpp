@@ -930,6 +930,15 @@ void navigate_form(Realm& realm, const Url& target, const std::string& method, c
 /// DOMContentLoaded, readystatechange and load, in that order.
 void fire_load_events(Realm& realm);
 JsValue window_of(Realm& realm);
+
+/// Whether this object is a window — the global object of some realm, whether
+/// that realm still runs or has ended. A window wears a `WindowExotic`
+/// (DomWindowBindings.cpp) and nothing else does; the identity of a global
+/// object is the only test that takes a frame's window, keeps taking it after
+/// the frame has been removed and a page still holds it, and refuses
+/// `Object.create(window)` and a document (finding 1076).
+bool is_window_object(const JsValue& value);
+
 /// Runs a <script> element a script has just inserted.
 void run_inserted_script(Realm& realm, Element& script);
 /// Set by the interpreter: evaluates source text in the global scope.

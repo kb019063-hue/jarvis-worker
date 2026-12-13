@@ -243,23 +243,19 @@ std::vector<const EventClass*> class_chain(const std::string& name) {
     return {chain.rbegin(), chain.rend()};
 }
 
-// A `Window?` argument's own test, `MessageEventSource`'s too: the global
-// object of a realm, and nothing that merely looks like one. A frame's window
-// is a window — the source a page sees most, a message from a frame — and this
-// engine answered a TypeError for it until finding 1076 (the landing session
-// lost two readings to it), because the test knew only this realm's own window.
-// `Object.create(window)`, `new Proxy(window, {})` and a document are refused,
-// as the browser refuses them: the identity of a global object is the test, and
-// none of those three is one.
-static bool is_window(Realm& realm, const JsValue& value) {
-    if (!value.is_object_like() || !value.object_val) return false;
-    if (realm.window.is_object() && value.object_val == realm.window.object_val) return true;
-    for (Realm* other : live_realms()) {
-        if (other->alive && other->window.is_object() && other->window.object_val == value.object_val) {
-            return true;
-        }
-    }
-    return false;
+// A `Window?` argument's own test, `MessageEventSource`'s too: a window, and
+// nothing that merely looks like one. The brand is `is_window_object`
+// (`DomWindowBindings.cpp`): a global object wears a `WindowExotic` and nothing
+// else does, so a frame's window is a window, `Object.create(window)` and a
+// document are not, and **a frame that has been removed keeps its window** —
+// its realm has ended and the realm table no longer knows it, but the object a
+// page kept is still the window the browser says it is. This engine refused
+// that one for a merge, and the landing session lost a line of `frw` to it: a
+// page that keeps a frame's window, a frame it has closed and whose last
+// message it still handles, got an exception where it got an event (finding
+// 1076).
+static bool is_window(Realm&, const JsValue& value) {
+    return is_window_object(value);
 }
 
 // A `MessagePort`, or nothing: the transfer list's own test for one

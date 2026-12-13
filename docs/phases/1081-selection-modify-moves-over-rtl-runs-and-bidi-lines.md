@@ -37,7 +37,8 @@ against Chromium 158 (`tools/watch/chrome.sh`):
 
 - **`include/litebird/layout/LayoutBox.hpp`, `src/layout/LayoutBox.cpp`
   — `FragmentSource` and `LineBox::sources`.** When
-  `apply_bidi_to_line_impl` rewrites a line into visual order, it
+  `apply_bidi_to_line_impl` rewrites a line into visual order (with
+  `keep_fragment_width`, skipping discarded word-width probes), it
   populates `line.sources` parallel to `line.fragments` with each visual
   piece's `FragmentSource` (`source.text` in logical order,
   `source_fragment` index, and `[logical_first, logical_last)` in code
@@ -50,16 +51,26 @@ against Chromium 158 (`tools/watch/chrome.sh`):
   `backward` on `sentence`, `line`, `paragraph`, `sentenceboundary`,
   `paragraphboundary` and `documentboundary`, matching Blink's
   `selection_modifier.cc` for both `move` and `extend`.
-- **`src/js/DomTraversalBindings.cpp` — bidi piece mapping and visual
-  geometry in `Ctx`.**
+- **`src/js/DomTraversalBindings.cpp` — bidi piece mapping, preserved
+  `<pre>` newlines and visual geometry in `Ctx`.**
+  - `Ctx` supplies default `white-space: pre` for HTML `<pre>`, `<xmp>`,
+    `<plaintext>` and `<listing>` (using tag rules unless an author
+    `<style>` mentions `white-space`, where zero-specificity
+    `:where(...)` yields to any author selector) so preserved newlines
+    break `<pre>` into lines as in Chromium;
   - `build_text_info` groups a rewritten line's fragments by
     `source_fragment` ascending, runs `match_frag` once per source
     fragment against the node's UTF-16 units, converts each piece's
-    code-point slice via `utf16_offset` in logical order (so
-    `pieces.back()` remains logically last for `line_ends_with_br`), and
-    tags each `Piece` with its visual fragment index `fi` so a source
-    fragment split across several bidi runs (`"אבג123דהו"`) keeps
-    distinct slices;
+    code-point slice via `utf16_offset` in logical order (keeping full
+    extent on non-text `Space` fragments and keeping `pieces.back()`
+    logically last for `line_ends_with_br` / `line_ends_with_newline`),
+    and tags each `Piece` with its visual fragment index `fi` so a
+    source fragment split across several bidi runs (`"אבג123דהו"`) keeps
+    distinct slices; `build_segments` splits segments at preserved
+    `\n`/`\r` as well as `<br>`, and `move_sentence`,
+    `move_sentenceboundary` and forward `cross_segment` within the same
+    `LayoutBox` resolve the next segment's start through
+    `present_line_start`;
   - `caret_x` and `line_points` place boundaries on a rewritten line
     from `frag.rect.x`, measuring the logical tail `[o, end)` when
     `frag.is_rtl_visual` and `[begin, o)` otherwise, record both edges
@@ -89,23 +100,26 @@ against Chromium 158 (`tools/watch/chrome.sh`):
 ## What the suite pins
 
 [`tests/suites/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.cpp`](../../tests/suites/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.cpp)
-pins 101 assertions verified against Chromium 158: the `left`/`right`
+pins 120 assertions verified against Chromium 158: the `left`/`right`
 split across all nine granularities in `dir="rtl"` (`move` and
 `extend`), Hebrew runs in an LTR paragraph (`q7`), split-fragment
 mixed-bidi words (`"אבג123דהו"` in `dir="rtl"` and LTR), inline-sibling
 mixed-bidi word and character steps, multi-line `<br>` RTL `line`
-navigation, cross-direction out-of-span column clamping, and wrapping
+navigation, cross-direction out-of-span column clamping, wrapping
 LTR-to-RTL `paragraph`/`line` seam and edge-affinity cases (`w1`/`w2`,
-`r1`/`r2`).
+`r1`/`r2`), and preserved-newline `<pre>` (`pre1` RTL and `pr1` LTR)
+plus same-block `<br>` segment crossings.
 
 ## How it was verified
 
 - **`tools/watch/try.sh` trials against Chromium 158 and `origin/main`:**
-  `smod2` (3,509 lines: `553 mended, LOST 0`), `smod` (3,475 lines:
-  `110 mended, LOST 0`), `smodf` (86 lines: `0 mended, LOST 0`), the
-  per-place `par_smod2` probe (`31/31` forward and `31/31` backward from
-  `w1`, `28/28` backward from `w2`, `4/4` forward from `r1`, 0 places
-  lost), plus 535 targeted bidi probe rows (**0 diffs**).
+  `smod3` (6,419 lines: `2,539 mended, LOST 0`), `smod2` (3,509 lines:
+  `659 mended, LOST 0`), `smod` (3,475 lines: `125 mended, LOST 0`),
+  `smodf` (86 lines: `0 mended, LOST 0`), the per-place `par_smod2`
+  probe (`31/31` forward and `31/31` backward from `w1`, `28/28`
+  backward from `w2`, `4/4` forward from `r1`, `10/10` forward and
+  `10/10` backward from `pr1`, 0 places lost), plus 535 targeted bidi
+  probe rows (**0 diffs**).
 - **The suite alone:**
   `make -j2 suite SUITE=selection_modify_moves_over_rtl_runs_and_bidi_lines`
   prints `one_suite: 1 suite(s) passed, each alone`.

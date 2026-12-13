@@ -71,7 +71,17 @@ wider `smod` page.
      as `WClass::Other` so `"אבג123דהו"` and
      `<span>אבג</span><b>abc</b><span>דהו</span>` split into three words
      where Chromium keeps one; and `next_raw` / `prev_raw` stalled when
-     starting directly on an inline sibling seam (`a@3` or `b@0`).
+     starting directly on an inline sibling seam (`a@3` or `b@0`);
+   - `<pre>` lacked `white-space: pre` in Litebird's UA stylesheet (only
+     `DomStyleBindings` synthesized `"pre"` for `getComputedStyle`),
+     collapsing `<pre dir="rtl">אבג דהו\nזחט abc</pre>` onto one line so
+     `lineboundary` and `paragraphboundary` at offset 7 (before `\n`)
+     advanced to 15 instead of staying at 7; preserved `\n`/`\r` did not
+     split `build_segments`, multi-space `InlineItem::Type::Space`
+     fragments on rewritten lines clipped at `logical_last == 1`, and
+     forward `cross_segment` within the same `LayoutBox` (`<br>` or
+     preserved `\n`) targeted `(blk->node, 0)` instead of the next
+     segment's own start.
 
 **What changed:**
 
@@ -79,14 +89,22 @@ wider `smod` page.
   `FragmentSource` (`text`, `source_fragment`, `logical_first`,
   `logical_last`) stored in `LineBox::sources` parallel to
   `LineBox::fragments` when `apply_bidi_to_line` rewrites a line (empty
-  otherwise, leaving `sizeof(InlineFragment) < 128` untouched).
+  otherwise, skipped on word-width probes, and leaving
+  `sizeof(InlineFragment) < 128` untouched).
 - `src/js/DomTraversalBindings.cpp`:
   - `apply_modify` mirrors `left`/`right` on `character`, `word` and
     `lineboundary` only;
+  - `Ctx` supplies default `white-space: pre` for `<pre>`, `<xmp>`,
+    `<plaintext>` and `<listing>` (falling back to zero-specificity
+    `:where(...)` when an author `<style>` mentions `white-space`);
   - `build_text_info` groups rewritten fragments by `source_fragment` in
     ascending logical order, matches each source text once via
-    `match_frag`, and records per-piece UTF-16 slices tagged with their
-    visual fragment index;
+    `match_frag` (keeping full extent on non-text `Space` fragments),
+    and records per-piece UTF-16 slices tagged with their visual
+    fragment index; `build_segments` breaks segments at preserved
+    `\n`/`\r` as well as `<br>`, and `move_sentence`,
+    `move_sentenceboundary` and forward `cross_segment` within the same
+    block resolve the next segment's start via `present_line_start`;
   - `caret_x` and `line_points` position boundaries from `frag.rect.x`
     (measuring the logical tail on `is_rtl_visual` pieces), keep both
     edges of every fragment for per-fragment hit testing, place each
@@ -100,11 +118,13 @@ wider `smod` page.
     `Decimal_Number` ranges from `RegExpUnicodeTables`, and
     `next_raw`/`prev_raw` step across shared inline-sibling boundaries.
 
-**Verification:** `tools/watch/try.sh` on `smod2` (3,509 lines: `553 mended, LOST 0`),
-`smod` (3,475 lines: `110 mended, LOST 0`), `smodf` (86 lines: `0 mended, LOST 0`),
-the per-place `par_smod2` probe (`31/31` forward and `31/31` backward
-from `w1`, `28/28` backward from `w2`, `4/4` forward from `r1`, 0 places
-lost), and 535 targeted bidi probe rows against Chromium 158;
+**Verification:** `tools/watch/try.sh` on `smod3` (6,419 lines: `2,539 mended, LOST 0`),
+`smod2` (3,509 lines: `659 mended, LOST 0`), `smod` (3,475 lines:
+`125 mended, LOST 0`), `smodf` (86 lines: `0 mended, LOST 0`), the
+per-place `par_smod2` probe (`31/31` forward and `31/31` backward from
+`w1`, `28/28` backward from `w2`, `4/4` forward from `r1`, `10/10`
+forward and `10/10` backward from `pr1`, 0 places lost), and 535
+targeted bidi probe rows against Chromium 158;
 `make -j2 suite SUITE=selection_modify_moves_over_rtl_runs_and_bidi_lines`
 passes alone, and `make -j2 test` passes all 988 suites (114
 cross-origin checks). Nothing from row 935 remains open.

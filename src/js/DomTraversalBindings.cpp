@@ -7,6 +7,7 @@
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/layout/LayoutBox.hpp"
 #include "litebird/layout/LayoutTree.hpp"
+#include "litebird/css/CssParser.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/render/FontRenderer.hpp"
 #include "litebird/render/TerminalGraphemeTables.hpp"
@@ -1236,6 +1237,8 @@ struct Ctx {
     std::unordered_map<const Node*, TextInfo> info;
     std::vector<LineRef> lines;
     std::vector<std::vector<std::size_t>> segments;  // groups of line ids
+    bool has_pre_element{false};
+    bool author_sets_white_space{false};
 
     explicit Ctx(Realm& r, const std::shared_ptr<Node>& focus_node) : realm(r) {
         if (!focus_node) return;
@@ -1251,6 +1254,18 @@ struct Ctx {
         const float vw = doc->viewport_width();
         const float vh = doc->viewport_height();
         StyleResolver resolver = DocumentStyles::build_resolver(*doc, &doc->stylesheet_cache(), vw, vh);
+        if (has_pre_element) {
+            // The UA sheet gives <pre>, <xmp>, <plaintext> and <listing>
+            // monospace without white-space: pre (DomStyleBindings supplies
+            // "pre" on getComputedStyle alone). Use tag selectors (by_tag)
+            // unless a <style> sheet mentions white-space, where zero-
+            // specificity :where(...) yields to any author tag rule.
+            static const StyleSheet pre_tag_sheet =
+                CssParser::parse("pre, xmp, plaintext, listing { white-space: pre; }");
+            static const StyleSheet pre_where_sheet =
+                CssParser::parse(":where(pre, xmp, plaintext, listing) { white-space: pre; }");
+            resolver.add_stylesheet(author_sets_white_space ? pre_where_sheet : pre_tag_sheet);
+        }
         root = LayoutTree::build(doc, resolver, vw, vh);
         if (!root) return;
         build_lines(*root);
@@ -1261,14 +1276,49 @@ struct Ctx {
     }
 
   private:
+    void scan_styles(const Node& at) {
+        for (const auto& child : at.children()) {
+            if (!child->is_element()) continue;
+            const auto& el = static_cast<const Element&>(*child);
+            if (el.tag_name() == "style") {
+                std::string css = el.text_content();
+                for (char& c : css) {
+                    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                }
+                if (css.find("white-space") != std::string::npos) {
+                    author_sets_white_space = true;
+                }
+            } else {
+                scan_styles(*child);
+            }
+        }
+    }
+
     void collect_texts(const Node& at) {
         for (const auto& child : at.children()) {
             if (child->is_element()) {
                 const auto& el = static_cast<const Element&>(*child);
                 const std::string& tag = el.tag_name();
-                if (tag == "script" || tag == "style" || tag == "template" || tag == "noscript" ||
-                    tag == "head") {
+                if (tag == "head") {
+                    scan_styles(*child);
                     continue;
+                }
+                if (tag == "style") {
+                    std::string css = el.text_content();
+                    for (char& c : css) {
+                        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                    }
+                    if (css.find("white-space") != std::string::npos) {
+                        author_sets_white_space = true;
+                    }
+                    continue;
+                }
+                if (tag == "script" || tag == "template" || tag == "noscript") {
+                    continue;
+                }
+                if (el.element_namespace() == ElementNamespace::HTML &&
+                    (tag == "pre" || tag == "xmp" || tag == "plaintext" || tag == "listing")) {
+                    has_pre_element = true;
                 }
             }
             if (child->is_text()) {
@@ -1369,8 +1419,8 @@ struct Ctx {
                 });
                 for (const std::size_t fi : ordered) {
                     const FragmentSource& src = ref.line->sources[fi];
-                    const std::size_t u_first = utf16_offset(src_units, src.logical_first);
-                    const std::size_t u_last = utf16_offset(src_units, src.logical_last);
+                    const std::size_t u_first = head.is_text ? utf16_offset(src_units, src.logical_first) : 0;
+                    const std::size_t u_last = head.is_text ? utf16_offset(src_units, src.logical_last) : src_units.size();
                     if (u_last <= u_first) continue;
                     ref.pieces.push_back(Piece{found->second, begin + u_first, begin + u_last, fi});
                 }
@@ -1417,8 +1467,9 @@ struct Ctx {
         }
     }
 
-    // Lines grouped per block, split after a line that ends in <br> —
-    // paragraph's segments, and the runs word/sentence break on.
+    // Lines grouped per block, split after a line that ends in <br> or a
+    // preserved newline — paragraph's segments, and the runs word/sentence
+    // break on.
     void build_segments() {
         std::vector<std::size_t> current;
         LayoutBox* current_block = nullptr;
@@ -1431,9 +1482,25 @@ struct Ctx {
             if (current_block && ref.block != current_block) flush();
             current_block = ref.block;
             current.push_back(line_id);
-            if (line_ends_with_br(ref)) flush();
+            if (line_ends_with_br(ref) || line_ends_with_newline(ref)) flush();
         }
         flush();
+    }
+
+    bool line_ends_with_newline(const LineRef& ref) const {
+        if (ref.pieces.empty()) return false;
+        const Piece& last = ref.pieces.back();
+        const Node* raw_node = texts[last.text_index].get();
+        auto it = info.find(raw_node);
+        if (it == info.end()) return false;
+        const TextInfo& ti = it->second;
+        const SharedComputedStyle& st = style_for(ref, last);
+        const bool preserves_nl =
+            (st && st->preserves_newlines()) ||
+            (ref.block && ref.block->style && ref.block->style->preserves_newlines());
+        if (!preserves_nl) return false;
+        return last.end < ti.units.size() &&
+               (ti.units[last.end] == u'\n' || ti.units[last.end] == u'\r');
     }
 
     bool line_ends_with_br(const LineRef& ref) {
@@ -1944,11 +2011,11 @@ struct Ctx {
     bool caret_x(const Boundary& p, float& x_out) const {
         std::size_t line_id = 0;
         if (!line_of(p, line_id)) return false;
-        const std::vector<LinePoint> pts = line_points(line_id);
-        if (!pts.empty()) {
-            const LineRef& lref = lines[line_id];
-            const bool lrtl = lref.block && lref.block->style &&
-                              lref.block->style->direction == Direction::Rtl;
+        const LineRef& lref = lines[line_id];
+        const bool lrtl = lref.block && lref.block->style &&
+                          lref.block->style->direction == Direction::Rtl;
+        if (!lref.line->sources.empty() || lrtl) {
+            const std::vector<LinePoint> pts = line_points(line_id);
             const Boundary* match = nullptr;
             for (const LinePoint& lp : pts) {
                 if (compare_points(lp.point, p) != 0) continue;
@@ -2374,11 +2441,26 @@ struct Ctx {
         return boundary_of_local(seg, best, target);
     }
 
+    bool same_block_next_start(const SegText& seg, Boundary& target) const {
+        const std::size_t id = seg.id;
+        if (id + 1 >= segments.size() || segments[id].empty()) return false;
+        const std::vector<std::size_t>& next = segments[id + 1];
+        if (next.empty()) return false;
+        const LayoutBox* blk = lines[next.front()].block;
+        if (!blk || blk != lines[segments[id].front()].block) return false;
+        if (!segment_edge(segment_text(id + 1), false, target)) return false;
+        target = present_line_start(next.front(), target);
+        return true;
+    }
+
     bool move_sentence(const SegText& seg, std::size_t local, bool fwd, Boundary& target) const {
         const std::vector<std::size_t> bounds = sentence_boundaries(seg);
         if (fwd) {
             for (std::size_t b : bounds) {
-                if (b > local) return boundary_of_local(seg, b, target);
+                if (b > local) {
+                    if (b == seg.text.size() && same_block_next_start(seg, target)) return true;
+                    return boundary_of_local(seg, b, target);
+                }
             }
             return cross_segment(seg, true, target);
         }
@@ -2412,7 +2494,8 @@ struct Ctx {
             // Scan for the next terminator at or after the position and
             // land after it and its trailing spaces (measured s9 -> 17,
             // s16 -> 21; no terminator left stops on the segment end —
-            // w@20 does not move).
+            // w@20 does not move — unless <br> or preserved '\n' continues
+            // the block, where SB4 places the boundary after the break).
             const std::u16string& t = seg.text;
             std::size_t i = local;
             while (i < t.size()) {
@@ -2427,6 +2510,7 @@ struct Ctx {
                         lower_next = (n >= u'a' && n <= u'z');
                     }
                     if (!lower_next && j != local) {
+                        if (j == t.size() && same_block_next_start(seg, target)) return true;
                         return boundary_of_local(seg, j, target);
                     }
                     i = j > i ? j : i + 1;
@@ -2434,6 +2518,7 @@ struct Ctx {
                 }
                 ++i;
             }
+            if (same_block_next_start(seg, target)) return true;
             if (t.size() != local) return boundary_of_local(seg, t.size(), target);
             return false;
         }
@@ -2452,6 +2537,7 @@ struct Ctx {
     bool cross_segment(const SegText& seg, bool fwd, Boundary& target) const {
         const std::size_t id = seg.id;
         if (fwd) {
+            if (same_block_next_start(seg, target)) return true;
             if (id + 1 >= segments.size()) return false;
             const std::vector<std::size_t>& next = segments[id + 1];
             if (next.empty()) return false;

@@ -267,4 +267,60 @@ TEST(selection_modify_moves_over_rtl_runs_and_bidi_lines) {
     assert(page3.js.eval("step('w2', 0, 'move', 'forward', 'line')").to_string() == "w2@32 w2@32 none");
     assert(page3.js.eval("step('r1', 0, 'move', 'forward', 'paragraph')").to_string() == "r2@0 r2@0 none");
     assert(page3.js.eval("step('r1', 0, 'extend', 'forward', 'paragraph')").to_string() == "r1@0 r2:0 forward");
+
+    // E — Preserved newlines in <pre> (RTL and LTR) and same-block <br>
+    // segment crossings (smod3's pre1 at offset 7 before '\n').
+    TestPage page4(TestPage::WithUrl{});
+    page4.load("<!doctype html><html><head><meta charset=\"utf-8\">"
+               "<style>html,body{margin:0}</style></head><body>"
+               "<div style=\"font:16px/20px monospace;width:300px\">"
+               "<pre dir=\"rtl\" id=\"pre1\">\u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5\n\u05d6\u05d7\u05d8 abc</pre>"
+               "<pre id=\"pr1\">first line\nsecond line\nthird</pre>"
+               "<p id=\"brs\" dir=\"rtl\">\u05d0\u05d1\u05d2<br>\u05d3\u05d4\u05d5</p>"
+               "</div></body></html>");
+    page4.js.eval(R"JS(
+        var s = getSelection();
+        var P = [
+            [document.getElementById('pre1').firstChild, 'pre1'],
+            [document.getElementById('pr1').firstChild, 'pr1'],
+            [document.getElementById('brs').childNodes[0], 'brs0'],
+            [document.getElementById('brs').childNodes[2], 'brs2'],
+        ];
+        function nd(k) {
+            for (var i = 0; i < P.length; i++) if (P[i][1] === k) return P[i][0];
+            return null;
+        }
+        function pt(n, o) {
+            if (!n) return 'null';
+            for (var i = 0; i < P.length; i++) if (P[i][0] === n) return P[i][1] + '@' + o;
+            return (n.id || n.nodeName) + ':' + o;
+        }
+        function step(k, off, type, dir, gran) {
+            s.collapse(nd(k), off);
+            s.modify(type, dir, gran);
+            return pt(s.anchorNode, s.anchorOffset) + ' ' + pt(s.focusNode, s.focusOffset) + ' ' + s.direction;
+        }
+    )JS");
+
+    assert(page4.js.eval("step('pre1', 7, 'move', 'forward', 'lineboundary')").to_string() == "pre1@7 pre1@7 none");
+    assert(page4.js.eval("step('pre1', 7, 'move', 'forward', 'paragraphboundary')").to_string() == "pre1@7 pre1@7 none");
+    assert(page4.js.eval("step('pre1', 7, 'move', 'left', 'lineboundary')").to_string() == "pre1@7 pre1@7 none");
+    assert(page4.js.eval("step('pre1', 7, 'move', 'right', 'paragraphboundary')").to_string() == "pre1@7 pre1@7 none");
+    assert(page4.js.eval("step('pre1', 7, 'extend', 'forward', 'lineboundary')").to_string() == "pre1@7 pre1@7 none");
+    assert(page4.js.eval("step('pre1', 7, 'extend', 'forward', 'paragraphboundary')").to_string() == "pre1@7 pre1@7 none");
+    assert(page4.js.eval("step('pre1', 7, 'extend', 'left', 'lineboundary')").to_string() == "pre1@7 pre1@7 none");
+    assert(page4.js.eval("step('pre1', 7, 'extend', 'right', 'paragraphboundary')").to_string() == "pre1@7 pre1@7 none");
+    assert(page4.js.eval("step('pre1', 7, 'move', 'backward', 'lineboundary')").to_string() == "pre1@0 pre1@0 none");
+    assert(page4.js.eval("step('pre1', 7, 'move', 'backward', 'paragraphboundary')").to_string() == "pre1@0 pre1@0 none");
+    assert(page4.js.eval("step('pre1', 7, 'move', 'forward', 'character')").to_string() == "pre1@8 pre1@8 none");
+    assert(page4.js.eval("step('pre1', 7, 'move', 'forward', 'word')").to_string() == "pre1@8 pre1@8 none");
+    assert(page4.js.eval("step('pre1', 7, 'move', 'forward', 'sentence')").to_string() == "pre1@8 pre1@8 none");
+    assert(page4.js.eval("step('pre1', 7, 'move', 'forward', 'sentenceboundary')").to_string() == "pre1@8 pre1@8 none");
+    assert(page4.js.eval("step('pr1', 10, 'move', 'forward', 'lineboundary')").to_string() == "pr1@10 pr1@10 none");
+    assert(page4.js.eval("step('pr1', 10, 'move', 'forward', 'paragraphboundary')").to_string() == "pr1@10 pr1@10 none");
+    assert(page4.js.eval("step('pr1', 10, 'move', 'forward', 'paragraph')").to_string() == "pr1@21 pr1@21 none");
+    assert(page4.js.eval("step('brs0', 3, 'move', 'forward', 'word')").to_string() == "brs2@0 brs2@0 none");
+    assert(page4.js.eval("step('brs0', 1, 'extend', 'left', 'word'); s.modify('extend', 'left', 'word');"
+                         " pt(s.anchorNode, s.anchorOffset) + ' ' + pt(s.focusNode, s.focusOffset)").to_string() ==
+           "brs0@1 brs:2");
 }

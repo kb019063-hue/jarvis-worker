@@ -9,11 +9,15 @@ was about 54 MiB. This is the same cause as the longer reproduction in task
 
 Phase 1091 charges array element growth approximately by powers of two to an
 independent per-agent byte budget and requests a normal safe-point collection.
-Its live-array-based next threshold avoids repeated collections as a live
-array grows. The same bounded trial reached 66,404 KiB and ten collections;
-results are machine-specific and do not prove a universal memory bound.
+The first live-array-only threshold increased marking costs with 50 live
+frames. The returned candidate weights all live cells as well as element
+storage in its next threshold, trading some memory saving for less frequent
+whole-heap marking. The original 300-iteration reproduction reached 76,072
+KiB and 100 collections here. Results are machine-specific and do not prove a
+universal memory bound.
 
-The normal suite, expanded focused ASan/UBSan suite, full regression runs,
-GC oracle and the browser/stress neighbour page passed. Other variable-sized
-storage, including properties, strings and the hole bitmap, is still outside
-this accounting.
+The original candidate passed full regression, stress, oracle and focused
+ASan/UBSan checks; these are being repeated after the threshold change. The
+new liveness page loses no answers and the revised timings and limits are in
+phase 1091. Other variable-sized storage, including properties, strings and
+the hole bitmap, is still outside this accounting.

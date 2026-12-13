@@ -13,9 +13,12 @@ avoid a lock per element, the charged size is the largest power of two no
 larger than the number of places: every nonempty store contributes at least
 half its places. A growth reports the difference between those estimates; a
 shrink does not subtract allocation traffic. After a collection the byte budget
-is the larger of 16 MiB and the surviving agent's array-place bytes, so a
-large live set does not cause a collection after every small change. The
-existing cell budget is independent. As before, an armed request is served at
+is the larger of 16 MiB and an estimate of everything the agent must mark:
+live array-place bytes plus 640 units per array-marked cell and 4,096 per
+other cell. These weights are empirical mark-work allowances, not measurements
+of the memory the cells occupy. Including non-array cells matters when frames
+or other costly roots stay alive. The byte-budget estimate saturates rather than overflowing.
+The existing cell budget is independent. As before, an armed request is served at
 a safe point, not while an array is half built; stress mode supersedes both.
 
 The element container retains its heap and owner agent, including through the
@@ -25,33 +28,33 @@ not a byte-accurate accounting of the allocator.
 
 ## Verification
 
-`python3 tests/array/1091-memory-churn.py` on this sandbox and 30 iterations:
-main 354,784 KiB, zero automatic collections; this change 66,404 KiB, ten.
-Both give `f 100001`. The `--manual` control gave 53,932 KiB and 30 manual
-collections. These are OS peak RSS values on Linux, not heap byte counts.
-
-`make suite SUITE=tests/suites/1091-array-storage-gc.cpp` passed, including
-large live stores, a worker's request not reaching the main agent, and a
-container copy that outlives its source heap. `tools/watch/try.sh` on
-`tests/array/1091-collection-neighbours` produced 14 lines with zero lost
-against Chromium 158; Node agreed. The same page under seed `1091:16` stress
-reached its end with identical output and 21 stress collections.
-
-`python3 tests/array/1091-memory-churn.py --iterations 300` gave 76,100 KiB,
+`python3 tests/array/1091-memory-churn.py --iterations 300` gave 76,072 KiB,
 100 automatic collections and `f 100001`; the original task recorded
-2,964 MB on main. Ten alternating isolated timings of 400,000 pushes gave
-median 0.3080 s on main and 0.3113 s here; 200,000 three-element literals
-were 0.2902 s and 0.2960 s. These measurements are not universal bounds.
+2,964 MB without an automatic collection. RSS is a Linux per-child peak, not a
+heap-byte count, and the two measurements are not an identical machine run.
 
-`make test` passed 998 suites and 114 cross-origin checks. The HTML, JS, DOM,
-URL and XML conformance, WPT (9,570/9,824, zero unlisted failures),
-`diff-trees`, `diff-xml`, and `fuzz` passed. Fourteen selector, CSSOM and DOM
-three-engine differential lanes passed their ledgers; computed style retained
-its two listed disagreements. `make verify-gc-stress-full` agreed on 1,189 JS
-cases (73 excluded) and 678 DOM cases at interval 1, with 155,083 and 7,332
-collections, respectively. `make gc-oracle` passed, retaining the named live
-objects and reclaiming cycles. `make -j2 asan-suite
-SUITE=tests/suites/1091-array-storage-gc.cpp` passed on the expanded suite.
+Lander returned the first candidate on time: with 50 frames alive its six
+array-work rows took 8,542 ms against 4,589 on main; its original policy
+accounted live array bytes but not the rest of the mark graph. The returned
+121-line `gc` page lost nothing. The revised budget is tested using that page
+and the exact timing scripts in `tests/array/1091-landing-{gc,frames,time}`.
+The page again has zero lost: three suspended-generator lines differ from the
+browser on both builds. In three alternating pinned runs against the local
+5da8354 baseline, the six 50-frame rows had median sums of 4,449 ms on main
+and 4,601 ms here; the kept-then-churn row was 2,747 versus 2,907 ms. The
+first-script peak was 1,435,284 versus 1,080,396 KiB, and the frame-script
+peak 515,356 versus 425,164 KiB. These are bounded samples, not a general
+performance or memory bound.
+
+`make suite SUITE=tests/suites/1091-array-storage-gc.cpp` passed the revised
+budget's worker, live-cell, live-array-cell, disabled-policy, detached-copy
+and many-short-arrays checks. The previous head passed the focused
+ASan/UBSan suite, 998 engine suites, 114 cross-origin checks, all prescribed
+conformance, WPT (9,570/9,824; zero unlisted failures), `diff-trees`,
+`diff-xml`, fuzz, and fourteen selector/CSSOM/DOM differential ledgers.
+Its full GC stress agreed on 1,189 JS cases (73 excluded) and 678 DOM cases
+at interval 1, serving 155,083 and 7,332 collections; its GC oracle passed.
+Those checks are being repeated for the revised budget.
 
 ## What remains open
 

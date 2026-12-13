@@ -9839,7 +9839,6 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 
     std::string value;
     Found found = declared_value(realm, element, block, name, depth, value);
-    if (getenv("LBDBG") && (name == "mask-repeat" || name == "mask-image"))
     if (name == "line-height" && found != Found::Yes) {
         // A system font's shorthand resets `line-height` to `normal`: the
         // entry it leaves is present but empty (the `""` both references

@@ -217,4 +217,54 @@ TEST(selection_modify_moves_over_rtl_runs_and_bidi_lines) {
     // to its logical end (mltr@11), not the visual-rightmost glyph (mltr@4).
     assert(page2.js.eval("run('wide', 20, 'move', 'backward', 'line')").to_string() == "mltr@11 mltr@11 none");
     assert(page2.js.eval("run('wide', 0, 'move', 'backward', 'line')").to_string() == "mltr@0 mltr@0 none");
+
+    // D — Fragment-seam endpoints on non-rewritten lines and base-direction
+    // line-edge caret placement on RTL lines with Latin text (smod2's
+    // wrapping LTR w1 -> wrapping dir="rtl" w2 and r1 -> r2).
+    TestPage page3(TestPage::WithUrl{});
+    page3.load("<!doctype html><html><head><meta charset=\"utf-8\">"
+               "<style>html,body{margin:0}</style></head><body>"
+               "<div style=\"font:16px/20px monospace;width:300px\">"
+               "<p id=\"r1\" dir=\"rtl\">abc def ghi</p>"
+               "<p id=\"r2\" dir=\"rtl\">\u05d0\u05d1\u05d2 \u05d3\u05d4\u05d5 abc \u05d6\u05d7\u05d8</p>"
+               "<p id=\"w1\">a line that wraps at the edge of this narrow box and goes on to a third line of words here</p>"
+               "<p id=\"w2\" dir=\"rtl\">a right to left line that wraps at the edge of this narrow box and goes on further</p>"
+               "</div></body></html>");
+    page3.js.eval(R"JS(
+        var s = getSelection();
+        var P = [];
+        ['r1', 'r2', 'w1', 'w2'].forEach(function (id) {
+            P.push([document.getElementById(id).firstChild, id]);
+        });
+        function nd(id) { return document.getElementById(id).firstChild; }
+        function pt(n, o) {
+            if (!n) return 'null';
+            for (var i = 0; i < P.length; i++) if (P[i][0] === n) return P[i][1] + '@' + o;
+            return (n.id || n.nodeName) + ':' + o;
+        }
+        function step(id, off, type, dir, gran) {
+            s.collapse(nd(id), off);
+            s.modify(type, dir, gran);
+            return pt(s.anchorNode, s.anchorOffset) + ' ' + pt(s.focusNode, s.focusOffset) + ' ' + s.direction;
+        }
+    )JS");
+
+    assert(page3.js.eval("step('w1', 40, 'move', 'forward', 'paragraph')").to_string() == "w2@10 w2@10 none");
+    assert(page3.js.eval("step('w1', 40, 'move', 'right', 'paragraph')").to_string() == "w2@10 w2@10 none");
+    assert(page3.js.eval("step('w1', 0, 'move', 'forward', 'paragraph')").to_string() == "w2@31 w2@31 none");
+    assert(page3.js.eval("step('w1', 30, 'move', 'forward', 'paragraph')").to_string() == "w2@31 w2@31 none");
+    assert(page3.js.eval("step('w1', 15, 'move', 'forward', 'paragraph')").to_string() == "w2@15 w2@15 none");
+    assert(page3.js.eval("step('w1', 21, 'move', 'forward', 'paragraph')").to_string() == "w2@21 w2@21 none");
+    assert(page3.js.eval("step('w1', 45, 'move', 'forward', 'paragraph')").to_string() == "w2@15 w2@15 none");
+    assert(page3.js.eval("step('w1', 51, 'move', 'forward', 'paragraph')").to_string() == "w2@21 w2@21 none");
+    assert(page3.js.eval("step('w1', 63, 'move', 'forward', 'paragraph')").to_string() == "w2@2 w2@2 none");
+    assert(page3.js.eval("step('w1', 69, 'move', 'forward', 'paragraph')").to_string() == "w2@8 w2@8 none");
+    assert(page3.js.eval("step('w1', 72, 'move', 'forward', 'paragraph')").to_string() == "w2@11 w2@11 none");
+    assert(page3.js.eval("step('w1', 81, 'move', 'forward', 'paragraph')").to_string() == "w2@20 w2@20 none");
+    assert(page3.js.eval("step('w1', 87, 'move', 'forward', 'paragraph')").to_string() == "w2@26 w2@26 none");
+    assert(page3.js.eval("step('w2', 0, 'move', 'backward', 'paragraph')").to_string() == "w1@90 w1@90 none");
+    assert(page3.js.eval("step('w2', 31, 'move', 'backward', 'paragraph')").to_string() == "w1@61 w1@61 none");
+    assert(page3.js.eval("step('w2', 0, 'move', 'forward', 'line')").to_string() == "w2@32 w2@32 none");
+    assert(page3.js.eval("step('r1', 0, 'move', 'forward', 'paragraph')").to_string() == "r2@0 r2@0 none");
+    assert(page3.js.eval("step('r1', 0, 'extend', 'forward', 'paragraph')").to_string() == "r1@0 r2:0 forward");
 }

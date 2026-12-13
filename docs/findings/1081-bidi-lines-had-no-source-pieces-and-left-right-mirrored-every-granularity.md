@@ -55,7 +55,14 @@ wider `smod` page.
      instead of the logical edge on that side (`q1`/`q7` → `q4@8`
      instead of Chromium's `q4@11`, and past a mixed-LTR line's right
      edge onto `4` instead of `11`), and let an adjacent fragment's
-     endpoint win when a column fell inside a neighboring run;
+     endpoint win when a column fell inside a neighboring run; on a
+     non-rewritten line (such as Latin text inside `dir="rtl"`),
+     `line_points` also omitted non-final fragments' right-hand `end`
+     boundary so per-fragment hit testing landed one character short at
+     fragment seams (`w1@40` → `w2@9` instead of `w2@10`), and a line's
+     logical start and end were not placed at the line's base-direction
+     outer edges (`r1@0` → `r2@11` instead of `r2@0`, `w2@0` → `w1@61`
+     instead of `w1@90`);
    - `paragraph` forward on the last segment returned `false` instead of
      stopping on the segment's own end (`q4` / `q7` right → logical
      end), while backward on the first segment clamps;
@@ -81,7 +88,10 @@ wider `smod` page.
     `match_frag`, and records per-piece UTF-16 slices tagged with their
     visual fragment index;
   - `caret_x` and `line_points` position boundaries from `frag.rect.x`
-    (measuring the logical tail on `is_rtl_visual` pieces), `line_edge`
+    (measuring the logical tail on `is_rtl_visual` pieces), keep both
+    edges of every fragment for per-fragment hit testing, place each
+    line's logical start and end at its base-direction edges, and check
+    `line_edge(line_id, false)` in `present_line_start`; `line_edge`
     selects logical min/max via `compare_points`, `lineboundary` keeps
     `text@0`, `map_column` clamps columns outside `[min_x, max_x]` to
     the logical edge on that side and hits the containing fragment
@@ -90,11 +100,11 @@ wider `smod` page.
     `Decimal_Number` ranges from `RegExpUnicodeTables`, and
     `next_raw`/`prev_raw` step across shared inline-sibling boundaries.
 
-**Verification:** 535 Chromium 158 probe rows across four pages (`move`
-and `extend` over `dir="rtl"` mixed Hebrew/Latin, Hebrew in an LTR
-paragraph, split-fragment `"אבג123דהו"`, inline-sibling mixed bidi,
-`dir="rtl"` Latin, multi-line `<br>` RTL, and cross-direction `line` /
-`paragraph` clamping) read **0 differences** against `tools/watch/chrome.sh`;
+**Verification:** `tools/watch/try.sh` on `smod2` (3,509 lines: `553 mended, LOST 0`),
+`smod` (3,475 lines: `110 mended, LOST 0`), `smodf` (86 lines: `0 mended, LOST 0`),
+the per-place `par_smod2` probe (`31/31` forward and `31/31` backward
+from `w1`, `28/28` backward from `w2`, `4/4` forward from `r1`, 0 places
+lost), and 535 targeted bidi probe rows against Chromium 158;
 `make -j2 suite SUITE=selection_modify_moves_over_rtl_runs_and_bidi_lines`
 passes alone, and `make -j2 test` passes all 988 suites (114
 cross-origin checks). Nothing from row 935 remains open.

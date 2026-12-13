@@ -62,7 +62,12 @@ against Chromium 158 (`tools/watch/chrome.sh`):
     distinct slices;
   - `caret_x` and `line_points` place boundaries on a rewritten line
     from `frag.rect.x`, measuring the logical tail `[o, end)` when
-    `frag.is_rtl_visual` and `[begin, o)` otherwise;
+    `frag.is_rtl_visual` and `[begin, o)` otherwise, record both edges
+    of every fragment so per-fragment hit testing sees seam boundaries
+    from either side, place each line's logical start and end at its
+    base-direction edges (so `r1@0` and `w2@0` sit at the right edge of
+    their `dir="rtl"` lines), and check `line_edge(line_id, false)` in
+    `present_line_start`;
   - `line_edge` picks the logical first or last boundary on the line via
     `compare_points` (visual `x` order is reversed on RTL lines),
     `lineboundary` keeps raw `text@0` like `paragraphboundary`, and
@@ -84,21 +89,23 @@ against Chromium 158 (`tools/watch/chrome.sh`):
 ## What the suite pins
 
 [`tests/suites/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.cpp`](../../tests/suites/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.cpp)
-pins 66 assertions verified against Chromium 158: the `left`/`right`
+pins 101 assertions verified against Chromium 158: the `left`/`right`
 split across all nine granularities in `dir="rtl"` (`move` and
 `extend`), Hebrew runs in an LTR paragraph (`q7`), split-fragment
 mixed-bidi words (`"אבג123דהו"` in `dir="rtl"` and LTR), inline-sibling
 mixed-bidi word and character steps, multi-line `<br>` RTL `line`
-navigation, and cross-direction out-of-span column clamping.
+navigation, cross-direction out-of-span column clamping, and wrapping
+LTR-to-RTL `paragraph`/`line` seam and edge-affinity cases (`w1`/`w2`,
+`r1`/`r2`).
 
 ## How it was verified
 
-- **Chromium 158 differential probes** (`tools/watch/chrome.sh`, kept in
-  `/tmp`): 90 `move` rows and 180 `extend` rows on `q4` across all nine
-  granularities, 42 rows on `q7` (Hebrew in LTR, including cross-block
-  clamping onto `q4`), and 223 rows on split-fragment `"אבג123דהו"`,
-  inline-sibling `<span>אבג</span><b>abc</b><span>דהו</span>` and
-  `dir="rtl"` Latin — **535/535 rows match Chromium 158 (0 diffs)**.
+- **`tools/watch/try.sh` trials against Chromium 158 and `origin/main`:**
+  `smod2` (3,509 lines: `553 mended, LOST 0`), `smod` (3,475 lines:
+  `110 mended, LOST 0`), `smodf` (86 lines: `0 mended, LOST 0`), the
+  per-place `par_smod2` probe (`31/31` forward and `31/31` backward from
+  `w1`, `28/28` backward from `w2`, `4/4` forward from `r1`, 0 places
+  lost), plus 535 targeted bidi probe rows (**0 diffs**).
 - **The suite alone:**
   `make -j2 suite SUITE=selection_modify_moves_over_rtl_runs_and_bidi_lines`
   prints `one_suite: 1 suite(s) passed, each alone`.

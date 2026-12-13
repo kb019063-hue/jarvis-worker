@@ -1944,6 +1944,22 @@ struct Ctx {
     bool caret_x(const Boundary& p, float& x_out) const {
         std::size_t line_id = 0;
         if (!line_of(p, line_id)) return false;
+        const std::vector<LinePoint> pts = line_points(line_id);
+        if (!pts.empty()) {
+            const LineRef& lref = lines[line_id];
+            const bool lrtl = lref.block && lref.block->style &&
+                              lref.block->style->direction == Direction::Rtl;
+            const Boundary* match = nullptr;
+            for (const LinePoint& lp : pts) {
+                if (compare_points(lp.point, p) != 0) continue;
+                if (!match || lp.rtl == lrtl) {
+                    x_out = lp.x;
+                    match = &lp.point;
+                    if (lp.rtl == lrtl) return true;
+                }
+            }
+            if (match) return true;
+        }
         const LineRef& ref = lines[line_id];
         const auto pit = text_pos.find(p.node.get());
         if (pit == text_pos.end()) return false;
@@ -2116,9 +2132,9 @@ struct Ctx {
             for (std::size_t b : ti.bounds) {
                 if (b > begin && b < end) candidates.push_back(b);
             }
-            // A rewritten line carries every fragment's own ends: in visual
-            // order the logically last fragment is not the array's last.
-            if (from_source || fi + 1 == last) candidates.push_back(end);
+            // Every fragment carries both of its own edges so map_column's
+            // per-fragment hit test sees the seam boundary from either side.
+            if (end > begin) candidates.push_back(end);
             for (std::size_t o : candidates) {
                 Boundary point;
                 if (!visible_text_at(texts[text_index], o, point)) continue;
@@ -2138,11 +2154,42 @@ struct Ctx {
             cit->second = end;
         }
         std::stable_sort(out.begin(), out.end(), [](const LinePoint& a, const LinePoint& b) { return a.x < b.x; });
-        // Adjacent fragments of one node meet at the same boundary; a
-        // rewritten line pushes both of their ends, so drop the twins.
         out.erase(std::unique(out.begin(), out.end(), [](const LinePoint& a, const LinePoint& b) {
-            return a.x == b.x && compare_points(a.point, b.point) == 0;
+            return a.frag == b.frag && a.x == b.x && compare_points(a.point, b.point) == 0;
         }), out.end());
+        // Blink places a line's logical start and end at the line's base-direction
+        // edges even when the edge run itself runs the other way (e.g. Latin in
+        // dir="rtl" puts offset 0 on the right and the line end on the left, and
+        // Hebrew at the end of an LTR line puts the line end on the right).
+        if (out.size() >= 2) {
+            const bool line_rtl = ref.block && ref.block->style &&
+                                  ref.block->style->direction == Direction::Rtl;
+            Boundary start_pt = out.front().point;
+            Boundary end_pt = out.front().point;
+            for (const LinePoint& p : out) {
+                if (compare_points(p.point, start_pt) < 0) start_pt = p.point;
+                if (compare_points(p.point, end_pt) > 0) end_pt = p.point;
+            }
+            if (compare_points(start_pt, end_pt) < 0) {
+                auto place_edge = [&](const Boundary& want, bool on_right) {
+                    const float edge_x = on_right ? out.back().x : out.front().x;
+                    for (const LinePoint& p : out) {
+                        if (std::fabs(p.x - edge_x) <= 0.001f && compare_points(p.point, want) == 0) {
+                            return;
+                        }
+                    }
+                    const std::size_t edge_slot = on_right ? out.size() - 1 : 0;
+                    for (std::size_t i = 0; i < out.size(); ++i) {
+                        if (compare_points(out[i].point, want) == 0) {
+                            std::swap(out[edge_slot].point, out[i].point);
+                            return;
+                        }
+                    }
+                };
+                place_edge(start_pt, line_rtl);
+                place_edge(end_pt, !line_rtl);
+            }
+        }
         return out;
     }
 
@@ -2498,8 +2545,8 @@ struct Ctx {
     // the same caret points a collapse would spell as l#2@0 and r@0.
     Boundary present_line_start(std::size_t line_id, const Boundary& target) const {
         if (!target.node || !target.node->is_text() || target.offset != 0) return target;
-        const std::vector<LinePoint> points = line_points(line_id);
-        if (points.empty() || compare_points(points.front().point, target) != 0) return target;
+        Boundary start_edge;
+        if (!line_edge(line_id, false, start_edge) || compare_points(start_edge, target) != 0) return target;
         const std::shared_ptr<Node> parent = target.node->parent();
         if (!parent || !parent->is_element()) return target;
         return Boundary(parent, target.node->index_in(*parent));

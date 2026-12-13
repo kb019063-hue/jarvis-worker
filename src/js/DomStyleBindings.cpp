@@ -5562,6 +5562,12 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
         if (c == '"' || c == '\'') {
             quote = c;
             current += c;
+        } else if (c == '\\' && i + 1 < text.size()) {
+            // An escaped character is part of the value, not a delimiter:
+            // the `)` of `var(--x\)` closes nothing and the function stays
+            // open to the end (Junco's near page, #1007).
+            current += c;
+            current += text[++i];
         } else if (c == '(') {
             open.push_back('(');
             current += c;

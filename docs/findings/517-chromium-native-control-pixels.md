@@ -346,4 +346,42 @@ PYTHONPATH=build/python-deps python3 "$H/glyph_coverage_oracle.py" "$F" build/gl
 ```
 
 The control checks origin alignment, empty masks, a one-level delta, a four-level
- delta, and malformed values. It is a diagnostic, not the final H3 gate.
+delta, and malformed values. It is a diagnostic, not the final H3 gate.
+
+### Calibrating the oracle against Chromium
+
+A separate controlled canvas test embeds the **same font bytes** as a data-URL
+webfont, waits for font loading, paints black `H` at 13px with alphabetic
+baseline `(10,40)` over white, and compares every 100×100 screenshot pixel to
+the FreeType mask. HeadlessChrome/131.0.6778.0 and FreeType 2.13.2 agreed in
+**all coverage bytes** (48 nonzero union pixels, 0 differences), and two fresh
+Chromium captures were identical. CDP reported the companion span's face as
+custom DejaVuSans. The test file's SHA-256 was
+`abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322`.
+The companion span confirms the loaded face for that span, not directly the
+canvas's resolved font; using the embedded family and waiting for fonts avoids
+the obvious file-selection ambiguity.
+
+A preliminary installed-family canvas run, without embedded bytes, differed
+from FreeType at 22 of 52 union-ink positions (maximum 152 levels), despite a
+companion span reporting the family name DejaVu Sans. Font selection or other
+configuration can therefore matter; this one observation does not establish
+why the installed-font run differs. Neither control proves fractional sizes,
+phases, all glyphs, compositing over other colours, or H3's own font selection.
+Do not infer page-wide Chromium equivalence from this single matching witness.
+
+Reproduce using the pinned Chromium 131 setup in the earlier H3 recipe and the
+same font file as the FreeType comparison:
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+F=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+python3 -m pip install --target build/python-deps Pillow freetype-py
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/glyph_chromium_reference.cjs" "$F" "$R/glyph-chrome.png"
+PYTHONPATH=build/python-deps python3 "$H/glyph_chromium_compare.py" "$F" "$R/glyph-chrome.png"
+```
+
+The Chromium comparator refuses non-grayscale or non-opaque images and wrong
+sizes instead of silently accepting them. Its zero-difference gate is a
+single-glyph diagnostic only; strict full-RGBA H3 equality remains final.

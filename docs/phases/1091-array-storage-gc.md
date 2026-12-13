@@ -23,7 +23,7 @@ mutable array-elements accessor. A C++ copy of the container is detached from
 that heap so that it may outlive it. This is allocation-pressure accounting,
 not a byte-accurate accounting of the allocator.
 
-## Verification so far
+## Verification
 
 `python3 tests/array/1091-memory-churn.py` on this sandbox and 30 iterations:
 main 354,784 KiB, zero automatic collections; this change 66,404 KiB, ten.
@@ -37,7 +37,21 @@ container copy that outlives its source heap. `tools/watch/try.sh` on
 against Chromium 158; Node agreed. The same page under seed `1091:16` stress
 reached its end with identical output and 21 stress collections.
 
-Full verification and the focused sanitizer run are pending; this is a draft.
+`python3 tests/array/1091-memory-churn.py --iterations 300` gave 76,100 KiB,
+100 automatic collections and `f 100001`; the original task recorded
+2,964 MB on main. Ten alternating isolated timings of 400,000 pushes gave
+median 0.3080 s on main and 0.3113 s here; 200,000 three-element literals
+were 0.2902 s and 0.2960 s. These measurements are not universal bounds.
+
+`make test` passed 998 suites and 114 cross-origin checks. The HTML, JS, DOM,
+URL and XML conformance, WPT (9,570/9,824, zero unlisted failures),
+`diff-trees`, `diff-xml`, and `fuzz` passed. Fourteen selector, CSSOM and DOM
+three-engine differential lanes passed their ledgers; computed style retained
+its two listed disagreements. `make verify-gc-stress-full` agreed on 1,189 JS
+cases (73 excluded) and 678 DOM cases at interval 1, with 155,083 and 7,332
+collections, respectively. `make gc-oracle` passed, retaining the named live
+objects and reclaiming cycles. `make -j2 asan-suite
+SUITE=tests/suites/1091-array-storage-gc.cpp` passed on the expanded suite.
 
 ## What remains open
 

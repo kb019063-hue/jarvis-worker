@@ -22,7 +22,7 @@ weighs about 92 bytes, so a receiver of 100,000 places is 8.7 MB and its
 `toReversed()` answer as much again. Phase 1051's fuzzer of the far places was
 killed at 3.9 GB for this reason, on both builds.
 
-**Phase 1091 (in progress):** array-place growth contributes to an
+**Phase 1091:** array-place growth contributes to an
 independent per-agent byte budget, and collections are still requested only at
 safe points. The bounded reproduction is collected without an explicit `gc()`;
 see [phase 1091](../phases/1091-array-storage-gc.md) and

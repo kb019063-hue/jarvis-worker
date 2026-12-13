@@ -13,7 +13,7 @@ Its live-array-based next threshold avoids repeated collections as a live
 array grows. The same bounded trial reached 66,404 KiB and ten collections;
 results are machine-specific and do not prove a universal memory bound.
 
-The focused normal suite and the browser/stress neighbour page passed. The
-sanitizer and full regression runs remain pending while this pull request is a
-draft. Other variable-sized storage, including properties, strings and the
-hole bitmap, is still outside this accounting.
+The normal suite, expanded focused ASan/UBSan suite, full regression runs,
+GC oracle and the browser/stress neighbour page passed. Other variable-sized
+storage, including properties, strings and the hole bitmap, is still outside
+this accounting.

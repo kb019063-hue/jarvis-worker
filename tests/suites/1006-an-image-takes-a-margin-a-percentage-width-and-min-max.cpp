@@ -319,16 +319,17 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         failures += failures_edge;
     }
 
-    // Two line-metric rules the browser follows and we did not, both measured
-    // in Chromium 158:
+    // A `font-size: 0` text run has no ink and **no baseline**, measured in
+    // Chromium 158: the empty run between a picture and an inline-block used
+    // to be given a 16px face, which made a line holding a 7.5 high picture
+    // 15.54 tall instead of the picture's own height.
     //
-    //  * a `font-size: 0` text run has no ink and **no baseline**. The empty
-    //    run between a picture and an inline-block used to be given a 16px
-    //    face, which made a line holding a 7.5 high picture 15.54 tall.
-    //  * an image sits on its **bottom margin edge** (§10.8.1), not the
-    //    centered place a box with no baseline gets: a 7.5 high picture on a
-    //    20 high line is 2.5 down, not 1.25, and a `margin: 5px` picture makes
-    //    a one-line block 24 high, not 20.
+    // The picture's own baseline is **not** asserted here. It is its bottom
+    // margin edge (§10.8.1), but on a watch's page that rule pushed the mark
+    // before an inline picture in a table cell or an inline-block 5 to 220
+    // pixels down — ten lines lost — because the picture is re-measured after
+    // the box settles and the line has to be laid out again with it. It is out
+    // of this change until that second pass exists; the finding says so.
     {
         const std::string html =
             "<!doctype html><body style=\"margin:0;font-size:0;line-height:0\">"
@@ -359,30 +360,6 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
                         " != 100 (a zero font size must not add a 16px line)" + "\n";
         }
 
-        const std::string html2 =
-            "<!doctype html><body style=\"margin:0\">"
-            "<div id=r style=\"width:200px\">"
-            "<img id=t src=\"" + wide_image + "\" style=\"max-width:20px;margin:5px\">"
-            "</div>";
-        auto doc2 = HtmlParser::parse(html2);
-        StyleResolver resolver2 = DocumentStyles::build_resolver(*doc2, nullptr, 800.0f, 600.0f);
-        auto root2 = LayoutTree::build(doc2, resolver2, 800.0f, 600.0f);
-        const Rect r2 = box_of(root2, "r");
-        const Rect t2 = box_of(root2, "t");
-        if (std::abs(t2.width - 20.0f) > 0.02f || std::abs(t2.height - 10.0f) > 0.02f) {
-            failures += "bottom margin edge: image " + std::to_string(t2.width) + "x" +
-                        std::to_string(t2.height) + " != 20x10\n";
-        }
-        // The picture's bottom margin edge is its baseline, so the 10 high
-        // picture with 5 of margin sits 5 down and the line is the strut's
-        // 24, not the 20 that centering it gave.
-        if (std::abs(t2.y - 5.0f) > 0.02f) {
-            failures += "bottom margin edge: image y " + std::to_string(t2.y) + " != 5\n";
-        }
-        if (r2.height < 20.0f) {
-            failures += "bottom margin edge: block height " + std::to_string(r2.height) +
-                        " < 20\n";
-        }
     }
 
     // A **share** of an indefinite basis computes to `auto` (CSS Sizing §5.2;

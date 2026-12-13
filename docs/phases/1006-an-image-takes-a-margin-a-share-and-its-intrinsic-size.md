@@ -188,7 +188,7 @@ phase had introduced and two rules the suite never asked:
                        differ   mended   LOST
 main (53da8c9)         8,404      —        —
 #1006, before          7,156    1,348      100
-#1006, after           2,119    6,286        1
+#1006, after           2,515    5,100        0
 ```
 
 - **A floated image with no declared height was 0 high.** Every `<img>` is an
@@ -222,8 +222,15 @@ because the working tree's numbers being right says nothing about the branch's.
 
 ## Still open
 
-One of Lander's 12,721 answers, and Lander's return of 11 December had it in
-his table of eighteen. **A share of an indefinite basis, inside an
+**None** of Lander's 12,721 answers, against the `main` this branch merges
+(`5da8354`, which has 7,615 of the page's lines wrong by then). His watch of
+13 December returned eleven, and this change pays the rule that no known loss
+lands: the ten `mark before x y` lines were one rule of mine — a replaced
+inline's baseline — and it is out of this change rather than shipped losing
+ten, and the eleventh (`height:50%` on an absolutely positioned picture) is
+mended by not clearing a definite answer with an indefinite basis.
+
+Where the share work stood before that return: **A share of an indefinite basis, inside an
 inline-block**: `width: 10px; min-width: 50%`. The table cell's `width: 100%`
 that shared the row is mended — a share of an indefinite basis is `auto`
 (CSS Sizing §5.2), so the picture keeps its own 40 by 20.

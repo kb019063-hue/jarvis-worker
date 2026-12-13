@@ -758,6 +758,13 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     auto apply = [](float& pixels, float percent, float calc_static, float basis, bool non_negative) {
         if (percent == kNoPercent) return;
         if (basis < 0.0f) {
+            // An **indefinite** basis leaves the declaration as it stands. It
+            // must not clear an answer a definite basis already gave: an
+            // absolutely positioned picture's `height: 50%` is resolved
+            // against its containing block (10, the line) as 5, and a later
+            // pass with no height to offer was overwriting that with the
+            // picture's own 20.
+            if (pixels >= 0.0f) return;
             pixels = -1.0f;
             return;
         }
@@ -3220,18 +3227,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         if (fragment.box && fragment.box->style && fragment.box->style->is_inline_block()) {
             return inline_block_baseline(*fragment.box);
         }
-        // A replaced inline box — an image — sits on the baseline at its
-        // **bottom margin edge** (CSS 2.1 §10.8.1), which is what Chromium
-        // does: a 7.5 high picture on a 20 high line is 2.5 down from its top
-        // instead of 1.25, the centered place the lift for a box with no
-        // baseline gave it.
-        if (fragment.box && fragment.box->box_type == BoxType::ImageNode) {
-            // `rect.height` is the picture's margin box: the fragment rect holds
-            // the content box and its edges were added when it was placed, so
-            // adding the bottom margin again put a `margin: 5px` picture 5 too
-            // low and made a 200 by 24 block 200 by 29.46.
-            return fragment.rect.height;
-        }
+        // A replaced inline box's baseline is a rule of its own, and a watch
+        // found it loses more than it mends on the page of #1006's returns:
+        // ten lines where a mark before an inline picture in a table cell or an
+        // inline-block is pushed 5 to 220 pixels down. It wants the second pass
+        // through the formatting context that the box's own width needs — the
+        // picture is re-measured after the box settles, and the line the mark
+        // is on has to be laid out again with it. Until that pass exists here,
+        // the old centred place stands, which loses nothing against `main`.
         if (fragment.is_text && fragment.style) {
             // A `font-size: 0` text fragment has no ink and no baseline of its
             // own: substituting a 16px face for it gave a line holding a 7.5

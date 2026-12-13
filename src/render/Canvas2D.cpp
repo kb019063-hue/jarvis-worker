@@ -1372,6 +1372,357 @@ Color stored_pixel(const Color& c) {
                  through_premultiplied(c.b), c.a);
 }
 
+// Phase 1092, finding 1092: composition, in premultiplied space. Chromium's
+// canvas store is a premultiplied Skia surface, so the blend runs on
+// premultiplied bytes — Skia's integer "lowp" stages for Porter-Duff and the
+// simple blends, float stages for color-dodge, color-burn, soft-light, hue,
+// saturation, color and luminosity — and getImageData divides back out. The
+// formulas are Skia's raster pipeline as Chromium 158 runs it, checked byte
+// for byte against that browser over the 27 operations x 3 scenarios of the
+// row-89 task. The store here is straight, so a composed pixel returns to it
+// through the same premultiplied round trip `stored_pixel` describes.
+namespace {
+
+constexpr float kInv255f = 1.0f / 255.0f;
+
+// Skia's lowp from_float: (uint8)(x * 255 + 0.5) for a premultiplied x.
+inline uint8_t premul_to_u8(float x) {
+    const float v = x * 255.0f + 0.5f;
+    if (v <= 0.0f) return 0;
+    if (v >= 256.0f) return 255;
+    return static_cast<uint8_t>(v);
+}
+
+// Skia's div255: the fast form is the x86 lowp stage's, the accurate form the
+// one the Porter-Duff stages use. Both are exact on their inputs; signed, so a
+// blend whose intermediate goes negative shifts arithmetically like Skia's.
+inline int div255_fast(int v) { return (v + 255) >> 8; }
+inline int div255_acc(int v) {
+    const int t = v + 128;
+    return (t + (t >> 8)) >> 8;
+}
+
+inline int clamp_i255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
+
+// Skia's to_unorm: clamp to [0,1], multiply by 255, round half to even — the
+// `_mm_cvtps_epi32` rounding the highp store stage ends in.
+inline uint8_t store_unorm(float x) {
+    float v = x;
+    if (!(v > 0.0f)) v = 0.0f;  // also maps NaN to 0, as the clamp would
+    if (v > 1.0f) v = 1.0f;
+    return static_cast<uint8_t>(std::lrintf(v * 255.0f));
+}
+
+inline bool is_highp_op(const std::string& op) {
+    return op == "color-dodge" || op == "color-burn" || op == "soft-light" ||
+           op == "hue" || op == "saturation" || op == "color" || op == "luminosity";
+}
+
+// The lowp stages: integer math on premultiplied bytes, ported from Skia's
+// BLEND_MODE blocks exactly — including which stages divide with the fast
+// form and which with the accurate one.
+void lowp_compose(const std::string& op, const uint8_t s[4], const uint8_t d[4],
+                  uint8_t out[4]) {
+    const unsigned sr = s[0], sg = s[1], sb = s[2], sa = s[3];
+    const unsigned dr = d[0], dg = d[1], db = d[2], da = d[3];
+    const auto iv = [](unsigned v) { return 255u - v; };
+    int r = 0, g = 0, b = 0, a = 0;
+    if (op == "clear") {
+        out[0] = out[1] = out[2] = out[3] = 0;
+        return;
+    }
+    if (op == "copy") {
+        out[0] = s[0]; out[1] = s[1]; out[2] = s[2]; out[3] = s[3];
+        return;
+    }
+    if (op == "source-over") {
+        r = static_cast<int>(sr) + div255_acc(dr * iv(sa));
+        g = static_cast<int>(sg) + div255_acc(dg * iv(sa));
+        b = static_cast<int>(sb) + div255_acc(db * iv(sa));
+        a = static_cast<int>(sa) + div255_acc(da * iv(sa));
+    } else if (op == "source-in") {
+        r = div255_acc(sr * da);
+        g = div255_acc(sg * da);
+        b = div255_acc(sb * da);
+        a = div255_acc(sa * da);
+    } else if (op == "source-out") {
+        r = div255_acc(sr * iv(da));
+        g = div255_acc(sg * iv(da));
+        b = div255_acc(sb * iv(da));
+        a = div255_acc(sa * iv(da));
+    } else if (op == "source-atop") {
+        r = div255_fast(sr * da + dr * iv(sa));
+        g = div255_fast(sg * da + dg * iv(sa));
+        b = div255_fast(sb * da + db * iv(sa));
+        a = div255_fast(sa * da + da * iv(sa));
+    } else if (op == "destination-over") {
+        r = static_cast<int>(dr) + div255_acc(sr * iv(da));
+        g = static_cast<int>(dg) + div255_acc(sg * iv(da));
+        b = static_cast<int>(db) + div255_acc(sb * iv(da));
+        a = static_cast<int>(da) + div255_acc(sa * iv(da));
+    } else if (op == "destination-in") {
+        r = div255_acc(dr * sa);
+        g = div255_acc(dg * sa);
+        b = div255_acc(db * sa);
+        a = div255_acc(da * sa);
+    } else if (op == "destination-out") {
+        r = div255_acc(dr * iv(sa));
+        g = div255_acc(dg * iv(sa));
+        b = div255_acc(db * iv(sa));
+        a = div255_acc(da * iv(sa));
+    } else if (op == "destination-atop") {
+        r = div255_fast(dr * sa + sr * iv(da));
+        g = div255_fast(dg * sa + sg * iv(da));
+        b = div255_fast(db * sa + sb * iv(da));
+        a = div255_fast(da * sa + sa * iv(da));
+    } else if (op == "xor") {
+        r = div255_fast(sr * iv(da) + dr * iv(sa));
+        g = div255_fast(sg * iv(da) + dg * iv(sa));
+        b = div255_fast(sb * iv(da) + db * iv(sa));
+        a = div255_fast(sa * iv(da) + da * iv(sa));
+    } else if (op == "lighter") {
+        r = static_cast<int>(sr + dr);
+        g = static_cast<int>(sg + dg);
+        b = static_cast<int>(sb + db);
+        a = static_cast<int>(sa + da);
+    } else if (op == "multiply") {
+        r = div255_fast(sr * iv(da) + dr * iv(sa) + sr * dr);
+        g = div255_fast(sg * iv(da) + dg * iv(sa) + sg * dg);
+        b = div255_fast(sb * iv(da) + db * iv(sa) + sb * db);
+        a = div255_fast(sa * iv(da) + da * iv(sa) + sa * da);
+    } else if (op == "screen") {
+        r = static_cast<int>(sr + dr) - div255_acc(sr * dr);
+        g = static_cast<int>(sg + dg) - div255_acc(sg * dg);
+        b = static_cast<int>(sb + db) - div255_acc(sb * db);
+        a = static_cast<int>(sa + da) - div255_acc(sa * da);
+    } else if (op == "darken" || op == "lighten" || op == "difference" ||
+               op == "exclusion" || op == "hard-light" || op == "overlay") {
+        const auto blend_ch = [&](unsigned x, unsigned y) {
+            if (op == "darken") {
+                return static_cast<int>(x + y) - div255_fast(std::max(x * da, y * sa));
+            }
+            if (op == "lighten") {
+                return static_cast<int>(x + y) - div255_fast(std::min(x * da, y * sa));
+            }
+            if (op == "difference") {
+                return static_cast<int>(x + y) - 2 * div255_fast(std::min(x * da, y * sa));
+            }
+            if (op == "exclusion") {
+                return static_cast<int>(x + y) - 2 * div255_fast(x * y);
+            }
+            int t;
+            if (op == "hard-light") {
+                t = (2 * x <= sa) ? static_cast<int>(2 * x * y)
+                                  : static_cast<int>(sa * da) - 2 * static_cast<int>((sa - x) * (da - y));
+            } else {  // overlay
+                t = (2 * y <= da) ? static_cast<int>(2 * x * y)
+                                  : static_cast<int>(sa * da) - 2 * static_cast<int>((sa - x) * (da - y));
+            }
+            return div255_fast(static_cast<int>(x * iv(da) + y * iv(sa)) + t);
+        };
+        r = blend_ch(sr, dr);
+        g = blend_ch(sg, dg);
+        b = blend_ch(sb, db);
+        a = static_cast<int>(sa) + div255_fast(da * iv(sa));
+    } else {
+        // An operation name this file has no stage for composites as the
+        // default: source-over.
+        r = static_cast<int>(sr) + div255_acc(dr * iv(sa));
+        g = static_cast<int>(sg) + div255_acc(dg * iv(sa));
+        b = static_cast<int>(sb) + div255_acc(db * iv(sa));
+        a = static_cast<int>(sa) + div255_acc(da * iv(sa));
+    }
+    out[0] = static_cast<uint8_t>(clamp_i255(r));
+    out[1] = static_cast<uint8_t>(clamp_i255(g));
+    out[2] = static_cast<uint8_t>(clamp_i255(b));
+    out[3] = static_cast<uint8_t>(clamp_i255(a));
+}
+
+// The highp stages: float math, ported from the same blocks. The source enters
+// as the color pipeline's premultiplied color4f — full float precision, not
+// u8-quantized — and the destination as the store's premultiplied bytes over
+// 255.
+void highp_compose(const std::string& op, const Color& src, const uint8_t d[4],
+                   uint8_t out[4]) {
+    const float ca = static_cast<float>(src.a) * kInv255f;
+    const float r = static_cast<float>(src.r) * kInv255f * ca;
+    const float g = static_cast<float>(src.g) * kInv255f * ca;
+    const float b = static_cast<float>(src.b) * kInv255f * ca;
+    const float sa = ca;
+    const float dr = static_cast<float>(d[0]) * kInv255f;
+    const float dg = static_cast<float>(d[1]) * kInv255f;
+    const float db = static_cast<float>(d[2]) * kInv255f;
+    const float da = static_cast<float>(d[3]) * kInv255f;
+    const auto inv = [](float v) { return 1.0f - v; };
+    float orr = r, org = g, orb = b, oalpha = sa;
+    if (op == "color-dodge") {
+        const auto ch = [&](float s, float dst) {
+            if (dst == 0.0f) return s * inv(da);
+            if (s == sa) return s + dst * inv(sa);
+            const float t = da < (dst * sa) / (sa - s) ? da : (dst * sa) / (sa - s);
+            return sa * t + s * inv(da) + dst * inv(sa);
+        };
+        orr = ch(r, dr);
+        org = ch(g, dg);
+        orb = ch(b, db);
+        oalpha = da * inv(sa) + sa;
+    } else if (op == "color-burn") {
+        const auto ch = [&](float s, float dst) {
+            if (dst == da) return dst + s * inv(da);
+            if (s == 0.0f) return dst * inv(sa);
+            const float t = da < (da - dst) * sa / s ? da : (da - dst) * sa / s;
+            return sa * (da - t) + s * inv(da) + dst * inv(sa);
+        };
+        orr = ch(r, dr);
+        org = ch(g, dg);
+        orb = ch(b, db);
+        oalpha = da * inv(sa) + sa;
+    } else if (op == "soft-light") {
+        const auto ch = [&](float s, float dst) {
+            const float s2 = s + s;
+            const float m = da > 0.0f ? dst / da : 0.0f;
+            const float m4 = (m + m) + (m + m);
+            float term;
+            if (s2 <= sa) {
+                term = dst * (sa + (s2 - sa) * (1.0f - m));
+            } else {
+                const float dark_dst = ((m4 * m4 + m4) * (m - 1.0f)) + 7.0f * m;
+                const float lite_dst = std::sqrt(m) - m;
+                const float lite_src = dst * sa + da * (s2 - sa) *
+                    ((m4 + m4) <= da ? dark_dst : lite_dst);
+                term = lite_src;
+            }
+            return s * inv(da) + dst * inv(sa) + term;
+        };
+        orr = ch(r, dr);
+        org = ch(g, dg);
+        orb = ch(b, db);
+        oalpha = da * inv(sa) + sa;
+    } else if (is_highp_op(op)) {
+        const auto sat3 = [](float x, float y, float z) {
+            const float mx = std::max(x, std::max(y, z));
+            const float mn = std::min(x, std::min(y, z));
+            return mx - mn;
+        };
+        const auto lum = [](float x, float y, float z) {
+            return x * 0.30f + (y * 0.59f + z * 0.11f);
+        };
+        const auto set_sat = [&](float& R, float& G, float& B, float sv) {
+            const float mn = std::min(R, std::min(G, B));
+            const float mx = std::max(R, std::max(G, B));
+            const float st = mx - mn;
+            const float sc = st == 0.0f ? 0.0f : sv / st;
+            R = (R - mn) * sc;
+            G = (G - mn) * sc;
+            B = (B - mn) * sc;
+        };
+        const auto set_lum = [&](float& R, float& G, float& B, float lv) {
+            const float diff = lv - lum(R, G, B);
+            R += diff;
+            G += diff;
+            B += diff;
+        };
+        const auto clip_color = [&](float& R, float& G, float& B, float aa) {
+            float mn = std::min(R, std::min(G, B));
+            float mx = std::max(R, std::max(G, B));
+            float l = lum(R, G, B);
+            if (mn < 0.0f && l != mn) {
+                const float sc = l / (l - mn);
+                R = sc * (R - l) + l;
+                G = sc * (G - l) + l;
+                B = sc * (B - l) + l;
+                mn = std::min(R, std::min(G, B));
+                mx = std::max(R, std::max(G, B));
+                l = lum(R, G, B);
+            }
+            if (mx > aa && l != mx) {
+                const float sc = (aa - l) / (mx - l);
+                R = sc * (R - l) + l;
+                G = sc * (G - l) + l;
+                B = sc * (B - l) + l;
+            }
+            R = std::max(R, 0.0f);
+            G = std::max(G, 0.0f);
+            B = std::max(B, 0.0f);
+        };
+        float R, G, B;
+        if (op == "hue") {
+            R = r * sa;
+            G = g * sa;
+            B = b * sa;
+            set_sat(R, G, B, sat3(dr, dg, db) * sa);
+            set_lum(R, G, B, lum(dr, dg, db) * sa);
+        } else if (op == "saturation") {
+            R = dr * sa;
+            G = dg * sa;
+            B = db * sa;
+            set_sat(R, G, B, sat3(r, g, b) * da);
+            set_lum(R, G, B, lum(dr, dg, db) * sa);
+        } else if (op == "color") {
+            R = r * da;
+            G = g * da;
+            B = b * da;
+            set_lum(R, G, B, lum(dr, dg, db) * sa);
+        } else {  // luminosity
+            R = dr * sa;
+            G = dg * sa;
+            B = db * sa;
+            set_lum(R, G, B, lum(r, g, b) * da);
+        }
+        clip_color(R, G, B, sa * da);
+        orr = r * inv(da) + (dr * inv(sa) + R);
+        org = g * inv(da) + (dg * inv(sa) + G);
+        orb = b * inv(da) + (db * inv(sa) + B);
+        oalpha = sa + (da - sa * da);
+    }
+    out[0] = store_unorm(orr);
+    out[1] = store_unorm(org);
+    out[2] = store_unorm(orb);
+    out[3] = store_unorm(oalpha);
+}
+
+}  // namespace
+
+// Compose `src` (a straight colour whose alpha already carries globalAlpha and
+// coverage) over the straight-canonical stored pixel `dst`, and return the
+// straight pixel to store. Unknown operation names composite as source-over,
+// the default the old ladder had.
+Color compose_pixel(const std::string& op, const Color& src, const Color& dst) {
+    // The source as the color pipeline makes it: color4f premultiplied, then
+    // quantized the way the lowp pipeline quantizes (the highp stages below
+    // keep the float form).
+    const float ca = static_cast<float>(src.a) * kInv255f;
+    const uint8_t sp[4] = {
+        premul_to_u8(static_cast<float>(src.r) * kInv255f * ca),
+        premul_to_u8(static_cast<float>(src.g) * kInv255f * ca),
+        premul_to_u8(static_cast<float>(src.b) * kInv255f * ca),
+        src.a,
+    };
+    // The destination back into premultiplied bytes. The store is the straight
+    // half of the round trip, so this recovers the bytes Chromium's premultiplied
+    // surface holds (round(S*A/255) is lossless for every premultiplied pair).
+    const uint8_t dp[4] = {
+        static_cast<uint8_t>((static_cast<unsigned>(dst.r) * dst.a + 127u) / 255u),
+        static_cast<uint8_t>((static_cast<unsigned>(dst.g) * dst.a + 127u) / 255u),
+        static_cast<uint8_t>((static_cast<unsigned>(dst.b) * dst.a + 127u) / 255u),
+        dst.a,
+    };
+    uint8_t out[4];
+    if (is_highp_op(op)) {
+        highp_compose(op, src, dp, out);
+    } else {
+        lowp_compose(op, sp, dp, out);
+    }
+    if (out[3] == 0) return Color(0, 0, 0, 0);
+    // Read the premultiplied result back out — the division getImageData does.
+    const double a = out[3];
+    const auto unpremul = [a](uint8_t p) {
+        const double v = std::floor(static_cast<double>(p) * 255.0 / a + 0.5);
+        return static_cast<uint8_t>(v > 255.0 ? 255.0 : v);
+    };
+    return Color(unpremul(out[0]), unpremul(out[1]), unpremul(out[2]), out[3]);
+}
+
 // §4.12.5.1 `filter`, parsed. The grammar is a space-separated list of filter
 // functions, each `name(` argument `)`. Anything outside it — an unknown
 // function, a missing parenthesis, a bad argument, a stray word — makes the
@@ -2243,89 +2594,8 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     const float alpha_scale = ga * (static_cast<float>(eff_cov) / 255.0f);
     c.a = static_cast<uint8_t>(std::clamp(std::lround(static_cast<float>(c.a) * alpha_scale), 0l, 255l));
 
-    Color dst = Color::from_argb(m_image->pixels[idx]);
-
-    if (global_composite_operation == "copy") {
-        m_image->pixels[idx] = stored_pixel(c).to_argb();
-        return;
-    }
-    if (global_composite_operation == "multiply") {
-        if (c.a == 0) return;
-        const float sa = c.a / 255.0f;
-        const uint8_t mr = static_cast<uint8_t>((static_cast<int>(c.r) * dst.r) / 255);
-        const uint8_t mg = static_cast<uint8_t>((static_cast<int>(c.g) * dst.g) / 255);
-        const uint8_t mb = static_cast<uint8_t>((static_cast<int>(c.b) * dst.b) / 255);
-        const uint8_t r = static_cast<uint8_t>(std::lround(dst.r * (1.0f - sa) + mr * sa));
-        const uint8_t g = static_cast<uint8_t>(std::lround(dst.g * (1.0f - sa) + mg * sa));
-        const uint8_t b = static_cast<uint8_t>(std::lround(dst.b * (1.0f - sa) + mb * sa));
-        const uint8_t a = std::max(c.a, dst.a);
-        m_image->pixels[idx] = stored_pixel(Color(r, g, b, a)).to_argb();
-        return;
-    }
-    if (global_composite_operation == "screen") {
-        if (c.a == 0) return;
-        const float sa = c.a / 255.0f;
-        const uint8_t sr = static_cast<uint8_t>(255 - ((255 - c.r) * (255 - dst.r)) / 255);
-        const uint8_t sg = static_cast<uint8_t>(255 - ((255 - c.g) * (255 - dst.g)) / 255);
-        const uint8_t sb = static_cast<uint8_t>(255 - ((255 - c.b) * (255 - dst.b)) / 255);
-        const uint8_t r = static_cast<uint8_t>(std::lround(dst.r * (1.0f - sa) + sr * sa));
-        const uint8_t g = static_cast<uint8_t>(std::lround(dst.g * (1.0f - sa) + sg * sa));
-        const uint8_t b = static_cast<uint8_t>(std::lround(dst.b * (1.0f - sa) + sb * sa));
-        const uint8_t a = std::max(c.a, dst.a);
-        m_image->pixels[idx] = stored_pixel(Color(r, g, b, a)).to_argb();
-        return;
-    }
-    if (global_composite_operation == "lighter") {
-        const float sa = c.a / 255.0f;
-        const uint8_t r = static_cast<uint8_t>(std::min(255, static_cast<int>(std::lround(c.r * sa)) + dst.r));
-        const uint8_t g = static_cast<uint8_t>(std::min(255, static_cast<int>(std::lround(c.g * sa)) + dst.g));
-        const uint8_t b = static_cast<uint8_t>(std::min(255, static_cast<int>(std::lround(c.b * sa)) + dst.b));
-        const uint8_t a = static_cast<uint8_t>(std::min(255, static_cast<int>(c.a) + dst.a));
-        m_image->pixels[idx] = stored_pixel(Color(r, g, b, a)).to_argb();
-        return;
-    }
-    if (global_composite_operation == "destination-over") {
-        if (dst.a == 255 || c.a == 0) return;
-        const float da = dst.a / 255.0f;
-        const float sa = (c.a / 255.0f) * (1.0f - da);
-        const float out_a = da + sa;
-        if (out_a > 0.0f) {
-            const uint8_t r = static_cast<uint8_t>((dst.r * da + c.r * sa) / out_a);
-            const uint8_t g = static_cast<uint8_t>((dst.g * da + c.g * sa) / out_a);
-            const uint8_t b = static_cast<uint8_t>((dst.b * da + c.b * sa) / out_a);
-            m_image->pixels[idx] = stored_pixel(Color(r, g, b, static_cast<uint8_t>(std::lround(out_a * 255.0f)))).to_argb();
-        }
-        return;
-    }
-    if (global_composite_operation == "source-in") {
-        const float da = dst.a / 255.0f;
-        const uint8_t a = static_cast<uint8_t>(std::lround(c.a * da));
-        m_image->pixels[idx] = stored_pixel(Color(c.r, c.g, c.b, a)).to_argb();
-        return;
-    }
-    if (global_composite_operation == "destination-out") {
-        const float sa = c.a / 255.0f;
-        const uint8_t a = static_cast<uint8_t>(std::lround(dst.a * (1.0f - sa)));
-        m_image->pixels[idx] = stored_pixel(Color(dst.r, dst.g, dst.b, a)).to_argb();
-        return;
-    }
-
-    // Default "source-over"
-    if (c.a == 255) {
-        m_image->pixels[idx] = stored_pixel(c).to_argb();
-    } else if (c.a > 0) {
-        const float sa = c.a / 255.0f;
-        const float da = dst.a / 255.0f;
-        const float out_a = sa + da * (1.0f - sa);
-
-        if (out_a > 0.0f) {
-            const uint8_t r = static_cast<uint8_t>(std::lround((c.r * sa + dst.r * da * (1.0f - sa)) / out_a));
-            const uint8_t g = static_cast<uint8_t>(std::lround((c.g * sa + dst.g * da * (1.0f - sa)) / out_a));
-            const uint8_t b = static_cast<uint8_t>(std::lround((c.b * sa + dst.b * da * (1.0f - sa)) / out_a));
-            const uint8_t a = static_cast<uint8_t>(std::lround(out_a * 255.0f));
-            m_image->pixels[idx] = stored_pixel(Color(r, g, b, a)).to_argb();
-        }
-    }
+    const Color dst = Color::from_argb(m_image->pixels[idx]);
+    m_image->pixels[idx] = compose_pixel(global_composite_operation, c, dst).to_argb();
 }
 
 Color CanvasGradient::sample_at(float px, float py) const {

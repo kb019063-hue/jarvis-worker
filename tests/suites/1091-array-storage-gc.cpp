@@ -16,10 +16,31 @@ TEST(array_storage_arms_the_owning_agents_auto_collector) {
         another.object_val->array_elements.push_back(JsValue::make_number(3));
         if (i + 1 == count / 2) assert(!heap.take_gc_stress_request());
     }
+    // One live cell adds a small safety margin to the byte threshold.
+    assert(!heap.take_gc_stress_request());
+    JsValue extra = JsValue::make_object(heap.allocate_object());
+    extra.object_val->array_elements.resize(128, JsValue::make_number(4));
     assert(heap.take_gc_stress_request());
     assert(!heap.take_gc_stress_request());
     assert(kept.object_val->array_elements[0].to_number() == 17);
     assert(another.object_val->array_elements[count - 1].to_number() == 3);
+    // Non-array cells also contribute to the next byte threshold: tracing a
+    // large live realm is costly even when that realm owns few array places.
+    {
+        Heap live_cells;
+        live_cells.set_auto_gc_min_threshold(1000000);
+        std::vector<JsValue> roots;
+        roots.reserve(8192);
+        for (size_t i = 0; i < 8192; ++i)
+            roots.push_back(JsValue::make_object(live_cells.allocate_object()));
+        live_cells.collect_garbage();
+        JsValue first = JsValue::make_object(live_cells.allocate_object());
+        first.object_val->array_elements.resize(count, JsValue::make_number(1));
+        assert(!live_cells.take_gc_stress_request());
+        JsValue second = JsValue::make_object(live_cells.allocate_object());
+        second.object_val->array_elements.resize(count, JsValue::make_number(1));
+        assert(live_cells.take_gc_stress_request());
+    }
     // The byte policy respects the same disable switch as the cell policy.
     {
         Heap disabled;

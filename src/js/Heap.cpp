@@ -243,7 +243,14 @@ void Heap::reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive
     }
     st.allocs_since_gc = 0;
     st.bytes_since_gc = 0;
-    st.byte_threshold = std::max(kDefaultAutoGcMinBytes, live_array_bytes);
+    // Every byte-triggered collection must mark the whole live agent, not
+    // only its arrays. Weight the cell set too, so array churn beside many
+    // frames or retained objects does not collect that set every 16 MiB.
+    const size_t room = std::numeric_limits<size_t>::max() - live_array_bytes;
+    const size_t weighted_live = agent_alive > room / kAutoGcCellWeightBytes
+        ? std::numeric_limits<size_t>::max()
+        : live_array_bytes + agent_alive * kAutoGcCellWeightBytes;
+    st.byte_threshold = std::max(kDefaultAutoGcMinBytes, weighted_live);
     const size_t min_threshold = m_auto_min_threshold.load(std::memory_order_relaxed);
     st.threshold = std::max(min_threshold, agent_alive);
 }

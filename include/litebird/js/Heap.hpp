@@ -419,6 +419,9 @@ public:
     // agent's pending flag; it must never collect while a value is half built.
     void account_array_growth(uint32_t agent, size_t bytes);
     static constexpr size_t kDefaultAutoGcMinBytes = 16u * 1024u * 1024u;
+    // Weight of one surviving cell in the byte budget: marking a cell can
+    // trace a realm, scope or other native state beyond sizeof(JsObject).
+    static constexpr size_t kAutoGcCellWeightBytes = 4096;
     uint64_t auto_gc_collections() const { return m_auto_collections.load(std::memory_order_relaxed); }
 
     void register_root(JsValue* val);

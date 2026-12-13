@@ -234,7 +234,20 @@ private:
         uint32_t end(uint32_t i) const { return offsets[i + 1]; }
     };
     bool read_cff_index(uint32_t pos, uint32_t limit, CffIndex& out) const;
+    /// The CFF2 INDEX (TN 5177): the count is a 32-bit field, so large
+    /// variable fonts can carry their CharStrings without the 16-bit cap.
+    bool read_cff_index2(uint32_t pos, uint32_t limit, CffIndex& out) const;
     bool parse_cff(uint32_t offset, uint32_t length);
+    /// A CFF2 table (Phase 1097): 5-byte header, one Top DICT of whitelisted
+    /// operators, the Global Subr INDEX right after it, FDSelect/FDArray
+    /// per-glyph state, and an ItemVariationStore whose region counts give
+    /// the blend operators their arity. The default master renders through
+    /// the same charstring interpreter as CFF 1.
+    bool parse_cff2(uint32_t offset, uint32_t length);
+    /// The CFF2 ItemVariationStore: format 1, its region list bounds-checked,
+    /// and one region-index count pushed per ItemVariationData -- the arity
+    /// table the charstrings' blend operators index by vsindex.
+    bool cff2_parse_variation_store(uint32_t pos, uint32_t limit);
     struct CffState;
     bool cff_exec(uint32_t start, uint32_t end, CffState& state, int depth) const;
     /// Load-time validation: every glyph's charstring must run to its end
@@ -272,12 +285,22 @@ private:
         int lsubr_bias{107};
         bool have_matrix{false};
         float matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+        /// The Private DICT's vsindex: the item of the ItemVariationStore
+        /// this FD's charstring blends start from (CFF2 only).
+        int vsindex{0};
     };
     /// CID-keyed face (Phase 1042): a Top DICT with ROS has no Private DICT
     /// of its own; FDSelect maps each glyph to its FD of the FDArray.
     bool m_cff_cid{false};
     std::vector<CffFd> m_cff_fds;
     std::vector<uint8_t> m_cff_fdselect;
+
+    /// CFF2 face (Phase 1097): the FDSelect/FDArray machinery is shared with
+    /// the CID-keyed CFF 1, the region-index counts are CFF2's own -- one
+    /// per ItemVariationData of the ItemVariationStore, indexed by the
+    /// charstrings' vsindex to give each blend its delta count.
+    bool m_cff2{false};
+    std::vector<uint16_t> m_cff_region_counts;
 
 
     std::vector<uint16_t> m_advance_widths;

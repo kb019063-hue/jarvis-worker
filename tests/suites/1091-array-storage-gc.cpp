@@ -12,12 +12,24 @@ TEST(array_storage_arms_the_owning_agents_auto_collector) {
     // A live large array raises the byte budget: an equally large new one can
     // request at most one collection, instead of collecting on every push.
     JsValue another = JsValue::make_object(heap.allocate_object());
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < count; ++i) {
         another.object_val->array_elements.push_back(JsValue::make_number(3));
+        if (i + 1 == count / 2) assert(!heap.take_gc_stress_request());
+    }
     assert(heap.take_gc_stress_request());
     assert(!heap.take_gc_stress_request());
     assert(kept.object_val->array_elements[0].to_number() == 17);
     assert(another.object_val->array_elements[count - 1].to_number() == 3);
+    // The byte policy respects the same disable switch as the cell policy.
+    {
+        Heap disabled;
+        disabled.set_auto_gc_enabled(false);
+        disabled.allocate_object()->array_elements.resize(count, JsValue::make_number(1));
+        assert(!disabled.take_gc_stress_request());
+        disabled.set_auto_gc_enabled(true);
+        disabled.allocate_object()->array_elements.resize(count, JsValue::make_number(1));
+        assert(disabled.take_gc_stress_request());
+    }
     // Many sub-256-place arrays must count too: the cell threshold is raised
     // deliberately so that only their storage can arm this request.
     {

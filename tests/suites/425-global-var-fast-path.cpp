@@ -73,8 +73,15 @@ TEST(global_var_fast_path_preserves_global_object_semantics) {
             try { lockedCounter++; }
             catch (error) { strictMessage = error.message; }
         })();
+        // Node v22.22.3 says "Cannot assign to read only property
+        // 'lockedCounter' of object '#<Object>'" here; this engine names the
+        // global `#<Window>`, because in this engine the global object has a
+        // `Window` constructor and in Node it has none. The old expectation
+        // was "Cannot set property 'lockedCounter' of this object", which is
+        // the getter-only shape said about a data property — no engine says
+        // that (finding 1073).
         check('strict refusal text', strictMessage,
-              "Cannot set property 'lockedCounter' of this object");
+              "Cannot assign to read only property 'lockedCounter' of object '#<Window>'");
         check('readonly global stays unchanged', lockedCounter, 7);
 
         // With-environment resolution remains on the general path and picks
@@ -114,10 +121,18 @@ TEST(global_var_fast_path_preserves_global_object_semantics) {
         check('frozen global assignment is ignored', globalCounter, 41);
         check('frozen global postfix result', globalCounter++, 41);
         check('frozen global postfix does not write', globalCounter, 41);
+        // The sentence a strict assignment to a frozen global throws, as Node
+        // v22.22.3 words it (finding 1073). It used to be "Cannot set property
+        // 'globalCounter' of this object", which no engine says: the property
+        // is a read-only data property, not an accessor, so the read-only
+        // sentence is the one for it. This engine names the global `#<Window>`
+        // where Node names `#<Object>` — the global object has a `Window`
+        // constructor here and none there — which is a difference in what the
+        // object *is*, not in which sentence it gets.
         check('strict frozen assignment refuses', strictFrozenGlobalAssignment(),
-              "Cannot set property 'globalCounter' of this object");
+              "Cannot assign to read only property 'globalCounter' of object '#<Window>'");
         check('strict frozen update refuses', strictFrozenGlobalUpdate(),
-              "Cannot set property 'globalCounter' of this object");
+              "Cannot assign to read only property 'globalCounter' of object '#<Window>'");
     )JS");
     assert(js.eval("failures.join('; ')").to_string().empty());
 }

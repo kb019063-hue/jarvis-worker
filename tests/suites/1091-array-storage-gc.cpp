@@ -18,6 +18,17 @@ TEST(array_storage_arms_the_owning_agents_auto_collector) {
     assert(!heap.take_gc_stress_request());
     assert(kept.object_val->array_elements[0].to_number() == 17);
     assert(another.object_val->array_elements[count - 1].to_number() == 3);
+    // Many sub-256-place arrays must count too: the cell threshold is raised
+    // deliberately so that only their storage can arm this request.
+    {
+        Heap many;
+        many.set_auto_gc_min_threshold(1000000);
+        const size_t arrays = Heap::kDefaultAutoGcMinBytes / (128 * sizeof(JsValue)) + 1;
+        for (size_t i = 0; i < arrays; ++i)
+            many.allocate_object()->array_elements.assign(255, JsValue::make_number(2));
+        assert(many.take_gc_stress_request());
+        assert(!many.take_gc_stress_request());
+    }
     // Through the public array-elements accessor, including worker ownership:
     // a request for a worker must not make the page's safe point collect.
     std::atomic<int> phase{0};

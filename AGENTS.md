@@ -756,7 +756,7 @@ was when the last watch ended.
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
-| **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) | | | |
+| **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) — done in [Phase 1094](docs/phases/1094-a-refused-delete-names-its-object.md): a string's characters were not refused at all, an array helper named "object", and `defineProperty` past a read-only length said a sentence no engine says | | | |
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |

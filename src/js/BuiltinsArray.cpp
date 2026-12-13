@@ -677,8 +677,13 @@ void set_place_or_throw(JsValue object, size_t index, const JsValue& value) {
 
 /// DeletePropertyOrThrow(O, k).
 void delete_place_or_throw(JsValue object, size_t index) {
-    if (!object.delete_property(std::to_string(index))) {
-        js_throw_type_error("Cannot delete property '" + std::to_string(index) + "' of object");
+    const std::string key = std::to_string(index);
+    if (!object.delete_property(key)) {
+        // V8's words, and the object named as V8 names it: `pop` of a sealed
+        // array says "Cannot delete property '1' of [object Array]" (Node
+        // v22.22.3, finding 1094). It used to end in "of object", which names
+        // nothing — the same missing-name fault `[[Set]]`'s sentences had.
+        js_throw_type_error("Cannot delete property '" + key + "' of " + object.describe_for_refusal());
     }
 }
 

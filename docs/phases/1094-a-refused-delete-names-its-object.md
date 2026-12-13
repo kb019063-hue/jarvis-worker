@@ -1,0 +1,107 @@
+# Phase 1094 — a refused delete names its object, and says the right sentence
+
+Phase 1073 taught a refused `[[Set]]` to name the object it refused. The
+refusal on the *other* half of the same operator, `[[Delete]]`, had its own
+private copy of the naming rule — older and narrower, written for `delete`
+alone. It agreed with the shared rule on objects that have a cell, which is
+most of them, so nothing caught the disagreement. Three faults came out of
+it, and all three are measured against Node v22.22.3:
+
+1. **A string primitive's characters were not refused at all.** `delete
+   'ab'[0]` under `'use strict'` answered `true`. The characters are
+   non-configurable (§10.4.3), and V8 throws `Cannot delete property '0' of
+   [object String]`. The write side already knew — `is_wrapped_string_index`
+   refuses `'ab'[0] = 'x'` — but a primitive has no cell, and `[[Delete]]`
+   only asked the cell.
+2. **`pop`, `shift` and `splice` named nothing.** `DeletePropertyOrThrow` in
+   the array helpers threw `Cannot delete property '1' of object`; V8 says
+   `… of [object Array]`. This is the same missing-name fault `[[Set]]` had
+   before 1073, in the one refusal road 1073 did not reach.
+3. **`defineProperty` past a read-only `length` said a sentence no engine
+   says:** `Cannot define property past a read only length`. An index at or
+   past the length is a new element the array cannot take, so V8's words are
+   the non-extensible ones, naming the index: `Cannot define property 5,
+   object is not extensible`.
+
+## The fix
+
+One naming rule, not two. `JsValue::set_refusal_text` and its V8
+`NoSideEffectsToString` spelling in `set_refusal_object_name`
+(`src/js/JsValue.cpp`) is now reachable as `JsValue::describe_for_refusal()`
+(`include/litebird/js/JsValue.hpp`), and every refusal sentence that names an
+object uses it:
+
+* `delete_refusal_message` (`src/js/JsEval.cpp`) lost its private copy of
+  the rule — `printed_tag` and the `#<Ctor>` lookup — and calls the shared
+  one. Its 45 lines became 5.
+* `delete_place_or_throw` (`src/js/BuiltinsArray.cpp`) names the object it
+  could not change.
+* `JsValue::delete_property` (`src/js/JsValue.cpp`) answers `false` for a
+  primitive string's characters and its `length` before it looks for a cell.
+* `set_refusal_object_name` names a *primitive* by its wrapper's tag, which
+  it could not do before: it fell through to `[object Object]` because a
+  primitive has no cell.
+* Both roads into the read-only-`length` rule (`BuiltinsObject.cpp`, the
+  `[[DefineOwnProperty]]` path and the descriptor-array path) say V8's
+  sentence and name the index.
+
+## The matrix
+
+Measured on Node v22.22.3, each source against both engines.
+
+| case | Node v22.22.3 | before | after |
+| :--- | :--- | :--- | :--- |
+| strict `delete 'ab'[0]` | `Cannot delete property '0' of [object String]` | `true` — no refusal | matches |
+| strict `delete 'ab'.length` | `Cannot delete property 'length' of [object String]` | `true` — no refusal | matches |
+| strict `delete 'ab'[1]` | `Cannot delete property '1' of [object String]` | `true` | matches |
+| strict `delete new String('ab')[0]` | `… '0' of [object String]` | matches | matches |
+| sloppy `delete 'ab'[0]` | `false` | `false` | `false` |
+| `Object.seal([1,2]).pop()` | `Cannot delete property '1' of [object Array]` | `… of object` | matches |
+| `Object.seal([1,2]).shift()` | `… '1' of [object Array]` | `… of object` | matches |
+| `Object.seal([1,2,3]).splice(1,1)` | `… '2' of [object Array]` | `… of object` | matches |
+| `Object.seal({length:1,0:'a'})` + `[].pop.call` | `… '0' of #<Object>` | `… of object` | matches |
+| `defineProperty` at a read-only `length` | `Cannot define property 1, object is not extensible` | `… past a read only length` | matches |
+| `defineProperty` past a read-only `length` | `Cannot define property 5, object is not extensible` | `… past a read only length` | matches |
+| `defineProperty` on a frozen array, new index | `Cannot define property 5, object is not extensible` | `… past a read only length` | matches |
+| `defineProperty` *inside* a read-only `length` | succeeds | succeeds | succeeds |
+| strict `delete` of an own non-configurable property | `… of #<Object>` | matches | matches |
+| strict `delete a[0]`, `delete a.length` | `… of [object Array]` | matches | matches |
+| strict `delete` of a Date's, a RegExp's, a class instance's | `[object Date]`, `[object RegExp]`, `#<C>` | matches | matches |
+| strict `delete` of inherited, getter, `fn.name`, `arguments[0]`, `map.size` | `true` | matches | matches |
+
+`Proxy` is absent from this engine (`ReferenceError: Proxy is not defined`),
+so the proxy case cannot be measured here; it is the same gap 1073 recorded.
+
+## How a read-only length is measured
+
+The boundary is `index >= oldLen`, and it is exactly V8's step 4.a of
+§10.4.2.4: with a read-only length, an index **at** the length and an index
+**past** it are both new elements, and both refuse. An index *inside* the
+length already exists and is definable, which is why the test asks `>=` and
+not `>`:
+
+| `a = [1, 2]`, `length` read-only | Node v22.22.3 |
+| :--- | :--- |
+| `defineProperty(a, '0'\|'1', …)` | succeeds |
+| `defineProperty(a, '2', …)` | `Cannot define property 2, object is not extensible` |
+| `defineProperty(a, '5', …)` | `Cannot define property 5, object is not extensible` |
+
+## Verification
+
+* `make suite SUITE=a_refused_delete_names_its_object` — one suite, passed;
+  on the engine before this change it fails at its first string assertion.
+* `make -j2 asan-suite SUITE=tests/suites/1094-…` — passed, no sanitizer
+  report.
+* `make test` — all 997 suites, 114 cross-origin checks, 0 failures.
+* `make js-conformance` — 1154/1158, unchanged. Everyday probe 90/90.
+* `make verify-bytecode` — 0 failures.
+* test262 at `2e58f87d8350` — 15,453 / 15,686, unchanged.
+
+## What is left
+
+The same 127-sentence list 1073 left still has its other families: `Cannot
+create property X on string X` is the `[[Set]]` road into a primitive string
+and is not a `delete`; `Cannot add property X, object is not extensible` is
+`[[Set]]`'s extensibility sentence, which 1073 got right but which
+`Object.assign`'s own path may still phrase differently. A typed array's
+`@@toStringTag`, and so its name in a refusal, is absent — a separate gap.

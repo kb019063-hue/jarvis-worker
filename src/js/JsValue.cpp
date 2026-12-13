@@ -1362,6 +1362,18 @@ bool JsValue::has_property(const std::string& name) const {
 bool JsValue::delete_property(const std::string& name) {
     // A constructor's `prototype` cannot be deleted, whether it has been made yet or not.
     if (name == "prototype" && function_has_implicit_property(*this, name)) return false;
+    // A *primitive* string has characters that are not configurable, and no
+    // cell to hold them: `delete 'ab'[0]` under `'use strict'` is V8's
+    // "Cannot delete property '0' of [object String]" (Node v22.22.3). This
+    // engine answered `true` — the characters were refused for a *write* by
+    // `is_wrapped_string_index` below, but a primitive never reaches it,
+    // because there is no cell. `length` is not configurable either.
+    if (type == JsType::String) {
+        if (name == "length") return false;
+        size_t index = 0;
+        if (parse_array_index(name, index) && index < string_val.length()) return false;
+        return true;
+    }
     if (JsObject* cell = property_cell()) {
         if (cell->exotic) {
             bool result = true;
@@ -2129,7 +2141,20 @@ std::string set_refusal_object_name(const JsValue& value) {
         return source;
     }
     const JsObject* o = value.object_val.get();
-    if (o == nullptr) return "[object Object]";
+    if (o == nullptr) {
+        // A primitive has no cell, and V8 still names it by its wrapper's tag:
+        // `delete 'ab'[0]` says "[object String]" (Node v22.22.3, finding
+        // 1094). A number and a boolean are the same rule; `null` and
+        // `undefined` have no cell and no tag, and a sentence about one of
+        // them is not written by this engine.
+        switch (value.type) {
+            case JsType::String: return "[object String]";
+            case JsType::Number: return "[object Number]";
+            case JsType::Boolean: return "[object Boolean]";
+            case JsType::Symbol: return "[object Symbol]";
+            default: return "[object Object]";
+        }
+    }
     // An error is described by its own toString, side-effect free: `Error: e`.
     if (o->klass == ObjectClass::Error || o->klass == ObjectClass::DOMException) {
         std::string message;
@@ -2370,6 +2395,10 @@ std::string JsValue::set_refusal_text(const std::string& name, const std::string
                                ? *this
                                : refusal.named;
     return set_failure_message(named, shown, refusal.why);
+}
+
+std::string JsValue::describe_for_refusal() const {
+    return set_refusal_object_name(*this);
 }
 
 std::string JsValue::set_failure_message(const JsValue& named, const std::string& name, SetFailure why) {

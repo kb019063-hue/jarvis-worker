@@ -1,0 +1,49 @@
+# 1090. A host question names the host through its wrappers — and the browser's argument grammar is measured, not derived
+
+[Phase 1090](../phases/1090-host-context-and-host-has-follow-the-browser.md)
+mended the host judgment four times, and every one of them was a shape the
+first reading of the standard got wrong but one probe against Chromium 158
+got right.
+
+**The answer names the host, not the argument.** The crossing gate asks
+whether a compound is *about* the host (`host_question_compound` returns 2,
+`names`). The first cut set `names` only when the argument of the `:host`
+branch *matched* the host's features. Chromium does not ask that: it judges
+the branches, and when the compound answers yes *through* a host question the
+compound names the host — `:not(:host(.x))` on a host without `.x` styles the
+host and crosses for a descendant, where `:not(:host)` (the not unsatisfied
+on the host) and `:not(:host(.c))` (the argument matches, the not refuses)
+style nothing. Whether the argument matched is the *match* answer; whether a
+host question answered is the *naming* answer. They are different booleans,
+and only the second decides the crossing.
+
+**The wrapper falls through, the bare universal does not.** `*:host` refuses
+outright (the watch's seventh take, Phase 1053) — and `*:is(:host)`,
+`*:where(:host)` and `*:not(:not(:host))` style the host and cross. The rule
+is not "a universal beside `:host` refuses"; it is "a universal falls through
+only when a wrapper is present to judge it branch by branch", the same
+branch-by-branch judgment the crossing gate already runs. A real type
+(`x-a:is(:host)`) refuses either way.
+
+**The argument grammar of `:host-context` is one compound, and the spec does
+not say so.** CSS Scoping 1 writes `:host-context( <selector-list> )`, and a
+list-parsing first cut kept `:host-context(.outer, .zz)` and matched it.
+Chromium refuses every list (`:host-context(.outer, .zz)` drops the rule
+whole), every combinator (`.outer .nomatch`) and every `:has()` — the exact
+argument grammar of `:host()`, whose one-compound rule Phase 1018 had already
+measured. The pattern repeats: where the standard offers a grammar wider than
+the browser implements, the watch's page holds the narrower one, and the
+wider one loses rows.
+
+**The walk is flat, not parent-by-parent.** `:host-context` and the
+`:host:has` anchor both cross a shadow boundary upward — a nested host
+answers through the outer host's light chain — so the walk's step is the
+flat-tree parent (shadow root → host → light parent), not the DOM parent;
+the first cut climbed `parent_element` and the `:host:has` candidates never
+saw the host from inside the tree.
+
+None of these was visible on the pages the phase inherited: the probe page
+was written first, Chromium pinned all 18 rows, and the first build agreed on
+15 — the three misses were the light-chain anchor walk, caught by the probe
+before any watch page saw it. The pages say how many; only the probe says
+which truth.

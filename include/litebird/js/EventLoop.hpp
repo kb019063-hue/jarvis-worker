@@ -118,27 +118,24 @@ public:
     /// produces the same result every run. Returns the callbacks executed.
     /// `wall_limit` bounds the real time spent, for callbacks that are slow.
     ///
-    /// Two limits bound work that would otherwise never end. `max_frames` is
-    /// how many animation frames the page gets: once they have run, a
-    /// requestAnimationFrame callback is no longer work, and the loop ends
-    /// when nothing else is due (an endless animation is painted at the frame
-    /// it reached). This is a count, so it is the same on every machine.
-    /// `max_turns_at_once` and `max_spinning` bound work that is always due at
-    /// once -- a chain of zero-delay timeouts, or of MessageChannel slices,
-    /// that never yields. Both must be reached: a page that waits 30 ms by
-    /// asking the clock in a loop of zero-delay timeouts runs tens of
-    /// thousands of turns in a few milliseconds, and a page that waits on a
-    /// slow fetch runs a few turns in hundreds of milliseconds, so a limit of
-    /// either kind alone cuts one of them, and only a page that does both is a
-    /// page that never ends (finding 1049).
+    /// `max_frames` bounds a page that animates: once the page has had that
+    /// many, a requestAnimationFrame callback is no longer work, so an endless
+    /// animation is painted at the frame it reached instead of running to the
+    /// wall limit. It is a count, so it is the same on every machine.
+    ///
+    /// Nothing else is cut here: work that is always due at once -- a chain of
+    /// zero-delay timeouts, a MessageChannel slice -- runs to `max_callbacks`,
+    /// which is the limit `main` already has. A limit below it cannot tell a
+    /// page that never yields from a page that ends slowly: a poll of the
+    /// clock for 300 ms, a `setImmediate` made of a message channel 60,000
+    /// deep, a queue of 25,000 small pieces of work are all pages that end
+    /// (finding 1049).
     ///
     /// The budget is time the loop **skipped** waiting, never time a callback
     /// spent running, so a slow callback cannot eat a page's settle.
     size_t run_until_idle(std::chrono::milliseconds budget, size_t max_callbacks = 100000,
                           std::chrono::milliseconds wall_limit = std::chrono::seconds(10),
-                          std::optional<size_t> max_frames = std::nullopt,
-                          std::optional<size_t> max_turns_at_once = std::nullopt,
-                          std::optional<std::chrono::milliseconds> max_spinning = std::nullopt);
+                          std::optional<size_t> max_frames = std::nullopt);
 
     /// Waits for the next timer: by skipping the clock when `allow_skip` is set
     /// (see run_until_idle), otherwise by sleeping briefly.
@@ -188,6 +185,11 @@ private:
     std::chrono::steady_clock::time_point m_virtual_epoch{std::chrono::steady_clock::now()};
     std::chrono::milliseconds m_clock_skew{0};
     size_t m_animation_frames_run{0};
+    /// The frame a page may not run past, while a settle has a frame budget:
+    /// a turn runs every timer that is due, and a page can have several frame
+    /// callbacks due at once, so the budget has to be held inside the batch
+    /// as well as between turns (finding 1049).
+    std::optional<size_t> m_frame_limit;
 };
 
 } // namespace litebird

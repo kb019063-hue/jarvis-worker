@@ -260,9 +260,9 @@ def self_test() -> int:
         failures.append("a page the wall limit stopped fails the gate")
     if not gate_problems([], 1.5):
         failures.append("a gate over an empty table fails")
-    if engine_end("litebird: the page's callbacks were cut off after 20000 turns and 250 ms of work "
-                  "that was always due at once with more still due") != "cut-off":
-        failures.append("a turn-limit line is read as a page that never yields, not as a wall stop")
+    if engine_end("litebird: the page's callbacks were cut off after 400000 callbacks with more "
+                  "still due (the count a page is given)") != "cut-off":
+        failures.append("a callbacks-cut-off line is read as a page that never yields, not as a wall stop")
     if engine_end("litebird: the page was painted after 1 animation frame(s)") != "cut-off":
         failures.append("a frame-limit line is read as a first frame, not as a wall stop")
     if engine_end("litebird: the event loop was stopped after 10 s of real time") != "wall":

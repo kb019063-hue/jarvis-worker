@@ -2,7 +2,7 @@
 
 ## What was wrong
 
-Three things in the settle, each found after the mend before it.
+Four things in the settle, each found after the mend before it.
 
 **The settle could not end a page that never went quiet.** `litebird` renders
 a page by running its callbacks until it is idle or until a 16 ms *budget* of
@@ -30,6 +30,15 @@ anything. The same mend had moved the timers onto a clock that stood still
 while a script ran, so a 5 ms timer set before 30 ms of slow script ran *after*
 a 1 ms timer set after it: `b1 a5` for the browser's `a5 b1`.
 
+**The third mend took both a count and real time, and still cut finite work.**
+"Never yields" was read as "runs 20,000 turns of work that is always due at once
+*and* takes 250 ms doing it", on the argument that a page polling the clock runs
+many turns and little time while a page waiting on a fetch runs few turns and
+much time. Lander measured it on 41 pages made for the purpose: **11 were lost**,
+every one a page that ends, in the browser and on `main`, in 0.28–2.15 s — and
+worse beside a build (16 lost). A count below `main`'s is a count that cuts a
+page `main` finishes, whatever second condition is put beside it.
+
 ## What changed
 
 1. **The budget is skipped time.** It is charged for the loop time the settle
@@ -50,25 +59,43 @@ a 1 ms timer set after it: `b1 a5` for the browser's `a5 b1`.
    in `run_until_idle`. The paint path gives a page **one** frame; after that a
    frame callback is not pending work, so an endless animation stops keeping
    the loop alive, at the same frame on every machine.
-5. **Work that is always due at once takes both 20,000 turns and 250 ms** to
-   be stopped. A page that waits 30 ms by polling the clock runs tens of
-   thousands of turns in a few milliseconds; a page waiting on a slow fetch
-   runs a few turns in hundreds of milliseconds; a page that ends in either
-   way must not be cut, and only a page that never ends does both. Both of the
-   single limits were tried and each cut a real page: 40,000 turns inside
-   20 ms on the CI runner (a suite's poll of the clock), 250 ms on
-   `verify-worker-terminal-error-safety`'s page (twelve 25 ms fetches in
-   zero-delay timeouts). `--run-script` and `--run-js` pass neither limit and
-   behave as they did.
-6. **The lines on standard error say which limit ended the settle** — the wall
-   limit as before, "the page was painted after N animation frame(s)", or "the
-   callbacks were cut off after 20000 turns and 250 ms of work that was always
-   due at once".
+5. **Nothing is cut below what `main` gives a page.** The count of callbacks a
+   settle may run is `main`'s 100,000 four times over (400,000), and there is
+   no second limit: one number to be stopped by, one line to say so. The
+   tighter cuts tried before this one each lost pages that end — 1,024 turns
+   lost a 1,500-turn chain, 250 ms lost twelve 25 ms fetches, and a pair of
+   20,000 turns and 250 ms lost 11 of Lander's 41 pages, every one of them a
+   page `main` finishes in 0.3–2.2 s: a poll of the clock for 300 or 600 ms by
+   message channel, by `postMessage` or by promise and a zero timeout, a message
+   channel 60,000 or 99,000 deep, a `postMessage` 41,000 deep, and three queues
+   of 25,000 or 60,000 pieces of work. Four times `main`'s count is what those
+   pages need: a poll of the clock for a second runs about 100,000 callbacks
+   here and up to twice that on a slower machine, and a page that never yields
+   is stopped at 400,000 in 0.5–3.5 s.
+6. **The line on standard error says which limit ended the settle** — the wall
+   limit as before, "the page was painted after N animation frame(s)", or
+   "the page's callbacks were cut off after 400,000 callbacks with more still
+   due (the count a page is given)". The count, not a pair of numbers, because
+   the count is what ended the loop, and the previous line said "20000 turns
+   and 250 ms" even when the callbacks' own cap was what stopped it.
    `tools/bench/bench_pages.py` reads them apart: a wall stop is still a page
    that was not opened and gets no ratio; a cut-off gets its ratio and is named
    under the table.
 
 ## What it is worth
+
+**The landing session's 41 newest pages** (`settle3`, `--dump-dom`, Chromium
+158, `main` `5da8354`): `main` and this phase agree on **40 of 41**, and the one
+that differs is mended — `poll-with-a-message-channel-for-300ms-then-a-5ms-timer`
+is `polled late` here, which is the browser's answer, and `polled` on `main` (its
+5 ms timer is beyond the 16 ms budget once the poll has spent it). **None is
+lost**, and no answer varies across four runs. The 11 that the pair of 20,000
+turns and 250 ms lost are all `done` or `done N` again, and five pages `main`
+cuts at its 100,000 callbacks are mended too (`poll-the-clock-with-zero-timeouts`
+for 240, 300 and 600 ms, and the message-channel and `postMessage` polls for
+1,000 ms). The five endless pages still stop early: 0.48 s (zero timeouts),
+2.6–3.0 s (a message channel), 3.1–3.5 s (`postMessage`), 0.01 s (frames,
+interval of 0) — `main` stops the first three at 0.11–0.64 s silently.
 
 **The landing session's 28 new pages** (`settle2`, `--dump-dom`, six runs each,
 Chromium 158, `main` `f5b9dbd`):
@@ -100,10 +127,12 @@ this 19 of 22.
 **The endless shapes.** A page that logs and re-arms a zero-delay timeout
 forever: `main` stops it at the 10 s wall limit (5.6–6.0 s on this machine,
 10.15 s on the one that measured finding 1030); this phase stops it at
-**20,001 turns in 0.66–0.72 s** — the same answer in every run — and says so. A
-page whose animation frame burns 1 ms was already fine on `main` (the frame
-re-arms 15 ms into the future); the one that was not is a frame that outlives
-its interval.
+**400,000 callbacks in 0.48 s** — the same answer in every run — and says so. A
+message channel that never yields stops at the same count in 2.6–3.0 s, a
+`postMessage` chain in 3.1–3.5 s, where `main` cuts all three at its own
+100,000 callbacks in 0.11–0.64 s and says nothing. A page whose animation frame
+burns 1 ms was already fine on `main` (the frame re-arms 15 ms into the
+future); the one that was not is a frame that outlives its interval.
 
 **The pages of `make bench-pages`**, medians of three interleaved runs on this
 tree, Chromium 158.0.0, 800×600:
@@ -123,6 +152,16 @@ four runs). Both `hextris` and `2048` are named under the table as painted at
 their first frame — `2048` always was on `main`, its frame being one inside the
 budget.
 
+**The engine times re-taken on this machine, this head.** `hextris` 355–382 ms
+over four runs, one frame, PNG md5 `77a32c8c…` every run; at the head before
+this one the same four runs gave **430–446 ms, two or three frames and two
+different pictures** — the frame budget was held between turns but not inside
+one, and a turn runs every timer that is due, so a page with two frame callbacks
+due at the same moment got both. The ratios above were taken with Chromium 158
+before this mend, on a machine with a Chromium on it; they are the engine times
+of that table against that Chromium's, and cannot be re-taken here (no
+Chromium).
+
 The honest limit of that 0.29× is unchanged from finding 1030: our Hextris
 frame is the title screen *before* its intro has finished (the wordmark is
 fainter; "Play!" is not drawn), Chromium's is taken after the load event, and
@@ -132,10 +171,13 @@ Chromium's number is mostly its own start-up (warm median 160.2 ms).
 
 A page that animates is timed to its first frame and no further: there is no
 steady-state measurement (frames per second, the cost of one more frame) and no
-flag for a number of frames. The turn-and-time pair is a guess at where an
-endless page should stop: a finite page that needed more than 20,000 turns of
-always-due work *and* 250 ms of it would be cut too, and nothing in the engine
-can tell that page from one that never ends. A picture's `load` before the
+flag for a number of frames. The count of 400,000 is a guess at where an
+endless page should stop, and on a machine twice as slow a page that needs a
+second of real time would still be under it (it runs fewer callbacks, not
+more) — but a page that genuinely needs more than 400,000 callbacks and never
+yields is cut, and nothing in the engine can tell that page from one that never
+ends. The cost of the higher count is the endless pages: 0.5–3.5 s instead of
+`main`'s 0.1–0.6 s. A picture's `load` before the
 budget, a timer beyond the
 budget, and a second frame are still not waited for — on `main` as here. A
 per-stage split (parse, style, layout, paint, PNG) would say where a page's
@@ -154,6 +196,7 @@ reached, the animation not run further: hextris"; three runs write one PNG.
 `make suite SUITE=tests/suites/1049-a-page-that-animates-is-painted-at-its-first-frame.cpp`
 checks the limits and the timer order without an engine: one frame whatever the
 machine, zero-delay work behind that frame kept, a chain of 1,500 turns
-finished, a poll of the clock in zero-delay timeouts finished, an endless chain
-cut at exactly the turn it was given, well before the wall limit, a 100 ms
-timer not run, and `a5 b1`, `b0 a10`, `c a b`.
+finished, a poll of the clock in zero-delay timeouts finished, a queue of
+25,000 pieces of work finished under `main`'s own count, an endless chain
+stopped at the count it was given, well before the wall limit, a 100 ms timer
+not run, and `a5 b1`, `b0 a10`, `c a b`.

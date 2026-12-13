@@ -315,6 +315,7 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
         if (!still_active || !dt.callback) continue;
         if (dt.is_frame) {
             std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_frame_limit && m_animation_frames_run >= *m_frame_limit) continue;
             ++m_animation_frames_run;
         }
         QueuedCallback callback{dt.callback, dt.roots};
@@ -397,9 +398,7 @@ void EventLoop::wait_for_work(bool allow_skip) {
 
 size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_callbacks,
                                  std::chrono::milliseconds wall_limit,
-                                 std::optional<size_t> max_frames,
-                                 std::optional<size_t> max_turns_at_once,
-                                 std::optional<std::chrono::milliseconds> max_spinning) {
+                                 std::optional<size_t> max_frames) {
     // What the budget is charged for: the loop time this call has skipped,
     // and nothing else. Real time a callback spends is not settle time -- a
     // 38 ms frame must not eat the 16 ms a page gets to settle -- which is
@@ -409,8 +408,16 @@ size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_ca
     const auto wall_deadline = std::chrono::steady_clock::now() + wall_limit;
     size_t executed = 0;
     const size_t frames_before = animation_frames_run();
-    size_t turns_at_once = 0;      // turns that ran without the loop waiting at all
-    std::optional<std::chrono::steady_clock::time_point> spinning_since;
+    // The frames this settle is allowed, held inside a turn as well as
+    // between turns: one turn runs every timer that is due, and an animation
+    // can have more than one frame callback due at the same moment.
+    const auto frame_limit_was = m_frame_limit;
+    if (max_frames) m_frame_limit = frames_before + *max_frames;
+    struct FrameLimitGuard {
+        EventLoop* loop;
+        std::optional<size_t> was;
+        ~FrameLimitGuard() { loop->m_frame_limit = was; }
+    } frame_limit_guard{this, frame_limit_was};
     while (executed < max_callbacks && std::chrono::steady_clock::now() < wall_deadline) {
         executed += tick(now());
         // The page has had the frames it was given: a requestAnimationFrame
@@ -423,22 +430,10 @@ size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_ca
         const auto current = now();
         auto wait = time_until_next(current, frames_spent);
         if (!wait) break;
-        if (wait->count() <= 0) {
-            // Work is due at once, and always will be if the page only ever
-            // re-arms itself that way. Both limits must be reached: many
-            // turns is what a page that waits by polling the clock does, and
-            // real time is what a page that waits on a slow fetch does, and
-            // either alone would cut a page that ends. A page that does both
-            // is a page that never ends (finding 1049).
-            if (!spinning_since) spinning_since = std::chrono::steady_clock::now();
-            const bool too_many_turns = max_turns_at_once && ++turns_at_once > *max_turns_at_once;
-            const bool too_long = !max_spinning ||
-                std::chrono::steady_clock::now() - *spinning_since >= *max_spinning;
-            if (too_many_turns && too_long) break;
-            continue;                                    // more work is due right now
-        }
-        turns_at_once = 0;
-        spinning_since.reset();
+        // Work that is due at once runs, in the order it came due; a page
+        // that only ever re-arms itself that way is stopped by max_callbacks,
+        // the same count main gives it, and nothing below it (finding 1049).
+        if (wait->count() <= 0) continue;
         const auto spent = clock_skew() - skew_at_start;
         if (spent + *wait > budget) break;               // the next timer lies beyond the budget
         skip_time(*wait);

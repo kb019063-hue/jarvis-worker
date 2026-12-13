@@ -1,11 +1,10 @@
 // Phase 1049, finding 1049: a page is painted after a counted number of
 // animation frames, and the settle budget is spent only by time the loop
-// skipped waiting, never by time a callback took. Nothing a finite page does
-// is cut: a chain of fifteen hundred turns finishes, and a page that waits for
-// the clock in a loop of zero-delay timeouts finishes too. What stops work
-// that would never yield is two limits, and it takes both of them -- many
-// turns is a page that waits by polling the clock, real time is a page that
-// waits on a slow fetch, and either alone cuts a page that ends.
+// skipped waiting, never by time a callback took. Nothing a page that ends is
+// cut: a chain of fifteen hundred turns finishes, a poll of the clock in
+// zero-delay timeouts finishes, a queue of twenty-five thousand small pieces
+// of work finishes -- all of them below main's own 100,000 callbacks, which is
+// the only count that stops work that never yields.
 TEST(a_page_that_animates_is_painted_at_its_first_frame) {
     using namespace litebird;
     using Clock = std::chrono::steady_clock;
@@ -44,7 +43,7 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         for (int run = 0; run < 3; ++run) {
             const auto began = Clock::now();
             loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                                size_t{1}, std::nullopt);
+                                size_t{1});
             const auto spent = Clock::now() - began;
             seen.push_back(page.js.eval("drawn").to_number());
             assert(spent < std::chrono::milliseconds(500));   // not the 5 s wall limit
@@ -78,7 +77,7 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         </script></body>)HTML");
 
         loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                            size_t{1}, std::nullopt);
+                            size_t{1});
         assert(page.js.eval("log").to_string() == "frame done");
     }
 
@@ -95,7 +94,7 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         loop.set_timeout(again, 0);
         const auto began = Clock::now();
         loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                            std::nullopt, size_t{20000}, std::chrono::milliseconds(250));
+                            std::nullopt);
         assert(seen == 1500);
         assert(!loop.has_pending_tasks());
         assert(Clock::now() - began < std::chrono::seconds(2));
@@ -118,15 +117,34 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         };
         loop.set_timeout(poll, 0);
         loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                            std::nullopt, size_t{20000}, std::chrono::milliseconds(250));
+                            std::nullopt);
         assert(done);
         assert(!loop.has_pending_tasks());
     }
 
-    // A page that never yields is stopped at the turn it was given, long
-    // before the wall limit. The time half of the pair is met at once here (a
-    // limit of zero), so what this holds is the count: the same turn every
-    // run, whatever the machine's clock does.
+    // The same page as the landing session's "setImmediate": a queue of
+    // twenty-five thousand small pieces of work, one a turn. It ends, and the
+    // 100,000 callbacks main gives it are not reached.
+    {
+        EventLoop loop;
+        int seen = 0;
+        long total = 0;
+        std::function<void()> again;
+        again = [&loop, &seen, &total, &again] {
+            for (int i = 0; i < 30; ++i) total += i % 7;
+            if (++seen < 25000) loop.set_timeout(again, 0);
+        };
+        loop.set_timeout(again, 0);
+        const size_t ran = loop.run_until_idle(std::chrono::milliseconds(16), 100000,
+                                               std::chrono::seconds(10), std::nullopt);
+        assert(seen == 25000);
+        assert(ran < 100000);                     // not main's count, so nothing was cut
+        assert(!loop.has_pending_tasks());
+    }
+
+    // A page that never yields is stopped by main's own 100,000 callbacks, and
+    // the count the loop returns says so. Two thousand here, so the test is
+    // quick; the number is the one the host passed.
     {
         EventLoop loop;
         int rounds = 0;
@@ -137,12 +155,13 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         };
         loop.set_timeout(again, 0);
         const auto began = Clock::now();
-        loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(10),
-                            std::nullopt, size_t{2000}, std::chrono::milliseconds(0));
+        const size_t ran = loop.run_until_idle(std::chrono::milliseconds(16), 2000,
+                                               std::chrono::seconds(10), std::nullopt);
         const auto spent = Clock::now() - began;
+        assert(ran >= 2000);                                // the callbacks it was given
         assert(spent < std::chrono::seconds(3));            // not the 10 s wall limit
         assert(loop.has_pending_tasks());                   // it was still running
-        assert(rounds == 2001);                             // the turn it was given, exactly
+        assert(rounds >= 2000);
     }
 
     // The budget is main's: a timer beyond it is not run, so a page that waits
@@ -152,7 +171,7 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         int late = 0;
         loop.set_timeout([&late] { ++late; }, 100);
         loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                            size_t{1}, std::nullopt);
+                            size_t{1});
         assert(late == 0);
         assert(loop.has_pending_tasks());
     }
@@ -168,7 +187,7 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         spin_for(30);
         loop.set_timeout([&order] { order += "b1 "; }, 1);
         loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                            std::nullopt, std::nullopt);
+                            std::nullopt);
         assert(order == "a5 b1 ");
     }
 
@@ -182,7 +201,7 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         spin_for(30);
         loop.set_timeout([&order] { order += "b0 "; }, 0);
         loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                            std::nullopt, std::nullopt);
+                            std::nullopt);
         assert(order == "b0 a10 ");
     }
 
@@ -196,7 +215,7 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         loop.set_timeout([&order] { order += "b "; }, 4);
         loop.set_timeout([&order] { order += "c "; }, 0);
         loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                            std::nullopt, std::nullopt);
+                            std::nullopt);
         assert(order == "c a b ");
     }
 }

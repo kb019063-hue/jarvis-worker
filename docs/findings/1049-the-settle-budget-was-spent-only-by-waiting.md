@@ -60,32 +60,50 @@ apart. The paint path gives a page one animation frame; after that a frame
 callback is not pending work, so an endless animation stops keeping the loop
 alive. This is a count, so it is the same place on every machine.
 
-**What never yields is stopped by two limits, and it takes both.** A page that
-only ever re-arms itself at zero delay still runs, and nothing can tell it from
-a page that waits 30 ms by asking the clock: the first is endless, the second
-is finite, and turn for turn they are the same page. Either limit alone cuts a
-page that ends, which is how the first two attempts at this one went:
+**What never yields costs a count, and every count below `main`'s cut a page
+that ends.** A page that only ever re-arms itself at zero delay still runs, and
+nothing can tell it from a page that waits 300 ms by asking the clock: the first
+is endless, the second is finite, and turn for turn they are the same page. Four
+attempts at where to stop it:
 
-- a **count** (1,024, then 40,000 turns) does not cut a page that waits by
-  polling — but the turns a 30 ms poll takes are the machine's business, and
-  40,000 of them was reached inside 20 ms on the CI runner, cutting a test
-  page that had done nothing wrong;
-- **real time** (250 ms) does not cut a page that polls — but it cut
-  `verify-worker-terminal-error-safety`'s page, which waits on twelve 25 ms
-  fetches in zero-delay timeouts: 300 ms of real time in about thirty turns.
+- a **count** of 1,024 turns cut a 1,500-turn chain; 40,000 turns was reached
+  inside 20 ms on the CI runner and cut a suite's poll of the clock;
+- **real time** of 250 ms cut `verify-worker-terminal-error-safety`'s page,
+  which waits on twelve 25 ms fetches in zero-delay timeouts;
+- **both together** — 20,000 turns *and* 250 ms — spared those and then lost
+  **11 of Lander's 41 pages**, every one a page that ends in the browser and on
+  `main` in 0.28–2.15 s: clock polls for 300 and 600 ms by message channel, by
+  `postMessage` and by promise with a zero timeout; a message channel 60,000 and
+  99,000 turns deep; a `postMessage` 41,000 deep; three queues of 25,000 or
+  60,000 pieces of work. Beside a build, 16 were lost. A second condition does
+  not repair a count that is below `main`'s: the pages it cuts are pages `main`
+  finishes.
 
-So the paint path requires **20,000 turns and 250 ms** of work that is always
-due at once. A page that polls the clock for 30 ms runs the turns and not the
-time; a page waiting on a slow fetch runs the time and not the turns; a page
-that ends in either way is safe on both, and only a page that never ends does
-both. The price is stated: an endless page stops at whichever of the two is
-later, so its picture is not the same on every machine — though on this one it
-lands in the same place (`20,001` turns) every run, the two being close.
+So there is **one count and no second limit**, and it is above `main`'s:
+**400,000 callbacks**, four times what `main` gives a page before it stops the
+loop silently. A poll of the clock for a second runs about 100,000 callbacks
+here, up to twice that on a slower machine; a page that never yields is stopped
+at 400,000 in 0.5–3.5 s. `main`'s own cut is still there, and the difference is
+that ours says so: "the page's callbacks were cut off after 400,000 callbacks
+with more still due (the count a page is given)" — the count, because the count
+is what ended the loop (the line before this one said "20000 turns and 250 ms"
+even when the callbacks' cap was what stopped the page).
 
 Three lines on standard error say which limit ended a settle (wall, frames,
-turns), and `tools/bench/bench_pages.py` reads them apart.
+callbacks), and `tools/bench/bench_pages.py` reads them apart.
 
 ## What it is worth
+
+**The landing session's 41 newest pages** (`settle3`, `--dump-dom`, Chromium 158,
+`main` `5da8354`): **40 of the 41 the same answer as `main`, the one that differs
+mended, none lost, no answer varying across four runs.** The one that differs is
+`poll-with-a-message-channel-for-300ms-then-a-5ms-timer`: `polled late` here,
+which is the browser's answer, and `polled` on `main`, whose 5 ms timer is beyond
+the budget once the poll has spent it. All 11 pages the turn-and-time pair lost
+are `done` or `done N` again, and five more are mended that `main` cuts at its
+100,000 callbacks: the clock polls by zero timeouts for 240, 300 and 600 ms, and
+the message-channel and `postMessage` polls for 1,000 ms. Eight are wrong on both
+and stay wrong on both (see below).
 
 **The landing session's 28 new pages** (`settle2`, `--dump-dom`, six runs each
 with this tree): **25 the same answer as Chromium 158, 3 wrong on both this and
@@ -101,20 +119,23 @@ the 5 ms/1 ms order.
 budget, a second animation frame), and no page whose answer varies between
 runs. As pictures, three runs each: `main` 18 of 22, this 19 of 22.
 
-**The endless page**: a page that logs and re-arms a zero-delay timeout forever
-is cut at **20,001 turns in 0.66–0.72 s** — the same answer in every run — where
+**The endless pages**: a page that logs and re-arms a zero-delay timeout forever
+is cut at **400,000 callbacks in 0.48 s** — the same answer in every run — where
 `main` stops at the 10 s wall limit: 5.6–6.0 s on this machine, 10.15 s on the
-slower one that measured finding 1030.
+slower one that measured finding 1030. A message channel that never yields stops
+at the same count in 2.6–3.0 s and a `postMessage` chain in 3.1–3.5 s, where
+`main` cuts all three at its own 100,000 callbacks in 0.11–0.64 s and says
+nothing.
 
 ## What it does not fix
 
 A picture's `load` before the budget, a 100 ms timer, and a second animation
 frame are still not waited for — on `main` as here. Steady-state animation is
-not measured, and there is no flag that asks for a number of frames. The pair of
-limits is a guess at where an endless page should stop: a finite page that
-needed more than 20,000 turns of always-due work *and* 250 ms of it before it
-ended would be cut too, and nothing in the engine can tell that page from one
-that never ends.
+not measured, and there is no flag that asks for a number of frames. The count
+is a guess at where an endless page should stop: a page that genuinely needs
+more than 400,000 callbacks and never yields is cut, and nothing in the engine
+can tell it from one that never ends. What the higher count costs is the endless
+pages, 0.5–3.5 s where `main` takes 0.1–0.6 s.
 
 ## Reproduce
 
@@ -126,11 +147,12 @@ python3 tools/real_pages/capture.py build/real-pages
 ```
 
 prints "the page was painted after 1 animation frame(s)" and writes one PNG
-(md5 `77a32c8c…`) in about 300 ms; `main` stops the same page at the 10 s wall
-limit. The suite
+(md5 `77a32c8c…`, four runs, one frame) in about 360 ms; `main` stops the same
+page at the 10 s wall limit. The suite
 `tests/suites/1049-a-page-that-animates-is-painted-at-its-first-frame.cpp`
 holds the limits and the timer order without an engine: one frame per run,
 zero-delay work behind that frame kept, a chain of 1,500 turns finished, a poll
-of the clock in zero timeouts finished, an endless chain cut at exactly the
-turn it was given, well before the wall limit, a 100 ms timer not run, `a5 b1`,
-`b0 a10` and `c a b`.
+of the clock in zero timeouts finished, a queue of 25,000 pieces of work
+finished under `main`'s own count, an endless chain stopped at the count it was
+given, well before the wall limit, a 100 ms timer not run, `a5 b1`, `b0 a10` and
+`c a b`.

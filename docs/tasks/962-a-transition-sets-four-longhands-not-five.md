@@ -20,12 +20,34 @@ CSS-wide keywords. It measures 12 healed declaration-list answers and a
 separate browser matrix with no lost answers. See
 [phase 970](../phases/970-transition-behavior.md).
 
-**Still open:** Multi-layer `transition` shorthands remain unsupported, and
-lists of longhands cannot be recomposed into a shorthand. Existing timing-function
-normalization and comprehensive transition grammar are incomplete. `var()`
-resolution is a separate engine-wide task. This only covers CSSOM/computed
-values; it does not implement discrete-property animation. The task remains
-open for those parts rather than claiming all transition behavior works.
+Phase 1065 closes the four parts this row still named
+([phase](../phases/1065-a-transition-shorthand-is-a-list-of-layers.md),
+[finding](../findings/1065-the-transition-read-was-the-text-that-was-written.md)).
+A `transition` is now a list of layers: `transition: width 1s, color 2s` sets
+`transition-property` to `width, color` and the other four to one slot each,
+and a layer may write all five of its parts
+(`all 3s ease-in 1s allow-discrete`). The five longhands recompose into the
+shorthand, so a `transition` written before its longhands reads the longhands'
+values and not the text that was written; the layer count is
+`transition-property`'s and a shorter list is read cyclically against it. The
+two longhands whose computed text is not the text written are normalized —
+a time in seconds (`1500ms` is `1.5s`, and `calc(1s + 500ms)` is `1.5s`) and
+an easing function in its canonical form (`step-start` is
+`steps(1, start)`) — while the specified value keeps what was written. The
+grammar is CSS Transitions 1 §2 throughout, including `none` being refused
+beside another property while `animation-name: none, spin` is still a value.
+Measured on three pages against Chromium 158 and jsdom 31.0.0, 1,549 graded
+answer lines, nothing lost.
+
+**Still open:** `var()` resolution is a separate engine-wide task, and this
+row covers CSSOM and computed values only — it does not implement
+discrete-property animation. `StyleResolver`'s own expansion of a
+page-declared `transition` still reads one layer into its four fields; nothing
+on the three pages reached it, because the computed answers come from
+`DomStyleBindings`, so it is named here rather than claimed. Where the two
+references disagree nothing is claimed: `transition: none, width 1s` is
+refused by Chromium and taken by jsdom, and `linear(0, 1)` computes to
+`linear(0 0%, 1 100%)` in one and stays as written in the other.
 
 ## Files
 

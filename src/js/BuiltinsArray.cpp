@@ -665,7 +665,13 @@ void set_place_or_throw(JsValue object, size_t index, const JsValue& value) {
     // Asked before the write: writing the value a read-only property already
     // holds would store a new entry, and then nothing would look read-only.
     if (read_only_own(object, key) || !object.set_property(key, value)) {
-        js_throw_type_error("Cannot assign to read only property '" + key + "' of object");
+        // The sentence says which refusal it was, and names the array and its
+        // `length` where that is the cause (finding 1073). A read-only place
+        // found before the write has no chain to read afterwards, so it says
+        // what V8 says for it: the same read-only sentence.
+        js_throw_type_error(read_only_own(object, key)
+                                ? object.set_failure_message(object, key, JsValue::SetFailure::NotWritable)
+                                : object.set_refusal_text(key, key));
     }
 }
 
@@ -680,8 +686,32 @@ void delete_place_or_throw(JsValue object, size_t index) {
 void set_length_or_throw(JsValue object, size_t length) {
     if (read_only_own(object, "length") ||
         !object.set_property("length", JsValue::make_number(static_cast<double>(length)))) {
-        js_throw_type_error("Cannot assign to read only property 'length' of object");
+        js_throw_type_error(read_only_own(object, "length")
+                                ? object.set_failure_message(object, "length", JsValue::SetFailure::ReadOnlyLength)
+                                : object.set_refusal_text("length", "length"));
     }
+}
+
+/// Leave `length` where a dense branch leaves the elements.
+///
+/// An array's `length` is its element count until a write makes it an entry
+/// of the property map (Phase 288: `a.length = 5` on `[1]`, which holds no
+/// place past the first). A write at the index that length names grows the
+/// vector up to the entry, and the entry stays beside it: `dense_path` sees
+/// as many elements as the length says and takes the dense branch, which
+/// changes the vector and never writes `length`. `push`, `pop`, `shift` and
+/// `unshift` call this at the end of that branch, for the write the
+/// standard's path makes last, Set(O, "length", n); it leaves no entry
+/// behind when the count is the length again. An array with no named property
+/// at all — nearly every array — answers the first question and nothing is
+/// written.
+void leave_length_as_element_count(const JsValue& array) {
+    const JsObject* cell = array.object_val;
+    if (cell == nullptr || cell->properties.empty() ||
+        cell->properties.find("length") == cell->properties.end()) {
+        return;
+    }
+    set_length_or_throw(array, elements_of(array).size());
 }
 
 /// True when a loop over the places of `object` may visit only the places
@@ -1573,24 +1603,41 @@ void install_array_builtins(JsIntrinsics& realm) {
                 9007199254740991.0) {
                 js_throw_type_error("Invalid array length");
             }
+            // A frozen array is not extensible, and V8 asks that before the
+            // length: `push` on `Object.freeze([1])` says "Cannot add property
+            // 1, object is not extensible", not anything about `length` (Node
+            // v22.22.3, finding 1073). A frozen array never takes the dense
+            // path, so this is the branch that answers for it.
+            if (!args.empty() && array.object_val && array.object_val->frozen) {
+                js_throw_type_error(array.set_failure_message(
+                    array, std::to_string(length), JsValue::SetFailure::NotExtensible));
+            }
             for (size_t i = 0; i < args.size(); ++i) {
                 set_place_or_throw(array, length + i, args[i]);
             }
             set_length_or_throw(array, length + args.size());
             return JsValue::make_number(static_cast<double>(length + args.size()));
         }
-        if (array.object_val->frozen) js_throw_type_error("Cannot add property, object is not extensible");
+        // A frozen array is not extensible, and V8 asks that first: `push` on
+        // `Object.freeze([1])` says "Cannot add property 1, object is not
+        // extensible", not anything about `length` (Node v22.22.3, finding
+        // 1073).
+        if (array.object_val->frozen) {
+            js_throw_type_error(array.set_failure_message(array, std::to_string(array.object_val->array_elements.size()),
+                                                          JsValue::SetFailure::NotExtensible));
+        }
         // The elements go in at the end and the length follows them, so an
         // array whose length cannot be raised takes nothing: `push` on a
-        // frozen length with places to add is the TypeError of the Set that
+        // read-only length with places to add is the TypeError of the Set that
         // `length` refuses (finding 253).
         if (!args.empty() && read_only_own(array, "length")) {
-            js_throw_type_error("Cannot assign to read only property 'length' of object");
+            js_throw_type_error(array.set_failure_message(array, "length", JsValue::SetFailure::ReadOnlyLength));
         }
         auto& elements = elements_of(array);
         const size_t start = elements.size();
         elements.insert(elements.end(), args.begin(), args.end());
         for (size_t i = start; i < elements.size(); ++i) array.clear_array_hole(i);
+        leave_length_as_element_count(array);
         return JsValue::make_number(static_cast<double>(elements.size()));
     });
     js_define_method(ap, "pop", 0, [](Args) {
@@ -1616,6 +1663,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         if (!array.is_array_hole(last_index)) {
             JsValue last = std::move(elements.back());
             elements.pop_back();
+            leave_length_as_element_count(array);
             return last;
         }
         JsValue last = js_array_get(array, last_index);
@@ -1632,6 +1680,7 @@ void install_array_builtins(JsIntrinsics& realm) {
                 }
             }
             elements.pop_back();
+            leave_length_as_element_count(array);
         }
         return last;
     });
@@ -1676,6 +1725,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         if (elements.empty()) return first;       // a getter emptied the array
         elements.erase(elements.begin());
         if (array.object_val->array_holes) array.object_val->array_holes->shift(0, -1);
+        leave_length_as_element_count(array);
         return first;
     });
     js_define_method(ap, "unshift", 1, [](Args args) {
@@ -1723,7 +1773,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         // length cannot grow takes nothing, for the same reason `push` does
         // (finding 253).
         if (!args.empty() && read_only_own(array, "length")) {
-            js_throw_type_error("Cannot assign to read only property 'length' of object");
+            js_throw_type_error(array.set_failure_message(array, "length", JsValue::SetFailure::ReadOnlyLength));
         }
         auto& elements = elements_of(array);
         if (array.object_val->array_holes) {
@@ -1731,6 +1781,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         }
         elements.insert(elements.begin(), args.begin(), args.end());
         for (size_t i = 0; i < args.size(); ++i) array.clear_array_hole(i);
+        leave_length_as_element_count(array);
         return JsValue::make_number(static_cast<double>(elements.size()));
     });
 

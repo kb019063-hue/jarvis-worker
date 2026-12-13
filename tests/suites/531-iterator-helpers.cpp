@@ -173,7 +173,7 @@ TEST(es2025_iterator_from_and_prototype_helpers) {
                 return ok && closed === 14;
             });
 
-            check('take/drop limits including ES2025 Number.MAX_SAFE_INTEGER + 1', () => {
+            check('take/drop limits capped at ES2025 Number.MAX_SAFE_INTEGER (Phase 1088)', () => {
                 var log = [];
                 var src = {
                     __proto__: Iterator.prototype,
@@ -201,8 +201,10 @@ TEST(es2025_iterator_from_and_prototype_helpers) {
                        log.join(',') === 'n0,n1,ret' &&
                        closedZero === 1 && zres.done === true &&
                        dropSrc.drop(1.9).toArray().join(',') === '1,2' &&
-                       [1, 2, 3].values().take(Number.MAX_SAFE_INTEGER + 1).toArray().join(',') === '1,2,3' &&
-                       [1, 2, 3].values().drop(Number.MAX_SAFE_INTEGER + 1).toArray().length === 0 &&
+                       throwsKind(RangeError, () => [1, 2, 3].values().take(Number.MAX_SAFE_INTEGER + 1)) &&
+                       throwsKind(RangeError, () => [1, 2, 3].values().drop(Number.MAX_SAFE_INTEGER + 1)) &&
+                       [1, 2, 3].values().take(Number.MAX_SAFE_INTEGER).toArray().join(',') === '1,2,3' &&
+                       [1, 2, 3].values().drop(Number.MAX_SAFE_INTEGER).toArray().length === 0 &&
                        [1, 2, 3].values().take(-0.5).toArray().length === 0 &&
                        [1, 2, 3].values().drop(-0.5).toArray().join(',') === '1,2,3';
             });

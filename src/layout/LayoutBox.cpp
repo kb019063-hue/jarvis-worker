@@ -3104,14 +3104,15 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
 
     auto text_baseline = [](const ComputedStyle& text_style) {
         const float font_size = text_style.font_size > 0.0f ? text_style.font_size : 16.0f;
-        const auto [ascent, descent] = FontRenderer::instance().em_ascent_descent(
+        // CSS 2.1 section 10.8.1: the baseline sits `ascent + leading / 2`
+        // below the inline box's top, the leading taken from the box's own
+        // used line-height. The fragment's top is moved during line placement
+        // and the painter is handed the same offset, so layout and paint
+        // agree about where the baseline is.
+        return FontRenderer::instance().css_baseline_offset(
             font_size, text_style.font_weight, text_style.font_family,
-            text_style.font_style != FontStyle::Normal);
-        // draw_text positions the face baseline inside its 1.25em ink box. The
-        // fragment's top is moved during line placement; keep that same face
-        // metric here so layout and paint agree about where the baseline is.
-        const float leading = std::max(0.0f, font_size * 1.25f - (ascent + descent));
-        return ascent + leading * 0.5f;
+            text_style.font_style != FontStyle::Normal, 5,
+            text_style.effective_line_height());
     };
 
     auto inline_block_baseline = [](const LayoutBox& box) {

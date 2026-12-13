@@ -6,7 +6,8 @@
 // The test is what a refused call does to the event. A refused argument (the
 // type, the `view` that is not a window, a `keyIdentifier` or a `location` whose
 // conversion throws) leaves the event as it was. A call with no arguments is a
-// TypeError, and a call with one argument sets only the type. A call on an event
+// TypeError, and a call with one argument sets the type and resets the other
+// fields to their defaults. A call on an event
 // that is being dispatched changes nothing. The four boolean positions cannot
 // refuse, so they are not refused here.
 //

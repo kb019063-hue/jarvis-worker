@@ -38,8 +38,10 @@ trial is Lander's, with the same count).
   `KeyboardEvent.prototype` it is a `TypeError`, and nothing changes. On a
   KeyboardEvent (new, from `createEvent`, or one that was dispatched and
   prevented) it works.
-- A call with no arguments is a `TypeError`. A call with one argument sets only
-  the type, and the others take their defaults.
+- A call with no arguments is a `TypeError`. A call with one argument sets the
+  type, and every other field takes its default: `bubbles` and `cancelable`
+  are `false`, `view` is `null`, `location` is `0`, the modifiers are `false`,
+  and `key` stays as it was.
 - The arguments are converted in order: type, `bubbles`, `cancelable`, `view`
   (a `Window` or `null`; anything else is a `TypeError`), `keyIdentifier` (a
   string, which the event does not keep, so its `key` stays as it was),
@@ -115,8 +117,8 @@ are two of Chromium 158's 26 names), and the later commits of the mend.
     `scrollBy` and `scrollTop` leave `scrollY` at 0), so the scrolled cases
     cannot be run here.
   - 6 lines on a `position: sticky` box and 6 on a box nested inside one. The
-    engine parses `sticky`, but treats a sticky box as not a layer, so its
-    `layerX` is taken from the box above it.
+    engine parses `sticky`, but does not make a sticky box a layer; the nested
+    lines also differ by 2px in y, which the sticky ancestor's offset causes.
   - 4 BigInt lines. `10n` is a SyntaxError here; Chromium 158 answers a
     TypeError. `main` has the same SyntaxError.
   - 2 lines on `DragEvent`, which this engine does not have.
@@ -128,8 +130,19 @@ are two of Chromium 158's 26 names), and the later commits of the mend.
   lost line of the kinds Lander named. I have not re-run `main` on the trial
   in this session, so the claim that no line `main` gets right is lost is
   not re-checked here.
-- The checks of "What done means" are listed in the pull request. Those run on
-  this tree (see the next section).
+- The checks of "What done means", run on the merged tree (this branch with
+  `origin/main` as of `5da8354`), all pass:
+  - `make -j2 test`, `conformance`, `url-conformance` (1188/1188),
+    `xml-conformance` (1718/1718), `wpt` (9570/9824 subtests, the Makefile
+    floor), `diff-trees` (1500 pages per mode, 0 differ).
+  - `js-conformance`: 1154/1158, at the CI floor of 1154. `dom-conformance`:
+    678/678, at its floor of 678. Neither floor is lowered.
+  - `diff-xml` (with lxml 6.2.1), and `fuzz` on the sanitizer build
+    (`make asan-build`): no finding.
+  - `tools/ci/check_suites.py` and `tools/ci/check_docs.py --base origin/main`.
+  - The two suites of this phase, `make suite` on each.
+  - `make asan-suite SUITE=…` on the first suite is run after the push, as
+    AGENTS.md says for the sandbox.
 
 ## What is still open
 

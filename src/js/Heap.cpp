@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <limits>
 
 namespace litebird {
 
@@ -22,6 +23,18 @@ std::atomic<uint64_t> g_epoch{0};
     if (static_cast<void*>(static_cast<HeapObject*>(&probe)) != static_cast<void*>(&probe)) std::abort();
     return true;
 }();
+}
+
+void ArrayElements::note_growth(size_t before) {
+    constexpr size_t batch = 256;
+    const size_t previous_batches = before / batch;
+    const size_t current_batches = size() / batch;
+    if (!m_heap || current_batches <= previous_batches) return;
+    const size_t count = current_batches - previous_batches;
+    constexpr size_t bytes_per_batch = batch * sizeof(JsValue);
+    const size_t bytes = count > std::numeric_limits<size_t>::max() / bytes_per_batch
+        ? std::numeric_limits<size_t>::max() : count * bytes_per_batch;
+    m_heap->account_array_growth(m_agent, bytes);
 }
 
 PropertyMap* JsObject::private_map(bool create) {
@@ -133,7 +146,7 @@ Heap& Heap::default_heap() {
 
 JsObject* Heap::allocate_object() {
     std::lock_guard<std::mutex> lock(m_mutex);
-    auto* obj = new JsObject();
+    auto* obj = new JsObject(this, t_agent);
     obj->is_marked = false;
     obj->agent = t_agent;
     obj->next_cell = m_head;
@@ -167,6 +180,25 @@ JsObject* Heap::allocate_object() {
     }
 
     return obj;
+}
+
+void Heap::account_array_growth(uint32_t agent, size_t bytes) {
+    if (m_stress_enabled.load(std::memory_order_relaxed) ||
+        !m_auto_gc_enabled.load(std::memory_order_relaxed)) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_stress_enabled.load(std::memory_order_relaxed) ||
+        !m_auto_gc_enabled.load(std::memory_order_relaxed)) return;
+    AgentAutoState& st = agent_auto_state_locked(agent);
+    if (st.pending) return;
+    const size_t remaining = st.byte_threshold - std::min(st.bytes_since_gc, st.byte_threshold);
+    if (bytes < remaining) {
+        st.bytes_since_gc += bytes;
+        return;
+    }
+    st.bytes_since_gc = st.byte_threshold;
+    st.pending = true;
+    if (agent == 0) m_main_auto_pending.store(true, std::memory_order_release);
+    else m_worker_pending_mask.fetch_or(uint64_t(1) << (agent & 63), std::memory_order_release);
 }
 
 Heap::AgentAutoState& Heap::agent_auto_state_locked(uint32_t agent) {
@@ -208,12 +240,14 @@ void Heap::clear_all_auto_pending_locked() {
     m_worker_pending_mask.store(0, std::memory_order_relaxed);
 }
 
-void Heap::reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive) {
+void Heap::reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive, size_t live_array_bytes) {
     AgentAutoState& st = agent_auto_state_locked(agent);
     if (st.pending) {
         clear_auto_pending_locked(agent, st);
     }
     st.allocs_since_gc = 0;
+    st.bytes_since_gc = 0;
+    st.byte_threshold = std::max(kDefaultAutoGcMinBytes, live_array_bytes);
     const size_t min_threshold = m_auto_min_threshold.load(std::memory_order_relaxed);
     st.threshold = std::max(min_threshold, agent_alive);
 }
@@ -287,6 +321,7 @@ bool Heap::take_gc_stress_request() {
     if (!st || !st->pending) return false;
     clear_auto_pending_locked(agent, *st);
     st->allocs_since_gc = 0;
+    st->bytes_since_gc = 0;
     m_auto_collections.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
@@ -592,6 +627,7 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
     std::vector<void*> dead_scopes;
     std::unordered_map<void*, ScopeInfo> scopes;
     size_t agent_alive = 0;
+    size_t live_array_bytes = 0;
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -717,7 +753,13 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
                 cell->is_marked = false;
                 link = &cell->next_cell;
                 ++alive;
-                if (cell->agent == collecting_agent) ++agent_alive;
+                if (cell->agent == collecting_agent) {
+                    ++agent_alive;
+                    const size_t places = static_cast<JsObject*>(cell)->array_elements.size();
+                    const size_t room = std::numeric_limits<size_t>::max() - live_array_bytes;
+                    live_array_bytes = places > room / sizeof(JsValue)
+                        ? std::numeric_limits<size_t>::max() : live_array_bytes + places * sizeof(JsValue);
+                }
             } else {
                 *link = cell->next_cell;
                 cell->next_cell = nullptr;
@@ -768,7 +810,7 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
     }
     m_stats.bytes_allocated = m_stats.alive_cells * sizeof(JsObject);
     m_stats.collected_cells += collected;
-    reset_auto_gc_after_collect_locked(collecting_agent, agent_alive);
+    reset_auto_gc_after_collect_locked(collecting_agent, agent_alive, live_array_bytes);
     return m_stats;
 }
 

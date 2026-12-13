@@ -165,8 +165,45 @@ public:
     virtual void trace(Heap& heap) { (void)heap; }
 };
 
+// The deque is the array's backing store. Count growth in batches so a dense
+// push loop does not acquire the heap lock once per place; shrinking never
+// subtracts allocation traffic. A request is only served at a safe point.
+class ArrayElements : public std::deque<JsValue> {
+    using Base = std::deque<JsValue>;
+    Heap* m_heap;
+    uint32_t m_agent;
+    void note_growth(size_t before);
+public:
+    explicit ArrayElements(Heap* heap = nullptr, uint32_t agent = 0) : m_heap(heap), m_agent(agent) {}
+    ArrayElements& operator=(const ArrayElements& other) {
+        const size_t before = size();
+        Base::operator=(static_cast<const Base&>(other));
+        note_growth(before);
+        return *this;
+    }
+    void resize(size_t n, const JsValue& value) {
+        const size_t before = size(); Base::resize(n, value); note_growth(before);
+    }
+    template<class Input> void assign(Input first, Input last) {
+        const size_t before = size(); Base::assign(first, last); note_growth(before);
+    }
+    void assign(size_t n, const JsValue& value) {
+        const size_t before = size(); Base::assign(n, value); note_growth(before);
+    }
+    void push_back(const JsValue& value) {
+        const size_t before = size(); Base::push_back(value); note_growth(before);
+    }
+    void push_back(JsValue&& value) {
+        const size_t before = size(); Base::push_back(std::move(value)); note_growth(before);
+    }
+    template<class Input> iterator insert(const_iterator pos, Input first, Input last) {
+        const size_t before = size(); auto result = Base::insert(pos, first, last); note_growth(before); return result;
+    }
+};
+
 class JsObject : public HeapObject {
 public:
+    explicit JsObject(Heap* heap = nullptr, uint32_t owner = 0) : array_elements(heap, owner) {}
     JsObject* prototype{nullptr};
     PropertyMap properties;
 
@@ -200,7 +237,7 @@ public:
     PropertyMap* private_map(bool create = false);
     const PropertyMap* private_map() const { return private_slots.get(); }
     // Deque-backed, so shift() and splice() at the front are not a memmove of the whole array.
-    std::deque<JsValue> array_elements;
+    ArrayElements array_elements;
     /// Which of `array_elements` are holes: an index that was never written,
     /// or was deleted, and so is not an own property of the array at all
     /// (`1 in a` is false, `Object.keys` leaves it out, `forEach` skips it).
@@ -414,6 +451,10 @@ public:
     bool auto_gc_enabled() const { return m_auto_gc_enabled.load(std::memory_order_relaxed); }
     void set_auto_gc_min_threshold(size_t min_cells);
     size_t auto_gc_min_threshold() const { return m_auto_min_threshold.load(std::memory_order_relaxed); }
+    // Called when an array's backing store grows. This only arms the owning
+    // agent's pending flag; it must never collect while a value is half built.
+    void account_array_growth(uint32_t agent, size_t bytes);
+    static constexpr size_t kDefaultAutoGcMinBytes = 16u * 1024u * 1024u;
     uint64_t auto_gc_collections() const { return m_auto_collections.load(std::memory_order_relaxed); }
 
     void register_root(JsValue* val);
@@ -604,13 +645,15 @@ private:
     struct AgentAutoState {
         size_t allocs_since_gc{0};
         size_t threshold{kDefaultAutoGcMinThreshold};
+        size_t bytes_since_gc{0};
+        size_t byte_threshold{kDefaultAutoGcMinBytes};
         bool pending{false};
     };
     AgentAutoState& agent_auto_state_locked(uint32_t agent);
     AgentAutoState* find_agent_auto_state_locked(uint32_t agent);
     void clear_auto_pending_locked(uint32_t agent, AgentAutoState& st);
     void clear_all_auto_pending_locked();
-    void reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive);
+    void reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive, size_t live_array_bytes);
 
     std::atomic<bool> m_auto_gc_enabled{true};
     std::atomic<size_t> m_auto_min_threshold{kDefaultAutoGcMinThreshold};

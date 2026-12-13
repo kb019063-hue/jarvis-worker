@@ -404,6 +404,13 @@ double validate_limit_or_close(const JsValue& underlying, const JsValue& limit_v
         iterator_close_abrupt(underlying);
         js_throw_range_error("Iterator limit must not be negative");
     }
+    // The cap is read off the untruncated number, with Infinity exempt:
+    // 2^53 - 0.5 truncates to MAX_SAFE_INTEGER but Chromium 158 still
+    // refuses it, while take(Infinity) yields everything.
+    if (std::isfinite(num_limit) && num_limit > 9007199254740991.0) {
+        iterator_close_abrupt(underlying);
+        js_throw_range_error("Iterator limit must not exceed MAX_SAFE_INTEGER");
+    }
     return int_limit;
 }
 

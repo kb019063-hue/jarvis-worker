@@ -738,8 +738,6 @@ was when the last watch ended.
 | | | | |
 | **A `calc()` in a declaration is echoed as written where the references write its canonical form** ([task](docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md)) | | | |
 | | | | |
-| **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
-| | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |
@@ -761,14 +759,6 @@ was when the last watch ended.
 | **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) | | | |
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
-| | | | |
-| ~~**An array's far place is lost by the readers that ask `js_array_get`**~~ **Done in Phase 1078** ([phase](docs/phases/1078-an-arrays-far-place-is-read-by-every-reader.md), [finding](docs/findings/1078-a-far-place-was-undefined-to-every-reader-that-asked.md)) ([task](docs/tasks/1051-an-array-s-far-place-is-lost.md)) | | | |
-| | | | |
-| **`push`, `pop`, `shift` and `unshift` leave an array's `length` behind** ([task](docs/tasks/1078-push-pop-shift-and-unshift-leave-an-array-s-length-behind.md)) | | | |
-| | | | |
-| ~~**A sealed array takes a write to a hole**~~ **Done in Phase 1069** ([task](docs/tasks/1051-a-sealed-array-takes-a-write-to-a-hole.md)) | | | |
-| | | | |
-| **A sealed array cannot shrink across an absent tail index** ([task](docs/tasks/1069-a-sealed-array-cannot-shrink-across-a-hole.md)) | | | |
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
@@ -802,6 +792,9 @@ was when the last watch ended.
 | | | | |
 | **The legacy Date year setter exists since Phase 576** ([task](docs/tasks/the-legacy-date-year-setter-exists-since-phase-576.md)) | | | |
 | | | | |
+| | | | |
+| **Annex B's legacy `RegExp` statics and `compile` since Phase 1077** ([task](docs/tasks/1077-the-legacy-regexp-statics-and-compile.md)) | | | |
+| | | | |
 | **Date numeric timezone offsets are range-checked since Phase 569** ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
 | | | | |
 | **Date end-of-day checks every fractional digit since Phase 574** ([task](docs/tasks/date-end-of-day-checks-every-fractional-digit-since-phase.md)) | | | |
@@ -833,6 +826,8 @@ was when the last watch ended.
 | **`Iterator.prototype.windows` and `Iterator.prototype.chunks` exist** ([task](docs/tasks/1013-iterator-windows-and-chunks-exist.md)) | | | |
 | | | | |
 | **`Iterator.prototype[Symbol.dispose]` exists** ([task](docs/tasks/1062-iterator-prototype-symbol-dispose-exists.md)) | | | |
+| | | | |
+| **`take` and `drop` refuse a limit above `MAX_SAFE_INTEGER`** ([task](docs/tasks/1088-take-and-drop-refuse-a-limit-above-max-safe-integer.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
@@ -885,8 +880,6 @@ was when the last watch ended.
 | **Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser** ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
 | | | | |
 | **An image given one dimension does not take the other from its picture: `<img width="30">` of a picture 40 by 20 is 30 by 20 where the browser has 30 by 15; `naturalWidth` and `naturalHeight` are 0; its computed `width` and `height` are `auto`; and a block image with `auto` margins is not centred** ([task](docs/tasks/1026-an-image-given-one-dimension-does-not-take-the-other-from-its-picture.md)) | | | |
-| | | | |
-| **Since Phase 993 a declaration with a backslash before a line break, or at its end, shows as it was written in the computed value: `animation-name: n\⏎one` computes to that text where the browser computes `none`; and a custom property's `!im\70 ortant` is written back with the escape** ([task](docs/tasks/1023-a-backslash-before-a-line-break-shows-in-the-computed-value.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
@@ -950,7 +943,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`getComputedStyle` does not apply a `:host` rule to the host**~~ **Done in Phase 1018** ([phase](docs/phases/1018-getcomputedstyle-applies-a-host-rule-to-the-host.md), [finding](docs/findings/1018-the-host-rule-was-dropped-before-any-cascade-could-see-it.md), the row struck by [#1018](https://github.com/kb019063-hue/jarvis-worker/pull/1018)) ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
 | | | | |
-| **The rest of the host cascade: a child does not inherit from its host, `:host .inner` does not reach the child, `:host-context`, `:is(:host)` and `:where(:host)` match no host, `:host(.a .b)` is kept where the browser drops it** ([task](docs/tasks/1018-the-rest-of-the-host-cascade.md)) | | | |
+| **The rest of the host cascade: `:host-context(…)` matches no host and `:host:has(…)` styles the host where this engine matches nothing, and `&:host` in the tree's sheet drops the rule** (the inheritance and the `:host`-compound reach are Phase 1053: [phase](docs/phases/1053-the-rest-of-the-host-cascade.md), [finding](docs/findings/1053-the-walk-crossed-past-the-host-and-never-asked-the-argument.md)) ([task](docs/tasks/1018-the-rest-of-the-host-cascade.md)) | | | |
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
@@ -958,11 +951,13 @@ was when the last watch ended.
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
-| **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) **CFF/OTTO outlines reach the glyph pipeline (Phase 995)** ([phase](docs/phases/995-cff-otto-webfonts.md), [finding](docs/findings/995-cff-sources-were-never-loaded.md)); CFF 2, CID-keyed CFF and metadata presentation remain open | | | |
+| **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) **CFF/OTTO outlines reach the glyph pipeline (Phase 995)** ([phase](docs/phases/995-cff-otto-webfonts.md), [finding](docs/findings/995-cff-sources-were-never-loaded.md)); **CID-keyed CFF outlines reach the glyph pipeline (Phase 1042)** ([phase](docs/phases/1042-cid-cff-webfonts.md), [finding](docs/findings/1042-cid-sources-were-never-loaded.md)); CFF 2 and metadata presentation remain open | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
 | **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
+| | | | |
+| **A generator's value is a hand-over between two threads: seven times slower on an idle machine than pinned to one core** ([task](docs/tasks/a-generators-value-is-a-hand-over-between-two-threads.md)) | | | |
 | | | | |

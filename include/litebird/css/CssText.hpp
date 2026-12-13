@@ -86,6 +86,86 @@ inline void css_consume_escape(std::string_view text, std::size_t& i, std::strin
     }
 }
 
+// A trailing priority whose identifier contains an escape. The literal bang
+// must be at top level, followed by one identifier token spelling important;
+// comments can separate the bang and token but cannot join two identifiers.
+// Other priorities retain their existing parsers' behavior.
+inline std::size_t css_escaped_important_bang(std::string_view text) {
+    const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; };
+    const auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    auto trivia = [&](std::size_t& i) {
+        while (i < text.size()) {
+            if (space(text[i])) { ++i; continue; }
+            if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+                const auto end = text.find("*/", i + 2);
+                i = end == std::string_view::npos ? text.size() : end + 2;
+                continue;
+            }
+            break;
+        }
+    };
+    std::string blocks;
+    char quote = 0;
+    bool earlier_bang = false;
+    for (std::size_t i = 0; i < text.size();) {
+        char c = text[i];
+        if (c == '\\') {
+            std::string ignored;
+            css_consume_escape(text, i, ignored);
+            continue;
+        }
+        if (quote) { if (c == quote) quote = 0; ++i; continue; }
+        if (c == '"' || c == '\'') { quote = c; ++i; continue; }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') { trivia(i); continue; }
+        if (c == '(' || c == '[' || c == '{') blocks += c == '(' ? ')' : c == '[' ? ']' : '}';
+        else if (!blocks.empty() && c == blocks.back()) blocks.pop_back();
+        else if (c == '!' && blocks.empty()) {
+            const std::size_t bang = i++;
+            trivia(i);
+            std::string ident;
+            bool escaped = false;
+            bool valid = true;
+            while (i < text.size()) {
+                c = text[i];
+                if (c == '\\') {
+                    escaped = true;
+                    ++i;
+                    if (i >= text.size() || text[i] == '\n' || text[i] == '\r' || text[i] == '\f') { valid = false; break; }
+                    if (hex(text[i]) >= 0) {
+                        unsigned code = 0;
+                        int digits = 0;
+                        while (i < text.size() && digits < 6 && hex(text[i]) >= 0) {
+                            code = code * 16 + static_cast<unsigned>(hex(text[i++]));
+                            ++digits;
+                        }
+                        if (i < text.size() && space(text[i])) {
+                            const bool cr = text[i++] == '\r';
+                            if (cr && i < text.size() && text[i] == '\n') ++i;
+                        }
+                        if (code > 0x7f) { valid = false; break; }
+                        ident += static_cast<char>(code);
+                    } else ident += text[i++];
+                } else if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ||
+                           static_cast<unsigned char>(c) >= 0x80) {
+                    ident += c; ++i;
+                } else break;
+            }
+            trivia(i);
+            for (char& ch : ident) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+            if (!earlier_bang && valid && escaped && ident == "important" && i == text.size()) return bang;
+            earlier_bang = true;
+            continue;
+        }
+        ++i;
+    }
+    return std::string_view::npos;
+}
+
 inline bool css_is_ident_char(char c) {
     const auto u = static_cast<unsigned char>(c);
     return std::isalnum(u) || c == '-' || c == '_' || u >= 0x80;
@@ -157,6 +237,48 @@ inline std::string css_decode_escapes(std::string_view text) {
         ++i;
     }
     return out;
+}
+
+// These declaration grammars cannot take an unescaped backslash delimiter
+// before a newline. Strings can contain line continuations and a var() or
+// env() fallback keeps a token stream for later substitution, so neither is
+// rejected here. A final backslash after the background-image keyword `none`
+// makes an identifier other than `none`, not a valid image.
+inline bool css_invalid_name_or_image_escape(std::string_view property, std::string_view text) {
+    if (property != "animation-name" && property != "transition-property" &&
+        property != "counter-reset" && property != "background-image") return false;
+    std::string decoded = css_decode_escapes(text);
+    for (char& c : decoded) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    if (decoded.find("var(") != std::string::npos || decoded.find("env(") != std::string::npos) return false;
+    // Trim the source before decoding: in a closed rule the backslash can
+    // consume the space immediately before `}`, yielding an identifier
+    // `none `, not the keyword `none`.
+    const std::string_view source = css_trim_view(text);
+    if (property == "background-image" && !source.empty() && source.back() == '\\') {
+        std::string prefix = css_decode_escapes(source.substr(0, source.size() - 1));
+        for (char& c : prefix) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (prefix == "none") return true;
+    }
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '\\') {
+            if (!quote && i + 1 < text.size() &&
+                (text[i + 1] == '\n' || text[i + 1] == '\r' || text[i + 1] == '\f')) return true;
+            std::string ignored;
+            css_consume_escape(text, i, ignored);
+        } else if (quote) {
+            if (c == quote) quote = 0;
+            ++i;
+        } else if (c == '"' || c == '\'') {
+            quote = c; ++i;
+        } else if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string_view::npos) break;
+            i = end + 2;
+        } else ++i;
+    }
+    return false;
 }
 
 } // namespace litebird

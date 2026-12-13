@@ -9274,7 +9274,13 @@ std::string computed_transition(Realm& realm, const Element& element, const Bloc
         }
         std::vector<std::string> parts;
         if (name != "all") parts.push_back(name);
-        if (dur != "0s") parts.push_back(dur);
+        // A layer's two times are written in order, and the first is the
+        // duration: a lone `2s` in `opacity 0s linear 2s` would be read back as
+        // the duration and the delay lost, so a zero duration is written when
+        // the delay needs one to stand beside it (the Lander's `trans`: 40
+        // answers, `opacity linear 2s` where both references have
+        // `opacity 0s linear 2s`).
+        if (dur != "0s" || del != "0s") parts.push_back(dur);
         if (tim != "ease") parts.push_back(tim);
         if (del != "0s") parts.push_back(del);
         if (beh != "normal") parts.push_back(beh);

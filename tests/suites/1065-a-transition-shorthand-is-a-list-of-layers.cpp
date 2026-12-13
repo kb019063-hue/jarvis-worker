@@ -176,6 +176,17 @@ TEST(a_transition_shorthand_is_a_list_of_layers) {
                 "transition") == "width 1s, color 2s");
     assert(read("--t: width 1s, color 2s; transition: var(--t)",
                 "transition-delay") == "0s, 0s");
+    // A zero duration is still written when the layer's delay needs one to
+    // stand beside it: `opacity 0s linear 2s` keeps both times, and a lone
+    // `opacity 2s` is still just the duration (the Lander's `trans`: 40
+    // answers, `opacity linear 2s` where both references have
+    // `opacity 0s linear 2s`).
+    assert(read("transition: opacity 0s linear 2s", "transition") == "opacity 0s linear 2s");
+    assert(read("transition: opacity 0s ease 2s", "transition") == "opacity 0s 2s");
+    assert(read("transition: opacity 2s", "transition") == "opacity 2s");
+    assert(read("transition: all 0s ease 2s", "transition") == "0s 2s");
+    assert(read("transition: opacity 0s ease 0s", "transition") == "opacity");
+    assert(read("transition: width 0s ease -250ms", "transition") == "width 0s -0.25s");
     // A `calc()` over times is the time it means.
     assert(read("transition: width calc(1s + 500ms)", "transition-duration") == "1.5s");
     assert(read("transition: width calc(1s + 500ms)", "transition") == "width 1.5s");

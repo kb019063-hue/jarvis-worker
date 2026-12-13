@@ -100,3 +100,25 @@ substitute, then take the shorthand apart. `--t: color 3s; transition:
 var(--t)` computes to `color 3s` with `color` and `3s` beside it, and a
 `var()` that does not resolve still makes the declaration invalid at
 computed-value time, so `transition: var(--t)` alone stays `all`.
+
+## The time that vanished, and what a lost zero means
+
+`transition: opacity 0s linear 2s` computed here to `opacity linear 2s`. Both
+references answer `opacity 0s linear 2s`, and the 40 answers the Lander's
+`trans` page lost were all this one line, over six properties, two easings and
+four ways of writing it.
+
+The mends that came before this one all widened what the computed shorthand
+says — layers, cyclic lists, seconds, `steps()` — and each of them was checked
+against a reference by asking whether the text was equal. This one is the
+first where the text was *shorter* and the shorter text was still a value of
+the grammar, which is how it got past me: `opacity linear 2s` parses, so
+nothing refused it, and a reader comparing only for equality would have had to
+be looking at exactly this case.
+
+That is the thing worth keeping. In a grammar where a time list is positional
+and optional after the first, eliding a default is not a two-sided
+simplification: `0s 2s` and `2s` are durations-and-delays in one reading and
+duration-and-nothing in the other. A default may only be dropped when its
+absence cannot be read as something else — and here the delay's presence is
+precisely what makes the duration's absence ambiguous.

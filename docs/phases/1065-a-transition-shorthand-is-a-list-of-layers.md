@@ -129,3 +129,29 @@ are all in the Lander's own "still wrong, on `main` too, none of it a loss"
 list: the `linear()` easings and a `cubic-bezier()` with odd spacing, the
 refused `none, all` and `width, none`, a negative duration, the `animation`
 shorthand, and the specified-value faults of `cssText`.
+
+## A zero duration that a delay needs
+
+The Lander's `trans` neighbour (6,913 answers over six properties, four
+durations, four easings, three delays and four declaration/`var()` doors)
+found 40 lost answers of one family: `transition: opacity 0s linear 2s`
+computed to `opacity linear 2s` here where both references answer
+`opacity 0s linear 2s`.
+
+The elision rule was written for the common layer, where a `0s` duration, an
+`ease` and a `0s` delay can all go. But a layer's two times are written in
+order and the first is the duration: with the delay written and the duration
+gone, `opacity linear 2s` is a transition of two seconds with no delay — a
+different transition, not a shorter way of writing the same one. So the
+duration is written whenever the delay is: the rule is `dur != "0s" ||
+del != "0s"`, not `dur != "0s"`.
+
+What it costs to be wrong here is not cosmetic, which is why the note is this
+long: the answer is read back by a parser, and the parse changes meaning.
+
+`trans` now reads 6,913 lines with **0 differing from Chromium 158 at all** —
+`main` differs on 2,032, all of them mended — and 0 of the 40 lost. A page of
+91 neighbouring cases (`0s` alone, `0s` with `0s`, `0s` with a negative delay,
+`all`/`none`/`--tone`, several layers, a longhand afterwards, `allow-discrete`)
+is 0 differing and 24 mended. My earlier three pages and the Lander's first
+`tr` are all still LOST 0, and `t3` improved from 34 differing to 1.

@@ -8,11 +8,17 @@ read the field. A reviver that ignores its third argument, the common
 `(key, value) => value`, paid for every copy.
 
 `ParsedSource::text` is now a `std::string_view` into `JsonParser::m_text`,
-the `std::string` that `JSON.parse` built from its argument. The string is
-built once, in `internalize`, by `JsValue::make_string` — which already takes
-a `std::string_view` — and only for a value whose `source` is read. The root's
-record is copied into the map as `sources[SourceKey{id, ""}]` and points at
-the same buffer.
+the `std::string` that `JSON.parse` built from its argument. The parse itself
+no longer copies: the map keeps a span, and `internalize` makes the single
+string — `JsValue::make_string(source->text)` — for every value that carries a
+source, immediately before it calls the reviver. The root's record is copied
+into the map as `sources[SourceKey{id, ""}]` and points at the same buffer.
+
+That is one copy where the old code made two: `parse_value` used to build a
+`std::string` for `ParsedSource::text` (retained in the map for the walk), and
+`internalize` then built a second one for the JS string. The span removes the
+first; the walk's copy remains, so a reviver that ignores `source` still pays
+one string per primitive — it no longer pays two.
 
 Lifetime is not a question: `m_text` refers to the argument's `text`, a local
 of `JSON.parse` that outlives the whole call; `take_sources()` moves the map
@@ -34,15 +40,25 @@ over a 50,000-element array of 44-character strings. Peak RSS is the child's
 | `main` | 0.377 s | 66.4 MB |
 | this branch | 0.367 s | 62.6 MB |
 
-The saving is the 50,000 copies the reviver never read; the map's nodes also
-shrink, because a `std::string` (32 bytes) becomes a `std::string_view` (16).
-Wall time is within run-to-run noise: this is a memory change, not a claimed
-speed-up. A reviver that reads `source` for every value still materialises one
-string per value, just later; that case is not improved.
+The saving is one copy per value — the parser-side one — plus the map's
+records, which shrink because a `std::string` (32 bytes) becomes a
+`std::string_view` (16). The walk still makes its own string for every value
+that carries a source, whether or not the reviver reads it; that is why the
+reduction appears in both reviver modes. Wall time is within run-to-run noise:
+this is a memory change, not a claimed speed-up. A reviver that reads `source`
+for every value still pays one string per value in the walk; what it no longer
+pays is the second, parser-side copy, so its peak RSS falls too.
 
 On the same machine, a 100,000-element array of numbers with a reviver that
 ignores `source` measured 75.4–75.8 MB on `main` and 74.0–74.2 MB here: the
 strings are short, so only the map's node size changes.
+
+The landing session reproduced the reduction independently on 13 December
+with three alternating samples of 50,000 values: 57,016–57,080 KiB on `main`
+against 53,232–53,492 KiB here with the reviver ignoring `source`, and
+57,076–57,140 KiB against 53,280–53,432 KiB with it reading every source.
+Its page also measured 181 source/lifetime readings against Chromium 158 with
+0 lost; its trial confirmed the mechanism caveat Junco raised in #1104.
 
 ## Verification
 

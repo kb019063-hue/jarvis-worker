@@ -3,9 +3,10 @@
 // With a callable reviver the parser used to build a `std::string` for every
 // primitive it read, whether or not the reviver ever looked at
 // `context.source`. It now records a `std::string_view` into the text it was
-// given and builds the string once, in `internalize`, for a value whose source
-// is actually read. Nothing observable changes: the text is the value's own
-// spelling, byte for byte. Every expectation below is Node v22.22.3's, and
+// given; the single string a reviver can see is still built in `internalize`,
+// for every value that carries a source, immediately before the reviver is
+// called. Nothing observable changes: the text is the value's own spelling,
+// byte for byte. Every expectation below is Node v22.22.3's, and
 // the suite is expected to pass on the old implementation too — it guards the
 // result of the change, not its mechanism.
 

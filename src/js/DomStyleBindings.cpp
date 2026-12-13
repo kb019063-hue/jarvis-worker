@@ -3673,7 +3673,12 @@ bool background_layer(const std::string& layer, bool allow_color,
                       std::vector<std::pair<std::string, std::string>>& out) {
     const std::vector<std::string> parts = split_components(layer);
     if (parts.empty()) return false;
-    std::string img = "none", pos = "0% 0%", size = "auto", rep = "repeat", att = "scroll";
+    // A position the layer does not declare is *not* part of what the
+    // declaration says. Seeding `0% 0%` wrote a position the author never
+    // gave, so `background: none, none red` read `0% 0%, 0% 0%` from the
+    // declaration where Chromium 158 and main read the empty string (Junco's
+    // `bg` page, 13 December). The computed value fills the missing ones in.
+    std::string img = "none", pos, size = "auto", rep = "repeat", att = "scroll";
     std::string orig = "padding-box", clip = "border-box", color = "transparent";
     std::vector<std::string> pos_tokens, size_tokens;
     bool after_slash = false, seen_img = false, seen_rep = false, seen_att = false, seen_color = false;
@@ -4188,13 +4193,19 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
                                              "background-origin", "background-clip"};
         for (const char* list_name : kLists) {
             std::string joined;
+            std::size_t written = 0;
             for (const auto& layer : parsed) {
                 for (const auto& [longhand, longhand_value] : layer) {
                     if (longhand != list_name) continue;
                     if (!joined.empty()) joined += ", ";
                     joined += longhand_value;
+                    ++written;
                 }
             }
+            // A list no layer declared stays unwritten: the declaration does
+            // not mention it, so it is not an empty entry but no entry, and
+            // the computed value supplies it.
+            if (written == 0) continue;
             out.emplace_back(list_name, joined);
         }
         out.emplace_back("background-color", parsed.back().back().second);
@@ -4512,12 +4523,21 @@ public:
             lists.reserve(7);
             for (std::size_t i = 0; i < 7; ++i) {
                 lists.push_back(split_top_level_commas(values[i]));
-                if (lists.back().empty()) return std::string();
+                // A list the declaration does not mention at all is no entry,
+                // not an empty one: `background: none, none red` writes no
+                // `background-position`, and the read must not invent one. A
+                // list that came back as a single empty entry is that same
+                // absence written out.
+                // The image list is never "absent": with no image the string is
+                // empty, and the layer is still one layer holding `none`.
+                if (i > 0 && lists.back().size() == 1 && lists.back().front().empty()) lists.back().clear();
             }
-            std::size_t layers = lists[0].size();
-            for (const auto& list : lists) {
-                if (list.size() > layers) layers = list.size();
-            }
+            // The layers are the images: a layer carries exactly one image
+            // (CSS Backgrounds 3 §2.10.1). Longer lists than the images are cut
+            // below; shorter ones repeat across the layers, the way the cascade
+            // cycles them.
+            const std::size_t layers = lists[0].size();
+            if (layers == 0) return std::string();
             // The text must read back as the same longhands. A layer carries
             // exactly one image, so a shorthand with more layers than images
             // re-parses with an invented `none` image on every image-less
@@ -4525,13 +4545,25 @@ public:
             // come back as `none, none` and the block would think the element
             // had two layers (finding 1000's send-back). Per-longhand output
             // is the honest answer for those.
-            if (lists[0].size() != layers) return std::string();
+            // A layer with no image would re-parse with an invented `none` on
+            // every image-less layer, so a shorthand with fewer images than
+            // layers has no honest single text here -- that is the case of a
+            // list cut down to one image by `setProperty`, whose sibling lists
+            // still hold two entries (Phase 1000's send-back).
+            if (lists[0].size() < layers) return std::string();
+            // The text also re-parses to one layer per image, so every sibling
+            // list must hold the same number of entries as the images: text
+            // with more entries would lose them, and fewer would be invented.
+            for (std::size_t i = 1; i < 7; ++i) {
+                if (!lists[i].empty() && lists[i].size() > lists[0].size()) return std::string();
+            }
             // A list shorter than the layer count repeats, the way the cascade
             // cycles it; the colour is the one component that is not a list.
             const auto at = [&](std::size_t list, std::size_t layer) {
                 const auto& parts = lists[list];
                 return parts.empty() ? std::string() : parts[layer % parts.size()];
             };
+            const auto has = [&](std::size_t list) { return !lists[list].empty(); };
             std::vector<std::string> layers_text;
             for (std::size_t layer = 0; layer < layers; ++layer) {
                 std::vector<std::string> parts;
@@ -4542,11 +4574,21 @@ public:
                 const std::string attachment = at(4, layer);
                 const std::string origin = at(5, layer);
                 const std::string clip = at(6, layer);
-                if (image != "none") parts.push_back(image);
-                if (position != "0% 0%" || size != "auto") {
+                // A layer is exactly one image (CSS Backgrounds 3 §2.10.1), and
+                // an image left out of the text would be read as belonging to
+                // the layer before it: `background: none, none red` came back as
+                // one layer holding `red` (Junco's `bg` page, 13 December). So a
+                // layer whose image is `none` says so.
+                const bool layer_has_no_image = image == "none";
+                if (!layer_has_no_image) parts.push_back(image);
+                if (has(1) && !position.empty() && (position != "0% 0%" || size != "auto")) {
                     std::string pos = position;
                     if (size != "auto") pos += " / " + size;
                     parts.push_back(pos);
+                } else if (!has(1) && has(2) && size != "auto") {
+                    // A size without a position: the position is `0% 0%`, the
+                    // grammar's own default, and a slash needs one written.
+                    parts.push_back("0% 0% / " + size);
                 }
                 if (repeat != "repeat") parts.push_back(repeat);
                 if (attachment != "scroll") parts.push_back(attachment);
@@ -4563,7 +4605,21 @@ public:
                 }
                 // A layer of nothing but its initial values still needs *some*
                 // text, or the layer would vanish from the list.
-                layers_text.push_back(one.empty() ? "none" : one);
+                // A layer whose image is `none` writes it when the text would
+                // otherwise be read as one layer fewer: a layer of nothing but
+                // its initial values, or a layer whose only text is the colour
+                // (`background: none, none red` -> `none, none red`, not
+                // `none, red`). With a position or a size of its own the layer
+                // already says it stands alone, and `none` is left out
+                // (Chromium 158: `background: none right bottom` reads
+                // `right bottom`).
+                // A lone layer needs no `none`: `background: red` reads `red`,
+                // not `none red` (Chromium 158). The `none` is only what keeps
+                // two layers from merging into one.
+                const bool only_colour = layers > 1 && one == values[7] && layer + 1 == layers;
+                if (one.empty()) one = "none";
+                else if (layer_has_no_image && only_colour) one = "none " + one;
+                layers_text.push_back(one);
             }
             std::string out;
             for (const auto& one : layers_text) {
@@ -5453,6 +5509,8 @@ private:
 // The composition of a computed `background`; defined below, after
 // `computed_longhand` and the helpers it reads.
 std::string computed_background(Realm& realm, const Element& element, const Block& block, int depth);
+std::string computed_longhand(Realm& realm, const Element& element, const Block& block,
+                              const std::string& name, int depth);
 
 // ---------------------------------------------------------------------------
 // Parsing declarations
@@ -9610,6 +9668,20 @@ std::string background_list_for_images(const std::string& values, const std::str
     return cut == values.size() ? values : values.substr(0, cut);
 }
 
+// How many layers a `background` declaration has (CSS Backgrounds 3 §2.10.1:
+// "the number of layers is the number of images"). It is the number of entries
+// the *specified* `background-image` was written with, not of the computed
+// value: a computed `none, none` collapses to `none`, so counting that made
+// `background: red` + `background-image: none, none` serialize one layer and
+// lose the second explicit `none` (Junco's `bg` page, 13 December). A list
+// written with fewer entries than there are layers repeats across them.
+std::size_t background_layer_count(Realm& realm, const Element& element, const Block& block, int depth) {
+    const std::string text = computed_longhand(realm, element, block, "background-image", depth);
+    const std::vector<std::string> entries = text.empty() ? std::vector<std::string>()
+                                                          : split_top_level_commas(text);
+    return entries.empty() ? 1 : entries.size();
+}
+
 std::string resolved(Realm& realm, const Element& subject, const Element& from, const Block& block,
                      const std::string& name, const std::string& value, int depth) {
     // What a calculation may need from the tree, built at most once per
@@ -9647,7 +9719,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // value. `background-position: left top, right bottom` with one image
         // answers `0% 0%`, not the raw `left top` (finding 1000's send-back).
         const std::string cut = background_list_for_images(
-            value, computed_value(realm, subject, block, "background-image", depth + 1), ", ");
+            value, computed_longhand(realm, subject, block, "background-image", depth + 1), ", ");
         if (cut.find(',') == std::string::npos && cut != value) {
             return resolved(realm, subject, from, block, name, cut, depth + 1);
         }
@@ -9744,6 +9816,14 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
                                           ", ");
     }
     if (name == "background-position") {
+        // A background layer always has a position: the declaration may leave
+        // it out (`background: none, none red`), and the computed value is then
+        // the initial one on every layer, which is what Chromium 158 answers
+        // (Junco's `bg` page, 13 December). Only the *specified* value is empty.
+        if (value.empty()) {
+            const std::size_t layers = background_layer_count(realm, subject, block, depth);
+            return join_strings(std::vector<std::string>(layers, "0% 0%"), ", ");
+        }
         // A position computes its keywords to percentages (CSS Backgrounds 3
         // §2.4): `center` is `50% 50%`, `right 10px` is `100% 10px`, `bottom`
         // is `50% 100%`. A length keeps its own text, and a four-part position
@@ -11552,7 +11632,12 @@ std::string computed_background(Realm& realm, const Element& element, const Bloc
 
     const std::vector<std::string> images = split_top_level_commas(images_text);
     if (images.empty()) return std::string();
-    const std::size_t layers = images.size();
+    // The number of layers is the number of *images the declaration wrote*,
+    // which is not the number the computed `background-image` shows: a
+    // computed `none, none` is `none`, and taking that for one layer dropped
+    // the second explicit `none` from `background: none, none red` (Junco's
+    // `bg` page, 13 December). The last computed image is the bottom layer's.
+    const std::size_t layers = background_layer_count(realm, element, block, depth);
     const auto at = [](const std::string& list, std::size_t index) -> std::string {
         const std::vector<std::string> entries = split_top_level_commas(list);
         if (entries.empty()) return std::string();
@@ -11562,13 +11647,19 @@ std::string computed_background(Realm& realm, const Element& element, const Bloc
     std::string out;
     for (std::size_t index = 0; index < layers; ++index) {
         const bool bottom = index + 1 == layers;
-        const std::string image = canonicalize_css_value("background-image", trim(images[index]));
-        const std::string position = at(positions, index);
-        const std::string size = at(sizes, index);
-        const std::string repeat = at(repeats, index);
-        const std::string attachment = at(attachments, index);
-        const std::string origin = at(origins, index);
-        const std::string clip = at(clips, index);
+        const std::string image = canonicalize_css_value("background-image", trim(at(images_text, index)));
+        // A computed shorthand writes every layer in full, so a component the
+        // declaration left out is its initial value, not nothing: `background:
+        // none, none red` computes `0% 0% / auto` on both layers, which is what
+        // Chromium 158 answers, where refusing the empty position answered the
+        // whole `background` with the empty string (Junco's `bg` page,
+        // 13 December).
+        const std::string position = at(positions, index).empty() ? "0% 0%" : at(positions, index);
+        const std::string size = at(sizes, index).empty() ? "auto" : at(sizes, index);
+        const std::string repeat = at(repeats, index).empty() ? "repeat" : at(repeats, index);
+        const std::string attachment = at(attachments, index).empty() ? "scroll" : at(attachments, index);
+        const std::string origin = at(origins, index).empty() ? "padding-box" : at(origins, index);
+        const std::string clip = at(clips, index).empty() ? "border-box" : at(clips, index);
         if (image.empty() || position.empty() || size.empty() || repeat.empty() ||
             attachment.empty() || origin.empty() || clip.empty()) {
             return std::string();

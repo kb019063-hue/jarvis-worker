@@ -73,6 +73,13 @@ public:
     /// them, and what a page that features a rule and then writes it relies on.
     static bool supports_condition(std::string_view condition);
 
+    /// `CSS.supports(property, value)`: one declaration, read as a declaration
+    /// and not as a condition -- what the text leaves open is closed by the end
+    /// of the input (CSS Syntax 3 §4.3.9), so `CSS.supports('--x', 'calc[1px')`
+    /// is true, as Chromium 158 has it, where the condition form of the same
+    /// text is false.
+    static bool supports_declaration_text(std::string_view decl);
+
 private:
     explicit CssParser(std::string_view css);
     StyleSheet parse_stylesheet();

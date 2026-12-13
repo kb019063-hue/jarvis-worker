@@ -575,3 +575,55 @@ What was wrong, made one rule at a time:
 `Broken` refuses it, and `None` leaves the question to the property's grammar
 -- which is why `font-family: a)b` is still kept and `width: calc((1px + 2px)
 * 2` is still a length.
+
+## 11. The eighth review, 13 December 2026
+
+The `var` page of the seventh review holds at the eighth (1,769 / 383 / 0),
+and the review's new neighbour `near` — 624 cases, 3,745 answers of which
+1,248 are feature queries set aside, so 2,497 graded — lost 74 of its answers
+at the seventh review's head. This head loses none:
+
+```text
+near: 2497 lines; differ from the browser: main 858, with it 294; mended 564, LOST 0
+var:  1769 lines; differ from the browser: main 533, with it 72;  mended 461, LOST 0
+sup3: 15361 lines; differ from the browser: main 3608, with it 3548; mended 60,  LOST 0
+eofc: 8142 lines; differ from the browser: main 2009, with it 2009; mended 0,   LOST 0
+eof2: 20035 lines; differ from the browser: main 6075, with it 5624; mended 451, LOST 0
+eof3: 17157 lines; differ from the browser: main 7464, with it 6723; mended 741, LOST 0
+```
+
+(`main` here is `5da8354b`; the review's own lines were `89bd0c6` with the
+same `main` figures, 858 and 533. `sup3` is regenerated with the 480 names this
+sandbox's Chromium enumerates, `eof3` from the repository's
+`tools/computed/calc_eof_landing_probe.py`, so their line counts differ from
+the review's pages.)
+
+What the 74 were, and the rule each one became:
+
+- **A `{...}` block inside a fallback is a token of the fallback, not a
+  closer.** `var(--x, {red})` was dropped because the scan read any `}` as the
+  end of the declaration; it now counts braces, and a `}` that nothing opens
+  still ends the declaration (`#t { width: var(--u, 3px }` declares nothing).
+- **An `env()` argument holds no substitution.** `color: env(var(--x))` was
+  kept; it is refused now, as Chromium 158 refuses it — `env()`'s argument is an
+  environment variable and its fallback, and a `var()` there is no var-function.
+- **The end of the input closes a `var(` left open.** `setProperty('color',
+  'var(--x, var(--y)')` and `var(--x,` are kept by the browser through the
+  setter (and refused by a rule, whose value carries the sheet's `}` after the
+  name); the computed value follows too — `margin-left: var(--n` with no `--n`
+  is 0px, `var(--n, 5px` is 5px — which the style attribute, `insertRule` and
+  the sheet that ends in it now read like `setProperty`.
+- **A `!` inside a block still open is part of the value**, and a
+  `<declaration-value>` holds no top-level `!` or `;`: `var(--u, 3px
+  !important` declares nothing, in the rule, the setter and the layout alike.
+- **What a sheet leaves in an open function is no part of the value.** A `}`
+  with nothing open, or a `;`, inside a `var(` that never closes makes the
+  declaration invalid, which is what Chromium answers for `--x: var(--u, 3px }`
+  (and what the computed `--x` reads: `""`).
+- **`CSS.supports(property, value)` reads one declaration, the condition form
+  reads a condition.** What the text leaves open is closed by the end of the
+  input through the setter and the two-argument query
+  (`CSS.supports('--x', 'calc[1px')` is true), while the condition form refuses
+  a `[` or `{` left open (`(--x: calc[1px)` is false) and allows a `(` left open
+  (`(--x: var(--u)` is true). Both doors ask the same declaration parser and
+  differ only in what the outside of the text closes.

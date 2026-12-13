@@ -6133,35 +6133,44 @@ std::string StyleResolver::resolve_var_functions(
         }
         result.append(value, pos, var_pos - pos);
         const std::size_t content_start = var_pos + 4;
-        const std::size_t content_end = closes_at[var_pos + 3];
+        std::size_t content_end = closes_at[var_pos + 3];
+        // A `<declaration-value>` holds no top-level `!` (CSS Syntax 3 §5.4.6),
+        // so a var-function whose name or fallback carries one is invalid:
+        // `#t { width: var(--u, 3px !important` declares nothing, and the
+        // layout must not read `--u` out of it.
+        {
+            char quote_in_var = '\0';
+            for (std::size_t i = content_start; i < (content_end == kNotClosed ? value.size() : content_end); ++i) {
+                const char d = value[i];
+                if (quote_in_var) {
+                    if (d == '\\' && i + 1 < value.size()) ++i;
+                    else if (d == quote_in_var) quote_in_var = '\0';
+                    continue;
+                }
+                if (d == '\'' || d == '"') { quote_in_var = d; continue; }
+                if (d == '!') return std::string();
+            }
+        }
         if (content_end == kNotClosed) {
-            // The end of the input closes it (CSS Syntax 3 §4.3.9): a `var(`
-            // that is the whole value, holding a name and nothing else, is a
-            // var-function all the same. It stands for what the name holds --
-            // and for nothing, invalid at computed-value time, when the name
-            // holds nothing, which is Chromium 158's answer for
-            // `margin-left: var(--n` with no `--n` (0px).
-            const std::string bare_name = trimmed(value, content_start, value.size());
-            bool bare = trimmed(value, 0, var_pos).empty() && bare_name.size() > 2 &&
-                        bare_name.compare(0, 2, "--") == 0;
-            for (std::size_t b = bare ? 2 : bare_name.size(); bare && b < bare_name.size(); ++b) {
-                const char d = bare_name[b];
-                const bool name_char = (d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || (d >= '0' && d <= '9') ||
-                                       d == '-' || d == '_' || static_cast<unsigned char>(d) >= 0x80;
-                if (!name_char) bare = false;
+            // The end of the input closes it (CSS Syntax 3 §4.3.9): the name
+            // and the fallback after a comma are read as written, so
+            // `margin-left: var(--n` with no `--n` is invalid at computed-value
+            // time (0px, Chromium 158's answer) and `var(--n, 5px` is 5px.
+            // What a sheet leaves in it is no part of the value, though: a `}`
+            // that nothing opens, or a `;`, ends the declaration, and a
+            // var-function holding one is invalid (`#t { width: var(--u, 3px }`
+            // declares nothing, as Chromium 158 has it).
+            int braces = 0;
+            for (std::size_t i = content_start; i < value.size(); ++i) {
+                if (value[i] == '{') ++braces;
+                else if (value[i] == '}') {
+                    if (braces == 0) return std::string();
+                    --braces;
+                } else if (value[i] == ';') {
+                    return std::string();
+                }
             }
-            if (bare) {
-                auto bare_it = custom_props.find(bare_name);
-                if (bare_it != custom_props.end())
-                    result += resolve_var_functions(bare_it->second, custom_props, depth + 1);
-                pos = value.size();
-                break;
-            }
-            // Otherwise the text stays, and a var( inside it may still be a
-            // complete one.
-            result.append("var(");
-            pos = content_start;
-            continue;
+            content_end = value.size();
         }
 
         // The name ends at the first comma that is not inside parentheses;
@@ -6185,7 +6194,8 @@ std::string StyleResolver::resolve_var_functions(
         } else if (has_fallback) {
             result += resolve_var_functions(trimmed(value, comma + 1, content_end), custom_props, depth + 1);
         }
-        pos = content_end + 1;
+        // One past the close -- or the end, when the input closed it.
+        pos = content_end + 1 <= value.size() ? content_end + 1 : value.size();
     }
     return result;
 }

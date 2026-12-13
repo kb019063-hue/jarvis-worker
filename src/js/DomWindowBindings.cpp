@@ -197,7 +197,7 @@ JsValue css_namespace(Realm& realm) {
         // to every condition, so a page that features a rule and then writes it
         // took the branch the engine would not apply.
         if (args.size() >= 2) {
-            return boolean(CssParser::supports_condition(to_str(args[0]) + ": " + to_str(args[1])));
+            return boolean(CssParser::supports_declaration_text(to_str(args[0]) + ": " + to_str(args[1])));
         }
         return boolean(CssParser::supports_condition(to_str(args[0])));
     }), kMemberFlags);

@@ -214,3 +214,30 @@ Both layers now ask one scan, `css_scan_var_functions`, which answers *present*,
 *broken* or *no var-function at all*; only the last leaves the question to the
 property's grammar, which is what keeps `font-family: a)b` and
 `width: calc((1px + 2px) * 2` as they were.
+## The eighth review: nested blocks, and the two ends of the input
+
+The `near` page asks 624 cases with nested fallback blocks and functions,
+strings, comments, escaped names and every malformed closure it could think of,
+and 74 of its graded answers were lost. Each loss was a place where the scan of
+a value's `var()` functions did not know what a token is:
+
+- A `{...}` block in a fallback is a token of the fallback; only a `}` that
+  nothing opens ends the declaration.
+- `env()` takes an environment variable and a fallback, never a substitution,
+  so `env(var(--x))` is no declaration.
+- The end of the input closes a `var(` like any function token, so
+  `setProperty('color', 'var(--x, var(--y)')` is kept and a rule's version of
+  it is refused (the sheet's `}` stands after the name); the computed value
+  follows the same rule, which is 0px for an unset name and the fallback when
+  there is one.
+- A `!` inside a block that is still open is part of the value, and a
+  `<declaration-value>` holds no top-level `!` or `;`.
+- What a sheet leaves inside an open function (`}` with nothing open, a `;`) is
+  no part of the value, and a declaration holding one is invalid.
+
+And one about which question is asked of which door: a declaration read on its
+own is closed by the end of the input, so `CSS.supports('--x', 'calc[1px')` is
+true; a condition is read as tokens inside its parentheses, so
+`(--x: calc[1px)` is false while `(--x: var(--u)` is true — the `(` left open
+is a function the end of the input closes, the `[` left open swallows the `)`
+that was meant for the condition.

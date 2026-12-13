@@ -1994,81 +1994,6 @@ bool normalize_aspect_ratio(const std::string& text, std::string& out) {
 // ident is none of those: `content: a` was a declaration here and is not one in
 // Chromium 158. A string list is what `canonical_content_strings` already
 // writes back, so what is left here is the keyword and the function forms.
-// Whether a block is left open at the end of the value: a `(` or `[` whose
-// close is not there (the end of the input closes it, as CSS Syntax 3 §4.3.9
-// does, but the text still reads open). Strings and comments are their own.
-bool value_ends_open(const std::string& text) {
-    int depth = 0;
-    char quote = '\0';
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const char c = text[i];
-        if (quote) {
-            if (c == '\\' && i + 1 < text.size()) ++i;
-            else if (c == quote) quote = '\0';
-            continue;
-        }
-        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
-            const std::size_t end = text.find("*/", i + 2);
-            i = end == std::string::npos ? text.size() : end + 1;
-            continue;
-        }
-        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
-        if (c == '\'' || c == '"') { quote = c; continue; }
-        if (c == '(' || c == '[') ++depth;
-        else if ((c == ')' || c == ']') && depth > 0) --depth;
-    }
-    return depth > 0;
-}
-
-// Whether the block the end of the input leaves open is a `var(` whose custom
-// property name is the last thing in the value: `var(--x` is that declaration
-// (the browser keeps it in `setProperty`), while `calc(var(--x) + 1px` is a
-// length the grammar reads.
-bool value_ends_in_bare_var(const std::string& text) {
-    std::size_t last_open = std::string::npos;
-    int depth = 0;
-    char quote = '\0';
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const char c = text[i];
-        if (quote) {
-            if (c == '\\' && i + 1 < text.size()) ++i;
-            else if (c == quote) quote = '\0';
-            continue;
-        }
-        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
-            const std::size_t end = text.find("*/", i + 2);
-            i = end == std::string::npos ? text.size() : end + 1;
-            continue;
-        }
-        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
-        if (c == '\'' || c == '"') { quote = c; continue; }
-        if (c == '(' || c == '[') { ++depth; if (depth == 1) last_open = i; }
-        else if ((c == ')' || c == ']') && depth > 0) --depth;
-        if (depth == 0) last_open = std::string::npos;
-    }
-    if (last_open == std::string::npos) return false;
-    std::size_t start = last_open;
-    while (start > 0) {
-        const char c = text[start - 1];
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') --start;
-        else break;
-    }
-    if (ascii_lower(text.substr(start, last_open - start)) != "var") return false;
-    std::string rest;
-    for (std::size_t i = last_open + 1; i < text.size(); ++i) {
-        if (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\r' || text[i] == '\f') continue;
-        rest += text[i];
-    }
-    if (rest.size() < 3 || rest[0] != '-' || rest[1] != '-') return false;
-    for (std::size_t i = 2; i < rest.size(); ++i) {
-        const char c = rest[i];
-        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
-                        c == '_' || static_cast<unsigned char>(c) >= 0x80;
-        if (!ok) return false;
-    }
-    return true;
-}
-
 // `<content-list> [ / <string> ]?` (CSS Generated Content 3 §2). What follows a
 // bare `/` is the alternative text, and a string is the only thing it can be.
 // A `<content-list>` is a run of strings, function tokens (`url()`, `attr()`,
@@ -2430,14 +2355,14 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     // CSS Variables 1 §3, read by the CSS layer's own scan of the value's
     // `var()` functions: a well-formed `var()` makes the declaration, whatever
     // stands beside it; a broken one (`var()`, `var(x)`, `var(--x --y)`,
-    // `url(var(--x))`, a `)` at the top level) makes it no declaration at all.
-    // What the end of the input leaves open is the grammars' to read -- Chromium
-    // 158 keeps `width: calc(var(--n) + 1px` open and this layer's answer is
-    // `main`'s -- except a `var(` whose name is the last thing in it, which is
-    // the declaration the browser keeps in `setProperty` (`var(--x`).
+    // `url(var(--x))`, `env(var(--x))`, a `)` with nothing open) makes it no
+    // declaration at all. What the end of the input leaves open is no bar
+    // either: Chromium 158 keeps `var(--x, var(--y)`, `var(--n, 5px` and
+    // `calc(var(--n) + 1px` through `setProperty`, and a rule's version of
+    // each carries the sheet's `}` after the name, which the scan refuses.
     const CssVarScan var_scan = css_scan_var_functions(value);
     if (var_scan == CssVarScan::Broken) return false;
-    if (var_scan == CssVarScan::Present && (!value_ends_open(value) || value_ends_in_bare_var(value))) {
+    if (var_scan == CssVarScan::Present) {
         out = value;
         return true;
     }
@@ -4846,6 +4771,10 @@ public:
                 const std::string trimmed = trim(text);
                 if (trimmed.empty()) return false;
                 if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+                    // A value whose `var()` functions the scan refuses is no
+                    // declaration, kept whole or not (`border-radius: var(--u }`
+                    // in a sheet ends the declaration at the `}`).
+                    if (css_scan_var_functions(trimmed) == CssVarScan::Broken) return false;
                     entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
                         return inline_covers(*def, e.name);
                     }), entries.end());
@@ -4932,7 +4861,8 @@ public:
         if (parts_of(name)) {
             Parts decomposed;
             const bool understood = take_apart(name, trimmed, decomposed);
-            const bool kept_whole = !understood && ascii_lower(trimmed).find("var(") != std::string::npos;
+            const bool kept_whole = !understood && ascii_lower(trimmed).find("var(") != std::string::npos &&
+                                    css_scan_var_functions(trimmed) != CssVarScan::Broken;
             if (!understood && !kept_whole) return false;
             entries.erase(std::remove_if(entries.begin(), entries.end(),
                                          [&](const Entry& kept) {
@@ -8850,36 +8780,29 @@ bool substitute_var_functions(Realm& realm, const Element& element, const Block&
         }
         if (close == std::string::npos) {
             // The end of the input closes a function token (CSS Syntax 3
-            // §4.3.9). A `var(` whose rest is a custom property name and
-            // nothing else is therefore a var-function with no fallback: it
-            // stands for what the name holds, and when the name holds nothing
-            // the declaration is invalid at computed-value time -- Chromium
-            // 158's answer for `margin-left: var(--n` with no `--n` (0px), and
-            // for `--n: 5px; margin-left: var(--n` (5px).
-            const std::string rest = trim(value.substr(open + 1));
-            bool bare_name = rest.size() > 2 && rest.compare(0, 2, "--") == 0;
-            for (std::size_t i = bare_name ? 2 : rest.size(); bare_name && i < rest.size(); ++i) {
-                const char c = rest[i];
-                const bool name_char = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                                       (c >= '0' && c <= '9') || c == '-' || c == '_' ||
-                                       static_cast<unsigned char>(c) >= 0x80;
-                if (!name_char) bare_name = false;
-            }
-            if (bare_name) {
-                const std::string text = computed_value(realm, element, block, rest, depth + 1);
-                if (!text.empty()) {
-                    std::string replaced;
-                    if (!substitute_var_functions(realm, element, block, text, depth + 1, replaced, merge_is_invalid))
-                        return false;
-                    out += replaced;
-                } else if (!custom_property_is_set(realm, element, block, rest)) {
-                    return false;
+            // §4.3.9): the var() runs to the end of the value, its name and
+            // fallback read as written. `margin-left: var(--n` stands for what
+            // the name holds, and is invalid at computed-value time when it
+            // holds nothing (0px, Chromium 158's answer); `var(--n, 5px` falls
+            // back to 5px.
+            // A sheet leaves its `}` or `;` there when the function never
+            // closes, and a `!` is no part of a declaration value: any of them
+            // inside the function makes it no var-function, so the declaration
+            // is invalid at computed-value time (`--x` computes to `""` for
+            // `#t { --x: var(--u, 3px }`). A plain unclosed `var(--u,` has none
+            // of them and is the declaration Chromium keeps.
+            char quote_at_end = '\0';
+            for (std::size_t i = open + 1; i < value.size(); ++i) {
+                const char d = value[i];
+                if (quote_at_end) {
+                    if (d == '\\' && i + 1 < value.size()) ++i;
+                    else if (d == quote_at_end) quote_at_end = '\0';
+                    continue;
                 }
-                return true;
+                if (d == '\'' || d == '"') { quote_at_end = d; continue; }
+                if (d == '}' || d == ';' || d == '!') return false;
             }
-            // Otherwise the text stays as it was written.
-            out.append(value, at, std::string::npos);
-            return true;
+            close = value.size();
         }
         // The name ends at the first comma outside parentheses; the rest is
         // the fallback, which may itself hold commas.
@@ -8917,7 +8840,8 @@ bool substitute_var_functions(Realm& realm, const Element& element, const Block&
         if (merge_is_invalid && close + 1 < value.size() && joins_next(value[close + 1]) && !trim(replaced).empty())
             return false;
         out += replaced;
-        pos = close + 1;
+        // One past the close -- or the end, when the input closed it.
+        pos = close + 1 <= value.size() ? close + 1 : value.size();
     }
 }
 

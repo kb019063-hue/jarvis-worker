@@ -612,7 +612,64 @@ TEST(css_supports_reads_the_engines_own_answers) {
         assert(var_doors.empty());
     }
 
-    // 12. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
+    // 12. The eighth review's `near` page (the landing session's note of 13
+    //     December 2026, 624 cases and 2,497 graded answers): nested blocks and
+    //     functions, strings, comments, escaped names, malformed and EOF
+    //     closures. A `{...}` block of a fallback is a token of it, not a
+    //     closer (`var(--x, {red})` is kept); an `env()` argument holds no
+    //     substitution (`color: env(var(--x))` is no declaration); the end of
+    //     the input closes a `var()` left open, so `setProperty` keeps
+    //     `var(--x, var(--y)` and `var(--x,`, and a rule refuses them because
+    //     the sheet's `}` then stands after the name; a `!` inside a block
+    //     still open is part of the value; and a value's `[]`-unbalanced
+    //     question splits by door -- `CSS.supports('--x', 'calc[1px')` is true
+    //     and the condition form `(--x: calc[1px)` is false, as Chromium 158
+    //     has both.
+    {
+        const std::string near_doors = js.eval(R"JS((function () {
+  var bad = [];
+  var d = document.createElement('div');
+  document.body.appendChild(d);
+  function ruleKeeps(prop, value) {
+    var st = document.createElement('style');
+    st.textContent = '#nn { ' + prop + ':' + value + '}';
+    document.head.appendChild(st);
+    var keeps = st.sheet.cssRules[0].style.length > 0;
+    document.head.removeChild(st);
+    return keeps;
+  }
+  if (!ruleKeeps('color', 'var(--x, {red})')) bad.push('rule drops var(--x, {red})');
+  d.setAttribute('style', '');
+  d.style.setProperty('color', 'var(--x, {red})');
+  if (d.style.getPropertyValue('color') !== 'var(--x, {red})') bad.push('setProperty var(--x, {red}) reads ' + d.style.getPropertyValue('color'));
+  d.removeAttribute('style');
+  if (ruleKeeps('color', 'env(var(--x))')) bad.push('rule keeps env(var(--x))');
+  d.style.setProperty('color', 'env(var(--x))');
+  if (d.style.length !== 0) bad.push('setProperty keeps env(var(--x))');
+  d.removeAttribute('style');
+  d.style.setProperty('color', 'var(--x, var(--y)');
+  if (d.style.getPropertyValue('color') !== 'var(--x, var(--y)') bad.push('setProperty var(--x, var(--y) reads ' + d.style.getPropertyValue('color'));
+  d.style.setProperty('font-family', 'var(--x,');
+  if (d.style.getPropertyValue('font-family') !== 'var(--x,') bad.push('setProperty var(--x, reads ' + d.style.getPropertyValue('font-family'));
+  d.removeAttribute('style');
+  if (ruleKeeps('color', 'var(--x, var(--y)')) bad.push('rule keeps var(--x, var(--y)');
+  var st2 = document.createElement('style');
+  st2.textContent = '#nn { width: var(--u !important';
+  document.head.appendChild(st2);
+  if (st2.sheet.cssRules.length && st2.sheet.cssRules[0].style.length !== 0) bad.push('var(--u !important declares');
+  document.head.removeChild(st2);
+  if (!CSS.supports('--x', 'calc[1px')) bad.push('supports two arguments calc[1px');
+  if (!CSS.supports('--x', '(')) bad.push('supports two arguments (');
+  if (CSS.supports('--x', 'a]')) bad.push('supports two arguments a]');
+  if (CSS.supports('(--x: calc[1px)')) bad.push('condition calc[1px');
+  if (!CSS.supports('(--x: var(--u)')) bad.push('condition var(--u');
+  if (!CSS.supports('(--x: ()')) bad.push('condition ()');
+  return bad.join('; ');
+})())JS").to_string();
+        assert(near_doors.empty());
+    }
+
+    // 13. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
     assert(js.eval("(function () { try { CSS.supports(); return 'no throw'; } catch (e) { return e.name; } })()")
                .to_string() == "TypeError");
 }

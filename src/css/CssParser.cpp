@@ -155,6 +155,38 @@ CssDeclarationValidator g_declaration_validator = nullptr;
 // `(--a: [)` closes a `[` with a `)` and `(--a: ])` a `(` with a `]`. Chromium
 // refuses `(width: 1px;)`, `(width: 1px; height: 1px)`, `(--a: [)` and
 // `(--a: ])`, and this function answered true to all four.
+// The same, for the text of a condition's `( ... )`: Chromium reads the
+// condition's tokens itself, so a `[` or a `{` left open in it swallows the
+// `)` that was meant for the condition, while a `(` left open is a function
+// the end of the input closes. `(--x: calc[1px)` is false and
+// `(--x: var(--u)` is true.
+bool declaration_condition_is_well_formed(std::string_view text) {
+    std::vector<char> open;
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(' || c == '[' || c == '{') { open.push_back(c); continue; }
+        if (c == ')' || c == ']' || c == '}') {
+            const char want = c == ')' ? '(' : c == ']' ? '[' : '{';
+            if (open.empty() || open.back() != want) return false;
+            open.pop_back();
+            continue;
+        }
+        if (c == ';' && open.empty()) return false;
+    }
+    if (quote != '\0') return false;
+    for (const char c : open) {
+        if (c != '(') return false;
+    }
+    return true;
+}
+
 bool declaration_is_well_formed(std::string_view text) {
     std::vector<char> open;
     char quote = '\0';
@@ -175,7 +207,11 @@ bool declaration_is_well_formed(std::string_view text) {
         }
         if (c == ';' && open.empty()) return false;
     }
-    return quote == '\0' && open.empty();
+    // A block the text leaves open is closed by the end of the input (CSS
+    // Syntax 3 §4.3.9), so `CSS.supports('--x', 'calc[1px')` is true, as
+    // Chromium 158 has it; what is left open must not be a quote or a stray
+    // close, which the loop above has already refused.
+    return quote == '\0';
 }
 
 // `<dashed-ident>`: `--` and at least one name character. `(--: x)` and
@@ -284,6 +320,16 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
             i = at;
             continue;
         }
+        if (name == "env") {
+            // `env()`'s argument is an environment variable's name and its
+            // fallback, never a substitution, so `color: env(var(--x))` is no
+            // declaration (Chromium 158 refuses it, and a feature query does
+            // too). `calc(env(x) + var(--y))` has its var() beside the env()
+            // and is kept.
+            if (scan_functions(argument, true) != CssVarScan::None) return CssVarScan::Broken;
+            i = at;
+            continue;
+        }
         if (name == "var") {
             // `<custom-property-name> [, <declaration-value>?]?`. A comment is
             // no part of it: `var(--x/**/)` is `var(--x)`.
@@ -331,8 +377,11 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
                 return CssVarScan::Broken;
             }
             if (argument[k] == ',') {
-                // A fallback runs to the close; a `}` or a `;` in it ends the
-                // declaration (Chromium's declaration parser).
+                // A fallback runs to the close; a `}` that nothing opens, or a
+                // `;`, in it ends the declaration (Chromium's declaration
+                // parser), while a `{...}` block of its own is a token of the
+                // fallback and no closer -- `var(--x, {red})` is kept.
+                int brace_depth = 0;
                 for (std::size_t m = k + 1; m < argument.size(); ++m) {
                     const char d = argument[m];
                     if (d == '/' && m + 1 < argument.size() && argument[m + 1] == '*') {
@@ -351,9 +400,21 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
                         continue;
                     }
                     if (d == '\\') { ++m; continue; }
-                    if (d == '}' || d == ';') return CssVarScan::Broken;
+                    if (d == '{') { ++brace_depth; continue; }
+                    if (d == '}') {
+                        if (brace_depth > 0) { --brace_depth; continue; }
+                        return CssVarScan::Broken;
+                    }
+                    // A `<declaration-value>` holds no top-level `!` or `;`
+                    // (CSS Syntax 3 §5.4.6): `var(--u, 3px !important` is no
+                    // declaration, the `!` being part of the value there.
+                    if (d == ';' || d == '!') return CssVarScan::Broken;
                 }
-                if (!closed) return CssVarScan::Broken; // `var(--x, 3px` is no declaration
+                // A fallback left open is closed by the end of the input (CSS
+                // Syntax 3 §4.3.9): `setProperty('color', 'var(--x, var(--y)')`
+                // is kept by Chromium 158 and `main`, and a rule's version of
+                // it carries the sheet's `}` after the name, which the scan
+                // above refuses.
             }
             present = true;
             i = at;
@@ -907,6 +968,11 @@ bool CssParser::supports_declaration(std::string_view decl) const {
     return true;
 }
 
+bool CssParser::supports_declaration_text(std::string_view decl) {
+    CssParser parser("");
+    return parser.supports_declaration(decl);
+}
+
 bool CssParser::supports_condition(std::string_view condition) {
     // The at-rule's evaluator reads the text alone: the parser's own state is
     // the stylesheet cursor, and a condition from `CSS.supports` has none. The
@@ -965,7 +1031,9 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
             }
             return false;
         }();
-        if (has_top_colon) return supports_declaration(inner);
+        if (has_top_colon) {
+            return declaration_condition_is_well_formed(inner) && supports_declaration(inner);
+        }
         s = inner;
     }
 
@@ -1106,7 +1174,7 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
 
     // Fallback: direct prop: val if parens were stripped externally
     if (s.find(':') != std::string_view::npos) {
-        return supports_declaration(s);
+        return declaration_condition_is_well_formed(s) && supports_declaration(s);
     }
     return false;
 }

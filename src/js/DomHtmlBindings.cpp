@@ -3198,28 +3198,6 @@ void setup_canvas_pattern(Iface& I) {
     });
 }
 
-// Keep source/repetition conversion and the renderer's snapshot/sampling
-// unchanged; only the returned object's interface changes here.
-void install_canvas_create_pattern(Realm& r, JsValue context_object,
-                                   const std::shared_ptr<CanvasRenderingContext2D>& context) {
-    auto get_ctx = [context]() -> CanvasRenderingContext2D* { return context.get(); };
-    context_object.set_property("createPattern", make_function(r, "createPattern", 2,
-        [get_ctx, &r](Realm&, Args args) {
-            require_args(args, 2, "CanvasRenderingContext2D.createPattern");
-            // A source this engine cannot read is `null`, which is what a
-            // source that is not an image is: §4.12.5.1's "check the
-            // usability of the image argument" failing takes this branch.
-            DrawSource source;
-            if (draw_source_from(args[0], source) != DrawSourceKind::Ready || !source.pixels) return null();
-            const std::string repetition = args[1].to_string();
-            auto pattern = get_ctx()->create_pattern(source.pixels, repetition);
-            if (!pattern) return null();
-            JsValue object = r.make("CanvasPattern", std::make_shared<CanvasPatternState>());
-            object.set_canvas_pattern_value(pattern);
-            return object;
-        }));
-}
-
 /// Removes an **own data property** from `object`, so that a live read falls
 /// through to `JsValue::get_property`'s canvas fast-path. `clear_slot` is not
 /// this: it erases the hidden `%name` slot, and the property the context object
@@ -4669,6 +4647,10 @@ void install_canvas_text_metrics(Realm& realm, JsValue object,
         }));
 }
 
+// Defined after the offscreen state, so source recognition can use its native
+// brand without broadening drawImage's separate source dispatch.
+JsValue canvas_create_pattern(Realm&, Args, const char*, const char*);
+
 // The owner is a traced JS edge, not a native lambda capture or the renderer's
 // weak direction-inheritance owner. It keeps a detached canvas's wrapper alive
 // while its context is reachable, and lets the collector reclaim the cycle.
@@ -4683,6 +4665,9 @@ void setup_canvas_2d_context(Iface& I) {
         const JsValue* owner = slot(receiver, owner_slot);
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
+    });
+    I.method("createPattern", 2, [owner_slot, interface_name](Realm& r, Args args) {
+        return canvas_create_pattern(r, args, owner_slot, interface_name);
     });
 }
 
@@ -4742,11 +4727,9 @@ void setup_canvas(Iface& I) {
                 // added here rather than in Canvas2D.cpp.
                 install_image_data_methods(r, object, backing);
                 install_draw_image(r, object, backing);
-                // Phase 280: `reset()` and `createPattern()` are object-level
-                // state, so they are installed here with the rest.
+                // reset() still synchronizes the legacy own state mirrors.
                 install_canvas_reset(r, object, backing);
                 install_canvas_save_restore(r, object, backing);
-                install_canvas_create_pattern(r, object, backing);
                 return object;
             });
         }
@@ -4897,6 +4880,75 @@ struct OffscreenCanvasState : JsExotic {
     JsValue context_obj = JsValue::make_undefined();
     void trace(Heap& heap) override { heap.mark_value(context_obj); }
 };
+
+// The factory is shared by all contexts of an interface and retains neither
+// a context nor a source. Brand and argument conversion precede image usability;
+// in particular an invalid source never invokes repetition's authored ToString.
+JsValue canvas_create_pattern(Realm& r, Args args, const char* owner_slot,
+                              const char* interface_name) {
+    const JsValue receiver = JsValue::current_this();
+    auto context = receiver.canvas_context();
+    if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+    require_args(args, 2, "createPattern");
+    const JsValue& source_value = args[0];
+    auto element = element_of(source_value);
+    const bool canvas = element && element->tag_name() == "canvas";
+    const bool image = element && element->tag_name() == "img";
+    auto* offscreen = state_of<OffscreenCanvasState>(source_value);
+    auto* bitmap = state_of<ImageBitmapState>(source_value);
+    if (!canvas && !image && !offscreen && !bitmap)
+        js_throw_type_error("createPattern: parameter 1 is not a supported image source.");
+    // [LegacyNullToEmptyString] DOMString. Missing is not explicit undefined:
+    // the required argument check above throws, while undefined spells itself.
+    std::string repetition = (args[1].is_nullish() && !args[1].is_undefined()) ? "" : to_str(args[1]);
+    if (repetition.empty()) repetition = "repeat";
+
+    DrawSource source;
+    DrawSourceKind kind = DrawSourceKind::Unusable;
+    if (offscreen) {
+        if (offscreen->width <= 0 || offscreen->height <= 0 ||
+            !RasterBudget::allows(offscreen->width, offscreen->height))
+            throw_dom(r, "InvalidStateError", "createPattern: the source canvas has no bitmap.");
+        if (offscreen->context) {
+            source.pixels = offscreen->context->image_data();
+            source.origin_clean = offscreen->context->origin_clean();
+        } else {
+            source.pixels = std::make_shared<ImageData>();
+            source.pixels->width = offscreen->width;
+            source.pixels->height = offscreen->height;
+            source.pixels->pixels.assign(static_cast<size_t>(offscreen->width) * offscreen->height, 0);
+        }
+        kind = DrawSourceKind::Ready;
+    } else {
+        // Zero-size HTML canvases have a clamped native backing store. Check
+        // their real dimensions, not that storage, before accepting the tile.
+        if (canvas) {
+            for (const char* name : {"width", "height"}) {
+                unsigned long dimension = 0;
+                if (const std::string* text = element->attribute(name);
+                    text && parse_html_non_negative_integer(*text, dimension) && dimension == 0)
+                    throw_dom(r, "InvalidStateError", "createPattern: the source canvas has zero size.");
+            }
+        }
+        if (bitmap && bitmap->closed)
+            throw_dom(r, "InvalidStateError", "createPattern: the source bitmap is detached.");
+        kind = draw_source_from(source_value, source);
+        if (canvas && kind != DrawSourceKind::Ready)
+            throw_dom(r, "InvalidStateError", "createPattern: the source canvas has no bitmap.");
+    }
+    // Detached/zero-size usability errors precede this check; an unloaded img
+    // still converts and validates repetition before returning null.
+    if (repetition != "repeat" && repetition != "repeat-x" && repetition != "repeat-y" &&
+        repetition != "no-repeat")
+        throw_dom(r, "SyntaxError", "createPattern: invalid repetition.");
+    if (kind != DrawSourceKind::Ready || !source.pixels) return null();
+    auto pattern = context->create_pattern(source.pixels, repetition);
+    if (!pattern) return null();
+    pattern->origin_clean = source.origin_clean;
+    JsValue object = r.make("CanvasPattern", std::make_shared<CanvasPatternState>());
+    object.set_canvas_pattern_value(pattern);
+    return object;
+}
 
 int clamp_offscreen_dim(const JsValue& value) {
     const double asked = to_double(value);

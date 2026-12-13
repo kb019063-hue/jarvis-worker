@@ -18,7 +18,7 @@ using Args = const std::vector<JsValue>&;
 
 JsValue self() { return JsValue::current_this(); }
 
-std::deque<JsValue>& elements_of(const JsValue& array) {
+ArrayElements& elements_of(const JsValue& array) {
     return array.object_val->array_elements;
 }
 

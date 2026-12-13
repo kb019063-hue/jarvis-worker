@@ -89,11 +89,11 @@ not `>`:
 ## Verification
 
 * `make suite SUITE=a_refused_delete_names_its_object` — one suite, passed;
-  on the engine before this change it fails at its first string assertion.
+  on `main` it fails at its first string assertion (`delete 'ab'[0]`).
 * `make -j2 asan-suite SUITE=tests/suites/1094-…` — passed, no sanitizer
   report.
-* `make test` — all 997 suites, 114 cross-origin checks, 0 failures.
-* `make js-conformance` — 1154/1158, unchanged. Everyday probe 90/90.
+* `make test` — all 998 suites, 114 cross-origin checks, 0 failures.
+* `make js-conformance` — 1154/1158, unchanged; Everyday probe 90/90.
 * `make verify-bytecode` — 0 failures.
 * test262 at `2e58f87d8350` — 15,453 / 15,686, unchanged.
 

@@ -1,7 +1,10 @@
 # Finding 1094 — three refusals that named the wrong thing, or nothing
 
 Found measuring `delete` against Node v22.22.3 while doing 1073, and fixed in
-Phase 1094. All three have the same root: a refusal sentence that names an
+Phase 1094. Lander's trial of 1073 named the families this leaves:
+`Cannot define property 5, object is not extensible` (24 lines) and the
+delete-of-`[object ...]` family (8+6+5); the `delete` operator's own naming
+was already right, so only the array helpers were in that family. All three have the same root: a refusal sentence that names an
 object was written where the name was close at hand but not the same rule.
 
 ## 1. A string primitive's characters were not refused

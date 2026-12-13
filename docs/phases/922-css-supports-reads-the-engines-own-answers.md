@@ -589,7 +589,7 @@ var:  1769 lines; differ from the browser: main 533, with it 72;  mended 461, LO
 sup3: 15361 lines; differ from the browser: main 3608, with it 3548; mended 60,  LOST 0
 eofc: 8142 lines; differ from the browser: main 2009, with it 2009; mended 0,   LOST 0
 eof2: 20035 lines; differ from the browser: main 6075, with it 5624; mended 451, LOST 0
-eof3: 17157 lines; differ from the browser: main 7464, with it 6723; mended 741, LOST 0
+eof3: 17157 lines; differ from the browser: main 7464, with it 6717; mended 747, LOST 0
 ```
 
 (`main` here is `5da8354b`; the review's own lines were `89bd0c6` with the

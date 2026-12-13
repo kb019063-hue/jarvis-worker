@@ -731,12 +731,19 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
         if (asked != static_cast<double>(uint_length)) {
             js_throw_range_error("Invalid array length");
         }
+        // The length descriptor is non-configurable and non-enumerable.
+        // Refuse invalid attributes before deleting any index; the required
+        // length conversions above still happen first.
+        if ((configurable.present && configurable.value.is_truthy()) ||
+            (enumerable.present && enumerable.value.is_truthy())) {
+            return refuse("Cannot redefine property: length");
+        }
         // §10.4.2.4 step 3.b, which this path did not have (Phase 428): a
         // `length` that is not writable refuses every *new* value. It is not
         // the same question as "nothing can be deleted": `Object.freeze` makes
         // the length read-only, and `Object.seal` leaves it writable while
-        // making every place non-configurable, so a sealed array may grow and
-        // may not shrink. What says "read-only" is the entry a
+        // making every existing place non-configurable, so a sealed array may
+        // grow or shrink across holes. What says "read-only" is the entry a
         // `{ writable: false }` definition wrote, or the cell `freeze` marked —
         // `seal` marks the cell but not the entry.
         bool length_writable = !cell->frozen;
@@ -759,8 +766,8 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
         // Steps 4.a-c, which the assignment path already had and this one did
         // not: shortening an array *deletes* every place at or above the new
         // length, and a place that is not configurable cannot be deleted — the
-        // deletion stops there, that place and the ones above it stay, the
-        // length ends up just past the last of them, and the whole request is
+        // deletion stops there after removing the configurable places above it;
+        // the length ends up just past that index, and the whole request is
         // refused with a TypeError. This is the step that answers the
         // `defineProperties` family: `Object.defineProperties(arr, { length:
         // { value: 1 } })` over a non-configurable `arr[1]`.
@@ -783,13 +790,28 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
             // §10.4.2.4 step 4.c for the places that are *elements*. `seal`
             // and `freeze` mark the cell and never write an attribute onto a
             // dense place, so a sealed array's elements are not configurable
-            // even though the map says nothing about them: the deletion the
-            // shrink asks for fails at the last element, and the whole request
-            // is refused (Phase 428). Without this, `Object.seal([1,2,3])`
-            // then `length: 1` shrank the array, which is the one thing
-            // sealing is for.
-            if (cell->sealed && asked_length < cell->array_elements.size()) {
-                js_throw_type_error("Cannot delete property of an array");
+            // even though the map says nothing about them. Deletion stops at
+            // the last existing index; holes above it do not stop a shrink.
+            // Mapped properties are sealed too, even if their stored flags
+            // still say configurable.
+            if (cell->sealed) {
+                const size_t keep = js_sealed_array_shrink_limit(*cell, asked_length, previous);
+                if (keep > asked_length) {
+                    // Deletion ran downward through the absent tail before it
+                    // met the last own property. On failure the length is
+                    // just after that property, and writable:false still takes
+                    // effect if the caller requested it.
+                    if (keep < cell->array_elements.size())
+                        cell->array_elements.resize(keep, JsValue::make_undefined());
+                    if (cell->array_holes) cell->array_holes->clear_from(keep);
+                    bool final_writable = true;
+                    if (writable.present) final_writable = writable.value.is_truthy();
+                    else if (auto e = cell->properties.find("length"); e != cell->properties.end())
+                        final_writable = (e->flags & PropertyMap::Writable) != 0;
+                    object.define_property("length", JsValue::make_number(static_cast<double>(keep)),
+                                           final_writable ? PropertyMap::Writable : 0);
+                    return refuse("Cannot delete property of an array");
+                }
             }
             // A place in the map at or above the new length: configurable ones
             // are deleted, and the first non-configurable one stops the sweep
@@ -851,32 +873,24 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
                 // Shrink dense elements to keep (deleting configurable dense
                 // places). Holes for deleted indices are cleared.
                 if (keep < cell->array_elements.size()) {
-                    size_t from = cell->array_elements.size();
                     cell->array_elements.resize(keep, JsValue::make_undefined());
                     if (cell->array_holes) {
-                        for (size_t i = keep; i < from; ++i) cell->array_holes->clear(i);
-                        for (size_t i = keep; i < previous; ++i) cell->array_holes->clear(i);
+                        cell->array_holes->clear_from(keep);
                     }
                 } else if (cell->array_holes) {
-                    for (size_t i = keep; i < previous; ++i) cell->array_holes->clear(i);
+                    cell->array_holes->clear_from(keep);
                 }
                 object.define_property(
                     "length", JsValue::make_number(static_cast<double>(keep)), flags);
-                js_throw_type_error("Cannot delete property of an array");
+                return refuse("Cannot delete property of an array");
             }
             for (const auto& entry : lost) cell->properties.erase(entry);
             // The dense places past the new end are gone, and so are their
             // hole bits; the map's own entries went above.
             if (asked_length < cell->array_elements.size()) {
-                const size_t from = cell->array_elements.size();
                 cell->array_elements.resize(asked_length, JsValue::make_undefined());
-                if (cell->array_holes) {
-                    for (size_t i = asked_length; i < from; ++i) cell->array_holes->clear(i);
-                }
             }
-            if (cell->array_holes) {
-                for (size_t i = asked_length; i < previous; ++i) cell->array_holes->clear(i);
-            }
+            if (cell->array_holes) cell->array_holes->clear_from(asked_length);
         }
     }
     // `length` is an own, non-configurable data property even when no map
@@ -2019,9 +2033,12 @@ void install_object_builtins(JsIntrinsics& realm) {
                 // now — a Proxy that answers differently twice — is not copied.
                 if (!from.has_own_property(key)) continue;
                 JsValue value = from.get_property(key);
-                // `Set(target, key, value, true)`: no silent failures.
+                // `Set(target, key, value, true)`: no silent failures. The
+                // sentence says which of [[Set]]'s five refusals it was, read
+                // off the target's chain the way Node reads it (finding 1073);
+                // a symbol key is spelled as the language spells it.
                 if (!target.set_property(key, value)) {
-                    js_throw_type_error("Cannot assign to read only property '" + key + "' of object");
+                    js_throw_type_error(target.set_refusal_text(key, key));
                 }
             }
         }

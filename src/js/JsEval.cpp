@@ -3333,7 +3333,7 @@ void JsInterpreter::assign_identifier(const std::string& name, const JsValue& va
                 if (with_object_has_binding(cur->with_object(), name)) {
                     JsValue target = cur->with_object();
                     if (!target.set_property(name, value) && env->is_strict()) {
-                        js_throw_type_error("Cannot set property '" + name + "' of this object");
+                        js_throw_type_error(target.set_refusal_text(name, name));
                     }
                     return;
                 }
@@ -3386,7 +3386,7 @@ void JsInterpreter::assign_identifier(const std::string& name, const JsValue& va
             }
             JsValue target = m_global_object;
             if (!target.set_property(name, value) && env->is_strict()) {
-                js_throw_type_error("Cannot set property '" + name + "' of this object");
+                js_throw_type_error(target.set_refusal_text(name, name));
             }
             return;
         }
@@ -3562,7 +3562,15 @@ void JsInterpreter::write_reference(Reference& ref, const JsValue& value, const 
             if (ref.base.is_nullish()) check_reference_base(ref);
             if (!js_set_with_receiver(ref.base.property_cell(), ref.name, value, ref.this_value) &&
                 env->is_strict()) {
-                js_throw_type_error("Cannot set property '" + ref.name + "' of this object");
+                // `super.x = v` refuses in the same three ways an ordinary
+                // write does, and names the object the way V8 does: the
+                // *holder* of a read-only property ("#<A>" for a getter on
+                // A.prototype) and the receiver for anything else. The start
+                // of the walk is the holder's prototype — `ref.base` is the
+                // home object's prototype already.
+                js_throw_type_error(ref.this_value.is_object_like()
+                                        ? ref.this_value.set_refusal_text(ref.name, ref.name)
+                                        : ref.base.set_refusal_text(ref.name, ref.name));
             }
             return;
         }
@@ -3578,7 +3586,12 @@ void JsInterpreter::write_reference(Reference& ref, const JsValue& value, const 
         // index of a collection, say) is refused; strict mode throws, as
         // [[Set]]'s false requires.
         if (!target.set_property(ref.name, value) && env->is_strict()) {
-            js_throw_type_error("Cannot set property '" + ref.name + "' of this object");
+            // Why, not just that: a getter with no setter, a read-only
+            // property, and a non-extensible object say three different
+            // things to a page's error log, and a strict assignment used to
+            // say none of them (finding 1073). A write to `undefined.x` has
+            // no chain to read and V8 still words it as #<Object>.
+            js_throw_type_error(target.set_refusal_text(ref.name, ref.name));
         }
         return;
     }
@@ -3611,7 +3624,7 @@ void JsInterpreter::write_reference(Reference& ref, const JsValue& value, const 
                 }
                 JsValue target = m_global_object;
                 if (!target.set_property(ref.name, value) && env->is_strict()) {
-                    js_throw_type_error("Cannot set property '" + ref.name + "' of this object");
+                    js_throw_type_error(target.set_refusal_text(ref.name, ref.name));
                 }
                 return;
             }

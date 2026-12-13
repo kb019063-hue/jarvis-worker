@@ -16,7 +16,6 @@ css-backgrounds/background-clip-padding-box-with-border-radius.html -> css-backg
 css-backgrounds/background-clip-text-and-blend-mode.html -> css-backgrounds/reference/background-clip-text-and-blend-mode-ref.html
 css-backgrounds/background-color-body-propagation-008.html -> css-backgrounds/background-color-no-body-propagation-ref.html
 css-backgrounds/background-color-body-propagation-009.html -> css-backgrounds/background-color-no-body-propagation-ref.html
-css-backgrounds/background-color-body-propagation-010.html -> css-backgrounds/background-color-no-body-propagation-ref.html
 css-backgrounds/background-color-root-propagation-003.html -> css-backgrounds/background-color-no-body-propagation-ref.html
 css-backgrounds/background-gradient-interpolation-003.html -> css-backgrounds/background-gradient-interpolation-001.html
 css-backgrounds/background-image-centered-with-border-radius.html -> css-backgrounds/reference/background-image-centered-with-border-radius-ref.html

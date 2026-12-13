@@ -41,6 +41,25 @@ TEST(array_storage_arms_the_owning_agents_auto_collector) {
         second.object_val->array_elements.resize(count, JsValue::make_number(1));
         assert(live_cells.take_gc_stress_request());
     }
+    // Array cells contribute even when their own stores are empty.
+    {
+        Heap live_arrays;
+        live_arrays.set_auto_gc_min_threshold(1000000);
+        std::vector<JsValue> roots;
+        roots.reserve(65536);
+        for (size_t i = 0; i < 65536; ++i) {
+            JsObject* object = live_arrays.allocate_object();
+            object->is_array = true;
+            roots.push_back(JsValue::make_object(object));
+        }
+        live_arrays.collect_garbage();
+        JsValue first = JsValue::make_object(live_arrays.allocate_object());
+        first.object_val->array_elements.resize(count, JsValue::make_number(1));
+        assert(!live_arrays.take_gc_stress_request());
+        JsValue second = JsValue::make_object(live_arrays.allocate_object());
+        second.object_val->array_elements.resize(count, JsValue::make_number(1));
+        assert(live_arrays.take_gc_stress_request());
+    }
     // The byte policy respects the same disable switch as the cell policy.
     {
         Heap disabled;

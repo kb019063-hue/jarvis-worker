@@ -236,7 +236,7 @@ void Heap::clear_all_auto_pending_locked() {
     m_worker_pending_mask.store(0, std::memory_order_relaxed);
 }
 
-void Heap::reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive, size_t live_array_bytes) {
+void Heap::reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive, size_t weighted_live_bytes) {
     AgentAutoState& st = agent_auto_state_locked(agent);
     if (st.pending) {
         clear_auto_pending_locked(agent, st);
@@ -246,11 +246,7 @@ void Heap::reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive
     // Every byte-triggered collection must mark the whole live agent, not
     // only its arrays. Weight the cell set too, so array churn beside many
     // frames or retained objects does not collect that set every 16 MiB.
-    const size_t room = std::numeric_limits<size_t>::max() - live_array_bytes;
-    const size_t weighted_live = agent_alive > room / kAutoGcCellWeightBytes
-        ? std::numeric_limits<size_t>::max()
-        : live_array_bytes + agent_alive * kAutoGcCellWeightBytes;
-    st.byte_threshold = std::max(kDefaultAutoGcMinBytes, weighted_live);
+    st.byte_threshold = std::max(kDefaultAutoGcMinBytes, weighted_live_bytes);
     const size_t min_threshold = m_auto_min_threshold.load(std::memory_order_relaxed);
     st.threshold = std::max(min_threshold, agent_alive);
 }
@@ -632,7 +628,7 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
     std::vector<void*> dead_scopes;
     std::unordered_map<void*, ScopeInfo> scopes;
     size_t agent_alive = 0;
-    size_t live_array_bytes = 0;
+    size_t weighted_live_bytes = 0;
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -760,10 +756,15 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
                 ++alive;
                 if (cell->agent == collecting_agent) {
                     ++agent_alive;
-                    const size_t places = static_cast<JsObject*>(cell)->array_elements.size();
-                    const size_t room = std::numeric_limits<size_t>::max() - live_array_bytes;
-                    live_array_bytes = places > room / sizeof(JsValue)
-                        ? std::numeric_limits<size_t>::max() : live_array_bytes + places * sizeof(JsValue);
+                    const JsObject* object = static_cast<JsObject*>(cell);
+                    // Array-marked cells are counted too, at a smaller
+                    // empirical weight than cells that can trace a realm.
+                    const size_t weight = object->is_array ? kAutoGcArrayCellWeightBytes : kAutoGcCellWeightBytes;
+                    const size_t room = std::numeric_limits<size_t>::max() - weighted_live_bytes;
+                    if (weight > room || object->array_elements.size() > (room - weight) / sizeof(JsValue))
+                        weighted_live_bytes = std::numeric_limits<size_t>::max();
+                    else
+                        weighted_live_bytes += weight + object->array_elements.size() * sizeof(JsValue);
                 }
             } else {
                 *link = cell->next_cell;
@@ -815,7 +816,7 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
     }
     m_stats.bytes_allocated = m_stats.alive_cells * sizeof(JsObject);
     m_stats.collected_cells += collected;
-    reset_auto_gc_after_collect_locked(collecting_agent, agent_alive, live_array_bytes);
+    reset_auto_gc_after_collect_locked(collecting_agent, agent_alive, weighted_live_bytes);
     return m_stats;
 }
 

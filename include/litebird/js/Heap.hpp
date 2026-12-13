@@ -419,9 +419,10 @@ public:
     // agent's pending flag; it must never collect while a value is half built.
     void account_array_growth(uint32_t agent, size_t bytes);
     static constexpr size_t kDefaultAutoGcMinBytes = 16u * 1024u * 1024u;
-    // Weight of one surviving cell in the byte budget: marking a cell can
-    // trace a realm, scope or other native state beyond sizeof(JsObject).
+    // These weights estimate marking work, not allocated bytes. Non-array
+    // cells can trace realms and other state well beyond sizeof(JsObject).
     static constexpr size_t kAutoGcCellWeightBytes = 4096;
+    static constexpr size_t kAutoGcArrayCellWeightBytes = 640;
     uint64_t auto_gc_collections() const { return m_auto_collections.load(std::memory_order_relaxed); }
 
     void register_root(JsValue* val);
@@ -620,7 +621,7 @@ private:
     AgentAutoState* find_agent_auto_state_locked(uint32_t agent);
     void clear_auto_pending_locked(uint32_t agent, AgentAutoState& st);
     void clear_all_auto_pending_locked();
-    void reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive, size_t live_array_bytes);
+    void reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive, size_t weighted_live_bytes);
 
     std::atomic<bool> m_auto_gc_enabled{true};
     std::atomic<size_t> m_auto_min_threshold{kDefaultAutoGcMinThreshold};

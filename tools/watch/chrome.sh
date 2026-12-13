@@ -43,6 +43,11 @@ SB="${WATCH_SANDBOX:-/tmp/sandbox}"
 STATE="${WATCH_STATE:-/tmp/watch}"
 REF="$SB/build/reference"
 mkdir -p "$STATE"
+# One browser at a time. Two calls share $STATE/chrome.cases.json,
+# chrome.out.json and chrome.err, and on 12 December 2026, with two started
+# side by side, one page's answers were written into the other page's file
+# (`arr.chrome` held the lines of `mv`); nothing said so. The second waits.
+exec 7> "$STATE/chrome.lock"; flock 7
 if [ ! -d "$REF/node_modules/puppeteer-core" ]; then
   ( cd "$SB" && python3 -c "
 import sys
@@ -124,7 +129,13 @@ if not code.startswith('function OUT(s) { console.log(s); }\n'):
 # run in the browser at all ("Identifier 'lines' has already been declared",
 # 8 December 2026), while the engine runs it. Said here, before the browser
 # is started, with the line.
+# What stands inside a string is no declaration: on 12 December 2026 the line
+# `var N = ["...", "max-height 10px, three lines, no box", ...]` was refused
+# for the word in its second string, and the page was renamed to get on.
+def bare(line):
+    return re.sub(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'', '""', line)
 for number, line in enumerate(code.split('\n'), 1):
+    line = bare(line)
     if re.match(r'(var|let|const)\b[^;]*?(^|[\s,])lines\s*(=|,|;|$)', line) or re.match(r'function\s+lines\b', line):
         sys.exit('chrome.sh: %s, line %d, declares `lines` at its top level, and the driver keeps what OUT is given in a constant of that name: call yours something else' % (sys.argv[2], number))
 print(json.dumps({"cases": [{"name": "page", "html": open(sys.argv[1]).read(), "code": code}]}))

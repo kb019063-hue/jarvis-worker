@@ -17,11 +17,12 @@ a.sort();       // here: TypeError "Cannot delete property '9' of object",
                 // Node: TypeError "Cannot add property 3, object is not extensible", keys 0,1,2,5,9,10,11
 ```
 
-**Still open:** all of it. A place that is not an own data property of a
-non-extensible array is not to be written: the check belongs wherever the
-place is a hole, not only past the end of the vector. What `sort` and the
-other methods that write places then do on a sealed array follows from that
-(`sort` throws before it writes anything, as Node does).
+**Done in Phase 1069:** the index setter now refuses creation in a dense hole
+on any non-extensible array, after allowing own or inherited setters to run;
+existing writable properties continue to work. A 352-answer Chromium/Node
+trial mended 66 with none lost. See [phase 1069](../phases/1069-nonextensible-array-holes.md).
+Sealed length shrinking across absent tail indices remains a
+[separate task](1069-a-sealed-array-cannot-shrink-across-a-hole.md).
 
 ## Files
 
@@ -36,6 +37,6 @@ finding 1051 ([`docs/findings/1051-the-moving-methods-walked-the-length.md`](../
 ## Note
 
 The audit's fuzzer reached this through `sort` on a sealed array with holes
-and reduced it to the one write above. A frozen array is not affected: its
-places are refused. The defect is in the object's own write, not in a method,
+and reduced it to the one write above. Frozen data places are refused, but frozen arrays also used to skip own
+and inherited setters; Phase 1069 corrects that related defect. The defect is in the object's own write, not in a method,
 so it is a task of its own.

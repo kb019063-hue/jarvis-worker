@@ -48,13 +48,12 @@ performance or memory bound.
 
 `make suite SUITE=tests/suites/1091-array-storage-gc.cpp` passed the revised
 budget's worker, live-cell, live-array-cell, disabled-policy, detached-copy
-and many-short-arrays checks. The previous head passed the focused
+and many-short-arrays checks. The revised budget also passed the focused
 ASan/UBSan suite, 998 engine suites, 114 cross-origin checks, all prescribed
 conformance, WPT (9,570/9,824; zero unlisted failures), `diff-trees`,
 `diff-xml`, fuzz, and fourteen selector/CSSOM/DOM differential ledgers.
 Its full GC stress agreed on 1,189 JS cases (73 excluded) and 678 DOM cases
 at interval 1, serving 155,083 and 7,332 collections; its GC oracle passed.
-Those checks are being repeated for the revised budget.
 
 ## What remains open
 

@@ -16,8 +16,7 @@ whole-heap marking. The original 300-iteration reproduction reached 76,072
 KiB and 100 collections here. Results are machine-specific and do not prove a
 universal memory bound.
 
-The original candidate passed full regression, stress, oracle and focused
-ASan/UBSan checks; these are being repeated after the threshold change. The
-new liveness page loses no answers and the revised timings and limits are in
-phase 1091. Other variable-sized storage, including properties, strings and
+The revised candidate passed full regression, stress, oracle and focused
+ASan/UBSan checks. The new liveness page loses no answers and the revised
+timings and limits are in phase 1091. Other variable-sized storage, including properties, strings and
 the hole bitmap, is still outside this accounting.

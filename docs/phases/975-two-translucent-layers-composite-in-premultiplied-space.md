@@ -564,3 +564,42 @@ approximation below the line while the float is closer above it — which is why
 each dial preferred a different model at a different alpha. Reproducing that
 needs a wider store or a deferred rounding, not a choice between two 8-bit
 paths. That is a design change, and it is where this branch stops.
+
+## The tenth and eleventh rounds: the destination's tenth of a count
+
+The 56 losses were narrowed to **49** this round, and the three variants that got
+there are worth keeping because each one bounds the next.
+
+The tell was the landing session's own example row. The translucent triangle over
+`rgba(200,100,50,0.5)` reads `100,64,51,176` in the browser and `99` from this
+engine. Straight 100 at alpha 176 needs a premultiplied red of 69.02; the exact
+blend is `17 * 0.374510 + 100 * 0.625490 = 68.916`, which rounds to 69, and the
+premultiplied byte of the *destination* is what costs the tenth. Carrying the
+destination unrounded is the fix, and where it may be carried is the whole
+question:
+
+| variant | LOST | right | mended | verdict |
+| :--- | ---: | ---: | ---: | :--- |
+| destination unrounded **everywhere** | 43 | 1,416 | 357 | 14 mended, **54 broken** — the triangle families' green goes two high |
+| destination **and source** unrounded | **19** | 1,356 | 273 | breaks phase 975's `114,68,47,49` |
+| destination unrounded, **clip lerp only** | **49** | 1,449 | 396 | 8 mended, 1 broken — taken |
+
+The third is what ships: the clip's lerp takes `destination_premultiplied_exact`
+while everything else keeps the byte, and the source still rounds into a byte,
+which is what keeps `114,68,47,49` exact. All 956 suites pass.
+
+**What that proves.** No single precision satisfies the page. Rounding the
+destination away costs the clip rows; keeping it costs the unclipped triangles,
+whose green goes two high. Rounding the source away is required by phase 975's
+constant and costs the quadratic and triangle families, which want it exact.
+Three different call sites want three different precisions, and the browser is
+not choosing between them — it is carrying a wider intermediate than any
+arrangement of 8-bit values reproduces.
+
+The remaining 49 are `clip rect 0.5,0.5` 13, `quadratic` 9, `line 1 wide` 8,
+`clip triangle` 6, `triangle 1,1 7,2 3,7` 6, the two big triangles 3 + 3, and
+`rect as a path` 1. Every one of them needs the source unrounded, which is the
+one change the phase's own measured constant forbids. **That is the boundary**,
+and it is recorded here so the next round starts from it rather than rediscovering
+it: closing these needs a wider store or a deferred rounding, not another
+permutation of the byte paths.

@@ -22,7 +22,15 @@ landing return instead requires ordinary nearest-fill cost to recover, with
 bounded per-draw checks and guarded extreme-coordinate fallback. NaN scalar and zero-area pattern cases
 are guarded by a four-colour pixel probe.
 
-**Still open:** all remaining context/canvas/Path2D/worker/broadcast/shared-worker
-interface members, source/repetition factory conversions, missing offscreen
-pattern factories, singular/noninvertible and non-repeating sampling behavior,
-and general matrix/mirror/setter semantics. This task is not closed.
+**Pattern factories in Phase 1108** ([phase](../phases/1108-both-contexts-make-patterns.md),
+[finding](../findings/1108-the-pattern-factory-was-only-on-html-instances.md))
+puts shared receiver-checked `createPattern` methods on both context prototypes,
+adds offscreen sources and worker/offscreen factories, and corrects supported
+source/repetition conversion, exception ordering and snapshot behavior. The
+110-answer browser trial mends 76, with zero LOST; actual PNGs mend 2048 pixels,
+with zero LOST. Other context members and raster sampling are unchanged.
+
+**Still open:** all other context/canvas/Path2D/worker/broadcast/shared-worker
+interface members, unsupported pattern source kinds (including video/SVG image),
+general pattern-taint handling, singular/noninvertible and non-repeating sampling
+behavior, and general matrix/mirror/setter semantics. This task is not closed.

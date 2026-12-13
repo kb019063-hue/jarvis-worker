@@ -36,7 +36,7 @@ worker exposure. Five historical native sampling suites now pass the same
 six components through DOMMatrix2DInit rather than the nonstandard overload;
 every geometry/pixel assertion is unchanged.
 
-## The rejected cuts and the remaining tie judgment
+## The rejected cuts and the accepted tie judgment
 
 The first 188-line probe joined pixel rows into strings. Its initial
 **107 mended, zero LOST** result was insufficient: a finer committed
@@ -57,14 +57,13 @@ pattern, not the identity fallback. Those are repaired in `ef8920bf` and
 native-guarded. The stronger page has **1098 mended, 12 LOST**; its 48 exact
 ties all pass `check_1068_nearest.py --primary-quad build/TRIAL/probe.lot`.
 
-**No waiver is assumed.** Lander's comment 7627478009 instructs ready/handoff
-without a `.standard` file, then his own twin/verifier/wider transforms before
-a decision. The requested pattern is **`^matrix/[012]/10/pixel/`**, all 48
-exact ties in either direction (not only the 12 current disagreements), on
-`1068-matrix-pixels`; its other **1483 lines remain strict**. The four-colour
-page retains the same tie IDs; its other **2248 lines remain strict**. Neither
-page removes or counts ties as improvements. Lander alone may approve and
-record a standards exception.
+Lander accepted the standards case in comment 7663581200, after his own
+Fraction-generated 62-transform page (see the return section below). The
+approved pattern is **`^matrix/[012]/10/pixel/`**, all 48 exact ties in either
+direction (not only the 12 current disagreements), on `1068-matrix-pixels`;
+its other **1483 lines remain strict**. The four-colour page retains the same
+tie IDs; its other **2248 lines remain strict**. Neither page counts ties as
+improvements or losses. This is Lander's decision, not an agent self-waiver.
 
 Independent proof: `1068-nearest-twins.{html,js}` and
 `check_1068_nearest.py`. For shear `[1 1 0; 0 1 0]`, exact rational inverse
@@ -103,7 +102,7 @@ ln -sf "$PWD/build/1068-main" build/1068-watch/pm/litebird
 WATCH_SANDBOX="$PWD" WATCH_STATE="$PWD/build/1068-watch" TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh build/TRIAL/STEM
 ```
 
-## Broader acceptance
+## Prior-cut broader acceptance (historical)
 
 Engine/suite source `ef8920bf`: canonical pushed focused ASan/UBSan own suite
 passes with no report (`build/1068-final-asan.log`). The final full native run passes
@@ -143,7 +142,7 @@ make diff-render BEFORE=build/1068-main AFTER=build/litebird DIFF_RENDER_ARGS='-
 python3 tools/conformance/compare_with_jsdom.py --binary build/litebird tests/canvas/1068-cost.html tests/canvas/1001-owner-dom-control.js
 ```
 
-## Exclusive fuzz and isolated costs
+## Prior-cut fuzz and costs (historical, returned for raster time)
 
 Exclusive `PYTHONPATH=build/1068-python-deps make fuzz` passes all seven lanes
 on source `ef8920bf`: 400 parser mutations, 400 pipeline runs, 1927 XML
@@ -183,9 +182,10 @@ hashes, records all three SHA-256 hashes and prints every raw measurement.
 python3 tests/canvas/cost_1068.py --main build/1068-main --candidate build/litebird
 ```
 
-Final green head CI and the tie judgment are still pending; none of the successful
-gates silently accepts the 12 remaining differences. The exact independent
-nearest verifier also rejects a deliberately substituted green texel.
+These costs belonged to the returned cut and are not current acceptance:
+Lander accepted the ties but rejected ordinary nearest-fill overhead. The
+exact independent nearest verifier rejects a deliberately substituted green
+texel. See the new measurements in the landing-return section.
 
 ## Still open
 
@@ -196,7 +196,7 @@ is not a general rasterization or matrix-inversion repair. The task is not
 closed. Only a landing session merges; after handoff the agent waits through
 active-watch feedback and handles returns without ending the turn.
 
-## Landing return: exact ties accepted, nearest-fill cost must recover
+## Landing return: exact ties accepted, nearest-fill cost repaired
 
 Lander's independent trial (comment 7663581200; pattern correction 7663611177)
 accepts `^matrix/[012]/10/pixel/` and `^ties tie\b`: legal equidistant texels
@@ -212,8 +212,8 @@ The cost repair adds a draw-local nearest sampler: bounded, nonnegative
 coordinates can narrow before integer wrap; negative repeated coordinates
 also qualify when a binary matrix grid proves extent addition exact. Bounds,
 NaNs, singularity and grid admission are decided once per draw. Captures,
-tiny negative seams, oversized tiles and extreme transforms retain the guarded
-scalar route. That route also avoids floating remainder for ordinary integers
+tiny negative seams, unproven negative wraps in large tiles and extreme
+transforms retain the guarded scalar route. That route also avoids floating remainder for ordinary integers
 without double-rounding tiny negative fractions. Smoothing footprints are
 not computed for nearest sampling. No filter, mip, coverage or compositing
 algorithm changes, and no cache is retained on a shared mutable pattern.
@@ -222,9 +222,31 @@ Native additions compare the guarded scalar rule on 28903 scalar inputs and
 55296 painted pixels across all repetitions, admission limits, adjacent floats,
 pattern/context matrices and capture/non-capture roads. A separate 39-million
 random scalar experiment also found no change to the continuous wrap result.
-The canonical sanitizer, final broad gates, exclusive fuzz and final isolated
-costs are being rerun; this section does not count the old head's passes as
-new-head acceptance.
+Fresh acceptance on pushed engine/suite **`7dd38fa46`** passes canonical
+focused ASan/UBSan (no report), **979 suites +114 cross-origin checks**, all
+eight broad targets with the same scores listed above, strict **78+41 PNG
+pages /0 different /0 errors /tolerance0**, jsdom **80/80 both binaries**,
+all seven old canvas/interface/restore/clone control pages, and exclusive
+seven-lane `make fuzz` (the same lane counts above, zero findings/crashes).
+These are fresh runs, not the old head's passes. Aggregate:
+`build/1068-repair-accept.log`; individual `build/1068-repair-*.log`.
+
+Independent final pixels, against exact main `89bd0c6` and Chromium158:
+
+| Page | Strict lines | Mended | LOST | Set apart, independently legal |
+| --- | ---: | ---: | ---: | ---: |
+| Original pattern | 188 | 112 | 0 | 0 |
+| Nearest matrix | 1483 | 666 | 0 | 48 |
+| Four-colour matrix | 2248 | 1086 | 0 | 48 |
+| Smoothing cross-product | 4591 | 2382 | 0 | 0 |
+| Lander's rational `ties` | 4865 | 1854 | 0 | 3072 |
+
+The broad `ties` checker validates all **4864 unique samples +3072 exact
+ties** for browser and candidate; deliberately wrong texel99 is rejected.
+The original twin again validates **128 unique +64 ties** for each binary.
+Actual whole PNG: **464640→480000/480000**, **15360 mended /0LOST**, opaque
+neighbour rows byte-identical. Pixels and related answers are correlated,
+not thousands of independent tests.
 
 Reproducible independent return fixtures are committed:
 `tests/canvas/1068-generate-ties.py`, `check_1068_ties.py`, Lander's exact
@@ -232,3 +254,78 @@ Reproducible independent return fixtures are committed:
 main-copy hash control, all raw rows printed). The exact `89bd0c6` main
 source used by Lander was archived and built separately for this repair, not
 silently substituted for the earlier baseline of uncertain provenance.
+
+
+### Final isolated costs on the returned page
+
+`1068-fill-cost.js` is Lander's exact nineteen-row time script, unchanged.
+Nine measured rounds after warmup, rotating main/copy/candidate order,
+`taskset -c 0`, no other workload alongside it. Exact baseline source
+`89bd0c6` was archived/built separately; no branch switching or source swap.
+Main/copy SHA256:
+`1cdc7b8d5d694431091d448b073298110aa07b74ee76718180aed28f9fde2cd7`.
+Candidate (`7dd38fa46`) SHA256:
+`0504de359ff7b8d00e1af2d41f1d289420239827e76de0903b50fccbe0b60557`.
+`build/1068-repair-fill-cost.log` prints every raw row and these medians (ms):
+
+| Size/work, 10 fills unless creation | Main median (range) | Identical copy median | Candidate median |
+| --- | ---: | ---: | ---: |
+| 200 nearest, identity | 19 (17–23) | 20 | 18 |
+| 200 nearest, scale3 | 22 (21–27) | 24 | 22 |
+| 200 nearest, shear | 23 (21–26) | 23 | 21 |
+| 200 nearest, tile64 | 18 (17–22) | 19 | 18 |
+| 200 smoothed, scale3 | 37 (34–42) | 36 | 40 |
+| 200 plain colour | 0 (0–0) | 0 | 1 |
+| 400 nearest, identity | 73 (69–89) | 73 | 74 |
+| 400 nearest, scale3 | 88 (83–98) | 92 | 100 |
+| 400 nearest, shear | 92 (84–110) | 89 | 99 |
+| 400 nearest, tile64 | 79 (68–104) | 72 | 76 |
+| 400 smoothed, scale3 | 148 (136–160) | 146 | 161 |
+| 400 plain colour | 1 (1–3) | 1 | 1 |
+| 800 nearest, identity | 293 (285–346) | 292 | 286 |
+| 800 nearest, scale3 | 354 (333–441) | 392 | 344 |
+| 800 nearest, shear | 350 (334–430) | 364 | 339 |
+| 800 nearest, tile64 | 317 (276–386) | 318 | 262 |
+| 800 smoothed, scale3 | 607 (552–731) | 609 | 600 |
+| 800 plain colour | 4 (3–5) | 4 | 4 |
+| 20000 patterns made | 45 (40–50) | 43 | 24 |
+
+Timing dispersion is substantial here, including the **identical copy**.
+Every positive nearest-median difference is within the baseline/control
+variation; the 400-scale row's +12ms is below main's 15ms measured spread.
+The earlier CPU1 nine-round check has 800-nearest medians
+304/316/302ms (identity),360/380/371 (scale),379/416/372 (shear),301/344/295
+(tile64). It is a sensitivity check, not a chosen replacement for CPU0.
+No general speedup or noise-free equality is claimed. Millisecond rounding
+makes the 200-colour 0/0/1 medians too small to interpret.
+
+A second, five-round **same-other-objects control** relinks only the returned
+`67740386` Canvas2D.cpp against the repaired binary's other objects (not a
+separate main or whole-old-head build). Old/old-copy/repaired 800px medians:
+identity **587/577/279ms**; scale **583/595/358**; shear **628/653/346**;
+tile64 **451/467/295**; smoothed **671/675/651**; plain **4/4/4**.
+This isolates recovery of the returned sampling cost rather than attributing
+unrelated main changes to it (`build/1068-returned-cost-control.log`).
+
+Nine-round bounded allocation/matrix/raster controls, run alone afterward
+(`build/1068-repair-cost.log`), main/copy/candidate seconds:
+creation **0.065726/0.067076/0.056189** (-14.51%);
+dictionary/reset **0.072617/0.073200/0.097220** (+33.88%, real conversion versus
+main's no-op, about0.615microseconds additional per pair);
+200 nearest64x64 fills **0.057601/0.065116/0.052251** (-9.29%, copy drift+13.05%).
+All peak-RSS medians **34744KiB**. Raster overhead from the rejected cut is
+not carried forward as an accepted regression.
+
+```sh
+# Generate once in an ignored trial directory:
+(cd build/1068-lander && python3 ../../tests/canvas/1068-generate-ties.py)
+printf '^ties tie\b\n' > build/1068-lander/ties.standard
+# Run try.sh there with the approved pattern, then independently check:
+python3 tests/canvas/check_1068_ties.py build/1068-lander/ties.js build/1068-lander/ties.chrome build/1068-lander/ties.lot
+# Run alone, with the exact archived baseline binary:
+python3 tests/canvas/cost_1068_fill.py --main build/1068-baseline-src/build/litebird --candidate build/litebird --rounds 9 --cpu 0
+python3 tests/canvas/cost_1068.py --main build/1068-baseline-src/build/litebird --candidate build/litebird
+```
+
+Final head CI/landing-session independent retest follow the docs push. Only a
+landing session merges; I stay through its feedback and any repeated return.

@@ -97,6 +97,32 @@ TEST(host_context_and_host_has_follow_the_browser) {
         "treer('a8', ':host-context(x-a){color:rgb(1,2,3)}');"
         "treer('a9', ':host-context(x-n){color:rgb(1,2,3)}');"
         "treer('a10', ':host-context(.c.d){color:rgb(1,2,3)}');"
+        "function treerb(id, css) {"
+        "  var outer = document.createElement('div'); outer.className = 'o';"
+        "  var host = document.createElement('section'); host.id = id; host.className = 'a';"
+        "  var light = document.createElement('i'); light.className = 'light';"
+        "  var next = document.createElement('i'); next.className = 'next';"
+        "  host.appendChild(light); outer.appendChild(host); outer.appendChild(next);"
+        "  document.getElementById('out').appendChild(outer);"
+        "  var root = host.attachShadow({mode: 'open'});"
+        "  var st = document.createElement('style'); st.textContent = css; root.appendChild(st);"
+        "  var wrap = document.createElement('div'); wrap.className = 'wrap';"
+        "  var inner = document.createElement('span'); inner.className = 'inner';"
+        "  var sib = document.createElement('em'); sib.className = 'sib';"
+        "  wrap.appendChild(inner); wrap.appendChild(sib); root.appendChild(wrap);"
+        "  return root;"
+        "}"
+        "treerb('b1', ':host:has(+ .next){color:rgb(1,2,3)}');"
+        "treerb('b2', ':host:has(~ .next){color:rgb(1,2,3)}');"
+        "treerb('b3', ':host:is(:has(.inner)){color:rgb(1,2,3)}');"
+        "treerb('b4', ':host:where(:has(.inner)){color:rgb(1,2,3)}');"
+        "treerb('b5', ':is(:host):has(.inner){color:rgb(1,2,3)}');"
+        "treerb('b6', ':is(:host, .wrap):has(.inner){color:rgb(1,2,3)}');"
+        "treerb('b7', ':host:not(:has(.inner)){color:rgb(1,2,3)}');"
+        "treerb('b8', ':host:has(.inner){color:rgb(1,2,3)}');"
+        "treerb('b9', ':host:has(.inner + .sib){color:rgb(1,2,3)}');"
+        "treerb('b10', ':host:has(.inner):has(.sib){color:rgb(1,2,3)}');"
+        "treerb('b11', ':host:has(.light){color:rgb(1,2,3)}');"
         "treen('c1', 'c6', ':host-context(.outer){color:rgb(6,0,0)}');"
         "</script></body></html>");
     js.notify_document_loaded();
@@ -210,6 +236,26 @@ TEST(host_context_and_host_has_follow_the_browser) {
         ok('the type of another element refuses', color('a9'), 'rgb(0, 0, 0)');
         ok('two classes of the argument are kept but refuse', rules('a10'), 1);
         ok('the kept rule does not match', color('a10'), 'rgb(0, 0, 0)');
+
+        // ---- the landing watch's send-back: the shadow tree is asked only
+        // for a :has() that stands bare beside a top-level :host. A sibling
+        // step of the relative selector finds no candidate there (the host
+        // has no sibling inside its tree), and every other :has() of a
+        // host-naming compound — inside a wrapper, or beside a host named
+        // through one — is asked of the host's own light context, where the
+        // tree's .inner is not; :host:not(:has(.inner)) styles the host
+        // through it ----
+        ok('a sibling step of the tree question names nothing', color('b1'), 'rgb(0, 0, 0)');
+        ok('the later-sibling step either', color('b2'), 'rgb(0, 0, 0)');
+        ok('a has inside is is asked of the light context', color('b3'), 'rgb(0, 0, 0)');
+        ok('the same under where', color('b4'), 'rgb(0, 0, 0)');
+        ok('a has beside a host named through is too', color('b5'), 'rgb(0, 0, 0)');
+        ok('and beside a wrapped host branch with a feature branch', color('b6'), 'rgb(0, 0, 0)');
+        ok('the not of the light question styles the host', color('b7'), 'rgb(1, 2, 3)');
+        ok('the bare has beside the host still asks the tree', color('b8'), 'rgb(1, 2, 3)');
+        ok('tree siblings answer the tree question', color('b9'), 'rgb(1, 2, 3)');
+        ok('two bare tree questions answer together', color('b10'), 'rgb(1, 2, 3)');
+        ok('the bare tree question sees no light child', color('b11'), 'rgb(0, 0, 0)');
     )JS");
     auto failures = js.eval("failures.join('; ')").to_string();
     if (!failures.empty()) std::fprintf(stderr, "FAILURES: %s\n", failures.c_str());

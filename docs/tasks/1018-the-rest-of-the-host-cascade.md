@@ -41,8 +41,11 @@ names the host) and lost none; the rest stand on `main` as they stand with
   compound crosses to the tree's descendants; a `:not()` answered through a
   host question names the host (`:not(:host(.x))` styles and crosses), and a
   universal beside a *wrapper* of the host parts falls through
-  (`*:is(:host)` styles, `*:host` refuses). 1,846 answers mended over the
-  watch's four pages, LOST 0 (suite
+  (`*:is(:host)` styles, `*:host` refuses); a `:has()` of a host-naming
+  compound asks the shadow tree only where it stands bare beside a top-level
+  `:host`, and of the host's light context everywhere else. 2,315 answers
+  mended over the watch's pages, the landing watch's send-back page `hq` and
+  the neighbours, LOST 0 (suite
   `1090-host-context-and-host-has-follow-the-browser.cpp`);
 - ~~`matches()` and `querySelector` throw `SyntaxError` where the browser
   answers: `el.matches(':host')` on the host is `false` from the document and

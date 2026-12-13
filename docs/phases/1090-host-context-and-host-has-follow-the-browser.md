@@ -47,11 +47,20 @@ standing pages (host 23,630 answer lines, hde 12,361, hin 10,229, hde2 31,201):
   answers its own class, a light ancestor answers, a nested host answers
   through the outer host's light chain, and a tree element answers on its own
   chain, which is why `:host-context(.outer) .inner` crosses;
-- the general `Pseudo::Has` case takes the `:has()` candidates from the
-  element's shadow tree when the element is the tree's host (`match_has`
-  grows a subtree parameter), and the index-0 anchor walk climbs flat — the
-  candidates of `:host:has(.inner) b` are the tree's elements, never the
-  host's light children;
+- the general `Pseudo::Has` case asks the shadow tree only where the
+  `:has()` stands bare beside a top-level `:host`/`:host-context` part of its
+  compound; the candidates are then the tree's elements (a `subtree`
+  parameter of `match_has`), the index-0 anchor walk climbs flat, and a
+  sibling step of the relative selector names no candidate — the host has no
+  sibling inside its own tree. A `:has()` inside an `:is()`/`:where()`/`:not()`,
+  or beside a host named through an `:is()`, is asked of the host's own light
+  context like any other element's, where the tree's `.inner` is not: the
+  landing watch's send-back page held all six shapes (`:host:has(+ .next)`,
+  `:host:has(~ .next)`, `:host:is(:has(.inner))`, `:host:where(:has(.inner))`,
+  `:is(:host):has(.inner)`, `:is(:host, .wrap):has(.inner)`) styling the host
+  where the browser leaves it alone, and `:host:not(:has(.inner))` styling
+  nothing where the browser styles it — the judgment's `Has` branch takes the
+  same scope rule;
 - the judgment's `Not` branch sets `names` when the not answers yes through a
   host question — the answer names the host, whatever the argument did
   (`:not(:host(.x))` styles, `:not(:host)` still refuses, `:not(:host(.c))`
@@ -65,19 +74,42 @@ standing pages (host 23,630 answer lines, hde 12,361, hin 10,229, hde2 31,201):
 
 - the four standing pages, `TRY_LOT=build/litebird bash tools/watch/try.sh
   /tmp/PAGE` against `main` (`5da8354b`): **host 1,371 → 1,022 differ (349
-  mended), hde 380 → 4 (376), hin 302 → 292 (10), hde2 1,111 → 0 (1,111) —
-  1,846 mended, LOST 0**;
+  mended), hde 380 → 4 (376), hin 302 → 292 (10), hde2 1,111 → 0 (1,111)**;
+- the landing watch's send-back page `hq` (15,005 lines, 124 selectors ×
+  three sheets × four dependent states): **main differs on 560, this head on
+  185 — 375 mended, LOST 0**, and the watch's own neighbour pages hold:
+  Junco's correlated-states page (361 lines) **94 → 0** and the `:has`
+  neighbour `near` (1,751 lines) **0 → 0**;
 - the probe page (`watch-pages/hq.html`, 18 rows) byte-agrees with Chromium
   158, as do four probes taken while mending (`hq2`–`hq7` in the workspace's
   `watch-pages/`, saved as `.chrome` captures): the host-itself, ancestor,
   crossing, nested-host, wrapper, `:not`-naming, specificity and
   one-compound-argument rows;
 - the engine suite: **998 suites pass**, among them this phase's own
-  (`tests/suites/1090-host-context-and-host-has-follow-the-browser.cpp`, 46
-  rows over the eight blocks above);
+  (`tests/suites/1090-host-context-and-host-has-follow-the-browser.cpp`, 57
+  rows over the nine blocks above);
 - the deep-page gates, `python3 tools/fuzz/deep_pages.py --binary
   build/litebird --runs dumps --jobs 1` and `--runs terminal --jobs 1`:
   165 runs over 165 pages at depth 200,000, **0 failed** in both.
+
+## The send-back: the shadow tree is asked only for a bare `:has`
+
+The landing watch took the first head alone on `main` and sent it back with a
+page of its own (`hq`, its generator is in the workspace's `watch-pages/`):
+14 lines lost of 15,005. The rule the page holds: the shadow tree is the
+candidate scope of a `:has()` only when the `:has()` stands bare beside a
+top-level `:host`/`:host-context` part of its compound — there a sibling step
+of the relative selector names nothing, because the host has no sibling
+inside its own tree, and `:host:has(+ .next)` for a light sibling styles
+nothing. Everywhere else in a host-naming compound the `:has()` is asked of
+the host's own light context, like any other element's: `:host:is(:has(.inner))`
+and `:host:where(:has(.inner))` (the `:has()` inside a wrapper),
+`:is(:host):has(.inner)` and `:is(:host, .wrap):has(.inner)` (the host named
+through a wrapper) style nothing, and `:host:not(:has(.inner))` styles the
+host, because the light context has no `.inner` and the not is satisfied.
+The mend is one scope rule in three places — the matcher's `Has` case, the
+judgment's, and the sibling step of `match_has` — and the page went to LOST 0
+with 375 lines mended.
 
 ## What is still open
 

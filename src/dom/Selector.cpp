@@ -1160,7 +1160,12 @@ struct SelectorMatcher {
         }
         for (std::size_t i = 0; i < compound.pseudos.size(); ++i) {
             if (skip_pseudo_element && static_cast<int>(i) == compound.pseudo_element_index) continue;
-            if (!match_pseudo(compound.pseudos[i], element)) return false;
+            const bool beside_host_part = std::any_of(
+                compound.pseudos.begin(), compound.pseudos.end(),
+                [](const PseudoPart& p) {
+                    return p.kind == Pseudo::Host || p.kind == Pseudo::HostContext;
+                });
+            if (!match_pseudo(compound.pseudos[i], element, beside_host_part)) return false;
         }
         return true;
     }
@@ -1187,7 +1192,8 @@ struct SelectorMatcher {
         return from_end ? total - before + 1 : before;
     }
 
-    bool match_pseudo(const PseudoPart& part, const Element& element) const {
+    bool match_pseudo(const PseudoPart& part, const Element& element,
+                      bool beside_host_part = false) const {
         switch (part.kind) {
             case Pseudo::FirstChild: return position(element, false, false, nullptr) == 1;
             case Pseudo::LastChild: return position(element, true, false, nullptr) == 1;
@@ -1210,12 +1216,18 @@ struct SelectorMatcher {
             case Pseudo::Not: return !match_list(*part.list, element);
             case Pseudo::Is: return match_list(*part.list, element);
             case Pseudo::Has:
-                // A `:has()` on the tree host — the compound that names the
-                // host, matched after the crossing — asks its relative
-                // selector of the shadow tree (the watch's probe: the
-                // host's light children name nothing); anywhere else the
-                // candidates are the element's own descendants.
-                if (tree_host && &element == tree_host) {
+                // A `:has()` on the tree host asks the shadow tree only
+                // where it stands bare beside a top-level `:host` or
+                // `:host-context` part of its compound (the watch's probe:
+                // the host's light children name nothing there). A `:has()`
+                // inside an `:is()`/`:where()`/`:not()`, or beside a host
+                // named through an `:is()` — any compound without a
+                // top-level host part of its own — is asked of the host's
+                // own light context like any other element's, where the
+                // tree's `.inner` is not (the landing watch's send-back:
+                // `:host:is(:has(.inner))` styles nothing and
+                // `:host:not(:has(.inner))` styles the host).
+                if (tree_host && &element == tree_host && beside_host_part) {
                     const auto shadow = element.shadow_root();
                     if (shadow && match_has(*part.list, element, shadow.get())) return true;
                     return false;
@@ -1332,6 +1344,14 @@ struct SelectorMatcher {
                 });
             };
             if (complex.leading == '+' || complex.leading == '~') {
+                if (subtree) {
+                    // The relative selector is asked of the shadow tree
+                    // only, and the host it anchors has no sibling inside
+                    // it: a sibling step names no candidate there (the
+                    // landing watch's send-back: `:host:has(+ .next)`
+                    // styles nothing where `.next` is a light sibling).
+                    continue;
+                }
                 std::shared_ptr<Node> keep;
                 bool after = false;
                 for (const auto& sibling : siblings_of(element, keep)) {
@@ -1504,11 +1524,25 @@ int SelectorList::host_question_compound(const selector_detail::Compound& compou
             // names no host by itself: a bare `:has()` is a tree rule's
             // compound, and the host-rule path and the crossing still want
             // a part that names the host.
+            // The shadow tree is asked only where the `:has()` stands bare
+            // beside a top-level `:host`/`:host-context` part of this
+            // compound; inside a wrapper — or beside a host named through
+            // one — the browser asks the host's own light context:
+            // `:host:not(:has(.inner))` styles the host while `.inner` is
+            // of the tree, and `:host:is(:has(.inner))` styles nothing (the
+            // landing watch's send-back).
+            const bool beside_host_part = std::any_of(
+                compound.pseudos.begin(), compound.pseudos.end(),
+                [](const PseudoPart& p) {
+                    return p.kind == Pseudo::Host || p.kind == Pseudo::HostContext;
+                });
             bool yes = false;
             if (pseudo.list) {
                 const auto shadow = element.shadow_root();
                 SelectorMatcher matcher{nullptr, &element};
-                yes = shadow && matcher.match_has(*pseudo.list, element, shadow.get());
+                yes = beside_host_part
+                          ? shadow && matcher.match_has(*pseudo.list, element, shadow.get())
+                          : matcher.match_has(*pseudo.list, element);
             }
             if (!yes) answer = 1;
         } else if (pseudo.kind == selector_detail::Pseudo::Is ||

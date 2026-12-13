@@ -135,11 +135,43 @@ is in the browser.
 | page | lines | main differ | with it differ | mended | lost |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `frw` | 17 | 13 | 0 | 13 | **0** |
+| `brand` | 43 | 0 | 0 | 0 | **0** |
 | `mport` | 1151 | 502 | 30 | 472 | 0 |
 | `init` | 2940 | 342 | 112 | 230 | 0 |
 
 `mport` and `init` are unmoved by the second mend, line for line: the same 30
-and the same 112 differ as before it, with nothing lost.
+and the same 112 differ as before it, with nothing lost. `brand` is the third
+mend's page — `main` has every one of its 43 lines right, so nothing is mended
+there, and this pull request lost 30 of them before that mend.
+
+## The third mend: the receiver is the event, not the prototypes above it
+
+The landing session's `brand` page (43 lines: `MessageEvent`, `CustomEvent`,
+`UIEvent`, `MouseEvent`, `KeyboardEvent` and `FocusEvent`, each read through a
+saved getter, then with the receiver's prototype set to `null` and read again;
+four of them through a saved `init…Event`; and each read on an event a frame's
+realm made, before and after the frame is removed).
+
+    brand: 43 lines; differ from the browser: main 0, with it 30; mended 0, LOST 30
+
+All 30 lost lines are one fault in the brand this phase added. `this_event_of`
+walked the receiver's prototype chain looking for **this realm's** interface
+prototype, and the browser asks what the object *is*: an event whose prototype a
+page has taken away is still a `MessageEvent`, and so is one a frame's realm
+made, whose chain carries the frame's prototypes.
+
+    var e = new MessageEvent('m');
+    var get = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get;
+    Object.setPrototypeOf(e, null);
+    get.call(e);   // Chromium and main: null;  #1076 at 84b76f4: TypeError
+
+The brand is `EventState::iface`, the interface an event is, set where the event
+is made (`new_event`) and never after; `this_event_of` asks the class chain of
+it, so `MessageEvent.prototype.ports.get.call(new Event('x'))` is still an
+`Illegal invocation` and `UIEvent`'s `detail` is still readable on a
+`MouseEvent`. `brand` is 43 of 43 the browser's now, and `frw`, `mport` and
+`init` do not move. The suite holds those 43 lines too, after `frw`'s 17: **112
+lines**, every one of them Chromium 158's.
 
 ## How it was verified
 
@@ -162,15 +194,17 @@ sentences; the reading order; and the two shared sentences asked of `Event`,
     tools/watch/try.sh --cases " | " /tmp/probe/in/init
     init: 2940 lines; differ from the browser: main 342, with it 112; mended 230, LOST 0
     init: 1034 cases; as the browser has them: main 777, with it 992; LOST 0 case(s)
-    tools/watch/try.sh /tmp/probe/frw/frw
+    tools/watch/try.sh /tmp/probe/frw
     frw: 17 lines; differ from the browser: main 13, with it 0; mended 13, LOST 0
+    tools/watch/try.sh /tmp/probe/brand
+    brand: 43 lines; differ from the browser: main 0, with it 0; mended 0, LOST 0
 
 `mport` is the landing session's page and `init` the one #1061 was held on, both
 regenerated from the generators in its notes. Nothing is lost on either, and the
 mend moves `init` from 142 lines differing to 112. `tests/suites/1076-a-
 messageevents-ports-is-a-frozen-array.cpp` holds the 52 lines of the `mend`
-page and the 17 of `frw` — 69 lines — as one string, every one of them Chromium
-158's. `make test`: all 998 engine test suites pass, the cross-origin suite 114
+page, the 17 of `frw` and the 43 of `brand` — 112 lines — as one string, every
+one of them Chromium 158's. `make test`: all 998 engine test suites pass, the cross-origin suite 114
 checks and 0 failures.
 
 ## What is still open

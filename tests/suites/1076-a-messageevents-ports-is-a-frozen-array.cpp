@@ -6,7 +6,10 @@
 // is an `Illegal invocation`; and then `frw`, the landing session's page of
 // windows, which found the mend's own fault: a window asked of the realm table
 // stops being a window when its frame is removed, and a page that kept it is
-// refused by both doors where the browser makes the event.
+// refused by both doors where the browser makes the event; and then `brand`,
+// whose 43 lines say what an event is: a saved getter or an `init…Event` takes a
+// real `MessageEvent` whose prototype a page has taken away, and one a frame's
+// realm made, and the brand has to be the interface the event is.
 //
 // The landing session's `init` page, slipping #1061, named the first of these:
 // of 49 lines of `initMessageEvent` that still differed from Chromium 158,
@@ -15,7 +18,7 @@
 // most, a message from a frame" — and, separately, found that an iterable with
 // no end hung the engine where the browser calls `next` once.
 //
-// The 69 lines below are Chromium 158's, line for line: the same script printed
+// The 112 lines below are Chromium 158's, line for line: the same script printed
 // them through `tools/watch/chrome.sh` and through `build/litebird`, and the
 // two outputs were identical before this suite was written. They are the four
 // ways a `MessageEvent` is made (the constructor, the constructor given a list,
@@ -177,6 +180,42 @@ function OUT(s) { window.__r.lines.push(s); }
   frw_no("a frame's window as the view of a UIEvent after removal, read twice", function () { var u = new UIEvent('u', { view: W[3] }); return u.view === u.view && u.view === W[3] ? null : undefined; });
   OUT('frw the frames left in the document => ' + document.querySelectorAll('iframe').length + ', window.length ' + window.length);
   OUT('frw the end => reached');
+  // And the landing session's `brand` page (43 lines): a saved getter or an
+  // `init…Event` given a receiver that is a real instance of the interface,
+  // whatever a page has done to its prototype and whichever realm made it. The
+  // brand is `EventState::iface` — the interface the event *is*, set where it
+  // is made — and not a walk up the prototypes, which lost 30 of these 43: a
+  // page that takes the prototype away, and a frame's event given to a getter
+  // of this realm, are both receivers Chromium takes.
+  var BRAND = [['MessageEvent', 'data', 'initMessageEvent'], ['CustomEvent', 'detail', 'initCustomEvent'], ['UIEvent', 'detail', 'initUIEvent'], ['MouseEvent', 'clientX', 'initMouseEvent'], ['KeyboardEvent', 'key', ''], ['FocusEvent', 'relatedTarget', '']];
+  function brand_report(label, f) { try { var x = f(); OUT('brand ' + label + ' => ' + (x === undefined ? 'undefined' : x === null ? 'null' : String(x))); } catch (e) { OUT('brand ' + label + ' => throws ' + e.name); } }
+  for (var i = 0; i < BRAND.length; i++) {
+    (function (c) {
+      var name = c[0], prop = c[1], method = c[2], ctor = window[name];
+      if (!ctor) { OUT('brand ' + name + ' | unavailable => yes'); return; }
+      var desc = Object.getOwnPropertyDescriptor(ctor.prototype, prop);
+      if (!desc || !desc.get) { OUT('brand ' + name + ' | missing getter => yes'); return; }
+      var get = desc.get;
+      var e = new ctor('z');
+      brand_report(name + ' | own initial', function () { return get.call(e); });
+      try { Object.setPrototypeOf(e, null); OUT('brand ' + name + ' | set null => ok'); } catch (err) { OUT('brand ' + name + ' | set null => throws ' + err.name); }
+      brand_report(name + ' | getter after null', function () { return get.call(e); });
+      if (method) {
+        var fn = ctor.prototype[method];
+        brand_report(name + ' | init after null', function () { return fn.call(e, 'new'); });
+        brand_report(name + ' | getter after init', function () { return get.call(e); });
+      }
+      var bf = document.createElement('iframe'); document.body.appendChild(bf); var bw = bf.contentWindow;
+      if (bw && bw[name]) {
+        var foreign = new bw[name]('x');
+        brand_report(name + ' | foreign getter', function () { return get.call(foreign); });
+        if (method) { var fn2 = ctor.prototype[method]; brand_report(name + ' | foreign init', function () { return fn2.call(foreign, 'new'); }); }
+        bf.remove();
+        brand_report(name + ' | removed foreign getter', function () { return get.call(foreign); });
+      } else { OUT('brand ' + name + ' | foreign => unavailable'); bf.remove(); }
+    })(BRAND[i]);
+  }
+  OUT('brand the end => reached');
 })();
 
         </script>
@@ -239,7 +278,7 @@ function OUT(s) { window.__r.lines.push(s); }
            "initMessageEvent: source an object that inherits from the window => TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of type 'EventTarget'.|"
            "initMessageEvent: source a MessageChannel => TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of type 'EventTarget'.|"
            "initMessageEvent: source an Event => TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of type 'EventTarget'.|"
-           "initMessageEvent: source a new EventTarget and a port => ok|frw at once | kept: made, source is it; init, source is it; view is it => 54|frw at once | navigated: made, source is it; init, source is it; view is it => 16|frw at once | removed: made, source is it; init, source is it; view is it => 40|frw at once | written anew: made, source is it; init, source is it; view is it => 10|frw 400 more frames made and removed, events made with their windows => 800|frw after 400 more frames | kept: made, source is it; init, source is it; view is it => 54|frw after 400 more frames | navigated: made, source is it; init, source is it; view is it => 16|frw after 400 more frames | removed: made, source is it; init, source is it; view is it => 40|frw after 400 more frames | written anew: made, source is it; init, source is it; view is it => 10|frw not a window, a frame element => threw TypeError|frw not a window, a kept frame's document => threw TypeError|frw not a window, a removed frame's document => threw TypeError|frw not a window, Object.create of a frame's window => threw TypeError|frw not a window, Object.create of a removed frame's window => threw TypeError|frw not a window, a frame's window as the view of a UIEvent after removal, read twice => made, source null|frw the frames left in the document => 80, window.length 80|frw the end => reached");
+           "initMessageEvent: source a new EventTarget and a port => ok|frw at once | kept: made, source is it; init, source is it; view is it => 54|frw at once | navigated: made, source is it; init, source is it; view is it => 16|frw at once | removed: made, source is it; init, source is it; view is it => 40|frw at once | written anew: made, source is it; init, source is it; view is it => 10|frw 400 more frames made and removed, events made with their windows => 800|frw after 400 more frames | kept: made, source is it; init, source is it; view is it => 54|frw after 400 more frames | navigated: made, source is it; init, source is it; view is it => 16|frw after 400 more frames | removed: made, source is it; init, source is it; view is it => 40|frw after 400 more frames | written anew: made, source is it; init, source is it; view is it => 10|frw not a window, a frame element => threw TypeError|frw not a window, a kept frame's document => threw TypeError|frw not a window, a removed frame's document => threw TypeError|frw not a window, Object.create of a frame's window => threw TypeError|frw not a window, Object.create of a removed frame's window => threw TypeError|frw not a window, a frame's window as the view of a UIEvent after removal, read twice => made, source null|frw the frames left in the document => 80, window.length 80|frw the end => reached|brand MessageEvent | own initial => null|brand MessageEvent | set null => ok|brand MessageEvent | getter after null => null|brand MessageEvent | init after null => undefined|brand MessageEvent | getter after init => null|brand MessageEvent | foreign getter => null|brand MessageEvent | foreign init => undefined|brand MessageEvent | removed foreign getter => null|brand CustomEvent | own initial => null|brand CustomEvent | set null => ok|brand CustomEvent | getter after null => null|brand CustomEvent | init after null => undefined|brand CustomEvent | getter after init => null|brand CustomEvent | foreign getter => null|brand CustomEvent | foreign init => undefined|brand CustomEvent | removed foreign getter => null|brand UIEvent | own initial => 0|brand UIEvent | set null => ok|brand UIEvent | getter after null => 0|brand UIEvent | init after null => undefined|brand UIEvent | getter after init => 0|brand UIEvent | foreign getter => 0|brand UIEvent | foreign init => undefined|brand UIEvent | removed foreign getter => 0|brand MouseEvent | own initial => 0|brand MouseEvent | set null => ok|brand MouseEvent | getter after null => 0|brand MouseEvent | init after null => undefined|brand MouseEvent | getter after init => 0|brand MouseEvent | foreign getter => 0|brand MouseEvent | foreign init => undefined|brand MouseEvent | removed foreign getter => 0|brand KeyboardEvent | own initial => |brand KeyboardEvent | set null => ok|brand KeyboardEvent | getter after null => |brand KeyboardEvent | foreign getter => |brand KeyboardEvent | removed foreign getter => |brand FocusEvent | own initial => null|brand FocusEvent | set null => ok|brand FocusEvent | getter after null => null|brand FocusEvent | foreign getter => null|brand FocusEvent | removed foreign getter => null|brand the end => reached");
 
     // The lines that mattered: a page that writes to the list the browser gives
     // it is refused, on every event this engine makes; a message from a frame

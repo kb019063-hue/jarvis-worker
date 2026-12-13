@@ -27,6 +27,13 @@ value that is no port ends the reading after one `next`; and a field getter or a
 invocation`, before the argument count and before any conversion. `mport` and
 `init` lose nothing.
 
+**The mend the landing session's `brand` page asked for** (43 lines, lost 30:
+the getter's and the `init…Event`'s brand walked the prototype chain, so a real
+event whose prototype a page had set to `null`, or one a frame's realm made,
+was refused where the browser reads it): the brand is `EventState::iface`, the
+interface the event is, set where it is made — never the prototypes above it.
+`brand` loses nothing, and `frw`, `mport` and `init` do not move.
+
 **The mend the landing session's `frw` page asked for** (17 lines, lost 1: the
 window of a frame a page had removed — the first mend asked the realm table for
 a window, and a removed frame's realm is erased from it): a window is taken by

@@ -109,6 +109,16 @@ const EventClass* find_event_class(const std::string& name) {
 }
 
 struct EventState : JsExotic {
+    /// The interface this event implements — `"Event"`, `"MessageEvent"`, and
+    /// so on — set where the event is made (`new_event`) and never after. It is
+    /// the brand the browser checks when a saved getter or `init…Event` is
+    /// asked of a receiver (finding 1076): a real `MessageEvent` is one whatever
+    /// a page has done to its prototype, and whether it was made in this realm
+    /// or in a frame's. The prototype chain is not asked, because a page can
+    /// take it away (`Object.setPrototypeOf(e, null)`) and because another
+    /// realm's event has another realm's prototypes in its chain, and Chromium
+    /// takes both.
+    std::string iface;
     std::string type;
     bool bubbles{false};
     bool cancelable{false};
@@ -150,6 +160,10 @@ EventState& this_event() {
     return this_state<EventState>("Event");
 }
 
+// The classes from `name` down to `Event`, base first (defined below, after the
+// classes themselves).
+std::vector<const EventClass*> class_chain(const std::string& name);
+
 // The brand the browser checks *before* it converts an argument or counts
 // them: the receiver has to be an instance of the interface the member
 // belongs to, or of one that inherits from it. Measured on Chromium 158
@@ -157,16 +171,19 @@ EventState& this_event() {
 // ('x'), …)` is an `Illegal invocation` with a good argument, with a bad one
 // and with none at all, and `Event.prototype.initEvent.call(new Event('x'),
 // 'a')` is not asked at all, because every event is an `Event`.
-EventState& this_event_of(Realm& realm, const char* iface) {
+//
+// The interface an event *is* (`EventState::iface`, set where it is made) and
+// not the prototypes above it: a page that took the prototype away —
+// `Object.setPrototypeOf(new MessageEvent('m'), null)` — still has a
+// `MessageEvent`, and so does a saved getter given the event a frame made. The
+// landing session's `brand` page (43 lines) lost 30 of them to a chain walk
+// that had to find *this* realm's `MessageEvent.prototype`; both are receivers
+// the browser takes, `get.call(e)` answering `null` and `init.call(e, 'new')`
+// answering `undefined`.
+EventState& this_event_of(Realm&, const char* iface) {
     EventState& state = this_event();
-    const JsValue self = JsValue::current_this();
-    JsObject* wanted = realm.proto(iface);
-    if (self.is_object_like() && self.object_val) {
-        int guard = 0;
-        for (JsObject* at = self.object_val->prototype; at && guard < kMaxPrototypeChain;
-             at = at->prototype, ++guard) {
-            if (at == wanted) return state;
-        }
+    for (const EventClass* cls : class_chain(state.iface)) {
+        if (cls->name == iface) return state;
     }
     throw_illegal_invocation(iface);
 }
@@ -371,6 +388,7 @@ void fill_defaults(EventState& state, const std::string& iface) {
 
 JsValue new_event(Realm& realm, const std::string& iface, const JsValue* derived) {
     auto state = std::make_shared<EventState>();
+    state->iface = iface;
     state->time_stamp = time_now(realm);
     fill_defaults(*state, iface);
     JsValue event = realm.make(iface.c_str(), state, derived);

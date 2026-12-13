@@ -113,13 +113,28 @@ landing session's `frw` page lost that line of 17 (`main 13 differ / with it 3`,
 ended, and still refuses `Object.create(window)` (no hooks of its own) and a
 `document`, an element and an `EventTarget`.
 
+**What an event is, not the prototypes above it.** The brand this file added for
+the getters and the `init…Event` methods walked the receiver's prototype chain
+looking for *this realm's* interface prototype, which is not what the browser
+asks: an event whose prototype a page has taken away
+(`Object.setPrototypeOf(new MessageEvent('m'), null)`) is still a
+`MessageEvent`, and so is one a frame's realm made. The landing session's
+`brand` page (43 lines, `main` right on every one) lost 30 of them — saved
+getters, saved init methods, and the same on a frame's events before and after
+the frame is removed. The brand is `EventState::iface`, the interface an event
+is, set where the event is made: `MessageEvent.prototype.ports.get.call(new
+Event('x'))` is still an `Illegal invocation`, `UIEvent`'s `detail` still reads
+on a `MouseEvent`, and a real `MessageEvent` is taken whatever its prototype and
+whichever realm made it.
+
 The measure of the mend: `mport` 1151 lines, main 502 differing and 30 with this
 pull request, **LOST 0**; `init` 2940 lines, main 342 and 112, **LOST 0** (both
-unmoved by the second mend); `frw` 17 lines, main 13 and 0, **LOST 0**.
+unmoved by the second and third mends); `frw` 17 lines, main 13 and 0, **LOST
+0**; `brand` 43 lines, main 0 and 0, **LOST 0**.
 
-**The measure.** 69 lines — the 52 of this finding's `mend` page and the 17 of
-`frw` — in both browsers, one script, identical: `tests/suites/
-1076-a-messageevents-ports-is-a-frozen-array.cpp`.
+**The measure.** 112 lines — the 52 of this finding's `mend` page, the 17 of
+`frw` and the 43 of `brand` — in both browsers, one script, identical:
+`tests/suites/1076-a-messageevents-ports-is-a-frozen-array.cpp`.
 
 **Still open, and named so it is not mistaken for done:** the message event a
 worker dispatches makes a plain array of its own at `src/js/Worker.cpp:2689`;

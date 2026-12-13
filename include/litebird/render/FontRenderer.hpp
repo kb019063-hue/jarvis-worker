@@ -238,6 +238,11 @@ private:
     bool parse_cff(uint32_t offset, uint32_t length);
     struct CffState;
     bool cff_exec(uint32_t start, uint32_t end, CffState& state, int depth) const;
+    /// Load-time validation: every glyph's charstring must run to its end
+    /// (endchar, a return, or seac's by-design draw-nothing), or the face
+    /// refuses -- what the browser's webfont sanitizer does before a face
+    /// is usable at all.
+    bool cff_charstrings_run_to_end() const;
     void append_cff_glyph_edges(
         uint16_t glyph_id,
         float scale,
@@ -258,6 +263,22 @@ private:
     /// coordinate maps straight into the same font units `glyf` uses.
     /// The default (no operator) is 0.001 with a 1000-upem head: identity.
     float m_cff_matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+
+    /// One Font DICT of a CID-keyed face's FDArray: the Private DICT state
+    /// that lives per FD rather than in the Top DICT -- local subroutines,
+    /// and a FontMatrix override when the Font DICT carries one, scaled by
+    /// units-per-em like the Top DICT's matrix is.
+    struct CffFd {
+        CffIndex lsubrs;
+        int lsubr_bias{107};
+        bool have_matrix{false};
+        float matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    };
+    /// CID-keyed face (Phase 1042): a Top DICT with ROS has no Private DICT
+    /// of its own; FDSelect maps each glyph to its FD of the FDArray.
+    bool m_cff_cid{false};
+    std::vector<CffFd> m_cff_fds;
+    std::vector<uint8_t> m_cff_fdselect;
 
 
     std::vector<uint16_t> m_advance_widths;
@@ -886,6 +907,15 @@ public:
                                               std::string_view css_family = {},
                                               bool italic = false, int width_class = 5) const;
 
+    /// CSS 2.1 section 10.8.1: where the face's baseline sits below an inline
+    /// box's top -- `ascent + (line-height - (ascent + descent)) / 2`, with
+    /// negative leading when the content area is taller than the line box.
+    /// Layout's strut and the painter's fragment baseline both ask this, so
+    /// the two cannot drift apart.
+    float css_baseline_offset(float font_size, int font_weight,
+                              std::string_view css_family, bool italic,
+                              int width_class, float line_height) const;
+
     /// Where a face wants a `text-decoration` line drawn, as a signed offset
     /// from the baseline in px at `font_size`: negative above it, positive
     /// below. `'x'` is the x-height (the top of the lowercase glyphs, which is
@@ -982,6 +1012,7 @@ public:
         bool pre_reversed = false,
         int width_class = 5,
         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
+        float baseline_offset = -1.0f,
         uint32_t script_context = 0u
     );
 

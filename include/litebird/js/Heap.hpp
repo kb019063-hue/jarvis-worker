@@ -227,6 +227,18 @@ public:
             size_t word = index >> 6;
             if (word < bits.size()) bits[word] &= ~(uint64_t(1) << (index & 63));
         }
+        /// Discard hole bits at or above a shortened length without walking
+        /// the logical length, which can be 2^32-1 for a sparse array.
+        void clear_from(size_t from) {
+            const size_t word = from >> 6;
+            if (word >= bits.size()) return;
+            const size_t offset = from & 63;
+            if (offset == 0) bits.resize(word);
+            else {
+                bits[word] &= (uint64_t(1) << offset) - 1;
+                bits.resize(word + 1);
+            }
+        }
         /// Shifts the bits at and after `from` by `delta` places, for the
         /// insert and erase that shift the elements themselves.
         void shift(size_t from, ptrdiff_t delta);
@@ -331,6 +343,10 @@ public:
     void trace(Heap& heap) override;
     void release_contents() override;
 };
+
+/// Lowest length reachable by shrinking a sealed array: every own index is
+/// non-configurable, whether it is a dense element or stored in the map.
+size_t js_sealed_array_shrink_limit(const JsObject& cell, size_t requested, size_t previous);
 
 struct GCStats {
     size_t total_cells{0};

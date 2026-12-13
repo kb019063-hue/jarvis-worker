@@ -86,6 +86,19 @@ therefore cannot send the child through float placement or consume line width;
 the original inline-level marker stays in the source-order run. The box still
 uses the line/block static point when the relevant inset is `auto`.
 
+**A clamped box reports its overflowing content to CSSOM.** The candidate
+extends Task 873's remediation to `scrollHeight` and `scrollWidth`, which
+previously returned only the used padding-box dimensions after `height` or
+`max-height` cut the content. Once positions settle, `LayoutTree` performs an
+iterative post-order walk over layout boxes, line boxes and inline fragments,
+then stores each element's overflow dimensions only when they exceed its
+padding box. Visible in-flow descendant overflow propagates; a non-visible
+overflow box retains its own scrollable area but clips it from ancestors, and
+out-of-flow children do not enlarge an ancestor's area. The getters return the
+stored extent with the padding-box size as the floor. This keeps a clipped
+inline panel's full line height available to the script that opens it, without
+letting fixed-position descendants create page overflow.
+
 ## Verification
 
 - `make -j2 suite SUITE=tests/suites/1041-out-of-flow-inline-static-position.cpp`:
@@ -97,8 +110,10 @@ uses the line/block static point when the relevant inset is `auto`.
   control, and DOM geometry. It also covers an IFC with
   `min-height:15px;max-height:10px` (15px height; following block at y=25), the
   ordinary block path's min-over-max rule, min-height with no fragments, the
-  empty-inline and border-box controls, and a positioned box whose declared
-  float must neither relocate it nor consume line width.
+  empty-inline and border-box controls, a positioned box whose declared float
+  must neither relocate it nor consume line width, and CSSOM scroll metrics for
+  clipped inline/block content, fixed/two-line heights, padding/borders,
+  horizontal overflow, clip propagation and panel expansion.
 - `make -j2 suite SUITE=tests/suites/774-absolutely-positioned-boxes-with-no-offsets-take-their-static-position.cpp`:
   the existing block-flow static-position suite passed.
 - `make -j2 all`: build complete. `sizeof(LayoutBox)` is 392 bytes.
@@ -133,6 +148,13 @@ uses the line/block static point when the relevant inset is `auto`.
   LOST 0**. The remaining `oof2` differences include pre-existing main
   mismatches; this records local line comparisons, not Lander's acceptance of
   the head.
+- The overflow-aware continuation was compared with Chromium 158 and `main`
+  `96dec67` after the new pages became loss-free: `acc` (2,017 lines) changed
+  from 970 main differences to 103 candidate differences (**867 mended, LOST
+  0**); `mh3` (1,025 lines) changed from 312 to 243 (**69 mended, LOST 0**).
+  The required regressions also hold on this baseline: `mh` 560/0, `oof2`
+  2,085/0 and `oof` 2,258/0 mended/lost. These are local comparisons, not
+  Lander acceptance.
 - The focused empty-line comparison is
   `WATCH_SANDBOX=$PWD WATCH_STATE=/tmp/auralis-watch/current-empty TRY_LOT=build/litebird bash tools/watch/try.sh tests/layout/1041-empty-inline-static-position`.
   Chromium gives `(0,0)` with no float, `(60,0)` for a float in the same block
@@ -143,10 +165,10 @@ uses the line/block static point when the relevant inset is `auto`.
   the candidate `(0,0)`. The reason and scope boundary are below.
 - On the isolated candidate of current `main` plus this fix, `make -j2 test`
   passed **980/980 engine suites** plus **114/114** cross-origin checks. The
-  focused 1041 suite and the existing Phase 774 block-flow suite passed; the
-  1041 suite passed under AddressSanitizer and UndefinedBehaviorSanitizer.
-  The current local checkout also passed **969/969** engine suites and
-  **114/114** cross-origin checks.
+  focused 1041 suite and the existing Phase 774 block-flow suite passed; both
+  focused suites passed under AddressSanitizer and UndefinedBehaviorSanitizer.
+  The current local checkout passed **969/969** engine suites and **114/114**
+  cross-origin checks with the overflow-aware implementation.
 - `python3 tools/ci/check_suites.py`,
   `python3 tools/ci/check_docs.py --base origin/main`, and `git diff --check`
   passed. Earlier broader task lanes (before the final block-level marker) were:
@@ -156,6 +178,15 @@ uses the line/block static point when the relevant inset is `auto`.
   compared four 1,500-page sets with parse5 8.1.1 with **0 corrected-tree
   differences**; `make -j2 diff-xml` compared 4,000 documents with **0 DIFFER**
   and round-tripped **3000/3000** trees; `make -j2 fuzz` reported **0 findings**.
+- On the current overflow-aware worktree, `make -j2 render-conformance` reports
+  77/78 pages matching (one recorded difference), 41/41 body-origin pages, and
+  45,016/45,016 Canvas-to-data-URL checks. `make -j2 reftests` passes its six
+  controls and grades 502 pairs: 362 agree, 140 are already recorded in the
+  ledger, and none are ungraded.
+- The full `make deep` was not run: its repository memory gate rejects this
+  3.8-GB sandbox. The bounded layout/paint subset
+  `python3 tools/fuzz/deep_pages.py --binary build/litebird --depth 512 --only div --jobs 1 --timeout 90 --memory-mb 1000 --output-mb 128 --quiet`
+  completed **9 runs over 3 pages, 0 failed**.
 
 ## Boundary: floats in a preceding nested block
 

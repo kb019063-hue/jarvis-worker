@@ -545,11 +545,11 @@ void setup_element(Iface& I) {
     });
     E.getter("scrollWidth", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        return num(std::round(el.padding_box().width));
+        return num(std::round(el.scrollable_overflow_width()));
     });
     E.getter("scrollHeight", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        return num(std::round(el.padding_box().height));
+        return num(std::round(el.scrollable_overflow_height()));
     });
     // Nothing scrolls: the offsets stay zero whatever is assigned.
     E.accessor("scrollTop", [](Realm&, Element&) { return num(0); }, [](Realm&, Element&, const JsValue&) {});

@@ -48,6 +48,13 @@ block layout. Empty inline IFCs keep their existing constraint too. The
 cascade also computes `float` to `none` for absolute/fixed boxes, leaving a
 declared float from relocating the marker or consuming line width.
 
+The overflow-aware follow-up stores content extents after final positioning and
+uses them for `scrollHeight`/`scrollWidth` when a fixed or max height clips the
+padding box. Its walk includes line boxes and inline fragments as well as box
+content; non-visible overflow stops propagation to ancestors, and out-of-flow
+children do not enlarge ancestor scroll areas. The suite also checks padding,
+borders, block/horizontal overflow, clipping, and script-driven panel expansion.
+
 ## Verification
 
 - `make -j2 suite SUITE=tests/suites/1041-out-of-flow-inline-static-position.cpp`:
@@ -60,7 +67,7 @@ declared float from relocating the marker or consuming line width.
   min-over-max rule, empty-inline min-height, and a positioned target whose
   declared float must not affect its position or line width.
 - `make -j2 suite SUITE=tests/suites/774-absolutely-positioned-boxes-with-no-offsets-take-their-static-position.cpp`:
-  the existing block-flow suite passed. The 1041 suite passed under
+  the existing block-flow suite passed. Both focused suites passed under
   AddressSanitizer and UndefinedBehaviorSanitizer as well.
 - On the isolated candidate of current `main` plus this fix, `make -j2 test`
   passed **980/980 engine suites** plus **114/114** cross-origin checks. The
@@ -93,6 +100,14 @@ declared float from relocating the marker or consuming line width.
   match Chromium.
 - `make -j2 asan-suite SUITE=tests/suites/1041-out-of-flow-inline-static-position.cpp`:
   passed under AddressSanitizer and UndefinedBehaviorSanitizer.
+- Current pixel checks: `make -j2 render-conformance` reports 77/78 pages
+  matching (one recorded difference), 41/41 body-origin pages and 45,016/45,016
+  Canvas-to-data-URL checks. `make -j2 reftests` passes its six controls and
+  grades all 502 pairs: 362 agree, 140 are recorded in the ledger, none are
+  ungraded.
+- The full `make deep` is blocked by the repository's memory guard on this
+  3.8-GB sandbox. The bounded deep layout/paint subset completed 9 runs over
+  3 pages at depth 512 with 0 failures.
 
 ## Explicit boundary
 
@@ -109,5 +124,8 @@ finding does not claim to fix it. In the original probe the full rectangles are
 rounding is independent of the missing `60px` float intrusion.
 
 Phase 940's paint-walk and line-splitting changes are historical context only
+and were not redone here. Explicit insets remain unchanged, and block-flow
+static positions remain on the existing, separately-tested block cursor.
+ical context only
 and were not redone here. Explicit insets remain unchanged, and block-flow
 static positions remain on the existing, separately-tested block cursor.

@@ -11,6 +11,7 @@
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/render/SvgRenderer.hpp"
+#include <algorithm>
 #include <cctype>
 #include <unordered_map>
 
@@ -746,6 +747,128 @@ void split_inline_box_around_blocks(
                 out.push_back(current_inline);
             }
             current_inline->append_child(ch);
+        }
+    }
+}
+
+/// Bounds of a box's content and descendants, kept separate from its padding
+/// box. The walk below is bottom-up so an element's scroll area can include
+/// the scrollable overflow of visible descendants without rescanning subtrees.
+struct ScrollableContentBounds {
+    bool has_bounds{false};
+    float left{0.0f};
+    float top{0.0f};
+    float right{0.0f};
+    float bottom{0.0f};
+
+    void include(const Rect& rect, bool include_empty = false) {
+        if (!include_empty && rect.width <= 0.0f && rect.height <= 0.0f) return;
+        const float x1 = rect.x;
+        const float x2 = rect.x + std::max(0.0f, rect.width);
+        const float y1 = rect.y;
+        const float y2 = rect.y + std::max(0.0f, rect.height);
+        if (!has_bounds) {
+            left = x1;
+            top = y1;
+            right = x2;
+            bottom = y2;
+            has_bounds = true;
+            return;
+        }
+        left = std::min(left, x1);
+        top = std::min(top, y1);
+        right = std::max(right, x2);
+        bottom = std::max(bottom, y2);
+    }
+
+    void include(const ScrollableContentBounds& other) {
+        if (!other.has_bounds) return;
+        include(Rect(other.left, other.top, other.right - other.left,
+                     other.bottom - other.top), true);
+    }
+
+    Rect rect() const {
+        return has_bounds ? Rect(left, top, std::max(0.0f, right - left),
+                                 std::max(0.0f, bottom - top))
+                          : Rect();
+    }
+};
+
+struct ScrollableOverflowFrame {
+    const LayoutBox* box{nullptr};
+    size_t next_child{0};
+    ScrollableContentBounds content;
+    Rect scroll_area;
+    bool has_scroll_area{false};
+};
+
+ScrollableOverflowFrame begin_scrollable_overflow_frame(const LayoutBox* box) {
+    ScrollableOverflowFrame frame;
+    frame.box = box;
+    // Inline and text boxes have no single border or content box. Their actual
+    // fragments are in the owning IFC's line boxes; treating their default
+    // (0,0,0,0) dimensions as geometry would create false overflow at origin.
+    if (box->box_type != BoxType::InlineNode && box->box_type != BoxType::TextNode) {
+        frame.content.include(box->dimensions.content, true);
+    }
+    for (const LineBox& line : box->line_boxes) {
+        frame.content.include(line.rect);
+        for (const InlineFragment& fragment : line.fragments) {
+            frame.content.include(fragment.rect);
+        }
+    }
+    return frame;
+}
+
+void synchronize_scrollable_overflow(const std::shared_ptr<LayoutBox>& root) {
+    if (!root) return;
+    std::vector<ScrollableOverflowFrame> stack;
+    stack.push_back(begin_scrollable_overflow_frame(root.get()));
+    while (!stack.empty()) {
+        ScrollableOverflowFrame& frame = stack.back();
+        if (frame.next_child < frame.box->children.size()) {
+            const auto& child = frame.box->children[frame.next_child++];
+            if (child) stack.push_back(begin_scrollable_overflow_frame(child.get()));
+            continue;
+        }
+
+        const LayoutBox* box = frame.box;
+        if (frame.content.has_bounds) {
+            const Rect content = frame.content.rect();
+            const EdgeSizes padding = box->dimensions.padding;
+            frame.scroll_area = Rect(content.x - padding.left,
+                                     content.y - padding.top,
+                                     content.width + padding.left + padding.right,
+                                     content.height + padding.top + padding.bottom);
+            frame.has_scroll_area = true;
+        }
+        if (box->box_type != BoxType::InlineNode && box->node && box->node->is_element() &&
+            frame.has_scroll_area) {
+            box->node->as_element()->set_scrollable_overflow_size(frame.scroll_area.width,
+                                                                   frame.scroll_area.height);
+        }
+
+        const Rect child_border_box = box->dimensions.border_box();
+        const Rect child_scroll_area = frame.scroll_area;
+        const bool child_has_scroll_area = frame.has_scroll_area;
+        const bool child_is_inline = box->box_type == BoxType::InlineNode;
+        const bool child_is_in_flow = !box->style->is_out_of_flow();
+        const bool child_overflow_visible = box->style->overflow == Overflow::Visible;
+        stack.pop_back();
+        if (!stack.empty() && child_is_in_flow) {
+            ScrollableContentBounds& parent = stack.back().content;
+            if (!child_is_inline && box->box_type != BoxType::TextNode) {
+                parent.include(child_border_box);
+            }
+            // A non-visible overflow box clips its contents from the ancestor's
+            // scrollable area, but its own scrollHeight/scrollWidth still see
+            // those contents. Inline overflow does not establish this clip.
+            // Out-of-flow boxes keep their own scroll metrics but do not grow
+            // an ancestor's scroll area; their static-position geometry is a
+            // separate layout result and is not a flow-content extent.
+            if (child_has_scroll_area && (child_is_inline || child_overflow_visible)) {
+                parent.include(child_scroll_area);
+            }
         }
     }
 }
@@ -1517,6 +1640,13 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             it->first->union_layout_box(it->second->dimensions.border_box());
         }
     }
+
+    // CSSOM's scrollHeight/scrollWidth describe the scrollable overflow, not
+    // just the final (possibly height-clamped) padding box. Compute those
+    // bounds bottom-up from line fragments and descendant boxes after every
+    // position has settled, once per layout instead of rescanning subtrees in
+    // each property getter.
+    synchronize_scrollable_overflow(root_box);
 
     if (root_node && root_node->is_document()) {
         auto doc = std::static_pointer_cast<Document>(root_node);

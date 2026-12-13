@@ -31,6 +31,16 @@ y=25; a second control checks the ordinary block path. Absolute/fixed boxes
 also compute `float` to `none`, so a declared float cannot move the positioned
 box to the container top or reserve line width.
 
+The candidate also takes the selected overflow-aware remedy for the accordion
+regression. After positions settle, `LayoutTree` gathers content, line-box and
+inline-fragment bounds bottom-up. `scrollHeight` and `scrollWidth` use those
+stored extents when content exceeds the padding box, rather than reporting only
+a clamped `height`/`max-height`. A non-visible overflow box keeps its own
+scrollable area but clips that overflow from ancestors; only in-flow children
+propagate to their parent. The focused suite covers clipped inline text, fixed
+and two-line heights, padding/borders, block descendants, horizontal overflow,
+clip propagation and opening a panel to its `scrollHeight`.
+
 The full Lander-generated page (7,604 cases, 30,417 output lines), against
 Chromium 158 and current `main` `c28f7f49`, reports 2,258 mended and **LOST 0**:
 1,452 inline-level and 806 block-level. Inline cases: main matches 712/3,516,
@@ -44,6 +54,14 @@ current `main` `c28f7f49` and Chromium 158: the `mh` page (2,731 lines) reports
 following block at y=25. `oof2` (15,306 lines) reports 5,936 main differences,
 3,861 with the fix, 2,075 mended and **LOST 0**. These are local comparisons;
 they do not constitute Lander's acceptance of the corrected head.
+
+The overflow-aware continuation was compared with Chromium 158 and `main`
+`96dec67` after both new pages became loss-free. `acc` (2,017 lines) reports
+970 main differences, 103 candidate differences, 867 mended and **LOST 0**;
+`mh3` (1,025 lines) reports 312, 243, 69 and **LOST 0**, respectively. The
+required regressions also hold: `mh` has 560 mended and **LOST 0**; `oof2` has
+2,085 mended and **LOST 0**; `oof` has 2,258 mended and **LOST 0**. These are
+local comparisons; Lander's acceptance of the updated head is still pending.
 
 **Boundary, not claimed fixed:** the earlier `alone` probe follows a float
 inside a preceding nested block. Chromium keeps that float's exclusion active
@@ -94,7 +112,11 @@ is recorded separately. Its write-up and suite are linked below.
   boxes use the unaligned block-start and hypothetical block-flow y.
 - `src/layout/LayoutTree.cpp`: block-child normalization keeps inline-level
   markers in their anonymous run and block-level boxes as siblings for the
-  existing block cursor, without splitting the in-flow line.
+  existing block cursor, without splitting the in-flow line; a post-layout
+  bottom-up walk also computes scrollable overflow from box and line fragments.
+- `include/litebird/dom/Element.hpp` and `src/js/DomElementBindings.cpp`:
+  retain overflow dimensions only beyond the padding box and expose them to
+  `scrollHeight`/`scrollWidth`.
 - `tests/suites/1041-out-of-flow-inline-static-position.cpp`: inline and nested
   inline cases, wrapping, a tall line ended by `<br>`, float intrusion,
   block-level alignment/indent/float controls, `inline-flex`, explicit insets,

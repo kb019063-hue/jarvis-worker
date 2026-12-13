@@ -332,4 +332,47 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
     assert(near(word_after->dimensions.border_box().x, container_content.x));
     assert(near(word_next->dimensions.border_box().x, container_content.x + 40.0f));
     assert(near(word_next->dimensions.border_box().y, word_after->dimensions.border_box().y));
+
+    // CSSOM's scrollHeight is the scrollable content extent, not the final
+    // height after max-height clips the box. A script that opens a panel to its
+    // scrollHeight must get the full line-box height, including with a fixed
+    // height, multiple lines, padding, or block descendants. Width uses the
+    // same overflow area, while a clipped descendant does not leak overflow
+    // through its own clip to an outer element.
+    TestPage scroll_metrics(TestPage::WithUrl{});
+    JsInterpreter& scroll_js = scroll_metrics.js;
+    scroll_js.load_page(R"html(
+        <!doctype html>
+        <html><head><style>
+          html, body { margin: 0; padding: 0 }
+          body { font: 16px/20px monospace }
+        </style></head><body>
+          <div id="panel" style="width:200px;max-height:0;overflow:hidden;font:16px/20px monospace">some text</div>
+          <div id="fixed" style="width:200px;height:10px;overflow:hidden;font:16px/20px monospace">some text</div>
+          <div id="two-lines" style="width:200px;height:0;overflow:hidden;font:16px/20px monospace">some<br>more</div>
+          <div id="padded" style="width:200px;max-height:0;padding:4px;border:2px solid;overflow:hidden;font:16px/20px monospace">some text</div>
+          <div id="blocks" style="width:200px;max-height:0;overflow:hidden"><div style="height:20px"></div><div style="height:20px"></div></div>
+          <div id="wide" style="width:10px;height:20px;overflow:hidden"><div style="width:30px;height:10px"></div></div>
+          <div id="outer" style="width:200px;height:10px;overflow:visible"><div id="clip" style="height:10px;overflow:hidden"><div style="height:50px"></div></div></div>
+        </body></html>
+    )html");
+    scroll_js.notify_document_loaded();
+    auto scroll_number = [&](const char* expression) {
+        return scroll_js.eval(expression).to_number();
+    };
+    assert(near(static_cast<float>(scroll_number(
+                    "document.getElementById('panel').getBoundingClientRect().height")), 0.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('panel').clientHeight")), 0.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('panel').scrollHeight")), 20.0f));
+    assert(near(static_cast<float>(scroll_number(
+                    "(function(){var p=document.getElementById('panel');p.style.maxHeight=p.scrollHeight+'px';return p.getBoundingClientRect().height;})()")), 20.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('fixed').scrollHeight")), 20.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('two-lines').scrollHeight")), 40.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('padded').clientHeight")), 8.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('padded').offsetHeight")), 12.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('padded').scrollHeight")), 28.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('blocks').scrollHeight")), 40.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('wide').scrollWidth")), 30.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('outer').scrollHeight")), 10.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('clip').scrollHeight")), 50.0f));
 }

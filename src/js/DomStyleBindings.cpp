@@ -1471,13 +1471,16 @@ bool normalize_filter(const std::string& value, std::string& out) {
 
 // --- mask ----------------------------------------------------------------
 // mask: none | <mask-layer># — layers separated by top-level commas; each
-// layer carries a <mask-reference> (an image function, a url, or `none`)
-// and zero or more components (position/size lengths, repeat and mode
-// keywords, the `/` separator).
+// layer carries a <mask-reference> (an image function, a url, or `none`) and
+// zero or more components (position/size lengths, repeat and mode keywords,
+// the `/` separator). A reference is not required: Chromium 158 takes
+// `mask: space` and reads it back as `space`, with `mask-image` the initial
+// `none` (Phase 1100, finding 1100), and a shorthand that writes its own
+// initial image is serialized that way -- `mask: none space` reads `space` --
+// so the whole form has to parse for its own read-back to be a value.
 bool normalize_mask_layer(const std::string& layer) {
     const std::vector<std::string> tokens = split_components(layer);
     if (tokens.empty()) return false;
-    bool saw_reference = false;
     for (const auto& raw : tokens) {
         const std::string token = ascii_lower(raw);
         if (token == "/") continue;
@@ -1485,7 +1488,6 @@ bool normalize_mask_layer(const std::string& layer) {
         if (split_function_token(raw, name, args)) {
             if (!is_image_function(name)) return false;
             if (trim(args).empty()) return false;
-            saw_reference = true;
             continue;
         }
         if (one_of(token, {"none", "luminance", "alpha", "match-source", "add", "subtract", "intersect", "exclude",
@@ -1493,13 +1495,12 @@ bool normalize_mask_layer(const std::string& layer) {
                            "local", "border-box", "padding-box", "content-box", "margin-box", "fill-box", "stroke-box",
                            "view-box", "no-clip", "border-area", "text", "center", "left", "right", "top", "bottom",
                            "x", "y", "auto", "cover", "contain"})) {
-            if (token == "none") saw_reference = true;
             continue;
         }
         if (is_length_percentage(raw)) continue;
         return false;
     }
-    return saw_reference;
+    return true;
 }
 
 bool normalize_mask(const std::string& value, std::string& out) {
@@ -3441,6 +3442,13 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"background",
          {"background-image", "background-position", "background-size", "background-repeat",
           "background-attachment", "background-origin", "background-clip", "background-color"}},
+        // CSS Masking 1 §7.10: `mask` covers eight longhands. Two of them are
+        // properties of this engine since Phase 1005 (`mask-image`, whose
+        // declared value a shorthand layer that does not write one leaves
+        // `initial`, and `mask-repeat`); the other six are not properties here
+        // yet, so the shorthand takes the grammar -- and refuses what the
+        // grammar refuses -- but writes only the two it has (Phase 1100).
+        {"mask", {"mask-image", "mask-repeat"}},
         {"place-items", {"align-items", "justify-items"}},
     };
     return s_table;
@@ -3965,6 +3973,121 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         return true;
     }
 
+    if (name == "mask") {
+        // CSS Masking 1 §7.10: a comma-separated list of layers, and each
+        // layer is `[ <mask-reference> || <position> [ / <bg-size> ]? ||
+        // <repeat-style> || <geometry-box> || [ <geometry-box> | no-clip ] ||
+        // <compositing-operator> || <masking-mode> ]`. The layer's image is
+        // what `mask-image` holds; a layer that writes none leaves the keyword
+        // `initial` there, which is Chromium 158's declared value for it and
+        // not `none` -- `mask: none, space` declares `none, initial`. The
+        // layer's repeat is what `mask-repeat` holds, and a layer that writes
+        // none takes the shorthand's reset value `repeat` -- which is why
+        // `mask-repeat: space; mask: none` reads `repeat` and not `space`.
+        const auto layers = split_top_level_commas(value);
+        if (layers.empty()) return false;
+        std::vector<std::string> images, repeats;
+        for (const auto& layer : layers) {
+            const auto layer_parts = split_components(trim(layer));
+            if (layer_parts.empty()) return false;
+            std::string image, repeat;
+            std::vector<std::string> repeat_words;
+            std::vector<std::string> position_words, size_words;
+            bool after_slash = false, seen_image = false, seen_no_clip = false;
+            bool seen_composite = false, seen_mode = false;
+            int boxes = 0;
+            auto is_image_token = [](const std::string& pl) {
+                if (pl == "none" || pl.rfind("url(", 0) == 0) return true;
+                for (const char* fn : {"gradient(", "image-set(", "cross-fade(", "element("}) {
+                    if (pl.find(fn) != std::string::npos) return true;
+                }
+                return false;
+            };
+            auto is_repeat_word = [](const std::string& pl) {
+                return pl == "repeat" || pl == "repeat-x" || pl == "repeat-y" ||
+                       pl == "no-repeat" || pl == "space" || pl == "round";
+            };
+            auto is_box = [](const std::string& pl) {
+                return pl == "border-box" || pl == "padding-box" || pl == "content-box" ||
+                       pl == "fill-box" || pl == "stroke-box" || pl == "view-box";
+            };
+            for (std::size_t i = 0; i < layer_parts.size(); ++i) {
+                const std::string part = layer_parts[i];
+                if (part == "/") {
+                    if (position_words.empty() || after_slash) return false;
+                    after_slash = true;
+                    continue;
+                }
+                const std::string pl = ascii_lower(part);
+                std::string norm;
+                if (after_slash) {
+                    // `<bg-size>`: `cover`, `contain`, `auto`, or one or two
+                    // lengths -- a position after the slash is not a size, so
+                    // it ends the size and is read as the position it is.
+                    if (pl == "cover" || pl == "contain" || pl == "auto") {
+                        size_words.push_back(pl);
+                        continue;
+                    }
+                    if (normalize_length(part, norm)) {
+                        size_words.push_back(norm);
+                        continue;
+                    }
+                    if (position_words.empty()) return false;
+                    after_slash = false;
+                    --i;
+                    continue;
+                }
+                if (!seen_image && is_image_token(pl)) {
+                    image = (pl == "none") ? "none" : canonicalize_css_value("mask-image", part);
+                    seen_image = true;
+                } else if (repeat_words.size() < 2 && is_repeat_word(pl)) {
+                    repeat_words.push_back(pl);
+                } else if (is_box(pl)) {
+                    // Two geometry boxes at most: the first sets where the
+                    // mask is drawn and the second where it is clipped. This
+                    // engine has no property for either yet, so they are
+                    // counted and not stored (the task's still-open part).
+                    if (++boxes > 2) return false;
+                } else if (pl == "no-clip") {
+                    if (seen_no_clip) return false;
+                    seen_no_clip = true;
+                } else if (!seen_composite && (pl == "add" || pl == "subtract" || pl == "intersect" || pl == "exclude")) {
+                    seen_composite = true;
+                } else if (!seen_mode && (pl == "alpha" || pl == "luminance" || pl == "match-source")) {
+                    seen_mode = true;
+                } else if (pl == "left" || pl == "center" || pl == "right" || pl == "top" || pl == "bottom") {
+                    position_words.push_back(pl);
+                } else if (normalize_length(part, norm)) {
+                    position_words.push_back(norm);
+                } else {
+                    return false;
+                }
+            }
+            if (after_slash && size_words.empty()) return false;
+            if (position_words.size() > 4 || size_words.size() > 2) return false;
+            if (repeat_words.size() == 2) {
+                // `<repeat-style>` serializes its two axes through the
+                // property's own rules: `repeat no-repeat` is `repeat-x`.
+                std::string folded;
+                if (!normalize_value("mask-repeat", repeat_words[0] + " " + repeat_words[1], folded, true, true)) {
+                    return false;
+                }
+                repeat = folded;
+            } else if (repeat_words.size() == 1) {
+                repeat = repeat_words[0];
+            }
+            // A layer that writes no image takes the initial one, `none`. It is
+            // written as the keyword rather than as `initial` so that the
+            // shorthand's read-back expands to the longhands it came from
+            // (`serialize_inline` refuses a text that would not).
+            images.push_back(seen_image ? image : "none");
+            repeats.push_back(repeat.empty() ? "repeat" : repeat);
+        }
+        out.emplace_back("mask-image", join_strings(images, ", "));
+        out.emplace_back("mask-repeat", join_strings(repeats, ", "));
+        return true;
+    }
+
     if (name == "background") {
         if (has_unquoted_comma(value)) return false;
         std::string img = "none", pos = "0% 0%", size = "auto", rep = "repeat", att = "scroll";
@@ -4368,6 +4491,40 @@ public:
                 out += p;
             }
             return out;
+        }
+        if (name == "mask") {
+            // CSS Masking 1 §7.10 reads a layer back as the components it
+            // writes, and a layer with none to write is `none`: `mask: none`
+            // and `mask: none repeat` both read `none`, `mask: none space`
+            // reads `space` (the image is the initial one), `mask: repeat`
+            // reads `none`, and `mask: none, space` reads `none, space`.
+            const auto images = split_top_level_commas(values[0]);
+            const auto repeats = split_top_level_commas(values[1]);
+            std::vector<std::string> layers;
+            for (std::size_t i = 0; i < images.size(); ++i) {
+                std::string layer;
+                const std::string image = trim(images[i]);
+                if (image != "none" && image != "initial" && !image.empty()) layer += image;
+                const std::string repeat = i < repeats.size() ? trim(repeats[i]) : std::string("repeat");
+                if (!repeat.empty() && repeat != "repeat") {
+                    if (!layer.empty()) layer += ' ';
+                    layer += repeat;
+                }
+                layers.push_back(layer.empty() ? "none" : layer);
+            }
+            if (layers.empty()) return "none";
+            const std::string text = join_strings(layers, ", ");
+            // A read-back is text that is written again, and this engine reads
+            // what it wrote: `mask-image: none; mask-repeat: inherit` is no
+            // `mask` at all, and writing it as one would lose the image. So the
+            // text is taken apart again, and one that does not give the two
+            // longhands back is no `mask` -- the longhands are written instead.
+            std::vector<std::pair<std::string, std::string>> back;
+            if (!expand_inline_shorthand(def, text, back) || back.size() != def.longhands.size() ||
+                back[0].second != values[0] || back[1].second != values[1]) {
+                return std::string();
+            }
+            return text;
         }
         if (name == "place-items") {
             // The shortest form that reads back: one value when both axes agree.
@@ -6482,7 +6639,7 @@ const char* initial_value(const std::string& property) {
         {"list-style-position", "outside"}, {"list-style-type", "disc"}, {"margin-block-end", "0px"},
         {"margin-block-start", "0px"}, {"margin-bottom", "0px"}, {"margin-inline-end", "0px"},
         {"margin-inline-start", "0px"}, {"margin-left", "0px"}, {"margin-right", "0px"},
-        {"margin-top", "0px"}, {"mask-repeat", "repeat"}, {"max-height", "none"},
+        {"margin-top", "0px"}, {"mask-image", "none"}, {"mask-repeat", "repeat"}, {"max-height", "none"},
         {"max-width", "none"}, {"min-height", "auto"}, {"min-width", "auto"}, {"mix-blend-mode", "normal"},
         {"object-fit", "fill"}, {"object-position", "50% 50%"}, {"opacity", "1"}, {"order", "0"}, {"orphans", "2"},
         {"outline-color", "currentcolor"}, {"outline-offset", "0px"}, {"outline-style", "none"},
@@ -9682,6 +9839,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 
     std::string value;
     Found found = declared_value(realm, element, block, name, depth, value);
+    if (getenv("LBDBG") && (name == "mask-repeat" || name == "mask-image"))
     if (name == "line-height" && found != Found::Yes) {
         // A system font's shorthand resets `line-height` to `normal`: the
         // entry it leaves is present but empty (the `""` both references

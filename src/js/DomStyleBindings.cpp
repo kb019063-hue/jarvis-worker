@@ -5440,14 +5440,19 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
     // The `(`, `[` and `{` the declaration being read still has open. A `;`
     // ends the declaration only when none is open — a `;` inside a `{` block
     // is part of a custom property's value, as the browser reads
-    // `--x: {a; top: 7px } #u { \u2026 }` whole — a `}` closes a `{` block and
-    // stays in the value, and a `}` under anything else ends the declaration:
-    // which is how `--x: calc(1px + 2px }` keeps `calc(1px + 2px`, the
-    // calc's `(` still open at the end (the eof2 sheets, #1007).
+    // `--x: {a; top: 7px } #u { \u2026 }` whole, and a `;` inside an open
+    // function is a token of its arguments: `width: calc(1px + 2px };
+    // top: 7px` is one value and the whole declaration is then invalid —
+    // the browser reads neither `width` nor `top` (suite998), while
+    // `height: calc(1px + 2px } ); top: 7px` closes the function before the
+    // `;`, so `height` is dropped and `top: 7px` survives.
     std::vector<char> open;
     // A closer with nothing of its own kind on top: `calc(1px + [2px)` has
     // its `)` under a `[`, and the browser drops the declaration.
     bool unmatched = false;
+    // A `}` inside an open function or bracket block: a stray token the
+    // whole value is invalid for, custom or not (the eof2 sheets, #1007).
+    bool stray_brace = false;
     char quote = 0;
     std::size_t segment_start = 0;
     auto finish = [&](bool at_brace, std::size_t segment_end) {
@@ -5468,6 +5473,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 current.clear();
                 open.clear();
                 unmatched = false;
+                stray_brace = false;
                 return;
             }
             const auto initial_bang = declaration.value.rfind('!');
@@ -5479,10 +5485,13 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             declaration.escaped_opening = !old_var_path && has_escaped_opening_delimiter(source_value);
             const bool open_calc = eof_length_math_property(declaration.name) &&
                                    unclosed_calc_source(source_value) && !old_var_path;
-            if (check_stray_math_braces && !is_custom_property(declaration.name) && math_has_stray_brace(source_value)) {
+            if (stray_brace ||
+                (check_stray_math_braces && !is_custom_property(declaration.name) &&
+                 math_has_stray_brace(source_value))) {
                 current.clear();
                 open.clear();
                 unmatched = false;
+                stray_brace = false;
                 return;
             }
             if (open_calc) declaration.value = source_value;
@@ -5518,11 +5527,9 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // so `--x: ` is a declaration (Phase 888). A custom property keeps
             // any sequence the parser reads — an unclosed `(` at the end is
             // closed and kept — except one whose closers do not fit: a `)`
-            // under a `[`, or a `}` under a `[` at the value's end. The
-            // browser drops those, and keeps `--x: calc(1px + 2px }` as
-            // `calc(1px + 2px` (the eof2 sheets, #1007).
-            const bool closed = !unmatched &&
-                                !(at_brace && !open.empty() && open.back() == '[');
+            // under a `[`, or the stray `}` the gate above rejects (the
+            // eof2 sheets, #1007).
+            const bool closed = !unmatched;
             if (valid_declaration_name(declaration.name) &&
                 (!declaration.value.empty() || is_custom_property(declaration.name)) &&
                 (!is_custom_property(declaration.name) || closed)) {
@@ -5532,6 +5539,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
         current.clear();
         open.clear();
         unmatched = false;
+        stray_brace = false;
     };
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
@@ -5576,21 +5584,16 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 // The `{` block's own closer: part of the value.
                 open.pop_back();
                 current += c;
+            } else if (open.empty()) {
+                // The declaration's own closer, without it.
+                finish(false, i);
+                segment_start = i + 1;
             } else {
-                // Not a block's closer: the declaration ends here, without it.
-                const auto colon = css_find_colon(current);
-                const std::string name_part =
-                    colon == std::string::npos ? std::string() : trim(current.substr(0, colon));
-                const bool custom = name_part.compare(0, 2, "--") == 0;
-                const bool inside = !open.empty() && (open.back() == '(' || open.back() == '[');
-                finish(true, i);
-                // A normal declaration still open at the `}` takes the rest
-                // of the block with it: the browser reads
-                // `width: calc(1px + 2px }; top: 7px` as no declaration at
-                // all, `top: 7px` swallowed by the calc that never closed
-                // (the eof2 sheets, #1007). A custom property's value ended
-                // at the `}`, so what follows is a declaration again.
-                if (inside && !custom) break;
+                // Inside an open function or bracket block: a stray token,
+                // carried with the value — the declaration it belongs to is
+                // then invalid as a whole (suite998; the eof2 sheets).
+                current += c;
+                stray_brace = true;
             }
         } else if (c == ';' && open.empty()) {
             finish(false, i);

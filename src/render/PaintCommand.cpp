@@ -23,16 +23,17 @@ std::shared_ptr<AnimatedImage> box_animation(const LayoutBox& box) {
     return node->as_element()->image_animation();
 }
 
-/// The `url()` background image the box's element had loaded at layout time
-/// (Phase 662): decoded pixels in the element's Rare slot, read through the
-/// box's node so the box carries none of it.
-/// The element's decoded `url()` background images, one entry per style layer
-/// in the style's order (Phase 662, Phase 808), read through the box's node.
+/// The `url()` background images the box paints. An element's are the decoded
+/// pixels it had loaded at layout time (Phase 662), in its Rare slot, one entry
+/// per style layer in the style's order (Phase 808), read through the box's node
+/// so the box carries none of it. A generated box has no node: its own images
+/// are carried by its style (Phase 1106), which is how the painter tells a
+/// generated box's picture from the element's.
 const std::vector<std::shared_ptr<ImageData>>& box_background_images(const LayoutBox& box) {
     static const std::vector<std::shared_ptr<ImageData>> kNone;
     const Node* node = box.node.get();
-    if (!node || !node->is_element()) return kNone;
-    return node->as_element()->background_images();
+    if (node && node->is_element()) return node->as_element()->background_images();
+    return generated_background_images(box.style);
 }
 
 /// The geometry one background layer's tiles are laid out from: the size
@@ -591,6 +592,28 @@ void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList&
         }
         line_at(zero + offset);
     }
+}
+
+// The glyph run of one fragment of a line, as the painter draws it. The text
+// of a fragment and the mask a `background-clip: text` layer paints through
+// are the same glyphs at the same place, so both ask here.
+DrawTextCommand fragment_text_command(const InlineFragment& frag) {
+    const ComputedStyle& fs = *frag.style;
+    DrawTextCommand text_cmd;
+    text_cmd.position = Point(frag.rect.x, frag.rect.y);
+    text_cmd.baseline_offset = FontRenderer::instance().css_baseline_offset(
+        fs.font_size > 0.0f ? fs.font_size : 16.0f, fs.font_weight, fs.font_family,
+        fs.font_style != FontStyle::Normal, 5, fs.effective_line_height());
+    text_cmd.text = frag.text;
+    text_cmd.color = fs.color;
+    text_cmd.font_size = fs.font_size;
+    text_cmd.font_weight = fs.font_weight;
+    text_cmd.font_family = fs.font_family;
+    text_cmd.font_italic = fs.font_style != FontStyle::Normal;
+    text_cmd.font_kerning = fs.kerning_enabled();
+    text_cmd.font_ligatures = fs.ligature_flags();
+    text_cmd.is_rtl_visual = frag.is_rtl_visual;
+    return text_cmd;
 }
 
 // The glyph runs a `background-clip: text` layer paints through (Phase 849):
@@ -1194,6 +1217,101 @@ if (!box->line_boxes.empty()) {
 
     for (const auto& line : box->line_boxes) {
         LineDecorationRun decoration;
+        // A generated inline box's own `url()` background images (Phase 1106).
+        // The box has no node, so its style carries the images. On a line the
+        // box's fragments are one box for the picture: it is positioned in the
+        // whole of them, so that it runs on across the words of the line, and
+        // each fragment clips it, so that it starts again on the next line. A
+        // real inline element's picture is a gap of its own, and nothing here
+        // paints it.
+        std::vector<std::pair<const LayoutBox*, Rect>> generated_runs;
+        for (const auto& frag : line.fragments) {
+            if (!frag.box || frag.box->node || !frag.style->has_background_image) continue;
+            if (generated_background_images(frag.style).empty()) continue;
+            const LayoutBox* run = frag.box.get();
+            auto known = std::find_if(generated_runs.begin(), generated_runs.end(),
+                                      [run](const auto& entry) { return entry.first == run; });
+            if (known == generated_runs.end()) {
+                generated_runs.emplace_back(run, frag.rect);
+                continue;
+            }
+            const float left = std::min(known->second.left(), frag.rect.left());
+            const float top = std::min(known->second.top(), frag.rect.top());
+            const float right = std::max(known->second.right(), frag.rect.right());
+            const float bottom = std::max(known->second.bottom(), frag.rect.bottom());
+            known->second = Rect(left, top, right - left, bottom - top);
+        }
+        auto paint_generated_pictures = [&](const InlineFragment& frag) {
+            if (generated_runs.empty() || !frag.box || !frag.style->is_visible()) return;
+            const auto run = std::find_if(generated_runs.begin(), generated_runs.end(),
+                                          [&](const auto& entry) { return entry.first == frag.box.get(); });
+            if (run == generated_runs.end()) return;
+            const ComputedStyle& s = *frag.style;
+            const auto& images = generated_background_images(frag.style);
+            const std::size_t n_layers = std::max<std::size_t>(1, s.background_image_layers);
+            // The glyphs a `background-clip: text` layer is painted through:
+            // the box's own text on this line, as `collect_text_clip_runs`
+            // collects a box's. Asked for once, and only by a layer that names
+            // Text.
+            std::vector<DrawTextCommand> text_clip_runs;
+            bool text_clip_asked = false;
+            auto clip_is_text = [&](std::size_t idx) {
+                return !s.background_clip_layers.empty() &&
+                       s.background_clip_layers[idx % s.background_clip_layers.size()] == BackgroundClip::Text;
+            };
+            // Bottom to top, as a box's layers are (CSS Backgrounds 3 §3.3).
+            for (std::size_t idx = n_layers; idx-- > 0;) {
+                if (idx >= s.background_layers.size()) continue;
+                const BackgroundImageLayer& layer = s.background_layers[idx];
+                if (layer.empty()) continue;
+                const bool text_clip = clip_is_text(idx);
+                if (text_clip && !text_clip_asked) {
+                    text_clip_asked = true;
+                    for (const auto& other : line.fragments) {
+                        if (other.box.get() != run->first || other.is_space || other.text.empty() ||
+                            !other.style->is_visible()) {
+                            continue;
+                        }
+                        text_clip_runs.push_back(fragment_text_command(other));
+                    }
+                }
+                // No text, no mask, no paint: as for a box whose text is empty.
+                if (text_clip && text_clip_runs.empty()) continue;
+                if (!layer.url.empty()) {
+                    const std::shared_ptr<ImageData> image = idx < images.size() ? images[idx] : nullptr;
+                    if (text_clip) {
+                        list.add(PushTextClipCommand{text_clip_runs});
+                        emit_background_tiles(list, run->second, run->second, s, idx, image);
+                        list.add(PopTextClipCommand{});
+                    } else {
+                        emit_background_tiles(list, run->second, frag.rect, s, idx, image);
+                    }
+                    continue;
+                }
+                // A gradient is a background image like any other (CSS
+                // Backgrounds 3 §3.11), and is painted as the box's own path
+                // paints one while that path does not tile it: one rectangle
+                // over the positioning area, which here is the whole of the
+                // box's fragments on the line, clipped to this fragment.
+                if (layer.linear || layer.radial || layer.conic) {
+                    DrawRectCommand cmd;
+                    cmd.color = Color::transparent();
+                    cmd.rect = run->second;
+                    if (layer.linear) cmd.gradient = layer.linear;
+                    else if (layer.radial) cmd.radial_gradient = layer.radial;
+                    else cmd.conic_gradient = layer.conic;
+                    if (text_clip) {
+                        list.add(PushTextClipCommand{text_clip_runs});
+                        list.add(cmd);
+                        list.add(PopTextClipCommand{});
+                    } else {
+                        list.add(PushClipCommand{frag.rect, s.border_radius});
+                        list.add(cmd);
+                        list.add(PopClipCommand{});
+                    }
+                }
+            }
+        };
         for (const auto& frag : line.fragments) {
             decoration.visit(frag, list);
             if (frag.is_space) {
@@ -1218,6 +1336,7 @@ if (!box->line_boxes.empty()) {
                         bg_cmd.border_radius = frag.style->border_radius;
                         list.add(bg_cmd);
                     }
+                    paint_generated_pictures(frag);
                 }
                 continue;
             }
@@ -1249,6 +1368,7 @@ if (!box->line_boxes.empty()) {
                 bg_cmd.border_radius = fs.border_radius;
                 list.add(bg_cmd);
             }
+            paint_generated_pictures(frag);
 
             // Fragment border
             const auto& fbw = fs.border_width;
@@ -1264,22 +1384,7 @@ if (!box->line_boxes.empty()) {
 
             // Fragment text
             if (!frag.text.empty()) {
-                DrawTextCommand text_cmd;
-                text_cmd.position = Point(frag.rect.x, frag.rect.y);
-                text_cmd.baseline_offset = FontRenderer::instance().css_baseline_offset(
-                    fs.font_size > 0.0f ? fs.font_size : 16.0f, fs.font_weight,
-                    fs.font_family, fs.font_style != FontStyle::Normal, 5,
-                    fs.effective_line_height());
-                text_cmd.text = frag.text;
-                text_cmd.color = fs.color;
-                text_cmd.font_size = fs.font_size;
-                text_cmd.font_weight = fs.font_weight;
-                text_cmd.font_family = fs.font_family;
-                text_cmd.font_italic = fs.font_style != FontStyle::Normal;
-                text_cmd.font_kerning = fs.kerning_enabled();
-                text_cmd.font_ligatures = fs.ligature_flags();
-                text_cmd.is_rtl_visual = frag.is_rtl_visual;
-                list.add(text_cmd);
+                list.add(fragment_text_command(frag));
             }
 
             // Fragment image

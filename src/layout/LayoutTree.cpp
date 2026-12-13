@@ -556,7 +556,13 @@ std::shared_ptr<LayoutBox> blockified_generated_box(const std::shared_ptr<Layout
                                                     ComputedStylePool& pool) {
     ComputedStyle item_style = *run->style;
     item_style.display = Display::Block;
-    SharedComputedStyle interned = pool.intern(std::move(item_style));
+    // The item's style is a new one (`display: block`), so the generated box's
+    // own `url()` background images, which the run's style carries, are
+    // carried over to it (Phase 1106).
+    SharedComputedStyle interned =
+        std::get_deleter<GeneratedBackgroundDeleter>(run->style)
+            ? pool.intern_generated(std::move(item_style), generated_background_images(run->style))
+            : pool.intern(std::move(item_style));
     auto item = LayoutBox::create_block(nullptr, interned);
     item->append_child(LayoutBox::create_text(nullptr, run->text,
                                               pool.inherited_only(interned, Display::Inline)));
@@ -910,15 +916,13 @@ void split_inline_box_around_blocks(
 
 } // namespace
 
-/// The element's decoded `url()` background images, for the style it was
-/// resolved with (Phase 662; one entry per layer since Phase 808). A data URI
-/// is its own bytes; anything else is resolved against the document and shares
-/// the document's image cache with `<img>` of the same URL — one download, one
-/// decode. The answers land in the element's Rare slot, one per style layer in
-/// the style's order (`nullptr` where a layer names no `url()`), which the
-/// painter reads through the box's node.
-std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const Element& element,
-                                                                          const ComputedStyle& style) {
+/// The decoded `url()` background images of a style (Phase 662; one entry per
+/// layer since Phase 808). A data URI is its own bytes; anything else is
+/// resolved against the document and shares the document's image cache with
+/// `<img>` of the same URL — one download, one decode. One entry per style
+/// layer in the style's order, `nullptr` where a layer names no `url()`.
+std::vector<std::shared_ptr<ImageData>> decode_background_images(const Element& element,
+                                                                 const ComputedStyle& style) {
     std::vector<std::shared_ptr<ImageData>> images(style.background_layers.size(), nullptr);
     if (!style.has_background_image) return images;
     bool any = false;
@@ -992,6 +996,15 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
         }
         images[i] = image;
     }
+    return images;
+}
+
+/// The element's own decoded `url()` background images, for the style it was
+/// resolved with: decoded as above and kept in the element's Rare slot, which
+/// the painter reads through the box's node.
+std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const Element& element,
+                                                                          const ComputedStyle& style) {
+    std::vector<std::shared_ptr<ImageData>> images = decode_background_images(element, style);
     element.set_background_images(std::move(images));
     return element.background_images();
 }
@@ -1331,6 +1344,20 @@ void LayoutTree::build_boxes(
                     final_content = pseudo.content;
                 }
                 const bool has_text = !final_content.empty();
+                // A generated box's own `url()` background images (Phase 1106):
+                // decoded here, as the element's are above, and carried by the
+                // box's style, since a generated box has no node for the
+                // painter to read its element's images through. A style that
+                // names no `url()` is the pool's shared one, as before.
+                auto own_style = [&](ComputedStyle box_style) -> SharedComputedStyle {
+                    bool any_url = false;
+                    for (const BackgroundImageLayer& layer : box_style.background_layers) {
+                        if (!layer.url.empty()) any_url = true;
+                    }
+                    if (!box_style.has_background_image || !any_url) return pool.intern(std::move(box_style));
+                    return pool.intern_generated(std::move(box_style),
+                                                 decode_background_images(*element, box_style));
+                };
                 if (pseudo.is_inline()) {
                     if (!has_text) {
                         // An inline box with no text in it is not generated.
@@ -1350,14 +1377,20 @@ void LayoutTree::build_boxes(
                         }
                         ComputedStyle item_style = pseudo;
                         item_style.display = Display::Block;
-                        return LayoutBox::create_block(nullptr, pool.intern(std::move(item_style)));
+                        return LayoutBox::create_block(nullptr, own_style(std::move(item_style)));
                     }
-                    SharedComputedStyle run_style = pool.intern(pseudo);
+                    // In a flex or grid container the run becomes an item of
+                    // its own (`blockified_generated_box`), which paints the
+                    // box's background; in any other host it is a run of the
+                    // host's line, and the painter tiles its picture behind
+                    // the run's fragments. Either way its style carries the
+                    // images.
+                    SharedComputedStyle run_style = own_style(pseudo);
                     return LayoutBox::create_text(nullptr, collapse_whitespace(final_content),
                                                   std::move(run_style));
                 }
                 if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;
-                SharedComputedStyle box_style = pool.intern(pseudo);
+                SharedComputedStyle box_style = own_style(pseudo);
                 std::shared_ptr<LayoutBox> own;
                 if (pseudo.is_table()) own = LayoutBox::create_table(nullptr, box_style);
                 else if (pseudo.is_table_row()) own = LayoutBox::create_table_row(nullptr, box_style);

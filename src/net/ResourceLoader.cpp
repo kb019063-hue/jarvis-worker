@@ -107,7 +107,9 @@ std::string get_test_ca_bundle() {
 bool crl_check_enabled_for_testing() {
     // Local security fixtures opt in because the default platform trust store
     // generally has no CRLs. With the flag set, OpenSSL must find and validate
-    // the leaf's issuer CRL in the configured verification store.
+    // a CRL from each issuer for every certificate below the anchor: the full
+    // chain's check (X509_V_FLAG_CRL_CHECK_ALL beside the leaf's own), where a
+    // chain certificate with no usable CRL in the store is refused.
     const char* value = std::getenv("LITEBIRD_SSL_CRL_CHECK");
     return value && std::string_view(value) == "1";
 }
@@ -514,9 +516,16 @@ bool configure_tls_session(OpenSslApi::SSL_CTX*& ctx_out,
         api.SSL_set_bio_fn(ssl_out, rbio, wbio);
     }
     constexpr unsigned long kPartialChain = 0x80000UL;
-    constexpr unsigned long kCrlCheckLeaf = 0x4UL; // X509_V_FLAG_CRL_CHECK
+    constexpr unsigned long kCrlCheckLeaf = 0x4UL;  // X509_V_FLAG_CRL_CHECK
+    constexpr unsigned long kCrlCheckAll = 0x8UL;   // X509_V_FLAG_CRL_CHECK_ALL
+    // The CRL check is the full chain's: every certificate below the anchor is
+    // checked against a CRL from its issuer, and one that has no usable CRL in
+    // the store is refused (X509 code 3, unable to get certificate CRL) —
+    // OpenSSL's rule, probed: a missing CRL is not a pass. The anchor itself is
+    // exempt, so Phase 867's leaf-only fixtures (root-issued leaves, the
+    // issuer's CRL in the bundle) answer as they did.
     const unsigned long verify_flags = kPartialChain |
-        (crl_check_enabled_for_testing() ? kCrlCheckLeaf : 0UL);
+        (crl_check_enabled_for_testing() ? (kCrlCheckLeaf | kCrlCheckAll) : 0UL);
     auto* verify_param = api.SSL_get0_param_fn(ssl_out);
     if (!verify_param || api.X509_VERIFY_PARAM_set_flags_fn(verify_param, verify_flags) != 1) {
         error_out = "Failed to configure TLS certificate verification";

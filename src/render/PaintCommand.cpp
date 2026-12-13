@@ -7,6 +7,7 @@
 #include "litebird/render/AnimatedImage.hpp"
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -616,6 +617,22 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     return text_cmd;
 }
 
+// The content area of a fragment's inline box (CSS 2.1 section 10.6.1): the
+// font's ascent and descent, which is what an inline box's background is
+// painted over -- not its line box, whose leading is outside the content
+// area. The browser measures each in whole pixels at the font's size, and
+// puts the area where the fragment's line-height box holds it: half the
+// leading above the text and half below.
+Rect inline_content_area(const InlineFragment& frag) {
+    const ComputedStyle& s = *frag.style;
+    const float size = s.font_size > 0.0f ? s.font_size : 16.0f;
+    const auto [ascent, descent] = FontRenderer::instance().em_ascent_descent(
+        size, s.font_weight, s.font_family, s.font_style != FontStyle::Normal, 5);
+    const float content = std::round(ascent) + std::round(descent);
+    const float top = std::floor(frag.rect.y + (s.effective_line_height() - content) * 0.5f);
+    return Rect(frag.rect.x, top, frag.rect.width, content);
+}
+
 // The glyph runs a `background-clip: text` layer paints through (Phase 849):
 // the text of the box and its in-flow descendants, collected in the paint
 // order the normal walk uses so a run in the mask is a run the text paints.
@@ -1215,31 +1232,33 @@ if (!box->line_boxes.empty()) {
         if (!duplicate) distinct_block_decorations.push_back(origin);
     }
 
+    // A generated inline box's own `url()` background images (Phase 1106). The
+    // box has no node, so its style carries the images. On a line the box's
+    // fragments are one box for the picture: it is positioned in the whole of
+    // them, so that it runs on across the words of the line, and each fragment
+    // clips it. A box that wraps starts each line with its picture where the
+    // line before it ended, as though its lines stood one after another with
+    // no space between: `carried` is how far along the box's own line each
+    // line's box stands. A real inline element's picture is a gap of its own,
+    // and nothing here paints it.
+    std::unordered_map<const LayoutBox*, float> carried;
     for (const auto& line : box->line_boxes) {
         LineDecorationRun decoration;
-        // A generated inline box's own `url()` background images (Phase 1106).
-        // The box has no node, so its style carries the images. On a line the
-        // box's fragments are one box for the picture: it is positioned in the
-        // whole of them, so that it runs on across the words of the line, and
-        // each fragment clips it, so that it starts again on the next line. A
-        // real inline element's picture is a gap of its own, and nothing here
-        // paints it.
         std::vector<std::pair<const LayoutBox*, Rect>> generated_runs;
         for (const auto& frag : line.fragments) {
             if (!frag.box || frag.box->node || !frag.style->has_background_image) continue;
             if (generated_background_images(frag.style).empty()) continue;
             const LayoutBox* run = frag.box.get();
+            const Rect area = inline_content_area(frag);
             auto known = std::find_if(generated_runs.begin(), generated_runs.end(),
                                       [run](const auto& entry) { return entry.first == run; });
             if (known == generated_runs.end()) {
-                generated_runs.emplace_back(run, frag.rect);
+                generated_runs.emplace_back(run, area);
                 continue;
             }
-            const float left = std::min(known->second.left(), frag.rect.left());
-            const float top = std::min(known->second.top(), frag.rect.top());
-            const float right = std::max(known->second.right(), frag.rect.right());
-            const float bottom = std::max(known->second.bottom(), frag.rect.bottom());
-            known->second = Rect(left, top, right - left, bottom - top);
+            const float left = std::min(known->second.left(), area.left());
+            const float right = std::max(known->second.right(), area.right());
+            known->second = Rect(left, known->second.y, right - left, known->second.height);
         }
         auto paint_generated_pictures = [&](const InlineFragment& frag) {
             if (generated_runs.empty() || !frag.box || !frag.style->is_visible()) return;
@@ -1249,6 +1268,15 @@ if (!box->line_boxes.empty()) {
             const ComputedStyle& s = *frag.style;
             const auto& images = generated_background_images(frag.style);
             const std::size_t n_layers = std::max<std::size_t>(1, s.background_image_layers);
+            // The box on this line, and this fragment's part of it. The box's
+            // edges are whole pixels, as the browser snaps them: a fragment
+            // 19.28px wide starting at 24.28 is painted over 24..44, and its
+            // picture starts at 24. A box that wraps has its picture start
+            // that far back along its own line as the lines before it are wide.
+            const Rect box_on_line(std::round(run->second.left() - carried[run->first]), run->second.y,
+                                   std::round(run->second.right()) - std::round(run->second.left()),
+                                   run->second.height);
+            const Rect part(frag.rect.x, run->second.y, frag.rect.width, run->second.height);
             // The glyphs a `background-clip: text` layer is painted through:
             // the box's own text on this line, as `collect_text_clip_runs`
             // collects a box's. Asked for once, and only by a layer that names
@@ -1277,38 +1305,17 @@ if (!box->line_boxes.empty()) {
                 }
                 // No text, no mask, no paint: as for a box whose text is empty.
                 if (text_clip && text_clip_runs.empty()) continue;
-                if (!layer.url.empty()) {
-                    const std::shared_ptr<ImageData> image = idx < images.size() ? images[idx] : nullptr;
-                    if (text_clip) {
-                        list.add(PushTextClipCommand{text_clip_runs});
-                        emit_background_tiles(list, run->second, run->second, s, idx, image);
-                        list.add(PopTextClipCommand{});
-                    } else {
-                        emit_background_tiles(list, run->second, frag.rect, s, idx, image);
-                    }
-                    continue;
-                }
-                // A gradient is a background image like any other (CSS
-                // Backgrounds 3 §3.11), and is painted as the box's own path
-                // paints one while that path does not tile it: one rectangle
-                // over the positioning area, which here is the whole of the
-                // box's fragments on the line, clipped to this fragment.
-                if (layer.linear || layer.radial || layer.conic) {
-                    DrawRectCommand cmd;
-                    cmd.color = Color::transparent();
-                    cmd.rect = run->second;
-                    if (layer.linear) cmd.gradient = layer.linear;
-                    else if (layer.radial) cmd.radial_gradient = layer.radial;
-                    else cmd.conic_gradient = layer.conic;
-                    if (text_clip) {
-                        list.add(PushTextClipCommand{text_clip_runs});
-                        list.add(cmd);
-                        list.add(PopTextClipCommand{});
-                    } else {
-                        list.add(PushClipCommand{frag.rect, s.border_radius});
-                        list.add(cmd);
-                        list.add(PopClipCommand{});
-                    }
+                // A `url()` layer. A gradient layer on a generated inline box
+                // is not painted, as it was not before: it is a gap of its own
+                // (docs/tasks/1106-....md).
+                if (layer.url.empty()) continue;
+                const std::shared_ptr<ImageData> image = idx < images.size() ? images[idx] : nullptr;
+                if (text_clip) {
+                    list.add(PushTextClipCommand{text_clip_runs});
+                    emit_background_tiles(list, box_on_line, box_on_line, s, idx, image);
+                    list.add(PopTextClipCommand{});
+                } else {
+                    emit_background_tiles(list, box_on_line, part, s, idx, image);
                 }
             }
         };
@@ -1411,6 +1418,7 @@ if (!box->line_boxes.empty()) {
             }
         }
         decoration.flush(list);
+        for (const auto& entry : generated_runs) carried[entry.first] += entry.second.width;
     }
     return; // All inline children and text runs handled by IFC
 }

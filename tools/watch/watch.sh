@@ -678,6 +678,12 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
   # it was being tested in, and both had put `WIP:` back (#478, #481).
   local end now last
   end="$(cat "$STATE/end" 2>/dev/null)"; [ -n "$end" ] || return 0   # no watch: `start` was not run, or `off` was
+  if [ -e "$STATE/end.refused" ]; then
+    # See below, where the mark is written: only `start` begins a watch.
+    echo "$NAME: no watch of yours is on. The hour $end UTC was said while another session's watch was on, and began none (\`$cmd\` wrote nothing to the board). When the board says OFF, that watch's hour has come, or it has not looked for half an hour: \`tools/watch/watch.sh start \"YYYY-MM-DD HH:MM\"\`" >&2
+    [ "$cmd" = "cands" ] || exit 8
+    return 0
+  fi
   now="$(date +%s)"; last="$(cat "$STATE/beat.at" 2>/dev/null)"
   # A minute, five until 29 November 2026: the look is where a status that
   # is not the watch's own is found (`stray_status` in check_pr.py), and
@@ -703,6 +709,17 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
     # the other's watch.
     if grep -q "'s watch is on until .*one watch at a time holds" "$STATE/beat.out"; then
       echo "$NAME: this is not your watch, so nothing is built, sent back or merged under it (\`$cmd\` did nothing). \`cands\`, \`note\`, \`why\`, \`between\` and tools/watch/try.sh are yours beside it" >&2
+      # The hour that stands in $STATE/end began no watch (or its watch
+      # lapsed and the other session took over). On 13 December 2026, 00:42,
+      # `start "… 02:00" anyway` was refused this way beside Junco's watch,
+      # and the hour stayed in $STATE/end: the first `cands` or `lot` after
+      # Junco's OFF would have written "WATCH ON until 02:00" under this
+      # name, a watch begun by a look, at an hour said an hour earlier for
+      # another purpose, with no line on the board. The mark stops that:
+      # until `start` is run again, nothing is written (see the top of this
+      # function). The hour itself is left, so that `full` and `land` still
+      # stop here.
+      : > "$STATE/end.refused"
       [ "$cmd" = "cands" ] || exit 8
     fi
   fi
@@ -745,6 +762,9 @@ hour)
   [ -n "$at" ] || { echo "hour: \"$new\" is no hour: \"YYYY-MM-DD HH:MM\", UTC. Nothing changed"; exit 9; }
   [ "$at" -gt "$(date +%s)" ] || { echo "hour: $new UTC is past (it is $(date -u '+%Y-%m-%d %H:%M')). Nothing changed"; exit 9; }
   old="$(cat "$STATE/end" 2>/dev/null)"
+  # An hour that was refused beside another session's watch began no watch
+  # (`beat`): this one begins, and its one move is its own.
+  if [ -e "$STATE/end.refused" ]; then old=""; rm -f "$STATE/end.refused"; fi
   if [ -z "$old" ]; then
     : > "$STATE/end.moves"   # a watch begins: `off` took the hour away, or the sandbox is new
     date +%s > "$STATE/began"   # for `between`: what is merged from now on is merged while a watch is on
@@ -2032,7 +2052,7 @@ worse|rule)
 off)
   # The end of a watch. The hour is taken away first: a `cands` or a `lot`
   # after this would otherwise write "WATCH ON" again.
-  rm -f "$STATE/end" "$STATE/end.moves" "$STATE/beat.at" "$STATE/began"
+  rm -f "$STATE/end" "$STATE/end.moves" "$STATE/end.refused" "$STATE/beat.at" "$STATE/began"
   timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" --name "$NAME" ;;
 
 notits)

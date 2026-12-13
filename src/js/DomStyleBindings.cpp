@@ -11865,8 +11865,9 @@ struct StyleState : JsExotic {
             (is_grid_property(name) || css_is_custom_name(name) ||
              (eof_length_math_property(name) && unclosed_calc_source(raw) && !eof_existing_var_path(raw)))
                 ? raw
-                : (css_scan_var_functions(raw) == CssVarScan::Present ? css_decode_escapes(raw)
-                                                                     : css_strip_comments(css_decode_escapes(raw)));
+                : (css_scan_var_functions(raw) == CssVarScan::Present || ascii_lower(raw).find("url(") != std::string::npos
+                       ? raw
+                       : css_strip_comments(css_decode_escapes(raw)));
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();

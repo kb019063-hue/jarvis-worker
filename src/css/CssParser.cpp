@@ -209,9 +209,11 @@ bool declaration_is_well_formed(std::string_view text) {
     }
     // A block the text leaves open is closed by the end of the input (CSS
     // Syntax 3 §4.3.9), so `CSS.supports('--x', 'calc[1px')` is true, as
-    // Chromium 158 has it; what is left open must not be a quote or a stray
-    // close, which the loop above has already refused.
-    return quote == '\0';
+    // Chromium 158 has it; a string the end of the input closes is a string
+    // (`CSS.supports('color', 'var(--x, "unterminated)')` is true), and only a
+    // stray close is refused, which the loop above has already refused.
+    (void)quote;
+    return true;
 }
 
 // `<dashed-ident>`: `--` and at least one name character. `(--: x)` and
@@ -244,6 +246,23 @@ namespace {
 // The `var()` scan behind css_scan_var_functions. `url()` is a token of its
 // own: a `var()` inside it is not a substitution and the value is no
 // declaration (Chromium 158 refuses `color: url(var(--x))`).
+// The length of the escape at `i` (CSS Syntax 3 §4.3.1): a backslash and up to
+// six hex digits with one space after them (`\2c ` is a comma), or a backslash
+// and one character.
+std::size_t css_escape_length(std::string_view text, std::size_t i) {
+    if (i >= text.size() || text[i] != '\\') return 0;
+    std::size_t k = i + 1;
+    if (k >= text.size()) return 1;
+    const auto hex = [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    };
+    if (!hex(text[k])) return 2;
+    std::size_t digits = 0;
+    while (k < text.size() && digits < 6 && hex(text[k])) { ++k; ++digits; }
+    if (k < text.size() && (text[k] == ' ' || text[k] == '\t' || text[k] == '\n' || text[k] == '\f')) ++k;
+    return k - i;
+}
+
 CssVarScan scan_functions(std::string_view text, bool inside_url) {
     const auto name_char = [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
@@ -281,7 +300,7 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
         const std::size_t start = i;
         while (i < text.size()) {
             if (name_char(text[i])) { ++i; continue; }
-            if (text[i] == '\\') { i += (i + 1 < text.size()) ? 2 : 1; continue; }
+            if (text[i] == '\\') { i += css_escape_length(text, i); continue; }
             break;
         }
         const std::string name = ascii_lower(std::string(text.substr(start, i - start)));
@@ -322,16 +341,28 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
             // `url(var(--x))`, and keeps `url("var(--x)")`, whose argument is
             // a string.
             std::size_t u = 0;
-            while (u < argument.size() && (argument[u] == ' ' || argument[u] == '\t' || argument[u] == '\n' ||
-                                           argument[u] == '\r' || argument[u] == '\f')) ++u;
-            if (u < argument.size() && (argument[u] == '"' || argument[u] == '\'')) {
+            std::size_t v = argument.size();
+            const auto space_at = [](char c) {
+                return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+            };
+            while (u < v && space_at(argument[u])) ++u;
+            while (v > u && space_at(argument[v - 1])) --v;
+            if (u < v && (argument[u] == '"' || argument[u] == '\'')) {
                 if (scan_functions(argument, true) != CssVarScan::None) return CssVarScan::Broken;
                 i = at;
                 continue;
             }
-            for (const char d : argument) {
-                if (d == '(' || d == ')' || d == '"' || d == '\'' || d == ' ' || d == '\t' || d == '\n' ||
-                    d == '\r' || d == '\f' ||
+            for (std::size_t m = u; m < v; ++m) {
+                const char d = argument[m];
+                // An escape is content and may stand for a space or a
+                // parenthesis: `url(a\ b)` and `url(a\28 b)` are url tokens.
+                if (d == '\\') { ++m; continue; }
+                if (d == '/' && m + 1 < v && argument[m + 1] == '*') {
+                    // A comment inside an unquoted url is content, not a
+                    // comment: `url(/*x*/a)` is the url `/*x*/a`.
+                    continue;
+                }
+                if (d == '(' || d == ')' || d == '"' || d == '\'' || space_at(d) ||
                     static_cast<unsigned char>(d) < 0x20) {
                     return CssVarScan::Broken;
                 }
@@ -403,7 +434,7 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
                 if (name_char(argument[k])) { ++k; ++named; continue; }
                 if (argument[k] == '\\') {
                     if (k + 1 >= argument.size()) return CssVarScan::Broken;
-                    k += 2;
+                    k += css_escape_length(argument, k);
                     ++named;
                     continue;
                 }
@@ -430,7 +461,18 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
                 // `;`, in it ends the declaration (Chromium's declaration
                 // parser), while a `{...}` block of its own is a token of the
                 // fallback and no closer -- `var(--x, {red})` is kept.
-                int brace_depth = 0;
+                // A `[`, a `(` and a `{` each open a block of their own in the
+                // fallback: `var(--x, [red ! blue])` is a declaration and
+                // `var(--x, 3px !important` is not (Chromium 158, both).
+                // A function inside the fallback is read by the same scan:
+                // `var(--x, url(a b))` holds a bad-url token and is refused,
+                // `var(--x, url(a))` is kept.
+                {
+                    const CssVarScan in_fallback = scan_functions(argument.substr(k + 1), inside_url);
+                    if (in_fallback == CssVarScan::Broken) return CssVarScan::Broken;
+                    if (in_fallback == CssVarScan::Present) present = true;
+                }
+                std::vector<char> fallback_open;
                 for (std::size_t m = k + 1; m < argument.size(); ++m) {
                     const char d = argument[m];
                     if (d == '/' && m + 1 < argument.size() && argument[m + 1] == '*') {
@@ -449,15 +491,19 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
                         continue;
                     }
                     if (d == '\\') { ++m; continue; }
-                    if (d == '{') { ++brace_depth; continue; }
-                    if (d == '}') {
-                        if (brace_depth > 0) { --brace_depth; continue; }
+                    if (d == '{' || d == '[' || d == '(') { fallback_open.push_back(d); continue; }
+                    if (d == '}' || d == ']' || d == ')') {
+                        // A block closes with its own kind: a `}` with a `[`
+                        // open is a `}` nothing opens, which ends the
+                        // declaration (`var(--missing, [red` in a sheet).
+                        const char want = d == '}' ? '{' : d == ']' ? '[' : '(';
+                        if (!fallback_open.empty() && fallback_open.back() == want) { fallback_open.pop_back(); continue; }
                         return CssVarScan::Broken;
                     }
                     // A `<declaration-value>` holds no top-level `!` or `;`
                     // (CSS Syntax 3 §5.4.6): `var(--u, 3px !important` is no
                     // declaration, the `!` being part of the value there.
-                    if (d == ';' || d == '!') return CssVarScan::Broken;
+                    if ((d == ';' || d == '!') && fallback_open.empty()) return CssVarScan::Broken;
                 }
                 // A fallback left open is closed by the end of the input (CSS
                 // Syntax 3 §4.3.9): `setProperty('color', 'var(--x, var(--y)')`
@@ -2513,7 +2559,16 @@ Declaration CssParser::parse_declaration() {
     // which is the literal `!`'s to make; a quoted string keeps its source,
     // and so does a grid property's value, which GridGrammar reads from the
     // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
-    if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes(decl.value);
+    // A value that holds a `url()` keeps its escapes: an escaped space or
+    // parenthesis is content of the url token (`url(a\ b)` is `url("a b")`),
+    // and decoding it first would make a bad-url of it.
+    {
+        const std::string lower_value = ascii_lower(decl.value);
+        if (lower_value.find("url(") == std::string::npos &&
+            !is_grid_property(decl.property) && !css_is_custom_name(decl.property)) {
+            decl.value = css_decode_escapes(decl.value);
+        }
+    }
 
     if (peek() == ';') advance();
 

@@ -228,7 +228,7 @@ inline std::string css_decode_escapes(std::string_view text) {
             // browser's computed value reads as invalid).
             if (out.size() == before + 1 && (out[before] == '(' || out[before] == ')' || out[before] == '[' ||
                                              out[before] == ']' || out[before] == '{' || out[before] == '}' ||
-                                             out[before] == ';' || out[before] == '!') &&
+                                             out[before] == ';' || out[before] == '!' || out[before] == ',') &&
                 [&] {
                     for (std::size_t k = 0; k + 3 < text.size(); ++k) {
                         if ((text[k] | 0x20) == 'v' && (text[k + 1] | 0x20) == 'a' && (text[k + 2] | 0x20) == 'r' &&

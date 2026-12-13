@@ -165,42 +165,6 @@ public:
     virtual void trace(Heap& heap) { (void)heap; }
 };
 
-// The deque is the array's backing store. Count growth in batches so a dense
-// push loop does not acquire the heap lock once per place; shrinking never
-// subtracts allocation traffic. A request is only served at a safe point.
-class ArrayElements : public std::deque<JsValue> {
-    using Base = std::deque<JsValue>;
-    Heap* m_heap;
-    uint32_t m_agent;
-    void note_growth(size_t before);
-public:
-    explicit ArrayElements(Heap* heap = nullptr, uint32_t agent = 0) : m_heap(heap), m_agent(agent) {}
-    ArrayElements& operator=(const ArrayElements& other) {
-        const size_t before = size();
-        Base::operator=(static_cast<const Base&>(other));
-        note_growth(before);
-        return *this;
-    }
-    void resize(size_t n, const JsValue& value) {
-        const size_t before = size(); Base::resize(n, value); note_growth(before);
-    }
-    template<class Input> void assign(Input first, Input last) {
-        const size_t before = size(); Base::assign(first, last); note_growth(before);
-    }
-    void assign(size_t n, const JsValue& value) {
-        const size_t before = size(); Base::assign(n, value); note_growth(before);
-    }
-    void push_back(const JsValue& value) {
-        const size_t before = size(); Base::push_back(value); note_growth(before);
-    }
-    void push_back(JsValue&& value) {
-        const size_t before = size(); Base::push_back(std::move(value)); note_growth(before);
-    }
-    template<class Input> iterator insert(const_iterator pos, Input first, Input last) {
-        const size_t before = size(); auto result = Base::insert(pos, first, last); note_growth(before); return result;
-    }
-};
-
 class JsObject : public HeapObject {
 public:
     explicit JsObject(Heap* heap = nullptr, uint32_t owner = 0) : array_elements(heap, owner) {}

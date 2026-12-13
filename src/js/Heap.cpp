@@ -25,7 +25,7 @@ std::atomic<uint64_t> g_epoch{0};
 }();
 }
 
-void ArrayElements::note_growth(size_t before) {
+void ArrayElements::report_growth(size_t before) {
     constexpr size_t batch = 256;
     const size_t previous_batches = before / batch;
     const size_t current_batches = size() / batch;
@@ -266,9 +266,11 @@ void Heap::set_auto_gc_min_threshold(size_t min_cells) {
     m_auto_min_threshold.store(clamped, std::memory_order_relaxed);
     m_main_agent_auto.threshold = clamped;
     m_main_agent_auto.allocs_since_gc = 0;
+    m_main_agent_auto.bytes_since_gc = 0;
     for (auto& [agent, st] : m_worker_agent_auto) {
         st.threshold = clamped;
         st.allocs_since_gc = 0;
+        st.bytes_since_gc = 0;
     }
     clear_all_auto_pending_locked();
 }

@@ -18,4 +18,23 @@ TEST(array_storage_arms_the_owning_agents_auto_collector) {
     assert(!heap.take_gc_stress_request());
     assert(kept.object_val->array_elements[0].to_number() == 17);
     assert(another.object_val->array_elements[count - 1].to_number() == 3);
+    // Through the public array-elements accessor, including worker ownership:
+    // a request for a worker must not make the page's safe point collect.
+    std::atomic<int> phase{0};
+    bool worker_fired = false;
+    std::thread worker([&]() {
+        Heap::enter_new_agent();
+        JsValue value = JsValue::make_object(heap.allocate_object());
+        value.object_val->is_array = true;
+        value.array_elements().assign(count, JsValue::make_number(8));
+        phase.store(1, std::memory_order_release);
+        while (phase.load(std::memory_order_acquire) != 2) std::this_thread::yield();
+        worker_fired = heap.take_gc_stress_request();
+        assert(!heap.take_gc_stress_request());
+    });
+    while (phase.load(std::memory_order_acquire) != 1) std::this_thread::yield();
+    assert(!heap.take_gc_stress_request());
+    phase.store(2, std::memory_order_release);
+    worker.join();
+    assert(worker_fired);
 }

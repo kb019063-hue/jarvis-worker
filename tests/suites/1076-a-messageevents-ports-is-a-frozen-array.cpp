@@ -3,7 +3,10 @@
 // mend the landing session's `mport` page asked for: a frame's window is a
 // window, an iterable given as `ports` is read only as far as its first value
 // that is no port, and a member asked of a receiver that is not its interface
-// is an `Illegal invocation`.
+// is an `Illegal invocation`; and then `frw`, the landing session's page of
+// windows, which found the mend's own fault: a window asked of the realm table
+// stops being a window when its frame is removed, and a page that kept it is
+// refused by both doors where the browser makes the event.
 //
 // The landing session's `init` page, slipping #1061, named the first of these:
 // of 49 lines of `initMessageEvent` that still differed from Chromium 158,
@@ -12,7 +15,7 @@
 // most, a message from a frame" — and, separately, found that an iterable with
 // no end hung the engine where the browser calls `next` once.
 //
-// The 52 lines below are Chromium 158's, line for line: the same script printed
+// The 69 lines below are Chromium 158's, line for line: the same script printed
 // them through `tools/watch/chrome.sh` and through `build/litebird`, and the
 // two outputs were identical before this suite was written. They are the four
 // ways a `MessageEvent` is made (the constructor, the constructor given a list,
@@ -32,6 +35,7 @@ TEST(a_messageevents_ports_is_a_frozen_array) {
     TestPage page(TestPage::WithUrl{});
     JsInterpreter& js = page.js;
     js.load_page(R"html(<!DOCTYPE html><html><body>
+        <div id="host"></div>
         <script>
         window.__r = { lines: [] };
 function OUT(s) { window.__r.lines.push(s); }
@@ -134,6 +138,45 @@ function OUT(s) { window.__r.lines.push(s); }
   o('initMessageEvent: source a MessageChannel', function () { var x = document.createEvent('MessageEvent'); x.initMessageEvent('n', false, false, 'd', '', '', new MessageChannel(), []); });
   o('initMessageEvent: source an Event', function () { var x = document.createEvent('MessageEvent'); x.initMessageEvent('n', false, false, 'd', '', '', new Event('x'), []); });
   o('initMessageEvent: source a new EventTarget and a port', function () { var x = document.createEvent('MessageEvent'); x.initMessageEvent('n', false, false, 'd', '', '', new EventTarget(), [port]); });
+  // The landing session's `frw` page (finding 1076): the window a page kept
+  // is still a window after its frame is gone. The mend before this one asked
+  // the realm table, and a removed frame's realm is erased from it, so the
+  // window of a frame a page had closed was refused where the browser takes it
+  // — `LOST 1` of 17 lines. The brand is the object's itself now
+  // (`is_window_object`): a global object wears a `WindowExotic` and nothing
+  // else does, so the window is a window whether its realm runs or has ended,
+  // and `Object.create(window)` and a document are still no window. The frame
+  // this suite made above is removed first, so that the page's frames are the
+  // 120 of the page and nothing else; every count below is the browser's.
+  frame.remove();
+  var frw_host = document.getElementById('host'), W = [], F = [], D = [];
+  for (var i = 0; i < 120; i++) { var f = document.createElement('iframe'); frw_host.appendChild(f); F.push(f); W.push(f.contentWindow); D.push(f.contentDocument); }
+  var KIND = [];
+  for (var i = 0; i < 120; i++) { var k = 'kept'; if (i % 3 === 0) { F[i].remove(); k = 'removed'; } else if (i % 5 === 0) { F[i].src = 'about:blank'; k = 'navigated'; } else if (i % 7 === 0) { try { D[i].open(); D[i].write('<p>x</p>'); D[i].close(); } catch (e) {} k = 'written anew'; } KIND.push(k); }
+  function frw_round(tag) {
+    var tally = {};
+    for (var i = 0; i < 120; i++) { var r = [];
+      try { var m = new MessageEvent('m', { source: W[i] }); r.push(m.source === W[i] ? 'made, source is it' : 'made, source is ' + (m.source === null ? 'null' : typeof m.source)); } catch (e) { r.push('the constructor threw ' + e.name); }
+      try { var m2 = document.createEvent('MessageEvent'); m2.initMessageEvent('m', false, false, 'd', 'o', 'l', W[i]); r.push(m2.source === W[i] ? 'init, source is it' : 'init, source is ' + (m2.source === null ? 'null' : typeof m2.source)); } catch (e) { r.push('init threw ' + e.name); }
+      try { var u = new UIEvent('u', { view: W[i] }); r.push(u.view === W[i] ? 'view is it' : 'view is ' + (u.view === null ? 'null' : typeof u.view)); } catch (e) { r.push('UIEvent threw ' + e.name); }
+      var key = KIND[i] + ': ' + r.join('; '); tally[key] = (tally[key] || 0) + 1; }
+    Object.keys(tally).sort().forEach(function (k) { OUT('frw ' + tag + ' | ' + k + ' => ' + tally[k]); });
+  }
+  frw_round('at once');
+  var frw_made = 0;
+  for (var j = 0; j < 400; j++) { var g = document.createElement('iframe'); frw_host.appendChild(g); var gw = g.contentWindow; try { new MessageEvent('m', { source: gw }); frw_made++; } catch (e) {} g.remove(); try { new MessageEvent('m', { source: gw }); frw_made++; } catch (e) {} }
+  OUT('frw 400 more frames made and removed, events made with their windows => ' + frw_made);
+  var junk = []; for (var j = 0; j < 20000; j++) junk.push({ a: j, b: [j] }); junk = null;
+  frw_round('after 400 more frames');
+  function frw_no(label, f) { try { var v = f(); OUT('frw not a window, ' + label + ' => made, source ' + (v === null ? 'null' : typeof v)); } catch (e) { OUT('frw not a window, ' + label + ' => threw ' + e.name); } }
+  frw_no('a frame element', function () { return new MessageEvent('m', { source: F[1] }).source; });
+  frw_no("a kept frame's document", function () { return new MessageEvent('m', { source: D[1] }).source; });
+  frw_no("a removed frame's document", function () { return new MessageEvent('m', { source: D[0] }).source; });
+  frw_no("Object.create of a frame's window", function () { return new MessageEvent('m', { source: Object.create(W[1]) }).source; });
+  frw_no("Object.create of a removed frame's window", function () { return new MessageEvent('m', { source: Object.create(W[0]) }).source; });
+  frw_no("a frame's window as the view of a UIEvent after removal, read twice", function () { var u = new UIEvent('u', { view: W[3] }); return u.view === u.view && u.view === W[3] ? null : undefined; });
+  OUT('frw the frames left in the document => ' + document.querySelectorAll('iframe').length + ', window.length ' + window.length);
+  OUT('frw the end => reached');
 })();
 
         </script>
@@ -196,11 +239,11 @@ function OUT(s) { window.__r.lines.push(s); }
            "initMessageEvent: source an object that inherits from the window => TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of type 'EventTarget'.|"
            "initMessageEvent: source a MessageChannel => TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of type 'EventTarget'.|"
            "initMessageEvent: source an Event => TypeError: Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of type 'EventTarget'.|"
-           "initMessageEvent: source a new EventTarget and a port => ok");
+           "initMessageEvent: source a new EventTarget and a port => ok|frw at once | kept: made, source is it; init, source is it; view is it => 54|frw at once | navigated: made, source is it; init, source is it; view is it => 16|frw at once | removed: made, source is it; init, source is it; view is it => 40|frw at once | written anew: made, source is it; init, source is it; view is it => 10|frw 400 more frames made and removed, events made with their windows => 800|frw after 400 more frames | kept: made, source is it; init, source is it; view is it => 54|frw after 400 more frames | navigated: made, source is it; init, source is it; view is it => 16|frw after 400 more frames | removed: made, source is it; init, source is it; view is it => 40|frw after 400 more frames | written anew: made, source is it; init, source is it; view is it => 10|frw not a window, a frame element => threw TypeError|frw not a window, a kept frame's document => threw TypeError|frw not a window, a removed frame's document => threw TypeError|frw not a window, Object.create of a frame's window => threw TypeError|frw not a window, Object.create of a removed frame's window => threw TypeError|frw not a window, a frame's window as the view of a UIEvent after removal, read twice => made, source null|frw the frames left in the document => 80, window.length 80|frw the end => reached");
 
     // The lines that mattered: a page that writes to the list the browser gives
     // it is refused, on every event this engine makes; a message from a frame
-    // has the frame's window as its source; and an iterable with no end is read
-    // once, not to its end, because the first value that is no port ends the
-    // reading.
+    // has the frame's window as its source, and still has it when the page has
+    // removed the frame; and an iterable with no end is read once, not to its
+    // end, because the first value that is no port ends the reading.
 }

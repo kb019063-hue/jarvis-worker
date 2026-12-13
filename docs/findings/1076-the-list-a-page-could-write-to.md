@@ -99,10 +99,26 @@ new MessageEvent('m', {ports: it});   // Chromium: TypeError after 1 next
   while a `document`, an element and a `new EventTarget()` are taken there and
   refused by the constructor as *neither a Window nor MessagePort*.
 
-The measure of the mend: `mport` 1151 lines, main 502 differing and 30 with this
-pull request, **LOST 0**; `init` 2940 lines, main 342 and 112, **LOST 0**.
+**A window is the object that wears a window's hooks, not a row in a table.**
+The first mend took the window of a frame by asking the realm table
+(`live_realms()`) for every realm's global object, and `shutdown_realm` erases a
+removed frame's realm from that table: so a page that kept a window, closed its
+frame and made an event with that window — the ordinary way a frame's last
+message is answered — got a `TypeError` where the browser makes the event. The
+landing session's `frw` page lost that line of 17 (`main 13 differ / with it 3`,
+`mended 11, LOST 1`); at this head it is `main 13 / with it 0, mended 13, LOST
+0`. The table was the wrong question: `attach_window` gives a global object a
+`WindowExotic` and nothing else in the engine gets one, so `is_window_object`
+(`DomBindings.hpp`, beside `window_of`) answers for a window whose realm has
+ended, and still refuses `Object.create(window)` (no hooks of its own) and a
+`document`, an element and an `EventTarget`.
 
-**The measure.** 52 lines, both browsers, one script, identical: `tests/suites/
+The measure of the mend: `mport` 1151 lines, main 502 differing and 30 with this
+pull request, **LOST 0**; `init` 2940 lines, main 342 and 112, **LOST 0** (both
+unmoved by the second mend); `frw` 17 lines, main 13 and 0, **LOST 0**.
+
+**The measure.** 69 lines — the 52 of this finding's `mend` page and the 17 of
+`frw` — in both browsers, one script, identical: `tests/suites/
 1076-a-messageevents-ports-is-a-frozen-array.cpp`.
 
 **Still open, and named so it is not mistaken for done:** the message event a

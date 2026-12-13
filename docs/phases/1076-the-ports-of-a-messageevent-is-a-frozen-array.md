@@ -79,11 +79,9 @@ the engine with. Four things are mended here, all measured:
 
 The two that needed a new kind of test, and what the test is:
 
-- **A window is a window whatever realm made it.** `is_window` now asks the realm
-  table (`live_realms()`, new in `DomBindings.cpp`) for every realm's global
-  object, so a frame's window is a window, `Object.create(window)` and a
-  `document` are not. `initMessageEvent` refused a frame's window for the same
-  reason and takes it now.
+- **A window is a window whatever realm made it.** `is_window` had to learn to
+  see a frame's window at all; the realm table was the first answer and the
+  wrong one — see "The second mend" below.
 - **`source` has two noes and they are not the same no.** A `document`, an
   element and a `new EventTarget()` are taken by `initMessageEvent` and refused
   by the constructor as *neither a Window nor MessagePort*; `Object.create
@@ -100,11 +98,54 @@ The two that needed a new kind of test, and what the test is:
   (`this_event_of`), before the argument count and before any conversion, as the
   browser checks them.
 
+## The second mend: the window a page kept after the frame was gone
+
+The landing session took the mended head and ran a page of its own, `frw` (17
+lines: 120 frames, every third removed from the document, every fifth navigated
+to `about:blank`, every seventh written anew, and each of their windows given to
+a `MessageEvent` by both doors and to a `UIEvent` as its `view`; then 400 more
+frames made and removed with the event made before and after the removal, a
+round of 20 000 objects to make the dead realms unlikely to be the last
+allocation, and the same 120 read again).
+
+    frw: 17 lines; differ from the browser: main 13, with it 3; mended 11, LOST 1
+
+The lost line was the mend's own. `is_window` asked the realm table, and
+`shutdown_realm` (`DomBindings.cpp`) erases a realm from that table when its
+frame is removed: so the window of a frame a page had closed, and still held,
+was **no window any more** — `TypeError` where the browser makes the event and
+gives it that window as its source. A page that keeps a window to answer the
+last message it is sent is the ordinary way a frame is closed.
+
+    var f = document.createElement("iframe"); document.body.appendChild(f);
+    var w = f.contentWindow; f.remove();
+    new MessageEvent("m", { source: w });   // browser: made; this engine: TypeError
+
+The table was the wrong question, not the wrong table. What makes an object a
+window is not a realm that still runs but the object's own brand: `attach_window`
+(`DomWindowBindings.cpp`) gives a global object a `WindowExotic`, and nothing
+else in the engine is given one. That is `is_window_object`, beside `window_of`
+in `DomBindings.hpp`: a window is a window whether its realm runs or has ended,
+`Object.create(window)` still fails (it wears no hooks of its own, its prototype
+does), and a `document`, an element and an `EventTarget` still fail. Both doors
+ask it — the constructor and `initMessageEvent` — and `UIEvent`'s `view` asks
+`is_window` too, so a removed frame's window is a `view` after the removal as it
+is in the browser.
+
+| page | lines | main differ | with it differ | mended | lost |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `frw` | 17 | 13 | 0 | 13 | **0** |
+| `mport` | 1151 | 502 | 30 | 472 | 0 |
+| `init` | 2940 | 342 | 112 | 230 | 0 |
+
+`mport` and `init` are unmoved by the second mend, line for line: the same 30
+and the same 112 differ as before it, with nothing lost.
+
 ## How it was verified
 
     WATCH_SANDBOX=$PWD WATCH_STATE=/tmp/watch bash tools/watch/chrome.sh \
         /tmp/probe/mend.html /tmp/probe/mend.js   # 52 lines
-    ./build/litebird /tmp/probe/mend.html         # the same 52
+    ./build/litebird --run-script /tmp/probe/mend.js /tmp/probe/mend.html   # the same 52
 
 The two outputs are identical, line for line: the four ways a `MessageEvent` is
 made — the constructor, the constructor given a list, `document.createEvent` and
@@ -121,13 +162,16 @@ sentences; the reading order; and the two shared sentences asked of `Event`,
     tools/watch/try.sh --cases " | " /tmp/probe/in/init
     init: 2940 lines; differ from the browser: main 342, with it 112; mended 230, LOST 0
     init: 1034 cases; as the browser has them: main 777, with it 992; LOST 0 case(s)
+    tools/watch/try.sh /tmp/probe/frw/frw
+    frw: 17 lines; differ from the browser: main 13, with it 0; mended 13, LOST 0
 
 `mport` is the landing session's page and `init` the one #1061 was held on, both
 regenerated from the generators in its notes. Nothing is lost on either, and the
 mend moves `init` from 142 lines differing to 112. `tests/suites/1076-a-
-messageevents-ports-is-a-frozen-array.cpp` holds the 52 lines of the page above
-as one string. `make test`: all 988 engine test suites pass, the cross-origin
-suite 114 checks and 0 failures.
+messageevents-ports-is-a-frozen-array.cpp` holds the 52 lines of the `mend`
+page and the 17 of `frw` — 69 lines — as one string, every one of them Chromium
+158's. `make test`: all 998 engine test suites pass, the cross-origin suite 114
+checks and 0 failures.
 
 ## What is still open
 
@@ -159,7 +203,8 @@ suite 114 checks and 0 failures.
 
 ## Files
 
-`src/js/DomEventBindings.cpp`,
+`src/js/DomEventBindings.cpp`, `src/js/DomWindowBindings.cpp`,
+`include/litebird/js/DomBindings.hpp`,
 `tests/suites/1076-a-messageevents-ports-is-a-frozen-array.cpp`,
 `docs/tasks/1076-the-ports-of-a-messageevent-is-a-frozen-array.md`,
 `AGENTS.md` (one row, under the canvas row).

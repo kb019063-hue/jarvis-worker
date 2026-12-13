@@ -27,6 +27,14 @@ value that is no port ends the reading after one `next`; and a field getter or a
 invocation`, before the argument count and before any conversion. `mport` and
 `init` lose nothing.
 
+**The mend the landing session's `frw` page asked for** (17 lines, lost 1: the
+window of a frame a page had removed — the first mend asked the realm table for
+a window, and a removed frame's realm is erased from it): a window is taken by
+the object's own brand, `is_window_object` — a global object wears a
+`WindowExotic` and nothing else does — so a kept window is a window after its
+frame is gone, in both doors and in `UIEvent`'s `view`. `frw` loses nothing and
+`mport`'s and `init`'s numbers do not move.
+
 **Still open after this phase:**
 
 - The message event a **worker** dispatches makes its own plain array at
@@ -48,7 +56,8 @@ invocation`, before the argument count and before any conversion. `mport` and
 
 ## Files
 
-`src/js/DomEventBindings.cpp`,
+`src/js/DomEventBindings.cpp`, `src/js/DomWindowBindings.cpp`,
+`include/litebird/js/DomBindings.hpp`,
 `tests/suites/1076-a-messageevents-ports-is-a-frozen-array.cpp`.
 
 ## Described in

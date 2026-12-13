@@ -999,3 +999,9 @@ was when the last watch ended.
 | | | | |
 | **A generator's value is a hand-over between two threads: seven times slower on an idle machine than pinned to one core** ([task](docs/tasks/a-generators-value-is-a-hand-over-between-two-threads.md)) | | | |
 | | | | |
+| **A frame's window does not follow its box: sized by CSS, hidden or resized it is 300 by 150, and its `device-width` is its own width** ([task](docs/tasks/a-frames-window-does-not-follow-its-box.md)) | | | |
+| | | | |
+| **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
+| | | | |
+| **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
+| | | | |

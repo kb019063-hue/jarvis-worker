@@ -12,4 +12,10 @@ for values in ([1], [0, 256], [-1, 0]):
     except ValueError:
         continue
     raise AssertionError('invalid coverage accepted')
+for args in ((0.5, 0, 1, 1, [1]), (0, True, 1, 1, [1]), (0, 0, 1.0, 1, [1]), (0, 0, 1, 1, [True])):
+    try:
+        pixels(*args)
+    except ValueError:
+        continue
+    raise AssertionError('non-integer field accepted')
 print('glyph coverage comparison controls pass')

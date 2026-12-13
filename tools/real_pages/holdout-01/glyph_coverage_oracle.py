@@ -14,9 +14,11 @@ import freetype
 
 
 def pixels(x, y, width, height, coverage):
+    if any(type(v) is not int for v in (x, y, width, height)):
+        raise ValueError('bitmap coordinates and dimensions must be integers')
     if width < 0 or height < 0 or len(coverage) != width * height:
         raise ValueError('invalid bitmap dimensions')
-    if any(not isinstance(v, int) or not 0 <= v <= 255 for v in coverage):
+    if any(type(v) is not int or not 0 <= v <= 255 for v in coverage):
         raise ValueError('coverage outside byte range')
     return {(x + i % width, y + i // width): v for i, v in enumerate(coverage) if v}
 
@@ -57,7 +59,7 @@ def main():
         results = []
         for e in entries:
             cp, size = e['codepoint'], e['size']
-            if not isinstance(size, int) or not 6 <= size <= 160:
+            if type(size) is not int or not 6 <= size <= 160:
                 raise ValueError('unsupported integer pixel size')
             gid, ref = reference(face, cp, size)
             if gid != e['glyph']:

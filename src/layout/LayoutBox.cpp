@@ -394,7 +394,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
             // on RTL lines.
             if (is_removed_char(k) && !frag_has_non_removed[fragment_of[k]]) {
                 const std::size_t f = fragment_of[k];
-                const int level = paragraph.levels[k];
+                const int raw_level = paragraph.levels[k];
                 std::size_t run_first = char_in[k];
                 if (runs.empty() || runs.back().fragment != f) {
                     run_first = 0;
@@ -403,8 +403,15 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 }
                 std::size_t end = k + 1;
                 while (end < text.size() && fragment_of[end] == f &&
-                       is_removed_char(end) && paragraph.levels[end] == level) {
+                       is_removed_char(end) && paragraph.levels[end] == raw_level) {
                     ++end;
+                }
+                int level = raw_level;
+                for (std::size_t p = end; p < text.size(); ++p) {
+                    if (!bidi_skip(p)) {
+                        level = paragraph.levels[p];
+                        break;
+                    }
                 }
                 runs.push_back(Run{f, run_first, char_in[end - 1] + 1, level, 0.0f});
                 k = end;

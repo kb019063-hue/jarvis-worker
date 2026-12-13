@@ -18,10 +18,15 @@ that Latin lookup on RTL fragments and painted `328` black pixels / `22px`
 extent instead of `160` / `10px`.
 
 Three related gaps surfaced alongside fragment splitting:
-1. On RTL lines (`dir="rtl"`), `apply_bidi_to_line_impl` skipped UAX #9
-   X9-removed code points completely when building visual runs, silently dropping
-   standalone ignorable fragments (`<span>\u200d</span>`) instead of preserving
-   them with their inherited `script_context`.
+1. On RTL lines (`dir="rtl"` or mixed `ltr`/`rtl` paragraphs),
+   `apply_bidi_to_line_impl` skipped UAX #9 X9-removed code points completely
+   when building visual runs, silently dropping standalone ignorable fragments
+   (`<span>\u200d</span>`) instead of preserving them with their inherited
+   `script_context`. Because `bidi_paragraph` leaves X9-removed code points at
+   their explicit `base_level` (`0` in `ltr`, `1` in `rtl`), preserving them
+   also requires taking the resolved level of the following non-removed
+   character on the line (falling back to `paragraph.levels[k]` at line end)
+   so they do not split surrounding level-1 RTL or level-2 LTR runs.
 2. In `FontRenderer::shape_text`, cluster-order reversal for
    `pre_reversed && visual_rtl` runs reversed `fr.cps` and `fr.byte_offsets`
    without reversing `fr.scripts`, and `shape_glyphs` re-ran
@@ -57,9 +62,12 @@ Three related gaps surfaced alongside fragment splitting:
     atomic inline-blocks/images (falling back to `kDfltScriptTag` when no strong
     script exists in the IFC).
   - Updated `apply_bidi_to_line_impl` to preserve standalone X9-removed
-    fragments on RTL lines (`!frag_has_non_removed`) and propagate intra-fragment
-    backward/forward strong-script context across bidi-split runs (`piece.script_context`),
-    passing `piece.script_context` to `measure_text` and keeping Phase 1035's
+    fragments (`!frag_has_non_removed`) at the resolved bidi level of the
+    following non-removed character on the line (falling back to
+    `paragraph.levels[k]` at line end so surrounding level-1/level-2 runs stay
+    unsplit) and propagate intra-fragment backward/forward strong-script context
+    across bidi-split runs (`piece.script_context`), passing
+    `piece.script_context` to `measure_text` and keeping Phase 1035's
     `<bdo dir="rtl">` cluster attachment intact.
   - Propagated `active_strong_script` across inline runs and spaces inside
     `FloatTableLayout::max_content_width`, resetting on block boundaries.

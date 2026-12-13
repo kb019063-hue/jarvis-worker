@@ -318,6 +318,124 @@ TEST(rtl_joiner_preserves_script_in_layout_fragments) {
             }
             assert(saw_x9_piece);
         }
+
+        // Standalone X9-removed fragments (`\u200c`/`\u200d`) take the resolved bidi level
+        // of the following non-removed character on the line (never raw `base_level`),
+        // so they neither split surrounding level-1/level-2 runs nor misplace `<b>`/`<span>`.
+        {
+            const std::string css_b = "b{font-family:fc1083;font-size:20px;font-weight:400;}";
+
+            // `wr` p86 `ltr` pattern: `ZWNJ+Syriac <b>CGJ+Heb</b> Thaana<span>ZWNJ</span> <b>Heb</b> <span>AB</span>`
+            {
+                const auto [ink, dl, root, doc] = render_html(
+                    "fc1083",
+                    "<p id=t dir=ltr style=\"margin:0;width:600px\">\u200c\u0712 <b id=b0>\u034f\u05d0</b> "
+                    "\u0780<span id=s1>\u200c</span> <b id=b2>\u05d0</b> <span id=s3>AB</span></p>",
+                    600, 80, css_b);
+                (void)ink;
+                (void)dl;
+                auto p = find_box_by_id(root, doc, "t");
+                assert(p && p->line_boxes.size() == 1);
+                const auto& frags = p->line_boxes[0].fragments;
+                auto x_of = [&](const char* id) {
+                    auto b = find_box_by_id(root, doc, id);
+                    assert(b && !b->children.empty());
+                    for (const auto& f : frags) {
+                        if (f.box == b || f.box == b->children[0]) return f.rect.x;
+                    }
+                    assert(false);
+                    return -1.0f;
+                };
+                // Level-1 visual order from x=0: `b2`(0..20), ` `(20..32), `s1`(32), `\u0780`(32..52), ` `(52..64), `b0`(64..84), ..., `s3`(level 0).
+                assert(std::fabs(x_of("b2") - 0.0f) < 0.01f);
+                assert(std::fabs(x_of("s1") - 32.0f) < 0.01f);
+                assert(x_of("b0") > 55.0f && x_of("b0") < x_of("s3"));
+            }
+
+            // `wr` p107 `rtl` pattern: `<b>Thaana</b> AB <b>ZWJ+A</b> B<span>ZWJ</span> B <b>AB</b>`
+            // Level-2 LTR run stays intact (`b1 < s2 < b3`) to the left of `b0` (`x = 580`).
+            {
+                const auto [ink, dl, root, doc] = render_html(
+                    "fc1083",
+                    "<p id=t dir=rtl style=\"margin:0;width:600px\"><b id=b0>\u0780</b> AB "
+                    "<b id=b1>\u200dA</b> B<span id=s2>\u200d</span> B <b id=b3>AB</b></p>",
+                    600, 80, css_b);
+                (void)ink;
+                (void)dl;
+                auto p = find_box_by_id(root, doc, "t");
+                assert(p && p->line_boxes.size() == 1);
+                const auto& frags = p->line_boxes[0].fragments;
+                auto x_of = [&](const char* id) {
+                    auto b = find_box_by_id(root, doc, id);
+                    assert(b && !b->children.empty());
+                    for (const auto& f : frags) {
+                        if (f.box == b || f.box == b->children[0]) return f.rect.x;
+                    }
+                    assert(false);
+                    return -1.0f;
+                };
+                assert(std::fabs(x_of("b0") - 580.0f) < 0.01f);
+                assert(x_of("b1") < x_of("s2"));
+                assert(x_of("s2") < x_of("b3"));
+                assert(x_of("b3") < x_of("b0"));
+            }
+
+            // `wr` p149 `rtl` pattern: unstyled trailing `\u200d` before space (`<span>B</span>\u200d <b>\u200cAB</b>`)
+            // inherits level 2 so `s0 < b1` stays unbroken to the left of `\u05d0`.
+            {
+                const auto [ink, dl, root, doc] = render_html(
+                    "fc1083",
+                    "<p id=t dir=rtl style=\"margin:0;width:600px\">\u200cAB <span id=s0>B</span>\u200d "
+                    "<b id=b1>\u200cAB</b> \u05d0</p>",
+                    600, 80, css_b);
+                (void)ink;
+                (void)dl;
+                auto p = find_box_by_id(root, doc, "t");
+                assert(p && p->line_boxes.size() == 1);
+                const auto& frags = p->line_boxes[0].fragments;
+                auto x_of = [&](const char* id) {
+                    auto b = find_box_by_id(root, doc, id);
+                    assert(b && !b->children.empty());
+                    for (const auto& f : frags) {
+                        if (f.box == b || f.box == b->children[0]) return f.rect.x;
+                    }
+                    assert(false);
+                    return -1.0f;
+                };
+                assert(x_of("s0") < x_of("b1"));
+                assert(x_of("b1") < 580.0f);
+            }
+
+            // DOM `getClientRects()` & `getBoundingClientRect()` verify standalone joiner spans
+            // keep 1 rect at their visual bidi position across `ltr`/`rtl` and opposite-script transitions.
+            {
+                TestPage page(TestPage::WithUrl{});
+                page.load(
+                    "<!doctype html><meta charset=utf-8><style>"
+                    "body{margin:0;font:20px fc1083} p{margin:0;width:600px} b{font-weight:400}</style>"
+                    "<body>"
+                    "<p id=p1 dir=ltr>\u200c\u0712 <b id=p1b0>\u034f\u05d0</b> \u0780<span id=p1s1>\u200c</span> <b id=p1b2>\u05d0</b> <span>AB</span></p>"
+                    "<p id=p2 dir=ltr><b id=p2b0>\u05d0</b><span id=p2s0>\u200d</span><span id=p2s1>AB</span></p>"
+                    "<p id=p3 dir=rtl><b id=p3b0>AB</b><span id=p3s0>\u200d</span><span id=p3s1>\u05d0</span></p>"
+                    "<p id=p4 dir=ltr><b id=p4b0>\u05d0</b><span id=p4s0>\u200d</span></p>"
+                    "</body>");
+                assert(page.js.eval("document.getElementById('p1s1').getClientRects().length").to_string() == "1");
+                assert(page.js.eval("Math.round(document.getElementById('p1b2').getBoundingClientRect().left)").to_string() == "0");
+                assert(page.js.eval("Math.round(document.getElementById('p1s1').getBoundingClientRect().left)").to_string() == "32");
+                assert(page.js.eval("Math.round(document.getElementById('p1s1').getBoundingClientRect().width)").to_string() == "0");
+                assert(page.js.eval("document.getElementById('p1b0').getBoundingClientRect().left > 55").to_string() == "true");
+                // Opposite-direction `R -> <span>ZWJ</span> -> L` (`ltr`): `p2s0` takes level 0 (at right edge of `p2b0`, x=20).
+                assert(page.js.eval("Math.round(document.getElementById('p2s0').getBoundingClientRect().left)").to_string() == "20");
+                // Opposite-direction `L -> <span>ZWJ</span> -> R` (`rtl`): `p3s0` inherits `Latn` (`28px`) from `p3b0` (`AB`)
+                // and takes level 1 from `p3s1` (`\u05d0`), matching Chromium 158 (`p3s1=520..540`, `p3s0=540..568`, `p3b0=568..600`).
+                assert(page.js.eval("Math.round(document.getElementById('p3s1').getBoundingClientRect().left)").to_string() == "520");
+                assert(page.js.eval("Math.round(document.getElementById('p3s0').getBoundingClientRect().left)").to_string() == "540");
+                assert(page.js.eval("Math.round(document.getElementById('p3s0').getBoundingClientRect().width)").to_string() == "28");
+                assert(page.js.eval("Math.round(document.getElementById('p3b0').getBoundingClientRect().left)").to_string() == "568");
+                // Paragraph end `R -> <span>ZWJ</span>` (`ltr`): `p4s0` stays at `base_level = 0` (`x = 20`).
+                assert(page.js.eval("Math.round(document.getElementById('p4s0').getBoundingClientRect().left)").to_string() == "20");
+            }
+        }
     }
 
     // ---- 5. `Canvas2D` `measureText` & `fillText` across RTL/LTR/bidi/`U+200E`/`U+034F` splits ----

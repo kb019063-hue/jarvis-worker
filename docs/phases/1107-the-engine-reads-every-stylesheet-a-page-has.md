@@ -84,10 +84,13 @@ Measured on `build/litebird` at this head against the same binary on `main`
   `make dom-conformance` 678/678, `make wpt` 9570/9824 with 0 unlisted,
   `make render-conformance` 77/78 with the one recorded, plus 41/41 and canvas
   45016/45016 — every score unchanged;
-- the page read by hand through `--run-script` before and after the change: on
-  the boxes 0, 254 and 255 the height was `50px 50px 50px` both ways, and on
-  256 and 299 it was `20px 20px` before and `50px 50px` after, which is the
-  suite's own claim written down where it was first seen;
+- the page read by hand through `--run-script` against `main`'s own binary
+  (`/tmp/mainwt`, built at `57654dc`) and this head: `50px 50px 50px 20px 20px
+  20px` for the boxes 0, 199, 254, 255, 256, 299 before, and six times `50px`
+  after — the suite's own claim, measured where it was first seen;
+- paired test262 over the default directories (15,686 tests):
+  `run_test262.py --binary before=/tmp/mainwt/build/litebird --binary
+  now=build/litebird` — **15453 → 15453, 0 gained, 0 lost**;
 - a page of 3,000 `<style>` elements lays out in 0.45 s here, so the count was
   never what kept a page fast;
 - a document 9 MiB of CSS, in 3,145 sheets, is still stopped at the bound: the

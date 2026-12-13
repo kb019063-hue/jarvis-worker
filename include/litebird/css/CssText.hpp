@@ -265,6 +265,35 @@ inline std::string css_decode_escapes(std::string_view text) {
 // env() fallback keeps a token stream for later substitution, so neither is
 // rejected here. A final backslash after the background-image keyword `none`
 // makes an identifier other than `none`, not a valid image.
+// A comment is no part of a declaration's value: it is replaced by one space
+// where it stood (Chromium 158 reads `/*c*/ red` back as `red`). What is
+// inside a string stays.
+inline std::string css_strip_comments(std::string_view text) {
+    if (text.find("/*") == std::string_view::npos) return std::string(text);
+    std::string out;
+    out.reserve(text.size());
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            out += c;
+            if (c == '\\' && i + 1 < text.size()) out += text[++i];
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; out += c; continue; }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            if (i + 1 < text.size()) ++i;
+            if (!out.empty() && out.back() != ' ' && out.back() != '\t' && out.back() != '\n') out += ' ';
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
 inline bool css_invalid_name_or_image_escape(std::string_view property, std::string_view text) {
     if (property != "animation-name" && property != "transition-property" &&
         property != "counter-reset" && property != "background-image") return false;

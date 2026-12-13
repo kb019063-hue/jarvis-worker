@@ -254,3 +254,14 @@ value is therefore the initial `inline`. Decode the delimiters first and the
 same value becomes `var(--missing, )red)` — refused where the browser keeps
 it. Name characters still decode, so `v\61r(--x)` is `var(--x)` to the query,
 the rule and the setter.
+
+And the largest one, from the tenth review: the query and the declaration door
+must be the *same* reader, and both were reading a text where they should have
+read tokens. An escape decodes before the parse (`v\61r(--x)` is a `var()`), a
+comment is nothing (`/* ) */` closes no parenthesis, `/*var(--x)*/` holds no
+function), a `url()` is one token whose unquoted content may not hold a
+parenthesis or a space, a `!` inside a block still open is a value and not an
+important flag, and the empty string is no declaration while a space is one.
+A feature query that answers for this engine still has to answer *this engine
+as the browser reads the text*, and every one of the nine mends above is a
+place where the browser's tokenizer decided and a text scan had guessed.

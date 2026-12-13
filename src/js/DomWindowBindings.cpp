@@ -197,6 +197,12 @@ JsValue css_namespace(Realm& realm) {
         // to every condition, so a page that features a rule and then writes it
         // took the branch the engine would not apply.
         if (args.size() >= 2) {
+            // CSSOM's two-argument form asks about a declaration, and an empty
+            // value declares nothing: `CSS.supports('--x', '')` is false in
+            // Chromium 158, while `(--x:)` -- the condition form -- is true.
+            // The empty string alone declares nothing; a space is a value
+            // (`CSS.supports('--x', ' ')` is true in Chromium 158).
+            if (to_str(args[1]).empty()) return boolean(false);
             return boolean(CssParser::supports_declaration_text(to_str(args[0]) + ": " + to_str(args[1])));
         }
         return boolean(CssParser::supports_condition(to_str(args[0])));

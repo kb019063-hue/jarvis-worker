@@ -316,6 +316,26 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
         const std::size_t close = closed ? at - 1 : text.size();
         const std::string_view argument = text.substr(open, close - open);
         if (name == "url") {
+            // `url()` is one token, and an unquoted one is a bad-url token as
+            // soon as it holds a `(`, a `)`, a quote, or a space (CSS Syntax 3
+            // §4.3.6): Chromium 158 refuses `content: url(x-var(--x))` and
+            // `url(var(--x))`, and keeps `url("var(--x)")`, whose argument is
+            // a string.
+            std::size_t u = 0;
+            while (u < argument.size() && (argument[u] == ' ' || argument[u] == '\t' || argument[u] == '\n' ||
+                                           argument[u] == '\r' || argument[u] == '\f')) ++u;
+            if (u < argument.size() && (argument[u] == '"' || argument[u] == '\'')) {
+                if (scan_functions(argument, true) != CssVarScan::None) return CssVarScan::Broken;
+                i = at;
+                continue;
+            }
+            for (const char d : argument) {
+                if (d == '(' || d == ')' || d == '"' || d == '\'' || d == ' ' || d == '\t' || d == '\n' ||
+                    d == '\r' || d == '\f' ||
+                    static_cast<unsigned char>(d) < 0x20) {
+                    return CssVarScan::Broken;
+                }
+            }
             if (scan_functions(argument, true) != CssVarScan::None) return CssVarScan::Broken;
             i = at;
             continue;
@@ -925,7 +945,28 @@ bool CssParser::supports_declaration(std::string_view decl) const {
     // the grammar sees it, so that the property's own parser answers -- and so
     // that `display` has one grammar here, the one `css_keyword_value_is_valid`
     // already holds, not a second in this function.
-    if (const auto bang = val.find('!'); bang != std::string::npos) {
+    // A `!` inside a block still open is part of the value and no important
+    // flag: `(--x: var(--u!important)` is false in Chromium 158 while
+    // `(--x: var(--u) !important)` is true, and stripping the first `!` it
+    // meets answered true to the first.
+    const auto top_level_bang = [](std::string_view text) -> std::size_t {
+        int depth = 0;
+        char quote = '\0';
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            const char c = text[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < text.size()) ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; continue; }
+            if (c == '(' || c == '[' || c == '{') { ++depth; continue; }
+            if (c == ')' || c == ']' || c == '}') { if (depth > 0) --depth; continue; }
+            if (c == '!' && depth == 0) return i;
+        }
+        return std::string_view::npos;
+    };
+    if (const auto bang = top_level_bang(val); bang != std::string::npos) {
         val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
     }
     if (prop.empty()) return false;
@@ -934,6 +975,11 @@ bool CssParser::supports_declaration(std::string_view decl) const {
     // is false. Its name is a `<dashed-ident>` all the same.
     if (prop.starts_with("--")) {
         if (!is_custom_property_name(prop)) return false;
+        // Any token sequence is a custom property's value, but not every one:
+        // a `var()` the syntax does not allow is no declaration, and Chromium
+        // 158 refuses `(--x: var())`, `var(x)`, `var(--x --y)`,
+        // `var(--u;` and `url(var(--x))` here while this said true.
+        if (css_scan_var_functions(val) == CssVarScan::Broken) return false;
         return true;
     }
     if (val.empty()) return false;
@@ -998,8 +1044,14 @@ bool CssParser::supports_declaration(std::string_view decl) const {
 }
 
 bool CssParser::supports_declaration_text(std::string_view decl) {
+    // The text is read as the parser reads a rule's declaration: escapes
+    // decoded (`CSS.supports('color', 'v\\61r(--x)')` is true in Chromium
+    // 158, and false here while the setter kept the same value) and comments
+    // gone (`var(--x, /* ) */ red)` holds no close, and `/*var(--x)*/ red` is
+    // `red`).
+    const std::string text = strip_css_comments(css_decode_escapes(decl));
     CssParser parser("");
-    return parser.supports_declaration(decl);
+    return parser.supports_declaration(text);
 }
 
 bool CssParser::supports_condition(std::string_view condition) {

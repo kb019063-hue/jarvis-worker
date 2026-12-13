@@ -659,3 +659,47 @@ review, and the page now reads 1,751 answers, **208 mended, 0 LOST**.
   `setProperty('color', 'v\61r(--x)')` back as the author wrote it; this
   engine and `main` read the decoded name `var(--x)`. It is the same declared
   `var()` function and the pin asks for that, not for the spelling.
+
+## 13. The tenth review's 64 query lines (13 December)
+
+The watch returned `776fba3` for 64 lines of 3,745 on the landing session's
+`near` page, all of them `CSS.supports` answers, on the build alone on `main`
+`57654dc`. In 44 the answer was not what the head's own rule and setter said of
+the same pair, so no page exception could carry them; the other 20 were the
+query saying what the engine's own parser said, and the parser was where they
+had to be mended. The page now reads 3,745 answers, **1,271 mended, 0 LOST**
+(201 differ), and `tokens` 1,751 answers, **232 mended, 0 LOST**.
+
+Nine things were wrong, and each is a place where the engine's parser and
+Chromium 158 part:
+
+- **An escape decodes in the query's text.** `CSS.supports('color',
+  'v\61r(--x)')` and `'\76 ar(--x)'` spell `var(--x)` and are true; the
+  two-argument form read the text undecoded while the setter decoded it, which
+  are 19 of the 64. `supports_declaration_text` decodes, and a comment is gone
+  before the parse (`var(--x, /* ) */ red)` holds no close, `/*var(--x)*/ red`
+  is `red`).
+- **A `var()` the syntax does not allow is no custom property either.**
+  Chromium refuses `--x: var()`, `var(x)`, `var(--x --y)`, `var(--x!important`,
+  `var(--x;`, `env(var(--x))`, `url(var(--x))` and `url(x-var(--x))` in a rule
+  and through the setter; a custom property's value was taken as any token
+  sequence.
+- **A `!` inside a block still open is no important flag.** `(--x:
+  var(--u!important)` is false while `(--x: var(--u) !important)` is true; the
+  query stripped the first `!` it met.
+- **`url()` is one token and an unquoted one is a bad-url token** as soon as
+  it holds a `(`, a `)`, a quote or a space: `content: url(x-var(--x))` is
+  refused by every door, `content: url("var(--x)")` is kept, and a rule's
+  `content: url(x }` carries the sheet's `}` inside the unclosed `url(`. The
+  setter's `url(x` is closed by the end of the input and reads `url("x")`.
+- **The word `var(` in a string is no function.** `background: "var(--x)"` is
+  refused (a string is not an image) where a shorthand was kept whole on the
+  text alone; `content: "var(--x)"` stays a declaration, a string being one.
+- **A family name is an identifier sequence or a string**: `font-family: 1px`
+  and `font-family: var (--x)` are refused, and `var/**/(--x)` forms no
+  function.
+- **The empty value alone is no declaration**: `CSS.supports('--x', '')` is
+  false, `CSS.supports('--x', ' ')` is true, and `(--x: )` is true.
+- **A comment is no part of a value**: `setProperty('font-family',
+  '/*var(--x)*/ red')` keeps `red`, while a value holding a `var()` keeps its
+  text as written (`var(--x/**/)` is kept so).

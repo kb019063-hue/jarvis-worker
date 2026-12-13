@@ -2332,6 +2332,11 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         // `setProperty('--main-gap', ' 12px ')`. What a *substitution* leaves
         // between two tokens stays, and that is `declared_value`'s to keep --
         // the computed value, not the declaration.
+        // A `var()` the syntax does not allow is no declaration here either:
+        // Chromium 158 refuses `--x: var()`, `var(x)`, `var(--x --y)`,
+        // `var(--x!important`, `var(--x;`, `url(var(--x))` and
+        // `url(x-var(--x))`, all of which this kept as token sequences.
+        if (css_scan_var_functions(value) == CssVarScan::Broken) return false;
         out = value;
         return true;
     }
@@ -2373,6 +2378,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         return true;
     }
     if (is_grid_property(property)) return grid_property_canonical(property, value, out);
+    // A family name is an identifier sequence or a string; Chromium 158
+    // refuses `font-family: 1px` and `font-family: var (--x)`, which the
+    // `Any` grammar below kept.
+    if (property == "font-family" && !font_family_list_ok(value)) return false;
     if (property == "content" && canonical_content_strings(value, out)) return true;
     if (property == "content") return content_value_is_valid(value, out);
     if (property == "aspect-ratio") return normalize_aspect_ratio(value, out);
@@ -4776,11 +4785,12 @@ public:
             if (const InlineShorthandDef* def = find_inline_shorthand(name)) {
                 const std::string trimmed = trim(text);
                 if (trimmed.empty()) return false;
-                if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+                if (css_scan_var_functions(trimmed) == CssVarScan::Broken) return false;
+                if (css_scan_var_functions(trimmed) == CssVarScan::Present) {
                     // A value whose `var()` functions the scan refuses is no
                     // declaration, kept whole or not (`border-radius: var(--u }`
-                    // in a sheet ends the declaration at the `}`).
-                    if (css_scan_var_functions(trimmed) == CssVarScan::Broken) return false;
+                    // in a sheet ends the declaration at the `}`), and one that
+                    // only holds the word in a string is no substitution.
                     entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
                         return inline_covers(*def, e.name);
                     }), entries.end());
@@ -4820,8 +4830,10 @@ public:
             if (!understood) {
                 // A var() the grammar cannot look through is kept as it came,
                 // like any longhand with a var() in it; its longhands are not
-                // known. Everything else is invalid.
-                if (ascii_lower(trim(text)).find("var(") == std::string::npos) return false;
+                // known. Everything else is invalid -- the word `var(` in a
+                // string is no function: `background: "var(--x)"` is refused by
+                // Chromium 158 and was kept here.
+                if (css_scan_var_functions(trim(text)) != CssVarScan::Present) return false;
                 raw = trim(text);
                 kept_whole = true;
             }
@@ -4867,8 +4879,10 @@ public:
         if (parts_of(name)) {
             Parts decomposed;
             const bool understood = take_apart(name, trimmed, decomposed);
-            const bool kept_whole = !understood && ascii_lower(trimmed).find("var(") != std::string::npos &&
-                                    css_scan_var_functions(trimmed) != CssVarScan::Broken;
+            // What keeps a shorthand whole is a `var()` function of its own,
+            // not the word in a string: `background: "var(--x)"` holds no
+            // substitution and Chromium 158 refuses it.
+            const bool kept_whole = !understood && css_scan_var_functions(trimmed) == CssVarScan::Present;
             if (!understood && !kept_whole) return false;
             entries.erase(std::remove_if(entries.begin(), entries.end(),
                                          [&](const Entry& kept) {
@@ -11542,10 +11556,16 @@ struct StyleState : JsExotic {
         // that holds a `var()` keeps its source too: the substitution is read
         // as tokens, and Chromium 158 reads `setProperty('color',
         // 'v\61r(--x)')` back as written while it answers the query true.
-        const std::string text = (is_grid_property(name) || css_is_custom_name(name) ||
-                                  (eof_length_math_property(name) && unclosed_calc_source(raw) &&
-                                   !eof_existing_var_path(raw)))
-                                     ? raw : css_decode_escapes(raw);
+        // A comment is no part of a declaration's value, and Chromium 158 reads
+        // `setProperty('font-family', '/*var(--x)*/ red')` back as `red`; a
+        // value that holds a `var()` keeps its text as written, comment and
+        // all (`var(--x/**/)` is kept so).
+        const std::string text =
+            (is_grid_property(name) || css_is_custom_name(name) ||
+             (eof_length_math_property(name) && unclosed_calc_source(raw) && !eof_existing_var_path(raw)))
+                ? raw
+                : (css_scan_var_functions(raw) == CssVarScan::Present ? css_decode_escapes(raw)
+                                                                     : css_strip_comments(css_decode_escapes(raw)));
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();

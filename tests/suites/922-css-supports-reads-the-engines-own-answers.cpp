@@ -392,9 +392,12 @@ TEST(css_supports_reads_the_engines_own_answers) {
 
     // 8. The empty custom property is the one case the doors part on, and the
     //    browser parts on it in the same place: `--x:` is a declaration in a
-    //    rule and true in both forms of the query, and `setProperty('--x', '')`
+    //    rule and true in the condition form, `CSS.supports('--x', '')` is
+    //    false (CSSOM's two-argument form reads an empty value as no
+    //    declaration), a space is a value, and `setProperty('--x', '')`
     //    removes the property (CSSOM §2: an empty value is a removal).
-    assert(supports("--x", ""));
+    assert(!supports("--x", ""));
+    assert(supports("--x", " "));
     assert(supports_condition("(--x: )"));
     assert(js.eval("(function () { var d = document.createElement('div');"
                    " d.style.setProperty('--x', '1'); d.style.setProperty('--x', '');"
@@ -478,7 +481,7 @@ TEST(css_supports_reads_the_engines_own_answers) {
               ['counter-set', 'var(--x, 1)'], ['counter-set', 'n var(--x)'],
               ['counter-set', 'var(--x) 1px'], ['width', 'var(--x) 1px'],
               ['content', 'counter(a\\( )'], ['content', 'counter(a\\()'],
-              ['content', 'url(x'], ['content', 'attr(x'], ['content', 'url("x'],
+              ['content', 'attr(x'], ['content', 'url("x'],
               ['content', '"abc" /* open']];
   var refused = [['counter-set', 'default'], ['counter-set', 'default 1'],
                  ['counter-set', 'a default'], ['counter-set', 'var()'],
@@ -514,6 +517,15 @@ TEST(css_supports_reads_the_engines_own_answers) {
   }
   kept.forEach(function (pv) { check(pv[0], pv[1], true); });
   refused.forEach(function (pv) { check(pv[0], pv[1], false); });
+  // `content: url(x` is kept by the setter (and reads `url("x")`) and refused
+  // by a rule: a rule's value carries the sheet's `}` inside the unclosed
+  // `url(`, which makes a bad-url token, while the end of the input closes the
+  // setter's (Chromium 158, both).
+  var url_rule = document.createElement('style');
+  url_rule.textContent = '#q { content: url(x }';
+  document.head.appendChild(url_rule);
+  if (url_rule.sheet.cssRules[0].style.length !== 0) bad.push('rule keeps content: url(x');
+  document.head.removeChild(url_rule);
   d.removeAttribute('style');
   d.style.setProperty('content', 'url(x');
   if (d.style.getPropertyValue('content') !== 'url("x")') bad.push('content: url(x reads ' + d.style.getPropertyValue('content'));

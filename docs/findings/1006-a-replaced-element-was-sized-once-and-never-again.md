@@ -123,18 +123,31 @@ into the style; now that the style says `auto`, the box type has to be asked.
 
 ## Still open
 
-**Nothing lost** of Lander's 12,721 on the `main` this branch merges. His
-watch of 13 December returned eleven; ten were one rule of mine, a replaced
-inline's baseline at its bottom margin edge (§10.8.1), and it is **out of this
-change**: on his page it pushes the mark before an inline picture in a table
-cell or an inline-block 5 to 220 pixels down, because the picture is
-re-measured after the box settles and the line has to be laid out again with
-it. That second pass through the formatting context is the same one a share
-against an unsettled basis needs, and both are a change of their own. The
-eleventh was `height: 50%` on an absolutely positioned picture: the share is
-resolved against the line (10) as 5 and a later pass with no height to offer
-must not clear that with the picture's own 20. The float that shared that
-shape is mended, by the baseline rule below rather than by the share.
+**Nothing lost** of Lander's 12,721 on the `main` this branch merges, and
+5,313 of them mended. His watch of 13 December returned eleven; ten were one
+rule of mine, a replaced inline's baseline at its bottom margin edge (§10.8.1),
+and it is **out of this change**: on his page it pushes the mark before an
+inline picture in a table cell or an inline-block 5 to 220 pixels down, because
+the picture is re-measured after the box settles and the line has to be laid
+out again with it. That second pass through the formatting context is the same
+one a share against an unsettled basis needs, and both are a change of their
+own. The eleventh was `height: 50%` on an absolutely positioned picture: the
+share is resolved against the line (10) as 5 and a later pass with no height to
+offer must not clear that with the picture's own 20.
+
+**The pages wider than the one that returned it** are the reason this count is
+believed. Lander's `img3` (5,884 lines) found 15 lost of 700 mended and Junco's
+near page (800 pictures, 9,601 answers) found 63. Six rules came out of them —
+an `inline-block`'s shrink-to-fit measure (§10.3.9) taken before its children
+are laid out and **not** undone by the widest line, a float counting toward
+that measure (§10.3.5) without joining the line, a share not being a length for
+`max_content_width`, a block-level picture taking auto margins, and a
+containing height of **zero** being definite (the default argument `0.0f` made
+a real zero and "not known" the same value, and `layout_float` passed `0.0f`
+whatever its caller knew). Against `5da8354`: `img` 0 lost of 5,313 mended,
+`img3` 7 lost of 724, near 21 lost of 2,580. The 7 and 21 are one family —
+`box-sizing: border-box` with a percentage height and padding or border — and
+are a rule of their own.
 
 A replaced element's baseline is the bottom of its **margin** box (§10.8.1).
 An earlier attempt mended 241 answers and lost 50 for two reasons that are both

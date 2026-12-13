@@ -177,6 +177,53 @@ with #1006 (after)     1,890 / 2,100   210     407       0
 What still differs is this branch's pre-existing baseline drift and the
 one-dimension row below.
 
+## The pages that were wider than the page that returned it
+
+One page with nothing lost is not evidence, and the watch proved it twice.
+Lander wrote `img3` — fifteen containers (a flex column, a grid with tracks, a
+table of two cells, a line of 40px, a block with a height, centred,
+right-to-left, a padded span, a list item), five patterns, twenty-six ways of
+styling a picture — 5,884 lines, and found **15 lost** of 700 mended. Junco
+wrote a near page of 800 pictures and 9,601 answers and found **63 lost**.
+
+Both were answered by rule, and each rule is named by the case that found it:
+
+- **An `inline-block` with `width: auto` is shrink-to-fit**, and the measure
+  has to happen before its children are laid out (§10.3.9). A picture's
+  `width: 50%` was resolving against the enclosing 300px row: box 150 by 75,
+  where Chromium makes the box the picture's own 40 and the picture 20.
+- **A line does not carry a float.** The same function then took the widest
+  **line** as the box's width, so a box measured 70 came out 20 and its second
+  mark wrapped. The measure wins when the box holds a float; without one the
+  line is the answer, so text that overflows is still not widened.
+- **A float counts toward a shrink-to-fit width (§10.3.5) but does not join
+  the line.** Odd as it looks, both halves are needed: a 40px picture with 5px
+  margins makes the box 70, and the marks still sit at 50 and 60.
+- **A share is not a length** for `max_content_width`: the number there was
+  taken against the enclosing block, not against the width the box will settle
+  on.
+- **A block-level picture takes auto margins** like any block: `margin: 0 auto`
+  centres a 40px picture in 300 at 130. `ImageNode` was missing from the list.
+- **A containing height of zero is definite.** `layout()`'s default argument
+  was `0.0f`, which made a real zero and "not known" the same value, and
+  `layout_float` passed `0.0f` whatever its caller knew. A `height: 10%`
+  picture in a `height: 0` block came out 20 high where the browser, `main`
+  and the page's own computed height all say 0.
+
+Measured against `main` `5da8354`:
+
+```
+                         lines   main   with it   mended   LOST
+img (Lander)            12,721  7,615    2,302     5,313      0
+img3 (Lander)            5,884  4,429    3,712       724      7
+near (Junco)             9,601  5,221    2,662     2,580     21
+```
+
+The seven and the twenty-one are one family each: `box-sizing: border-box`
+with a percentage height and padding or border, where the picture's height is
+the border-box number less its edges and the ratio is then asked of the content
+width. That is a rule of its own and is not in this change.
+
 ## The ratio, and the float: Lander's page of 1,060 images
 
 The row above ends by leaving §10.4 open. Lander then wrote a page of 1,060
@@ -188,7 +235,7 @@ phase had introduced and two rules the suite never asked:
                        differ   mended   LOST
 main (53da8c9)         8,404      —        —
 #1006, before          7,156    1,348      100
-#1006, after           2,515    5,100        0
+#1006, after           2,302    5,313        0
 ```
 
 - **A floated image with no declared height was 0 high.** Every `<img>` is an

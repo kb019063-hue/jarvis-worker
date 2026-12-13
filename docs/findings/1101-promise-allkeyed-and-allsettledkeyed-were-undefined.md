@@ -5,10 +5,12 @@
 combinators: `Promise.allKeyed` and `Promise.allSettledKeyed` were both
 `undefined`. The pinned test262 has 89 tests for them — 45 under
 `built-ins/Promise/allKeyed`, 44 under `built-ins/Promise/allSettledKeyed` —
-and 87 of those failed for the absence alone (`Promise.allKeyed is not a
-function`). No engine has the two methods: Node v22.22.3 and Chromium 158
-answer `undefined` for both, so the oracle is the await-dictionary proposal
-(Stage 3) and the tests that were written against it.
+and 87 of those failed for the absence alone — `TypeError: allKeyed is not a
+function`, `Cannot read properties of undefined (reading 'call')`, `allKeyed
+should be an own property`. No engine has the two methods: Node v22.22.3 and
+Chromium 158 answer `undefined` for both, so the oracle is the
+await-dictionary proposal (Stage 3) and the tests that were written against
+it.
 
 The shape that matters is that these walk an object's keys where `all` and
 `allSettled` walk an iterator. `[[OwnPropertyKeys]]()` is taken once; each key

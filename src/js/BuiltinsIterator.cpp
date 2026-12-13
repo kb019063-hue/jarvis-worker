@@ -404,6 +404,13 @@ double validate_limit_or_close(const JsValue& underlying, const JsValue& limit_v
         iterator_close_abrupt(underlying);
         js_throw_range_error("Iterator limit must not be negative");
     }
+    // The cap is read off the untruncated number, with Infinity exempt:
+    // 2^53 - 0.5 truncates to MAX_SAFE_INTEGER but Chromium 158 still
+    // refuses it, while take(Infinity) yields everything.
+    if (std::isfinite(num_limit) && num_limit > 9007199254740991.0) {
+        iterator_close_abrupt(underlying);
+        js_throw_range_error("Iterator limit must not exceed MAX_SAFE_INTEGER");
+    }
     return int_limit;
 }
 
@@ -876,6 +883,28 @@ void install_iterator_builtins(JsIntrinsics& realm) {
     JsValue self_iter_fn = js_make_method("[Symbol.iterator]", 0, [](Args) { return self(); });
     js_define_hidden(ip, kIteratorKey, self_iter_fn);
     js_define_hidden(ip, "Symbol.iterator", self_iter_fn);
+
+    // %IteratorPrototype%[@@dispose] ( ): explicit resource management —
+    // RequireObjectCoercible(this), then GetMethod("return") and a call
+    // with no arguments, answering undefined. The result of `return` is
+    // not checked: Chromium 158 answers undefined for a primitive result
+    // where IteratorClose would throw.
+    JsValue dispose_fn = js_make_method("[Symbol.dispose]", 0, [](Args) {
+        JsValue obj = self();
+        if (obj.is_nullish()) {
+            js_throw_type_error("Iterator.prototype[Symbol.dispose] called on null or undefined");
+        }
+        JsValue ret = obj.get_property("return");
+        if (ret.is_nullish()) {
+            return JsValue::make_undefined();
+        }
+        if (!ret.is_function()) {
+            js_throw_type_error("Iterator 'return' is not a function");
+        }
+        ret.call_with_this(obj, {});
+        return JsValue::make_undefined();
+    });
+    js_define_hidden(ip, "@@dispose", dispose_fn);
 
     // ---- Iterator constructor (§27.1.1.1) ---------------------------------
     JsValue iterator_ctor = js_make_native("Iterator", 0, [](Args) {

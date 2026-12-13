@@ -1,4 +1,6 @@
 #include "litebird/dom/Selector.hpp"
+
+#include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/dom/FormState.hpp"
 #include "litebird/dom/ShadowRoot.hpp"
@@ -483,10 +485,11 @@ struct SelectorParser {
             {"focus", Pseudo::Focus}, {"focus-visible", Pseudo::Focus}, {"focus-within", Pseudo::FocusWithin},
             {"target", Pseudo::Target}, {"defined", Pseudo::Defined},
             // `:host`: the shadow host, from its own tree (CSS Scoping 1
-            // §3.2). It matches nothing a script query walks — the host is
-            // not in the shadow tree — and the computed cascade asks it of
-            // the host directly (matching_specificity_for_host, below),
-            // where the matcher is built with `host_context`.
+            // §3.2). It matches the host of the tree the match is rooted
+            // in — the subject's tree for `matches()`, the queried root's
+            // for a query, the sheet's tree for a cascade rule — and
+            // nothing in a document context, which is what a `:host` in a
+            // document's sheet and a query from the document see.
             {"host", Pseudo::Host},
             // States nothing is in here, and the old one-colon pseudo-elements.
             {"visited", Pseudo::Never}, {"indeterminate", Pseudo::Never}, {"default", Pseudo::Never},
@@ -748,6 +751,26 @@ const Element* parent_element(const Node& node) {
     return parent && parent->is_element() ? static_cast<const Element*>(parent.get()) : nullptr;
 }
 
+// The shadow host of the tree `element` belongs to: the host of the shadow
+// root at the top of its parent chain, or null when the chain ends at a
+// document. This is the tree context `:host` is judged in (CSS Scoping 1
+// §4) — the subject's own tree for `matches()`, the queried root's tree for
+// a query, the tree a cascade rule of a shadow tree is matched against.
+} // namespace
+
+const Element* tree_host_of(const Element& element) {
+    const Node* at = &element;
+    std::shared_ptr<Node> hold;
+    while (auto parent = at->parent()) {
+        hold = parent;
+        at = hold.get();
+    }
+    if (const auto* shadow = dynamic_cast<const ShadowRoot*>(at)) return shadow->host().get();
+    return nullptr;
+}
+
+namespace {
+
 // The element children of `node`'s parent, or an empty list for a node
 // without one.
 const std::vector<std::shared_ptr<Node>>& siblings_of(const Node& node, std::shared_ptr<Node>& keep) {
@@ -927,12 +950,28 @@ bool language_range_matches(std::string_view range_lower, std::string_view lang_
 
 struct SelectorMatcher {
     const Node* scope;
-    /// Whether a `:host` pseudo-class may match: true only for the host
-    /// matcher `matching_specificity_for_host` builds, where the caller has
-    /// established that the sheet belongs to the element's own shadow tree.
-    /// A script query walks a tree the host is not in, so it never matches
-    /// there — and `:host` in a document's sheet styles nothing.
-    bool host_context{false};
+    /// The shadow host of the tree the match is rooted in, when there is
+    /// one: the tree of the element `matches()` is asked of, of the root a
+    /// query walks, or of the element a cascade rule of a shadow tree is
+    /// matched against. `:host` matches that host and nothing else — a
+    /// `:host` of a document's sheet styles nothing, and `matches(':host')`
+    /// on the host from the document is false because the host's tree there
+    /// is the document's, which has no host (CSS Scoping 1 §4).
+    const Element* tree_host{nullptr};
+
+    /// Whether the compound may be about the host at all, and answers it:
+    /// the judgment #1018 made for a rule that ends at the host
+    /// (`SelectorList::host_question_compound` — every part of the compound
+    /// is a `:host`-family part or an `:is`/`:where`/`:not` judged branch by
+    /// branch the same way, and at least one family part answers
+    /// `element`). The browser refuses the compound outright otherwise — a
+    /// class, an id, an attribute, a type, a `*`, any other pseudo-class
+    /// beside `:host` (`:host.c`, `*:host`, `x-a:host` style nothing) — so
+    /// nothing may cross the shadow boundary for it either.
+    static bool compound_answers_host(const Compound& compound, const Element& element) {
+        bool names = false;
+        return SelectorList::host_question_compound(compound, element, names) == 2 && names;
+    }
 
     bool match_list(const SelectorList& list, const Element& element) const {
         for (const auto& complex : list.m_selectors) {
@@ -944,7 +983,7 @@ struct SelectorMatcher {
     // Does `element` match compounds[0..index], `element` being the subject
     // of compounds[index]? `anchor` is the element a :has() is asked about.
     bool match_complex(const Complex& complex, std::size_t index, const Element& element, const Element* anchor,
-                       bool subject_is_pseudo_element = false) const {
+                       bool subject_is_pseudo_element = false, bool crossed = false) const {
         // Walks left through the combinators. Descendant and later-sibling
         // combinators need a choice of ancestor or sibling; each choice is
         // tried by a recursive call whose depth is the number of compounds in
@@ -956,6 +995,11 @@ struct SelectorMatcher {
         // matched as it stands.
         const bool skip = subject_is_pseudo_element && index + 1 == complex.compounds.size();
         if (!match_compound(complex.compounds[index], element, skip)) return false;
+        // Once the walk has crossed, it stands on the host, and the host is
+        // the ceiling: nothing left of the `:host` compound is a candidate —
+        // the host's own ancestors belong to the tree the rule never left
+        // (the browser answers `body :host .inner` nothing).
+        if (crossed && &element == tree_host && index > 0) return false;
         if (index == 0) {
             if (!anchor) return true;
             switch (complex.leading) {
@@ -975,8 +1019,21 @@ struct SelectorMatcher {
         }
         switch (complex.combinators[index - 1]) {
             case '>': {
+                // The parent, over the shadow boundary only for a compound
+                // that names `:host` — and the host reached that way is the
+                // ceiling: nothing above it is a candidate, here or in the
+                // browser (`body :host b` matches nothing in either).
                 const Element* parent = parent_element(element);
-                return parent && match_complex(complex, index - 1, *parent, anchor, subject_is_pseudo_element);
+                bool over = false;
+                if (!parent && !crossed && tree_host && compound_answers_host(complex.compounds[index - 1], *tree_host)) {
+                    auto held = element.parent();
+                    const auto* shadow = held ? dynamic_cast<const ShadowRoot*>(held.get()) : nullptr;
+                    if (shadow && shadow->host().get() == tree_host) {
+                        parent = tree_host;
+                        over = true;
+                    }
+                }
+                return parent && match_complex(complex, index - 1, *parent, anchor, subject_is_pseudo_element, over);
             }
             case '+': {
                 const Element* previous = previous_element(element);
@@ -998,6 +1055,17 @@ struct SelectorMatcher {
                     if (match_complex(complex, index - 1, static_cast<const Element&>(*keep), anchor,
                                       subject_is_pseudo_element)) return true;
                     keep = keep->parent();
+                }
+                // The walk has reached the top of the element's tree. The
+                // host is the last candidate a descendant walk has, and only
+                // a compound that names `:host` crosses to it (`x-a .inner`
+                // styles nothing from inside the tree); past the crossing the
+                // host is the ceiling, so the leftward walk ends here.
+                if (!crossed && keep && tree_host && compound_answers_host(complex.compounds[index - 1], *tree_host)) {
+                    const auto* shadow = dynamic_cast<const ShadowRoot*>(keep.get());
+                    if (shadow && shadow->host().get() == tree_host) {
+                        return match_complex(complex, index - 1, *tree_host, anchor, subject_is_pseudo_element, true);
+                    }
                 }
                 return false;
             }
@@ -1149,7 +1217,14 @@ struct SelectorMatcher {
                 if (!element_language(element, lang)) return false;
                 return language_range_matches(part.lang_range, lang);
             }
-            case Pseudo::Host: return host_context;
+            case Pseudo::Host:
+                // The host of the tree context — and the argument, when
+                // there is one, is the element's own features: `:host(.a)`
+                // in a tree rule is judged against the host's classes, so a
+                // tree rule that names it stops matching when the class
+                // goes (CSS Scoping 1 §3.2).
+                if (!tree_host || &element != tree_host) return false;
+                return !part.list || part.list->matches(element);
             case Pseudo::Never: return false;
         }
         return false;
@@ -1190,8 +1265,9 @@ struct SelectorMatcher {
     }
 };
 
-bool SelectorList::matches(const Element& element, const Node* scope) const {
-    return SelectorMatcher{scope}.match_list(*this, element);
+bool SelectorList::matches(const Element& element, const Node* scope, const Element* tree_host,
+                           bool tree_host_known) const {
+    return SelectorMatcher{scope, tree_host_known ? tree_host : tree_host_of(element)}.match_list(*this, element);
 }
 
 // Specificity (Selectors 4, section 17). :is(), :not() and :has() count as
@@ -1228,8 +1304,9 @@ struct SelectorSpecificity {
     }
 };
 
-long SelectorList::matching_specificity(const Element& element, const Node* scope) const {
-    SelectorMatcher matcher{scope};
+long SelectorList::matching_specificity(const Element& element, const Node* scope, const Element* tree_host,
+                                        bool tree_host_known) const {
+    SelectorMatcher matcher{scope, tree_host_known ? tree_host : tree_host_of(element)};
     long most = -1;
     for (const auto& complex : m_selectors) {
         if (!matcher.match_complex(complex, complex.compounds.size() - 1, element, nullptr)) continue;
@@ -1366,8 +1443,9 @@ long SelectorList::most_specific() const {
 }
 
 long SelectorList::matching_specificity_for_pseudo(const Element& element, std::string_view pseudo_element,
-                                                   const Node* scope) const {
-    SelectorMatcher matcher{scope};
+                                                   const Node* scope, const Element* tree_host,
+                                                   bool tree_host_known) const {
+    SelectorMatcher matcher{scope, tree_host_known ? tree_host : tree_host_of(element)};
     long most = -1;
     for (const auto& complex : m_selectors) {
         const std::size_t last = complex.compounds.size() - 1;
@@ -1380,7 +1458,9 @@ long SelectorList::matching_specificity_for_pseudo(const Element& element, std::
 
 std::vector<std::shared_ptr<Element>> SelectorList::select(const Node& root, bool first_only) const {
     std::vector<std::shared_ptr<Element>> found;
-    SelectorMatcher matcher{&root};
+    const Element* tree_host = nullptr;
+    if (const auto* shadow = dynamic_cast<const ShadowRoot*>(&root)) tree_host = shadow->host().get();
+    SelectorMatcher matcher{&root, tree_host};
     for_each_descendant(root, [&](Node& node) {
         if (!node.is_element()) return true;
         auto& element = static_cast<Element&>(node);

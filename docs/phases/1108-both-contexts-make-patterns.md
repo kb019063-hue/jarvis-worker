@@ -62,6 +62,13 @@ refusal, borrowed/wrong receivers, mutation during conversion, authored shadows
 and weak receiver lifetime with a retained shared method. The full normal run
 passes **1001 suites and 114 cross-origin checks**.
 
+After the source push, canonical `make -j2 asan-suite
+SUITE=tests/suites/1108-both-contexts-make-patterns.cpp` also passes, alone,
+with no ASan/UBSan report (`build/1108-asan-suite.log`). LSan is disabled by
+that target as usual; the explicit weak-context assertion covers the focused
+retained-method lifetime. No sandbox-wide sanitizer unit or deep run was
+attempted; those belong to the lot's CI.
+
 | Local gate | Result |
 | --- | --- |
 | HTML conformance | 1973/1973 |
@@ -98,6 +105,15 @@ The new branded factory and validation have a **real creation cost** of about
 This is not called noise or an optimization. Pattern fills and ordinary fills
 show no slowdown in this bounded trial; no general rendering speedup is
 claimed. Neither the rasterizer nor its per-pixel path changed.
+
+Exclusive `make fuzz` passes all seven lanes, after the sanitizer suite:
+400 parser mutations; 400 pipeline runs; 1927 XML inputs and 600 mutations;
+2400 media cases; 5009 colour inputs; Brotli 53 valid, 49 capped, 6 invalid
+and 2000 mutations; network 57 curated plus 150 mutations, with 4/4 planted
+faults caught. Zero findings/crashes (`build/1108-fuzz.log`). The committed
+`check_1108.py` helper reproduces the 110-answer and actual-PNG results
+(`build/1108-independent.log`); `cost_1108.py --repeats 1` also passes as a
+harness smoke test, not a replacement for the nine-round cost above.
 
 ## Still open
 

@@ -823,11 +823,11 @@ was when the last watch ended.
 | | | | |
 | **`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist** ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
 | | | | |
-| **`Iterator.prototype.windows` and `Iterator.prototype.chunks` exist** ([task](docs/tasks/1013-iterator-windows-and-chunks-exist.md)) | | | |
+| ~~**`Iterator.prototype.windows` and `Iterator.prototype.chunks` exist**~~ **Done in Phase 1013** ([task](docs/tasks/1013-iterator-windows-and-chunks-exist.md)) | | | |
 | | | | |
-| **`Iterator.prototype[Symbol.dispose]` exists** ([task](docs/tasks/1062-iterator-prototype-symbol-dispose-exists.md)) | | | |
+| ~~**`Iterator.prototype[Symbol.dispose]` exists**~~ **Done in Phase 1062** ([task](docs/tasks/1062-iterator-prototype-symbol-dispose-exists.md)) | | | |
 | | | | |
-| **`take` and `drop` refuse a limit above `MAX_SAFE_INTEGER`** ([task](docs/tasks/1088-take-and-drop-refuse-a-limit-above-max-safe-integer.md)) | | | |
+| ~~**`take` and `drop` refuse a limit above `MAX_SAFE_INTEGER`**~~ **Done in Phase 1088** ([task](docs/tasks/1088-take-and-drop-refuse-a-limit-above-max-safe-integer.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |

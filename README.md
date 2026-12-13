@@ -773,9 +773,8 @@ twice.
   `MessagePort` messages use a neutral structured-clone packet for primitives,
   ordinary objects, and arrays), `canvas.getContext("2d")`, and the DOM:
   section 1, "The DOM a script sees".
-- **What is not there:** BigInt, `Proxy`, WebSocket binary frames, a general
-  ES-module language runtime (only module workers have the documented static
-  import/export subset), `with`, and most of `Intl`. Response body streams and
+- **What is not there:** BigInt, `Proxy`, import maps, a general
+  ES-module language runtime, and most of `Intl`. Module scripts run in a document, with static `import` and top-level `await`; WebSocket binary frames are sent and received. Response body streams and
   one-shot `bodyUsed` semantics are also open. See "Known gaps" in
   `ARCHITECTURE.md` for the limits of what is there.
 - **Bytecode VM:** an earlier experiment, kept for `--dump-bytecode`. It

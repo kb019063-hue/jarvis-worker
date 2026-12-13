@@ -85,15 +85,16 @@ page `main` finishes, whatever second condition is put beside it.
 ## What it is worth
 
 **The landing session's 41 newest pages** (`settle3`, `--dump-dom`, Chromium
-158, `main` `5da8354`): `main` and this phase agree on **40 of 41**, and the one
-that differs is mended — `poll-with-a-message-channel-for-300ms-then-a-5ms-timer`
-is `polled late` here, which is the browser's answer, and `polled` on `main` (its
-5 ms timer is beyond the 16 ms budget once the poll has spent it). **None is
-lost**, and no answer varies across four runs. The 11 that the pair of 20,000
-turns and 250 ms lost are all `done` or `done N` again, and five pages `main`
-cuts at its 100,000 callbacks are mended too (`poll-the-clock-with-zero-timeouts`
-for 240, 300 and 600 ms, and the message-channel and `postMessage` polls for
-1,000 ms). The five endless pages still stop early: 0.48 s (zero timeouts),
+158, `main` `5da8354`): `main` and this phase agree on **35 of 41**, and every
+one of the six that differ is mended. Five are pages `main` cuts at its own
+100,000 callbacks — `poll-the-clock-with-zero-timeouts` for 240, 300 and 600 ms,
+and the message-channel and `postMessage` polls for 1,000 ms — which finish here
+as they do in the browser; the sixth is
+`poll-with-a-message-channel-for-300ms-then-a-5ms-timer`, `polled late` here
+(the browser's answer) and `polled` on `main`, whose 5 ms timer is beyond the
+16 ms budget once the poll has spent it. **None is lost**, and no answer varies
+across four runs. The 11 that the pair of 20,000 turns and 250 ms lost are all
+`done` or `done N` again. The five endless pages still stop early: 0.48 s (zero timeouts),
 2.6–3.0 s (a message channel), 3.1–3.5 s (`postMessage`), 0.01 s (frames,
 interval of 0) — `main` stops the first three at 0.11–0.64 s silently.
 

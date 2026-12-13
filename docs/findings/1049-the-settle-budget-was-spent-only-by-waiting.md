@@ -95,15 +95,15 @@ callbacks), and `tools/bench/bench_pages.py` reads them apart.
 ## What it is worth
 
 **The landing session's 41 newest pages** (`settle3`, `--dump-dom`, Chromium 158,
-`main` `5da8354`): **40 of the 41 the same answer as `main`, the one that differs
-mended, none lost, no answer varying across four runs.** The one that differs is
-`poll-with-a-message-channel-for-300ms-then-a-5ms-timer`: `polled late` here,
-which is the browser's answer, and `polled` on `main`, whose 5 ms timer is beyond
-the budget once the poll has spent it. All 11 pages the turn-and-time pair lost
-are `done` or `done N` again, and five more are mended that `main` cuts at its
-100,000 callbacks: the clock polls by zero timeouts for 240, 300 and 600 ms, and
-the message-channel and `postMessage` polls for 1,000 ms. Eight are wrong on both
-and stay wrong on both (see below).
+`main` `5da8354`): **35 of the 41 the same answer as `main`, the other six all
+mended, none lost, no answer varying across four runs.** Five of the six are
+pages `main` cuts at its own 100,000 callbacks: the clock polls by zero timeouts
+for 240, 300 and 600 ms, and the message-channel and `postMessage` polls for
+1,000 ms. The sixth is `poll-with-a-message-channel-for-300ms-then-a-5ms-timer`:
+`polled late` here, which is the browser's answer, and `polled` on `main`, whose
+5 ms timer is beyond the budget once the poll has spent it. All 11 pages the
+turn-and-time pair lost are `done` or `done N` again. The rest of the pages that
+are wrong on both stay wrong on both (see below).
 
 **The landing session's 28 new pages** (`settle2`, `--dump-dom`, six runs each
 with this tree): **25 the same answer as Chromium 158, 3 wrong on both this and

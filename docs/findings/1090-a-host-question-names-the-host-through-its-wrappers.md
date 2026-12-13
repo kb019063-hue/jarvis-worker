@@ -47,3 +47,21 @@ was written first, Chromium pinned all 18 rows, and the first build agreed on
 15 — the three misses were the light-chain anchor walk, caught by the probe
 before any watch page saw it. The pages say how many; only the probe says
 which truth.
+
+The landing watch's send-back added the fifth, and it is the sharpest of the
+five: **the scope of a `:has()` inside a host-naming compound is itself part
+of the answer.** The first head asked the shadow tree for every `:has()` of a
+compound that names the host, and lost 14 lines of 15,005 for it. Chromium's
+rule is narrower and stranger than either obvious reading: the shadow tree is
+asked only where the `:has()` stands bare beside a top-level `:host` part —
+and even there a sibling step of the relative selector finds nothing, because
+the host has no sibling inside its own tree. Put the same question inside an
+`:is()` or `:not()`, or name the host through an `:is()` and put the `:has()`
+beside it, and the browser asks the host's own light context instead — which
+is why `:host:is(:has(.inner))` styles nothing while `:host:has(.inner)`
+styles, and why `:host:not(:has(.inner))` styles the host. One scope rule in
+three places (the matcher's `Has` case, the judgment's, the sibling step of
+`match_has`) turned the page to LOST 0 and mended 375 lines. The lesson the
+phase keeps re-learning: a "beside the host" behaviour is not one behaviour
+but a family keyed on the exact shape of the compound, and the family's
+members disagree with each other — each one is its own measurement.

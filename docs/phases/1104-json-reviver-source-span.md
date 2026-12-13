@@ -24,15 +24,15 @@ advances the cursor; both point into the same string.
 
 The comparison is between `main` and this branch, built with the same flags
 (`g++ -std=c++20 -O2 -Wall -Wextra -Iinclude`) and run alternately on one
-machine, three runs each, with a reviver that ignores its third argument:
-`JSON.parse(text, (key, value) => value)` over a 50,000-element array of
-44-character strings. Peak RSS is the child's `ru_maxrss`; wall time is the
-parent's.
+machine, five alternating runs (base, branch, base, branch, …), with a
+reviver that ignores its third argument: `JSON.parse(text, (key, value) => value)`
+over a 50,000-element array of 44-character strings. Peak RSS is the child's
+`ru_maxrss`; wall time is the parent's.
 
 | | wall (median) | peak RSS (median) |
 | :--- | ---: | ---: |
-| `main` | 0.381 s | 66.4 MB |
-| this branch | 0.378 s | 62.6 MB |
+| `main` | 0.377 s | 66.4 MB |
+| this branch | 0.367 s | 62.6 MB |
 
 The saving is the 50,000 copies the reviver never read; the map's nodes also
 shrink, because a `std::string` (32 bytes) becomes a `std::string_view` (16).

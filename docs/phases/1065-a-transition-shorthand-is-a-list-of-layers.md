@@ -113,13 +113,25 @@ longhands, as this row does, then answered `all` where Chromium 158 answers
 
 The mend is the standard's: a declaration substitutes its `var()`s first
 (CSS Variables 1 §3), and what comes out is a `transition` like any other,
-taken apart into its layers. `transition_from_var` substitutes through the
-same `substitute_var_functions` the rest of the file uses, takes the result
-apart with `single_transition_parts`, and `computed_longhand` asks it when a
-`transition-*` longhand has no declaration of its own. A `var()` that resolves
-to nothing still leaves the declaration invalid at computed-value time, so
-`transition: var(--t)` stays `all` with five initial-valued longhands — which
-is what both references answer, and what the suite already asserted.
+taken apart into its layers. A `var()` that resolves to nothing still leaves
+the declaration invalid at computed-value time, so `transition: var(--t)`
+stays `all` with five initial-valued longhands — which is what both references
+answer, and what the suite already asserted.
+
+**This mend is `main`'s now, and this branch's own version of it is gone.**
+I first wrote it here, as `transition_from_var` in `DomStyleBindings.cpp`,
+substituting with `substitute_var_functions` and splitting with
+`single_transition_parts`. #1012 (Eider) landed on `main` while this was in
+the air and did the same work one layer lower: `declared_in` became
+`declared_value(realm, element, block, name, depth, value)`, which substitutes
+before a value is computed for *every* property. The Lander's note 7663455275
+said to try whether my block could simply go. It can: with the block and its
+helper removed, every measurement on this page is unchanged — `trans` 6,913
+lines with 0 differing, `tr` 800/12 mended, `t2` 19, `t3` 23, the Lander's
+first `tr` 88 — and a page of the `var()` cases (`--v: color 3s; transition:
+var(--v)`, `--d: 4s; transition: width var(--d)`, two layers, and an
+unresolved `--nope`) reads 0 differing from Chromium 158 with 0 mended,
+because `main` already answers all four. So the block went.
 
 On the Lander's `tr`: 560 lines, `main` 149 differing, with this change 62,
 85 mended then 87, **LOST 0**. The six lines between 85 and 87 are the same

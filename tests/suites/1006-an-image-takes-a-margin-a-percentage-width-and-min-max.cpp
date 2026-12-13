@@ -346,18 +346,18 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         const std::string got = std::to_string(r.width) + "x" + std::to_string(r.height) +
                                 " image " + std::to_string(t.width) + "x" +
                                 std::to_string(t.height);
-        // The picture is 100 high where centering it in a 15.54 line (the
-        // 16px face substituted for the zero font size) made the line taller
-        // than the picture. Both marks are 10 high and sit at the baseline, so
-        // the row is 20. Chromium's row is 30 by 20 with a 15 by 7.5 picture;
-        // the share is of the inline-block's own width, which a single pass
-        // cannot answer, so the picture's **width** is the part checked here.
-        if (std::abs(t.height - 100.0f) > 0.02f) {
-            failures += "font-size 0 line: image " + got + " height != 100\n";
+        // The picture is 15 by 7.5 — half of the 30 the inline-block settles
+        // on — and the row is 20 high, not the 100 that resolving the share
+        // against the enclosing 400 made it. Chromium's row is 30 by 20; this
+        // row is 25 by 20 because the second mark fits beside the picture
+        // where the browser wraps it, which is the line-breaking pass this
+        // change does not carry.
+        if (std::abs(t.width - 15.0f) > 0.02f || std::abs(t.height - 7.5f) > 0.02f) {
+            failures += "font-size 0 line: image " + got + " != image 15x7.5\n";
         }
-        if (std::abs(r.height - 100.0f) > 0.02f) {
+        if (std::abs(r.height - 20.0f) > 0.02f) {
             failures += "font-size 0 line: row height " + std::to_string(r.height) +
-                        " != 100 (a zero font size must not add a 16px line)" + "\n";
+                        " != 20 (a zero font size must not add a 16px line)" + "\n";
         }
 
     }

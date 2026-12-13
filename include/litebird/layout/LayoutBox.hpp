@@ -224,7 +224,12 @@ public:
 
     /// Horizontal intrusions at content-relative `y`.
     static void band_at(const std::vector<FloatBand>& bands, float y, float& left, float& right);
-    void layout(float containing_width, float containing_height = 0.0f);
+    // A **negative** containing height means "not known", so a definite zero
+    // (`height: 0` on the containing block) can be told apart from a caller
+    // that did not pass one: a child's `height: 10%` of a real zero is 0,
+    // which is what Chromium 158 and `main` do, and of an unknown height is
+    // `auto`. The default was `0.0f`, which made the two the same.
+    void layout(float containing_width, float containing_height = -1.0f);
     void dump(std::ostream& os, int indent = 0) const;
     void shift_position(float dx, float dy);
 
@@ -296,7 +301,12 @@ private:
     void layout_table_row(float containing_width);
     void layout_table_cell(float containing_width);
     /// Lays a floated child out with a shrink-to-fit width.
-    void layout_float(float containing_width);
+    // `containing_height` is the same sentinel `layout()` takes: a negative
+    // value means the containing block has no definite height, so a
+    // percentage height on the float is `auto`. A definite zero from a
+    // `height: 0` containing block is passed through, because that zero is
+    // what makes the float's `height: 10%` resolve to 0.
+    void layout_float(float containing_width, float containing_height = -1.0f);
     /// Largest unbreakable inline content width, used as a table column floor.
     static float min_content_width(const LayoutBox& box, float fallback);
     /// Unwrapped preferred width, used by fit-content and shrink-to-fit sizing.

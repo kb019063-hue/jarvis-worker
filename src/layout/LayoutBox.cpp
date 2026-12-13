@@ -740,7 +740,11 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     const float width_basis = std::max(0.0f, (width_basis_override >= 0.0f)
                                                 ? width_basis_override
                                                 : containing_width);
-    const float height_basis = (containing_height > 0.0f) ? containing_height : -1.0f;
+    // Zero is a definite height when the caller passed one: a child's
+    // `height: 10%` of `height: 0` is 0, which Chromium 158 and `main` both
+    // do. This test was `> 0.0f`, so a `height: 0` parent turned a definite
+    // zero into an indefinite basis and the picture fell back to its own 20.
+    const float height_basis = (containing_height >= 0.0f) ? containing_height : -1.0f;
 
     ComputedStyle updated = *style;
     // A percentage is a share of the basis; a `calc()` that kept its
@@ -1135,7 +1139,7 @@ void LayoutBox::layout_block(float containing_width) {
 
         // --- floated children are taken out of the normal flow -------------
         if (cs.is_floated()) {
-            child->layout_float(dimensions.content.width);
+            child->layout_float(dimensions.content.width, definite_height);
 
             const float margin_box_w = child->dimensions.margin_box().width;
             const float margin_box_h = child->dimensions.margin_box().height;
@@ -1229,7 +1233,13 @@ void LayoutBox::layout_block(float containing_width) {
         }
 
         // Auto margins for block-level flex/grid children (html root case): body with display:flex/grid and margin:auto was previously handled as document root via place_document_body. Now inside html, resolve its horizontal auto margins here after its own layout has computed its content width.
-        if ((child->box_type == BoxType::FlexNode || child->box_type == BoxType::GridNode || child->box_type == BoxType::BlockNode) && (child->style->margin_left_auto || child->style->margin_right_auto)) {
+        // A block-level **picture** is a block for this too: `margin: 0 auto`
+        // on a 40 wide picture in a 300px block centres it at 130, which is
+        // what Chromium 158 does. `ImageNode` was not in this list, so the two
+        // auto margins stayed 0 and the picture sat at 0.
+        if ((child->box_type == BoxType::FlexNode || child->box_type == BoxType::GridNode ||
+             child->box_type == BoxType::BlockNode || child->box_type == BoxType::ImageNode) &&
+            (child->style->margin_left_auto || child->style->margin_right_auto)) {
             float child_h_pb = child->dimensions.border.left + child->dimensions.border.right + child->dimensions.padding.left + child->dimensions.padding.right;
             float child_fixed = 0.0f;
             if (!child->style->margin_left_auto) child_fixed += child->dimensions.margin.left;
@@ -3028,6 +3038,19 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         dimensions.content.width = (s.box_sizing == BoxSizing::BorderBox)
                                        ? std::max(0.0f, s.width - h_padding_border)
                                        : s.width;
+    } else if (s.is_inline_block() && !ignore_own_width) {
+        // §10.3.9: an `inline-block` with `width: auto` is shrink-to-fit, and
+        // the measure has to happen **before** its children are laid out, or a
+        // child's share is resolved against the block that encloses this one:
+        // a 40 by 20 picture with `width: 50%` in an inline-block in a 300px
+        // row was 150 by 75, where Chromium 158 shrinks the box to the
+        // picture's own 40 and makes the picture 20.
+        const float min_content = std::max(
+            0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+        const float max_content = std::max(
+            min_content, max_content_width(*this, 0.0f) - h_padding_border);
+        const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
+        dimensions.content.width = std::min(max_content, std::max(min_content, available));
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_horizontal_spacing);
     }
@@ -3107,10 +3130,18 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     bool has_floats = false;
     float left_reach = 0.0f;
     float right_reach = 0.0f;
+    // The containing height a float's percentage height resolves against: a
+    // declared height is definite (a `height: 0` is a definite zero), and no
+    // declared height is unknown.
+    const float float_height_basis = (s.height >= 0.0f)
+                                         ? ((s.box_sizing == BoxSizing::BorderBox)
+                                                ? std::max(0.0f, s.height - h_padding_border)
+                                                : s.height)
+                                         : -1.0f;
     for (auto& child : children) {
         if (!child->style->is_floated()) continue;
 
-        child->layout_float(dimensions.content.width);
+        child->layout_float(dimensions.content.width, float_height_basis);
 
         const float margin_box_w = child->dimensions.margin_box().width;
         const float margin_box_h = child->dimensions.margin_box().height;
@@ -3352,7 +3383,23 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         for (const auto& line : line_boxes) {
             max_line_w = std::max(max_line_w, line.rect.width);
         }
-        dimensions.content.width = max_line_w;
+        // A line does not carry a **float**: `max_line_w` is the widest run of
+        // inline content only, and step 1 has already made the shrink-to-fit
+        // width that counts the float. Taking the line here instead made an
+        // inline-block around a floated picture 20 wide where the
+        // shrink-to-fit width and Chromium 158 both have it 70, with the
+        // second mark wrapped onto a line of its own. The measure wins only
+        // when this box actually holds a float; without one the line is the
+        // answer, and text that overflows its measure must not widen the box.
+        bool holds_a_float = false;
+        for (const auto& child : children) {
+            if (child && child->style->is_floated()) {
+                holds_a_float = true;
+                break;
+            }
+        }
+        dimensions.content.width =
+            holds_a_float ? std::max(max_line_w, dimensions.content.width) : max_line_w;
         if (s.min_width >= 0.0f) {
             float min_w = (s.box_sizing == BoxSizing::BorderBox)
                               ? std::max(0.0f, s.min_width - h_padding_border)

@@ -500,7 +500,15 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         // here made an inline-block holding such a picture 220 by 100 where
         // the browser makes it 30 by 20.
         float w = intrinsic_w;
-        if (width_from_style && bs.width >= 0.0f) {
+        // A **share** is not a width this measure can read: `bs.width` here is
+        // the number `resolve_percentages` took against the enclosing block,
+        // not against the width this box will settle on. Reading it made an
+        // inline-block around a 40 by 20 picture with `width: 50%` 150 wide
+        // where Chromium 158 shrinks it to the picture's own 40 and then makes
+        // the picture 20. A **length** is a width the page asked for and is
+        // read as before.
+        const bool width_is_share = bs.width_percent >= 0.0f;
+        if (width_from_style && bs.width >= 0.0f && !width_is_share) {
             w = bs.width;
         } else if (height_from_style && bs.height >= 0.0f && intrinsic_h > 0.0f) {
             // §10.4: one declared dimension gives the other from the ratio.
@@ -702,9 +710,23 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         measure_children(child);
         add_atomic_width(child_style.padding.right + border_right + child_style.margin.right);
     };
+    float float_widest = 0.0f;
     measure_children = [&](const LayoutBox& container) {
         for (const auto& child : container.children) {
-            if (!child || child->style->is_out_of_flow() || child->style->is_floated()) continue;
+            if (!child || child->style->is_out_of_flow()) continue;
+            // A **float** counts toward a shrink-to-fit width (§10.3.5) but
+            // does not join the line: a 40 wide picture floated with 5px
+            // margins inside an `inline-block` makes the block 70 wide with
+            // both 10px marks, and the marks still sit at 50 and 60 — what
+            // Chromium 158 measures. Leaving the float out made the block 20
+            // wide and wrapped the second mark onto a line of its own.
+            if (child->style->is_floated()) {
+                float_widest = std::max(
+                    float_widest,
+                    max_content_width(*child, 0.0f) +
+                        child->style->margin.left + child->style->margin.right);
+                continue;
+            }
             if (child->style->is_block_level() && !child->style->is_inline_block()) {
                 finish_line();
                 widest_line = std::max(
@@ -719,15 +741,21 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
 
     measure_children(box);
     finish_line();
-    return constrained_outer_width(widest_line + edges);
+    return constrained_outer_width(widest_line + edges + float_widest);
 }
 
-void LayoutBox::layout_float(float containing_width) {
+void LayoutBox::layout_float(float containing_width, float containing_height) {
     // Floats bypass layout() -- every floated box reaches this function
     // instead, whether it blockified here from an inline span or was a block
     // to begin with (finding 940) -- so percentages and the style edges have
     // to be resolved here instead.
-    resolve_percentages(containing_width, 0.0f);
+    // The caller's containing height is the basis a percentage height on the
+    // float resolves against. It was `0.0f` here whatever the caller knew,
+    // which made a `height: 0` (a definite zero) and "no height known" the
+    // same thing: a 40 by 20 picture with `height: 10%` floated into a
+    // `height: 0` block came out 20 high where Chromium 158, `main` and the
+    // page's own computed height all say 0.
+    resolve_percentages(containing_width, containing_height);
     apply_style_edges();
     const ComputedStyle& s = *style;
     const float h_pb = horizontal_spacing(*this);

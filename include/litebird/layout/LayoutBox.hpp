@@ -295,10 +295,16 @@ public:
     /// come from its style, and its own `layout()` runs against the same
     /// width. The caller reads `dimensions.margin_box()`, which is what the
     /// line advances over (CSS 2.1 §10.3.2, §10.3.9).
-    void layout_as_inline_item(float containing_width) {
-        resolve_percentages(containing_width, -1.0f);
+    void layout_as_inline_item(float containing_width, float containing_height = -1.0f) {
+        // A **share of height** is resolved against the containing block's
+        // definite height, the same as any other box: `height: 50%` on a
+        // picture in an `inline-block` of `height: 200px` is 100. This was
+        // `-1.0f` whatever the caller knew, so the share never resolved and
+        // the picture kept its own 20 (40 by 20 where Chromium 158 has 180 by
+        // 90 for that share with `box-sizing: border-box`).
+        resolve_percentages(containing_width, containing_height);
         apply_style_edges();
-        layout(containing_width);
+        layout(containing_width, containing_height);
     }
 
 private:

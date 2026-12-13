@@ -2903,7 +2903,8 @@ static void collect_items(
     std::vector<InlineItem>& items,
     InlineOverrideCache& override_cache,
     float available_width,
-    const ComputedStyle& para_style
+    const ComputedStyle& para_style,
+    float containing_height = -1.0f
 ) {
     if (!box) return;
     if (stack_is_exhausted()) return;   // inline boxes nested too deeply to follow
@@ -3034,7 +3035,8 @@ static void collect_items(
 
         const size_t initial_count = items.size();
         for (const auto& ch : box->children) {
-            collect_items(ch, items, override_cache, available_width, para_style);
+            collect_items(ch, items, override_cache, available_width, para_style,
+                          containing_height);
         }
 
         if (items.size() > initial_count) {
@@ -3105,7 +3107,7 @@ static void collect_items(
         // would lay it out, but the containing width is the one this
         // formatting context has, and there is no second pass here — so both
         // happen on this box directly.
-        box->layout_as_inline_item(available_width);
+        box->layout_as_inline_item(available_width, containing_height);
         // The item is the image's **margin** box, as an `inline-block`'s is:
         // CSS 2.1 §10.3.2 gives a replaced element the same box, and it is what
         // the line advances over. The painter draws the image at the box's own
@@ -3242,7 +3244,17 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     std::vector<InlineItem> items;
     InlineOverrideCache override_cache;
     for (const auto& ch : children) {
-        collect_items(ch, items, override_cache, available_width, s);
+        // The containing height an atomic inline's percentage height is a
+        // share of: a declared height on this block is definite (a `height: 0`
+        // is a definite zero), and no declared height is unknown.
+        const float item_containing_height =
+            (s.height >= 0.0f)
+                ? ((s.box_sizing == BoxSizing::BorderBox)
+                       ? std::max(0.0f, s.height - h_padding_border)
+                       : s.height)
+                : -1.0f;
+        collect_items(ch, items, override_cache, available_width, s,
+                      item_containing_height);
     }
 
     if (items.empty()) {
@@ -4030,7 +4042,14 @@ void LayoutBox::layout_image(float containing_width) {
     const float min_width = percentage_floor_holds ? s.min_width : -1.0f;
     const float max_width_c = percentage_floor_holds ? s.max_width : -1.0f;
     const bool width_from_style = s.width >= 0.0f || s.width_percent >= 0.0f;
-    const bool height_from_style = s.height >= 0.0f || s.height_percent >= 0.0f;
+    // A **share** that resolved to `auto` is not a declared height: the
+    // percentage field keeps its number after `resolve_percentages` has
+    // answered `-1` because the basis was indefinite (`height: 50%` of a block
+    // with no definite height), and reading the field alone said a height had
+    // been declared. There is then no height to ask the ratio of, so the
+    // picture keeps its own: 40 by 20, and 50 by 30 with 5 of edges, which is
+    // what Chromium 158 answers.
+    const bool height_from_style = s.height >= 0.0f;
     // For a replaced element, `box-sizing: border-box` does **not** make the
     // ratio's answer smaller than the picture's: Chromium 158 answers
     // `30 x 20` (and computed `30px x 20px`) for `width="30"` with 3px of
@@ -4090,7 +4109,16 @@ void LayoutBox::layout_image(float containing_width) {
                 height_is_content = true;
             }
         } else if (height_from_style) {
-            const float content_h = (declared_h >= 0.0f) ? declared_h : h;
+            // `box-sizing: border-box` makes the declared height the **border
+            // box**, and the ratio is asked of the **content** height: a 40 by
+            // 20 picture with `height: 50%` of 200 and 3px padding and 2px
+            // border is 100 border-box, 90 content, and 180 by 90 content —
+            // 190 by 100 for the box. Reading the border-box number here made
+            // it 200 by 90, and Chromium 158 says 190 by 100.
+            float content_h = (declared_h >= 0.0f) ? declared_h : h;
+            if (s.box_sizing == BoxSizing::BorderBox && declared_h >= 0.0f) {
+                content_h = std::max(0.0f, content_h - v_pb);
+            }
             w = content_h * intrinsic_w / intrinsic_h;
         } else {
             // Neither declared: a `min-width`/`max-width` length is what asks

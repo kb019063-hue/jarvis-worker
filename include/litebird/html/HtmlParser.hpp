@@ -21,8 +21,30 @@ public:
     /// anything after it is parsed (see HtmlTreeBuilder::set_script_handler).
     /// This is how a page with scripts is loaded:
     /// JsInterpreter::load_page() is the caller.
+    ///
+    /// When `encoding_restart` is given (see
+    /// HtmlTreeBuilder::set_encoding_restart), a `<meta>` element that asks
+    /// for an encoding change (HTML §13.2.6.5) gets the raw bytes re-decoded
+    /// from the meta on and the same parse continues on them.
     static void parse_into(const std::shared_ptr<Document>& document, std::string_view html, bool scripting,
-                           HtmlTreeBuilder::ScriptHandler on_script);
+                           HtmlTreeBuilder::ScriptHandler on_script,
+                           const HtmlTreeBuilder::EncodingRestart& encoding_restart = nullptr);
+
+    /// §13.2.6.5's restart, the bytes' half: finds the raw bytes that produced
+    /// `decoded[0:decoded_offset]` by re-decoding prefixes of `raw` with
+    /// `document_encoding` and comparing exactly, then answers the rest of
+    /// `raw` decoded in `pending_encoding` (the transport label still comes
+    /// first in that determination, so a header keeps authority over a late
+    /// meta). False, with `remainder` empty, when the bytes cannot be placed
+    /// or the determination does not give the asked encoding. When
+    /// `bytes_so_far_read_the_same` is given it answers whether every byte
+    /// before the placed position reads the same in `document_encoding` and in
+    /// `pending_encoding` — the condition the standard's on-the-fly decoder
+    /// change asks for.
+    static bool redecode_remainder(const std::string& raw, const std::string& decoded,
+                                   std::size_t decoded_offset, std::string_view document_encoding,
+                                   std::string_view transport_label, const std::string& pending_encoding,
+                                   std::string& remainder, bool* bytes_so_far_read_the_same = nullptr);
 
     /// Fragment parsing with a context element given by name, returning a
     /// DocumentFragment. The corpus runner and the tests use this.
@@ -59,12 +81,37 @@ public:
     /// 2. `transport_charset_label` (HTTP `Content-Type: ...; charset=...`).
     /// 3. `<meta>` prescan of the first 1024 bytes.
     /// 4. `fallback_encoding_label` (`"UTF-8"` by default, or same-origin parent).
-    /// Writes the canonical WHATWG encoding name to `*resolved_encoding_out` when non-null.
+    /// Writes the canonical WHATWG encoding name to `*resolved_encoding_out`
+    /// when non-null, and §13.2.3.1's confidence to
+    /// `*confidence_certain_out`: true when the BOM, the transport label or
+    /// the prescan named the encoding, false when only the fallback did.
     static std::string decode_bytes(
         std::string_view bytes,
         std::string_view transport_charset_label = {},
         std::string_view fallback_encoding_label = "UTF-8",
-        std::string* resolved_encoding_out = nullptr);
+        std::string* resolved_encoding_out = nullptr,
+        bool* confidence_certain_out = nullptr);
+
+    /// Parses `bytes` the way a document load does — §13.2.3.1's determination,
+    /// then §13.2.6.5's one change-the-encoding restart when a `<meta>` the
+    /// prescan window never reached names a different encoding. No scripts run.
+    /// Writes the encoding the document ended up with to
+    /// `*resolved_encoding_out` when non-null, and its confidence to
+    /// `*confidence_certain_out` when non-null (certain after a restart).
+    static std::shared_ptr<Document> parse_document_bytes(const std::string& bytes,
+                                                          std::string_view transport_charset_label = {},
+                                                          std::string_view fallback_encoding_label = "UTF-8",
+                                                          bool scripting = false,
+                                                          std::string* resolved_encoding_out = nullptr,
+                                                          bool* confidence_certain_out = nullptr);
+
+    /// The encoding the attributes of one `<meta>` element name — a `charset`
+    /// attribute, else an `http-equiv="Content-Type"` `content` — mapped the
+    /// way §13.2.3.2 maps it: UTF-16 labels to UTF-8 and `x-user-defined` to
+    /// windows-1252. Empty when the attributes name none. This is the function
+    /// the prescan and the tree builder's §13.2.6.5 rule both ask.
+    static std::string encoding_from_meta_attributes(
+        const std::vector<std::pair<std::string, std::string>>& attributes);
 };
 
 } // namespace litebird

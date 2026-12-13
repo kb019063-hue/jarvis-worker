@@ -8,6 +8,7 @@
 
 #include "litebird/net/UrlParser.hpp"
 #include "litebird/net/Idna.hpp"
+#include "litebird/net/TextEncoding.hpp"
 
 #include <algorithm>
 #include <array>
@@ -439,7 +440,61 @@ enum class State {
 // The standard's "basic URL parser". With `override` it parses one part of
 // `url` in place, starting in that state. True unless the input is no URL
 // (or, with an override, cannot be that part).
-bool run(std::string_view raw, const Url* base, Url& url, std::optional<State> override) {
+/// §4.4 query state, "percent-encode after encoding": the query's characters
+/// are first converted to bytes in `encoding` — a character the encoding
+/// cannot carry is written as `&#N;` (percent-encoded) with N its decimal
+/// code point, the URL standard's own error form — and the bytes are then
+/// percent-encoded with the query's set. The encoding is the caller's (HTML
+/// §"resolve a URL"'s override, the document's) only for a special URL that
+/// is not ws/wss, where the query state resets it to UTF-8; UTF-8 is the
+/// plain path this parser has always taken, whose percent-encoding already
+/// reaches every byte outside ASCII. An encoding whose output encoding is
+/// UTF-8 (the Encoding Standard's rule for UTF-16BE, UTF-16LE and
+/// `replacement`, which have no encoders) encodes as UTF-8, which is what
+/// the browser answers in a UTF-16 document.
+std::string encode_query_after_encoding(std::string_view buffer, bool special, const std::string& scheme,
+                                        EncodingId encoding) {
+    if (encoding == EncodingId::Utf16BE || encoding == EncodingId::Utf16LE || encoding == EncodingId::Replacement) {
+        encoding = EncodingId::Utf8;
+    }
+    const bool special_scheme = is_special_scheme(scheme);
+    if (encoding == EncodingId::Utf8 || !special_scheme || scheme == "ws" || scheme == "wss") {
+        return encode(buffer, special ? EncodeSet::SpecialQuery : EncodeSet::Query);
+    }
+    // The buffer is the UTF-8 text the parser was given; clean it first, the
+    // way a decoder does (one U+FFFD per broken sequence), so the walk below
+    // reads whole scalars.
+    std::string clean;
+    decode_with_encoding(buffer, EncodingId::Utf8, clean);
+    std::string bytes;
+    for (std::size_t i = 0; i < clean.size();) {
+        const auto lead = static_cast<unsigned char>(clean[i]);
+        std::size_t len = 1;
+        uint32_t code_point = lead;
+        if (lead >= 0xF0 && i + 3 < clean.size()) {
+            len = 4;
+            code_point = ((lead & 0x07u) << 18) | ((clean[i + 1] & 0x3Fu) << 12) | ((clean[i + 2] & 0x3Fu) << 6) |
+                         (clean[i + 3] & 0x3Fu);
+        } else if (lead >= 0xE0 && i + 2 < clean.size()) {
+            len = 3;
+            code_point = ((lead & 0x0Fu) << 12) | ((clean[i + 1] & 0x3Fu) << 6) | (clean[i + 2] & 0x3Fu);
+        } else if (lead >= 0xC2 && lead <= 0xDF && i + 1 < clean.size()) {
+            len = 2;
+            code_point = ((lead & 0x1Fu) << 6) | (clean[i + 1] & 0x3Fu);
+        }
+        if (!encode_code_point(encoding, code_point, bytes)) {
+            // The error form, already escaped: no character of it is in the
+            // query's set (`%`, digits and letters pass), so writing it into
+            // the bytes keeps it whole through the percent-encoding below.
+            bytes += "%26%23" + std::to_string(code_point) + "%3B";
+        }
+        i += len;
+    }
+    return encode(bytes, special ? EncodeSet::SpecialQuery : EncodeSet::Query);
+}
+
+bool run(std::string_view raw, const Url* base, Url& url, std::optional<State> override,
+         EncodingId encoding_override = EncodingId::Utf8) {
     // Leading and trailing spaces and control characters do not belong to a
     // URL, and tabs and line breaks are dropped wherever they are.
     if (!override) {
@@ -853,7 +908,7 @@ bool run(std::string_view raw, const Url* base, Url& url, std::optional<State> o
 
             case State::Query:
                 if (eof || (!override && c == '#')) {
-                    url.query += encode(buffer, special ? EncodeSet::SpecialQuery : EncodeSet::Query);
+                    url.query += encode_query_after_encoding(buffer, special, url.scheme, encoding_override);
                     buffer.clear();
                     if (!eof) {
                         url.has_fragment = true;
@@ -883,16 +938,20 @@ bool cannot_have_credentials_or_port(const Url& url) {
 
 } // namespace
 
-bool Url::parse(std::string_view input, const Url* base, Url& out) {
+bool Url::parse(std::string_view input, const Url* base, Url& out, std::string_view encoding_override_label) {
     out = Url();
-    return run(input, base, out, std::nullopt);
+    EncodingId override_encoding = EncodingId::Utf8;
+    if (!encoding_override_label.empty()) {
+        get_encoding_from_label(encoding_override_label, override_encoding);
+    }
+    return run(input, base, out, std::nullopt, override_encoding);
 }
 
-bool Url::parse(std::string_view input, std::string_view base, Url& out) {
-    if (base.empty()) return parse(input, nullptr, out);
+bool Url::parse(std::string_view input, std::string_view base, Url& out, std::string_view encoding_override_label) {
+    if (base.empty()) return parse(input, nullptr, out, encoding_override_label);
     Url parsed_base;
     if (!parse(base, nullptr, parsed_base)) return false;
-    return parse(input, &parsed_base, out);
+    return parse(input, &parsed_base, out, encoding_override_label);
 }
 
 bool Url::is_special() const {

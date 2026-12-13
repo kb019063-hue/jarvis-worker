@@ -220,6 +220,13 @@ public:
     void set_scripting_enabled(bool enabled) { m_scripting_enabled = enabled; }
     const std::string& character_set() const { return m_character_set; }
     void set_character_set(std::string cs) { m_character_set = std::move(cs); }
+    /// §13.2.3.1's encoding confidence: true once the transport label, the
+    /// byte order mark or the meta prescan named the encoding (certain), and
+    /// false while the document runs on the fallback default (tentative). A
+    /// certain encoding is the document's own — a later `<meta>` cannot
+    /// change it (§13.2.6.5).
+    bool encoding_confidence_certain() const { return m_encoding_confidence_certain; }
+    void set_encoding_confidence_certain(bool certain) { m_encoding_confidence_certain = certain; }
     /// The DOM standard's "HTML document". In one, the names of HTML
     /// elements and of their attributes are matched without regard to case
     /// and shown in upper case; in an XML document a name is what it is.
@@ -359,6 +366,7 @@ private:
     std::string m_content_type{"text/html"};
     bool m_scripting_enabled{false};
     std::string m_character_set{"UTF-8"};
+    bool m_encoding_confidence_certain{false};
     bool m_is_html{true};
     bool m_xml_document_object{false};
 

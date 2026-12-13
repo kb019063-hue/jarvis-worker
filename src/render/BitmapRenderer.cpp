@@ -579,7 +579,10 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.font_italic,
                             run.font_kerning,
                             /*visual_rtl=*/true,
-                            /*pre_reversed=*/run.is_rtl_visual
+                            /*pre_reversed=*/run.is_rtl_visual,
+                            /*width_class=*/5,
+                            run.font_ligatures,
+                            run.baseline_offset
                         );
                     }
                     std::vector<Color> group = std::move(m_pixels);
@@ -1151,7 +1154,10 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.font_italic,
                 arg.font_kerning,
                 /*visual_rtl=*/true,
-                /*pre_reversed=*/arg.is_rtl_visual
+                /*pre_reversed=*/arg.is_rtl_visual,
+                /*width_class=*/5,
+                arg.font_ligatures,
+                arg.baseline_offset
             );
         } else if constexpr (std::is_same_v<T, DrawImageCommand>) {
             if (arg.image && arg.image->is_valid()) {

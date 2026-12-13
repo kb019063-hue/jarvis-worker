@@ -71,6 +71,27 @@ void append_utf8(std::string& out, char32_t codepoint) {
     }
 }
 
+void HtmlTokenizer::set_input_after_encoding_change(std::string_view input) {
+    // The text is copied into m_storage, whatever the caller's buffer does
+    // afterwards: the caller's restart text is a string the parse loop clears
+    // the moment the view is taken, and a cleared string writes its NUL
+    // terminator over the first byte of the buffer the view would alias.
+    m_storage.clear();
+    m_storage.reserve(input.size());
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        if (input[i] == '\r') {
+            m_storage.push_back('\n');
+            if (i + 1 < input.size() && input[i + 1] == '\n') ++i;
+        } else {
+            m_storage.push_back(input[i]);
+        }
+    }
+    m_input = m_storage;
+    m_cursor = 0;
+    m_content_model = ContentModel::Data;
+    m_text_tag.clear();
+}
+
 HtmlTokenizer::HtmlTokenizer(std::string_view input) : m_input(input) {
     // The spec's input stream preprocessing: normalise newlines up front so
     // every downstream state only has to deal with '\n'.
@@ -183,47 +204,21 @@ bool HtmlTokenizer::consume_tag(HtmlToken& token) {
     std::string attribute_name;
     std::string attribute_value;
 
-    // A repeated name is dropped: the first attribute with that name wins.
-    // Comparing every name with every attribute already accepted is the
-    // square of the count -- one element with 50,000 attributes spent about
-    // 2.9 s here, and an end tag with that many paid the same -- so a wide
-    // tag gets an index. An ordinary tag has a handful of attributes, where
-    // scanning a short vector costs less than hashing into a table, so the
-    // index is built only from this many accepted attributes on.
-    constexpr std::size_t kAttributeNameIndexFrom = 32;
-    // The index holds views of the names inside token.attributes, so no
-    // attribute name is stored twice. Appending to that vector can move its
-    // strings (the short ones live inside the string object), so the views
-    // are rebuilt whenever the vector's capacity changes. Capacity grows
-    // geometrically, so all the rebuilds together stay linear in the number
-    // of attributes, and between rebuilds no accepted name moves.
-    std::unordered_set<std::string_view> accepted_names;
-    std::size_t indexed_capacity = 0;
-    auto index_accepted_names = [&]() {
-        accepted_names.clear();
-        accepted_names.reserve(token.attributes.size() * 2);
-        for (const auto& attribute : token.attributes) accepted_names.insert(attribute.first);
-        indexed_capacity = token.attributes.capacity();
-    };
-
+    // A repeated name stays on the token, and the first one with that name
+    // wins where the attributes reach the element
+    // (create_element_for_token). The tokenizer used to drop the repeat here,
+    // which is the spec's own tokenizer rule, but the browser answers
+    // differently where it matters: asked about a
+    // `<meta charset="koi8-r" charset="windows-1252">`, the browser reads the
+    // change-the-encoding rule on the second attribute, not the first, so
+    // the token must still carry what was written. Keeping every attribute
+    // is also the cheaper way: the dedup compared every name with every
+    // attribute already accepted -- one element with 50,000 attributes spent
+    // about 2.9 s here, and an end tag with that many paid the same -- and
+    // dropping the comparison removes the whole of it.
     auto flush_attribute = [&]() {
         if (attribute_name.empty()) return;
-        const bool indexed = token.attributes.size() >= kAttributeNameIndexFrom;
-        if (indexed && indexed_capacity != token.attributes.capacity()) index_accepted_names();
-        // Both sides are already ASCII-lower-cased by the attribute-name
-        // state, which is what makes this the spec's case-insensitive
-        // comparison rather than a case-sensitive one.
-        const bool duplicate = indexed
-            ? accepted_names.count(attribute_name) != 0
-            : std::any_of(token.attributes.begin(), token.attributes.end(),
-                          [&](const auto& pair) { return pair.first == attribute_name; });
-        if (!duplicate) {
-            token.attributes.emplace_back(attribute_name, attribute_value);
-            if (indexed) {
-                if (indexed_capacity != token.attributes.capacity()) index_accepted_names();
-                else accepted_names.insert(token.attributes.back().first);
-            }
-        }
+        token.attributes.emplace_back(attribute_name, attribute_value);
         attribute_name.clear();
         attribute_value.clear();
     };

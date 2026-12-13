@@ -206,7 +206,9 @@ void JsInterpreter::notify_window_resized() {
 }
 
 void JsInterpreter::load_page(std::string_view html, bool scripting,
-                              const std::function<void(const std::string& source)>& before) {
+                              const std::function<void(const std::string& source)>& before,
+                              const std::string* source_bytes,
+                              std::string_view transport_charset) {
     if (!m_document) return;
     JsIntrinsics* prev_intrinsics = &JsIntrinsics::get();
     JsIntrinsics::set_current(m_realm.get());
@@ -325,7 +327,7 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
         dom::reset_module_graph(dom::realm_of(*m_realm), this);
     }
 
-    HtmlParser::parse_into(document, html, scripting, [&](const std::shared_ptr<Element>& script) {
+    const auto on_script_parsed = [&](const std::shared_ptr<Element>& script) {
         if (!scripting) return;
         // Not in the page (inside a <template>, or an earlier script took
         // its parent out) or an unsupported script block type.
@@ -410,7 +412,38 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             eval_ast(source);
         }
         document->set_current_script(previous);
-    });
+    };
+
+    std::string text(html);
+    // §13.2.6.5's change-the-encoding restart: when a meta the prescan window
+    // never reached names another encoding and the document's confidence is
+    // tentative, the parse continues on the raw bytes re-decoded — from the
+    // meta on when a script has executed (in place: the script runs once and
+    // what it wrote stands), from the first byte when nothing has (the
+    // browser reads the page again in the asked encoding: the title before a
+    // late meta re-decodes with the rest). The transport label still comes
+    // first in the re-decode's own determination, so a header keeps authority.
+    HtmlTreeBuilder::EncodingRestart encoding_restart;
+    if (source_bytes) {
+        const std::string document_encoding = document->character_set();
+        const std::string transport(transport_charset);
+        encoding_restart = [source_bytes, &text, document_encoding, transport,
+                            &deferred_scripts](std::size_t offset, const std::string& pending) {
+            HtmlTreeBuilder::EncodingRestartAnswer answer;
+            if (offset == 0) {
+                // The rewind restart: the tree built so far is dropped whole,
+                // and the deferred scripts collected from it with it — the
+                // re-parse collects its own from the re-decoded text.
+                deferred_scripts.clear();
+            }
+            std::string remainder;
+            HtmlParser::redecode_remainder(*source_bytes, text, offset, document_encoding, transport, pending,
+                                           remainder, &answer.bytes_so_far_read_the_same);
+            answer.text = std::move(remainder);
+            return answer;
+        };
+    }
+    HtmlParser::parse_into(document, text, scripting, on_script_parsed, encoding_restart);
     notify_document_interactive();
 
     // Execute parser-inserted deferred classic scripts and non-`async` module
@@ -1169,6 +1202,7 @@ void JsInterpreter::init_builtins() {
         m_global_env->define("Path2D", dom_realm.ctor("Path2D"));
         m_global_env->define("ImageData", dom_realm.ctor("ImageData"));
         m_global_env->define("CanvasGradient", dom_realm.ctor("CanvasGradient"));
+        m_global_env->define("CanvasPattern", dom_realm.ctor("CanvasPattern"));
         m_global_env->define("TextMetrics", dom_realm.ctor("TextMetrics"));
         // The event family of a DedicatedWorkerGlobalScope: the base pair every
         // event-target interface inherits (`WebSocket.prototype` reaches

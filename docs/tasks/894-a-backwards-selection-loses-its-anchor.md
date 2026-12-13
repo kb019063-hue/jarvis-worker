@@ -13,14 +13,20 @@ backward-selection disagreements in the original lane (632 to 461). It exposes
 `direction`, matching Chromium on the initial forwards, backwards and collapsed
 cases; jsdom does not expose that property.
 
-**Still open:** the full `direction` semantics: this implementation reports
-`none` for a collapsed range, as measured in Chromium, even after a script
-collapses a backward Range; the Selection API draft instead preserves direction
-when a script mutates its range. jsdom preserves the backward anchor/focus when
-a script changes the Range, but Chromium resets it to forwards, so that shape
-is not a two-reference agreement. Existing disconnected and shadow-tree handling
-and `collapseToStart`/`collapseToEnd` Range replacement are also not addressed.
-The missing `extend()` is a separate task.
+**Phase 1044** ([phase](docs/phases/1044-a-script-leaves-the-selection-direction-chromium-has.md),
+[finding](docs/findings/1044-a-script-leaves-the-selection-direction-chromium-has.md))
+measured the rest against Chromium 158 and fixed it: a script's edit of the
+held Range — `setStart`, `setEnd`, `selectNode`, and the rest, `insertNode`
+excepted — leaves the selection the way Chromium leaves it (forwards, or a
+directionless caret), where this implementation used to preserve the draft's
+direction; `collapseToStart`/`collapseToEnd` now hand back a new Range as both
+references report; a boundary outside the document's tree is ignored after its
+offset has been checked, a shadow tree counting as in it; and a cross-tree pair
+can no longer be held as one range — `setBaseAndExtent` collapses onto the
+later end in composed order keeping the raw comparison as the direction,
+`extend` onto the new focus. Suite 911's two jsdom-pinned lines flipped to
+Chromium's answers; suite 1044 pins all four groups. The `extend()` task is
+separate and was done in phase 948.
 
 ## Files
 

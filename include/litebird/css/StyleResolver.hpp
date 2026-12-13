@@ -322,6 +322,16 @@ enum class FontKerning : uint8_t {
     None
 };
 
+/// CSS `font-variant-ligatures`: bitmask matching `TrueTypeFont::LigatureFlags`.
+struct FontVariantLigatures {
+    static constexpr uint8_t None = 0u;
+    static constexpr uint8_t Common = 1u << 0;        // `liga`, `clig`
+    static constexpr uint8_t Contextual = 1u << 1;    // `calt`
+    static constexpr uint8_t Discretionary = 1u << 2; // `dlig`
+    static constexpr uint8_t Historical = 1u << 3;    // `hlig`
+    static constexpr uint8_t Normal = Common | Contextual;
+};
+
 enum class TextAlign : uint8_t {
     Left,
     Center,
@@ -648,6 +658,17 @@ struct ComputedStyle {
 
     /// Whether the pair adjustments of the face are applied to this text.
     bool kerning_enabled() const { return font_kerning != FontKerning::None; }
+
+    /// CSS `font-variant-ligatures` and `font-feature-settings` ligature toggles.
+    /// Inherited, matching the rest of the font group (`Normal` = Common | Contextual).
+    uint8_t font_variant_ligatures{FontVariantLigatures::Normal};
+    uint8_t font_feature_lig_enable{0u};
+    uint8_t font_feature_lig_disable{0u};
+
+    uint8_t ligature_flags() const {
+        return static_cast<uint8_t>((font_variant_ligatures | font_feature_lig_enable) &
+                                    ~font_feature_lig_disable);
+    }
     /// The `font-family` list exactly as it was written — quotes, commas and
     /// all. It is not resolved here: which file on the host answers to a name
     /// is the font layer's business, and layout is where it is asked, once per
@@ -1035,16 +1056,24 @@ public:
     float viewport_width() const { return m_viewport_width; }
     float viewport_height() const { return m_viewport_height; }
 
-    ComputedStyle resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style = nullptr) const;
+    /// `flat_parent`, when given, is the computed style of the element's parent
+    /// in the flat tree where that parent makes no box of its own (a
+    /// `display: contents` element, a slot's fallback): only the background
+    /// `inherit` reads it. Null means the parent is `parent_style`.
+    ComputedStyle resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style = nullptr,
+                                const ComputedStyle* flat_parent = nullptr) const;
 
     /// The style of `element`'s `::before` (`which` 1) or `::after` (`which` 2)
     /// box, computed against the element's own style: what the standard calls
     /// the pseudo-element's computed values. Only selectors that name that
     /// pseudo-element take part, which is why the ordinary matcher cannot be
-    /// used -- it rejects every `::` selector (Phase 215). `base` is the
-    /// element's style and everything generated inherits through it.
+    /// used -- it rejects every `::` selector (Phase 215). `base` is what the
+    /// box starts from: the element's style, or (CSS Pseudo-Elements 4 §2)
+    /// only what inherits from it. `inherit_from` is the element's style, the
+    /// one an `inherit` keyword takes its value from; without it that is `base`.
     ComputedStyle resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
-                                         const ComputedStyle& base) const;
+                                         const ComputedStyle& base,
+                                         const ComputedStyle* inherit_from = nullptr) const;
     /// Whether `selector` -- which must name pseudo-element `which` -- applies
     /// to `element`. The ordinary matcher refuses every `::` selector.
     bool matches_selector_for_pseudo(const std::shared_ptr<Element>& element,
@@ -1182,6 +1211,19 @@ private:
     // the initial value, as before). Read by the text-decoration longhands,
     // which do not inherit by default but take the parent's value on `inherit`.
     mutable const ComputedStyle* m_inherit_parent{nullptr};
+    /// True while the element being resolved is assigned to a slot, or is a child
+    /// of `details`: its parent for inheritance is then the slot (CSS Shadow DOM
+    /// §3.2, the flat tree), which has no background, not the element above it.
+    mutable bool m_inherit_parent_is_slot{false};
+    /// The flat-tree parent's style when it makes no box (see `resolve_style`).
+    mutable const ComputedStyle* m_flat_parent{nullptr};
+    /// The parent `inherit` takes for a background longhand: none for a slotted
+    /// child, so the initial value is kept, as the browser shows; otherwise the
+    /// flat-tree parent, which is the box parent unless it makes no box.
+    const ComputedStyle* background_inherit_parent() const {
+        if (m_inherit_parent_is_slot) return nullptr;
+        return m_flat_parent ? m_flat_parent : m_inherit_parent;
+    }
     mutable float m_root_font_size{16.0f};
     struct DescPrefixEntry {
         const Node* parent{nullptr};

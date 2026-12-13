@@ -42,12 +42,28 @@ It judges nothing but equality with the browser, and the browser is not
 followed where it is the one that deviates: that is for whoever reads the
 lines to see and to say.
 
+**Lines set apart: NAME.standard.** Where the standard and the reference
+browser part, the standard may lead (the person, 11 December 2026: "we are
+not copying chromium exactly so some part will differ. (Unless maybe it's
+risky or it breaks how we test)"; docs/rules/landing.md, "Where the standard
+leads", has the conditions and the list). That would break how this counts:
+the feature itself reads as lost, for ever, and a later change back to the
+browser's answer reads as mended. So a page may have a file NAME.standard:
+one regular expression a line (`#` begins a remark), each from that list.
+A question that one of them finds is set apart: it is counted neither as
+lost nor as mended, whichever way it changes, and a line of its own says
+how many there are and how many the pull request changes. Every other line
+is counted as before. The patterns are printed, so that a note shows what
+was set apart; a pattern that is not in the list of landing.md counts for
+nothing with whoever reads the note.
+
 Status 2 when a case is lost (a line, without `--cases`, and with it when
 the cases are cut too wide and a line turned), 0 otherwise.
 
     tools/watch/compare.py --self-test
 """
 import os
+import re
 import sys
 
 
@@ -60,6 +76,39 @@ def load(path):
             question, answer = line.split(" => ", 1)
             lines[question] = answer
     return lines
+
+
+def patterns(path):
+    """The regular expressions of NAME.standard; [] when there is no such file."""
+    if not os.path.exists(path):
+        return []
+    found = []
+    for line in open(path, errors="replace").read().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            found.append(re.compile(line))
+    return found
+
+
+def set_apart(chrome, found):
+    """(the questions counted as before, the ones a pattern finds), both as dicts of the browser's answers."""
+    apart = {q: a for q, a in chrome.items() if any(p.search(q) for p in found)}
+    return {q: a for q, a in chrome.items() if q not in apart}, apart
+
+
+def apart_line(name, apart, main, lot, found):
+    """What is said of the lines set apart: how many, and how many the pull request changes."""
+    text = ["%s: %d line(s) set apart by %s.standard, where the standard leads and not the browser (docs/rules/landing.md): "
+            "counted neither as lost nor as mended" % (os.path.basename(name), len(apart), os.path.basename(name))]
+    for p in found:
+        text.append("   apart: %s" % p.pattern)
+    differ_main = sum(1 for q in apart if main.get(q) != apart[q])
+    if lot is None:
+        text.append("   of them differ from the browser on main: %d" % differ_main)
+    else:
+        text.append("   of them differ from the browser: main %d, with it %d; the pull request changes %d"
+                    % (differ_main, sum(1 for q in apart if lot.get(q) != apart[q]), sum(1 for q in apart if lot.get(q) != main.get(q))))
+    return "\n".join(text)
 
 
 def case_of(question, sep):
@@ -168,6 +217,24 @@ def self_test():
         ("the report names the lost case and says what turned", "LOST CASE e1" in text and "turned e2: r" in text and "LOST 1 case(s)" in text),
         ("a question without the separator is a case of its own", case_of("no separator here", ": ") == "no separator here"),
     ]
+    # NAME.standard: the feature the browser lacks (f) is set apart, the helper beside it (h) is counted.
+    sb = {"f one": "threw", "f two": "threw", "h one": "1", "h two": "2", "names": "a b"}
+    sm = dict(sb, **{"h two": "no"})
+    sl = dict(sb, **{"f one": "[1]", "f two": "[2]", "h one": "broken"})
+    found = [re.compile(r"^f ")]
+    rest, apart = set_apart(sb, found)
+    counted = compare(rest, sm, sl, [])[0]
+    said = apart_line("n", apart, sm, sl, found)
+    back_rest, back_apart = set_apart(dict(sb, **{"f one": "[1]"}), found)   # the browser has it now; main too; a pull request takes it away
+    back = compare(back_rest, dict(sm, **{"f one": "[1]"}), sm, [])[0]
+    checks += [
+        ("set apart: the lines a pattern finds are counted neither as lost nor as mended", sorted(apart) == ["f one", "f two"] and "f one" not in counted["lost"]),
+        ("...the lines beside them are counted as before: one lost", counted["lost"] == ["h one"] and counted["asked"] == 3),
+        ("...and it says how many are apart, by which pattern, and how many the pull request changes",
+         "2 line(s) set apart" in said and "apart: ^f " in said and "main 0, with it 2; the pull request changes 2" in said),
+        ("...in the other direction too: a change back to what the browser lacks is no loss and no mend", back["lost"] == [] and back["mended"] == 0),
+        ("no file, no pattern: nothing is set apart", set_apart(sb, patterns("/nonexistent/n.standard")) == (sb, {})),
+    ]
     for what, ok in checks:
         print("  [%s] %s" % ("ok  " if ok else "FAIL", what))
     bad = sum(1 for _, ok in checks if not ok)
@@ -192,7 +259,13 @@ def main_():
         sys.exit("compare.py: %s.chrome and %s.main are both wanted (tools/watch/try.sh makes them)" % (name, name))
     if not chrome:
         sys.exit("compare.py: %s.chrome has no line `question => answer`: %s" % (name, open(name + ".chrome").read()[:200]))
+    found = patterns(name + ".standard")
+    chrome, apart = set_apart(chrome, found)
+    if not chrome:
+        sys.exit("compare.py: %s.standard sets every line of the page apart: nothing is left to count" % name)
     print(report(name, chrome, main, lot, groups, sep))
+    if found:
+        print(apart_line(name, apart, main, lot, found))
     lost = 0
     if lot is not None:
         for one in compare(chrome, main, lot, groups, sep):

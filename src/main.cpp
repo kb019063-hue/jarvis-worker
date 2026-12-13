@@ -538,10 +538,12 @@ int main(int argc, char* argv[]) {
         js_engine.load_xml_page(html_content, essence, scripting, maybe_disassemble, transport_charset);
     } else {
         std::string resolved_cs;
-        const std::string decoded_html =
-            litebird::HtmlParser::decode_bytes(html_content, transport_charset, "UTF-8", &resolved_cs);
+        bool encoding_certain = false;
+        const std::string decoded_html = litebird::HtmlParser::decode_bytes(
+            html_content, transport_charset, "UTF-8", &resolved_cs, &encoding_certain);
         doc->set_character_set(resolved_cs);
-        js_engine.load_page(decoded_html, scripting, maybe_disassemble);
+        doc->set_encoding_confidence_certain(encoding_certain);
+        js_engine.load_page(decoded_html, scripting, maybe_disassemble, &html_content, transport_charset);
     }
 
     // --run-script: one more script, run the way a deferred script is: the

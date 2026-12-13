@@ -116,9 +116,19 @@ public:
     /// `MarkToMark`), falling back to legacy `kern` when the script has no
     /// `GPOS` `kern`. `visual_rtl = true` reverses RTL script clusters visually
     /// left-to-right while keeping each base followed by its attached marks.
+    enum LigatureFlags : uint8_t {
+        kLigNone = 0u,
+        kLigCommon = 1u << 0,
+        kLigContextual = 1u << 1,
+        kLigDiscretionary = 1u << 2,
+        kLigHistorical = 1u << 3,
+        kLigNormal = kLigCommon | kLigContextual,
+    };
+
     std::vector<PositionedGlyph> shape_glyphs(const std::vector<uint32_t>& codepoints,
                                               bool kerning = true,
-                                              bool visual_rtl = false) const;
+                                              bool visual_rtl = false,
+                                              uint8_t ligature_flags = kLigNormal) const;
 
     GlyphBitmap rasterize_glyph(uint32_t codepoint, int pixel_size) const;
 
@@ -227,6 +237,11 @@ private:
     bool parse_cff(uint32_t offset, uint32_t length);
     struct CffState;
     bool cff_exec(uint32_t start, uint32_t end, CffState& state, int depth) const;
+    /// Load-time validation: every glyph's charstring must run to its end
+    /// (endchar, a return, or seac's by-design draw-nothing), or the face
+    /// refuses -- what the browser's webfont sanitizer does before a face
+    /// is usable at all.
+    bool cff_charstrings_run_to_end() const;
     void append_cff_glyph_edges(
         uint16_t glyph_id,
         float scale,
@@ -247,6 +262,22 @@ private:
     /// coordinate maps straight into the same font units `glyf` uses.
     /// The default (no operator) is 0.001 with a 1000-upem head: identity.
     float m_cff_matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+
+    /// One Font DICT of a CID-keyed face's FDArray: the Private DICT state
+    /// that lives per FD rather than in the Top DICT -- local subroutines,
+    /// and a FontMatrix override when the Font DICT carries one, scaled by
+    /// units-per-em like the Top DICT's matrix is.
+    struct CffFd {
+        CffIndex lsubrs;
+        int lsubr_bias{107};
+        bool have_matrix{false};
+        float matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    };
+    /// CID-keyed face (Phase 1042): a Top DICT with ROS has no Private DICT
+    /// of its own; FDSelect maps each glyph to its FD of the FDArray.
+    bool m_cff_cid{false};
+    std::vector<CffFd> m_cff_fds;
+    std::vector<uint8_t> m_cff_fdselect;
 
 
     std::vector<uint16_t> m_advance_widths;
@@ -451,6 +482,10 @@ private:
         kGsubFeatVjmo = 1u << 6,
         kGsubFeatTjmo = 1u << 7,
         kGsubFeatCalt = 1u << 8,
+        kGsubFeatLiga = 1u << 9,
+        kGsubFeatClig = 1u << 10,
+        kGsubFeatDlig = 1u << 11,
+        kGsubFeatHlig = 1u << 12,
     };
 
     struct GsubLookup {
@@ -831,7 +866,9 @@ public:
     /// chooses a face and does not scale one geometrically.
     float measure_text(std::string_view utf8_text, float font_size, int font_weight = 400,
                        std::string_view css_family = {}, bool italic = false,
-                       bool kerning = true, int width_class = 5);
+                       bool kerning = true, int width_class = 5,
+                       bool visual_rtl = true, bool pre_reversed = false,
+                       uint8_t ligature_flags = TrueTypeFont::kLigNormal);
 
     /// Scaled em metrics for `font_size` px: the ascent above the baseline and
     /// the descent below it (positive). Uses the bold font when one is loaded
@@ -847,6 +884,15 @@ public:
     std::pair<float, float> em_ascent_descent(float font_size, int font_weight = 400,
                                               std::string_view css_family = {},
                                               bool italic = false, int width_class = 5) const;
+
+    /// CSS 2.1 section 10.8.1: where the face's baseline sits below an inline
+    /// box's top -- `ascent + (line-height - (ascent + descent)) / 2`, with
+    /// negative leading when the content area is taller than the line box.
+    /// Layout's strut and the painter's fragment baseline both ask this, so
+    /// the two cannot drift apart.
+    float css_baseline_offset(float font_size, int font_weight,
+                              std::string_view css_family, bool italic,
+                              int width_class, float line_height) const;
 
     /// Where a face wants a `text-decoration` line drawn, as a signed offset
     /// from the baseline in px at `font_size`: negative above it, positive
@@ -900,14 +946,16 @@ public:
     std::vector<ShapedGlyph> shape_text(std::string_view utf8_text, float font_size, int font_weight,
                                         int family_id, bool italic, bool kerning = true,
                                         bool visual_rtl = true,
-                                        bool pre_reversed = false, int width_class = 5) const;
+                                        bool pre_reversed = false, int width_class = 5,
+                                        uint8_t ligature_flags = TrueTypeFont::kLigNormal) const;
 
     /// `shape_text` for a caller that has a `font-family` list rather than an
     /// id -- the canvas does, because it parses its own `ctx.font`.
     std::vector<ShapedGlyph> shape_text(std::string_view utf8_text, float font_size, int font_weight,
                                         std::string_view css_family, bool italic,
                                         bool kerning = true, bool visual_rtl = true,
-                                        bool pre_reversed = false, int width_class = 5) const;
+                                        bool pre_reversed = false, int width_class = 5,
+                                        uint8_t ligature_flags = TrueTypeFont::kLigNormal) const;
 
     /// The `kern` adjustment between two shaped glyphs, in px. Zero across a
     /// face boundary: a pair split between two fonts is not a pair.
@@ -938,7 +986,9 @@ public:
         bool kerning = true,
         bool visual_rtl = true,
         bool pre_reversed = false,
-        int width_class = 5
+        int width_class = 5,
+        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
+        float baseline_offset = -1.0f
     );
 
     /// The rasterized glyph, cached by (family, size, weight, width class,

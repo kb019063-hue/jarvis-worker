@@ -1687,7 +1687,13 @@ bool document_base_url(Realm& realm, const Node& node, Url& out) {
 bool parse_url(Realm& realm, const Node& node, std::string_view reference, Url& out) {
     Url base;
     if (!document_base_url(realm, node, base)) return Url::parse(reference, nullptr, out);
-    return Url::parse(reference, &base, out);
+    // HTML §"resolve a URL": an element's address is parsed with the
+    // document's encoding as the override, and the override is what decides
+    // the bytes a query's non-ASCII characters become — `?q=ä` in a
+    // windows-1252 document is `?q=%E4`, not UTF-8's `%C3%A4`.
+    std::string_view encoding_override;
+    if (auto document = document_of(realm, node)) encoding_override = document->character_set();
+    return Url::parse(reference, &base, out, encoding_override);
 }
 
 std::string resolve_url(Realm& realm, const Node& node, const std::string& reference) {

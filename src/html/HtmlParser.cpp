@@ -159,12 +159,149 @@ std::shared_ptr<Document> HtmlParser::parse(std::string_view html, bool scriptin
 }
 
 void HtmlParser::parse_into(const std::shared_ptr<Document>& document, std::string_view html, bool scripting,
-                            HtmlTreeBuilder::ScriptHandler on_script) {
+                            HtmlTreeBuilder::ScriptHandler on_script,
+                            const HtmlTreeBuilder::EncodingRestart& encoding_restart) {
     HtmlTreeBuilder builder;
     builder.set_scripting(scripting);
     builder.set_document(document);
     builder.set_script_handler(std::move(on_script));
+    builder.set_encoding_restart(encoding_restart);
     builder.parse(html);
+}
+
+/// §13.2.6.5's restart, the caller's half: the raw bytes that follow the meta
+/// which asked for the change, re-decoded in the asked encoding. `decoded` is
+/// the text the parse is on and `decoded_offset` the position just past the
+/// meta; the raw bytes that produced it are found by re-decoding prefixes of
+/// `raw` with the encoding the document was decoded in (`document_encoding`)
+/// and comparing exactly — a binary search lands close, and a bounded walk
+/// settles it, because a prefix that ends inside a multi-byte sequence
+/// decodes one replacement character where the whole stream decodes the
+/// sequence. The remainder's own determination consults the transport label
+/// first (a header keeps authority over a late meta — probed); when it does
+/// not give the asked encoding, nothing changes and `remainder` stays empty.
+bool HtmlParser::redecode_remainder(const std::string& raw, const std::string& decoded,
+                                    std::size_t decoded_offset, std::string_view document_encoding,
+                                    std::string_view transport_label, const std::string& pending_encoding,
+                                    std::string& remainder, bool* bytes_so_far_read_the_same) {
+    remainder.clear();
+    if (decoded_offset > decoded.size()) return false;
+    // §13.2.3.1's sniffs belong to the first attempt only. The re-decode is
+    // deterministic: the prefix is compared under the encoding the first
+    // attempt actually used, and the remainder's encoding is the tree
+    // builder's decision — the transport label keeps the authority it had
+    // (§13.2.3.1's order puts it before a meta), and without one the pending
+    // encoding is the answer. No byte order mark and no prescan here: a BOM
+    // mid-stream is text, and a re-run prescan would let a later meta — one
+    // the prescan window never held — decide again what the tree builder has
+    // already decided.
+    const auto normalize = [](std::string_view s) {
+        // The tokenizer's input preprocessing: \r\n and \r become \n, so the
+        // offsets the tokenizer reports count what it consumes.
+        std::string out;
+        out.reserve(s.size());
+        for (std::size_t i = 0; i < s.size(); ++i) {
+            if (s[i] == '\r') {
+                out.push_back('\n');
+                if (i + 1 < s.size() && s[i + 1] == '\n') ++i;
+            } else {
+                out.push_back(s[i]);
+            }
+        }
+        return out;
+    };
+    EncodingId prefix_chosen = EncodingId::Utf8;
+    if (!get_encoding_from_label(document_encoding, prefix_chosen)) prefix_chosen = EncodingId::Utf8;
+    const auto decode_plain = [](std::string_view bytes, EncodingId chosen) {
+        std::string out;
+        decode_with_encoding(bytes, chosen, out, false);
+        return out;
+    };
+    const std::string normalized_decoded = normalize(decoded);
+    const std::string prefix = normalized_decoded.substr(0, decoded_offset);
+    const auto prefix_of = [&](std::size_t j) {
+        return normalize(decode_plain(std::string_view(raw).substr(0, j), prefix_chosen));
+    };
+    std::size_t best = raw.size();
+    {
+        std::size_t lo = 0, hi = raw.size();
+        while (lo < hi) {
+            const std::size_t mid = (lo + hi) / 2;
+            if (prefix_of(mid).size() < decoded_offset) lo = mid + 1;
+            else hi = mid;
+        }
+        best = lo;
+    }
+    // The walk bound: the search can land a few bytes off when a multi-byte
+    // sequence straddles it (a cut tail decodes as U+FFFD and inflates the
+    // length), so both directions are walked, bounded; equality is the only
+    // arbiter. One raw byte per decoded byte is the ASCII-markup norm, so the
+    // common case is found on the first look.
+    constexpr std::size_t kWalk = 1024;
+    const std::size_t from = best > kWalk ? best - kWalk : 0;
+    const std::size_t to = std::min(raw.size(), best + kWalk + 8);
+    for (std::size_t j = from; j <= to; ++j) {
+        if (prefix_of(j) == prefix) {
+            EncodingId chosen = EncodingId::Utf8;
+            if (transport_label.empty() || !get_encoding_from_label(transport_label, chosen)) {
+                if (!get_encoding_from_label(pending_encoding, chosen)) return false;
+            }
+            if (bytes_so_far_read_the_same) {
+                // The standard's on-the-fly condition: every byte read up to
+                // the placed position means the same in the encoding the
+                // document was decoded in and in the asked one. The prefix
+                // under the first attempt's encoding is `prefix` itself — j
+                // was placed by comparing against it.
+                EncodingId pending_chosen = prefix_chosen;
+                if (!get_encoding_from_label(pending_encoding, pending_chosen)) pending_chosen = prefix_chosen;
+                *bytes_so_far_read_the_same =
+                    (prefix == normalize(decode_plain(std::string_view(raw).substr(0, j), pending_chosen)));
+            }
+            // The raw bytes go out as they are: the tokenizer's swap-input
+            // copy normalises the newlines when it takes them.
+            remainder = decode_plain(std::string_view(raw).substr(j), chosen);
+            if (std::string(canonical_encoding_name(chosen)) != pending_encoding) {
+                remainder.clear();
+                return false;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+std::shared_ptr<Document> HtmlParser::parse_document_bytes(const std::string& bytes,
+                                                           std::string_view transport_charset_label,
+                                                           std::string_view fallback_encoding_label,
+                                                           bool scripting,
+                                                           std::string* resolved_encoding_out,
+                                                           bool* confidence_certain_out) {
+    // §13.2.3.1 gives the attempt; §13.2.6.5 gives the one change, made in
+    // place: the document carries its encoding and its confidence into the
+    // parse, and when a meta asks and the bytes can answer, the parse
+    // continues on the re-decoded remainder — no script is run twice, and
+    // nothing the parse built is dropped.
+    std::string resolved;
+    bool certain = false;
+    std::string text = decode_bytes(bytes, transport_charset_label, fallback_encoding_label, &resolved, &certain);
+    auto document = std::make_shared<Document>();
+    document->set_character_set(resolved);
+    document->set_encoding_confidence_certain(certain);
+    const std::string document_encoding = resolved;
+    const std::string transport(transport_charset_label);
+    HtmlTreeBuilder::EncodingRestart restart =
+        [&bytes, &text, document_encoding, transport](std::size_t offset, const std::string& pending) {
+            HtmlTreeBuilder::EncodingRestartAnswer answer;
+            std::string remainder;
+            redecode_remainder(bytes, text, offset, document_encoding, transport, pending, remainder,
+                               &answer.bytes_so_far_read_the_same);
+            answer.text = std::move(remainder);
+            return answer;
+        };
+    parse_into(document, text, scripting, nullptr, restart);
+    if (resolved_encoding_out) *resolved_encoding_out = document->character_set();
+    if (confidence_certain_out) *confidence_certain_out = document->encoding_confidence_certain();
+    return document;
 }
 
 std::shared_ptr<Node> HtmlParser::parse_fragment_with_context(std::string_view html,
@@ -325,24 +462,65 @@ std::string HtmlParser::prescan_meta_charset(std::string_view bytes) {
     return {};
 }
 
+std::string HtmlParser::encoding_from_meta_attributes(
+    const std::vector<std::pair<std::string, std::string>>& attributes) {
+    // §13.2.6.5's per-meta steps, on the attributes as they were written: the
+    // token keeps a repeated name, and where the browser is asked about a
+    // `<meta charset="koi8-r" charset="windows-1252">` it reads the second,
+    // so the last attribute with each name is the one. The last `charset`
+    // needs no pragma; an `http-equiv="Content-Type"` pragma with a `content`
+    // that carries a charset needs the pragma. A `charset` attribute wherever
+    // it stands wins over what `content` took.
+    std::string charset_attribute;
+    std::string content_charset;
+    bool got_pragma = false;
+    for (const auto& [key, value] : attributes) {
+        if (key == "charset") {
+            charset_attribute = value;
+        } else if (key == "http-equiv") {
+            if (value == "content-type") got_pragma = true;
+        } else if (key == "content") {
+            std::string extracted = extract_meta_content_encoding(value);
+            if (!extracted.empty()) content_charset = std::move(extracted);
+        }
+    }
+    const bool from_charset_attribute = !charset_attribute.empty();
+    const std::string& charset = from_charset_attribute ? charset_attribute : content_charset;
+    if (charset.empty()) return {};
+    if (!from_charset_attribute && !got_pragma) return {};
+    EncodingId enc = EncodingId::Utf8;
+    if (!get_encoding_from_label(charset, enc)) return {};
+    if (enc == EncodingId::Utf16BE || enc == EncodingId::Utf16LE) {
+        enc = EncodingId::Utf8;
+    } else if (enc == EncodingId::XUserDefined) {
+        enc = EncodingId::Windows1252;
+    }
+    return std::string(canonical_encoding_name(enc));
+}
+
 std::string HtmlParser::decode_bytes(std::string_view bytes,
                                      std::string_view transport_charset_label,
                                      std::string_view fallback_encoding_label,
-                                     std::string* resolved_encoding_out) {
+                                     std::string* resolved_encoding_out,
+                                     bool* confidence_certain_out) {
     EncodingId chosen = EncodingId::Utf8;
     std::size_t bom_len = 0;
+    bool certain = false;
 
     if (sniff_bom_encoding(bytes, chosen, bom_len)) {
         bytes.remove_prefix(bom_len);
+        certain = true;
     } else {
         bool resolved = false;
         if (!transport_charset_label.empty() && get_encoding_from_label(transport_charset_label, chosen)) {
             resolved = true;
+            certain = true;
         }
         if (!resolved) {
             std::string meta_cs = prescan_meta_charset(bytes);
             if (!meta_cs.empty() && get_encoding_from_label(meta_cs, chosen)) {
                 resolved = true;
+                certain = true;
             }
         }
         if (!resolved) {
@@ -354,6 +532,9 @@ std::string HtmlParser::decode_bytes(std::string_view bytes,
 
     if (resolved_encoding_out) {
         *resolved_encoding_out = std::string(canonical_encoding_name(chosen));
+    }
+    if (confidence_certain_out) {
+        *confidence_certain_out = certain;
     }
 
     std::string out_utf8;

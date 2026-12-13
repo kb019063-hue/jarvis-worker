@@ -41,9 +41,11 @@ elision, UTF-16 surrogate concatenation, and spec normal/abrupt `IteratorClose`.
 (+55 gained, 0 lost; `built-ins/Iterator` moves from 516 to 571 / 684); the
 2 remaining failures parse a `0n` BigInt literal.
 
-**Still open:** `windows` and `chunks` (45 tests, no oracle anywhere yet —
-Chromium 158 answers `undefined`); `Promise.allKeyed`/`allSettledKeyed`
-(undefined in Chromium too).
+**Still open:** `Promise.allKeyed`/`allSettledKeyed` (undefined in Chromium
+too). `windows` and `chunks` moved to their own task ([1013](1013-iterator-windows-and-chunks-exist.md))
+and are done in Phase 1013 ([phase](../phases/1013-iterator-prototype-windows-and-iterator-prototype-chunks-exist.md)):
+73 tests, no oracle anywhere — Chromium 158 answers `undefined` — so the
+Stage 4 proposal text led instead.
 
 ## Files
 

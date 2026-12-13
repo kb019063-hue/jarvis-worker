@@ -367,8 +367,15 @@ void setup_element(Iface& I) {
     E.method("closest", 1, [](Realm& r, Element& el, Args args) {
         require_args(args, 1, "Element.closest");
         auto list = parse_selector(r, to_str(args[0]));
+        // The tree context is one for the whole walk — every ancestor is in
+        // the tree the element starts in, and the walk never crosses out of
+        // it — so the host is asked once here and handed to each step.
+        // Asked at every ancestor instead, a `closest` from the bottom of a
+        // deep tree would take the square of the depth (the landing watch's
+        // measure: 16 s at 40,000 deep where main takes 2 ms).
+        const Element* const tree_host = tree_host_of(el);
         for (std::shared_ptr<Node> at = el.shared_from_this(); at && at->is_element(); at = at->parent()) {
-            if (list->matches(static_cast<Element&>(*at), &el)) return wrap(r, at);
+            if (list->matches(static_cast<Element&>(*at), &el, tree_host, true)) return wrap(r, at);
         }
         return null();
     });

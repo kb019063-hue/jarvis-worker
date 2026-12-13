@@ -132,10 +132,13 @@ void BrowserShell::show_page(const std::string& html, const std::string& content
         m_js_engine->load_page(img_html, false);
     } else {
         std::string resolved_cs;
-        const std::string decoded_html = HtmlParser::decode_bytes(html, transport_charset, "UTF-8", &resolved_cs);
+        bool encoding_certain = false;
+        const std::string decoded_html =
+            HtmlParser::decode_bytes(html, transport_charset, "UTF-8", &resolved_cs, &encoding_certain);
         m_document->set_character_set(resolved_cs);
+        m_document->set_encoding_confidence_certain(encoding_certain);
         m_js_engine = std::make_unique<JsInterpreter>(m_document);
-        m_js_engine->load_page(decoded_html);
+        m_js_engine->load_page(decoded_html, true, nullptr, &html, transport_charset);
     }
 
     m_document->set_layout_updater([this](Document&) {

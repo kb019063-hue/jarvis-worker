@@ -1,0 +1,6 @@
+function OUT(s) { console.log(s); }
+var doors=['assign','strict','rset','define','rdefine','rreadonly'];
+var configs=['dense','sparse','sparse-fixed','sparse-accessor','only-holes'];
+var sizes=[100000,4294967295];
+function one(size,kind,door){var a=[4];if(kind==='sparse')a[70000]=7;if(kind==='sparse-fixed')Object.defineProperty(a,'70000',{value:7,writable:true,configurable:false});if(kind==='sparse-accessor')Object.defineProperty(a,'70000',{get:function(){return 7;},configurable:true});if(kind==='only-holes')delete a[0];a.length=size;Object.seal(a);var r='ok';try{if(door==='assign')a.length=0;else if(door==='strict')(function(){'use strict';a.length=0;})();else if(door==='rset')r=String(Reflect.set(a,'length',0));else if(door==='define')Object.defineProperty(a,'length',{value:0});else if(door==='rdefine')r=String(Reflect.defineProperty(a,'length',{value:0}));else r=String(Reflect.defineProperty(a,'length',{value:0,writable:false}));}catch(e){r=e.name;}return r+'|'+a.length+'|'+Object.getOwnPropertyDescriptor(a,'length').writable+'|'+Object.prototype.hasOwnProperty.call(a,'0')+'|'+Object.prototype.hasOwnProperty.call(a,'70000');}
+for(var i=0;i<sizes.length;i++)for(var j=0;j<configs.length;j++)for(var k=0;k<doors.length;k++)OUT(sizes[i]+' '+configs[j]+' '+doors[k]+' => '+one(sizes[i],configs[j],doors[k]));

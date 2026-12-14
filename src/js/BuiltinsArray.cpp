@@ -18,7 +18,7 @@ using Args = const std::vector<JsValue>&;
 
 JsValue self() { return JsValue::current_this(); }
 
-std::deque<JsValue>& elements_of(const JsValue& array) {
+ArrayElements& elements_of(const JsValue& array) {
     return array.object_val->array_elements;
 }
 
@@ -1410,14 +1410,30 @@ void install_array_builtins(JsIntrinsics& realm) {
     js_define_method(array_ctor, "fromAsync", 1, [](Args args) {
         // §23.1.3.1 Array.fromAsync ( asyncItems [ , mapfn [ , thisArg ] ] ).
         //
-        // The method's whole point is that it *awaits*: every value the source
-        // produces, and the mapper's result for each. A built-in runs to
-        // completion and has no frame to park, so the wait is the same blocking
-        // one `await` at a page's top level does — run the event loop until the
-        // promise is no longer pending (JsInterpreter::eval_await's second
-        // branch, which a built-in cannot call because it is not on the
-        // interpreter).
+        // The method's whole point is that it *awaits*: every step the source
+        // takes, and the mapper's result for each. A built-in runs to
+        // completion and has no frame to park, so the call runs only the
+        // synchronous prefix — the method lookups and calls, the result's
+        // construction, and the first `next()` call (for an array-like, the
+        // length and the first element read) — and hands the rest to the
+        // microtask queue: each step subscribes its continuation to the
+        // promise the step answered, and the loop runs it once the caller has
+        // had its turn. A mutation after the call is therefore seen by every
+        // step but the first, as Node answers.
+        //
+        // `Promise::subscribe` is the Await here: its reaction runs as a
+        // microtask even when the promise is already settled, so an
+        // already-answered `next()` still yields. Reactions carry no exception
+        // guard of their own, so each continuation catches what it runs and
+        // settles the outer promise itself, closing the iterator at the same
+        // sites the sequential walk did: the mapper's call, the mapper-result
+        // await, CreateDataPropertyOrThrow, and the safe-integer guard — never
+        // the source-step `?` operations.
         auto await_value = [](const JsValue& value) -> JsValue {
+            // The blocking wait survives only for the close path: closing runs
+            // inside a step's continuation and must finish before the outer
+            // promise settles, so it spins the way `await` at a page's top
+            // level does — run the event loop until the promise is settled.
             auto promise = Promise::to_promise(value);
             promise->handled = true;
             auto& loop = EventLoop::default_loop();
@@ -1443,6 +1459,40 @@ void install_array_builtins(JsIntrinsics& realm) {
             return true;
         };
 
+        // One fromAsync call's walk, shared by its continuations. Each
+        // subscribe roots the values below until its reaction has run; the
+        // continuation holds the walk weakly, so the last reaction frees it.
+        struct Walk {
+            std::shared_ptr<PromiseData> outer;
+            std::function<void(bool, const JsValue&)> cont;
+            JsValue iterator;
+            JsValue next;
+            JsValue made;
+            JsValue map_fn;
+            JsValue this_arg;
+            JsValue source;
+            size_t k{0};
+            size_t length{0};
+            bool mapping{false};
+            bool array_like{false};
+            int stage{0};
+        };
+        // The continuation's stages: an iterable step's answer, a mapped
+        // result, an array-like element, a mapped array-like result.
+        enum : int { AwaitStep, AwaitMapped, AwaitElement, AwaitArrayMapped };
+
+        // Await as the spec writes it: subscribe, so the continuation runs on
+        // a later microtask even when the value is already settled.
+        auto subscribe_await = [](const std::shared_ptr<Walk>& walk, const JsValue& value) {
+            auto promise = Promise::to_promise(value);
+            promise->handled = true;
+            Promise::subscribe(
+                promise,
+                [walk](bool rejected, const JsValue& settled) { walk->cont(rejected, settled); },
+                js_roots({walk->iterator, walk->next, walk->made, walk->map_fn, walk->this_arg,
+                          walk->source}));
+        };
+
         const JsValue& source = js_arg(args, 0);
         const JsValue& map_fn = js_arg(args, 1);
         const JsValue& this_arg = js_arg(args, 2);
@@ -1452,6 +1502,178 @@ void install_array_builtins(JsIntrinsics& realm) {
         auto body = [&]() -> JsValue {
             const bool mapping = !map_fn.is_undefined();
             if (mapping && !map_fn.is_function()) js_throw_type_error("Array.fromAsync: the mapper is not a function");
+
+            auto walk = std::make_shared<Walk>();
+            walk->outer = std::make_shared<PromiseData>();
+            walk->map_fn = map_fn;
+            walk->this_arg = this_arg;
+            walk->mapping = mapping;
+            std::weak_ptr<Walk> weak_walk = walk;
+            walk->cont = [subscribe_await, await_value, weak_walk](bool rejected, const JsValue& settled) {
+                auto st = weak_walk.lock();
+                if (!st) return;
+
+                // IfAbruptCloseAsyncIterator (§7.4.16), then the rejection: the
+                // caller's value wins, as close_async_iterator has it for a
+                // throw completion.
+                auto close_and_reject = [&](const JsValue& thrown_value) {
+                    Promise::reject(
+                        st->outer, close_async_iterator(st->iterator, thrown_value, true, await_value));
+                };
+
+                // The iterable loop's tail, shared by an unmapped value and an
+                // awaited mapped result: define it (a throw closes), count it,
+                // and call `next()` again — a throw there does not close. The
+                // k guard from the loop's top travels with the call.
+                auto define_and_step = [&](const JsValue& mapped) {
+                    try {
+                        create_data_property_or_throw(st->made, st->k, mapped);
+                    } catch (const JsThrow& thrown) {
+                        close_and_reject(thrown.value);
+                        return;
+                    }
+                    ++st->k;
+                    // §23.1.3.1's k ≥ 2^53 - 1 abrupt completion also closes.
+                    if (st->k >= 9007199254740991ull) {
+                        close_and_reject(js_make_error(JsErrorKind::TypeError,
+                                                       "Array.fromAsync: iterator produced too many values"));
+                        return;
+                    }
+                    JsValue step_answer;
+                    try {
+                        step_answer = js_call(st->next, st->iterator, {});
+                    } catch (const JsThrow& thrown) {
+                        Promise::reject(st->outer, thrown.value);
+                        return;
+                    }
+                    st->stage = AwaitStep;
+                    subscribe_await(st, step_answer);
+                };
+
+                // The array-like loop's tail: define the element — there is no
+                // iterator to close — and read the next place, or finish.
+                auto define_and_advance = [&](const JsValue& item) {
+                    try {
+                        create_data_property_or_throw(st->made, st->k, item);
+                    } catch (const JsThrow& thrown) {
+                        Promise::reject(st->outer, thrown.value);
+                        return;
+                    }
+                    ++st->k;
+                    if (st->k >= st->length) {
+                        try {
+                            set_length_or_throw(st->made, st->length);
+                        } catch (const JsThrow& thrown) {
+                            Promise::reject(st->outer, thrown.value);
+                            return;
+                        }
+                        Promise::resolve(st->outer, st->made);
+                        return;
+                    }
+                    JsValue element;
+                    try {
+                        element =
+                            st->source.get_property(js_number_to_string(static_cast<double>(st->k)));
+                    } catch (const JsThrow& thrown) {
+                        Promise::reject(st->outer, thrown.value);
+                        return;
+                    }
+                    st->stage = AwaitElement;
+                    subscribe_await(st, element);
+                };
+
+                if (st->array_like) {
+                    // A rejection of an awaited element is the walk's own
+                    // abrupt completion; a throw out of the mapper's call is
+                    // one too. Neither closes: there is no iterator.
+                    if (rejected) {
+                        Promise::reject(st->outer, settled);
+                        return;
+                    }
+                    if (st->stage == AwaitArrayMapped) {
+                        define_and_advance(settled);
+                        return;
+                    }
+                    if (st->mapping) {
+                        JsValue call_result;
+                        try {
+                            call_result = st->map_fn.call_with_this(
+                                st->this_arg,
+                                {settled, JsValue::make_number(static_cast<double>(st->k))});
+                        } catch (const JsThrow& thrown) {
+                            Promise::reject(st->outer, thrown.value);
+                            return;
+                        }
+                        st->stage = AwaitArrayMapped;
+                        subscribe_await(st, call_result);
+                        return;
+                    }
+                    define_and_advance(settled);
+                    return;
+                }
+
+                if (st->stage == AwaitMapped) {
+                    // The mapper-result await: a rejection closes.
+                    if (rejected) {
+                        close_and_reject(settled);
+                        return;
+                    }
+                    define_and_step(settled);
+                    return;
+                }
+
+                // The step's own failures: no close.
+                if (rejected) {
+                    Promise::reject(st->outer, settled);
+                    return;
+                }
+                if (!settled.is_object_like()) {
+                    Promise::reject(st->outer,
+                                    js_make_error(JsErrorKind::TypeError,
+                                                  "Array.fromAsync: next() did not answer an object"));
+                    return;
+                }
+                JsValue done_value;
+                try {
+                    done_value = settled.get_property("done");
+                } catch (const JsThrow& thrown) {
+                    Promise::reject(st->outer, thrown.value);
+                    return;
+                }
+                if (done_value.is_truthy()) {
+                    try {
+                        set_length_or_throw(st->made, st->k);
+                    } catch (const JsThrow& thrown) {
+                        Promise::reject(st->outer, thrown.value);
+                        return;
+                    }
+                    Promise::resolve(st->outer, st->made);
+                    return;
+                }
+                JsValue value;
+                try {
+                    value = settled.get_property("value");
+                } catch (const JsThrow& thrown) {
+                    Promise::reject(st->outer, thrown.value);
+                    return;
+                }
+                if (st->mapping) {
+                    // Step 6.i.i: the mapper's call. A throw closes.
+                    JsValue call_result;
+                    try {
+                        call_result = st->map_fn.call_with_this(
+                            st->this_arg, {value, JsValue::make_number(static_cast<double>(st->k))});
+                    } catch (const JsThrow& thrown) {
+                        close_and_reject(thrown.value);
+                        return;
+                    }
+                    // Step 6.i.iii: its result, awaited. A rejection closes.
+                    st->stage = AwaitMapped;
+                    subscribe_await(st, call_result);
+                    return;
+                }
+                define_and_step(value);
+            };
 
             auto make_result = [&](size_t length) {
                 if (!constructible) {
@@ -1468,88 +1690,29 @@ void install_array_builtins(JsIntrinsics& realm) {
                 return made;
             };
 
-            // §23.1.3.1 steps 5.g.vi-viii: the value is awaited, the mapper is
-            // called on what it settled to, and the mapper's result is awaited
-            // in turn — the method is asynchronous all the way down.
-            auto take = [&](const JsValue& value, size_t index) -> JsValue {
-                if (!mapping) return value;
-                return await_value(map_fn.call_with_this(
-                    this_arg, {value, JsValue::make_number(static_cast<double>(index))}));
-            };
-
-            // IfAbruptCloseAsyncIterator (§7.4.16): AsyncIteratorClose runs
-            // before the abrupt completion leaves the walk. Its caller's throw
-            // wins even when that value is `undefined`; the separate completion
-            // kind passed below keeps that case distinct from normal completion.
-            auto close_or_throw = [&](const JsValue& iterator, const JsValue& thrown) {
-                js_throw(close_async_iterator(iterator, thrown, true, await_value));
-            };
-
-            // §23.1.3.1 steps 5.g: both sources now use one async Iterator
-            // Record. `next` was captured once before constructing the result,
-            // as GetIteratorFromMethod requires; it used to be read per step.
-            // The sync source is first adapted by CreateAsyncFromSyncIterator,
-            // so its next/return methods and awaited `value` have the exact
-            // async-from-sync behavior too.
-            //
-            // Close only at the spec's IfAbruptCloseAsyncIterator sites: mapper
-            // call, mapper-result await, CreateDataPropertyOrThrow, and the
-            // safe-integer guard. The source-step `?` operations do not close.
-            auto walk = [&](const JsValue& iterator, const JsValue& next,
-                            const JsValue& made) -> JsValue {
-                size_t k = 0;
-                while (true) {
-                    // §23.1.3.1's k ≥ 2^53 - 1 abrupt completion also closes.
-                    if (k >= 9007199254740991ull) {
-                        close_or_throw(iterator, js_make_error(
-                            JsErrorKind::TypeError, "Array.fromAsync: iterator produced too many values"));
-                    }
-                    // The step's own failures: no close.
-                    JsValue step = await_value(js_call(next, iterator, {}));
-                    if (!step.is_object_like()) {
-                        js_throw_type_error("Array.fromAsync: next() did not answer an object");
-                    }
-                    if (step.get_property("done").is_truthy()) break;
-                    JsValue value = step.get_property("value");
-                    JsValue mapped = value;
-                    if (mapping) {
-                        // Step 6.i.i: the mapper's call. A throw closes.
-                        try {
-                            mapped = map_fn.call_with_this(
-                                this_arg, {value, JsValue::make_number(static_cast<double>(k))});
-                        } catch (const JsThrow& thrown) {
-                            close_or_throw(iterator, thrown.value);
-                        }
-                        // Step 6.i.iii: its result, awaited. A rejection closes.
-                        try {
-                            mapped = await_value(mapped);
-                        } catch (const JsThrow& thrown) {
-                            close_or_throw(iterator, thrown.value);
-                        }
-                    }
-                    // Step 6.i.iv closes on a failed definition whether or not
-                    // a mapper was supplied.
-                    try {
-                        create_data_property_or_throw(made, k, mapped);
-                    } catch (const JsThrow& thrown) {
-                        close_or_throw(iterator, thrown.value);
-                    }
-                    ++k;
-                }
-                set_length_or_throw(made, k);
-                return made;
-            };
-            JsValue async_method;
             // §23.1.3.1 step 4: the async iterator first, and only a source
-            // without one is read as a sync iterable.
+            // without one is read as a sync iterable. `next` was captured once
+            // before constructing the result, as GetIteratorFromMethod
+            // requires; the sync source is adapted by
+            // CreateAsyncFromSyncIterator, so its next/return methods and
+            // awaited `value` have the exact async-from-sync behavior too. The
+            // first `next()` call is the prefix's last synchronous act.
+            JsValue async_method;
             if (get_method(source, kAsyncIteratorKey, async_method)) {
                 JsValue iterator = js_call(async_method, source, {});
                 if (!iterator.is_object_like()) {
                     js_throw_type_error("Array.fromAsync: the async iterator method did not return an object");
                 }
                 JsValue next = iterator.get_property("next");
-                JsValue made = make_result(static_cast<size_t>(-1));
-                return walk(iterator, next, made);
+                if (next.is_nullish() || !next.is_function()) {
+                    js_throw_type_error("Array.fromAsync: the async iterator has no next method");
+                }
+                walk->iterator = iterator;
+                walk->next = next;
+                walk->made = make_result(static_cast<size_t>(-1));
+                walk->stage = AwaitStep;
+                subscribe_await(walk, js_call(next, iterator, {}));
+                return Promise::create_promise_instance(walk->outer);
             }
 
             JsValue method;
@@ -1560,32 +1723,41 @@ void install_array_builtins(JsIntrinsics& realm) {
                 }
                 JsValue iterator = js_create_async_from_sync_iterator(sync_iterator);
                 JsValue next = iterator.get_property("next");
-                JsValue made = make_result(static_cast<size_t>(-1));
-                return walk(iterator, next, made);
+                walk->iterator = iterator;
+                walk->next = next;
+                walk->made = make_result(static_cast<size_t>(-1));
+                walk->stage = AwaitStep;
+                subscribe_await(walk, js_call(next, iterator, {}));
+                return Promise::create_promise_instance(walk->outer);
             }
 
             // §23.1.3.1 steps 6-7: the array-like path. `length` is read once,
-            // and the places are awaited one at a time.
+            // the first element is read with it, and the places are awaited
+            // one at a time after that.
             if (source.is_nullish()) {
                 js_throw_type_error("Array.fromAsync: the source is not iterable and is null or undefined");
             }
             const size_t length = static_cast<size_t>(to_length(source.get_property("length")));
             array_result_length(length, "fromAsync");
-            JsValue made = make_result(length);
-            for (size_t k = 0; k < length; ++k) {
-                const JsValue item =
-                    take(await_value(source.get_property(js_number_to_string(static_cast<double>(k)))), k);
-                create_data_property_or_throw(made, k, item);
+            walk->made = make_result(length);
+            walk->array_like = true;
+            walk->length = length;
+            walk->source = source;
+            if (length == 0) {
+                set_length_or_throw(walk->made, 0);
+                Promise::resolve(walk->outer, walk->made);
+                return Promise::create_promise_instance(walk->outer);
             }
-            set_length_or_throw(made, length);
-            return made;
+            walk->stage = AwaitElement;
+            subscribe_await(walk, source.get_property(js_number_to_string(0.0)));
+            return Promise::create_promise_instance(walk->outer);
         };
 
-        // Every failure inside the work is the promise's *rejection*, as
-        // §23.1.3.1's reject-capability has it; only a `this` that is not a
-        // constructor throws out of the call, which step 2 does.
+        // Every failure inside the synchronous prefix is the promise's
+        // *rejection*, as §23.1.3.1's reject-capability has it; the walk's
+        // continuations settle the outer promise themselves.
         try {
-            return Promise::make_resolved(body());
+            return body();
         } catch (const JsThrow& thrown) {
             return Promise::make_rejected(thrown.value);
         }

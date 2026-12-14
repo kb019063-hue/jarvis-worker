@@ -1,3 +1,5 @@
+// Phase 1068: use DOMMatrix2DInit, not the old nonstandard six-number pattern overload.
+// All sampling/paint expectations below are unchanged.
 // Phase 752, finding 752: the quality a pattern samples at, and its sheared
 // scale. The footprint of one device pixel in tile space — the per-axis
 // length of the inverse's columns — is what decides whether a filter runs
@@ -87,7 +89,7 @@ TEST(a_pattern_samples_at_the_quality_its_footprint_asks_for) {
     // ----------------------------------------------------------------
     const std::string magnified = fill(js, std::string(base) +
                                        "var pat = pg.createPattern(tile, 'repeat');"
-                                       "pat.setTransform(4, 0, 0, 4, 0, 0);");
+                                       "pat.setTransform({a:4,b:0,c:0,d:4,e:0,f:0});");
     const std::string expected_magnified_row0 = "135,151,151,135,120,104,104,120";
     const std::string row0 = magnified.substr(0, magnified.find('\n'));
     if (row0 != expected_magnified_row0) std::cerr << "magnified row 0: " << row0 << "\n";
@@ -116,7 +118,7 @@ TEST(a_pattern_samples_at_the_quality_its_footprint_asks_for) {
     const std::string spot_medium = fill(js, std::string(base) +
                                          "pg.imageSmoothingQuality = 'medium';"
                                          "var pat = pg.createPattern(spot, 'repeat');"
-                                         "pat.setTransform(1 / 3, 0, 0, 1 / 3, 0, 0);");
+                                         "pat.setTransform({a:1 / 3,b:0,c:0,d:1 / 3,e:0,f:0});");
     // The tile displays at 8/6 and repeats every four device pixels; a
     // device pixel answers 28 when its 3x3 footprint — wrapped, through the
     // repetition rule — covers a white tile pixel, 0 when it does not. Rows
@@ -130,7 +132,7 @@ TEST(a_pattern_samples_at_the_quality_its_footprint_asks_for) {
 
     const std::string spot_low = fill(js, std::string(base) +
                                       "var pat = pg.createPattern(spot, 'repeat');"
-                                      "pat.setTransform(1 / 3, 0, 0, 1 / 3, 0, 0);");
+                                      "pat.setTransform({a:1 / 3,b:0,c:0,d:1 / 3,e:0,f:0});");
     if (pixel(spot_low, 0, 0) != 0) std::cerr << "spot low (0,0): " << pixel(spot_low, 0, 0) << "\n";
     assert(pixel(spot_low, 0, 0) == 0);
     assert(pixel(spot_low, 2, 2) == 0);
@@ -148,7 +150,7 @@ TEST(a_pattern_samples_at_the_quality_its_footprint_asks_for) {
     const std::string shrunk_medium = fill(js, std::string(base) +
                                            "pg.imageSmoothingQuality = 'medium';"
                                            "var pat = pg.createPattern(fine, 'repeat');"
-                                           "pat.setTransform(0.5, 0, 0, 0.5, 0, 0);");
+                                           "pat.setTransform({a:0.5,b:0,c:0,d:0.5,e:0,f:0});");
     const std::string expected_grey =
         "128,128,128,128,128,128,128,128\n"
         "128,128,128,128,128,128,128,128\n"
@@ -170,7 +172,7 @@ TEST(a_pattern_samples_at_the_quality_its_footprint_asks_for) {
     // ----------------------------------------------------------------
     const std::string rotated = fill(js, std::string(base) +
                                      "var pat = pg.createPattern(tile, 'repeat');"
-                                     "pat.setTransform(0, 1, -1, 0, 0, 0);");
+                                     "pat.setTransform({a:0,b:1,c:-1,d:0,e:0,f:0});");
     // Device (x, y) reads tile (y, -x) through the inverse; the sample
     // centres put the first row's stencil on tile (0, -1) — wrapped, the
     // black (0, 1) — so the quarter-turned checkerboard runs one half-cell

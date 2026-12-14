@@ -822,8 +822,6 @@ was when the last watch ended.
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
-| ~~**`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist**~~ **Done in Phase 1101** ([phase](docs/phases/1101-promise-allkeyed-and-allsettledkeyed-exist.md), [finding](docs/findings/1101-promise-allkeyed-and-allsettledkeyed-were-undefined.md)) ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
-| | | | |
 | **`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`** ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
@@ -933,8 +931,6 @@ was when the last watch ended.
 | **A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height** ([task](docs/tasks/990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md)) | | | |
 | | | | |
 | **A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it** ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
-| | | | |
-| ~~**A table box's `height` is not laid out: an empty table with `height: 10px` is `0px` high, and one with a line is `10px` where Chromium has `20px`**~~ **Done in Phase 1113** ([phase](docs/phases/1113-a-table-boxs-height-is-a-minimum-over-its-rows.md), the row struck by [#1113](https://github.com/kb019063-hue/jarvis-worker/pull/1113)) ([task](docs/tasks/990-a-table-box-takes-no-height.md)) | | | |
 | | | | |
 | **`font: inherit` on a `button` is not applied by the layout: the user-agent font stays** ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
 | | | | |

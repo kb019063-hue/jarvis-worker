@@ -94,6 +94,12 @@ callbacks), and `tools/bench/bench_pages.py` reads them apart.
 
 ## What it is worth
 
+**The landing session's `settle4`, 18 pages about the frame alone**: 15 the same
+answer as `main` — all 13 that a frame budget counting callbacks had lost — and
+3 wrong on both, none differing between runs. A frame is every callback asked
+for before it, not one callback; what a callback asks for during the frame is
+the next frame, and the budget of one leaves it out.
+
 **The landing session's 41 newest pages** (`settle3`, `--dump-dom`, Chromium 158,
 `main` `5da8354`): **35 of the 41 the same answer as `main`, the other six all
 mended, none lost, no answer varying across four runs.** Five of the six are

@@ -51,14 +51,13 @@ void print_banner() {
 ///
 /// The settle a page gets before it is painted has one counted limit of its
 /// own (finding 1049): one animation frame, so a page that animates is painted
-/// at the same frame on a slow machine and a fast one. Everything else is
-/// main's own 100,000 callbacks and the wall limit, and nothing below them is
-/// cut -- a page that ends must not be lost, and a poll of the clock for
-/// 300 ms or a message channel 60,000 deep is a page that ends. Which limit
-/// ended the settle is said, because it means different things: a frame is a
-/// page that animates and was painted where it got to, 100,000 callbacks is a
-/// page that never yields, and the wall limit is a page that never got that
-/// far.
+/// at the same frame on a slow machine and a fast one -- and a frame is every
+/// callback a page asked for before it, not one callback. Everything else is
+/// main's own 100,000 callbacks (400,000 here, so that a page that ends is
+/// never cut) and the wall limit. Which limit ended the settle is said, because
+/// it means different things: a frame is a page that animates and was painted
+/// where it got to, the count is a page that never yields, and the wall limit
+/// is a page that never got that far.
 /// How many callbacks a page's settle may run before it is cut, where main
 /// stops at 100,000. Four times that, because a page that ends must not be cut:
 /// the landing session's 41 pages include a poll of the clock for a second,
@@ -103,9 +102,9 @@ void print_help(const char* prog) {
     std::cout << "  --scripting=off        Disable the scripting flag while parsing\n";
     std::cout << "  --virtual-time-budget=MS  Let the page's timers run for MS of virtual time\n";
     std::cout << "                         before it is rendered (default 16: one frame). A page\n";
-    std::cout << "                         that never ends is painted after one counted frame, or\n";
-    std::cout << "                         after 100,000 callbacks; one line on standard error\n";
-    std::cout << "                         says which\n";
+    std::cout << "                         that never ends is painted after one counted frame (every\n";
+    std::cout << "                         callback asked for it), or after 400,000 callbacks; one\n";
+    std::cout << "                         line on standard error says which\n";
     std::cout << "  --dump-css             Dump parsed CSS stylesheets & rules\n";
     std::cout << "  --dump-layout          Dump computed Layout Box tree\n";
     std::cout << "  --dump-paint           Dump display list paint commands\n";
@@ -602,9 +601,10 @@ int main(int argc, char* argv[]) {
     // animation frame have run by the time a browser first paints, so they
     // run here too. Timers further out than the budget stay pending.
     js_engine.notify_document_loaded();
-    // A page is painted once, so it is given one animation frame. What never
-    // yields is stopped by main's own 100,000 callbacks, and the line on
-    // standard error says so (finding 1049).
+    // A page is painted once, so it is given one animation frame -- every
+    // callback asked for it, not the first of them. What never yields is
+    // stopped by the count of callbacks, and the line on standard error says
+    // so (finding 1049).
     run_page_loop(page_loop, std::chrono::milliseconds(virtual_time_budget_ms), wall_limit_seconds,
                   size_t{1});
 

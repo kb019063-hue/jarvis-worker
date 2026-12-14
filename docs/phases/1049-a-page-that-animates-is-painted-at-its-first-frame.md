@@ -58,7 +58,14 @@ page `main` finishes, whatever second condition is put beside it.
    `EventLoop::set_animation_frame`, `animation_frames_run()`, and `max_frames`
    in `run_until_idle`. The paint path gives a page **one** frame; after that a
    frame callback is not pending work, so an endless animation stops keeping
-   the loop alive, at the same frame on every machine.
+   the loop alive, at the same frame on every machine. **A frame is every
+   callback the page asked for before it**, not one callback: two
+   `requestAnimationFrame`s, ten in a loop, one from a script and one from a
+   `load` handler are each one frame and all of their callbacks run, as in a
+   browser and on `main`. What a callback asks for *during* its frame is the
+   next frame, which the budget of one leaves out (as `main` does). The first
+   mend counted callbacks, and Lander's `settle4` caught it: 13 of 18 pages
+   lost, `f1` where the browser gave `f1 f2`.
 5. **Nothing is cut below what `main` gives a page.** The count of callbacks a
    settle may run is `main`'s 100,000 four times over (400,000), and there is
    no second limit: one number to be stopped by, one line to say so. The
@@ -83,6 +90,12 @@ page `main` finishes, whatever second condition is put beside it.
    under the table.
 
 ## What it is worth
+
+**The landing session's `settle4`, 18 pages made for this** (`--dump-dom`,
+Chromium 158, `main` `b9f2910`, three runs each): **15 the same answer as
+`main` — every page of the 13 that were lost — and 3 wrong on both** (a
+timestamp compared across two callbacks, a frame that asks two more, a 5 ms
+timer against a frame), none lost, none varying.
 
 **The landing session's 41 newest pages** (`settle3`, `--dump-dom`, Chromium
 158, `main` `5da8354`): `main` and this phase agree on **35 of 41**, and every
@@ -149,16 +162,18 @@ tree, Chromium 158.0.0, 800×600:
 
 Total **812.0 ms** over six pages, floor **25.5 ms**, median **0.23×**, worst
 **0.44×**. Hextris's PNG is byte-identical across runs (md5 `77a32c8c…`,
-four runs). Both `hextris` and `2048` are named under the table as painted at
-their first frame — `2048` always was on `main`, its frame being one inside the
-budget.
+four runs). `2048` is named under the table as painted at its first
+frame, as it always was on `main`, its frame being one inside the budget;
+`hextris` needs no line now, going idle after the frame it was given.
 
-**The engine times re-taken on this machine, this head.** `hextris` 355–382 ms
-over four runs, one frame, PNG md5 `77a32c8c…` every run; at the head before
-this one the same four runs gave **430–446 ms, two or three frames and two
-different pictures** — the frame budget was held between turns but not inside
-one, and a turn runs every timer that is due, so a page with two frame callbacks
-due at the same moment got both. The ratios above were taken with Chromium 158
+**The engine times re-taken on this machine, this head.** `hextris` 261–342 ms
+over four runs, one frame, PNG md5 `77a32c8c…` every run, and no line on
+standard error: with a frame counted as the callbacks asked for it, the page goes
+idle after its first frame and nothing is left pending. At the head before it the
+same four runs gave **430–446 ms, two or three frames and two different
+pictures** — the frame budget was held between turns but not inside one, and a
+turn runs every timer that is due, so a page with two frame callbacks due at the
+same moment got both. The ratios above were taken with Chromium 158
 before this mend, on a machine with a Chromium on it; they are the engine times
 of that table against that Chromium's, and cannot be re-taken here (no
 Chromium).

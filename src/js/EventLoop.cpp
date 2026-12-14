@@ -300,6 +300,11 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
         return a.sequence < b.sequence;
     });
 
+    // The callbacks asked for one animation frame are that frame, however many
+    // of them there are: a page's two `requestAnimationFrame` callbacks both
+    // run in the frame it asked for, and it is the frame -- not each callback
+    // -- that the frame budget counts (finding 1049, Lander's settle4).
+    bool frame_counted = false;
     for (auto& dt : due_timers) {
         // An earlier callback in this batch may have cleared this timer.
         bool still_active = true;
@@ -315,8 +320,11 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
         if (!still_active || !dt.callback) continue;
         if (dt.is_frame) {
             std::lock_guard<std::mutex> lock(m_mutex);
-            if (m_frame_limit && m_animation_frames_run >= *m_frame_limit) continue;
-            ++m_animation_frames_run;
+            if (!frame_counted) {
+                if (m_frame_limit && m_animation_frames_run >= *m_frame_limit) continue;  // no frame left
+                ++m_animation_frames_run;
+                frame_counted = true;
+            }
         }
         QueuedCallback callback{dt.callback, dt.roots};
         run_callback(callback);

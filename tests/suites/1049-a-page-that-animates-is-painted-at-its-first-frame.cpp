@@ -4,7 +4,9 @@
 // cut: a chain of fifteen hundred turns finishes, a poll of the clock in
 // zero-delay timeouts finishes, a queue of twenty-five thousand small pieces
 // of work finishes -- all of them below main's own 100,000 callbacks, which is
-// the only count that stops work that never yields.
+// the only count that stops work that never yields. An animation frame is every
+// callback a page asked for before it, not one callback: ten of them in one
+// turn are one frame and all ten run.
 TEST(a_page_that_animates_is_painted_at_its_first_frame) {
     using namespace litebird;
     using Clock = std::chrono::steady_clock;
@@ -53,6 +55,63 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         }
         // One frame, and the same answer every run: a count, not a clock.
         assert(seen.size() == 3 && seen[0] == 1.0 && seen[1] == 1.0 && seen[2] == 1.0);
+    }
+
+    // A frame is every callback the page asked for before it, not one
+    // callback: `requestAnimationFrame` twice is one frame and both run, as in
+    // a browser and on `main` (Lander's settle4, `two-frame-callbacks-asked-in-
+    // one-turn` and the ten in a loop).
+    {
+        EventLoop& previous = EventLoop::default_loop();
+        EventLoop loop;
+        EventLoop::set_current(&loop);
+        struct Restore {
+            EventLoop& previous;
+            ~Restore() { EventLoop::set_current(&previous); }
+        } restore{previous};
+
+        TestPage page;
+        page.load(R"HTML(<!DOCTYPE html><body><script>
+            var log = '';
+            for (var i = 0; i < 10; i++) (function (i) {
+                requestAnimationFrame(function () { log += 'f' + i + ' '; });
+            })(i);
+        </script></body>)HTML");
+
+        const size_t before = loop.animation_frames_run();
+        loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
+                            size_t{1});
+        assert(page.js.eval("log").to_string() == "f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 ");
+        assert(loop.animation_frames_run() - before == 1);      // ten callbacks, one frame
+        loop.clear();
+    }
+
+    // ...and what a callback asks for during its frame is the next frame, which
+    // the budget of one leaves out — `main` and the browser differ here
+    // (`f1` on `main`, `f1 f2a f2b` in Chromium), and this follows `main`.
+    {
+        EventLoop& previous = EventLoop::default_loop();
+        EventLoop loop;
+        EventLoop::set_current(&loop);
+        struct Restore {
+            EventLoop& previous;
+            ~Restore() { EventLoop::set_current(&previous); }
+        } restore{previous};
+
+        TestPage page;
+        page.load(R"HTML(<!DOCTYPE html><body><script>
+            var log = '';
+            requestAnimationFrame(function () {
+                log += 'f1 ';
+                requestAnimationFrame(function () { log += 'f2a '; });
+                requestAnimationFrame(function () { log += 'f2b '; });
+            });
+        </script></body>)HTML");
+
+        loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
+                            size_t{1});
+        assert(page.js.eval("log").to_string() == "f1 ");
+        loop.clear();
     }
 
     // Work that is due at once is not cut by the frame limit: a zero-delay

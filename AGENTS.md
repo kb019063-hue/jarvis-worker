@@ -755,7 +755,7 @@ was when the last watch ended.
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
-| **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) | | | |
+| **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) — done in [Phase 1094](docs/phases/1094-a-refused-delete-names-its-object.md): a string's characters were not refused at all, an array helper named "object", and `defineProperty` past a read-only length said a sentence no engine says | | | |
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
@@ -822,9 +822,9 @@ was when the last watch ended.
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
-| **`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist** ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
+| ~~**`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist**~~ **Done in Phase 1101** ([phase](docs/phases/1101-promise-allkeyed-and-allsettledkeyed-exist.md), [finding](docs/findings/1101-promise-allkeyed-and-allsettledkeyed-were-undefined.md)) ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
 | | | | |
-| ~~**`Iterator.prototype.windows` and `Iterator.prototype.chunks` exist**~~ **Done in Phase 1013** ([task](docs/tasks/1013-iterator-windows-and-chunks-exist.md)) | | | |
+| **`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`** ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
@@ -866,6 +866,8 @@ was when the last watch ended.
 | | | | |
 | **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |
+| **A block canvas is placed beside its predecessor** ([task](docs/tasks/1117-a-block-canvas-is-placed-beside-its-predecessor.md)) | | | |
+| | | | |
 | **An `init…Event` that throws has already changed the event: `initMessageEvent` sets six fields before it converts `ports`, so a page that catches the browser's `TypeError` keeps a different event; the same order is unchecked in `initUIEvent` and `initMouseEvent`, which also take no arguments at all** ([task](docs/tasks/1061-an-init-event-converts-its-arguments-before-it-touches-the-event.md)) | | | |
 | | | | |
 | **A `MessageEvent`'s `ports` is an array a page may write to: the browser's is frozen (`e.ports.push`, an index write and `length = 0` all throw there); the constructor converts neither `ports` nor `source`; the window of a frame — removed from the document, or whose realm has ended — is refused as `source`; an iterable given as `ports` with no end stops the engine; a member asked of a receiver that is not its interface answers where the browser throws, a saved getter refuses an event whose prototype a page took away, or a frame's** ([task](docs/tasks/1076-the-ports-of-a-messageevent-is-a-frozen-array.md)) | | | |
@@ -889,12 +891,6 @@ was when the last watch ended.
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
 | ~~**A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height**~~ **Done in Phase 956** ([phase](docs/phases/956-a-percentage-gap-is-a-share-of-the-width.md), [finding](docs/findings/956-a-gap-was-a-raw-number-and-a-stretched-item-was-not-re-flowed.md)) ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
-| | | | |
-| ~~**An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box**~~ **Done in Phase 1099** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
-| | | | |
-| ~~**`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` moves and extends the way Chromium does since Phase 1064, and the rows it still gets wrong are the finding's — the row stays open for them**~~ **Done in Phase 1081** ([phase](docs/phases/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.md), [finding](docs/findings/1081-bidi-lines-had-no-source-pieces-and-left-right-mirrored-every-granularity.md)) ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
-| | | | |
-| ~~**An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty**~~ **Done in Phase 943** ([phase](docs/phases/943-six-more-methods-a-point-and-the-box-of-what-is-drawn.md), [finding](docs/findings/943-the-svg-had-no-factory-six-methods-and-no-box.md)) ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
@@ -930,6 +926,8 @@ was when the last watch ended.
 | | | | |
 | **An inline generated box takes no padding, border or margin: it is laid out as its text alone** ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
+| **A generated box's text is not joined to the text after it when a line breaks** ([task](docs/tasks/1106-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md)) | | | |
+| | | | |
 | **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
 | | | | |
 | **A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height** ([task](docs/tasks/990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md)) | | | |
@@ -957,6 +955,14 @@ was when the last watch ended.
 | **A grid container lays its raw text out at `line-height: normal`** ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
+| | | | |
+| **A real inline element's `url()` background picture is not painted** ([task](docs/tasks/1106-a-real-inline-elements-url-picture-is-not-painted.md)) | | | |
+| | | | |
+| **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
+| | | | |
+| **A generated box that has a transform paints no picture** ([task](docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md)) | | | |
+| | | | |
+| **A generated box with no text that is absolutely positioned or floated has no box unless it is `display: block`** ([task](docs/tasks/1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md)) | | | |
 | | | | |
 | **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
 | | | | |
@@ -986,8 +992,6 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| ~~**An RTL joiner can lose its script in a layout fragment**~~ **Done in Phase 1083** ([phase](docs/phases/1083-rtl-joiner-script-in-layout-fragment.md), [finding](docs/findings/1083-rtl-joiner-lost-script-across-layout-fragments.md)) ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
-| | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
 | **A generator's value is a hand-over between two threads: seven times slower on an idle machine than pinned to one core** ([task](docs/tasks/a-generators-value-is-a-hand-over-between-two-threads.md)) | | | |
@@ -1007,4 +1011,6 @@ was when the last watch ended.
 | **`:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid** ([task](docs/tasks/1116-is-and-where-do-not-forgive.md)) | | | |
 | | | | |
 | **A style rule whose `:not()` holds what is no selector is dropped from the sheet and styles the page all the same** ([task](docs/tasks/1116-a-rule-whose-not-holds-no-selector-still-styles.md)) | | | |
+| | | | |
+| **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |

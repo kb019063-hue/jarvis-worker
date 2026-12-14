@@ -15,6 +15,19 @@ bool js_create_data_property(JsValue object, const std::string& key, const JsVal
 /// The array-index storage path shared with Array methods. `array` must be
 /// an array; ordinary refusals return false rather than throwing.
 bool js_create_array_data_property(JsValue array, size_t index, const JsValue& value);
+/// `object.[[OwnPropertyKeys]]()`: every own key — the string keys in
+/// [[OwnPropertyKeys]] order (indices ascending, then creation order) and
+/// after them the symbol keys in creation order, each as the internal text
+/// `js_symbol_from_key` reads back. A cross-origin Window or Location
+/// answers with what it exposes and nothing else (HTML §7.2.3.5). The list
+/// is a snapshot: a caller that reads the keys one at a time asks for each
+/// descriptor when it reaches it.
+std::vector<std::string> js_own_property_keys(const JsValue& object);
+/// `object.[[GetOwnProperty]](key)` reduced to the one attribute a walk over
+/// the keys needs: false when `object` has no own property under `key`, and
+/// otherwise whether that property is enumerable. `key` is a key of
+/// `js_own_property_keys`.
+bool js_own_property_is_enumerable(const JsValue& object, const std::string& key);
 void install_error_builtins(JsIntrinsics& realm);       // Error and its subclasses
 void install_array_builtins(JsIntrinsics& realm);       // Array, Array.prototype, array iterators
 void install_iterator_builtins(JsIntrinsics& realm);    // Iterator, Iterator.from, %IteratorPrototype% helpers

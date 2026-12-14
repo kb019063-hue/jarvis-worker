@@ -508,7 +508,14 @@ bool define_array_index_descriptor(JsValue object, const std::string& key, size_
         if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
     }
     if (index >= old_length && !length_writable) {
-        return refuse("Cannot define property past a read only length");
+        // V8's word for it, measured on Node v22.22.3: an index at or past a
+        // read-only `length` is a *new* element that cannot be added, so the
+        // sentence is the non-extensible one and it names the index —
+        // "Cannot define property 5, object is not extensible". The old text,
+        // "Cannot define property past a read only length", was invented here
+        // and said no engine's words (finding 1094). An index *inside* the
+        // length is still definable, which is why this asks `>=`.
+        return refuse("Cannot define property " + key + ", object is not extensible");
     }
 
     // Reads prefer a dense element to the map; sparse entries need not be
@@ -966,7 +973,10 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
             if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
         }
         if (index >= length_now && !length_writable) {
-            js_throw_type_error("Cannot define property past a read only length");
+            // The same sentence as the other road into this rule, and V8's
+            // (Node v22.22.3, finding 1094): the new element cannot be
+            // added, and the index is named.
+            js_throw_type_error("Cannot define property " + key + ", object is not extensible");
         }
     }
     const bool host_keeps = cell && cell->exotic && array_index && cell->exotic->owns_place(cell, key);
@@ -1718,6 +1728,37 @@ const char* kErrorNames[7] = {"Error", "TypeError", "RangeError", "SyntaxError",
                               "ReferenceError", "EvalError", "URIError"};
 
 } // namespace
+
+// ---------------------------------------------------------------------------
+// The two own-property questions a built-in in another file asks
+// ---------------------------------------------------------------------------
+
+std::vector<std::string> js_own_property_keys(const JsValue& object) {
+    std::vector<std::string> keys;
+    if (dom::cross_origin_own_keys(object, /*include_non_enumerable=*/true, keys)) return keys;
+    keys = reflected_own_keys(object, /*include_non_enumerable=*/true);
+    // `own_keys` answers with strings only. The symbols are in the object's
+    // own table, which is a cell's or, for a native function that has none,
+    // the table beside its payload (`own_table`): `Object
+    // .getOwnPropertySymbols`' list, in creation order, after every string key.
+    if (PropertyMap* table = own_table(object, /*create=*/false)) {
+        for (const auto& entry : *table) {
+            JsValue symbol;
+            if (js_symbol_from_key(entry.first, symbol)) keys.push_back(entry.first);
+        }
+    }
+    return keys;
+}
+
+bool js_own_property_is_enumerable(const JsValue& object, const std::string& key) {
+    // `descriptor_for` is the account `Object.getOwnPropertyDescriptor` gives,
+    // so every kind of object this engine has — array, string wrapper,
+    // arguments, typed array, host collection — is described as it is there.
+    const JsValue descriptor = descriptor_for(object, key);
+    if (descriptor.is_undefined()) return false;
+    const JsValue enumerable = descriptor.get_property("enumerable");
+    return enumerable.type == JsType::Boolean && enumerable.bool_val;
+}
 
 // ---------------------------------------------------------------------------
 // Object, Function.prototype, Boolean, Symbol, Reflect

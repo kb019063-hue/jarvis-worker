@@ -126,6 +126,11 @@ struct Realm {
     /// made for the realm still exist then; they do nothing.
     bool alive{true};
     JsIntrinsics* intrinsics{nullptr};
+    /// A weak handle on this realm, for the records a DOM object keeps that
+    /// must not keep a page's script world alive (a `<style>`'s CSSOM sheet
+    /// record: Document::ScriptSheetState::realm). `dom_realm_from_token`
+    /// turns it back into a `Realm*`, or null once the realm is gone.
+    std::shared_ptr<Realm*> token{std::make_shared<Realm*>(this)};
 
     /// The global object when the realm has a window; undefined otherwise.
     JsValue window;
@@ -178,6 +183,20 @@ Realm* find_realm(uint64_t id);
 /// object of some realm?" is the first of them, because a frame's window is a
 /// window and `source` takes any of them (finding 1076).
 std::vector<Realm*> live_realms();
+
+/// A whole CSSOM sheet written back to CSS, by the same writer `rule.cssText`
+/// answers with. What the layout's cascade reads of a sheet a script has
+/// written to, made at the layout's next read and not at every write (Phase
+/// 1107); defined in DomStyleBindings.cpp, where the writer is.
+std::string (*sheet_text_writer())(Realm&, const std::shared_ptr<void>&);
+
+/// The realm a `Realm::token` refers to, or null once that realm has gone.
+inline Realm* dom_realm_from_token(const std::weak_ptr<void>& token) {
+    auto locked = std::static_pointer_cast<Realm*>(token.lock());
+    if (!locked) return nullptr;
+    Realm* realm = *locked;
+    return realm && realm->alive ? realm : nullptr;
+}
 /// The realm whose objects `node` and its tree belong to: the one that made
 /// its script object, else its document's, else the current one.
 Realm& realm_for_node(const Node& node);

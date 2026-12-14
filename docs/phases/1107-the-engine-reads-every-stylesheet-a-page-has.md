@@ -106,29 +106,61 @@ box. The old count of 256 had hidden this: the write went missing only past
 the 256th sheet, and no page but a wide one ever had a 257th.
 
 A record of what the CSSOM made of a `<style>` now sits on the document
-(`Document::ScriptSheetState`): the whole sheet written back to CSS, a
-`disabled` flag, and the element the sheet belongs to. `record_script_sheet`
-(through `touch_sheet`, so every CSSOM write lands there) fills it in;
-`DocumentStyles::build_resolver` reads it in place of `el.text_content()` when
-it is there and skips the element when it says `disabled`. `disabled` is
-written only by the `disabled` setter — a write about *rules* must not clear a
-sheet the page has switched off, which was the first version's defect
-(`offsetWidth 0` where the script saw the sheet applied).
+(`Document::ScriptSheetState`): the CSSOM's own `ParsedSheet`, the realm that
+holds it, a `disabled` flag and the element the sheet belongs to.
+`record_script_sheet` (through `touch_sheet`, so every CSSOM write lands there)
+fills it in; `DocumentStyles::build_resolver` reads it in place of
+`el.text_content()` and skips the element when it says `disabled`.
+
+**A write costs what it writes.** The first version of the record wrote the
+whole sheet back to CSS at every write, and the landing session's 14 December
+return is what that cost: 2,000 `insertRule`s into one sheet took 7.8 s against
+`main`'s 9 ms, and 4,000 took 34 s. So a write now only *names* the sheet and
+the realm; the text is made by `ScriptSheetText` (in `DocumentStyles.cpp`) when
+the layout next reads, once for however many writes reached it, and a record
+already written out at the document's current write count is read without
+being written again. The same trial's rows on this head, one layout read at the
+end:
+
+```text
+                                        main   this head   Chromium 158
+    500 insertRule into one sheet, one read      6        9            3
+  1,000 insertRule into one sheet, one read      5       11            3
+  2,000 insertRule into one sheet, one read      8       21            3
+  4,000 insertRule into one sheet, one read     21       42           13
+  1,000-rule sheet, one width written 1,000×    10       13            3
+  2,000-rule sheet, one width written 1,000×    17       19            4
+  2,000-rule sheet, disabled set/cleared 300×   12       15           10
+  1,000 styles, a rule inserted into each       11       24            8
+```
+
+`main`'s answers on the first four rows are wrong — it does not see the write;
+the mend is what makes them right. The cost is now a write's, not a sheet's:
+linear in the writes, and no quadratic term from the sheet's size. Where a read
+follows every write the cost is the read, as it is on `main`: 500 insertions
+with the layout read after each is 1,267 ms here against `main`'s 3 ms (which
+answers 0, having read nothing), and the landing session's browser figure for
+that row is 78 ms — the sheets are re-parsed per read, which is what reading
+every sheet costs and the same on both.
+
+`disabled` is written only by the `disabled` setter, so a write about *rules*
+cannot switch a sheet on or off — the first version's defect (`offsetWidth 0`
+where the script saw the sheet applied).
 
 The record does not keep its element alive: the owner is a `std::weak_ptr`, so
 a `<style>` a page writes to and then drops is collected with its sheet, and
 the map is reaped for departed elements every 256 writes rather than on every
 write. Keyed by the element pointer, it answers in constant time, and an entry
 whose element has gone is never mistaken for a new element at the same address.
-Both of those are measured, not assumed: a page that writes one rule into each
-of 20,000 styles takes 0.44 s here (0.12 s on `main`, which skips the work),
-and 10,000 `sheet.disabled` writes take 0.17 s against 0.06 s — linear in the
-sheets, and the difference is the serialisation the layout now needs.
 
-`Document` also counts CSSOM writes (`note_style_write`, `style_generation`),
-and `ensure_layout` compares that count as well as the tree version, so a
-layout already built is not handed back after a CSSOM write that left the tree
-alone.
+The record's realm is a weak handle too (`Realm::token`, read back by
+`dom_realm_from_token`): a `<style>` written to by a page that has since gone
+does not keep that page's script world alive. A write from a realm that has
+ended writes nothing, and the record keeps the last word that realm had.
+
+`Document` also counts CSSOM writes (`note_style_write`), and `ensure_layout`
+compares that count as well as the tree version, so a layout already built is
+not handed back after a CSSOM write that left the tree alone.
 
 ### What the mend is measured against
 
@@ -183,9 +215,8 @@ sheets appended, the layout read after each     main    this head
 Reading four times the sheets costs what reading four times the sheets costs;
 the growth past `main` is the parse of the sheets `main` never read. One
 `getComputedStyle` per append is 10 ms at 1,000 sheets on both (11 ms here).
-What this mend adds is proportional to what a script writes, not to the page:
-0.44 s for 20,000 style elements each written to once, against 0.12 s on
-`main`, which does not write the record at all.
+Neither figure is the mend's: the record is made only by a CSSOM write, and a
+write now costs what it writes (see the table above), not the sheet it is in.
 
 ## Still open
 

@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <unordered_map>
 
@@ -300,14 +301,13 @@ public:
     /// that has already been read would be handed back as it was (Phase 1107).
     void mark_layout_clean() {
         m_layout_tree_version = tree_version();
-        m_layout_style_generation = m_style_generation;
+        m_layout_style_writes = m_style_writes;
     }
     void invalidate_layout() {
         m_layout_tree_version = 0;
     }
     /// A CSSOM write landed: the next read of the layout is a new pass.
-    void note_style_write() { ++m_style_generation; }
-    uint64_t style_generation() const { return m_style_generation; }
+    void note_style_write() { ++m_style_writes; }
     /// Runs `m_layout_updater` if attached and the DOM/style tree has mutated
     /// since the last layout pass. No-op on standalone unit-test documents
     /// without a layout updater.
@@ -342,33 +342,54 @@ public:
     /// style element's *text*, so without this it applies the sheet as it was
     /// written and misses every CSSOM write (Phase 1107, finding 1107).
     ///
-    /// `text` is the whole sheet written back to CSS, and `disabled` is whether
-    /// the cascade is to skip it. The `Element*` is the owner, which is what
-    /// the layout's walk has to match it to -- an element pointer, not an
-    /// index, because a sheet that is inserted, removed or moved between two
-    /// layout passes must not be taken for the sheet now in its place. An
-    /// entry is live only while its element is, so a `<style>` that goes away
-    /// leaves nothing behind.
+    /// Nothing is written out here. A write only *notes* the sheet and the
+    /// realm that holds the CSSOM model; the text is made when the layout next
+    /// reads, by `ScriptSheetText` (src/css/DocumentStyles.cpp), once for each
+    /// sheet, however many writes reached it. Writing the whole sheet out on
+    /// every write made 2,000 `insertRule`s into one sheet cost 7.8 s against
+    /// `main`'s 9 ms, which is the cost the landing session asked away.
     struct ScriptSheetState {
-        std::string text;
-        bool disabled{false};
-        /// Weak on purpose: the entry is a note about the element, not a
-        /// reason for it to stay alive. A page that writes a rule into a
-        /// `<style>` and then drops the element must not leave the element --
-        /// and its sheet -- in the document's memory (Phase 1107).
+        /// Weak, so that a record never keeps a `<style>` a page has dropped
+        /// alive. Entries whose element has gone are reaped as writes come in.
         std::weak_ptr<Element> owner;
+        /// The CSSOM's own model of this sheet. It is kept alive by being
+        /// recorded: the layout's next read writes from it, and a sheet a
+        /// script has written to must still be there to be read.
+        std::shared_ptr<void> sheet;
+        /// The realm the model is read by: `rule.cssText` is answered per
+        /// realm. A weak pointer, so a record never keeps a page's script
+        /// world alive; a write from a realm that has ended is not written
+        /// out at all, which is what a realm that has ended can be said to
+        /// have done.
+        std::weak_ptr<void> realm;
+        /// The CSS, made when the layout next reads this sheet; see
+        /// `ScriptSheetText` (src/css/DocumentStyles.cpp).
+        std::string text;
+        /// The document's write count when `text` was made.
+        uint64_t written_at{0};
+        /// Notes that the sheet has changed since it was last written out.
+        bool stale{false};
+        /// Whether the cascade is to skip the sheet. Written only by the
+        /// `disabled` setter -- a write about rules must not switch a sheet
+        /// off or on -- and kept here rather than read from the sheet, so
+        /// that the setter's last word is what the cascade obeys.
+        bool disabled{false};
     };
 
-    /// Records what a script has made of a `<style>`'s sheet. Called by every
-    /// CSSOM write and by `sheet.disabled`. Replaces the entry for the owner,
-    /// and drops the entries whose element has since gone, so that the map is
-    /// the size of the styles that are still live rather than of every style a
-    /// page ever wrote to.
-    void set_script_sheet_state(const std::shared_ptr<Element>& owner, std::string text, bool disabled);
+    /// Records that a script has made this `<style>`'s sheet `sheet`. Called by
+    /// every CSSOM write and by `sheet.disabled`, which is all a write does
+    /// here: the text is made when the layout next reads. `disabled`, when
+    /// given, is the setter's own word; every other write keeps what is
+    /// recorded, so a rule write cannot switch a sheet on or off.
+    void record_script_sheet(const std::shared_ptr<Element>& owner, std::shared_ptr<void> sheet,
+                             std::weak_ptr<void> realm, std::optional<bool> disabled);
     /// What the CSSOM made of this element's sheet, or null when no script has
-    /// written to it. Answers null for an entry whose element has gone, so a
-    /// new element at a recycled address is never taken for it.
+    /// written to it — or when the entry's sheet or document has gone.
+    ScriptSheetState* script_sheet_state_of(const Element* owner);
     const ScriptSheetState* script_sheet_state_of(const Element* owner) const;
+    /// The write count a record is written out at: `note_style_write` moves it
+    /// on, and a record noted at the current count is up to date.
+    uint64_t style_write_count() const { return m_style_writes; }
 
     // --- Per-document subresource caches (CSS & images) ------------------------
     StyleSheetCache& stylesheet_cache();
@@ -432,10 +453,10 @@ private:
     float m_scroll_y{0.0f};
     LayoutUpdater m_layout_updater;
     uint64_t m_layout_tree_version{0};
-    /// The style generation the last layout pass was built at, and the
+    /// The CSSOM write count the last layout pass was built at, and the
     /// document's own count of CSSOM writes; see `note_style_write`.
-    uint64_t m_layout_style_generation{0};
-    uint64_t m_style_generation{0};
+    uint64_t m_layout_style_writes{0};
+    uint64_t m_style_writes{0};
     bool m_in_layout_update{false};
 
     /// The stylesheets a script built and the document adopted, in order
@@ -449,6 +470,8 @@ private:
     /// that a layout pass's walk finds it in constant time; a write loop over
     /// thousands of sheets was quadratic against a vector (Phase 1107).
     std::unordered_map<const Element*, ScriptSheetState> m_script_sheet_states;
+    /// Writes since the last reap of the departed styles; see
+    /// `Document::record_script_sheet`.
     std::size_t m_script_sheet_writes{0};
 
     std::unique_ptr<StyleSheetCache> m_stylesheet_cache;

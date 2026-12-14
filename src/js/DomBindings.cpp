@@ -899,6 +899,10 @@ Realm& realm_of(JsIntrinsics& intrinsics) {
     table.live[raw->id] = raw;
     table.all.push_back(std::move(realm));
     intrinsics.dom_realm = raw;
+    // The realm of this record is the script world it was made in, and it can
+    // let go of it: `dom_realm_token` is the weak reference a DOM record keeps
+    // (Document::ScriptSheetState::realm).
+    intrinsics.dom_realm_token = raw->token;
     if (!JsObject::trace_dom_node) {
         JsObject::trace_dom_node = &trace_wrapper;
         JsObject::release_dom_node = &release_wrapper;

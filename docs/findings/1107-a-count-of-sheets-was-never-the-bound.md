@@ -81,8 +81,8 @@ all, which is why no test had caught it and why reading every sheet is what
 found it.
 
 The fix is a record of the CSSOM's sheet per owning element
-(`Document::ScriptSheetState`), written by every CSSOM write and read by
-`DocumentStyles::build_resolver` in place of the element's text. Three things
+(`Document::ScriptSheetState`), made by every CSSOM write and read by
+`DocumentStyles::build_resolver` in place of the element's text. Four things
 about it are the lesson:
 
 - **The record's `disabled` must come from the setter that means it.** The
@@ -102,6 +102,15 @@ about it are the lesson:
   by walking a vector, and sweeping that vector on every write, made 20,000
   writes take 16 s; a hash keyed by the element pointer and a sweep every 256th
   write make it 0.44 s.
+- **A record must not be made eagerly.** The next version wrote the whole sheet
+  back to CSS at every write, and the landing session's trial of it (14
+  December) found 2,000 `insertRule`s into one sheet taking 7.8 s where `main`
+  takes 9 ms and Chromium 3. A write that changes one rule must not cost the
+  sheet: the record now names the sheet and the realm, and the text is made
+  once, when the layout next reads, and only if a write has reached it since.
+  On this head the same four rows are 9, 11, 21 and 42 ms against `main`'s 6,
+  5, 8 and 21 (Chromium 3, 3, 3 and 13) — the mend is linear in the writes, and
+  the sheet's size does not enter.
 
 The layout also had to stop handing back a layout it had already built.
 `ensure_layout` compared the tree version only, and a CSSOM write leaves the
@@ -118,7 +127,7 @@ both.
   128) are separate bounds on separate things and are untouched; they are what
   bounds a document's fetching now that the cascade's count does not.
 
-## The lesson this pull request earned three times
+## The lesson this pull request earned four times
 
 A bound has to measure the thing that costs, and it has to be *per item*, not
 per document, or it becomes a way for one item to deny the others — and a
@@ -127,4 +136,7 @@ copy of it that owns it. The first
 attempt here fixed the count's blindness (sheets are cheap, text is what is
 parsed) and introduced the opposite defect (one sheet's text denies the next
 sheet). The trial found it in 8 readings because it asked the boundary
-question directly instead of the middle of the page.
+question directly instead of the middle of the page. And the cost of a record
+is the cost of the change that makes it, not of what it records: writing a
+sheet out at every write made a cheap edit expensive, which is the same mistake
+as the byte budget, one layer down.

@@ -4,6 +4,7 @@
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/ProcessingInstruction.hpp"
 #include "litebird/dom/TreeWalk.hpp"
+#include "litebird/js/DomBindings.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/UrlParser.hpp"
 #include "litebird/render/FontRenderer.hpp"
@@ -760,6 +761,41 @@ void DocumentStyles::untag_sheet_url(
     origin_out = found;
 }
 
+namespace {
+
+/// A `<style>`'s sheet as the CSSOM has left it, in CSS, for the layout's
+/// cascade. `Document::ScriptSheetState` records the sheet and the realm that
+/// holds it, and nothing more; this is what turns that into text, once, at the
+/// layout's next read of it. A write therefore costs what it writes, not the
+/// whole sheet it was made in, and 2,000 `insertRule`s into one sheet followed
+/// by a read cost one sheet's writing out (Phase 1107, the landing session's
+/// return of 14 December).
+///
+/// The text is made by `sheet_css_text` (src/js/DomStyleBindings.cpp), the same
+/// writer `rule.cssText` answers with, so the layout and `cssRules` cannot
+/// disagree about what a rule says. A realm that has ended writes nothing --
+/// its rules' text is its own -- and the record is left as the write before it
+/// left it, which is the last word that realm had.
+class ScriptSheetText {
+public:
+    /// `state`'s text, written out if a write has reached it since the last
+    /// time. The owner is not read: the entry is the document's.
+    std::string text(Document::ScriptSheetState& state, uint64_t writes) {
+        if (!state.sheet) return std::string();
+        if (state.written_at == writes && !state.stale) return state.text;
+        if (state.stale) {
+            if (litebird::dom::Realm* realm = litebird::dom::dom_realm_from_token(state.realm)) {
+                state.text = litebird::dom::sheet_text_writer()(*realm, state.sheet);
+            }
+            state.stale = false;
+        }
+        state.written_at = writes;
+        return state.text;
+    }
+};
+
+} // namespace
+
 StyleResolver DocumentStyles::build_resolver(
     const Document& doc,
     StyleSheetCache* cache,
@@ -771,6 +807,8 @@ StyleResolver DocumentStyles::build_resolver(
 
     const ResourceRequestContext base_ctx = request_context(doc, RequestMode::NoCors, false);
     const std::string doc_policy = base_ctx.referrer_policy;
+    ScriptSheetText script_text;
+    const uint64_t writes = doc.style_write_count();
     std::size_t sheet_count = 0;
     std::size_t font_face_count = 0;
 
@@ -840,14 +878,16 @@ StyleResolver DocumentStyles::build_resolver(
             // element's own until then, and reading only the text is what made
             // the painted box disagree with `getComputedStyle` about every
             // CSSOM write (Phase 1107, finding 1107).
-            const Document::ScriptSheetState* script_state = doc.script_sheet_state_of(&el);
+            Document::ScriptSheetState* script_state =
+                const_cast<Document&>(doc).script_sheet_state_of(&el);
             if (script_state && script_state->disabled) return true;
             if (el.has_attribute("disabled")) return true;
             if (!is_css_type_attr(el.get_attribute("type"))) return true;
             std::string wrapped_media;
             if (!media_matches_or_needs_wrapper(el.get_attribute("media"), wrapped_media)) return true;
 
-            std::string css_text = script_state ? script_state->text : el.text_content();
+            std::string css_text = script_state ? script_text.text(*script_state, writes)
+                                                : el.text_content();
             std::unordered_set<std::string> visited;
             const SheetOrigin origin{base_ctx.base_url, base_ctx.document_url, doc_policy, /*is_external=*/false};
             std::vector<SheetChunk> chunks;

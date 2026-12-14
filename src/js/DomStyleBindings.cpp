@@ -6420,6 +6420,8 @@ void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sh
 void record_script_sheet(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet,
                          const std::optional<bool>& disabled = std::nullopt);
 
+
+
 void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
     if (sheet) ++sheet->generation;
     ++s_style_generation;
@@ -13408,14 +13410,14 @@ void record_script_sheet(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet
     if (!owner) return;
     std::shared_ptr<Document> doc = owner->owner_document();
     if (!doc) return;
-    // The `disabled` a write did not speak about is the one already recorded.
-    bool is_disabled = false;
-    if (disabled) {
-        is_disabled = *disabled;
-    } else if (const Document::ScriptSheetState* state = doc->script_sheet_state_of(owner.get())) {
-        is_disabled = state->disabled;
-    }
-    doc->set_script_sheet_state(owner, sheet_css_text(realm, sheet), is_disabled);
+    // A write costs what it writes, whatever the size of the sheet: nothing is
+    // written out here. The record names the sheet and the realm that holds its
+    // model, and `ScriptSheetText` (src/css/DocumentStyles.cpp) makes the text
+    // when the layout next reads -- once, for however many writes reached it.
+    // Writing the sheet out at every write made 2,000 `insertRule`s into one
+    // sheet take 7.8 s against `main`'s 9 ms (the landing session's trial of
+    // the head before this one, 14 December).
+    doc->record_script_sheet(owner, sheet, realm.token, disabled);
     // A CSSOM write changes what the cascade says without touching the tree, so
     // a layout already read must not be handed back as it was.
     doc->note_style_write();
@@ -14107,8 +14109,11 @@ void setup_style_sheet(Iface& I) {
             SheetState& state = this_state<SheetState>("CSSStyleSheet");
             state.disabled = value.is_truthy();
             state.set_applied(!state.disabled);
-            touch_sheet(state.sheet);
+            // The setter's word is the record's, so it is said once, and not
+            // through `touch_sheet`, whose other callers speak about rules and
+            // must leave `disabled` as the setter left it.
             record_script_sheet(realm, state.sheet, state.disabled);
+            touch_sheet(state.sheet);
         });
     I.getter("title", [](Realm&) {
         this_state<SheetState>("CSSStyleSheet");
@@ -14203,6 +14208,12 @@ JsValue make_style(Realm& realm, Element& element, bool computed, std::string_vi
 }
 
 } // namespace
+
+std::string written_sheet_text(Realm& realm, const std::shared_ptr<void>& sheet) {
+    return sheet_css_text(realm, std::static_pointer_cast<ParsedSheet>(sheet));
+}
+
+std::string (*sheet_text_writer())(Realm&, const std::shared_ptr<void>&) { return &written_sheet_text; }
 
 void note_style_media_attribute_changed(Realm& realm, Element& element) {
     // A removed element no longer owns its old sheet. In particular, do not

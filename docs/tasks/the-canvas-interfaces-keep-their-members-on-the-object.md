@@ -34,6 +34,17 @@ mended, zero LOST, and a 721-answer namespace neighbour with all answers equal.
 Unloaded SVG image sources now retain null, and foreign img/canvas names are
 rejected before authored conversion. Other members/raster sampling are unchanged.
 
+**Gradient factories in Phase 1117**
+([phase](../phases/1117-both-contexts-make-gradients.md),
+[finding](../findings/1117-gradient-factories-were-captured-instance-methods.md))
+moves createLinearGradient/createRadialGradient/createConicGradient to both
+branded context prototypes, with required finite-double conversion, radial
+range checks, relevant-realm return identity and bounded large-angle narrowing.
+The independent 929-answer page mends 502 with zero LOST; the original wider
+752-answer gradient page mends 248 with zero LOST. Actual PNGs mend 4800 pixels
+with zero LOST and unchanged instance-door controls. Renderer sampling and
+other interface members are not changed; full acceptance is in the phase.
+
 **Still open:** all other context/canvas/Path2D/worker/broadcast/shared-worker
 interface members, unsupported pattern source kinds (including video/loaded SVG image),
 general pattern-taint handling, singular/noninvertible and non-repeating sampling

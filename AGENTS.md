@@ -937,7 +937,7 @@ was when the last watch ended.
 | | | | |
 | **A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it** ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
 | | | | |
-| **A table box's `height` is not laid out: an empty table with `height: 10px` is `0px` high, and one with a line is `10px` where Chromium has `20px`** ([task](docs/tasks/990-a-table-box-takes-no-height.md)) | | | |
+| ~~**A table box's `height` is not laid out: an empty table with `height: 10px` is `0px` high, and one with a line is `10px` where Chromium has `20px`**~~ **Done in Phase 1113** ([phase](docs/phases/1113-a-table-boxs-height-is-a-minimum-over-its-rows.md), the row struck by [#1113](https://github.com/kb019063-hue/jarvis-worker/pull/1113)) ([task](docs/tasks/990-a-table-box-takes-no-height.md)) | | | |
 | | | | |
 | **`font: inherit` on a `button` is not applied by the layout: the user-agent font stays** ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
 | | | | |

@@ -37,6 +37,19 @@ float scaled_border(float value, float scale) {
     return (scale == 1.0f) ? value : std::ceil(value * scale);
 }
 
+/// A width the intrinsic sizes can read as a length. A percentage is not one:
+/// CSS Intrinsic and Extrinsic Sizing 3 §4.1 has a percentage width treated as
+/// `auto` while a min-content or max-content size is computed, because the
+/// containing block it is a share of is not known yet. `resolve_percentages`
+/// has already turned the percentage into pixels against the width the box
+/// was last laid out in, so `width_percent` is what still says where the
+/// number came from. Chromium 158 gives a flex item holding `<div style="
+/// width:100%">x</div>host` a max-content width of 38.53px (the word), where
+/// the resolved 300px made the item 300px wide.
+bool definite_width(const ComputedStyle& style) {
+    return style.width >= 0.0f && style.width_percent == kNoPercent;
+}
+
 /// Reads the *style* rather than the laid-out dimensions: the table algorithm
 /// needs cell spacing before the cells have been laid out, and in a collapsed
 /// table each cell only owns half of a shared border.
@@ -396,6 +409,16 @@ void LayoutBox::band_at(const std::vector<FloatBand>& bands, float y, float& lef
     }
 }
 
+// Whether `box` stacks its items in one column, so that its intrinsic inline
+// size is the widest item's: a grid container (CSS Grid 1 §11.1) and a column
+// flex container (CSS Flexbox 1 §9.9.1).
+static bool items_in_column(const LayoutBox& box) {
+    if (box.box_type == BoxType::GridNode) return true;
+    if (box.box_type != BoxType::FlexNode) return false;
+    const ComputedStyle& s = *box.style;
+    return s.flex_direction != FlexDirection::Row && s.flex_direction != FlexDirection::RowReverse;
+}
+
 float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
     if (stack_is_exhausted()) return fallback;
     const ComputedStyle& bs = *box.style;
@@ -418,7 +441,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         if (bs.min_width >= 0) outer = std::max(outer, bs.min_width + adjustment);
         return std::max(edges, outer);
     };
-    if (bs.width >= 0.0f) {
+    if (definite_width(bs)) {
         return constrained_outer_width(bs.width + adjustment) +
                box.dimensions.margin.left + box.dimensions.margin.right;
     }
@@ -438,8 +461,8 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         std::size_t count = 0;
         for (const auto& child : box.children) {
             if (!child || child->style->is_out_of_flow()) continue;
-            const float base = child->style->width >= 0.0f ? max_content_width(*child, 0.0f)
-                                                           : min_content_width(*child, 0.0f);
+            const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
+                                                             : min_content_width(*child, 0.0f);
             const float item = base + child->style->margin.left + child->style->margin.right;
             total += item;
             largest = std::max(largest, item);
@@ -449,8 +472,40 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         return constrained_outer_width((wraps ? largest : total) + edges);
     }
 
+    // A grid container and a column flex container put each item in a cell of
+    // its own: the floor is the widest item's, where the walk below would add
+    // inline-level items up as a line (CSS Grid 1 §11.1, CSS Flexbox 1
+    // §9.9.1). `float` has no effect on a grid item or on a flex item (CSS
+    // Grid 1 §4, CSS Flexbox 1 §4), so a floated child is an item as well and
+    // not a float on a line.
+    if (items_in_column(box)) {
+        float widest = 0.0f;
+        for (const auto& child : box.children) {
+            if (!child || child->style->is_out_of_flow()) continue;
+            const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
+                                                             : min_content_width(*child, 0.0f);
+            widest = std::max(widest, base + child->style->margin.left + child->style->margin.right);
+        }
+        return constrained_outer_width(widest + edges);
+    }
+
     float widest = 0.0f;
     bool has_inline_text = false;
+
+    // A float of a set width is read from its style, for `min_content_width`
+    // adds the margins of its laid-out dimensions and a second pass over a
+    // laid-out tree would count them twice.
+    auto float_floor = [](const LayoutBox& floated) {
+        const ComputedStyle& fs = *floated.style;
+        const float margins = fs.margin.left + fs.margin.right;
+        if (!definite_width(fs)) return min_content_width(floated, 0.0f) + margins;
+        const float edges = horizontal_spacing(floated);
+        const float adjustment = fs.box_sizing == BoxSizing::BorderBox ? 0.0f : edges;
+        float outer = fs.width + adjustment;
+        if (fs.max_width >= 0) outer = std::min(outer, fs.max_width + adjustment);
+        if (fs.min_width >= 0) outer = std::max(outer, fs.min_width + adjustment);
+        return std::max(edges, outer) + margins;
+    };
 
     // Inline content wraps at word boundaries, so the floor is the widest word.
     // Out-of-flow children contribute nothing to intrinsic sizes; an atomic
@@ -464,8 +519,8 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
             widest = std::max(widest, longest_word_width(child->text, *child->style));
         } else if (child->style->is_inline_block() || child->box_type == BoxType::ImageNode) {
             has_inline_text = true;
-            const float base = child->style->width >= 0.0f ? max_content_width(*child, 0.0f)
-                                                           : min_content_width(*child, 0.0f);
+            const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
+                                                             : min_content_width(*child, 0.0f);
             widest = std::max(widest, base + child->style->margin.left + child->style->margin.right);
         } else if (!child->style->is_block_level()) {
             has_inline_text = true;
@@ -474,10 +529,34 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
     }
 
     if (!has_inline_text) {
+        // A float is on the line box that is current when it comes (CSS 2.1
+        // §9.5.1), so it raises the floor of that line: the last line of the
+        // run of inline content before it, or the next line this box makes.
+        // Chromium 158 gives `<div style="float:left">host<i style="float:
+        // left;width:40px;margin-left:7px"></i></div>` in a 30px box a width
+        // of 85.53px, the float beside the word, where the word alone is
+        // 38.53px.
+        float pending_floats = 0.0f;   // on the next line this box makes
+        float run_line = 0.0f;         // the line of the content before, with the floats on it
+        bool after_run = false;        // a run of inline content precedes
         for (const auto& child : box.children) {
             if (!child || child->style->is_out_of_flow()) continue;
-            widest = std::max(widest, min_content_width(*child, 0.0f));
+            if (child->style->is_floated()) {
+                const float width = float_floor(*child);
+                if (after_run) {
+                    run_line += width;
+                    widest = std::max(widest, run_line);
+                } else {
+                    pending_floats += width;
+                }
+                continue;
+            }
+            run_line = pending_floats + min_content_width(*child, 0.0f);
+            widest = std::max(widest, run_line);
+            pending_floats = 0.0f;
+            after_run = (child->box_type == BoxType::AnonymousBlock);
         }
+        widest = std::max(widest, pending_floats);
     }
 
     if (widest <= 0.0f) widest = fallback;
@@ -596,7 +675,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
     if (box.box_type == BoxType::ImageNode) {
         float content = box.image ? static_cast<float>(box.image->width)
                                   : box.dimensions.content.width;
-        if (bs.width >= 0.0f) {
+        if (definite_width(bs)) {
             content = (bs.box_sizing == BoxSizing::BorderBox)
                           ? std::max(0.0f, bs.width - edges)
                           : bs.width;
@@ -604,7 +683,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
         return constrained_outer_width(content + edges);
     }
 
-    if (bs.width >= 0.0f) {
+    if (definite_width(bs)) {
         return constrained_outer_width(bs.width + adjustment);
     }
 
@@ -625,8 +704,47 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
         return constrained_outer_width(total + edges);
     }
 
+    // A grid container and a column flex container put each item in a cell of
+    // its own: the preferred width is the widest item's, where the walk below
+    // would add inline-level items up as a line (CSS Grid 1 §11.1, CSS Flexbox
+    // 1 §9.9.1). `float` has no effect on a grid item or on a flex item (CSS
+    // Grid 1 §4, CSS Flexbox 1 §4), so a floated child is an item as well and
+    // not a float on a line. Chromium 158 gives a `display: grid` host with a
+    // `::before` of `display: block; float: left; width: 40px` in a flex
+    // container a width of 46px, the item and the host's padding and border,
+    // where the float beside the first item made it 55.63px; and one with an
+    // `inline-block` `::before` of `width: 18px; margin: 3px` 30px, where the
+    // item beside the first item made it 40px.
+    if (items_in_column(box)) {
+        float widest = 0.0f;
+        for (const auto& child : box.children) {
+            if (!child || child->style->is_out_of_flow()) continue;
+            widest = std::max(widest, max_content_width(*child, 0.0f) +
+                                       child->style->margin.left + child->style->margin.right);
+        }
+        return constrained_outer_width(widest + edges);
+    }
+
     std::function<void(const LayoutBox&)> append_inline;
     std::function<void(const LayoutBox&)> measure_children;
+
+    // A float is on the line box that is current when it comes (CSS 2.1
+    // §9.5.1), and the preferred width of that line counts it. Chromium 158
+    // lays `<div style="display:inline-block">host<i style="float:left;
+    // width:40px;margin-left:7px"></i></div>` out 85.53px wide, the text
+    // beside the float. The tree has a float beside the run of inline content
+    // and not inside it, so the line it is on is the last line of a run that
+    // precedes it, the line being measured when this box's own inline content
+    // is, and the next line this box makes otherwise. A float inside an
+    // inline box is not counted: the layout does not place it either.
+    float leading_floats = 0.0f;   // on the next line this box makes
+    float run_line = 0.0f;         // the last line of the run before, with the floats on it
+    bool after_run = false;        // a run of inline content precedes
+    auto float_width = [](const LayoutBox& floated) {
+        return max_content_width(floated, 0.0f) +
+               floated.style->margin.left + floated.style->margin.right;
+    };
+
     append_inline = [&](const LayoutBox& child) {
         if (child.style->is_out_of_flow() || child.style->is_floated()) return;
         if (child.box_type == BoxType::TextNode) {
@@ -651,26 +769,55 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
         const float border_left = scaled_border(border.left, child.border_scale);
         const float border_right = scaled_border(border.right, child.border_scale);
         add_atomic_width(child_style.margin.left + child_style.padding.left + border_left);
+        // The line a float of this box is on is not changed by what an inline
+        // box holds, so the place of the floats is kept across the walk.
+        const bool kept_after_run = after_run;
+        const float kept_run_line = run_line;
+        const float kept_leading_floats = leading_floats;
         measure_children(child);
+        after_run = kept_after_run;
+        run_line = kept_run_line;
+        leading_floats = kept_leading_floats;
         add_atomic_width(child_style.padding.right + border_right + child_style.margin.right);
     };
     measure_children = [&](const LayoutBox& container) {
+        const bool inline_box = container.box_type == BoxType::InlineNode;
         for (const auto& child : container.children) {
-            if (!child || child->style->is_out_of_flow() || child->style->is_floated()) continue;
-            if (child->style->is_block_level() && !child->style->is_inline_block()) {
-                finish_line();
-                widest_line = std::max(
-                    widest_line,
-                    max_content_width(*child, 0.0f) +
-                        child->style->margin.left + child->style->margin.right);
+            if (!child || child->style->is_out_of_flow()) continue;
+            if (child->style->is_floated()) {
+                if (inline_box) continue;
+                const float width = float_width(*child);
+                if (line_has_content) {
+                    line_width += width;
+                } else if (after_run) {
+                    run_line += width;
+                    widest_line = std::max(widest_line, run_line);
+                } else {
+                    leading_floats += width;
+                }
                 continue;
             }
+            if (child->style->is_block_level() && !child->style->is_inline_block()) {
+                finish_line();
+                run_line = leading_floats + max_content_width(*child, 0.0f) +
+                           child->style->margin.left + child->style->margin.right;
+                widest_line = std::max(widest_line, run_line);
+                leading_floats = 0.0f;
+                after_run = (child->box_type == BoxType::AnonymousBlock);
+                continue;
+            }
+            if (leading_floats > 0.0f) {
+                line_width += leading_floats;
+                leading_floats = 0.0f;
+            }
+            after_run = false;
             append_inline(*child);
         }
     };
 
     measure_children(box);
     finish_line();
+    widest_line = std::max(widest_line, leading_floats);
     return constrained_outer_width(widest_line + edges);
 }
 
@@ -691,16 +838,16 @@ void LayoutBox::layout_float(float containing_width) {
     }
 
     // CSS 2.1 §10.3.5 shrink-to-fit is the same clamp used by `fit-content`:
-    // min(max-content, max(min-content, available)).
+    // min(max-content, max(min-content, available)). A float with nothing in
+    // it is as wide as nothing: Chromium 158 lays `<i style="float:left;
+    // height:10px"></i>` out 0px wide, where this gave it up to 120px of the
+    // containing block and so covered the line it was on.
     const float horizontal = s.margin.left + s.margin.right + h_pb;
     const float min_content = std::max(
         0.0f, min_content_width(*this, 0.0f) - h_pb);
-    float max_content = std::max(
+    const float max_content = std::max(
         min_content, max_content_width(*this, 0.0f) - h_pb);
     const float available_content = std::max(0.0f, available - h_pb);
-    if (max_content <= 0.0f) {
-        max_content = std::min(available_content, 120.0f);
-    }
     const float content_width =
         std::min(max_content, std::max(min_content, available_content));
     layout_block(content_width + horizontal);
@@ -1066,6 +1213,59 @@ void LayoutBox::layout_table(float containing_width) {
         }
     }
 
+    }
+
+    // 3b. CSS 2.1 §17.5.2.2: a table whose width is `auto` is as wide as the
+    //     columns' max-content widths when that fits in the containing block,
+    //     and never narrower than their min-content widths. Without this the
+    //     table stopped at the widest word, so a cell's own line did not fit
+    //     in the cell: `host` and an inline-block after it were laid out on
+    //     two lines where Chromium 158 keeps one.
+    //
+    //     The room between the two is shared out in proportion to the room
+    //     each column has, so every column reaches its maximum width exactly
+    //     when the table does. A table with a specified width is left to
+    //     step 4, which divides its surplus evenly.
+    if (s.table_layout != TableLayout::Fixed && s.width < 0.0f && column_count > 0) {
+        std::vector<float> column_max(column_count, 0.0f);
+        for (const auto& entry : placed) {
+            const auto& cell = entry.box;
+            const ComputedStyle& cs = *cell->style;
+            const float cell_spacing = horizontal_spacing(*cell) + cs.margin.left + cs.margin.right;
+            const float requirement = (cs.width >= 0.0f)
+                                          ? cs.width + cell_spacing
+                                          : max_content_width(*cell, 0.0f) +
+                                                cs.margin.left + cs.margin.right;
+            if (entry.colspan == 1) {
+                column_max[entry.col] = std::max(column_max[entry.col], requirement);
+            } else {
+                float span_have = 0.0f;
+                for (std::size_t c = entry.col; c < entry.col + entry.colspan && c < column_count; ++c) {
+                    span_have += column_max[c];
+                }
+                span_have += spacing_x * static_cast<float>(entry.colspan - 1);
+                if (requirement > span_have) {
+                    const float extra = (requirement - span_have) / static_cast<float>(entry.colspan);
+                    for (std::size_t c = entry.col; c < entry.col + entry.colspan && c < column_count; ++c) {
+                        column_max[c] += extra;
+                    }
+                }
+            }
+        }
+        float min_total = spacing_x * static_cast<float>(column_count + 1);
+        float growth = 0.0f;
+        for (std::size_t c = 0; c < column_count; ++c) {
+            column_max[c] = std::max(column_max[c], column_widths[c]);
+            min_total += column_widths[c];
+            growth += column_max[c] - column_widths[c];
+        }
+        if (growth > 0.0f) {
+            const float available = std::max(0.0f, containing_width - h_pb);
+            const float extra = std::max(0.0f, std::min(min_total + growth, available) - min_total);
+            for (std::size_t c = 0; c < column_count; ++c) {
+                column_widths[c] += extra * (column_max[c] - column_widths[c]) / growth;
+            }
+        }
     }
 
     auto grid_width = [&]() {

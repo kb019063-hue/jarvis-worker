@@ -2825,7 +2825,12 @@ bool canonical_easing_function(const std::string& text, std::string& out) {
             return false;
         }
         if (position == "jump-none" && value != 0 && value < 2) return false;
-        out = "steps(" + count + (position == "end" ? "" : ", " + position) + ")";
+        // `jump-end` is the default under its other name `end` and is written
+        // as nothing; `jump-start` keeps the name it was written with here,
+        // on the specified side (both references answer `steps(2)` for
+        // `steps(2, jump-end)` and `steps(2, jump-start)` unchanged, Phase
+        // 1065).
+        out = "steps(" + count + (position == "end" || position == "jump-end" ? "" : ", " + position) + ")";
         return true;
     }
     if (is_function_value(lower, "linear")) {
@@ -2998,7 +3003,12 @@ bool single_transition_parts(const std::string& text, std::string& prop, std::st
         }
         if (!prop_seen && is_css_ident_token(pl)) {
             // An escaped identifier keeps its source (Phase 993).
-            prop = trim(part).find('\\') != std::string::npos ? trim(part) : pl;
+            // A custom property's name is case-sensitive (CSS Variables 1
+            // §2); every other property name is written in lower case, which
+            // is what both references answer (Phase 1065).
+            const std::string written = trim(part);
+            const bool custom = written.size() > 2 && written[0] == '-' && written[1] == '-';
+            prop = (custom || written.find('\\') != std::string::npos) ? written : pl;
             prop_seen = true;
             continue;
         }
@@ -3170,11 +3180,23 @@ bool normalize_ident_list(const std::string& text, std::string& out, bool allow_
             }
         }
         const bool keyword = lower == "none" || (allow_all && lower == "all");
+        // In `transition-property` -- the one list that takes `all` --
+        // `none` is a `<single-transition-property>` of its own and not an
+        // entry of a list (CSS Transitions 1 §2.1): `none, all` is not a
+        // value, and both references refuse it. In `animation-name`, the one
+        // list that takes strings, `none` is an ordinary entry and a list of
+        // them is a value (CSS Animations 1 §3), which is why this asks
+        // `allow_all` and not the name (Phase 1065).
+        if (allow_all && !allow_string && lower == "none" && items.size() != 1) return false;
         if (!keyword && !is_css_ident_token(lower)) return false;
         if (!out_text.empty()) out_text += ", ";
         // An escaped identifier keeps its source (Phase 993); a keyframes name
-        // keeps its case; a property name does not.
-        out_text += (preserve_case || trimmed_item.find('\\') != std::string::npos) ? trimmed_item : lower;
+        // keeps its case; a property name does not -- except a custom
+        // property's, whose name is case-sensitive (CSS Variables 1 §2, and
+        // both references answer `--XyZ` for `--XyZ`, Phase 1065).
+        const bool custom = trimmed_item.size() > 2 && trimmed_item[0] == '-' && trimmed_item[1] == '-';
+        out_text += (preserve_case || custom || trimmed_item.find('\\') != std::string::npos) ? trimmed_item
+                                                                                             : lower;
     }
     out = out_text;
     return true;
@@ -3210,6 +3232,118 @@ bool normalize_time_list(const std::string& text, std::string& out, bool non_neg
     }
     out = out_text;
     return true;
+}
+
+// One computed time (CSS Transitions 1 §2.2): the milliseconds are the seconds
+// the value means, so `1500ms` computes to `1.5s` and `1.500s` to `1.5s`.
+// CSSOM's computed time is always written in seconds -- Chromium 158 and
+// jsdom 31.0.0 agree on the page that asked (Phase 1065) -- while the
+// *specified* value keeps the unit it was written with, which is why this is
+// not `normalize_css_time`.
+bool computed_css_time(const std::string& text, std::string& out) {
+    const std::string lower = ascii_lower(trim(text));
+    std::size_t at = 0;
+    double number = 0;
+    if (!parse_css_number(lower, at, number)) {
+        // A `calc()` over times is a time, and it computes to the one time it
+        // means: `calc(1s + 500ms)` is `1.5s` in both references (Phase
+        // 1065). Only a calculation with nothing left to resolve this way --
+        // one over `em` or a percentage, which needs a font size or a basis
+        // the read does not have -- keeps its text.
+        std::string evaluated;
+        if (!normalize_math_value(lower, evaluated, true)) return false;
+        // A calculation whose terms all fold to one time is that time; one
+        // that keeps a relative term (`calc(1s + 1em)`) is not this reader's
+        // to answer, and keeps its text.
+        if (!is_function_value(ascii_lower(evaluated), "calc")) return false;
+        return computed_css_time(trim(inner_function_args(evaluated)), out);
+    }
+    const std::string unit = lower.substr(at);
+    double seconds = 0;
+    if (unit == "s") seconds = number;
+    else if (unit == "ms") seconds = number / 1000.0;
+    else return false;
+    out = format_number(seconds) + "s";
+    return true;
+}
+
+// A comma list of computed times. A value that is not a list of times -- a
+// `calc()` still holding a percentage, say -- is answered as it stands.
+std::string computed_time_list(const std::string& text) {
+    const auto items = split_top_level_commas(text);
+    if (items.empty()) return text;
+    std::string joined;
+    for (const auto& item : items) {
+        std::string one;
+        if (!computed_css_time(item, one)) return text;
+        if (!joined.empty()) joined += ", ";
+        joined += one;
+    }
+    return joined;
+}
+
+// One computed `<easing-function>` (CSS Easing Functions 1 §4, §6 to §8): the
+// number arguments read as numbers (`.5` is `0.5`), `step-start` is the
+// `steps(1, start)` it means and `step-end` the `steps(1)` it means, and
+// `linear()` gets a percentage input for every stop that has none. Chromium
+// 158 and jsdom 31.0.0 agree on each of these on the page that asked (Phase
+// 1065). The `steps()` *position* keeps the keyword it was written with
+// (`steps(2, jump-start)` stays), and a value this does not recognise is
+// answered as it stands.
+std::string computed_easing_function(const std::string& text) {
+    const std::string trimmed = trim(text);
+    const std::string lower = ascii_lower(trimmed);
+    if (lower == "step-start") return "steps(1, start)";
+    if (lower == "step-end") return "steps(1)";
+    if (is_function_value(lower, "cubic-bezier")) {
+        const auto parts = split_top_level_commas(inner_function_args(trimmed));
+        if (parts.size() != 4) return trimmed;
+        std::string joined;
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            std::string number;
+            if (!normalize_number_token(trim(parts[i]), number)) return trimmed;
+            if (i) joined += ", ";
+            joined += number;
+        }
+        return "cubic-bezier(" + joined + ")";
+    }
+    if (is_function_value(lower, "steps")) {
+        const auto parts = split_top_level_commas(inner_function_args(trimmed));
+        if (parts.empty() || parts.size() > 2) return trimmed;
+        std::string count;
+        if (!normalize_number_token(trim(parts[0]), count)) return trimmed;
+        if (parts.size() == 1) return "steps(" + count + ")";
+        const std::string position = ascii_lower(trim(parts[1]));
+        // `jump-end` is `end` under its other name, and a position that means
+        // the default is written as nothing; every other keyword keeps the
+        // name it was written with, `jump-start` included (both references
+        // answer `steps(2, jump-start)` for `steps(2, jump-start)`, Phase
+        // 1065).
+        if (position == "end" || position == "jump-end") return "steps(" + count + ")";
+        return "steps(" + count + ", " + position + ")";
+    }
+    if (is_function_value(lower, "linear")) {
+        const auto parts = split_top_level_commas(inner_function_args(trimmed));
+        if (parts.empty()) return trimmed;
+        std::string joined;
+        for (const auto& part : parts) {
+            const std::vector<std::string> words = split_components(part);
+            if (words.empty() || words.size() > 2) return trimmed;
+            std::string output, input;
+            if (!normalize_number_token(words[0], output)) return trimmed;
+            if (words.size() == 2) {
+                std::string percentage;
+                if (!normalize_number_token(words[1], percentage)) return trimmed;
+                input = percentage;
+                if (input.find('%') == std::string::npos) input += '%';
+            }
+            if (!joined.empty()) joined += ", ";
+            joined += output;
+            if (!input.empty()) joined += ' ' + input;
+        }
+        return "linear(" + joined + ")";
+    }
+    return trimmed;
 }
 
 // `transition-timing-function` and `animation-timing-function`: a comma list
@@ -9660,6 +9794,92 @@ bool generated_box_is_item(Realm& realm, const Element& element, int depth) {
 }
 
 std::string computed_longhand(Realm& realm, const Element& element, const Block& block, const std::string& name,
+                              int depth);
+
+// The computed value of `transition`, put together from the computed values of
+// its five longhands: one `<single-transition>` per entry of
+// `transition-property`, the other four lists read cyclically against it (CSS
+// Transitions 1 §2, §2.4). Nothing is read from the declaration: the
+// longhands may have been written one at a time, and the shorthand that set
+// them may have been written before them, so the declaration's own text is not
+// the value (Phase 1065). An entry is assembled with `all` and the initial
+// values left out -- both references do, on the page that asked -- and one
+// that is `all` at every initial value is the whole text `all`.
+std::string computed_transition(Realm& realm, const Element& element, const Block& block, int depth) {
+    // A longhand that computes to nothing has no declaration of its own: it
+    // takes its initial value, and the shorthand reads as that would write it.
+    const auto list_of = [&](const char* longhand) {
+        std::string text = computed_longhand(realm, element, block, longhand, depth + 1);
+        if (trim(text).empty()) text = longhand == std::string("transition-property") ? "all" : text;
+        return split_top_level_commas(text);
+    };
+    const auto property = list_of("transition-property");
+    const auto time_list = [&](const char* longhand) {
+        const std::string text = computed_longhand(realm, element, block, longhand, depth + 1);
+        if (text.empty()) return std::vector<std::string>();
+        const std::vector<std::string> items = split_top_level_commas(computed_time_list(text));
+        return items;
+    };
+    const auto duration = time_list("transition-duration");
+    const auto delay = time_list("transition-delay");
+    const std::string easing_text =
+        computed_longhand(realm, element, block, "transition-timing-function", depth + 1);
+    std::string easing;
+    const auto easing_items = split_top_level_commas(easing_text);
+    for (const auto& item : easing_items) {
+        if (!easing.empty()) easing += ", ";
+        easing += computed_easing_function(item);
+    }
+    const auto timing = split_top_level_commas(easing);
+    const auto behavior = split_top_level_commas(
+        computed_longhand(realm, element, block, "transition-behavior", depth + 1));
+    const auto initial_of = [](const std::string& longhand) {
+        return longhand == "transition-property" ? std::string("all") : longhand == "transition-duration" ||
+                       longhand == "transition-delay" ? std::string("0s")
+                 : longhand == "transition-timing-function" ? std::string("ease")
+                                                            : std::string("normal");
+    };
+    // Which values a layer takes when its list runs out: the list's last, as a
+    // cascade of entries would reuse them; the initial value when the list is
+    // the empty text of an undeclared longhand, which reads as `""` above and
+    // so lands in a one-slot list of nothing.
+    const auto slot = [&](const std::vector<std::string>& list, const char* longhand, std::size_t at) {
+        if (list.empty() || (list.size() == 1 && trim(list[0]).empty())) return initial_of(longhand);
+        return trim(list[at % list.size()]);
+    };
+    std::string out;
+    for (std::size_t at = 0; at < property.size(); ++at) {
+        const std::string name = trim(property[at]);
+        const std::string dur = slot(duration, "transition-duration", at);
+        const std::string tim = slot(timing, "transition-timing-function", at);
+        const std::string del = slot(delay, "transition-delay", at);
+        const std::string beh = slot(behavior, "transition-behavior", at);
+        if (at) out += ", ";
+        if (name == "all" && dur == "0s" && tim == "ease" && del == "0s" && beh == "normal") {
+            out += "all";
+            continue;
+        }
+        std::vector<std::string> parts;
+        if (name != "all") parts.push_back(name);
+        // A layer's two times are written in order, and the first is the
+        // duration: a lone `2s` in `opacity 0s linear 2s` would be read back as
+        // the duration and the delay lost, so a zero duration is written when
+        // the delay needs one to stand beside it (the Lander's `trans`: 40
+        // answers, `opacity linear 2s` where both references have
+        // `opacity 0s linear 2s`).
+        if (dur != "0s" || del != "0s") parts.push_back(dur);
+        if (tim != "ease") parts.push_back(tim);
+        if (del != "0s") parts.push_back(del);
+        if (beh != "normal") parts.push_back(beh);
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            if (i) out += ' ';
+            out += parts[i];
+        }
+    }
+    return out;
+}
+
+std::string computed_longhand(Realm& realm, const Element& element, const Block& block, const std::string& name,
                               int depth) {
     const bool inherited = is_inherited(name);
     // 0: a value of its own; 1: the parent's; 2: the initial one.
@@ -10953,6 +11173,34 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         // inset that is `auto` unless one was written.
         return computed_longhand(realm, element, block, name, depth + 1);
     }
+    // CSSOM exposes the same resolved side through its logical spelling.
+    // Map on the element's own writing mode (not the containing block's),
+    // and only when the existing physical path trusts its stored layout.
+    if (depth == 0 && one_of(name, {"inset-inline-start", "inset-inline-end",
+                                    "inset-block-start", "inset-block-end",
+                                    "inset-inline", "inset-block"})) {
+        std::array<float, 4> insets{};
+        if (used_insets_of(realm, element, block, insets)) {
+            const std::string mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+            const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
+            auto side = [&](const std::string& logical) -> std::string {
+                const std::string physical = inset_partner(logical, mode, rtl);
+                if (physical == "left") return px_text(insets[0]);
+                if (physical == "top") return px_text(insets[1]);
+                if (physical == "right") return px_text(insets[2]);
+                if (physical == "bottom") return px_text(insets[3]);
+                return std::string();
+            };
+            if (name == "inset-inline" || name == "inset-block") {
+                const std::string start = side(name + "-start");
+                const std::string end = side(name + "-end");
+                if (!start.empty() && !end.empty()) return start == end ? start : start + " " + end;
+            } else {
+                const std::string value = side(name);
+                if (!value.empty()) return value;
+            }
+        }
+    }
     if (depth == 0 && (name == "width" || name == "height")) {
         const std::string computed = computed_longhand(realm, element, block, name, depth + 1);
         // A value that is still a `calc()` after the cascade is left as text,
@@ -11046,6 +11294,59 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
             return result;
         }
         return put_together(name, values);
+    }
+    if (name == "transition") {
+        // The shorthand read recomposes from the longhands, and the two
+        // longhands whose computed text is not the text written -- a time in
+        // seconds, an easing function in its canonical form -- are normalized
+        // here, before they are put together (Phase 1065). A value of the
+        // shorthand kept whole for a `var()` has no longhands; it answers as
+        // it was written, which is what both references do.
+        // The computations of the five longhands, which for a declaration the
+        // block kept whole for a `var()` are the layers the substituted value
+        // names; a `var()` that resolves to nothing makes the declaration
+        // invalid at computed-value time, and then every longhand is at its
+        // initial value, which is what both references answer for
+        // `transition: var(--t)` (`all`) and for the five longhands of it
+        // (Phase 1065).
+        return computed_transition(realm, element, block, depth);
+    }
+    if (name == "transition-property" || name == "transition-behavior") {
+        // A `transition` kept whole for a `var()` that resolves to nothing is
+        // invalid at computed-value time: its longhands are at their initial
+        // values, and one of those is `all` (or `normal`). Both references
+        // answer so for `transition: var(--t)` (Phase 1065).
+        const std::string value = computed_longhand(realm, element, block, name, depth);
+        if (!value.empty()) return value;
+        const Entry* kept = block.find("transition");
+        if (kept && !kept->value.empty() && ascii_lower(kept->value).find("var(") != std::string::npos) {
+            return name == "transition-property" ? "all" : "normal";
+        }
+        return value;
+    }
+    if (name == "transition-duration" || name == "transition-delay" || name == "animation-duration" ||
+        name == "animation-delay") {
+        const std::string value = computed_longhand(realm, element, block, name, depth);
+        if (!value.empty()) return computed_time_list(value);
+        const Entry* kept = block.find("transition");
+        if (kept && !kept->value.empty() && ascii_lower(kept->value).find("var(") != std::string::npos) return "0s";
+        return value;
+    }
+    if (name == "transition-timing-function" || name == "animation-timing-function") {
+        const std::string value = computed_longhand(realm, element, block, name, depth);
+        if (value.empty()) {
+            const Entry* kept = block.find("transition");
+            if (kept && !kept->value.empty() && ascii_lower(kept->value).find("var(") != std::string::npos) return "ease";
+            return value;
+        }
+        const auto items = split_top_level_commas(value);
+        if (items.empty()) return value;
+        std::string joined;
+        for (const auto& item : items) {
+            if (!joined.empty()) joined += ", ";
+            joined += computed_easing_function(item);
+        }
+        return joined;
     }
     if (name == "font-stretch") {
         // CSS Fonts 4 §2.2: the computed value of `font-stretch` is a

@@ -685,7 +685,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| **An open `dialog` keeps its paragraph's last margin** ([task](docs/tasks/1070-a-multicol-div-keeps-its-paragraph-s-last-margin.md)) | | | |
+| **An open `dialog` is one pixel taller than the browser** ([task](docs/tasks/1070-an-open-dialog-is-one-pixel-taller-than-the-browser.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |

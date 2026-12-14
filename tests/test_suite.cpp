@@ -30612,7 +30612,7 @@ TEST(arraybuffer_and_typed_arrays) {
     // §23.2.5.1 makes all four of these a RangeError — the length and the
     // byteOffset are ? ToIndex, and the three bounds steps say "throw a
     // RangeError" — and Node v22.22.3 answers RangeError to each (finding
-    // 1117). This suite asked for a TypeError until that phase.
+    // 1114). This suite asked for a TypeError until that phase.
     assert(text("errName(function () { new Uint8Array(-1); })") == "RangeError");
     assert(text("errName(function () { new Uint16Array(new ArrayBuffer(8), 1); })") == "RangeError");
     assert(text("errName(function () { new Uint32Array(new ArrayBuffer(8), 0, 3); })") == "RangeError");

@@ -41,22 +41,35 @@ elision, UTF-16 surrogate concatenation, and spec normal/abrupt `IteratorClose`.
 (+55 gained, 0 lost; `built-ins/Iterator` moves from 516 to 571 / 684); the
 2 remaining failures parse a `0n` BigInt literal.
 
-**Still open:** `Promise.allKeyed`/`allSettledKeyed` (undefined in Chromium
-too). `windows` and `chunks` moved to their own task ([1013](1013-iterator-windows-and-chunks-exist.md))
-and are done in Phase 1013 ([phase](../phases/1013-iterator-prototype-windows-and-iterator-prototype-chunks-exist.md)):
+**Done in Phase 1101** ([phase](../phases/1101-promise-allkeyed-and-allsettledkeyed-exist.md),
+[finding](../findings/1101-promise-allkeyed-and-allsettledkeyed-were-undefined.md)):
+`Promise.allKeyed` and `Promise.allSettledKeyed` in `src/js/Promise.cpp`,
+with the two own-property questions their walk asks in
+`src/js/BuiltinsObject.cpp`. 81 of the 89 tests in
+`built-ins/Promise/{allKeyed,allSettledKeyed}` pass, 79 gained and 0 lost on
+the paired run; the 8 left need a `Proxy` the engine does not have (6) or
+parse a BigInt literal (2).
+
+**Still open:** nothing in this task. `windows` and `chunks` moved to their
+own task ([1013](1013-iterator-windows-and-chunks-exist.md)) and are done in
+Phase 1013 ([phase](../phases/1013-iterator-prototype-windows-and-iterator-prototype-chunks-exist.md)):
 73 tests, no oracle anywhere — Chromium 158 answers `undefined` — so the
 Stage 4 proposal text led instead.
 
 ## Files
 
 `src/js/BuiltinsIterator.cpp` (three helper kinds, three statics,
-`includes` and `join`), `tests/suites/982-*.cpp`, `tests/suites/1008-*.cpp`
+`includes` and `join`), `src/js/Promise.cpp` and
+`src/js/BuiltinsObject.cpp` (the keyed combinators and their key list),
+`tests/suites/982-*.cpp`, `tests/suites/1008-*.cpp`, `tests/suites/1101-*.cpp`
 
 ## Described in
 
 The iterator-sequencing and joint-iteration proposals (`sec-iterator.concat`,
-`sec-iterator.zip`, `sec-iterator.zipKeyed`); test262
-`built-ins/Iterator/{concat,zip,zipKeyed}/*`;
+`sec-iterator.zip`, `sec-iterator.zipKeyed`); the await-dictionary proposal
+(`sec-promise.allkeyed`, `sec-promise.allsettledkeyed`, Stage 3); test262
+`built-ins/Iterator/{concat,zip,zipKeyed}/*` and
+`built-ins/Promise/{allKeyed,allSettledKeyed}/*`;
 `tools/conformance/run_test262.py`; Chromium 158 via
 `tools/watch/chrome.sh` (Node v22.22.3 predates all three)
 
@@ -67,4 +80,6 @@ these names. Probe each behavior there first — input validation, laziness,
 mode handling, `return` forwarding, abrupt-completion closing — then pin it
 in the suite. The spec text rides in the tests' `info` blocks (`closure …
 Return gen`): the engine's helper objects play the generator's part, as the
-Phase 531 kinds do.
+Phase 531 kinds do. For the keyed combinators there is no engine oracle
+either — Node v22.22.3 and Chromium 158 answer `undefined` for both — so the
+await-dictionary proposal text led, and test262's 89 tests check the reading.

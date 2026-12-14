@@ -872,8 +872,10 @@ without one, and leaves the board and a watch out of the claims.
   answer that the pull request gives in the lost case. Then the fault is
   `main`'s and older, the pull request has only shown it, and the one way
   to keep the case was code that hides what the pull request rightly
-  does. From 13 to 14 December six of fifteen heads went back for such
-  cases alone and `main` stood for thirteen hours. The person, asked:
+  does. From the afternoon of 13 December to the morning of the 14th,
+  six of the fifteen heads Lander tried went back, or got no hold line,
+  for such cases alone, and `main` stood for thirteen hours.
+  The person, asked:
   "I agree", and "I give you full authority to add anything to the rules
   if you deem it right or necessary. I genuinely leave it to your
   judgement." The five conditions, who measures them, what never falls

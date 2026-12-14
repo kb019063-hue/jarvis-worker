@@ -603,6 +603,7 @@ public:
         NotExtensible,  ///< 'x' is not an own property and the object is not extensible
         ReadOnlyLength, ///< an array's own `length` may not move
         Exotic,         ///< an exotic object refused (a string's characters, a typed array)
+        CreateOnPrimitive, ///< a new property on a primitive: V8's kCreateOnPrimitive
     };
     SetFailure set_failure() const { return m_set_failure; }
     void set_failure(SetFailure why) { m_set_failure = why; }
@@ -610,6 +611,13 @@ public:
     /// words it. `why` is `set_failure()`. `receiver_name` is how the object is
     /// named inside it (`#<Object>`, `#<C>`, `[object Array]`).
     static std::string set_failure_message(const JsValue& named, const std::string& name, SetFailure why);
+    /// How V8 names this value inside a thrown sentence — `#<Map>`, `[object
+    /// Array]`, `function f() {}` — the `NoSideEffectsToString` rule that
+    /// `set_failure_message` uses. Public because `[[Delete]]`'s refusal is
+    /// worded from the same rule and is not a `[[Set]]` failure: an array
+    /// method that deletes a non-configurable place throws, and the sentence
+    /// names the array it could not change, not "object".
+    std::string describe_for_refusal() const;
     /// What a strict assignment to `name` on this value throws when `[[Set]]`
     /// answered false, worded as Chrome and Node word it. The reason is read
     /// off this value's own property chain *after* the refusal, the way V8's

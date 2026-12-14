@@ -8521,6 +8521,22 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
     Block scratch;
     std::shared_ptr<Node> keep;
     std::shared_ptr<Node> next;
+    // `revert` for `font-size`: the reader's own sheet answers for this element,
+    // then the user-agent answer, and where neither says anything the keyword is
+    // `unset` and the size inherits (CSS Cascade 5 §7.3.1), so the walk goes on.
+    // True when the size is absolute and the chain ends there. `ends_on_relative`
+    // keeps `revert-layer` as `main` answers it (a relative size ends the walk
+    // there); `revert` walks on to the parent (Phase 1098).
+    const auto revert_size = [&](const Block& source, const Element& at, bool ends_on_relative) -> bool {
+        std::string lower;
+        const auto in_sheet = source.user_agent.find("font-size");
+        if (in_sheet != source.user_agent.end()) lower = ascii_lower(in_sheet->second);
+        else lower = ascii_lower(user_agent_value(at, "font-size"));
+        if (lower.empty()) return false;
+        if (absolute_font_size(lower, size)) return true;
+        chain.push_back(lower);
+        return ends_on_relative;
+    };
     // What one block says about `font-size`, as the next link of the chain:
     // true when the chain ends there.
     const auto link = [&](const Block& source, const Element& at) -> bool {
@@ -8547,32 +8563,14 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
                 size = 16;
                 return true;
             }
-            if (all_keyword == "revert" || all_keyword == "revert-layer") {
-                // The reader's own sheet first: `h1 { font-size: 2em }` is
-                // 32px there, against this element's parent.
-                const auto in_sheet = source.user_agent.find("font-size");
-                if (in_sheet != source.user_agent.end()) {
-                    lower = ascii_lower(in_sheet->second);
-                    if (absolute_font_size(lower, size)) return true;
-                    chain.push_back(lower);
-                    return true;
-                }
-                const std::string from_sheet = user_agent_value(at, "font-size");
-                if (!from_sheet.empty()) {
-                    lower = ascii_lower(from_sheet);
-                    if (absolute_font_size(lower, size)) return true;
-                    chain.push_back(lower);
-                    return true;
-                }
-                // The sheet says nothing: §7.3.1 makes the keyword `unset`,
-                // and `font-size` inherits, so the walk goes on to the parent
-                // -- answering 16px here read a reverting span at 48px under
-                // a 72px parent (finding 893, on the pair page).
-                lower = std::string();
-            }
+            if (all_keyword == "revert" || all_keyword == "revert-layer")
+                return revert_size(source, at, all_keyword == "revert-layer");
             lower = std::string();
         } else if (entry) {
             lower = ascii_lower(entry->value);
+            // Only `revert` reads the sheet here: `font-size: revert-layer` in a
+            // style attribute is answered as `main` answers it (it inherits).
+            if (lower == "revert") return revert_size(source, at, false);
             // A `var()` in `font-size` is substituted before the number is read
             // (CSS Variables 1 §3), so `font-size: var(--s)` with `--s: 12px` is
             // a 12px step, not a missing one. A substitution that cannot be made
@@ -11870,8 +11868,18 @@ struct StyleState : JsExotic {
     uint64_t version{0};
     /// Computed: the style generation it was computed at.
     uint64_t style_version{0};
+    /// The previous computed read had no browsing context or connection.
+    bool computed_unavailable{false};
 
     bool font_face() const { return rule && rule->rule && rule->rule->is_font_face(); }
+
+    // The declaration is live: an element can be adopted into or out of a
+    // document with a browsing context after getComputedStyle returned it.
+    bool has_computed_style() const {
+        if (!element->is_connected()) return false;
+        auto document = element->owner_document();
+        return document && browsing_realm_of(*document);
+    }
 
     std::string block_text() const { return font_face() ? font_face_text(block) : block.text(!computed); }
 
@@ -11906,18 +11914,21 @@ struct StyleState : JsExotic {
             return;
         }
         if (computed) {
-            // An element that is not connected has no computed style: every
-            // property, the priority, the length and the cssText read as
-            // empty, the way a browser answers it (HTML, window.getComputedStyle).
-            if (realm->alive && !element->is_connected()) {
+            // A disconnected element or one in a document without a window
+            // has no computed style. Ask on every read, before the cache:
+            // the document can lose its browsing context independently of
+            // the element's own tree, and the declaration remains live.
+            if (realm->alive && !has_computed_style()) {
                 block.clear();
-                version = Node::tree_version();
+                computed_unavailable = true;
                 return;
             }
-            if (version == Node::tree_version() && style_version == style_generation() && realm->alive) return;
+            if (!computed_unavailable && version == Node::tree_version() &&
+                style_version == style_generation() && realm->alive) return;
             if (realm->alive) {
                 compute_block(*realm, *element, block, pseudo_element.empty() ? nullptr : tree_root_of(*element),
                               pseudo_element);
+                computed_unavailable = false;
             }
             version = Node::tree_version();
             style_version = style_generation();
@@ -11966,7 +11977,7 @@ struct StyleState : JsExotic {
 
     std::string value_of(const std::string& name) {
         load();
-        if (computed && realm->alive && !element->is_connected()) return std::string();
+        if (computed && realm->alive && computed_unavailable) return std::string();
         if (font_face()) { const Entry* entry = block.find(name); return entry ? entry->value : std::string(); }
         if (!computed || !realm->alive) return block.get(name, true);
         return computed_value(*realm, *element, block, name, 0);

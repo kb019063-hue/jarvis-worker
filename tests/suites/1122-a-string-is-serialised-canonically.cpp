@@ -33,6 +33,8 @@ TEST(a_string_is_serialised_canonically) {
            'font-family: Arial, "Times New Roman";');
         eq('fam spaces', read('font-family: "A B", \'C D\', serif'),
            'font-family: "A B", "C D", serif;');
+        eq('fam nonascii', read("font-family: 'Mémoire', serif"),
+           'font-family: Mémoire, serif;');
         eq('fam keyword', read('font-family: inherit'), 'font-family: inherit;');
         // The font shorthand takes the same rule for its families.
         eq('font sq', read("font: 12px 'Arial', sans-serif"), 'font: 12px Arial, sans-serif;');

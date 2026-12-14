@@ -1305,7 +1305,11 @@ bool font_family_name(const std::string& component, std::string& out) {
     }
     const std::string decoded = canonical.substr(1, canonical.size() - 2);
     const auto ident_start = [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-';
+        // A letter, an underscore, a hyphen or any non-ASCII byte: CSS
+        // Syntax 3 4.2 calls all of those an identifier's start, so
+        // `'M\xc3\xa9moire'` is the bare name `M\xc3\xa9moire`.
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-' ||
+               static_cast<unsigned char>(c) >= 0x80;
     };
     const auto ident_char = [&](char c) { return ident_start(c) || (c >= '0' && c <= '9'); };
     bool simple = !decoded.empty() && ident_start(decoded.front());

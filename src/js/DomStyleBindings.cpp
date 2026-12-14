@@ -11514,6 +11514,14 @@ struct StyleState : JsExotic {
 
     bool font_face() const { return rule && rule->rule && rule->rule->is_font_face(); }
 
+    // The declaration is live: an element can be adopted into or out of a
+    // document with a browsing context after getComputedStyle returned it.
+    bool has_computed_style() const {
+        if (!element->is_connected()) return false;
+        auto document = element->owner_document();
+        return document && browsing_realm_of(*document);
+    }
+
     std::string block_text() const { return font_face() ? font_face_text(block) : block.text(!computed); }
 
     void load() {
@@ -11547,10 +11555,11 @@ struct StyleState : JsExotic {
             return;
         }
         if (computed) {
-            // An element that is not connected has no computed style: every
-            // property, the priority, the length and the cssText read as
-            // empty, the way a browser answers it (HTML, window.getComputedStyle).
-            if (realm->alive && !element->is_connected()) {
+            // A disconnected element or one in a document without a window
+            // has no computed style. Ask on every read, before the cache:
+            // the document can lose its browsing context independently of
+            // the element's own tree, and the declaration remains live.
+            if (realm->alive && !has_computed_style()) {
                 block.clear();
                 version = Node::tree_version();
                 return;
@@ -11607,7 +11616,7 @@ struct StyleState : JsExotic {
 
     std::string value_of(const std::string& name) {
         load();
-        if (computed && realm->alive && !element->is_connected()) return std::string();
+        if (computed && realm->alive && !has_computed_style()) return std::string();
         if (font_face()) { const Entry* entry = block.find(name); return entry ? entry->value : std::string(); }
         if (!computed || !realm->alive) return block.get(name, true);
         return computed_value(*realm, *element, block, name, 0);

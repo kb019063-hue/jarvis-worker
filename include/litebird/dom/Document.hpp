@@ -134,12 +134,18 @@ public:
     void set_current_script(const std::shared_ptr<Element>& script) { m_current_script = script; }
     /// The document that owns the contents of this document's <template>
     /// elements: a separate one with no window, so that nothing in a template
-    /// runs or loads. Made on first use.
+    /// runs or loads. Made on first use; a template document answers itself.
     std::shared_ptr<Document> template_document();
+    Document* existing_template_document() const { return m_template_document.get(); }
     /// True for the one document a window shows; false for those a script
     /// creates (createHTMLDocument, DOMParser) and for template_document().
     bool has_window() const { return m_has_window; }
     void set_has_window(bool value) { m_has_window = value; }
+    /// True for a document created without a browsing context (template_document,
+    /// createHTMLDocument, DOMParser, createDocument, new Document, cloneNode),
+    /// while leaving standalone C++ documents with no script realm untouched.
+    bool is_windowless() const { return !m_has_window && (m_windowless || script_object() != nullptr); }
+    void set_windowless(bool value) { m_windowless = value; }
     /// The id of the DOM Realm whose Window currently shows this document (0 if none).
     uint64_t browsing_realm_id() const { return m_browsing_realm_id; }
     void set_browsing_realm_id(uint64_t id) { m_browsing_realm_id = id; }
@@ -351,7 +357,9 @@ private:
     std::weak_ptr<Element> m_modal_dialog;
     std::weak_ptr<Element> m_current_script;
     std::shared_ptr<Document> m_template_document;
+    bool m_is_template_document{false};
     bool m_has_window{false};
+    bool m_windowless{false};
     uint64_t m_browsing_realm_id{0};
     bool m_opaque_origin{false};
     std::string m_inherited_origin_url;

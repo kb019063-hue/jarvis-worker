@@ -28,9 +28,13 @@ puts shared receiver-checked `createPattern` methods on both context prototypes,
 adds offscreen sources and worker/offscreen factories, and corrects supported
 source/repetition conversion, exception ordering and snapshot behavior. The
 110-answer browser trial mends 76, with zero LOST; actual PNGs mend 2048 pixels,
-with zero LOST. Other context members and raster sampling are unchanged.
+with zero LOST. After Lander returned 38 namespace/source losses on a wider
+page, repaired source `e44992ec` reproduces that 1985-answer page with 1199
+mended, zero LOST, and a 721-answer namespace neighbour with all answers equal.
+Unloaded SVG image sources now retain null, and foreign img/canvas names are
+rejected before authored conversion. Other members/raster sampling are unchanged.
 
 **Still open:** all other context/canvas/Path2D/worker/broadcast/shared-worker
-interface members, unsupported pattern source kinds (including video/SVG image),
+interface members, unsupported pattern source kinds (including video/loaded SVG image),
 general pattern-taint handling, singular/noninvertible and non-repeating sampling
 behavior, and general matrix/mirror/setter semantics. This task is not closed.

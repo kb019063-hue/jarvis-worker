@@ -1,5 +1,24 @@
 # Finding 1108: the pattern factory was only on HTML instances
 
+## Landing return and repair
+
+Lander's wider 1985-answer pat page returned `a0f4d8d` with 38 LOST: eight
+unloaded SVG-image nulls and thirty foreign-namespace img/canvas rejections
+through the offscreen factory. The original clean probe was not enough.
+Repair `e44992ec` checks native namespace and local name, admitting genuine
+SVG image elements as unusable sources and rejecting foreign lookalikes before
+repetition conversion. It adds no SVG-image decoder or raster change.
+
+The supplied generator is preserved verbatim. On current main `d6b9722`, the
+returned binding reproduces **1985 / 1147 mended / 38 LOST** exactly; repair
+is **1985 / 1199 mended / zero LOST**. A new 721-answer namespace probe is all
+equal (375 mended, zero LOST), and the expanded native test fails before and
+passes after the fix. All 576 paint answers are unchanged from the returned
+binding. The own 110-answer and actual-PNG probes still have zero LOST.
+Use `tests/canvas/check_1108_return.py` for both wider pages. Full evidence,
+remaining 292 pat differences and fresh main/copy/repair costs are in the phase.
+The earlier measurements below are explicitly historical.
+
 A product interface is insufficient when the producer is absent. CanvasPattern
 was branded after Phase 1068, but an offscreen worker could not make one:
 `OffscreenCanvasRenderingContext2D.prototype.createPattern` and the instance
@@ -39,6 +58,6 @@ cost (not hidden as noise) are in
 [Phase 1108](../phases/1108-both-contexts-make-patterns.md).
 
 This is only the factory slice. Other context members still live on instances;
-unsupported source kinds, pattern-taint consumption and general sampling/state
+unsupported video/loaded SVG-image sources, pattern-taint consumption and general sampling/state
 semantics remain in the parent task. No renderer, language or clone-walk change
 is made, and the task is not closed.

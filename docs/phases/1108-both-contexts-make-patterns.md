@@ -1,5 +1,72 @@
 # Phase 1108: both context interfaces make patterns
 
+## Landing return: source identity repair
+
+Lander returned `a0f4d8d`: his wider **pat** page lost **38 of 1985**
+answers despite the original 110-answer page being clean. Eight were unloaded
+SVG `image` sources: main/browser returned null, ours threw TypeError. Thirty
+were SVG-namespace `img`/`canvas` impostors through the newly opened offscreen
+factory: the browser and main threw TypeError, ours accepted their spelling.
+Main's coincidental correctness still counts. The earlier green evidence below
+was insufficient and is historical, not acceptance of that returned head.
+
+After integrating main `d6b9722` as `5919a41a`, repair **`e44992ec`** uses
+`is_html_element` for HTML canvas/img sources and namespace-qualified SVG
+`image` recognition. It preserves the existing unloaded-SVG null route after
+repetition conversion/validation; it does not add loaded SVG-image decoding or
+change drawImage. Foreign namespace lookalikes fail before authored conversion.
+Only the source admission predicates change in the engine.
+
+The original Lander generator is preserved verbatim in
+`tests/canvas/gen_1108_lander_pat.py`; generated pages stay in ignored build/.
+The expanded native suite fails on the unrepaired binding's SVG null assertion
+and passes on the repair (`build/1108-return/native-{red,green}.log`).
+The exact current-main engine was built first with main's sole differing
+engine file, DomHtmlBindings.cpp; then the unmodified returned binding and
+repaired binding were compiled against the same other current-main objects.
+This is not called a full rebuild of the historical returned commit.
+
+```sh
+python3 tests/canvas/check_1108_return.py --main MAIN_BINARY --candidate build/litebird
+python3 tests/canvas/check_1108.py --main MAIN_BINARY --candidate build/litebird
+make -j2 suite SUITE=tests/suites/1108-both-contexts-make-patterns.cpp
+```
+
+Against exact main `d6b9722`, Chromium 158:
+
+| Page | Answers | Main differences | Returned differences | Repaired differences | Mended by repair vs main | LOST |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lander pat, unchanged | 1985 | 1491 | 382 | 292 | 1199 | **0** (returned: 38) |
+| New namespace/case/coercion neighbours | 721 | 375 | 198 | 0 | 375 | **0** (returned: 94) |
+| Original own factory page | 110 | 76 | 0 | 0 | 76 | **0** |
+
+The namespace page asks both context factories about six local-name spellings
+in HTML, SVG, MathML, null and custom namespaces; authored conversion is observed
+as well as its result. The original screenshot again improves 477952 to
+480000/480000 pixels: 2048 mended, zero LOST, both old control bands unchanged.
+Logs: `build/1108-return/{pat-red,namespaces-red,repair-trial,own-trial}.log`.
+
+Pat's remaining 292 differences are 34 unloaded-video answers, 256
+non-repeating paint rows, and two pre-existing offscreen reset failures. All
+576 old/new candidate paint rows are byte-identical: the admission fix did not
+repair or worsen the raster debt. Those residuals are not waived as passes.
+
+Fresh exclusive cost on `e44992ec`, nine pinned interleaved rounds after one
+warmup (`build/1108-return/cost.log`), milliseconds:
+
+| Workload | Main | Identical main copy | Repair |
+| --- | ---: | ---: | ---: |
+| 10000 snapshots | 10.289897 | 11.150041 | 11.554175 |
+| 2000 pattern fills | 6.533163 | 7.705869 | 7.039844 |
+| 2000 ordinary fills | 0.543916 | 0.572292 | 0.561152 |
+
+Snapshot median is nominally +12.3% vs main (0.126 microseconds each), +3.6%
+vs copy; the known validation cost is not hidden. The shared host is noisy:
+copy medians drift +8.4%, +18.0%, +5.2%; main's fill range is 6.441–8.128 ms
+and the repair's is 6.567–8.066 ms. Thus the nominal +7.8% pattern-fill delta
+is not a resolved per-pixel regression; nor is this called an optimization.
+No rasterizer/per-pixel code changed. Historical costs below are not new costs.
+
 ## What was wrong
 
 The remaining Canvas 2D interface work in ROADMAP.md Wave 1 includes the
@@ -36,7 +103,7 @@ does not repair the older general pattern-taint consumption gap. Raster
 sampling, transforms, compositing, state mirrors and other context members
 are unchanged. Only the incorrect Phase 280 factory-input assertions change.
 
-## Verification
+## Historical verification before the landing return
 
 Engine source `3e80cb6`, actual-PNG fixture `e96ff51`, against main
 `57654dcc39a603a4ff7b0a8fbf00ce5de8f63cec`. The normal engine binary is unchanged
@@ -118,7 +185,7 @@ harness smoke test, not a replacement for the nine-round cost above.
 ## Still open
 
 All other context/canvas/Path2D/worker interfaces in the parent task remain
-open. Unsupported video/SVG-image sources, broader pattern-taint handling,
+open. Unsupported video and loaded SVG-image sources, broader pattern-taint handling,
 singular/noninvertible and non-repeating sampling, and the general
 matrix/mirror/setter issues are not repaired here. The native C++ factory's
 internal invalid-repetition null sentinel is unchanged: this binding validates

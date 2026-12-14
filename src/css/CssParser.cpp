@@ -385,7 +385,7 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
                 const char d = argument[m];
                 // An escape is content and may stand for a space or a
                 // parenthesis: `url(a\ b)` and `url(a\28 b)` are url tokens.
-                if (d == '\\') { ++m; continue; }
+                if (d == '\\') { m += css_escape_length(argument, m) - 1; continue; }
                 if (d == '/' && m + 1 < v && argument[m + 1] == '*') {
                     // A comment inside an unquoted url is content, not a
                     // comment: `url(/*x*/a)` is the url `/*x*/a`.
@@ -2505,6 +2505,11 @@ Declaration CssParser::parse_declaration() {
     }
     consume_whitespace_and_comments();
 
+    // An unquoted `url(` is one token whose content is read verbatim: a comment
+    // inside it is content, not a comment (`url(a/*q*/b)` is the url `a/*q*/b`,
+    // as Chromium 158 reads it).
+    bool unquoted_url = false;
+    int url_depth = 0;
     int paren_depth = 0;
     int bracket_depth = 0;
     char quote = '\0';
@@ -2525,14 +2530,37 @@ Declaration CssParser::parse_declaration() {
             continue;
         }
         if (c == '/' && peek(1) == '*') {
+            if (unquoted_url) {
+                decl.value += advance();
+                continue;
+            }
             advance(); advance();
             while (m_cursor < m_css.size() && !(peek() == '*' && peek(1) == '/')) advance();
             if (m_cursor < m_css.size()) { advance(); advance(); }
             if (!decl.value.empty() && !css_is_space(decl.value.back())) decl.value += ' ';
             continue;
         }
-        if (c == '(') { ++paren_depth; decl.value += advance(); continue; }
-        if (c == ')' && paren_depth > 0) { --paren_depth; decl.value += advance(); continue; }
+        if (c == '(') {
+            ++paren_depth;
+            decl.value += advance();
+            const std::string head = ascii_lower(decl.value);
+            if (!unquoted_url && head.size() >= 4 && head.compare(head.size() - 4, 4, "url(") == 0 &&
+                (head.size() == 4 || !css_is_ident_char(head[head.size() - 5]))) {
+                std::size_t n = m_cursor;
+                while (n < m_css.size() && css_is_space(m_css[n])) ++n;
+                if (n >= m_css.size() || (m_css[n] != '"' && m_css[n] != '\'')) {
+                    unquoted_url = true;
+                    url_depth = paren_depth;
+                }
+            }
+            continue;
+        }
+        if (c == ')' && paren_depth > 0) {
+            --paren_depth;
+            if (unquoted_url && paren_depth < url_depth) unquoted_url = false;
+            decl.value += advance();
+            continue;
+        }
         if (c == '[') { ++bracket_depth; decl.value += advance(); continue; }
         if (c == ']' && bracket_depth > 0) { --bracket_depth; decl.value += advance(); continue; }
         if (paren_depth == 0 && bracket_depth == 0 && (c == ';' || c == '}')) break;

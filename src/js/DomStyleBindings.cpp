@@ -1162,8 +1162,21 @@ std::string canonicalize_css_value(const std::string& property, const std::strin
                 }
             }
             std::string target = trim(inner);
-            if (target.size() >= 2 && ((target.front() == '"' && target.back() == '"') ||
-                                       (target.front() == '\'' && target.back() == '\''))) {
+            const bool quoted = target.size() >= 2 && ((target.front() == '"' && target.back() == '"') ||
+                                                       (target.front() == '\'' && target.back() == '\''));
+            if (!quoted) {
+                // An unquoted url's content is read with its escapes decoded and
+                // serialized inside quotes: `url(a\ b)` is `url("a b")` and
+                // `url(a\28 b)` is `url("a(b")` (Chromium 158).
+                const std::string decoded = css_decode_escapes(target);
+                std::string requoted;
+                for (char ch : decoded) {
+                    if (ch == '\\' || ch == '"') requoted += '\\';
+                    requoted += ch;
+                }
+                target = std::move(requoted);
+            }
+            if (quoted) {
                 const char oldq = target.front();
                 std::string unq = target.substr(1, target.size() - 2);
                 if (oldq == '\'') {
@@ -5631,6 +5644,11 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             const auto source_colon = raw_declaration_colon(source);
             const std::string raw_value = source_colon == std::string::npos ? std::string() : source.substr(source_colon + 1);
             const std::string source_value = trim(raw_value);
+            // A value that holds a `url()` is read from the source: a comment
+            // inside an unquoted url is content of the url token, not a
+            // comment, and the segmented text has already lost it.
+            const bool value_holds_url = ascii_lower(source_value).find("url(") != std::string::npos;
+            if (value_holds_url) declaration.value = trim(css_strip_comments(source_value));
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
             if (css_invalid_name_or_image_escape(declaration.name, raw_value)) {
                 current.clear();

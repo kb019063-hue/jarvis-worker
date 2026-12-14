@@ -1640,6 +1640,20 @@ SharedComputedStyle ComputedStylePool::intern(const ComputedStyle& style) {
     return created;
 }
 
+SharedComputedStyle ComputedStylePool::intern_generated(ComputedStyle&& style,
+                                                        std::vector<std::shared_ptr<ImageData>> images) {
+    // Not a bucket: two generated boxes with the same declarations have the same style and
+    // neither shares it, because the images are the deleter's and a shared style would carry
+    // one box's images to the other. Each is kept here for the pool's lifetime, so that no
+    // address `inherited_only` has remembered is freed while the pool can still be asked.
+    SharedComputedStyle created(
+        new ComputedStyle(std::move(style)),
+        GeneratedBackgroundDeleter{
+            std::make_shared<const std::vector<std::shared_ptr<ImageData>>>(std::move(images))});
+    m_generated.push_back(created);
+    return created;
+}
+
 SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle& parent, Display display) {
     const ComputedStyle* key = parent ? parent.get() : default_computed_style().get();
     if (display == Display::Inline) {

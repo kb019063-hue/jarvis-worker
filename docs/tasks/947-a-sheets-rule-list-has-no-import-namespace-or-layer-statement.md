@@ -30,6 +30,42 @@ no index puts the rule last, where Chromium puts it first.
 Phase 928's own row says that it reports the wrong place of an `@import`
 and keeps the loading of a valid one out. This is the rest.
 
+**Done in Phase 1120.** The rest of it, measured against Chromium 158 on
+`main` `a8b486b` with five pages (21, 180, 15, 21 and 10 lines: `main` differs
+on 17, 53, 7, 21 and 8, and 0 after the change, none lost):
+
+* **`@import` is a `CSSImportRule`.** `type` 3, `href` the URL inside
+  `url(...)` or the string, unquoted; `media` the query after the URL as a
+  `MediaList`; `cssText` `@import url("x.css") screen;` with the URL a quoted
+  string, as CSS Syntax serializes one; `styleSheet` `null`, because nothing
+  here fetches a sheet. In a sheet's text it is a rule only at the top — one
+  after a style rule is dropped, as the browser drops it — and `insertRule`
+  takes it at 0, behind only another `@import`. With no index it now goes to
+  0 like every other rule; the bridge that sent it to the end existed only
+  because the engine could not store one.
+* **A constructed sheet refuses an `@import` with `SyntaxError`** (§6.4.3 has
+  no loader), and a group refuses one with `HierarchyRequestError`.
+* **`@namespace` is a rule of the sheet** and a statement, and its order is
+  stricter than an import's: it follows an `@import` or another `@namespace`,
+  a `@layer` statement may precede it, and anything else — a style rule, a
+  group rule, a `@font-face` — before it is a `HierarchyRequestError`. It may
+  not be *inserted* where a style rule stands anywhere in the list
+  (`InvalidStateError`), nor before an `@import` at or after the index, and
+  `deleteRule` of one is an `InvalidStateError` while a style rule follows
+  it. A prelude with anything after the URL — `@namespace svg url(x) screen;`
+  — is no rule at all, and `insertRule` of it is a `SyntaxError`.
+* A `@namespace` whose URI is empty was being read as the default namespace
+  with no URI: `parse_namespace_prelude` tested the prefix with a lookahead
+  that never fired for the prefix `url`, so the whole prelude was read as a
+  prefix and then as a URI. That is fixed, and it was masking the `@import`
+  reading that followed it.
+
+**Still open:** nothing from this row but a real loader. A `@namespace` with a
+`#` in its prelude, and one written twice with different URIs, are not
+matched against the browser's drop rule (`#` is refused, which is one of the
+two shapes); an `@import`'s `href` is not resolved against the document, and
+`layerName`/`supportsText` are not on the rule.
+
 **Still open:** all of it but the position of a rule with no index.
 
 **Done in Phase 1075:** an `insertRule` with no index inserts at 0 (CSSOM), except an `@import`, which keeps the end of the sheet until the statements are stored (a bridge; see the phase); the item of the table that has no index (`p { color: red }`, `insertRule('q { color: blue }')`) now returns 0 and `q` is first, as in Chromium 158 and jsdom 31. See [phase 1075](../phases/1075-insert-rule-without-an-index-goes-first.md). Still open: `@import`, `@namespace` and `@layer` statements in `cssRules`, the `insertRule` of them, and `@supports` (a rule kind the sheet does not hold yet).

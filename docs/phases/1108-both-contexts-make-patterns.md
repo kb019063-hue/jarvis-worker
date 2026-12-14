@@ -76,6 +76,19 @@ PNG regression is 78+41 pages, zero differences/errors at tolerance 0;
 surrounding-DOM jsdom is 80/80 on both. Fresh logs are under
 `build/1108-return/`, named for their make targets.
 
+After the repair push, canonical `make -j2 asan-suite
+SUITE=tests/suites/1108-both-contexts-make-patterns.cpp` passes alone with no
+ASan/UBSan report (`build/1108-return/asan-suite.log`). It includes the expanded
+namespace regression and real classic/module workers. LSan is disabled by the
+target as usual. No sandbox-wide sanitizer unit/deep run was attempted.
+
+Exclusive `make fuzz` then passes all seven lanes: 400 parser mutations,
+400 pipeline runs, 1927 XML inputs plus 600 mutations, 2400 media cases,
+5009 colour inputs, Brotli 53 valid/49 capped/6 invalid plus 2000 mutations,
+and network 57 curated plus 150 mutations with 4/4 planted controls caught.
+Zero findings/crashes (`build/1108-return/fuzz.log`). All acceptance above is
+fresh on repaired source `e44992ec`, not inherited from the returned head.
+
 ## What was wrong
 
 The remaining Canvas 2D interface work in ROADMAP.md Wave 1 includes the

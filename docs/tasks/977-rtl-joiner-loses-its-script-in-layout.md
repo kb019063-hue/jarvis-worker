@@ -3,21 +3,25 @@
 **Done in Phase 1083** ([phase](../phases/1083-rtl-joiner-script-in-layout-fragment.md),
 [finding](../findings/1083-rtl-joiner-lost-script-across-layout-fragments.md)):
 inline formatting context collection (`LayoutBox.cpp`), bidi run splitting
-(including standalone X9-removed fragments on `dir="rtl"` lines), intrinsic
-max-content measurement (`FloatTableLayout.cpp`), paint commands and rasterization
-(`PaintCommand`, `BitmapRenderer`), and `Canvas2D` split runs now propagate
-enclosing strong OpenType script context (defaulting to OpenType `DFLT` when no
-strong script exists in the formatting context/canvas call) through
-`FontRenderer::shape_text` and `TrueTypeFont::shape_glyphs(..., pre_itemized_scripts)`.
+(including HTML `[dir]` `unicode-bidi: isolate` presentational hints in
+`StyleResolver.cpp` / `DomStyleBindings.cpp`, nested inline ancestor isolate
+wrapping with synthetic isolate sentinels across L2 reordering, and standalone
+X9-removed fragments), intrinsic max-content measurement (`FloatTableLayout.cpp`),
+paint commands and rasterization (`PaintCommand`, `BitmapRenderer`), and `Canvas2D`
+split runs now propagate enclosing strong OpenType script context (defaulting to
+OpenType `DFLT` when no strong script exists in the formatting context/canvas
+call) through `FontRenderer::shape_text` and
+`TrueTypeFont::shape_glyphs(..., pre_itemized_scripts)`.
 `977-check-ignorable-render.py --diagnostic-fragments` improves **0/10 → 10/10**,
 `977-check-ignorable-render.py` passes **516/516**, `977-check-browser-ink.py`
 passes **526/526** (`0 wrong, 0 LOST` against Chromium `158.0.0`), Lander's
-`wr`/`fr`/`fr3` Chromium `158.0.0` fragment trials pass with **0 LOST**
-(`wr`: `763 mended, 0 LOST`, `diff_both=1,526, farther=0`; `fr`: `0 LOST`; `fr3`:
-`10 mended, 0 LOST`), `make test` passes **1001/1001** suites + **114/114**
-cross-origin checks, and `tests/suites/1083-rtl-joiner-script-in-layout-fragment.cpp`
-verifies all paths under release and ASan/UBSan (`20/20` shaping/bidi/layout
-suites).
+`wr`/`wr2`/`iso`/`fr`/`fr3` Chromium `158.0.0` fragment trials pass with **0 LOST**
+(`wr`: `763 mended, 0 LOST`, `farther=0`; `wr2`: `3,990 mended, 0 diffs, 0 LOST`;
+`iso`: `89 mended, 0 LOST`; `fr`: `0 LOST`; `fr3`: `10 mended, 0 LOST`),
+`make test` passes **1006/1006** suites + **114/114** cross-origin checks, and
+`tests/suites/1083-rtl-joiner-script-in-layout-fragment.cpp` verifies all paths
+under release and ASan/UBSan (`22/22` shaping/bidi/cascade/Canvas2D/layout suites
+plus `861,948/861,948` `bidi-conformance`).
 
 Previously on `main`, layout could shape a trailing ZWJ separately from its strong
 RTL neighbor. A font with a Latin-only `ccmp` substitution for the joiner
@@ -27,7 +31,8 @@ correctly did not.
 ## Files
 
 `include/litebird/layout/LayoutBox.hpp`, `include/litebird/render/FontRenderer.hpp`,
-`include/litebird/render/PaintCommand.hpp`, `src/layout/LayoutBox.cpp`,
+`include/litebird/render/PaintCommand.hpp`, `src/css/StyleResolver.cpp`,
+`src/js/DomStyleBindings.cpp`, `src/layout/LayoutBox.cpp`,
 `src/layout/FloatTableLayout.cpp`, `src/render/FontRenderer.cpp`,
 `src/render/PaintCommand.cpp`, `src/render/BitmapRenderer.cpp`,
 `src/render/Canvas2D.cpp`,

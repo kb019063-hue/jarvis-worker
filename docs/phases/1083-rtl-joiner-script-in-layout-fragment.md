@@ -22,11 +22,18 @@ Three related gaps surfaced alongside fragment splitting:
    `apply_bidi_to_line_impl` skipped UAX #9 X9-removed code points completely
    when building visual runs, silently dropping standalone ignorable fragments
    (`<span>\u200d</span>`) instead of preserving them with their inherited
-   `script_context`. Because `bidi_paragraph` leaves X9-removed code points at
-   their explicit `base_level` (`0` in `ltr`, `1` in `rtl`), preserving them
-   also requires taking the resolved level of the following non-removed
-   character on the line (falling back to `paragraph.levels[k]` at line end)
-   so they do not split surrounding level-1 RTL or level-2 LTR runs.
+   `script_context`. When preserved, reading raw `paragraph.levels[k]` leaves
+   X9-removed code points at the explicit `base_level` (`0`/`1`), splitting
+   surrounding level-1 RTL and level-2 LTR runs; furthermore, HTML `[dir]`
+   (`ltr`/`rtl`/`auto`) on non-`<bdo>` inline elements previously set only
+   `direction` without `unicode-bidi: isolate`, and `apply_bidi_to_line_impl`
+   dropped synthetic `LRI`/`RLI`/`PDI` sentinels before L2 reordering and opened
+   nested wraps from `fragment.style` alone (losing ancestor `<span dir="rtl">`
+   isolation). Without `[dir]` isolation and synthetic isolate sentinels across
+   L2, an isolated `<span dir="rtl">`, `<span dir="ltr">`, or
+   `<span style="unicode-bidi: isolate">` holding only `ZWJ`/`ZWNJ`/`CGJ`/`SHY`/`WJ`
+   at the start of a `dir="ltr"` paragraph before Hebrew/Arabic escaped into the
+   following RTL run instead of staying at its isolate boundary on the left.
 2. In `FontRenderer::shape_text`, cluster-order reversal for
    `pre_reversed && visual_rtl` runs reversed `fr.cps` and `fr.byte_offsets`
    without reversing `fr.scripts`, and `shape_glyphs` re-ran
@@ -40,6 +47,12 @@ Three related gaps surfaced alongside fragment splitting:
 
 ## What changed
 
+- **`src/css/StyleResolver.cpp`, `src/js/DomStyleBindings.cpp`**:
+  - Added HTML §15.3.5 `[dir="ltr"|"rtl"|"auto"]` presentational hint
+    `unicode-bidi: isolate` for non-`<bdo>` HTML elements when `unicode-bidi` is
+    undeclared by CSS rules (author declarations such as `unicode-bidi: normal`
+    or `embed` still win, `<bdo>` keeps `bidi-override`, and invalid/empty `dir`
+    values leave `unicode-bidi: normal`).
 - **`include/litebird/render/FontRenderer.hpp`, `src/render/FontRenderer.cpp`**:
   - Added `kDfltScriptTag` (`'DFLT'`), `kZzzzScriptTag` (`'Zzzz'`),
     `is_strong_script_tag`, `classify_codepoint_script`, and
@@ -61,14 +74,16 @@ Three related gaps surfaced alongside fragment splitting:
     `next_strong` across `<span>`, `<bdi>`, `<br>`, whitespace, and `U+FFFC`
     atomic inline-blocks/images (falling back to `kDfltScriptTag` when no strong
     script exists in the IFC).
-  - Updated `apply_bidi_to_line_impl` to preserve standalone X9-removed
-    fragments (`!frag_has_non_removed`) at the resolved bidi level of the
-    following non-removed character on the line (falling back to
-    `paragraph.levels[k]` at line end so surrounding level-1/level-2 runs stay
-    unsplit) and propagate intra-fragment backward/forward strong-script context
-    across bidi-split runs (`piece.script_context`), passing
-    `piece.script_context` to `measure_text` and keeping Phase 1035's
-    `<bdo dir="rtl">` cluster attachment intact.
+  - Updated `apply_bidi_to_line_impl` to walk the fragment's `InlineNode` ancestor
+    chain (keyed by `owner`) so nested isolate/embed/override scopes open and
+    close in tree order (`para_wraps` emitted only for `BidiOverride` /
+    `IsolateOverride`), retain non-removed synthetic isolate sentinels as
+    zero-fragment runs during L2 reordering (`kNoFragment`), and preserve
+    standalone X9-removed fragments (`!frag_has_non_removed`) at the resolved
+    bidi level of the following non-removed character or synthetic isolate
+    boundary (stopping at `synthetic[p]` so isolated spans keep their boundary
+    level), while propagating intra-fragment `piece.script_context` and keeping
+    Phase 1035's `<bdo dir="rtl">` cluster attachment intact.
   - Propagated `active_strong_script` across inline runs and spaces inside
     `FloatTableLayout::max_content_width`, resetting on block boundaries.
 - **`include/litebird/render/PaintCommand.hpp`, `src/render/PaintCommand.cpp`, `src/render/BitmapRenderer.cpp`**:
@@ -88,36 +103,47 @@ Three related gaps surfaced alongside fragment splitting:
     Latin positive controls (`"A\u200d"`, `"A\u200c"`, `"A\u034f"`), unsubstituted
     `977-no-space.ttf` deletion, cross-fragment propagation across `<span>`, `<bdi>`,
     `<br>`, `white-space: pre`, inline-blocks, block isolation, flex/fit-content/
-    float/table sizing, `dir="rtl"` X9 fragment preservation and DOM
-    `getClientRects()`/`getBoundingClientRect()` placement across standalone X9-removed
-    spans and mixed bidi runs, `Canvas2D` `measureText`/`fillText`, and direct
-    `TrueTypeFont::shape_glyphs(..., pre_itemized_scripts)`.
+    float/table sizing, `dir="rtl"` X9 fragment preservation, `[dir]`
+    `unicode-bidi: isolate` cascade & `getComputedStyle` (including `<bdo>` and
+    author overrides), isolated standalone joiner/CGJ spans (`wr2` / `iso` /
+    nested isolate edge cases) via DOM `getClientRects()`/`getBoundingClientRect()`,
+    `Canvas2D` `measureText`/`fillText`, and direct `TrueTypeFont::shape_glyphs(...,
+    pre_itemized_scripts)`.
 
 ## Verification
 
-- `make test` (`f5593f6f`, clean merge of `origin/main` `57654dcc` atop `f0f4b785`):
-  **1001 / 1001** engine test suites + **114 / 114** cross-origin checks pass (`0` failures).
+- `make test` (merged tree with `origin/main` `d6b9722fe`):
+  **1006 / 1006** engine test suites + **114 / 114** cross-origin checks pass (`0` failures).
 - ASan + UBSan (`build-asan/test_suite`, `ASAN_OPTIONS=detect_leaks=0`):
-  `1083-rtl-joiner-script-in-layout-fragment`, `977`, `1035`, `1042`, `955`, `890`, `912`, `927`,
-  `854`, `863`, `871`, `476`, `501`, `990`, `canvas_measure_text_arguments_alignment_and_baseline_metrics`,
+  `1083-rtl-joiner-script-in-layout-fragment`, `468`, `817`, `977`, `1035`, `1042`,
+  `955`, `890`, `912`, `927`, `854`, `863`, `871`, `476`, `501`, `990`,
+  `canvas_measure_text_arguments_alignment_and_baseline_metrics`,
   `bidi_reorders_hebrew_and_arabic_runs`, `canvas2d_and_html_paint_arabic_cursive_and_contextual_glyphs`,
-  `multiscript_itemization_visual_rtl_and_bidi_mixed_runs`, `shared_computed_style_deduplicates_boxes_and_fragments`,
-  and `per_glyph_font_fallback` (**20 / 20** suites) pass with zero sanitizer findings.
-- `tests/font/977-check-ignorable-render.py --binary build/977-cli`: **516 / 516** PASS;
+  `multiscript_itemization_visual_rtl_and_bidi_mixed_runs`,
+  `shared_computed_style_deduplicates_boxes_and_fragments`, and
+  `per_glyph_font_fallback` (**22 / 22** suites) plus ASan `make bidi-conformance`
+  (**861,948 / 861,948**) pass with zero sanitizer findings.
+- `tests/font/977-check-ignorable-render.py --binary build/927-cli`: **516 / 516** PASS;
   `--diagnostic-fragments`: **10 / 10** PASS (formerly `0 / 10`).
 - `tests/font/977-check-browser-ink.py --before /tmp/watch/pm/litebird --after build/litebird`:
   **526** cases vs Chromium `158.0.0`, `main 0 wrong, now 0 wrong; 0 mended, 0 LOST`
   (all 10 RTL joiner cases match Chromium `160` area / `10` extent).
 - `tests/font/927-check-devanagari-script-render.py --binary build/927-cli`: **211 / 211** PASS;
   `--diagnostic-normalization`: **10 / 10** PASS.
-- Lander Chromium `158.0.0` layout/fragment trial pages on `f5593f6f` vs `origin/main` `57654dcc`:
+- Lander Chromium `158.0.0` layout/fragment trial pages vs `origin/main` `d6b9722fe`:
   - `wr` (`17,660` lines / `5,994` `--cases ' | '` cases): `main 8,552, with it 7,789; mended 763, LOST 0`
-    (`LOST 0 case(s)`); across all `1,526` shared differing lines, `farther=0, nearer=1,526`.
+    (`LOST 0 case(s)`), shared differing numeric lines `nearer=765, eq=7,024, farther=0`.
+  - `wr2` (`17,281` lines): `main 3,990, with it 0; mended 3,990, LOST 0` (eliminating all 75
+    first-answer lost lines and all 225 prior `wr2` diffs).
+  - `iso` (`161` lines): `main 130, with it 41; mended 89, LOST 0` (eliminating all 30
+    prior lost lines; remaining 41 are pre-existing on `main`).
   - `fr` (`2,101` lines): `main 900, with it 900; mended 0, LOST 0`.
   - `fr3` (`1,299` lines): `main 746, with it 736; mended 10, LOST 0`.
-- Standalone Chromium `158.0.0` probes (`p3` 11/11 DOM rect parity across standalone `dir="rtl"`
-  X9-removed fragments; `cmp7` 11/11 pixel-exact across `<br>`, `fit-content`, `<bdi>`,
-  `white-space: pre`, and standalone `\u200d`/`\u034f`/`\u200c`; Canvas2D `measureText`/`fillText`
-  `0`/`160`/`356` parity).
+- Standalone Chromium `158.0.0` probes (`probe_iso_edge` `10/10`, `probe_nested` `5/5`,
+  `probe_wr2`, `probe4` `4/4`, and `probe_dir` matching Chromium except `<bdo>` keeping
+  `bidi-override` as required by suites `468`/`1035`).
+- `--dump-layout` timings on core 0 vs `origin/main` `d6b9722fe`: `800` Latin
+  `428.4 → 416.5 ms`, `800` Hebrew `985.9 → 1,024.0 ms`, `400` mixed `597.7 → 620.2 ms`,
+  `800` mixed `991.4 → 1,069.8 ms`, `fr3` `126,756 → 119,949 ms`.
 - `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py`, and
   `python3 tools/ci/check_numbers.py` pass cleanly.

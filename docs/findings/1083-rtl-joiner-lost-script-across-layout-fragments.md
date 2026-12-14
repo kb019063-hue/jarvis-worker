@@ -23,15 +23,22 @@ boundaries instead of inheriting surrounding inline script context:
    `itemize_codepoint_scripts(original)` without outer context, and `shape_text`
    did not reverse `fr.scripts` when reordering `pre_reversed && visual_rtl`
    clusters.
-3. **Standalone X9-removed fragments dropped or assigned stale raw levels on RTL
-   lines**: On `dir="rtl"` lines (`\u05d0<span>\u200d</span>`),
+3. **Standalone X9-removed fragments dropped or assigned stale raw levels and
+   missing `[dir]` isolation**: On `dir="rtl"` lines (`\u05d0<span>\u200d</span>`),
    `apply_bidi_to_line_impl` originally skipped X9-removed code points
    completely when building visual runs, erasing the fragment (`getClientRects()`
    empty) instead of preserving it with its inherited `script_context`. When
    preserved, reading raw `paragraph.levels[k]` assigned the un-resolved
-   explicit `base_level` (`0` in `ltr`, `1` in `rtl`) rather than the level of
-   the following non-removed character (matching Blink/ICU), splitting level-1
-   RTL and level-2 LTR runs around `<span>\u200c</span>` or `<span>\u200d</span>`.
+   explicit `base_level` (`0` in `ltr`, `1` in `rtl`) rather than stopping at
+   isolated span boundaries (`synthetic[p]`) or taking the level of the
+   following non-removed character (matching Blink/ICU), splitting level-1 RTL
+   and level-2 LTR runs around `<span>\u200c</span>` or `<span>\u200d</span>`.
+   In addition, HTML elements with `[dir]` (other than `<bdo>`) lacked HTML
+   §15.3.5 `unicode-bidi: isolate` and `apply_bidi_to_line_impl` stripped
+   synthetic isolate sentinels before L2 reordering and failed to walk nested
+   `InlineNode` ancestor wraps, letting standalone joiners inside `<span dir="rtl">`,
+   `<span dir="ltr">`, or `<span style="unicode-bidi: isolate">` merge into
+   adjacent RTL runs.
 4. **Intrinsic sizing (`FloatTableLayout::max_content_width`) and `Canvas2D` run
    splitting**: Both `max_content_width` and `CanvasRenderingContext2D::layout_text`
    shaped separate text fragments/runs without forwarding preceding or following

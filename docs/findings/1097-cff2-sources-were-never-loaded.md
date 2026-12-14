@@ -87,7 +87,7 @@ The re-trial of the mended head found the next three, all in the same
 source-validation grammar: a quoted hint must read *exactly* as a keyword —
 `format(' opentype ')` keeps its spaces and is no browser's `opentype` — a
 second `format(` in one source spoils it (`format('opentype')
-format('woff2')`), and a `tech(` naming a technology the engine has none of
+format('woff2')`), and a `tech(` naming a technology outside the grammar
 (`tech(bogus)`) spoils it too; the engine took the CFF2 face each time where
 the browser fell through to the TrueType fallback (48 against 30.4, again
 first and after a broken source). The parser now keeps the raw quoted text
@@ -95,3 +95,21 @@ and the `tech(` list beside the trimmed hint, and the filter refuses an
 inexact quoted hint, a repeated `format(` and an unknown technology whole.
 `format('opentype')` — the exact keyword, quoted — stays valid, as does the
 unquoted spelling, which the CSS tokenizer already normalizes.
+
+The second re-trial drove the same parser against two plain TrueType faces
+(main's own, so nothing CFF2-specific could hide) and found its flip side:
+separators *outside* the quotes are syntax — whitespace, tabs, newlines and
+`/*comments*/` between the closing quote and the paren were being appended
+to the hint text and failing the exact match (`format('truetype' )`,
+`format('truetype'/**/)`), five tech forms named technologies the grammar
+has (`tech(variations)`, `tech(features-opentype)`,
+`tech(variations, palettes)`, a `tech(` beside a `format(`), and
+`format('true\74 ype')` was matched before the CSS escape resolved — 22
+readings where the browser and main kept the first source and the head fell
+through to the second, both orders of each. The function reader now skips
+whitespace and comments to the closing paren after a quoted argument,
+resolves CSS escapes (1–6 hex digits, one terminating space), and gates
+`tech()` against CSS Fonts 4's `<font-tech>` grammar — `variations`,
+`palettes`, `incremental`, the `features-*` and `color-*` names, comma
+lists included — refusing names outside it (`tech(feature-clipping)`), so
+every graded form answers with the source the browser keeps.

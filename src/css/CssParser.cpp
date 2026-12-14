@@ -2114,25 +2114,92 @@ Function read_function(std::string_view text, std::string_view fn) {
     if (i >= text.size() || text[i] != '(') return f;
     ++i;
 
+    static const auto hex_value = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    static const auto append_utf8 = [](std::string& out, unsigned value) {
+        if (value >= 0xD800 && value <= 0xDFFF) value = 0xFFFD;
+        if (value <= 0x7F) {
+            out += static_cast<char>(value);
+        } else if (value <= 0x7FF) {
+            out += static_cast<char>(0xC0 | (value >> 6));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        } else if (value <= 0xFFFF) {
+            out += static_cast<char>(0xE0 | (value >> 12));
+            out += static_cast<char>(0x80 | ((value >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (value >> 18));
+            out += static_cast<char>(0x80 | ((value >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((value >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        }
+    };
+
     std::string out;
     char quote = '\0';
     bool quoted = false;
-    for (; i < text.size(); ++i) {
+    // Whitespace and CSS comments separate the tokens between the parens;
+    // after the argument they run on to the closing `)` -- format('truetype'
+    // ) and format('truetype'/**/) claim truetype as surely as the bare
+    // keyword does (the re-trial's whitespace-outside-the-quote losses).
+    const auto skip_separators = [&]() {
+        for (;;) {
+            while (i < text.size() && css_is_space(text[i])) ++i;
+            if (i + 1 < text.size() && text[i] == '/' && text[i + 1] == '*') {
+                const std::size_t close = text.find("*/", i + 2);
+                i = (close == std::string_view::npos) ? text.size() : close + 2;
+                continue;
+            }
+            return;
+        }
+    };
+    // One CSS escape: a backslash, then 1-6 hex digits naming a code point --
+    // one whitespace after it is the terminator -- or the next character
+    // taken literally. format('true\74 ype') reads as truetype.
+    const auto read_escape = [&]() {
+        std::size_t j = i + 1;
+        unsigned value = 0;
+        int digits = 0;
+        while (j < text.size() && digits < 6 && hex_value(text[j]) >= 0) {
+            value = value * 16 + static_cast<unsigned>(hex_value(text[j]));
+            ++j;
+            ++digits;
+        }
+        if (digits > 0 && value > 0 && value <= 0x10FFFF) {
+            i = j;
+            if (i < text.size() && css_is_space(text[i])) ++i;
+            append_utf8(out, value);
+        } else if (i + 1 < text.size()) {
+            out += text[i + 1];
+            i += 2;
+        } else {
+            ++i;                                    // a bare trailing backslash
+        }
+    };
+    while (i < text.size()) {
         const char c = text[i];
         if (quote) {
-            if (c == '\\' && i + 1 < text.size()) {
-                out += text[++i];
-            } else if (c == quote) {
+            if (c == '\\') { read_escape(); continue; }
+            if (c == quote) {
                 quote = '\0';
-            } else {
-                out += c;
+                ++i;
+                skip_separators();
+                if (i < text.size() && text[i] == ')') { ++i; break; }
+                continue;                           // odd trailing text: keep reading
             }
+            out += c;
+            ++i;
             continue;
         }
-        if (c == '\'' || c == '"') { quote = c; quoted = true; continue; }
+        if (c == '\'' || c == '"') { quote = c; quoted = true; ++i; continue; }
         if (c == ')') { ++i; break; }
-        if (css_is_space(c) && out.empty()) continue;   // url( "x.ttf" )
+        if (css_is_space(c) && out.empty()) { ++i; continue; }   // url( "x.ttf" )
         out += c;
+        ++i;
     }
     if (quote) return f;                                 // an argument that never closed
     f.argument = std::string(css_trim_view(out));
@@ -2255,11 +2322,25 @@ std::vector<FontFaceSrc> parse_font_face_src(std::string_view value) {
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "tech"); f.ok) {
-                const std::string tech = ascii_lower(css_trim_view(f.raw.empty() ? f.argument : f.raw));
-                if (tech != "feature-clipping" && tech != "color-cbdt" &&
-                    tech != "color-colrv1" && tech != "incremental-patch") {
-                    src.valid_format = false;        // an unknown tech() spoils the source
+                // CSS Fonts 4: tech( <font-tech># ) -- a comma list of the
+                // spec's technology names, matched case-insensitively. A name
+                // outside the grammar spoils the source the way an unknown
+                // format keyword does (tech(bogus)); the engine gates on the
+                // names the grammar has, and the bytes decide the rest.
+                bool tech_known = !f.raw.empty();
+                for (const std::string_view name : split_top_level(f.raw, ',')) {
+                    const std::string tech = ascii_lower(css_trim_view(name));
+                    if (!(tech == "variations" || tech == "palettes" ||
+                          tech == "incremental" ||
+                          tech == "features-opentype" || tech == "features-aat" ||
+                          tech == "features-graphite" ||
+                          tech == "color-colrv0" || tech == "color-colrv1" ||
+                          tech == "color-svg" || tech == "color-sbix" ||
+                          tech == "color-cbdt")) {
+                        tech_known = false;
+                    }
                 }
+                if (!tech_known) src.valid_format = false;
                 at += f.consumed;
                 continue;
             }

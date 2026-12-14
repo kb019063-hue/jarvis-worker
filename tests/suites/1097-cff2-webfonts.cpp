@@ -197,8 +197,15 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
     // The second trial added three syntax doors that spoil a source the
     // same way: a quoted hint that does not read exactly as a keyword
     // (format(' opentype ')), a second format( in one source, and a tech(
-    // the engine has none of (tech(bogus)) -- each falls through to the
-    // TrueType source, also with a broken source ahead of it.
+    // name outside the grammar (tech(bogus)) -- each falls through to the
+    // TrueType source, also with a broken source ahead of it. The re-trial
+    // fixed the flip side: whitespace and comments between the closing
+    // quote and the paren are syntax, not hint text (format('truetype' ),
+    // format('truetype'/**/)), a CSS escape resolves (format('true\74
+    // ype') claims truetype), and the tech names the grammar has are
+    // accepted (tech(variations), tech(variations, palettes), a tech(
+    // after a format()) -- those sources stay the CFF2 face, while
+    // tech(feature-clipping), a name outside the grammar, skips.
     {
         FontRenderer& fr = FontRenderer::instance();
         struct RestoreFonts {
@@ -228,7 +235,14 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
             "@font-face{font-family:SpaceQuoteS;src:url('" + cff2_url + "') format(' opentype '),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:TwiceS;src:url('" + cff2_url + "') format('opentype') format('woff2'),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:TechS;src:url('" + cff2_url + "') format('opentype') tech(bogus),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:TechClipS;src:url('" + cff2_url + "') tech(feature-clipping),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:TechBrokenS;src:url('" + broken + "') format('opentype'),url('" + cff2_url + "') tech(bogus),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:QuoteTrailS;src:url('" + cff2_url + "') format('truetype' ),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:QuoteCommentS;src:url('" + cff2_url + "') format('truetype'/**/),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:TechVarS;src:url('" + cff2_url + "') tech(variations),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:TechListS;src:url('" + cff2_url + "') tech(variations, palettes),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:FormatTechS;src:url('" + cff2_url + "') format('truetype') tech(variations),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:EscapedS;src:url('" + cff2_url + "') format('true\\74 ype'),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:BrokenFirst;src:url('" + broken + "') format('opentype'),url('" + cff2_url + "') format('opentype')}" +
             "@font-face{font-family:Sniff;src:url('" + cff2_url + "')}" +
             "@font-face{font-family:Known;src:url('" + cff2_url + "') format('opentype')}" +
@@ -236,11 +250,14 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
             "</style><div>IOS</div>");
         auto resolver = DocumentStyles::build_resolver(*doc, nullptr, 300, 100);
         for (const char* family : {"EmptyS", "EmptyD", "SpaceS", "SpaceD", "Bare",
-                                   "SpaceQuoteS", "TwiceS", "TechS", "TechBrokenS"}) {
+                                   "SpaceQuoteS", "TwiceS", "TechS", "TechClipS",
+                                   "TechBrokenS"}) {
             require(fr.family_id_for(family) != FontRenderer::kDefaultFamily, __LINE__);
             require(std::fabs(fr.measure_text("IOS", 16, 400, family) - 48.0f) < 0.01f, __LINE__);
         }
-        for (const char* family : {"BrokenFirst", "Sniff", "Known"}) {
+        for (const char* family : {"BrokenFirst", "Sniff", "Known", "QuoteTrailS",
+                                   "QuoteCommentS", "TechVarS", "TechListS",
+                                   "FormatTechS", "EscapedS"}) {
             require(fr.family_id_for(family) != FontRenderer::kDefaultFamily, __LINE__);
             require(std::fabs(fr.measure_text("IOS", 16, 400, family) - 30.4f) < 0.05f, __LINE__);
         }

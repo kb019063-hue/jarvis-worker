@@ -160,9 +160,19 @@ suite list by its file) proves, against the same fixtures:
   filter-readable registers no family. The re-trial added three syntax
   doors the same trial shape caught: a quoted hint that does not read
   exactly as a keyword (`format(' opentype ')` is not `opentype`), a second
-  `format(` in one source, and a `tech(` the engine has none of
-  (`tech(bogus)`) — each spoils the source and falls through to the next,
-  also with a broken source ahead of it.
+  `format(` in one source, and a `tech(` naming a technology outside the
+  grammar (`tech(bogus)`) — each spoils the source and falls through to the
+  next, also with a broken source ahead of it. Its second pass fixed the
+  flip side, with TrueType control faces pinning the parser itself:
+  whitespace and comments between the closing quote and the paren are
+  syntax and not hint text (`format('truetype' )`, `format('truetype'/**/)`),
+  a CSS escape resolves before the match (`format('true\74 ype')` claims
+  `truetype`), and the technology names CSS Fonts 4's `tech()` grammar has —
+  `variations`, `palettes`, `incremental`, `features-opentype`,
+  `features-aat`, `features-graphite`, `color-colrv0`, `color-colrv1`,
+  `color-svg`, `color-sbix`, `color-cbdt`, comma lists included — keep the
+  source, while a name outside the grammar (`tech(feature-clipping)`) skips
+  it, as the trial's 22 TrueType source-selection losses demanded.
 
 ## Files
 

@@ -4892,8 +4892,11 @@ JsValue canvas_create_pattern(Realm& r, Args args, const char* owner_slot,
     require_args(args, 2, "createPattern");
     const JsValue& source_value = args[0];
     auto element = element_of(source_value);
-    const bool canvas = element && element->tag_name() == "canvas";
-    const bool image = element && element->tag_name() == "img";
+    // CanvasImageSource conversion is a native element identity check: an
+    // SVG/MathML/custom-namespace element called canvas or img is not one.
+    const bool canvas = element && is_html_element(*element, "canvas");
+    const bool image = element && (is_html_element(*element, "img") ||
+        (is_svg_node(*element) && element->tag_name() == "image"));
     auto* offscreen = state_of<OffscreenCanvasState>(source_value);
     auto* bitmap = state_of<ImageBitmapState>(source_value);
     if (!canvas && !image && !offscreen && !bitmap)

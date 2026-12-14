@@ -20,6 +20,24 @@ TEST(both_contexts_make_patterns) {
         assert(js.eval("typeof C.prototype.createPattern==='function'").is_truthy());
         assert(js.eval("!ctx.hasOwnProperty('createPattern') && ctx.createPattern===C.prototype.createPattern").is_truthy());
         assert(js.eval("var d=Object.getOwnPropertyDescriptor(C.prototype,'createPattern');d.writable && d.enumerable && d.configurable && d.value.name==='createPattern' && d.value.length===2").is_truthy());
+        // Landing return: identity is namespace plus local name, not spelling.
+        js.eval("var svgImage=document.createElementNS('http://www.w3.org/2000/svg','image');");
+        for (const char* repetition : {"null", "''", "'repeat'", "'repeat-x'", "'repeat-y'", "'no-repeat'", "['repeat']", "{toString:function(){return 'repeat-x';}}"}) {
+            assert(js.eval(std::string("ctx.createPattern(svgImage,") + repetition + ")===null").is_truthy());
+        }
+        for (const char* repetition : {"undefined", "'bogus'", "'REPEAT'", "0"}) {
+            assert(js.eval(std::string("failure(function(){ctx.createPattern(svgImage,") + repetition + ");})==='SyntaxError'").is_truthy());
+        }
+        assert(js.eval("var reads=0;ctx.createPattern(svgImage,{toString:function(){reads++;return 'repeat';}})===null && reads===1").is_truthy());
+        assert(js.eval("failure(function(){ctx.createPattern(svgImage,{toString:function(){throw new RangeError();}});})==='RangeError'").is_truthy());
+        assert(js.eval("failure(function(){ctx.createPattern(svgImage,Symbol());})==='TypeError'").is_truthy());
+        for (const char* ns : {"'http://www.w3.org/2000/svg'", "'http://www.w3.org/1998/Math/MathML'", "null", "'urn:pattern-test'"}) {
+            for (const char* tag : {"img", "canvas"}) {
+                js.eval(std::string("var wrongSource=document.createElementNS(") + ns + ",'" + tag + "');");
+                assert(js.eval("var reads=0;failure(function(){ctx.createPattern(wrongSource,{toString:function(){reads++;return 'repeat';}});})==='TypeError' && reads===0").is_truthy());
+                assert(js.eval("failure(function(){ctx.createPattern(wrongSource,'bogus');})==='TypeError'").is_truthy());
+            }
+        }
         for (const char* repetition : {"null", "''", "'repeat'", "'repeat-x'", "'repeat-y'", "'no-repeat'"}) {
             assert(js.eval(std::string("ctx.createPattern(tile,") + repetition + ") instanceof CanvasPattern").is_truthy());
         }

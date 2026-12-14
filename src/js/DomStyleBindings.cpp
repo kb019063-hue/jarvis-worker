@@ -5674,7 +5674,12 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // its escapes intact, which is how `\31st` (the ident `1st`) and
             // `1st` (a number and an ident, invalid) stay distinguishable.
             // Custom properties and recovered open calculations keep their source.
-            if (!is_grid_property(declaration.name) && !css_is_custom_name(declaration.name) && !open_calc) {
+            // A value that holds a `url()` keeps its escapes too: an escaped
+            // space or parenthesis is content of the url token (`url(a\ b)`
+            // is `url("a b")`), and decoding it first makes a bad-url of it.
+            const bool holds_url = ascii_lower(declaration.value).find("url(") != std::string::npos;
+            if (!is_grid_property(declaration.name) && !css_is_custom_name(declaration.name) && !open_calc &&
+                !holds_url) {
                 declaration.value = css_decode_escapes(declaration.value);
             }
             // An empty value is invalid for every property but a custom one:

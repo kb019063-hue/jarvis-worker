@@ -40,6 +40,31 @@ std::string strip_css_comments(std::string_view text) {
             out += c;
             continue;
         }
+        // A comment inside an unquoted `url()` is content of the url token,
+        // not a comment: `url(a/*q*/b)` is the url `a/*q*/b` (Chromium 158),
+        // and dropping it would make a bad-url of the value.
+        if ((c | 0x20) == 'u' && i + 3 < text.size() && (text[i + 1] | 0x20) == 'r' && (text[i + 2] | 0x20) == 'l' &&
+            text[i + 3] == '(') {
+            std::size_t j = i + 4;
+            int depth = 1;
+            char inner_quote = '\0';
+            while (j < text.size() && depth > 0) {
+                const char d = text[j];
+                if (inner_quote) {
+                    if (d == '\\' && j + 1 < text.size()) { j += 2; continue; }
+                    if (d == inner_quote) inner_quote = '\0';
+                    ++j;
+                    continue;
+                }
+                if (d == '"' || d == '\'') { inner_quote = d; ++j; continue; }
+                if (d == '(') ++depth;
+                else if (d == ')') --depth;
+                ++j;
+            }
+            out.append(text.substr(i, j - i));
+            i = j - 1;
+            continue;
+        }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
             i += 2;
             while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
@@ -148,6 +173,23 @@ void register_layer_name(std::vector<std::string>& layers, const std::string& na
 // `supports_declaration` still answers.
 CssDeclarationValidator g_declaration_validator = nullptr;
 
+// The length of the escape at `i` (CSS Syntax 3 §4.3.1): a backslash and up to
+// six hex digits with one space after them (`\2c ` is a comma), or a backslash
+// and one character.
+std::size_t css_escape_length(std::string_view text, std::size_t i) {
+    if (i >= text.size() || text[i] != '\\') return 0;
+    std::size_t k = i + 1;
+    if (k >= text.size()) return 1;
+    const auto hex = [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    };
+    if (!hex(text[k])) return 2;
+    std::size_t digits = 0;
+    while (k < text.size() && digits < 6 && hex(text[k])) { ++k; ++digits; }
+    if (k < text.size() && (text[k] == ' ' || text[k] == '\t' || text[k] == '\n' || text[k] == '\f')) ++k;
+    return k - i;
+}
+
 // A `<supports-decl>` is `( <declaration> )`, and a declaration is read with
 // CSS Syntax 3's component values. Two things follow that a text scan for the
 // colon does not: a `;` outside every block is not part of a value (it would
@@ -170,6 +212,9 @@ bool declaration_condition_is_well_formed(std::string_view text) {
             else if (c == quote) quote = '\0';
             continue;
         }
+        // An escape stands for one token and never opens or closes a block:
+        // `(--x: var(--x\))` is a declaration in Chromium 158.
+        if (c == '\\') { i += css_escape_length(text, i) - 1; continue; }
         if (c == '\'' || c == '"') { quote = c; continue; }
         if (c == '(' || c == '[' || c == '{') { open.push_back(c); continue; }
         if (c == ')' || c == ']' || c == '}') {
@@ -197,6 +242,7 @@ bool declaration_is_well_formed(std::string_view text) {
             else if (c == quote) quote = '\0';
             continue;
         }
+        if (c == '\\') { i += css_escape_length(text, i) - 1; continue; }
         if (c == '\'' || c == '"') { quote = c; continue; }
         if (c == '(' || c == '[' || c == '{') { open.push_back(c); continue; }
         if (c == ')' || c == ']' || c == '}') {
@@ -246,23 +292,6 @@ namespace {
 // The `var()` scan behind css_scan_var_functions. `url()` is a token of its
 // own: a `var()` inside it is not a substitution and the value is no
 // declaration (Chromium 158 refuses `color: url(var(--x))`).
-// The length of the escape at `i` (CSS Syntax 3 §4.3.1): a backslash and up to
-// six hex digits with one space after them (`\2c ` is a comma), or a backslash
-// and one character.
-std::size_t css_escape_length(std::string_view text, std::size_t i) {
-    if (i >= text.size() || text[i] != '\\') return 0;
-    std::size_t k = i + 1;
-    if (k >= text.size()) return 1;
-    const auto hex = [](char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-    };
-    if (!hex(text[k])) return 2;
-    std::size_t digits = 0;
-    while (k < text.size() && digits < 6 && hex(text[k])) { ++k; ++digits; }
-    if (k < text.size() && (text[k] == ' ' || text[k] == '\t' || text[k] == '\n' || text[k] == '\f')) ++k;
-    return k - i;
-}
-
 CssVarScan scan_functions(std::string_view text, bool inside_url) {
     const auto name_char = [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
@@ -1095,7 +1124,9 @@ bool CssParser::supports_declaration_text(std::string_view decl) {
     // 158, and false here while the setter kept the same value) and comments
     // gone (`var(--x, /* ) */ red)` holds no close, and `/*var(--x)*/ red` is
     // `red`).
-    const std::string text = strip_css_comments(css_decode_escapes(decl));
+    const std::string raw(decl);
+    const bool holds_url = ascii_lower(raw).find("url(") != std::string::npos;
+    const std::string text = strip_css_comments(holds_url ? raw : css_decode_escapes(decl));
     CssParser parser("");
     return parser.supports_declaration(text);
 }
@@ -1126,6 +1157,7 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
                 else if (c == quote) quote = '\0';
                 continue;
             }
+            if (c == '\\') { i += css_escape_length(s, i) - 1; continue; }
             if (c == '\'' || c == '"') { quote = c; continue; }
             if (c == '(') ++paren_depth;
             else if (c == ')') {

@@ -282,6 +282,31 @@ inline std::string css_strip_comments(std::string_view text) {
             continue;
         }
         if (c == '\'' || c == '"') { quote = c; out += c; continue; }
+        // A comment inside an unquoted `url()` is content of the url token,
+        // not a comment: `url(a/*q*/b)` is the url `a/*q*/b` (Chromium 158),
+        // and dropping it would make a bad-url of the value.
+        if ((c | 0x20) == 'u' && i + 3 < text.size() && (text[i + 1] | 0x20) == 'r' && (text[i + 2] | 0x20) == 'l' &&
+            text[i + 3] == '(') {
+            std::size_t j = i + 4;
+            int depth = 1;
+            char inner_quote = '\0';
+            while (j < text.size() && depth > 0) {
+                const char d = text[j];
+                if (inner_quote) {
+                    if (d == '\\' && j + 1 < text.size()) { j += 2; continue; }
+                    if (d == inner_quote) inner_quote = '\0';
+                    ++j;
+                    continue;
+                }
+                if (d == '"' || d == '\'') { inner_quote = d; ++j; continue; }
+                if (d == '(') ++depth;
+                else if (d == ')') --depth;
+                ++j;
+            }
+            out.append(text.substr(i, j - i));
+            i = j - 1;
+            continue;
+        }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
             i += 2;
             while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;

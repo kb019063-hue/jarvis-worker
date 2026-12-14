@@ -25,7 +25,10 @@ mutations, 600 XML mutations and 2,400 media cases). `make test` passes 1,006
 engine suites. HTML is 1,973/1,973, JS
 1,154/1,158, DOM 678/678, URL 1,188/1,188, XML 1,718/1,718, and WPT
 9,570/9,824 with no unlisted failures. `make diff-trees` and `make diff-xml`
-report zero differences from their stated references.
+report zero differences from their stated references. `make reftests` now
+reports 364 of 502 pairs agreeing and exactly 138 ledgered disagreements: the
+`background-multiple-layers-table-cell` pair is newly fixed, and its paid
+entry was removed with `make reftests-write`.
 
 Against Chromium 158 and baseline `d6b9722fe16f05dad591ce87bfd4679f256ac221`,
 `tools/computed/1112-table-cell-padding-probe.py` generates 624 combinations

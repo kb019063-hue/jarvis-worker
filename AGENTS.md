@@ -156,15 +156,16 @@ run passed on. With no watch on, a finished one waits for the next.
      does, not for a conflict): mend it, push, and `gh pr ready N` with
      that push;
    - **one that breaks something `main` has right goes back, whatever
-     else it mends** (the person, 8 December; from 6 December until then
-     it landed with a row). The trial runs a page in the reference
-     browser, on `main` and with yours (`tools/watch/try.sh`: run it
-     before you call yours finished); a case `main` has as the browser
-     has it and yours has not is lost, **whatever gives it to `main`**
-     (right by coincidence is right: a page that asks gets the answer;
-     where the standard leads instead: `docs/rules/landing.md`),
-     and the line that sends it back names it. **A row is for what a
-     pull request leaves undone, never for what it breaks.** One you
+     else it mends** (the person, 8 December). The trial runs a page in
+     the reference browser, on `main` and with yours
+     (`tools/watch/try.sh`: run it before you call yours finished); a
+     case `main` has as the browser has it and yours has not is lost,
+     and the line that sends it back names it. **Since 14 December one
+     kind of loss lands, with a row the landing session writes: a fault
+     `main` already has by another door, which yours only shows.** A
+     control page measures that; add no code that hides such a case
+     (`docs/rules/landing.md`; there too: where the standard leads).
+     **A row is never for what yours itself breaks.** One you
      merged yourself that made `main` worse still gets
      `Lander: #N made main worse in one thing: …`: **answer it in #N**;
    - **what the landing session writes of your pull requests is counted**
@@ -895,8 +896,6 @@ was when the last watch ended.
 | | | | |
 | ~~**An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty**~~ **Done in Phase 943** ([phase](docs/phases/943-six-more-methods-a-point-and-the-box-of-what-is-drawn.md), [finding](docs/findings/943-the-svg-had-no-factory-six-methods-and-no-box.md)) ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |
-| **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
-| | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
 | **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
@@ -998,4 +997,10 @@ was when the last watch ended.
 | **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
 | | | | |
 | **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
+| | | | |
+| **A template's content has the page for its document, and an image in it is drawn as if it had loaded** ([task](docs/tasks/1116-a-templates-content-has-the-pages-document.md)) | | | |
+| | | | |
+| **`:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid** ([task](docs/tasks/1116-is-and-where-do-not-forgive.md)) | | | |
+| | | | |
+| **A style rule whose `:not()` holds what is no selector is dropped from the sheet and styles the page all the same** ([task](docs/tasks/1116-a-rule-whose-not-holds-no-selector-still-styles.md)) | | | |
 | | | | |

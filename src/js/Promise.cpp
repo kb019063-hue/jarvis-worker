@@ -467,6 +467,150 @@ JsValue run_combinator(Args args, JsValue aggregate_error_ctor,
     return capability.promise;
 }
 
+/// Shared GC-traced state for the keyed combinators (`allKeyed`,
+/// `allSettledKeyed`). The entries keep the order of `[[OwnPropertyKeys]]`:
+/// each is the key and the value the result object will hold for it.
+struct KeyedCombinatorState {
+    std::vector<std::pair<std::string, JsValue>> entries;
+    size_t remaining{1};  // Starts at 1 so synchronous callbacks cannot finish before loop end.
+    JsValue resolve;
+    JsValue reject;
+};
+
+JsValue make_keyed_state(const PromiseCapability& capability) {
+    auto state = std::make_shared<KeyedCombinatorState>();
+    state->resolve = capability.resolve;
+    state->reject = capability.reject;
+
+    JsValue holder = JsValue::make_object();
+    JsObject* cell = holder.object_val.get();
+    cell->internal = state;
+    std::weak_ptr<KeyedCombinatorState> weak = state;
+    cell->trace_extra = [weak](Heap& heap) {
+        if (auto st = weak.lock()) {
+            if (!heap.first_visit(st.get())) return;
+            heap.mark_value(st->resolve);
+            heap.mark_value(st->reject);
+            for (auto& entry : st->entries) heap.mark_value(entry.second);
+        }
+    };
+    return holder;
+}
+
+std::shared_ptr<KeyedCombinatorState> get_keyed_state(const JsValue& holder) {
+    return std::static_pointer_cast<KeyedCombinatorState>(holder.object_val->internal);
+}
+
+/// CreateKeyedPromiseCombinatorResultObject (await-dictionary): a
+/// null-prototype object with one data property per entry, in the entries'
+/// order. A key named `__proto__` is an ordinary property here, as it is on
+/// every object with no `Object.prototype` to carry the accessor.
+JsValue make_keyed_result(const std::vector<std::pair<std::string, JsValue>>& entries) {
+    JsValue result = JsValue::make_object();
+    result.object_val->prototype = nullptr;
+    for (const auto& entry : entries) {
+        if (!js_create_data_property(result, entry.first, entry.second)) {
+            js_throw_type_error("Cannot create property " + entry.first + " on the result object");
+        }
+    }
+    return result;
+}
+
+/// One entry's `onFulfilled` or, for ~all-settled~, its `onRejected`: a
+/// function of length 1 with no name and no [[Construct]], over the
+/// `[[AlreadyCalled]]` record the spec shares between the two.
+JsValue make_keyed_handler(const JsValue& holder, size_t index,
+                           const std::shared_ptr<bool>& already_called, bool settled, bool rejected) {
+    JsValue fn = js_make_native("", 1, [index, already_called, settled, rejected](Args inner) {
+        if (*already_called) return JsValue::make_undefined();
+        *already_called = true;
+        const auto& caps = JsValue::current_captured();
+        auto st = get_keyed_state(caps[0]);
+        const JsValue value = arg_or_undefined(inner, 0);
+        if (!settled) {
+            st->entries[index].second = value;
+        } else {
+            JsValue entry = JsValue::make_object();
+            js_create_data_property(entry, "status", JsValue::make_string(rejected ? "rejected" : "fulfilled"));
+            js_create_data_property(entry, rejected ? "reason" : "value", value);
+            st->entries[index].second = entry;
+        }
+        if (--st->remaining == 0) {
+            return st->resolve.call({make_keyed_result(st->entries)});
+        }
+        return JsValue::make_undefined();
+    });
+    fn.function_cell()->not_constructor = true;
+    fn.set_payload_captured({holder});
+    return fn;
+}
+
+/// `Promise.allKeyed` / `Promise.allSettledKeyed` (await-dictionary, Stage 3):
+/// the keyed forms of `all` and `allSettled`. `settled` is the variant — ~all~
+/// answers with the values, ~all-settled~ with one `{ status, value }` or
+/// `{ status, reason }` object per key. Where the iterable forms walk an
+/// iterator, these walk the own keys of an object: every enumerable own
+/// property, strings and symbols, in `[[OwnPropertyKeys]]` order.
+JsValue run_keyed_combinator(Args args, bool settled, const char* name) {
+    const JsValue constructor = JsValue::current_this();   // a copy; see `resolve`
+    // Step 2: NewPromiseCapability, which throws for a `this` that is not a
+    // constructor — the one failure the method does not turn into a rejection.
+    PromiseCapability capability = Promise::new_capability(constructor);
+
+    // Steps 3-4: GetPromiseResolve, an abrupt completion rejecting the capability.
+    JsValue promise_resolve;
+    JsValue thrown;
+    if (!js_capture_throw([&] {
+            promise_resolve = constructor.get_property("resolve");
+            if (!promise_resolve.is_function()) js_throw_type_error("Promise resolve is not a function");
+        }, thrown)) {
+        capability.reject.call({thrown});
+        return capability.promise;
+    }
+
+    // Step 5: a `promises` that is not an Object rejects with a new TypeError,
+    // through the capability's reject — whose own abrupt completion propagates.
+    const JsValue promises = js_arg(args, 0);
+    if (!promises.is_object_like()) {
+        capability.reject.call({js_make_error(JsErrorKind::TypeError,
+                                              std::string(name) + ": promises must be an object")});
+        return capability.promise;
+    }
+
+    // Steps 6-7: PerformPromiseAllKeyed, an abrupt completion rejecting the capability.
+    JsValue holder = make_keyed_state(capability);
+    auto state = get_keyed_state(holder);
+    if (!js_capture_throw([&] {
+            // The key list is a snapshot; each descriptor is asked for when
+            // its key is reached, so a getter that deletes a later key or
+            // makes it non-enumerable leaves that key out.
+            const std::vector<std::string> all_keys = js_own_property_keys(promises);
+            size_t index = 0;
+            for (const std::string& key : all_keys) {
+                if (!js_own_property_is_enumerable(promises, key)) continue;
+                const JsValue property_value = promises.get_property(key);
+                state->entries.emplace_back(key, JsValue::make_undefined());
+                const JsValue next_promise = promise_resolve.call_with_this(constructor, {property_value});
+                auto already_called = std::make_shared<bool>(false);
+                const JsValue on_fulfilled =
+                    make_keyed_handler(holder, index, already_called, settled, /*rejected=*/false);
+                const JsValue on_rejected = settled
+                    ? make_keyed_handler(holder, index, already_called, settled, /*rejected=*/true)
+                    : state->reject;
+                ++state->remaining;
+                invoke_then(next_promise, on_fulfilled, on_rejected);
+                ++index;
+            }
+            // An ill-behaved thenable may have called every callback already.
+            if (--state->remaining == 0) {
+                capability.resolve.call({make_keyed_result(state->entries)});
+            }
+        }, thrown)) {
+        capability.reject.call({thrown});
+    }
+    return capability.promise;
+}
+
 } // namespace
 
 void Promise::resolve(const std::shared_ptr<PromiseData>& data, JsValue val) {
@@ -879,6 +1023,10 @@ void install_promise_builtins(JsIntrinsics& realm) {
             });
     });
 
+    js_define_method(ctor, "allKeyed", 1, [](Args args) {
+        return run_keyed_combinator(args, /*settled=*/false, "Promise.allKeyed");
+    });
+
     js_define_method(ctor, "allSettled", 1, [](Args args) {
         return run_combinator(args, JsValue::make_undefined(),
             [](const JsValue& holder, const std::shared_ptr<CombinatorState>& state,
@@ -912,6 +1060,10 @@ void install_promise_builtins(JsIntrinsics& realm) {
                     state->resolve.call({JsValue::make_array(state->values)});
                 }
             });
+    });
+
+    js_define_method(ctor, "allSettledKeyed", 1, [](Args args) {
+        return run_keyed_combinator(args, /*settled=*/true, "Promise.allSettledKeyed");
     });
 
     {

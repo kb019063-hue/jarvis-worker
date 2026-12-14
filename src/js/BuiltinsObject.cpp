@@ -1730,6 +1730,37 @@ const char* kErrorNames[7] = {"Error", "TypeError", "RangeError", "SyntaxError",
 } // namespace
 
 // ---------------------------------------------------------------------------
+// The two own-property questions a built-in in another file asks
+// ---------------------------------------------------------------------------
+
+std::vector<std::string> js_own_property_keys(const JsValue& object) {
+    std::vector<std::string> keys;
+    if (dom::cross_origin_own_keys(object, /*include_non_enumerable=*/true, keys)) return keys;
+    keys = reflected_own_keys(object, /*include_non_enumerable=*/true);
+    // `own_keys` answers with strings only. The symbols are in the object's
+    // own table, which is a cell's or, for a native function that has none,
+    // the table beside its payload (`own_table`): `Object
+    // .getOwnPropertySymbols`' list, in creation order, after every string key.
+    if (PropertyMap* table = own_table(object, /*create=*/false)) {
+        for (const auto& entry : *table) {
+            JsValue symbol;
+            if (js_symbol_from_key(entry.first, symbol)) keys.push_back(entry.first);
+        }
+    }
+    return keys;
+}
+
+bool js_own_property_is_enumerable(const JsValue& object, const std::string& key) {
+    // `descriptor_for` is the account `Object.getOwnPropertyDescriptor` gives,
+    // so every kind of object this engine has — array, string wrapper,
+    // arguments, typed array, host collection — is described as it is there.
+    const JsValue descriptor = descriptor_for(object, key);
+    if (descriptor.is_undefined()) return false;
+    const JsValue enumerable = descriptor.get_property("enumerable");
+    return enumerable.type == JsType::Boolean && enumerable.bool_val;
+}
+
+// ---------------------------------------------------------------------------
 // Object, Function.prototype, Boolean, Symbol, Reflect
 // ---------------------------------------------------------------------------
 

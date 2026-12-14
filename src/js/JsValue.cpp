@@ -2156,38 +2156,61 @@ std::string set_refusal_object_name(const JsValue& value) {
         }
     }
     // An error is described by its own toString, side-effect free: `Error: e`.
-    if (o->klass == ObjectClass::Error || o->klass == ObjectClass::DOMException) {
-        std::string message;
-        const auto it = o->properties.find("message");
-        if (it != o->properties.end() && !(it->flags & PropertyMap::Accessor) &&
-            !it->second.is_object_like() && it->second.type != JsType::Undefined) {
-            message = it->second.to_string();
-        }
-        // An error's name is not an own property: `new TypeError('x')` has
-        // none, and the name is the one its prototype carries. The seven
-        // builtin prototypes are indexed by kind, so the common case is a
-        // pointer comparison rather than a lookup — and no getter runs, which
-        // a sentence about a refusal must not do.
-        std::string name;
-        for (int kind = 0; kind < 7; ++kind) {
-            if (JsIntrinsics::get().error_protos[kind] == o->prototype) {
-                static const char* const kNames[7] = {"Error", "TypeError", "RangeError", "SyntaxError",
-                                                     "ReferenceError", "EvalError", "URIError"};
-                name = kNames[kind];
+    // V8's `ErrorUtils::ToString` reads `name` and `message` with GetDataProperty
+    // and *up the prototype chain*, invoking no getter: a sentence written
+    // while a throw is in flight may not run page code. The chain matters more
+    // than it looks — `new TypeError('t')` has no own `name` at all, and
+    // `class E extends Error {}` has none either, so an own-property-only read
+    // answers "Error" for every kind but the plain one (finding 1094).
+    const bool is_error = o->klass == ObjectClass::Error || o->klass == ObjectClass::DOMException;
+    // `nullptr` when the chain reaches no error at all, so that an ordinary
+    // object falls through to the `#<Ctor>` and `[object Tag]` rules below
+    // rather than being described as an error with no name.
+    const JsObject* error_cell = is_error ? o : nullptr;
+    if (!is_error) {
+        // `Object.create(new Error('m'))` and `Object.create(Error.prototype)`
+        // are errors to `toString` because the chain reaches one, and V8 names
+        // them that way. Nothing else about them says so.
+        int guard = 0;
+        for (const JsObject* p = o->prototype; p != nullptr && guard < 1000; p = p->prototype, ++guard) {
+            if (p->klass == ObjectClass::Error || p->klass == ObjectClass::DOMException) {
+                error_cell = p;
                 break;
             }
         }
-        // A `class E extends Error {}` keeps its own name on its class
-        // prototype; that one is a plain data property there.
-        if (name.empty()) {
-            const auto own_name = o->properties.find("name");
-            if (own_name != o->properties.end() && !(own_name->flags & PropertyMap::Accessor) &&
-                own_name->second.type == JsType::String) {
-                name = own_name->second.string_val.str();
+    }
+    if (error_cell != nullptr) {   // an error, or an object whose chain reaches one
+        // GetDataProperty: a data property's value, an accessor passed over as
+        // though absent, and the first one found on the chain wins.
+        const auto data_property = [](const JsObject* cell, const char* which) -> const JsValue* {
+            int guard = 0;
+            for (const JsObject* p = cell; p != nullptr && guard < 1000; p = p->prototype, ++guard) {
+                const auto it = p->properties.find(which);
+                if (it == p->properties.end()) continue;
+                if (it->flags & PropertyMap::Accessor) continue;
+                return &it->second;
             }
+            return nullptr;
+        };
+        // Steps 9 and 10: `name` contributes only when it *is* a string. V8
+        // never converts it — `e.name = 7` and `e.name = Symbol('q')` both
+        // leave the sentence as the message alone, which is measured, not
+        // guessed (Node v22.22.3, finding 1094). An empty name contributes
+        // nothing either, so `e.name = ''` says "m".
+        std::string name;
+        if (const JsValue* declared = data_property(error_cell, "name")) {
+            if (declared->type == JsType::String) name = declared->string_val.str();
         }
-        if (name.empty()) name = "Error";
-        if (name.empty()) return message;
+        // No `name` anywhere on the chain is "Error", which is what a cell
+        // with no Error on it reaches too: the sentence still has to say
+        // something.
+        // The same rule for the message: a non-string one is not converted,
+        // so `e.message = {}` says just "Error".
+        std::string message;
+        if (const JsValue* declared = data_property(error_cell, "message")) {
+            if (declared->type == JsType::String) message = declared->string_val.str();
+        }
+        if (name.empty()) return message.empty() ? "Error" : message;
         if (message.empty()) return name;
         return name + ": " + message;
     }

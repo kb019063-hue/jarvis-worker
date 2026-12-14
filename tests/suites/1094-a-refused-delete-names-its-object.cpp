@@ -65,6 +65,43 @@ TEST(a_refused_delete_names_its_object) {
            "TypeError: Cannot delete property '0' of [object Array]");
     assert(refusal("var a = [1]; (function () { 'use strict'; delete a.length; })();") ==
            "TypeError: Cannot delete property 'length' of [object Array]");
+    // An Error is named by what it says of itself, and that is read up the
+    // prototype chain without running a getter — so `new TypeError('t')` is
+    // "TypeError: t" (no own `name` at all), and a renamed one says the name
+    // it was given. Lander's `dl` trial lost this line: `e.name = "Mine"`
+    // said "Error: m" here, where the browser says "Mine: m".
+    assert(refusal("var e = new Error('m'); Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of Error: m");
+    assert(refusal("var e = new TypeError('t'); Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of TypeError: t");
+    assert(refusal("var e = new Error('m'); e.name = 'Mine';"
+                   "Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of Mine: m");
+    // A `name` that is not a string is not converted: only a string counts.
+    assert(refusal("var e = new Error('m'); e.name = 7;"
+                   "Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of m");
+    // An empty name contributes nothing, and no message says just the name.
+    assert(refusal("var e = new Error('m'); e.name = '';"
+                   "Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of m");
+    assert(refusal("var e = new Error(); Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of Error");
+    // An ordinary object whose chain reaches an Error is named as one, which
+    // is what its `toString` says; one that reaches no error is not.
+    assert(refusal("var e = Object.create(new Error('m'));"
+                   "Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of Error: m");
+    assert(refusal("var o = { get x() { return 1; } };"
+                   "(function () { 'use strict'; Object.assign(o, { x: 2 }); })();") ==
+           "TypeError: Cannot set property x of #<Object> which has only a getter");
     // A Date and a RegExp print by tag too, and a class instance by name.
     assert(refusal("var d = new Date(); Object.defineProperty(d, 'x', { value: 1 });"
                    "(function () { 'use strict'; delete d.x; })();") ==

@@ -137,6 +137,10 @@ Three related gaps surfaced alongside fragment splitting:
     first-answer lost lines and all 225 prior `wr2` diffs).
   - `iso` (`161` lines): `main 130, with it 41; mended 89, LOST 0` (eliminating all 30
     prior lost lines; remaining 41 are pre-existing on `main`).
+  - `isoc` (`321` lines): `main 202, with it 82; mended 120, LOST 0` (all 60
+    isolated-placement lines plus 60 left-edge lines mended; remaining 82 are
+    pre-existing `padding`/`width` and plain-span `arabic arabic-indic` diffs
+    from `main`).
   - `fr` (`2,101` lines): `main 900, with it 900; mended 0, LOST 0`.
   - `fr3` (`1,299` lines): `main 746, with it 736; mended 10, LOST 0`.
 - Standalone Chromium `158.0.0` probes (`probe_iso_edge` `10/10`, `probe_nested` `5/5`,

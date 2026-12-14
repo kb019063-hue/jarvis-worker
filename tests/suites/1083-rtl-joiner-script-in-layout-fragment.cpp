@@ -560,6 +560,10 @@ TEST(rtl_joiner_preserves_script_in_layout_fragments) {
             "<p dir=ltr>AB \u05d0 <span id=plain_after>\u200d</span></p>"
             // `<bdo>` ancestor override with plain nested `<span>` avoids duplicate `RLO`
             "<p dir=ltr><bdo dir=rtl><span id=bdo_inner>AB</span></bdo></p>"
+            // Letter-bearing isolated spans before RTL word (`isoc` control: stays on left)
+            "<p dir=ltr><span id=isoc_rtl dir=rtl>\u05d0</span><span id=isoc_rtl_w>\u05d0</span></p>"
+            "<p dir=ltr><span id=isoc_ltr dir=ltr>\u05d0</span><span id=isoc_ltr_w>\u05d0</span></p>"
+            "<p dir=ltr><span id=isoc_iso style='unicode-bidi:isolate'>\u05d0</span><span id=isoc_iso_w>\u05d0</span></p>"
             "</body>");
 
         auto gs = [&](const char* id, const char* prop) {
@@ -615,5 +619,11 @@ TEST(rtl_joiner_preserves_script_in_layout_fragments) {
         // `AB`(32) + ` `(12) + `\u05d0`(20) + ` `(12) = 76
         assert(left_of("plain_after") == 76);
         assert(left_of("bdo_inner") == 0 && width_of("bdo_inner") == 44);
+        for (const char* iid : {"isoc_rtl", "isoc_ltr", "isoc_iso"}) {
+            assert(left_of(iid) == 0 && width_of(iid) == 20);
+        }
+        for (const char* iwid : {"isoc_rtl_w", "isoc_ltr_w", "isoc_iso_w"}) {
+            assert(left_of(iwid) == 20 && width_of(iwid) == 20);
+        }
     }
 }

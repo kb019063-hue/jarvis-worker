@@ -15,9 +15,9 @@ call) through `FontRenderer::shape_text` and
 `977-check-ignorable-render.py --diagnostic-fragments` improves **0/10 → 10/10**,
 `977-check-ignorable-render.py` passes **516/516**, `977-check-browser-ink.py`
 passes **526/526** (`0 wrong, 0 LOST` against Chromium `158.0.0`), Lander's
-`wr`/`wr2`/`iso`/`fr`/`fr3` Chromium `158.0.0` fragment trials pass with **0 LOST**
+`wr`/`wr2`/`iso`/`isoc`/`fr`/`fr3` Chromium `158.0.0` fragment trials pass with **0 LOST**
 (`wr`: `763 mended, 0 LOST`, `farther=0`; `wr2`: `3,990 mended, 0 diffs, 0 LOST`;
-`iso`: `89 mended, 0 LOST`; `fr`: `0 LOST`; `fr3`: `10 mended, 0 LOST`),
+`iso`: `89 mended, 0 LOST`; `isoc`: `120 mended, 0 LOST`; `fr`: `0 LOST`; `fr3`: `10 mended, 0 LOST`),
 `make test` passes **1006/1006** suites + **114/114** cross-origin checks, and
 `tests/suites/1083-rtl-joiner-script-in-layout-fragment.cpp` verifies all paths
 under release and ASan/UBSan (`22/22` shaping/bidi/cascade/Canvas2D/layout suites

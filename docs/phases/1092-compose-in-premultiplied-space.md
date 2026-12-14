@@ -49,7 +49,7 @@ engine to all 81 cells — 27 operations times the task's three scenarios —
 with the expected bytes taken from Chromium 158 itself:
 
 ```
-make suite SUITE=tests/suites/1092-twelve-of-the-sixteen-composite-operations.cpp
+make suite SUITE=twelve_of_the_sixteen_composite_operations
 ...
 one_suite: 1 suite(s) passed, each alone: twelve_of_the_sixteen_composite_operations
 ```
@@ -63,28 +63,34 @@ engine differed on 65 of the 81; the probe re-run against the new build
 prints byte for byte what Chromium prints, and the suite prints the same 81
 cells back.
 
+The PR return exposed eleven additional `globalAlpha = 0.5` pixels, including
+`drawImage` sources, which that fill/fill recipe did not cover. They are now
+pinned alongside the 81 cells in the same suite. The full 15,601-cell return
+matrix moved from 1,091 Chromium differences at the PR head to 1,049 here:
+42 prior differences fixed and none of the prior matches regressed. A separate
+source-over magenta `drawImage` cell in that matrix, which was the sole
+regression in the first repair, now reads `248,17,143,176` and is pinned too.
+
 The combined-tree local checks passed: all 1,001 engine suites and the 114
 cross-origin checks; HTML conformance 1,973/1,973, JS 1,154/1,158, DOM
 678/678, URL 1,188/1,188, XML 1,718/1,718, and WPT 9,570/9,824 with the 254
 remaining failures listed; the four 1,500-case tree differentials with zero
 differences; `make diff-xml` with zero differences and 3,000/3,000 round
-trips; `make fuzz` clean (2,400 media cases among them). `make -j2
-asan-suite SUITE=tests/suites/1092-twelve-of-the-sixteen-composite-operations.cpp`
-passed, as did `tools/ci/check_suites.py` and
+trips; `make asan-fuzz` clean (2,400 media cases among them). `make -j2
+asan-suite SUITE=twelve_of_the_sixteen_composite_operations` passed, as did
+`tools/ci/check_suites.py` and
 `python3 tools/ci/check_docs.py --base origin/main`.
 
-Still open, in so many words: the probe asked full-coverage pixels of solid
-fills, which is what the task's recipe paints. Pixels the antialiaser covers
-partly are folded into the source alpha before the blend, where Skia
-multiplies coverage in after it for these modes, so an edge pixel of a
-translucent fill under one of the new operations can still be one off;
-`globalAlpha` is folded the same pre-way and was already, so a global alpha
-that is not a multiple of 1/255 can differ from the browser's float
-multiplication by one in the source bytes. Gradients, patterns and images as
-the source of the seven float operations were not probed — the stages do not
-care where the colour came from, but only solid fills were measured. The
-store keeps straight bytes through `putImageData` and `clearRect` as they
-were; this phase changed only how a drawn pixel is composed.
+Still open: the task's 81-cell recipe uses full-coverage solid fills. The
+return audit adds eleven `globalAlpha = 0.5` fill/`drawImage` cases, but does
+not exhaust alpha values, coverages or source types. Pixels the antialiaser
+covers partly are folded into the source alpha before the blend, where Skia
+multiplies coverage in after it for these modes, so a translucent edge can
+still be one off. Other `globalAlpha` values and paths can likewise differ
+from the browser's float scaling. Gradients and patterns, and images as the
+source of the seven float operations, were not probed. The store keeps
+straight bytes through `putImageData` and `clearRect` as they were; this
+phase changed only how a drawn pixel is composed.
 
 Finding: `docs/findings/1092-composite-operations-were-not-premultiplied.md`.
 Task: `docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md`.

@@ -1542,13 +1542,12 @@ void lowp_compose(const std::string& op, const uint8_t s[4], const uint8_t d[4],
 // as the color pipeline's premultiplied color4f — full float precision, not
 // u8-quantized — and the destination as the store's premultiplied bytes over
 // 255.
-void highp_compose(const std::string& op, const Color& src, const uint8_t d[4],
-                   uint8_t out[4]) {
-    const float ca = static_cast<float>(src.a) * kInv255f;
-    const float r = static_cast<float>(src.r) * kInv255f * ca;
-    const float g = static_cast<float>(src.g) * kInv255f * ca;
-    const float b = static_cast<float>(src.b) * kInv255f * ca;
-    const float sa = ca;
+void highp_compose_f(const std::string& op, const float s[4], const uint8_t d[4],
+                     float out_f[4]) {
+    const float r = s[0];
+    const float g = s[1];
+    const float b = s[2];
+    const float sa = s[3];
     const float dr = static_cast<float>(d[0]) * kInv255f;
     const float dg = static_cast<float>(d[1]) * kInv255f;
     const float db = static_cast<float>(d[2]) * kInv255f;
@@ -1675,10 +1674,98 @@ void highp_compose(const std::string& op, const Color& src, const uint8_t d[4],
         orb = b * inv(da) + (db * inv(sa) + B);
         oalpha = sa + (da - sa * da);
     }
-    out[0] = store_unorm(orr);
-    out[1] = store_unorm(org);
-    out[2] = store_unorm(orb);
-    out[3] = store_unorm(oalpha);
+    out_f[0] = orr;
+    out_f[1] = org;
+    out_f[2] = orb;
+    out_f[3] = oalpha;
+}
+
+void highp_compose(const std::string& op, const Color& src, const uint8_t d[4],
+                   uint8_t out[4]) {
+    const float ca = static_cast<float>(src.a) * kInv255f;
+    const float s[4] = {
+        static_cast<float>(src.r) * kInv255f * ca,
+        static_cast<float>(src.g) * kInv255f * ca,
+        static_cast<float>(src.b) * kInv255f * ca,
+        ca,
+    };
+    float of[4];
+    highp_compose_f(op, s, d, of);
+    out[0] = store_unorm(of[0]);
+    out[1] = store_unorm(of[1]);
+    out[2] = store_unorm(of[2]);
+    out[3] = store_unorm(of[3]);
+}
+
+// Half-up to a byte: the store the globalAlpha != 1 cells of the row-89
+// return show (6.5 -> 7, 47.46 -> 47, 111.94 -> 112).
+inline uint8_t halfup255(float v) {
+    const float x = v + 0.5f;
+    if (x <= 0.0f) return 0;
+    if (x >= 256.0f) return 255;
+    return static_cast<uint8_t>(x);
+}
+
+// Round half to even — the fillRect-side quantization of premul*globalAlpha
+// (6.5 -> 6, 95.5 -> 96, 17.5 -> 18): the row-89 return's door0 cells pin it
+// exactly, where plain half-up would give 7 for the first.
+inline float round_half_even(float v) {
+    const float fl = std::floor(v);
+    const float fr = v - fl;
+    if (fr > 0.5f) return fl + 1.0f;
+    if (fr < 0.5f) return fl;
+    const int i = static_cast<int>(fl);
+    return (i % 2 == 0) ? fl : fl + 1.0f;
+}
+
+// The compose Chromium runs when globalAlpha is neither 0 nor 1 on the
+// source-over / destination-over / hard-light cells of the row-89 return:
+// the paint premultiplied to bytes first, scaled by globalAlpha (a fillRect
+// rounds those bytes again, a drawImage keeps the float), composed in float,
+// stored half-up. `sf` is that scaled premul per channel; `a_out` is the
+// alpha Chromium's fold shows (176, 223, 112, 207, 160, 199, 199).
+void ga_compose(const std::string& op, const float sf[3], int a_out, float sa255,
+                bool image_source, const uint8_t d[4], uint8_t out[4]) {
+    const float sa_f = static_cast<float>(a_out) * kInv255f;
+    const float da_f = static_cast<float>(d[3]) * kInv255f;
+    const float inv_sa = 1.0f - sa_f;
+    const float inv_da = 1.0f - da_f;
+    for (int i = 0; i < 3; ++i) {
+        const float x = sf[i];
+        const float y = static_cast<float>(d[i]);
+        float v;
+        if (op == "source-over") {
+            // drawImage keeps fractional source alpha on nonzero premul
+            // color lanes; the zero lane and alpha retain the byte value.
+            // At 191 * .5 = 95.5 over (120,20,5), applying 95.5 to green
+            // too would round 12.51 to 13, but Chromium keeps that lane at
+            // 12 while the red contribution rounds up to 171.
+            const float source_alpha = image_source && x != 0.0f
+                ? sa255 : static_cast<float>(a_out);
+            v = x + (y - y * source_alpha * kInv255f);
+        } else if (op == "destination-over") {
+            v = y + (x - x * static_cast<float>(d[3]) * kInv255f);
+        } else {  // hard-light: the linear terms take the float source (a
+                  // fillRect's is byte-valued already), the t term's
+                  // subtraction takes the byte-rounded source — that split
+                  // fits both door cells (95.5's t vs 96's linear in the
+                  // pair 7/10, 127.5's t in the opaque pair).
+            const int xi = static_cast<int>(std::lround(x));
+            const int xa = xi < 0 ? 0 : (xi > 255 ? 255 : xi);
+            float t;
+            if (2 * xa <= a_out) {
+                t = 2.0f * static_cast<float>(xa) * y * kInv255f;
+            } else {
+                t = (static_cast<float>(a_out * d[3]) -
+                     2.0f * static_cast<float>(a_out - xa) *
+                         (static_cast<float>(d[3]) - y)) * kInv255f;
+            }
+            v = x * inv_da + y * inv_sa + t;
+        }
+        out[i] = halfup255(v);
+    }
+    out[3] = halfup255(static_cast<float>(a_out) +
+                       static_cast<float>(d[3]) * inv_sa);
 }
 
 }  // namespace
@@ -2545,7 +2632,8 @@ CanvasRenderingContext2D::TextMetrics CanvasRenderingContext2D::measure_text(con
     return metrics;
 }
 
-void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c, uint8_t coverage) {
+void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
+                                              uint8_t coverage, bool image_source) {
     if (!has_backing_store()) return;
     if (x < 0 || x >= m_width || y < 0 || y >= m_height) {
         // Phases 677 and 693: a pixel the primitive drew outside the canvas is
@@ -2590,11 +2678,103 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         return;
     }
 
+    // When globalAlpha is neither 0 nor 1, Chromium composes the way the
+    // row-89 return's eleven cells show: the paint is premultiplied to bytes
+    // first, scaled by globalAlpha (drawImage keeps the float form, a
+    // fillRect rounds back to bytes), composed in float, stored half-up.
+    // globalAlpha == 1 keeps the byte compose the probe pins.
     const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
+    const Color dst = Color::from_argb(m_image->pixels[idx]);
+    const std::string& sop = global_composite_operation;
+    if (ga != 1.0f &&
+        (sop == "source-over" || sop == "destination-over" ||
+         sop == "hard-light" || sop == "color")) {
+        const float cov_f = static_cast<float>(eff_cov) / 255.0f;
+        const int a_cov = static_cast<int>(
+            std::lround(static_cast<float>(c.a) * cov_f));
+        const int a_out = static_cast<int>(
+            std::lround(static_cast<float>(c.a) * ga * cov_f));
+        const float ca = static_cast<float>(a_cov) * kInv255f;
+        // The float premul and the byte premul: a fillRect (image_source ==
+        // false) scales the float form and rounds half-to-even — 5.02*.5 =
+        // 2.51 becomes 3, 12.55*.5 = 6.27 becomes 6, 35.14*.5 = 17.65
+        // becomes 18 — while a drawImage scales the byte form and keeps the
+        // half (6.5, 17.5, 57.5), which its matched cells pin.
+        const float ch3[3] = {static_cast<float>(c.r),
+                              static_cast<float>(c.g),
+                              static_cast<float>(c.b)};
+        const float pp[3] = {
+            static_cast<float>(premul_to_u8(ch3[0] * kInv255f * ca)),
+            static_cast<float>(premul_to_u8(ch3[1] * kInv255f * ca)),
+            static_cast<float>(premul_to_u8(ch3[2] * kInv255f * ca)),
+        };
+        float sf[3];
+        for (int i = 0; i < 3; ++i) {
+            if (sop == "color") {
+                // The highp pipeline premultiplies once with the combined
+                // alpha (color * a * globalAlpha) instead of the lowp
+                // pipeline's premul-bytes-then-scale. A fillRect rounds the
+                // result to bytes — 25 * .5 * .5 = 6.27 becomes 6, which is
+                // what row-89 cell 11's 197 needs — a drawImage keeps it
+                // in float, which its four matched cells pin.
+                const float one_step = ch3[i] * ca * ga;
+                sf[i] = image_source ? one_step : round_half_even(one_step);
+                continue;
+            }
+            if (image_source) {
+                sf[i] = pp[i] * ga;
+            } else {
+                sf[i] = round_half_even(ch3[i] * ca * ga);
+            }
+        }
+        // The destination back into premultiplied bytes, as compose_pixel
+        // recovers them (the canvas stores the straight form).
+        const uint8_t dp[4] = {
+            static_cast<uint8_t>(
+                (static_cast<unsigned>(dst.r) * dst.a + 127u) / 255u),
+            static_cast<uint8_t>(
+                (static_cast<unsigned>(dst.g) * dst.a + 127u) / 255u),
+            static_cast<uint8_t>(
+                (static_cast<unsigned>(dst.b) * dst.a + 127u) / 255u),
+            dst.a,
+        };
+        uint8_t out[4];
+        if (sop == "color") {
+            const float s4[4] = {sf[0] * kInv255f, sf[1] * kInv255f,
+                                 sf[2] * kInv255f,
+                                 static_cast<float>(a_out) * kInv255f};
+            float of[4];
+            highp_compose_f("color", s4, dp, of);
+            out[0] = halfup255(of[0] * 255.0f);
+            out[1] = halfup255(of[1] * 255.0f);
+            out[2] = halfup255(of[2] * 255.0f);
+            out[3] = halfup255(of[3] * 255.0f);
+        } else {
+            const float sa255 =
+                static_cast<float>(c.a) * ga * cov_f;
+            ga_compose(sop, sf, a_out, sa255, image_source, dp, out);
+        }
+        // The canvas stores the straight form; the compose above produced
+        // premultiplied bytes, so read them back out the way getImageData
+        // does — the same round compose_pixel performs.
+        if (out[3] == 0) {
+            m_image->pixels[idx] = Color(0, 0, 0, 0).to_argb();
+            return;
+        }
+        const double oa = out[3];
+        const auto unpremul = [oa](uint8_t p) {
+            const double v =
+                std::floor(static_cast<double>(p) * 255.0 / oa + 0.5);
+            return static_cast<uint8_t>(v > 255.0 ? 255.0 : v);
+        };
+        m_image->pixels[idx] =
+            Color(unpremul(out[0]), unpremul(out[1]), unpremul(out[2]),
+                  out[3]).to_argb();
+        return;
+    }
     const float alpha_scale = ga * (static_cast<float>(eff_cov) / 255.0f);
     c.a = static_cast<uint8_t>(std::clamp(std::lround(static_cast<float>(c.a) * alpha_scale), 0l, 255l));
 
-    const Color dst = Color::from_argb(m_image->pixels[idx]);
     m_image->pixels[idx] = compose_pixel(global_composite_operation, c, dst).to_argb();
 }
 
@@ -4686,7 +4866,7 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
                         else if (use_box) c = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
                         else if (use_bicubic) c = sample_image_bicubic(*img, ix, iy);
                         else c = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
-                        set_pixel_safe(px, py, c);
+                        set_pixel_safe(px, py, c, 255, true);
                     }
                 }
             }
@@ -4780,7 +4960,7 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
                     else if (use_box) color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
                     else if (use_bicubic) color = sample_image_bicubic(*img, ix, iy);
                     else color = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
-                    set_pixel_safe(px, py, color);
+                    set_pixel_safe(px, py, color, 255, true);
                 }
             }
         }

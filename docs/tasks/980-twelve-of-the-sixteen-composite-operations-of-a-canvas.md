@@ -47,6 +47,12 @@ holds it to all 81. The probe measured `multiply` on the empty scenario as
 `85,0,85,191` where the table above records `192`; the suite pins the
 measured `191`.
 
+The PR return added eleven `globalAlpha = 0.5` checks for fill and `drawImage`
+sources to the same suite. Those reported pixels now match Chromium too. The
+same suite also pins the separate source-over magenta `drawImage` cell that
+was the first repair's only regression. This follow-up does not claim that
+the separate 15,601-cell exploratory matrix is entirely identical.
+
 **Still open:** nothing in this task — all sixteen, and the ten that were
 not asked, are answered as the browser answers them on the recipe's
 full-coverage pixels. What the probe did not ask stays outside: edge pixels

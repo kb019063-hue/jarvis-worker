@@ -122,6 +122,55 @@ TEST(twelve_of_the_sixteen_composite_operations) {
                     bad.push(op + '|' + scen + ': got ' + got + ', want ' + wantPx);
                 }
             }
+
+            // The landing return also exercised globalAlpha=0.5 with a
+            // drawImage source: unlike the 81 fill/fill cells above, these
+            // include fractional premultiplied source bytes and the image
+            // path's own scaling. Pin all eleven reported pixels plus the
+            // separate source-over round-trip cell caught by the full grid.
+            function alphaCell(op, dst, src, alpha, imageSource) {
+                var target = document.createElement('canvas');
+                target.width = target.height = 4;
+                var x = target.getContext('2d');
+                x.fillStyle = dst;
+                x.fillRect(0, 0, 3, 3);
+                x.globalCompositeOperation = op;
+                x.globalAlpha = alpha;
+                if (imageSource) {
+                    var sourceCanvas = document.createElement('canvas');
+                    sourceCanvas.width = sourceCanvas.height = 3;
+                    var y = sourceCanvas.getContext('2d');
+                    y.fillStyle = src;
+                    y.fillRect(0, 0, 3, 3);
+                    x.drawImage(sourceCanvas, 1, 1);
+                } else {
+                    x.fillStyle = src;
+                    x.fillRect(1, 1, 3, 3);
+                }
+                return Array.prototype.join.call(x.getImageData(1, 1, 1, 1).data, ',');
+            }
+            var alphaCases = [
+                ['source-over', 'rgba(0,160,220,.25)', 'rgba(25,70,230,.5)', 1, '16,107,225,112'],
+                ['source-over', 'rgba(12,190,65,.75)', 'rgba(25,70,230,.5)', 1, '16,153,116,207'],
+                ['source-over', 'rgba(12,190,65,.75)', 'rgba(200,160,20,.25)', 1, '42,185,58,199'],
+                ['source-over', 'rgba(12,190,65,.75)', 'rgba(255,0,255,.75)', 1, '120,106,149,215'],
+                ['source-over', 'rgba(240,40,10,.5)', 'rgba(255,0,255,.75)', 1, '248,17,143,176'],
+                ['destination-over', 'rgba(12,190,65,.75)', 'rgba(25,70,230,.5)', 1, '14,180,78,207'],
+                ['hard-light', 'rgba(240,40,10,.5)', 'rgba(255,0,255,.75)', 0, '248,17,143,176'],
+                ['hard-light', 'rgba(240,40,10,.5)', 'rgba(255,0,255,.75)', 1, '248,17,143,176'],
+                ['hard-light', 'rgba(12,190,65,.75)', 'rgb(0,0,255)', 0, '5,81,174,223'],
+                ['hard-light', 'rgba(12,190,65,.75)', 'rgb(0,0,255)', 1, '5,81,174,223'],
+                ['hard-light', 'rgba(12,190,65,.75)', 'rgba(255,0,255,.75)', 1, '120,106,149,215'],
+                ['color', 'rgb(255,0,0)', 'rgba(25,70,230,.5)', 0, '197,18,58,255']
+            ];
+            for (var j = 0; j < alphaCases.length; j++) {
+                var c = alphaCases[j];
+                var got = alphaCell(c[0], c[1], c[2], 0.5, c[3]);
+                if (got !== c[4]) {
+                    bad.push('globalAlpha ' + c[0] + ' image=' + c[3] +
+                        ': got ' + got + ', want ' + c[4]);
+                }
+            }
             return bad.join('; ');
         })()
     )JS").to_string();

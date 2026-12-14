@@ -643,7 +643,8 @@ private:
     void stroke_paths(const std::vector<SubPath>& paths);
     /// Coordinates are 64-bit: a shadow capture walks pixels beyond the
     /// bitmap, as far as the primitive's own coordinates reach.
-    void set_pixel_safe(long long x, long long y, Color c, uint8_t coverage = 255);
+    void set_pixel_safe(long long x, long long y, Color c, uint8_t coverage = 255,
+                        bool image_source = false);
 };
 
 } // namespace litebird

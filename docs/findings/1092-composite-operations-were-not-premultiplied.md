@@ -54,11 +54,14 @@ not lost.
 What changed: `set_pixel_safe`'s ladder is one compositor,
 `compose_pixel`, ported from Skia's stages and checked against all 81
 cells; `tests/suites/1092-twelve-of-the-sixteen-composite-operations.cpp`
-holds the engine to them. Still open: partial-coverage pixels, where the
-engine folds coverage into the source alpha before the blend and Skia
-multiplies it in after, and `globalAlpha` folded the same pre-way, can both
-be one off against the browser on edges the probe did not ask; the seven
-float operations were measured only with solid fills as their source.
+holds the engine to them. The PR return also found eleven additional
+`globalAlpha = 0.5` pixels across fill and `drawImage` paths, plus a distinct
+source-over `drawImage` cell that regressed in the first repair; all twelve
+are now regression cases in that suite. Still open: partial-coverage pixels,
+where the engine folds coverage into the source alpha before the blend and
+Skia multiplies it in after, and other `globalAlpha` values or paths can
+still differ from the browser; the seven float operations were measured
+only with solid fills as their source.
 
 Phase: `docs/phases/1092-compose-in-premultiplied-space.md`.
 Task: `docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md`.

@@ -7524,11 +7524,25 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     settle_axis("writing-mode");
     settle_axis("direction");
     const auto cell_hint = element ? table_cell_padding_hint(*element) : std::nullopt;
+    // Only an inline revert-layer (or a variable that may resolve to one)
+    // needs a snapshot. Ordinary cells should not copy the whole style for
+    // every inline declaration, nor scan a long list once per matched rule.
+    const bool inline_may_revert_layer = cell_hint && std::any_of(inline_declarations.begin(), inline_declarations.end(),
+        [](const Declaration& d) {
+            std::string value = d.value;
+            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
+            return value.find("revert-layer") != std::string::npos || value.find("var(") != std::string::npos;
+        });
+    std::unordered_set<const Declaration*> normal_inline_set, important_inline_set;
+    if (inline_may_revert_layer) {
+        normal_inline_set.insert(normal_inline.begin(), normal_inline.end());
+        important_inline_set.insert(important_inline.begin(), important_inline.end());
+    }
     std::optional<ComputedStyle> before_normal_inline;
     std::optional<ComputedStyle> before_important_inline;
     for (const auto* declaration : cascade_order) {
-        const bool normal_inline_decl = cell_hint && std::find(normal_inline.begin(), normal_inline.end(), declaration) != normal_inline.end();
-        const bool important_inline_decl = cell_hint && std::find(important_inline.begin(), important_inline.end(), declaration) != important_inline.end();
+        const bool normal_inline_decl = normal_inline_set.count(declaration) != 0;
+        const bool important_inline_decl = important_inline_set.count(declaration) != 0;
         if (normal_inline_decl && !before_normal_inline) before_normal_inline = style;
         if (important_inline_decl && !before_important_inline) before_important_inline = style;
         const ComputedStyle* inline_base = normal_inline_decl ? &*before_normal_inline :

@@ -7794,10 +7794,15 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         return a.specificity < b.specificity;
     });
 
+    const bool inline_may_revert_layer = cell_padding_hint &&
+        std::any_of(inline_declarations.begin(), inline_declarations.end(), [](const RawDeclaration& d) {
+            const std::string value = ascii_lower(d.value);
+            return value.find("revert-layer") != std::string::npos || value.find("var(") != std::string::npos;
+        });
     std::optional<Block> before_normal_inline;
     std::optional<Block> before_important_inline;
     for (const auto& entry : matched) {
-        if (cell_padding_hint && entry.from_inline) {
+        if (inline_may_revert_layer && entry.from_inline) {
             auto& snapshot = entry.layer == 2 ? before_normal_inline : before_important_inline;
             if (!snapshot) snapshot = block;
         }

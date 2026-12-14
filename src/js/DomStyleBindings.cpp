@@ -11511,6 +11511,8 @@ struct StyleState : JsExotic {
     uint64_t version{0};
     /// Computed: the style generation it was computed at.
     uint64_t style_version{0};
+    /// The previous computed read had no browsing context or connection.
+    bool computed_unavailable{false};
 
     bool font_face() const { return rule && rule->rule && rule->rule->is_font_face(); }
 
@@ -11561,13 +11563,15 @@ struct StyleState : JsExotic {
             // the element's own tree, and the declaration remains live.
             if (realm->alive && !has_computed_style()) {
                 block.clear();
-                version = Node::tree_version();
+                computed_unavailable = true;
                 return;
             }
-            if (version == Node::tree_version() && style_version == style_generation() && realm->alive) return;
+            if (!computed_unavailable && version == Node::tree_version() &&
+                style_version == style_generation() && realm->alive) return;
             if (realm->alive) {
                 compute_block(*realm, *element, block, pseudo_element.empty() ? nullptr : tree_root_of(*element),
                               pseudo_element);
+                computed_unavailable = false;
             }
             version = Node::tree_version();
             style_version = style_generation();
@@ -11616,7 +11620,7 @@ struct StyleState : JsExotic {
 
     std::string value_of(const std::string& name) {
         load();
-        if (computed && realm->alive && !has_computed_style()) return std::string();
+        if (computed && realm->alive && computed_unavailable) return std::string();
         if (font_face()) { const Entry* entry = block.find(name); return entry ? entry->value : std::string(); }
         if (!computed || !realm->alive) return block.get(name, true);
         return computed_value(*realm, *element, block, name, 0);

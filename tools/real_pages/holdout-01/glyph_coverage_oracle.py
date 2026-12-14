@@ -32,6 +32,8 @@ def compare(a, b):
 
 
 def reference(face, codepoint, size):
+    if type(codepoint) is not int or not 0 <= codepoint <= 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+        raise ValueError('codepoint must be a Unicode scalar integer')
     face.set_char_size(size * 64)
     gid = face.get_char_index(codepoint)
     if not gid:
@@ -61,8 +63,11 @@ def main():
             cp, size = e['codepoint'], e['size']
             if type(size) is not int or not 6 <= size <= 160:
                 raise ValueError('unsupported integer pixel size')
+            glyph = e['glyph']
+            if type(glyph) is not int or not 0 <= glyph <= 0xFFFF:
+                raise ValueError('glyph must be an unsigned 16-bit integer')
             gid, ref = reference(face, cp, size)
-            if gid != e['glyph']:
+            if gid != glyph:
                 raise ValueError(f'glyph mapping differs for U+{cp:04X}')
             actual = pixels(e['x'], e['y'], e['width'], e['height'], e['coverage'])
             results.append({'codepoint': cp, 'char': chr(cp), 'size': size, **compare(ref, actual)})

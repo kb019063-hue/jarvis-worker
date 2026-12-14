@@ -78,7 +78,9 @@ separately by the native suite.
 
 Actual 800x600 PNG: **480000/480000 pixels exact**, **4800 mended, zero LOST**.
 Both original instance-door control bands are unchanged; six new prototype-door
-cells per context use the same constant native ramps. A single visible canvas
+cells per context use the same constant native ramps. The original Phase 1037
+gradient and Phase 1108 pattern PNGs are separately **480000/480000 exact**,
+byte-identical to this main, zero LOST. A single visible canvas
 keeps this factory witness independent of multi-element layout. A preliminary
 two-canvas page exposed pre-existing block-canvas placement divergence; no
 layout code or exception in the production code was added to hide it.
@@ -127,9 +129,14 @@ not run because the fresh sandbox had no build/jsdom, not because of a DOM
 mismatch. Logs under `build/1117/` are named for the make targets, plus
 `pixel-regression.log`, `body-regression.log` and `jsdom.log`.
 
-Canonical post-push own ASan/UBSan and then exclusive seven-lane fuzz acceptance
-are pending; no competing heavy work runs. This section is completed before
-handoff. No sandbox-wide sanitizer unit/deep run is attempted.
+Canonical post-push `make -j2 asan-suite
+SUITE=tests/suites/1117-both-contexts-make-gradients.cpp` passes alone, with no
+ASan/UBSan report (`build/1117/asan-suite.log`). LSan is disabled by the target;
+the explicit weak-owner and collection assertions still pass. It includes
+completed classic/module workers and the ended-frame relevant-realm case.
+No sandbox-wide sanitizer unit/deep run is attempted. Exclusive seven-lane
+fuzz acceptance is pending; no competing heavy work runs, and this section
+is completed before handoff.
 
 ## Still open
 

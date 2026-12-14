@@ -94,6 +94,19 @@ def main():
     assert images['main'].crop((0, 0, 120, 20)).tobytes() == images['candidate'].crop((0, 0, 120, 20)).tobytes()
     assert images['main'].crop((120, 0, 240, 20)).tobytes() == images['candidate'].crop((120, 0, 240, 20)).tobytes()
     print('actual PNG: 480000/480000 exact, 4800 mended, 0 LOST; old instance bands unchanged')
+    for source in ['1037-gradient', '1108-pattern-pixels']:
+        page = ROOT / f'tests/canvas/{source}.html'
+        for label, binary in [('main', args.main.resolve()), ('candidate', args.candidate.resolve())]:
+            run([binary, '--render-png', directory / f'{source}-{label}.png', page])
+        run(['node', 'tests/canvas/1001-browser-pixels.cjs', page, directory / f'{source}-browser.png'], env=env)
+        legacy = {label: Image.open(directory / f'{source}-{label}.png').convert('RGBA')
+                  for label in ['main', 'candidate', 'browser']}
+        assert all(i.size == (800, 600) for i in legacy.values())
+        # These doors already landed: require whole-image parity, not positive
+        # mending against a historical pre-interface baseline that is no longer main.
+        assert legacy['main'].tobytes() == legacy['candidate'].tobytes(), source
+        assert legacy['candidate'].tobytes() == legacy['browser'].tobytes(), source
+        print(f'{source} actual PNG: 480000/480000 exact, byte-identical to main, 0 LOST')
 
 
 if __name__ == '__main__':

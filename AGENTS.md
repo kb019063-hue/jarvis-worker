@@ -156,15 +156,16 @@ run passed on. With no watch on, a finished one waits for the next.
      does, not for a conflict): mend it, push, and `gh pr ready N` with
      that push;
    - **one that breaks something `main` has right goes back, whatever
-     else it mends** (the person, 8 December; from 6 December until then
-     it landed with a row). The trial runs a page in the reference
-     browser, on `main` and with yours (`tools/watch/try.sh`: run it
-     before you call yours finished); a case `main` has as the browser
-     has it and yours has not is lost, **whatever gives it to `main`**
-     (right by coincidence is right: a page that asks gets the answer;
-     where the standard leads instead: `docs/rules/landing.md`),
-     and the line that sends it back names it. **A row is for what a
-     pull request leaves undone, never for what it breaks.** One you
+     else it mends** (the person, 8 December). The trial runs a page in
+     the reference browser, on `main` and with yours
+     (`tools/watch/try.sh`: run it before you call yours finished); a
+     case `main` has as the browser has it and yours has not is lost,
+     and the line that sends it back names it. **Since 14 December one
+     kind of loss lands, with a row the landing session writes: a fault
+     `main` already has by another door, which yours only shows.** A
+     control page measures that; add no code that hides such a case
+     (`docs/rules/landing.md`; there too: where the standard leads).
+     **A row is never for what yours itself breaks.** One you
      merged yourself that made `main` worse still gets
      `Lander: #N made main worse in one thing: …`: **answer it in #N**;
    - **what the landing session writes of your pull requests is counted**

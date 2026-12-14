@@ -224,7 +224,9 @@ written into a note in #N or on the board before the turn ends.**
    says for every line whether the browser, `main` and the trial agree:
    `mended`, `left`, `LOST`.
 6. **LOST 0, every suite and lane passing: it lands. One line LOST: it
-   goes back**, whatever else it mends: `tools/watch/watch.sh why N`,
+   goes back**, whatever else it mends (but for a case that a control
+   shows to be `main`'s own: "What a pull request shows and did not
+   make", below): `tools/watch/watch.sh why N`,
    then `tools/watch/watch.sh sendback N "$(cat FILE)"`. The first line
    of FILE says the loss in a sentence. Then: the page, the counts (right
    on `main`, right with it, of how many), a table of every lost case
@@ -331,6 +333,92 @@ one of the three is in doubt it goes to the person.
 Earlier and smaller, each said in its pull request: a `td` under
 `all: revert`; `(hover)` with no pointer; `removeProperty` of a
 shorthand; `emHeightAscent` and `emHeightDescent` (#1019).
+
+## What a pull request shows and did not make
+
+**The person, 14 December 2026.** Asked whether a pull request that is
+right in what it does, and loses only what `main` had right by accident,
+must keep going back: "Yh, I was also thinking about it. Many agents are
+failing too. What do you think." To Lander's answer (it lands, under a
+test of five conditions that the landing session measures, with the fault
+written down): "I agree. And I give you full authority to add anything to
+the rules if you deem it right or necessary. I genuinely leave it to
+your judgement".
+
+Until that day such a case went back like any other ("Right by
+coincidence is right", below; from 11 December a fault of `main` seen
+through a new door went back with two mends on offer: mend the fault, or
+leave the case answering as `main` does). That served while the old
+fault was a line or two: #994, #1010 and #1035 were each mended in a
+head or two. It stopped serving when the fault was something `main` does
+for no box at all. #1106 made a generated box paint its background
+picture. `main` paints none, and so has "nothing there" right wherever
+`scale: 0`, a `clip-path`, a `filter` or a mask hides the box, none of
+which `main` does for any element. The only mend in its agent's reach
+was to hide the picture again, property by property: it did so for
+`transform`, on Lander's offer, and the next page found ten things more
+(of 50 cells 9 lost and 5 farther; in each of the 14 a real element
+under the same rule differs from the browser by the same number of
+pixels on `main`). That is code written to be wrong, to keep an
+accident, and it hides the fault from every later page. Of the fifteen
+returns Lander wrote on 13 and 14 December, six lost only cases their
+note laid at `main` (#1083, #1109, #1007, #1106 twice, #1108), each of
+them nearer the browser by what it does. Nothing landed on `main` from
+16:55 on 13 December to 06:30 on the 14th, and at 06:18 that morning 24
+of the 34 open pull requests stood as drafts.
+
+So a lost case **lands, written down**, when all five hold. The landing
+session measures them. An agent's word that a loss is `main`'s is where
+the measuring begins, not what is believed.
+
+1. **A control shows the fault on `main`.** A second page asks the same
+   thing by a door `main` already has: the same rule on a real element,
+   the same call with an argument `main` already takes. It is run in the
+   browser and on `main`, and `main` is wrong there as the pull request
+   is in the lost case: the same answer, the same count of differing
+   pixels, or the measure the lost answer is made of (a flex item that
+   is 120px tall on `main` and 50 in the browser, under a scroll height
+   that now says 120). Every lost case has its control, one by one, and
+   the control and its generator are in the note beside the page. **No
+   control, no exception**: an answer `main` gives nowhere is the pull
+   request's own (#1041: a scroll width of 170 for a container of 100
+   whose content was moved out to the left).
+2. **The fault is in code the pull request does not touch.** The diff is
+   read for it. Where the pull request changes the function that is at
+   fault, its agent is already there and mends it: that goes back.
+3. **It mends more than it shows, and loses nothing elsewhere.** Over
+   the pages of its trial, more cases are mended than are lost or
+   farther in this way; and every such case asks for the thing the pull
+   request adds. A case that does not reach what it adds and is lost all
+   the same is its own, whatever it resembles.
+4. **The fault is a row, in the watch that lands it**:
+   `docs/tasks/W-a-few-words.md` in the watch's own pull request (#W),
+   its title what `main` lacks and not what the pull request did, with
+   the lost cases, the control, the counts, and the note that has both
+   generators. The pull request itself is not touched: the head that
+   was tried is the head that lands. The line on the board is
+   `Lander: #N holds (head abc1234); K cases are main's own, shown and
+   written down (row W-a-few-words)`, and a row that is not on `main`
+   when the next watch begins is the first thing that watch writes.
+5. **No code hides it.** A pull request does not make its new thing
+   answer as if it were absent in order to keep such a case. One that
+   did so to come back may take that out again, and is tried again.
+
+Never under this: what a pull request costs in time or memory, an engine
+that ends, a page that does not finish, another pull request's suite,
+and whatever its own new code computes wrongly. Those go back as before,
+and a lost case that has no control sends the whole pull request back,
+with the note saying which cases are covered and stand in its way no
+longer.
+
+It is Lander's to say, as the row is Lander's to write. Junco measures
+the control and puts the pull request `for Lander`, and sends back
+nothing whose every loss on its page has a control. **The report of
+every watch counts these rows, open and closed.** If they only grow, the
+rule is too wide, and the person is told so in those words.
+
+| since | the pull request | what `main` lacks | the control | the row |
+| :--- | :--- | :--- | :--- | :--- |
 
 ## The gate
 
@@ -460,6 +548,11 @@ brings is the housekeeping (`full` writes it again for the next lot).
   still be open). The note says which of the lost lines are the old
   fault, and that there are two mends for those: mend the fault, or
   leave that case answering as `main` does and write the row.
+  **Since 14 December 2026 such a case lands, with a row, when a
+  control measures it** ("What a pull request shows and did not make",
+  above): the second of those two mends was code that hides what the
+  pull request does, and #1106 showed where it leads. Right by
+  coincidence is still right where no control shows the fault on `main`.
 - **The browser is not followed where it is the one that deviates**, and
   that is Lander's to say, each time, in #N and in the report (a `td`
   under `all: revert`; `(hover)` with no pointer; on 8 December

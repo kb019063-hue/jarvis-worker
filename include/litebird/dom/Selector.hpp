@@ -252,7 +252,6 @@ private:
     friend struct SelectorMatcher;
     friend struct SelectorSpecificity;
     friend bool list_names_host(const SelectorList&);
-    friend bool list_holds_has(const SelectorList&);
     std::vector<selector_detail::Complex> m_selectors;
     bool m_relative{false};     // the list of a :has()
     /// True when the list was parsed for a sheet that declares a default

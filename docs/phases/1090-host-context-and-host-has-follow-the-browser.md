@@ -78,8 +78,11 @@ standing pages (host 23,630 answer lines, hde 12,361, hin 10,229, hde2 31,201):
 - the landing watch's send-back page `hq` (15,005 lines, 124 selectors ×
   three sheets × four dependent states): **main differs on 560, this head on
   185 — 375 mended, LOST 0**, its second `hq2` (23,049 lines, 134 selectors
-  new, six dependent states): **main 542 → this head 174 — 368 mended,
-  LOST 0**, and the watch's own neighbour pages hold: Junco's
+  new, six dependent states): **main 542 → this head 174 — 350 mended,
+  LOST 0**, its `hh` and `hhd` (309 and 127 lines, the nested-`:has()`
+  question and its controls): **15 mended, LOST 18 and 23, all the
+  forgiving-`:is()` rows that task 1116 holds**; and the watch's own neighbour
+  pages hold: Junco's
   correlated-states page (361 lines) **94 → 0** and the `:has` neighbour
   `near` (1,751 lines) **0 → 0**;
 - the probe page (`watch-pages/hq.html`, 18 rows) byte-agrees with Chromium
@@ -129,8 +132,29 @@ the send-back asked for and got: the parser refuses a `:has()` anywhere in
 the argument of a `:has()`, at any depth through the `:is()`/`:where()`/`:not()`
 of the argument (`list_holds_has` walks the parsed list), which is also the
 browser's rule for the sheet in general — `hq2` went from 22 lost to
-**LOST 0 with 368 mended**, the rule-kept and SyntaxError rows of `main`
+**LOST 0 with 350 mended**, the rule-kept and SyntaxError rows of `main`
 included.
+
+## The third return: the refusal is the parse's, and the browser forgives a wrapper
+
+The watch's third look added `hh` (what the nested-`:has()` refusal changed,
+44 selectors) and `hhd` (its controls), and held the second mend's answer
+against the browser's on two of its rows: `div:has(:is(p, :has(span)))` — the
+browser *forgives*, drops the invalid branch inside the `:is()` and keeps
+`div:has(:is(p))`; through `:not()`, which forgives nothing, the whole
+selector drops, and there the refusal is right. The first cut of the refusal
+was a scan of the parsed argument (`list_holds_has`), which refused the whole
+selector through the forgiving wrappers too — the 18 lines of `hh` and 23 of
+`hhd` lost, all of them the fault that task
+[1116](../tasks/1116-is-and-where-do-not-forgive.md) holds on `main` (`:is()`
+and `:where()` do not forgive), seen through the door this phase opened. The
+mend the return asked for: the refusal is made where the inner `:has()`
+stands — the parser threads an `in_has` flag from the argument of a `:has()`
+into the lists of its compounds and of the `:is()`/`:where()`/`:not()` inside
+it, and a `:has()` met with the flag set fails at its own pseudo. `hh` and
+`hhd` then lose what `main`'s code loses and nothing else (18 and 23, whose
+mending belongs to task 1116), `hq2` holds at **LOST 0 (350 mended)**, and
+`list_holds_has` is gone.
 
 ## What is still open
 

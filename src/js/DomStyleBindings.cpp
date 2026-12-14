@@ -5707,10 +5707,6 @@ struct SheetRule {
     /// back `quoted\ name` (Chromium 158).
     bool keyframes_name_quoted{false};
     std::string key_text;
-    /// A `CSSImportRule`: the URL the import names, without its quotes or
-    /// `url()` — `href` reads it, and the rule serialises as
-    /// `@import url("…") …;` (Chromium 158, task 853).
-    std::string import_url;
     /// The rules inside a grouping block — `@media`, `@supports`,
     /// `@container` — or the frames of a `@keyframes`, as `children`.
     std::vector<SheetRulePtr> children;
@@ -6009,11 +6005,6 @@ bool container_condition_valid(const std::string& text) {
     return depth == 0;
 }
 
-// Defined below, beside the subset parser it shares its tokens with; the
-// sheet's own text asks it to store a legal `@import` (task 853).
-bool recognized_import_rule(const std::string& text, std::string* url_out = nullptr,
-                            std::string* media_out = nullptr);
-
 void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out, bool nested,
                  const SelectorNamespaces* ns = nullptr, bool block_shield = true) {
     while (at < css.size()) {
@@ -6067,28 +6058,6 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                         if (!trimmed.empty()) rule->layer_names.push_back(trimmed);
                     }
                     out.push_back(std::move(rule));
-                } else if (statement.size() >= 7 &&
-                           ascii_lower(statement.substr(0, 7)) == "@import") {
-                    // An `@import` is a rule of the sheet only at its head:
-                    // Chromium 158 counts `@import "a.css"; p{}` as two rules
-                    // and drops the import after a style rule or a
-                    // `@namespace` (task 853) — and inside a group
-                    // (`@media`, `@supports`) it is no rule at all. What the
-                    // references parse is what stands; anything else is
-                    // dropped with the statement, as the browser drops it.
-                    std::string import_url, import_media;
-                    const bool only_imports =
-                        std::all_of(out.begin(), out.end(),
-                                    [](const SheetRulePtr& r) { return r && r->is_import(); });
-                    if (!nested && only_imports &&
-                        recognized_import_rule(statement, &import_url, &import_media)) {
-                        auto rule = std::make_shared<SheetRule>();
-                        rule->kind = SheetRule::Kind::Import;
-                        rule->key_text = statement;
-                        rule->import_url = import_url;
-                        rule->media_text = import_media;
-                        out.push_back(std::move(rule));
-                    }
                 }
                 prelude.clear();
                 continue;
@@ -12369,13 +12338,7 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
         return block.empty() ? state.rule->key_text + " { }" : state.rule->key_text + " { " + block + " }";
     }
     if (state.rule->is_import()) {
-        // Chromium 158 serialises every import form as one shape:
-        // `@import url("a.css");`, and with a query `@import url("c.css")
-        // screen;` — the URL inside `url("…")` whatever the insert wrote
-        // (task 853).
-        std::string out = "@import url(\"" + state.rule->import_url + "\")";
-        if (!state.rule->media_text.empty()) out += " " + state.rule->media_text;
-        return out + ";";
+        return state.rule->key_text;
     }
     if (state.rule->is_layer_statement()) {
         std::string names;
@@ -12422,14 +12385,9 @@ std::string serialize_declarations(const std::vector<RawDeclaration>& declaratio
 }
 
 // Recognize the conservative subset of @import rules whose URL is a quoted
-// string or a simple url() token, and hand back the two parts a CSSImportRule
-// holds: the URL as written (its `href`) and the media-query tail (its
-// `media`). A string or a url() function that reaches EOF is closed by EOF —
-// Chromium 158 takes `@import "x.css` and `@import url(x.css` as imports
-// (task 853) — while a newline inside a string, a stray `)` and a block
-// still reject. The media tail is read as far as the terminating `;` or EOF.
-bool recognized_import_rule(const std::string& text, std::string* url_out,
-                            std::string* media_out) {
+// string or a simple url() token. This is only used for placement errors: a
+// legal import still needs a CSSImportRule and a loader, which we do not invent.
+bool recognized_import_rule(const std::string& text) {
     std::size_t p = 0;
     const auto trivia = [&]() {
         for (;;) {
@@ -12439,13 +12397,11 @@ bool recognized_import_rule(const std::string& text, std::string* url_out,
             p = end == std::string::npos ? text.size() : end + 2;
         }
     };
-    bool string_closed_by_quote = false;
     const auto string_token = [&]() {
         char quote = text[p++];
-        string_closed_by_quote = false;
         while (p < text.size()) {
             const char c = text[p++];
-            if (c == quote) { string_closed_by_quote = true; return true; }
+            if (c == quote) return true;
             if (c == '\n' || c == '\r' || c == '\f') return false;
             if (c == '\\') {
                 if (p == text.size()) return false;
@@ -12453,7 +12409,7 @@ bool recognized_import_rule(const std::string& text, std::string* url_out,
                 ++p;
             }
         }
-        return true; // EOF closes the string token, as it does in browsers.
+        return false; // EOF-closed string tokens remain outside this subset.
     };
     trivia();
     if (p + 7 > text.size() || ascii_lower(text.substr(p, 7)) != "@import") return false;
@@ -12462,24 +12418,16 @@ bool recognized_import_rule(const std::string& text, std::string* url_out,
         !(text[p] == '/' && p + 1 < text.size() && text[p + 1] == '*')) return false;
     trivia();
     if (p >= text.size()) return false;
-    std::string url;
     if (text[p] == '"' || text[p] == '\'') {
-        const std::size_t content_start = p + 1;
         if (!string_token()) return false;
-        url = text.substr(content_start,
-                          (string_closed_by_quote ? p - 1 : p) - content_start);
     } else {
         if (p + 4 > text.size() || ascii_lower(text.substr(p, 4)) != "url(") return false;
         p += 4;
         trivia();
         if (p < text.size() && (text[p] == '"' || text[p] == '\'')) {
-            const std::size_t content_start = p + 1;
             if (!string_token()) return false;
-            url = text.substr(content_start,
-                              (string_closed_by_quote ? p - 1 : p) - content_start);
             trivia();
         } else {
-            const std::size_t content_start = p;
             while (p < text.size() && text[p] != ')' && !is_ascii_space(text[p])) {
                 const char c = text[p++];
                 if (c == '"' || c == '\'' || c == '(' || c < 0x20 || c == 0x7f) return false;
@@ -12488,42 +12436,25 @@ bool recognized_import_rule(const std::string& text, std::string* url_out,
                     ++p;
                 }
             }
-            url = text.substr(content_start, p - content_start);
             trivia();
         }
-        // The function's `)` closes it; EOF closes it too — `@import url(x.css`
-        // with nothing after is one complete import (Chromium 158, task 853).
-        if (p < text.size()) {
-            if (text[p] != ')') return false;
-            ++p;
-        }
+        if (p == text.size() || text[p++] != ')') return false;
     }
-    if (url_out) *url_out = url;
     // An arbitrary media-query prelude is parsed by browsers as a query or
     // as "not all". Reject blocks, extra rules and unterminated constructs.
-    const std::size_t media_start = p;
-    std::size_t media_end = text.size();
     int parentheses = 0;
-    bool well_formed = true;
     while (p < text.size()) {
         if (text[p] == '/' && p + 1 < text.size() && text[p + 1] == '*') { trivia(); continue; }
         const char c = text[p];
-        if (c == '"' || c == '\'') { if (!string_token()) { well_formed = false; break; } continue; }
+        if (c == '"' || c == '\'') { if (!string_token()) return false; continue; }
         ++p;
-        if (c == '\\') { if (p == text.size()) { well_formed = false; break; } ++p; }
+        if (c == '\\') { if (p == text.size()) return false; ++p; }
         else if (c == '(') ++parentheses;
-        else if (c == ')') { if (parentheses == 0) { well_formed = false; break; } --parentheses; }
-        else if (c == '{' || c == '}') { well_formed = false; break; }
-        else if (c == ';' && parentheses == 0) {
-            media_end = p - 1;
-            trivia();
-            if (p != text.size()) well_formed = false;
-            break;
-        }
+        else if (c == ')') { if (parentheses == 0) return false; --parentheses; }
+        else if (c == '{' || c == '}') return false;
+        else if (c == ';' && parentheses == 0) { trivia(); return p == text.size(); }
     }
-    if (parentheses != 0) well_formed = false;
-    if (media_out) *media_out = trim(text.substr(media_start, media_end - media_start));
-    return well_formed;
+    return parentheses == 0;
 }
 
 // `insertRule` consumes one complete rule, including an EOF-closed block.
@@ -12584,17 +12515,12 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
             // `@import x;` is a syntax error wherever it stands — and a
             // constructed sheet takes no import at all (Chromium 158,
             // suite928).
-            std::string import_url, import_media;
-            if (!recognized_import_rule(trimmed, &import_url, &import_media)) return false;
+            if (!recognized_import_rule(trimmed)) return false;
             // The rule stands in the list so the count and `cssRules` hold
-            // it as the references do; the engine still loads nothing, so
-            // `styleSheet` stays null as the references answer for a file
-            // that is not there.
+            // it as the references do; the engine still loads nothing.
             auto rule = std::make_shared<SheetRule>();
             rule->kind = SheetRule::Kind::Import;
             rule->key_text = trimmed;
-            rule->import_url = import_url;
-            rule->media_text = import_media;
             out = std::move(rule);
             return true;
         }
@@ -12716,7 +12642,6 @@ JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr
                                  : rule->is_keyframes()      ? "CSSKeyframesRule"
                                  : rule->is_keyframe()       ? "CSSKeyframeRule"
                                  : rule->is_font_face()      ? "CSSFontFaceRule"
-                                 : rule->is_import()        ? "CSSImportRule"
                                                              : "CSSStyleRule";
     JsValue object = realm.make(interface_name, shared_state);
     objects[key] = RuleObjectEntry{sheet, object};
@@ -13198,30 +13123,6 @@ void setup_layer_statement_rule(Iface& I) {
     });
 }
 
-void setup_import_rule(Iface& I) {
-    I.getter("type", [](Realm&) {
-        this_state<RuleState>("CSSImportRule");
-        return num(3); // CSSRule.IMPORT_RULE
-    });
-    I.getter("href", [](Realm&) {
-        RuleState& state = this_state<RuleState>("CSSImportRule");
-        // The URL as the import names it — Chromium 158 answers `a.css` for
-        // `@import "a.css"`, not an absolute address (task 853).
-        return str(state.rule ? state.rule->import_url : std::string());
-    });
-    I.getter("media", [](Realm& realm) {
-        RuleState& state = this_state<RuleState>("CSSImportRule");
-        return make_media_list(realm, state.sheet, state.rule);
-    });
-    I.getter("styleSheet", [](Realm&) {
-        this_state<RuleState>("CSSImportRule");
-        // The engine loads nothing, and the references answer `null` for an
-        // import whose file is not there — the missing files these tests
-        // name (task 853).
-        return JsValue::make_null();
-    });
-}
-
 void setup_media_rule(Iface& I) {
     I.getter("type", [](Realm&) {
         this_state<RuleState>("CSSMediaRule");
@@ -13568,16 +13469,10 @@ void setup_style_sheet(Iface& I) {
                           std::to_string(state.sheet->rules.size()) + ").");
         }
         if (!state.own_sheet && index > 0 && recognized_import_rule(text)) {
-            // Chromium 158 puts an import only where the rule before it is
-            // an import: among imports it stands (index 1 of [import] is
-            // taken), after a style rule or a `@namespace` rule it is
-            // HierarchyRequestError — and the bounds check above has
-            // already kept the index inside the list, so `index - 1`
-            // names a rule that exists (task 853).
-            if (!state.sheet->rules[index - 1]->is_import()) {
-                throw_dom(realm, "HierarchyRequestError",
-                          "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must precede other rules.");
-            }
+            // This engine cannot store import rules yet, so any rule before
+            // this position is necessarily a non-import rule.
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must precede other rules.");
         }
         if (state.own_sheet && recognized_import_rule(text)) {
             // A constructed sheet has no address for an import to load from,
@@ -13797,7 +13692,6 @@ void register_style_interfaces() {
     register_interface({"CSSGroupingRule", "CSSRule", nullptr, nullptr, 0, nullptr});
     register_interface({"CSSLayerBlockRule", "CSSGroupingRule", setup_layer_block_rule, nullptr, 0, nullptr});
     register_interface({"CSSLayerStatementRule", "CSSRule", setup_layer_statement_rule, nullptr, 0, nullptr});
-    register_interface({"CSSImportRule", "CSSRule", setup_import_rule, nullptr, 0, nullptr});
     register_interface({"CSSContainerRule", "CSSGroupingRule", setup_container_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframesRule", "CSSRule", setup_keyframes_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframeRule", "CSSRule", setup_keyframe_rule, nullptr, 0, nullptr});

@@ -34,8 +34,28 @@ inert-canvas control. Logs: `build/1108-return/context-{native,async}-{red,green
 Fresh pat remains **1985/1199 mended/0 LOST**, namespaces **721/375/0 LOST**
 (all equal), own factory **110/76/0 LOST** (all equal), and the actual PNG
 **480000/480000**, 2048 mended, zero LOST, old control bands unchanged.
-The first-return acceptance below belongs to `e44992ec`; the second repair's
-fresh broad/sanitizer/fuzz acceptance will be recorded separately.
+On pushed engine repair **`38558db2`**, fresh normal acceptance again passes
+1006 engine suites plus 114 cross-origin checks; all HTML/JS/DOM/URL/XML/WPT
+floors, tree/XML differentials, render-conformance and canvas-data checks match
+the first-return counts below. Strict main/repair PNG regression remains
+78+41 pages with zero differences/errors at tolerance 0, surrounding jsdom
+80/80 on both. After push, canonical own ASan/UBSan suite passes alone with
+no reports, then exclusive `make fuzz` passes all seven lanes with zero
+findings/crashes and 4/4 network controls caught. Logs are
+`build/1108-return/context-{test,conformance,js-conformance,dom-conformance,url-conformance,xml-conformance,wpt,diff-trees,diff-xml,render-conformance,pixel-regression,body-regression,jsdom,asan-suite,fuzz}.log`.
+
+Fresh exclusive nine-round pinned main/copy/repair cost after fuzz completes
+(`context-cost.log`): 10000 snapshots **11.523073 / 9.662835 / 12.526091 ms**;
+2000 pattern fills **7.666035 / 6.575151 / 7.352647**; ordinary fills
+**0.572327 / 0.561757 / 0.604783**. Snapshot nominal delta is +8.7% vs main,
++29.6% vs identical copy (0.100 microseconds per call vs main); copy drift
+is -16.1%. Pattern fill is -4.1% vs main, +11.8% vs copy. The validation
+cost is not hidden, and this is not evidence of a speedup or a resolved
+per-pixel regression. No renderer code changes. Lander's independent timing
+on prior `05eac5a` likewise found equal-work snapshot/fill times even; newly
+correct thrown failures cost about 12 microseconds each on that host. Those
+prior-head timings do not replace this new-head measurement.
+The first-return acceptance below belongs to `e44992ec`.
 
 ## Landing return: source identity repair
 

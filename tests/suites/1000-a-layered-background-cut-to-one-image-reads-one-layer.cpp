@@ -46,5 +46,9 @@ TEST(a_layered_background_cut_to_one_image_reads_one_layer) {
     page.js.eval("document.getElementById('plain').setAttribute('style',"
                  "'background: left top / 20px 30px repeat-x, right bottom / cover no-repeat blue');");
     assert(read("plain", "background-image") == "none, none");
-    assert(read("plain", "background-position") == "left top, right bottom");
+    // A computed position is a percentage on every layer, not the keyword the
+    // author wrote: Chromium 158 answers `0% 0%, 100% 100%` here (the raw
+    // `left top, right bottom` was this suite's own reading, corrected against
+    // the browser on 14 December 2026).
+    assert(read("plain", "background-position") == "0% 0%, 100% 100%");
 }

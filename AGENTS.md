@@ -156,15 +156,16 @@ run passed on. With no watch on, a finished one waits for the next.
      does, not for a conflict): mend it, push, and `gh pr ready N` with
      that push;
    - **one that breaks something `main` has right goes back, whatever
-     else it mends** (the person, 8 December; from 6 December until then
-     it landed with a row). The trial runs a page in the reference
-     browser, on `main` and with yours (`tools/watch/try.sh`: run it
-     before you call yours finished); a case `main` has as the browser
-     has it and yours has not is lost, **whatever gives it to `main`**
-     (right by coincidence is right: a page that asks gets the answer;
-     where the standard leads instead: `docs/rules/landing.md`),
-     and the line that sends it back names it. **A row is for what a
-     pull request leaves undone, never for what it breaks.** One you
+     else it mends** (the person, 8 December). The trial runs a page in
+     the reference browser, on `main` and with yours
+     (`tools/watch/try.sh`: run it before you call yours finished); a
+     case `main` has as the browser has it and yours has not is lost,
+     and the line that sends it back names it. **Since 14 December one
+     kind of loss lands, with a row the landing session writes: a fault
+     `main` already has by another door, which yours only shows.** A
+     control page measures that; add no code that hides such a case
+     (`docs/rules/landing.md`; there too: where the standard leads).
+     **A row is never for what yours itself breaks.** One you
      merged yourself that made `main` worse still gets
      `Lander: #N made main worse in one thing: …`: **answer it in #N**;
    - **what the landing session writes of your pull requests is counted**
@@ -720,8 +721,6 @@ was when the last watch ended.
 | | | | |
 | **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | Phase 1065: a `transition` of many layers, the five longhands recomposed into the shorthand, computed times in seconds and easings canonical, the grammar per CSS Transitions 1 §2; 1,549 graded browser answers, nothing lost | | |
 | | | | |
-| ~~**The computed value of a `-webkit-` property of its own is not mapped**~~ **Done in Phase 989** ([phase](docs/phases/989-computed-legacy-webkit.md), [finding](docs/findings/989-legacy-webkit-computed-values.md)) ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
-| | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** — it sets all nineteen, and resets the longhands it does not spell, since Phase 1032 ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
@@ -761,6 +760,8 @@ was when the last watch ended.
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
+| | | | |
+| **`Array.fromAsync` reads its source lazily** ([task](docs/tasks/1103-array-fromasync-reads-its-source-lazily.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
@@ -823,11 +824,7 @@ was when the last watch ended.
 | | | | |
 | **`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist** ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
 | | | | |
-| **`Iterator.prototype.windows` and `Iterator.prototype.chunks` exist** ([task](docs/tasks/1013-iterator-windows-and-chunks-exist.md)) | | | |
-| | | | |
-| **`Iterator.prototype[Symbol.dispose]` exists** ([task](docs/tasks/1062-iterator-prototype-symbol-dispose-exists.md)) | | | |
-| | | | |
-| **`take` and `drop` refuse a limit above `MAX_SAFE_INTEGER`** ([task](docs/tasks/1088-take-and-drop-refuse-a-limit-above-max-safe-integer.md)) | | | |
+| ~~**`Iterator.prototype.windows` and `Iterator.prototype.chunks` exist**~~ **Done in Phase 1013** ([task](docs/tasks/1013-iterator-windows-and-chunks-exist.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
@@ -871,6 +868,8 @@ was when the last watch ended.
 | | | | |
 | **An `init…Event` that throws has already changed the event: `initMessageEvent` sets six fields before it converts `ports`, so a page that catches the browser's `TypeError` keeps a different event; the same order is unchecked in `initUIEvent` and `initMouseEvent`, which also take no arguments at all** ([task](docs/tasks/1061-an-init-event-converts-its-arguments-before-it-touches-the-event.md)) | | | |
 | | | | |
+| **A `MessageEvent`'s `ports` is an array a page may write to: the browser's is frozen (`e.ports.push`, an index write and `length = 0` all throw there); the constructor converts neither `ports` nor `source`; the window of a frame — removed from the document, or whose realm has ended — is refused as `source`; an iterable given as `ports` with no end stops the engine; a member asked of a receiver that is not its interface answers where the browser throws, a saved getter refuses an event whose prototype a page took away, or a frame's** ([task](docs/tasks/1076-the-ports-of-a-messageevent-is-a-frozen-array.md)) | | | |
+| | | | |
 | **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
 | | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
@@ -891,13 +890,11 @@ was when the last watch ended.
 | | | | |
 | ~~**A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height**~~ **Done in Phase 956** ([phase](docs/phases/956-a-percentage-gap-is-a-share-of-the-width.md), [finding](docs/findings/956-a-gap-was-a-raw-number-and-a-stretched-item-was-not-re-flowed.md)) ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
 | | | | |
-| **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
+| ~~**An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box**~~ **Done in Phase 1099** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |
-| **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` moves and extends the way Chromium does since Phase 1064, and the rows it still gets wrong are the finding's — the row stays open for them** ([phase](docs/phases/1064-a-selection-modify-moves-the-way-chromium-moves.md), [finding](docs/findings/1064-a-selection-modify-moves-the-way-chromium-moves.md)) ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
+| ~~**`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` moves and extends the way Chromium does since Phase 1064, and the rows it still gets wrong are the finding's — the row stays open for them**~~ **Done in Phase 1081** ([phase](docs/phases/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.md), [finding](docs/findings/1081-bidi-lines-had-no-source-pieces-and-left-right-mirrored-every-granularity.md)) ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
 | | | | |
 | ~~**An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty**~~ **Done in Phase 943** ([phase](docs/phases/943-six-more-methods-a-point-and-the-box-of-what-is-drawn.md), [finding](docs/findings/943-the-svg-had-no-factory-six-methods-and-no-box.md)) ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
-| | | | |
-| **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
@@ -989,7 +986,7 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
+| ~~**An RTL joiner can lose its script in a layout fragment**~~ **Done in Phase 1083** ([phase](docs/phases/1083-rtl-joiner-script-in-layout-fragment.md), [finding](docs/findings/1083-rtl-joiner-lost-script-across-layout-fragments.md)) ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
@@ -1000,6 +997,12 @@ was when the last watch ended.
 | **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
 | | | | |
 | **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
+| | | | |
+| **A template's content has the page for its document, and an image in it is drawn as if it had loaded** ([task](docs/tasks/1116-a-templates-content-has-the-pages-document.md)) | | | |
+| | | | |
+| **`:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid** ([task](docs/tasks/1116-is-and-where-do-not-forgive.md)) | | | |
+| | | | |
+| **A style rule whose `:not()` holds what is no selector is dropped from the sheet and styles the page all the same** ([task](docs/tasks/1116-a-rule-whose-not-holds-no-selector-still-styles.md)) | | | |
 | | | | |
 | **A nested at-rule in a style rule is dropped with its block: a nested `@media`, `@supports` or `@container` applies nothing** ([task](docs/tasks/nested-at-rules-in-a-style-rule-are-dropped.md)) | | | |
 | | | | |

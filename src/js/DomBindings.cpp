@@ -923,6 +923,17 @@ Realm* find_realm(uint64_t id) {
     return it->second;
 }
 
+std::vector<Realm*> live_realms() {
+    RealmTable& table = realm_table();
+    std::lock_guard<std::mutex> lock(table.mutex);
+    std::vector<Realm*> out;
+    out.reserve(table.live.size());
+    for (const auto& entry : table.live) {
+        if (entry.second && entry.second->alive) out.push_back(entry.second);
+    }
+    return out;
+}
+
 Realm* realm_if_any(const Node& node) {
     if (node.script_object()) {
         if (Realm* realm = find_realm(node.script_realm())) return realm;

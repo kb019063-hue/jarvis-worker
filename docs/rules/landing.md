@@ -428,6 +428,53 @@ rule is too wide, and the person is told so in those words.
 | 14 December | the same | a style rule whose `:not()` holds what is no selector is dropped from the sheet and still styles | `div:not(:bogus) { width: 7px }` and three like it on `main`: 7px; 1 line | `1116-a-rule-whose-not-holds-no-selector-still-styles` |
 | 14 December | #1106 `7fd182f`: a `::before` or `::after` box paints its background picture | a box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image`, `content-visibility: hidden` on its parent or a paused animation is painted as if the rule were not there | the same 50 cells with a real element in place of the generated box, on `main`: the same count of pixels in each of the 14; 9 cells lost, 5 farther | `1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture` |
 
+## A loss of its own, written down
+
+**The person, 14 December 2026, 19:59 UTC.** Asked whether a head whose
+gain is that much larger than its loss may land with the loss written
+down (#975: of 2,197 lines 396 mended and 49 lost, the 49 being what its
+own new arithmetic computes, which the section above never forgives):
+"Yh, it may."
+
+Until that word one lost line sent a pull request back whatever it
+mended, unless a control showed the line to be `main`'s own. #975 had
+gone back for its loss since 9 December. The loss fell from 96 lines to
+49 and no further, and the wider store that Lander then asked for was
+built by its agent and measured to lose 83.
+
+So a pull request **lands with a loss of its own, written down**, when
+all four hold. The landing session measures them.
+
+1. **The gain is that much larger.** Over the pages of its trial it
+   mends at least eight lines for each line it loses, which is the
+   measure the person was shown (396 to 49). The lines are those of the
+   trial at the head that lands, each counted once.
+2. **The loss is of what it changes.** Every lost line asks for the
+   thing the pull request changes and is a wrong answer there: a number,
+   a string, a pixel. A line lost on something the pull request has no
+   business with is not written down. It is mended.
+3. **It went back for that loss once**, and came back with the reason:
+   where the loss comes from, and what was tried to keep the gain
+   without it. Nothing lands with a loss at its first trial.
+4. **The loss is a row, in the watch that lands it**:
+   `docs/tasks/W-a-few-words.md` in the watch's own pull request (#W),
+   its title what the engine answers wrongly from then on, with every
+   lost case, the counts, and the note that has the page. The pull
+   request itself is not touched. The line on the board is
+   `Lander: #N holds (head abc1234); K lines are lost and written down
+   (row W-a-few-words)`.
+
+Never under this, as never under the section above: what a pull request
+costs in time or memory, an engine that ends, a page that does not
+finish, a failing suite. The person was asked about lines, and answered
+about lines.
+
+It is Lander's to say. **The report of every watch counts these rows
+too, open and closed, apart from the rows of `main`'s own faults.** The
+eight to one, and the three conditions beside it, are how the landing
+session took the person's three words; the person may set another
+measure.
+
 ## The gate
 
 **Since 10 December 2026, 03:20 UTC, GitHub refuses a merge that is not a

@@ -77,17 +77,19 @@ standing pages (host 23,630 answer lines, hde 12,361, hin 10,229, hde2 31,201):
   mended), hde 380 → 4 (376), hin 302 → 292 (10), hde2 1,111 → 0 (1,111)**;
 - the landing watch's send-back page `hq` (15,005 lines, 124 selectors ×
   three sheets × four dependent states): **main differs on 560, this head on
-  185 — 375 mended, LOST 0**, and the watch's own neighbour pages hold:
-  Junco's correlated-states page (361 lines) **94 → 0** and the `:has`
-  neighbour `near` (1,751 lines) **0 → 0**;
+  185 — 375 mended, LOST 0**, its second `hq2` (23,049 lines, 134 selectors
+  new, six dependent states): **main 542 → this head 174 — 368 mended,
+  LOST 0**, and the watch's own neighbour pages hold: Junco's
+  correlated-states page (361 lines) **94 → 0** and the `:has` neighbour
+  `near` (1,751 lines) **0 → 0**;
 - the probe page (`watch-pages/hq.html`, 18 rows) byte-agrees with Chromium
   158, as do four probes taken while mending (`hq2`–`hq7` in the workspace's
   `watch-pages/`, saved as `.chrome` captures): the host-itself, ancestor,
   crossing, nested-host, wrapper, `:not`-naming, specificity and
   one-compound-argument rows;
 - the engine suite: **998 suites pass**, among them this phase's own
-  (`tests/suites/1090-host-context-and-host-has-follow-the-browser.cpp`, 57
-  rows over the nine blocks above);
+  (`tests/suites/1090-host-context-and-host-has-follow-the-browser.cpp`, 62
+  rows over the ten blocks above);
 - the deep-page gates, `python3 tools/fuzz/deep_pages.py --binary
   build/litebird --runs dumps --jobs 1` and `--runs terminal --jobs 1`:
   165 runs over 165 pages at depth 200,000, **0 failed** in both.
@@ -110,6 +112,25 @@ host, because the light context has no `.inner` and the not is satisfied.
 The mend is one scope rule in three places — the matcher's `Has` case, the
 judgment's, and the sibling step of `match_has` — and the page went to LOST 0
 with 375 lines mended.
+
+## The second send-back: the argument of a `:has()` holds no `:has()`
+
+The landing watch came back once more with `hq2`, and the 22 lost lines are
+one thing again: a `:has()` inside the argument of a `:has()` — bare
+(`:host:has(:has(.inner))`), on a compound of the argument
+(`:host:has(.wrap:has(.inner))`) and inside a wrapper of the argument
+(`:host:has(:not(:has(.inner)))`). Chromium 158 refuses such a selector: the
+sheet keeps no rule of it and `querySelectorAll` throws `SyntaxError`. The
+parser had been taking the nesting (a fault of `main`'s, kept by this phase's
+first two heads): the rule survived, and where `main`'s `:host:has()` styled
+nothing — so the host stayed `auto` as the browser's does — this head's bare
+`:host:has()` asked the shadow tree, matched, and styled the host. The mend
+the send-back asked for and got: the parser refuses a `:has()` anywhere in
+the argument of a `:has()`, at any depth through the `:is()`/`:where()`/`:not()`
+of the argument (`list_holds_has` walks the parsed list), which is also the
+browser's rule for the sheet in general — `hq2` went from 22 lost to
+**LOST 0 with 368 mended**, the rule-kept and SyntaxError rows of `main`
+included.
 
 ## What is still open
 

@@ -65,3 +65,17 @@ three places (the matcher's `Has` case, the judgment's, the sibling step of
 phase keeps re-learning: a "beside the host" behaviour is not one behaviour
 but a family keyed on the exact shape of the compound, and the family's
 members disagree with each other — each one is its own measurement.
+
+The watch's second send-back was the mirror of the first: not a question the
+phase opened, but one it lit up. `main`'s parser had always taken a `:has()`
+inside a `:has()` — the browser refuses the selector (Selectors 4: the
+argument of `:has()` holds no `:has()`, through any wrapper) and keeps no
+rule of it. On `main` the fault was invisible: a `:host:has()` styled nothing
+anyway, so the refused-and-kept rule could not be seen. The moment the bare
+`:host:has()` began asking the shadow tree, the kept rule matched and the
+host was styled where Chromium leaves it `auto` — 22 lost lines whose every
+element is a rule the browser never kept. The mend is a parser rule, not a
+matcher one: refuse a `:has()` anywhere inside the argument of a `:has()`,
+and the rule the browser refuses is the rule the sheet drops — which mends
+`main`'s own rows (the rule-kept and the missing `SyntaxError`) rather than
+hiding the fault behind a host judgment that happens not to match.

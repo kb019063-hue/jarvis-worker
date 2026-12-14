@@ -123,6 +123,9 @@ TEST(host_context_and_host_has_follow_the_browser) {
         "treerb('b9', ':host:has(.inner + .sib){color:rgb(1,2,3)}');"
         "treerb('b10', ':host:has(.inner):has(.sib){color:rgb(1,2,3)}');"
         "treerb('b11', ':host:has(.light){color:rgb(1,2,3)}');"
+        "treerb('b12', ':host:has(:has(.inner)){color:rgb(1,2,3)}');"
+        "treerb('b13', ':host:has(.wrap:has(.inner)){color:rgb(1,2,3)}');"
+        "treerb('b14', ':host:has(:not(:has(.inner))){color:rgb(1,2,3)}');"
         "treen('c1', 'c6', ':host-context(.outer){color:rgb(6,0,0)}');"
         "</script></body></html>");
     js.notify_document_loaded();
@@ -256,6 +259,19 @@ TEST(host_context_and_host_has_follow_the_browser) {
         ok('tree siblings answer the tree question', color('b9'), 'rgb(1, 2, 3)');
         ok('two bare tree questions answer together', color('b10'), 'rgb(1, 2, 3)');
         ok('the bare tree question sees no light child', color('b11'), 'rgb(0, 0, 0)');
+
+        // ---- the landing watch's second send-back: the argument of a
+        // :has() holds no :has() of its own, at any depth through the
+        // wrappers — the browser refuses such a selector, the sheet keeps
+        // no rule of it, and the script API throws SyntaxError ----
+        ok('a has inside the has drops the rule', rules('b12'), 0);
+        ok('and the host is not styled', color('b12'), 'rgb(0, 0, 0)');
+        ok('one on a compound of the argument drops it', rules('b13'), 0);
+        ok('one inside a not of the argument drops it', rules('b14'), 0);
+        var threw12 = '';
+        try { document.getElementById('b12').shadowRoot.querySelectorAll(':host:has(:has(.inner))'); }
+        catch (e) { threw12 = e.name; }
+        ok('the script matcher throws for it', threw12, 'SyntaxError');
     )JS");
     auto failures = js.eval("failures.join('; ')").to_string();
     if (!failures.empty()) std::fprintf(stderr, "FAILURES: %s\n", failures.c_str());

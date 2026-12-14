@@ -43,9 +43,10 @@ names the host) and lost none; the rest stand on `main` as they stand with
   universal beside a *wrapper* of the host parts falls through
   (`*:is(:host)` styles, `*:host` refuses); a `:has()` of a host-naming
   compound asks the shadow tree only where it stands bare beside a top-level
-  `:host`, and of the host's light context everywhere else. 2,315 answers
-  mended over the watch's pages, the landing watch's send-back page `hq` and
-  the neighbours, LOST 0 (suite
+  `:host`, and of the host's light context everywhere else; the argument of a
+  `:has()` holds no `:has()`, as the browser refuses it. 2,683 answers mended
+  over the watch's pages, the landing watch's send-back pages `hq` and `hq2`
+  and the neighbours, LOST 0 (suite
   `1090-host-context-and-host-has-follow-the-browser.cpp`);
 - ~~`matches()` and `querySelector` throw `SyntaxError` where the browser
   answers: `el.matches(':host')` on the host is `false` from the document and

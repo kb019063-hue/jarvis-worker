@@ -75,6 +75,21 @@ void append_utf8(std::string& out, uint32_t cp) {
 // Parsing
 // ---------------------------------------------------------------------------
 
+// Whether any selector of the list holds a `:has()` — directly on a
+// compound, or inside an `:is()`/`:where()`/`:not()`/`:has()` of one, to any
+// depth.
+bool list_holds_has(const SelectorList& list) {
+    for (const auto& complex : list.m_selectors) {
+        for (const auto& compound : complex.compounds) {
+            for (const auto& part : compound.pseudos) {
+                if (part.kind == Pseudo::Has) return true;
+                if (part.list && list_holds_has(*part.list)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 struct SelectorParser {
     std::string_view text;
     std::size_t pos{0};
@@ -536,7 +551,18 @@ struct SelectorParser {
             // as `::backdrop` has been since Phase 776, so `:not(::before)`
             // and `:has(::before)` are not selectors; `:is()` and `:where()`
             // take them, as both references do, and match nothing with them.
-            return parse_list(*out.list, out.kind == Pseudo::Has, ')', out.kind == Pseudo::Is);
+            if (!parse_list(*out.list, out.kind == Pseudo::Has, ')', out.kind == Pseudo::Is)) return false;
+            // Selectors 4: the argument of `:has()` holds no `:has()` — not
+            // directly on a compound of the argument, and not inside an
+            // `:is()`/`:where()`/`:not()` of it either. The browser refuses
+            // such a selector: the sheet keeps no rule of it and the script
+            // API throws SyntaxError (the landing watch's second send-back:
+            // `:host:has(:has(.inner))`, `:host:has(.wrap:has(.inner))` and
+            // `:host:has(:not(:has(.inner)))` drop, where a parser that took
+            // the nesting kept the rule and, with a `:host:has()` that asks
+            // the shadow tree, styled the host with it).
+            if (out.kind == Pseudo::Has && list_holds_has(*out.list)) return false;
+            return true;
         }
         if (name == "lang") {
             // Selectors 4: `:lang( <language-range> )`. Phase 735: this used

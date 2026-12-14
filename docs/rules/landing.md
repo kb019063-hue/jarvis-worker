@@ -426,6 +426,7 @@ rule is too wide, and the person is told so in those words.
 | 14 December | #1108 `038b529`: an empty repetition counts as `repeat` | a template's content has the page for its document, and an image in it is drawn | `createPattern(i, 'repeat')` for the same image on `main`: a pattern, `null` in the browser; 4 cases | `1116-a-templates-content-has-the-pages-document` |
 | 14 December | #1007 `6802b39`: a `:has()` in a `:has()` is no selector | `:is()` and `:where()` do not forgive an argument that is no selector | `:is(:bogus, div)`, `:where(div:has(), div)` and twelve like them on `main`: `SyntaxError`, no rule; 11 lines | `1116-is-and-where-do-not-forgive` |
 | 14 December | the same | a style rule whose `:not()` holds what is no selector is dropped from the sheet and still styles | `div:not(:bogus) { width: 7px }` and three like it on `main`: 7px; 1 line | `1116-a-rule-whose-not-holds-no-selector-still-styles` |
+| 14 December | #1106 `7fd182f`: a `::before` or `::after` box paints its background picture | a box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image`, `content-visibility: hidden` on its parent or a paused animation is painted as if the rule were not there | the same 50 cells with a real element in place of the generated box, on `main`: the same count of pixels in each of the 14; 9 cells lost, 5 farther | `1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture` |
 
 ## The gate
 

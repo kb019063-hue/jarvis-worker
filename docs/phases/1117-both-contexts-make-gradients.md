@@ -42,7 +42,10 @@ Conic angles larger than 1e6 in magnitude are reduced modulo a turn *before*
 narrowing to native float. A finite double can overflow float, or have an ULP
 larger than a turn: passing it to the existing repeated-turn sampler could stop
 a fill forever. Ordinary angles retain their previous native representation.
-This bounded factory normalization is not a general interpolation/raster repair.
+This bounded factory normalization is not a general interpolation/raster repair. The focused `1117-large-conic.js` proof
+ends at its sentinel with exact red pixels in Chromium and the candidate;
+unchanged main times out with status 124 after two seconds on angle 1e10
+(`build/1117/large-conic-{main,candidate,chrome}.log`).
 
 ## Independent proof
 
@@ -111,10 +114,22 @@ speedup. There is no per-pixel work added by this change.
 
 ## Acceptance
 
-Focused normal/native/oracle checks above pass on the pushed engine. Fresh
-broad normal, strict render/DOM, canonical post-push own ASan/UBSan, and exclusive
-seven-lane fuzz acceptance are pending; this section is completed before handoff.
-No sandbox-wide sanitizer unit/deep run is attempted.
+Fresh full normal acceptance on pushed source `8303c01` passes **1007 engine
+suites plus 114 cross-origin checks**. HTML 1973/1973, JS 1154/1158 (no crashes
+or timeouts), DOM 678/678, URL 1188/1188, XML 1718/1718, and WPT 9570/9824
+(254 listed failures, zero unlisted) retain their floors. All four 1500-page
+tree lanes, 4000-document XML differential and 3000 round trips pass.
+Render-conformance and 45016/45016 canvas-data checks pass. Strict main/repair
+PNG comparison is 78+41 pages, zero differences/errors at tolerance zero;
+surrounding-DOM jsdom controls are 80/80 on both. The jsdom comparison was
+rerun after installing the pinned 31.0.0 dependency; its first attempt did
+not run because the fresh sandbox had no build/jsdom, not because of a DOM
+mismatch. Logs under `build/1117/` are named for the make targets, plus
+`pixel-regression.log`, `body-regression.log` and `jsdom.log`.
+
+Canonical post-push own ASan/UBSan and then exclusive seven-lane fuzz acceptance
+are pending; no competing heavy work runs. This section is completed before
+handoff. No sandbox-wide sanitizer unit/deep run is attempted.
 
 ## Still open
 

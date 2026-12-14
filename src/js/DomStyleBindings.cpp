@@ -11178,6 +11178,34 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         // inset that is `auto` unless one was written.
         return computed_longhand(realm, element, block, name, depth + 1);
     }
+    // CSSOM exposes the same resolved side through its logical spelling.
+    // Map on the element's own writing mode (not the containing block's),
+    // and only when the existing physical path trusts its stored layout.
+    if (depth == 0 && one_of(name, {"inset-inline-start", "inset-inline-end",
+                                    "inset-block-start", "inset-block-end",
+                                    "inset-inline", "inset-block"})) {
+        std::array<float, 4> insets{};
+        if (used_insets_of(realm, element, block, insets)) {
+            const std::string mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+            const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
+            auto side = [&](const std::string& logical) -> std::string {
+                const std::string physical = inset_partner(logical, mode, rtl);
+                if (physical == "left") return px_text(insets[0]);
+                if (physical == "top") return px_text(insets[1]);
+                if (physical == "right") return px_text(insets[2]);
+                if (physical == "bottom") return px_text(insets[3]);
+                return std::string();
+            };
+            if (name == "inset-inline" || name == "inset-block") {
+                const std::string start = side(name + "-start");
+                const std::string end = side(name + "-end");
+                if (!start.empty() && !end.empty()) return start == end ? start : start + " " + end;
+            } else {
+                const std::string value = side(name);
+                if (!value.empty()) return value;
+            }
+        }
+    }
     if (depth == 0 && (name == "width" || name == "height")) {
         const std::string computed = computed_longhand(realm, element, block, name, depth + 1);
         // A value that is still a `calc()` after the cascade is left as text,

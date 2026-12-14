@@ -833,7 +833,7 @@ bool JsValue::is_array() const {
     return type == JsType::Object && object_val && object_val->is_array;
 }
 
-std::deque<JsValue>& JsValue::array_elements() {
+ArrayElements& JsValue::array_elements() {
     if (!object_val) {
         object_val = Heap::default_heap().allocate_object();
         object_val->is_array = true;
@@ -843,8 +843,8 @@ std::deque<JsValue>& JsValue::array_elements() {
     return object_val->array_elements;
 }
 
-const std::deque<JsValue>& JsValue::array_elements() const {
-    static const std::deque<JsValue> s_empty;
+const ArrayElements& JsValue::array_elements() const {
+    static const ArrayElements s_empty;
     return (object_val && object_val->is_array) ? object_val->array_elements : s_empty;
 }
 

@@ -4,8 +4,9 @@ Row 106's two defects, both on the read-back of a shorthand that its longhands
 already carried: a layered `background` echoed the text it was stored with
 (relative urls and all), and a `border-image` was not read back at all. Both
 references compose these shorthands from their longhands; this phase does the
-same. Measured against jsdom 31.0.0 and Chromium 158.0.0 on a page whose base
-is `http://example.test/dir/`.
+same. The original measurements use jsdom 31.0.0 and Chromium 158.0.0 on a page
+whose base is `http://example.test/dir/`; follow-up regression probes also
+exercise mixed inherited layers at `https://example.test/`.
 
 ## What was wrong, and what the references answer
 
@@ -68,9 +69,36 @@ written (`url("img.png") 30 fill / 2px / 3px round space`, word for word).
 `tests/suites/1059-a-layered-background-and-a-border-image-read-back.cpp`
 holds the strings above: the ones both references agree on word for word, and
 Chromium 158.0's where they split (jsdom's shorter forms named beside them,
-the pattern suite 934 set). Suite 934's `#layer` pin — the stored-text
-fallback — moved to the composed form and its comment says why; its other
-pins did not move. `make test` runs 973 suites green.
+the pattern suite 934 set). The follow-up assertions also cover rejected
+invalid border-image values preserving prior declarations, a trailing empty
+background layer, mixed inherited background longhands, `all: unset` inline
+and in a rule, and border reset serialization. Suite 934's `#layer` pin — the
+stored-text fallback — moved to the composed form and its comment says why;
+its other pins did not move. On the reconstructed PR head merged with
+`origin/main` at `a8b486b07`, the focused suite passes and `make test` passes all
+1,011 engine suites plus 114 cross-origin checks. `make conformance` passes
+1,973/1,973; `make dom-conformance` 678/678; `make url-conformance` 1,188/1,188;
+`make xml-conformance` 1,718/1,718; `make diff-trees` 6,000/6,000; and
+`make diff-xml` reports 3,958/4,000 agreement, with 13 Expat/libxml2 reference
+disagreements and 29 out-of-grammar cases refused. The existing JS corpus is
+1,154/1,158 (four listed failures), and WPT is 9,570/9,824 (254 failures listed
+by the existing triage reasons). `make fuzz` could not run because its required
+`build-asan/litebird` is absent; repository rules prohibit building ASan in
+this sandbox.
+
+Fresh Chromium 158 watch pages on the rebuilt tree report no losses:
+
+| page | lines | main differs | candidate differs | mended | LOST |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `bim` | 42,083 | 28,356 | 16,844 | 11,512 | 0 |
+| `bgc` | 10,369 | 7,413 | 5,824 | 1,589 | 0 |
+| `wide` | 7,800 | 2,083 | 1,521 | 562 | 0 |
+| `fsh2` | 57,873 | 6,988 | 6,854 | 134 | 0 |
+
+`make diff-computed`, `make diff-style-api`, and `make diff-values` each report
+zero disagreements, unanswered values, and refusals; `make reference-diff` grades
+308 boxes across 35 pages with zero disagreements. `python3 tools/ci/check_suites.py`,
+`python3 tools/ci/check_docs.py --base origin/main`, and `git diff --check` pass.
 
 ## What is still open
 
@@ -79,8 +107,7 @@ pins did not move. `make test` runs 973 suites green.
   one-layer form has ("gradients and keyword positions need their own
   normalization", the composer's own note), the family of
   [task 910](../tasks/910-a-background-read-after-a-later-colour-shows-the-colour-alone.md).
-- An invalid layered declaration that the cascade keeps (`background: red,
-  url(x.png)`, a colour in an earlier layer) is dropped from the declared
-  side as both references drop it, but the computed value still echoes its
-  text where both answer the box's untouched value. That is its own row:
-  [task 1059](../tasks/1059-an-invalid-background-declaration-is-echoed.md).
+- A remaining known issue is that an invalid layered declaration kept by the
+  cascade (`background: red, url(x.png)`) can still echo its text as computed
+  `background` where both references return the untouched value. That is a
+  separate task: [task 1059](../tasks/1059-an-invalid-background-declaration-is-echoed.md).

@@ -3744,11 +3744,45 @@ std::vector<std::vector<std::string>> split_on_slashes(const std::string& value)
 // value. jsdom 31.0.0 and Chromium 158.0 both take `url(img.png) 30 round`
 // and refuse `30 /`, and both read `border-image: none 30` (the source's
 // `none` and a slice).
+bool border_image_math_or_var(const std::string& token) {
+    const std::string lower = ascii_lower(trim(token));
+    return is_function_value(lower, "var") || is_function_value(lower, "calc") ||
+           is_function_value(lower, "min") || is_function_value(lower, "max") ||
+           is_function_value(lower, "clamp") || is_function_value(lower, "env");
+}
+
+bool border_image_nonnegative_number(const std::string& token, bool percentage) {
+    const std::string lower = ascii_lower(trim(token));
+    if (border_image_math_or_var(lower)) return true;
+    std::size_t at = 0;
+    double number = 0;
+    if (!parse_css_number(lower, at, number) || number < 0) return false;
+    const std::string unit = lower.substr(at);
+    return unit.empty() || (percentage && unit == "%");
+}
+
+bool border_image_nonnegative_length(const std::string& token, bool percentage, bool number) {
+    const std::string lower = ascii_lower(trim(token));
+    if (border_image_math_or_var(lower)) return true;
+    std::size_t at = 0;
+    double amount = 0;
+    if (!parse_css_number(lower, at, amount) || amount < 0) return false;
+    const std::string unit = lower.substr(at);
+    if (unit.empty()) return number || amount == 0;
+    if (unit == "%") return percentage;
+    std::string normalized;
+    return normalize_length(token, normalized) && !is_negative_length(normalized);
+}
+
 bool parse_border_image(const std::string& value, std::vector<std::pair<std::string, std::string>>& out) {
+    const std::vector<std::string> comma_parts = split_top_level_commas(trim(value));
+    if (comma_parts.size() != 1) return false;
     const std::vector<std::vector<std::string>> groups = split_on_slashes(trim(value));
     if (groups.size() > 3) return false;
+    for (const auto& group : groups) if (group.empty()) return false;
     std::string source = "none", slice = "100%", width = "1", outset = "0", repeat = "stretch";
     bool seen_source = false;
+    bool repeat_before_slash = false;
     std::string slice_joined, width_joined, outset_joined, repeat_joined;
     int repeat_count = 0;
     // The three parts sit in any order (`<source> || <slice> [ / <width> [ /
@@ -3769,6 +3803,7 @@ bool parse_border_image(const std::string& value, std::vector<std::pair<std::str
                 continue;
             }
             if (lower == "stretch" || lower == "repeat" || lower == "round" || lower == "space") {
+                if (slot_at == 0 && groups.size() > 1) repeat_before_slash = true;
                 if (repeat_count >= 2) return false;
                 if (repeat_count) repeat_joined += ' ';
                 repeat_joined += lower;
@@ -3781,8 +3816,21 @@ bool parse_border_image(const std::string& value, std::vector<std::pair<std::str
             slot_joined += token;
         }
     }
+    // Chromium's declaration parser requires a slice before `/`, and when
+    // slash groups are present the repeat keywords follow them (without a
+    // slash, source/slice/repeat may be in any order).
+    if (groups.size() > 1 && (slice_joined.empty() || repeat_before_slash)) return false;
     std::string norm;
     if (!slice_joined.empty()) {
+        std::vector<std::string> tokens = split_components(slice_joined);
+        bool fill = false;
+        if (!tokens.empty() && ascii_lower(tokens.back()) == "fill") {
+            fill = true;
+            tokens.pop_back();
+        }
+        if (tokens.empty() || tokens.size() > 4) return false;
+        for (const auto& token : tokens) if (!border_image_nonnegative_number(token, true)) return false;
+        (void)fill;
         if (!normalize_value("border-image-slice", slice_joined, norm, true)) return false;
         slice = norm;
     }
@@ -3791,10 +3839,18 @@ bool parse_border_image(const std::string& value, std::vector<std::pair<std::str
         repeat = norm;
     }
     if (!width_joined.empty()) {
+        const auto tokens = split_components(width_joined);
+        if (tokens.empty() || tokens.size() > 4) return false;
+        for (const auto& token : tokens) {
+            if (ascii_lower(token) != "auto" && !border_image_nonnegative_length(token, true, true)) return false;
+        }
         if (!normalize_value("border-image-width", width_joined, norm, true)) return false;
         width = norm;
     }
     if (!outset_joined.empty()) {
+        const auto tokens = split_components(outset_joined);
+        if (tokens.empty() || tokens.size() > 4) return false;
+        for (const auto& token : tokens) if (!border_image_nonnegative_length(token, false, true)) return false;
         if (!normalize_value("border-image-outset", outset_joined, norm, true)) return false;
         outset = norm;
     }
@@ -4224,7 +4280,8 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         // in an earlier one it is a parse error, and both references drop the
         // declaration.
         const std::vector<std::string> layers = split_top_level_commas(value);
-        if (layers.empty()) return false;
+        if (layers.empty() || std::any_of(layers.begin(), layers.end(),
+                                          [](const std::string& layer) { return trim(layer).empty(); })) return false;
         std::vector<std::string> imgs, positions, sizes, repeats, attachments, origins, clips;
         std::string color = "transparent";
         for (std::size_t layer = 0; layer < layers.size(); ++layer) {
@@ -4387,6 +4444,11 @@ public:
         std::size_t count = 0;
         for (const auto& entry : entries) {
             if (entry.implicit) continue;
+            if (entry.name == "background-position") {
+                if (!find("background-position-x")) ++count;
+                if (!find("background-position-y")) ++count;
+                continue;
+            }
             if (pending_transition(entry)) {
                 for (const char* longhand : {"transition-property", "transition-duration", "transition-timing-function",
                                              "transition-delay", "transition-behavior"}) {
@@ -4401,6 +4463,11 @@ public:
     std::string listed_name(std::size_t index) const {
         for (const auto& entry : entries) {
             if (entry.implicit) continue;
+            if (entry.name == "background-position") {
+                if (!find("background-position-x") && index-- == 0) return "background-position-x";
+                if (!find("background-position-y") && index-- == 0) return "background-position-y";
+                continue;
+            }
             if (pending_transition(entry)) {
                 for (const char* longhand : {"transition-property", "transition-duration", "transition-timing-function",
                                              "transition-delay", "transition-behavior"}) {
@@ -4433,6 +4500,15 @@ public:
             return values.front();
         }
         const std::string& name = def.name;
+        if (name == "background" && is_global_keyword(ascii_lower(values[0]))) {
+            // A global image keyword mixed with retained multi-layer slots
+            // cannot be folded into one CSSOM background shorthand. Leave
+            // those parts listed so their computed values can align with the
+            // inherited image count instead of turning all parts into inherit.
+            for (std::size_t i = 1; i + 1 < values.size(); ++i) {
+                if (split_top_level_commas(values[i]).size() > 1) return std::string();
+            }
+        }
         if (name == "border-radius") {
             // The four corners' two radii each, back to `h-list / v-list`.
             return radius_from_corners(values[0], values[1], values[2], values[3]);
@@ -4448,6 +4524,18 @@ public:
             return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
         }
         if (name == "border-image") {
+            // `border` resets these five longhands, but that does not mean a
+            // `border-image` shorthand was written. CSSOM only folds them
+            // back when the block carries that marker, or when every image
+            // longhand was subsequently written on its own.
+            if (!block.find("border-image")) {
+                if (const Entry* border = block.find("border")) {
+                    for (const auto& longhand : def.longhands) {
+                        const Entry* part = block.find(longhand);
+                        if (!part || part->cascade_order <= border->cascade_order) return std::string();
+                    }
+                }
+            }
             return border_image_text(values[0], values[1], values[2], values[3], values[4], false);
         }
         if (name == "border") {
@@ -4730,6 +4818,17 @@ public:
             return entry ? entry->value : std::string();
         }
         if (shorthand->kind == ShorthandKind::Background) {
+            const std::string image = get("background-image", inline_mode);
+            if (is_global_keyword(ascii_lower(image))) {
+                const InlineShorthandDef* def = find_inline_shorthand("background");
+                if (def) {
+                    for (const auto& longhand : def->longhands) {
+                        if (longhand == "background-image") continue;
+                        const std::string part = get(longhand, inline_mode);
+                        if (split_top_level_commas(part).size() > 1) return std::string();
+                    }
+                }
+            }
             const Entry* entry = find(name);
             if (entry) return entry->value;
             return std::string();
@@ -4858,7 +4957,9 @@ public:
     bool is_important(const std::string& name, bool inline_mode = false) const {
         if (inline_mode) {
             if (const InlineShorthandDef* def = find_inline_shorthand(name)) {
-                if (const Entry* entry = find(name)) return entry->important;
+                if (const Entry* entry = find(name)) {
+                    if (!(name == "border-image" && entry->value.empty())) return entry->important;
+                }
                 for (const auto& longhand : def->longhands) {
                     const Entry* entry = find(longhand);
                     if (!entry || !entry->important) return false;
@@ -4900,6 +5001,11 @@ public:
                                                            [&](const std::string& lh) { return inline_covers(*def, lh); });
                 }), entries.end());
                 for (const auto& [lh, val] : expanded) store(lh, val, important, false);
+                // Keep an implicit marker for an explicitly written
+                // border-image. The five values can also be reset by `border`,
+                // which must not make CSSOM invent a border-image shorthand.
+                if (name == "border-image") store(name, std::string(), important, true);
+                if (name == "border") store(name, std::string(), important, true);
                 // `columns` leaves a marker under its own name: a shorthand is
                 // assembled from its longhands only when it was *written*, and not
                 // when the reader set the two longhands one at a time, where both
@@ -4915,6 +5021,13 @@ public:
                 }
                 return true;
             }
+        }
+        if (name == "all" && is_global_keyword(ascii_lower(trim(text)))) {
+            entries.erase(std::remove_if(entries.begin(), entries.end(), [](const Entry& entry) {
+                return !is_custom_property(entry.name);
+            }), entries.end());
+                store(name, ascii_lower(trim(text)), important, false);
+            return true;
         }
         if (const Shorthand* shorthand = find_shorthand(name)) {
             std::vector<std::string> values;
@@ -4998,7 +5111,8 @@ public:
             // shorthand that covered it.
             entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
                 const InlineShorthandDef* def = find_inline_shorthand(e.name);
-                return def != nullptr && inline_covers(*def, name);
+                return def != nullptr && inline_covers(*def, name) &&
+                       !(e.name == "border" && name.rfind("border-image-", 0) == 0);
             }), entries.end());
         }
         store(name, value, important, covered);
@@ -5053,7 +5167,7 @@ public:
         const std::string old = get(name, inline_mode);
         if (inline_mode) {
             if (const InlineShorthandDef* def = find_inline_shorthand(name)) {
-                entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
+                    entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
                     return e.name == name || inline_covers(*def, e.name);
                 }), entries.end());
                 return old;
@@ -5103,7 +5217,7 @@ public:
     }
 
     std::string text(bool inline_mode = false) const {
-        std::string out;
+            std::string out;
         auto write = [&](const std::string& name, const std::string& value, bool important) {
             if (!out.empty()) out += ' ';
             out += name + ": " + value + (important ? " !important;" : ";");
@@ -5138,6 +5252,31 @@ public:
             }
             for (const auto& entry : entries) {
                 if (entry.implicit || emitted.count(entry.name)) continue;
+                if (entry.name == "background") {
+                    const std::string image = get("background-image", true);
+                    const InlineShorthandDef* def = find_inline_shorthand("background");
+                    bool layered_mix = is_global_keyword(ascii_lower(image)) && def != nullptr;
+                    if (layered_mix) {
+                        layered_mix = false;
+                        for (const auto& longhand : def->longhands) {
+                            if (longhand == "background-image") continue;
+                            const std::string test_value = get(longhand, true);
+                            if (split_top_level_commas(test_value).size() > 1) {
+                                layered_mix = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (layered_mix) {
+                        for (const auto& longhand : def->longhands) {
+                            const std::string value = get(longhand, true);
+                            if (!value.empty()) write(longhand, value, entry.important);
+                            emitted.insert(longhand);
+                        }
+                        emitted.insert(entry.name);
+                        continue;
+                    }
+                }
                 bool collapsed = false;
                 for (const auto& def : inline_shorthands()) {
                     if (!inline_covers(def, entry.name)) continue;
@@ -10630,6 +10769,80 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     std::string computed = subject_color ? resolved(realm, element, element, block, name, value, depth)
                                          : resolved(realm, element, *from, *from_block, name, value, depth);
     if (takes_url_value(name)) computed = absolute_url_tokens(realm, element, computed);
+    // Background-position keywords compute to percentages in CSSOM (`left
+    // top` is `0% 0%`, `right bottom` is `100% 100%`). Resolve the simple
+    // keyword forms here; more complex edge-offset forms remain as authored.
+    if (name == "background-position" || name == "background-position-x" || name == "background-position-y") {
+        const auto horizontal = [](const std::string& word) -> std::string {
+            if (word == "left") return "0%";
+            if (word == "right") return "100%";
+            if (word == "center") return "50%";
+            return word;
+        };
+        const auto vertical = [](const std::string& word) -> std::string {
+            if (word == "top") return "0%";
+            if (word == "bottom") return "100%";
+            if (word == "center") return "50%";
+            return word;
+        };
+        if (name == "background-position-x" || name == "background-position-y") {
+            std::vector<std::string> positions = split_top_level_commas(computed);
+            for (auto& position : positions) {
+                const std::string word = ascii_lower(trim(position));
+                position = name == "background-position-x" ? horizontal(word) : vertical(word);
+            }
+            computed = join_strings(positions, ", ");
+        } else {
+            std::vector<std::string> positions = split_top_level_commas(computed);
+            for (auto& position : positions) {
+                auto words = split_components(position);
+                if (words.size() == 1) {
+                    const std::string word = ascii_lower(words[0]);
+                    if (one_of(word, {"left", "right", "center"})) position = horizontal(word) + " 50%";
+                    else if (word == "top" || word == "bottom") position = "50% " + vertical(word);
+                    else position = words[0] + " 50%";
+                } else if (words.size() == 2) {
+                    std::string x = words[0], y = words[1];
+                    const std::string first = ascii_lower(x), second = ascii_lower(y);
+                    if (one_of(first, {"top", "bottom"}) && one_of(second, {"left", "right", "center"})) {
+                        std::swap(x, y);
+                    }
+                    const std::string lower_x = ascii_lower(x), lower_y = ascii_lower(y);
+                    if (one_of(lower_x, {"left", "right", "center"})) x = horizontal(lower_x);
+                    if (one_of(lower_y, {"top", "bottom", "center"})) y = vertical(lower_y);
+                    position = x + " " + y;
+                }
+            }
+            computed = join_strings(positions, ", ");
+        }
+    }
+    // CSS Backgrounds 3 §2.1: the non-image layer lists repeat or truncate
+    // to match background-image. An explicit image longhand can change the
+    // layer count independently of the background shorthand's other parts.
+    const Entry* image_declaration = block.find("background-image");
+    bool has_layered_background_parts = false;
+    for (const auto& layer_name : {"background-position", "background-position-x", "background-position-y",
+                                   "background-size", "background-attachment", "background-origin",
+                                   "background-clip", "background-blend-mode"}) {
+        if (const Entry* part = block.find(layer_name)) {
+            if (split_top_level_commas(part->value).size() > 1) {
+                has_layered_background_parts = true;
+                break;
+            }
+        }
+    }
+    if (image_declaration && has_layered_background_parts &&
+        one_of(name, {"background-position", "background-position-x", "background-position-y",
+                      "background-size", "background-attachment", "background-origin", "background-clip",
+                      "background-blend-mode"})) {
+        const std::vector<std::string> images = split_top_level_commas(
+            computed_value(realm, element, block, "background-image", depth + 1));
+        const std::vector<std::string> layers = split_top_level_commas(computed);
+        if (!images.empty() && !trim(images.front()).empty() && !layers.empty() && layers.size() > images.size()) {
+            std::vector<std::string> clipped(layers.begin(), layers.begin() + images.size());
+            computed = join_strings(clipped, ", ");
+        }
+    }
     if (name == "display") {
         std::string out = display_serialisation(computed);
         // CSS 2.1 §9.7 and §9.5.1, CSS Display 3 §2.7: the *computed value*
@@ -11769,7 +11982,7 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
             std::vector<std::pair<std::string, std::string>> parsed;
             // The existing expander supports one layer; do not synthesize a
             // single-layer answer when it cannot interpret the declaration.
-            if (declared && def && expand_inline_shorthand(*def, declared->value, parsed)) {
+            if ((!declared || (def && expand_inline_shorthand(*def, declared->value, parsed))) && def) {
                 std::vector<std::string> values;
                 for (const auto& longhand : def->longhands) {
                     values.push_back(computed_longhand(realm, element, block, longhand, depth + 1));

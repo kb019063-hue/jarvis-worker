@@ -2099,6 +2099,7 @@ struct Function {
     std::string argument;     ///< the text between the parens, quotes removed
     std::string raw;          ///< the same, untrimmed: what the quotes held
     bool quoted{false};       ///< the argument was written inside quotes
+    bool malformed{false};    ///< an argument that never closed, or text after it: a parse error
     std::size_t consumed{0};
     bool ok{false};
 };
@@ -2174,8 +2175,15 @@ Function read_function(std::string_view text, std::string_view fn) {
             if (i < text.size() && css_is_space(text[i])) ++i;
             append_utf8(out, value);
         } else if (i + 1 < text.size()) {
-            out += text[i + 1];
-            i += 2;
+            const char n = text[i + 1];
+            if (n == '\r') {                        // a quoted string's line
+                i += (i + 2 < text.size() && text[i + 2] == '\n') ? 3 : 2;
+            } else if (n == '\n' || n == '\f') {    // continuation: backslash and
+                i += 2;                             // the newline produce nothing
+            } else {
+                out += n;
+                i += 2;
+            }
         } else {
             ++i;                                    // a bare trailing backslash
         }
@@ -2189,7 +2197,11 @@ Function read_function(std::string_view text, std::string_view fn) {
                 ++i;
                 skip_separators();
                 if (i < text.size() && text[i] == ')') { ++i; break; }
-                continue;                           // odd trailing text: keep reading
+                // After the string only whitespace, comments and the closing
+                // paren may follow -- anything else ('true' 'type') is a
+                // second token, and CSS parses the function as an error.
+                f.malformed = true;
+                break;
             }
             out += c;
             ++i;
@@ -2201,7 +2213,15 @@ Function read_function(std::string_view text, std::string_view fn) {
         out += c;
         ++i;
     }
-    if (quote) return f;                                 // an argument that never closed
+    if (quote) {                                         // an argument that never closed
+        f.malformed = true;
+        f.argument = std::string(css_trim_view(out));
+        f.raw = out;
+        f.quoted = quoted;
+        f.consumed = i;
+        f.ok = true;
+        return f;
+    }
     f.argument = std::string(css_trim_view(out));
     f.raw = out;
     f.quoted = quoted;
@@ -2295,17 +2315,22 @@ std::vector<FontFaceSrc> parse_font_face_src(std::string_view value) {
         std::size_t at = 0;
         while (at < item.size()) {
             if (const Function f = read_function(item.substr(at), "url"); f.ok) {
+                if (f.malformed) src.valid_format = false;   // a parse error spoils the source
                 src.url = f.argument;
                 at += f.consumed;
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "local"); f.ok) {
+                if (f.malformed) src.valid_format = false;
                 src.local = f.argument;
                 at += f.consumed;
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "format"); f.ok) {
-                if (src.has_format) {
+                if (f.malformed) {
+                    src.has_format = true;           // recorded, and the source spoiled:
+                    src.valid_format = false;        // a parse error is not a missing hint
+                } else if (src.has_format) {
                     src.valid_format = false;        // a second format( function spoils the source
                 } else {
                     src.has_format = true;
@@ -2323,11 +2348,12 @@ std::vector<FontFaceSrc> parse_font_face_src(std::string_view value) {
             }
             if (const Function f = read_function(item.substr(at), "tech"); f.ok) {
                 // CSS Fonts 4: tech( <font-tech># ) -- a comma list of the
-                // spec's technology names, matched case-insensitively. A name
+                // spec's technology names, matched case-insensitively, written
+                // as identifiers (a quoted name is a parse error). A name
                 // outside the grammar spoils the source the way an unknown
                 // format keyword does (tech(bogus)); the engine gates on the
                 // names the grammar has, and the bytes decide the rest.
-                bool tech_known = !f.raw.empty();
+                bool tech_known = !f.raw.empty() && !f.quoted && !f.malformed;
                 for (const std::string_view name : split_top_level(f.raw, ',')) {
                     const std::string tech = ascii_lower(css_trim_view(name));
                     if (!(tech == "variations" || tech == "palettes" ||

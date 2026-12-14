@@ -206,6 +206,11 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
     // accepted (tech(variations), tech(variations, palettes), a tech(
     // after a format()) -- those sources stay the CFF2 face, while
     // tech(feature-clipping), a name outside the grammar, skips.
+    // The third trial's broad screen found the parse-error door the other
+    // way round: a quoted string followed by another token
+    // (format('true' 'type')) is one token too many and spoils the source,
+    // while a backslash-newline inside the quotes is a line continuation
+    // that produces nothing and keeps it.
     {
         FontRenderer& fr = FontRenderer::instance();
         struct RestoreFonts {
@@ -236,6 +241,8 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
             "@font-face{font-family:TwiceS;src:url('" + cff2_url + "') format('opentype') format('woff2'),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:TechS;src:url('" + cff2_url + "') format('opentype') tech(bogus),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:TechClipS;src:url('" + cff2_url + "') tech(feature-clipping),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:JoinS;src:url('" + cff2_url + "') format('true' 'type'),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:ContS;src:url('" + cff2_url + "') format('true\\\ntype'),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:TechBrokenS;src:url('" + broken + "') format('opentype'),url('" + cff2_url + "') tech(bogus),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:QuoteTrailS;src:url('" + cff2_url + "') format('truetype' ),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:QuoteCommentS;src:url('" + cff2_url + "') format('truetype'/**/),url('" + ahem_url + "') format('truetype')}" +
@@ -251,13 +258,13 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
         auto resolver = DocumentStyles::build_resolver(*doc, nullptr, 300, 100);
         for (const char* family : {"EmptyS", "EmptyD", "SpaceS", "SpaceD", "Bare",
                                    "SpaceQuoteS", "TwiceS", "TechS", "TechClipS",
-                                   "TechBrokenS"}) {
+                                   "JoinS", "TechBrokenS"}) {
             require(fr.family_id_for(family) != FontRenderer::kDefaultFamily, __LINE__);
             require(std::fabs(fr.measure_text("IOS", 16, 400, family) - 48.0f) < 0.01f, __LINE__);
         }
         for (const char* family : {"BrokenFirst", "Sniff", "Known", "QuoteTrailS",
                                    "QuoteCommentS", "TechVarS", "TechListS",
-                                   "FormatTechS", "EscapedS"}) {
+                                   "FormatTechS", "EscapedS", "ContS"}) {
             require(fr.family_id_for(family) != FontRenderer::kDefaultFamily, __LINE__);
             require(std::fabs(fr.measure_text("IOS", 16, 400, family) - 30.4f) < 0.05f, __LINE__);
         }

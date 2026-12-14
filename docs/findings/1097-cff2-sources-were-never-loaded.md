@@ -113,3 +113,14 @@ resolves CSS escapes (1–6 hex digits, one terminating space), and gates
 `palettes`, `incremental`, the `features-*` and `color-*` names, comma
 lists included — refusing names outside it (`tech(feature-clipping)`), so
 every graded form answers with the source the browser keeps.
+
+The third trial widened the screen to 57 syntax neighbours and found the
+parse-error door pointed the other way: a quoted string followed by another
+token — `format('true' 'type')`, with or without a comment between — is one
+token too many, and the parser had been reading the second token into the
+same argument, spelling `truetype` and keeping a source both Chromium and
+main refuse. The function reader now marks whatever follows the closing
+string but separators as a parse error (an argument that never closes is
+the same), a backslash-newline inside the quotes is the string's line
+continuation and produces nothing, and a quoted name in `tech()` — the
+grammar's values are identifiers — is an error too; the source skips whole.

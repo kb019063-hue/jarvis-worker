@@ -172,7 +172,12 @@ suite list by its file) proves, against the same fixtures:
   `features-aat`, `features-graphite`, `color-colrv0`, `color-colrv1`,
   `color-svg`, `color-sbix`, `color-cbdt`, comma lists included — keep the
   source, while a name outside the grammar (`tech(feature-clipping)`) skips
-  it, as the trial's 22 TrueType source-selection losses demanded.
+  it, as the trial's 22 TrueType source-selection losses demanded. The
+  next screen turned the door around: a quoted string followed by another
+  token (`format('true' 'type')`) is a parse error that spoils the source
+  — the parser had been reading the second token into the same argument —
+  and a backslash-newline inside the quotes is the string's line
+  continuation, which produces nothing and keeps it.
 
 ## Files
 

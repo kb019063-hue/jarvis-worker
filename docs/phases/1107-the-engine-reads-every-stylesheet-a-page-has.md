@@ -167,7 +167,8 @@ not handed back after a CSSOM write that left the tree alone.
 Replaying the landing session's two pages from the 13 December watch against
 `main` at `57654dc`:
 
-- the CSSOM page (`dis`): all 244 readings match Chromium exactly — the 9 ways
+- the CSSOM page (`dis`): all 243 comparable readings match Chromium (the 244th
+  is the page's own end marker) — the 9 ways
   at each of 0, 1, 100, 254, 255, 256, 257, 300 and 1,000 sheets before the
   probe, each read as `offsetWidth`, `getComputedStyle().width` and
   `getComputedStyle().display` — where `main` was wrong on 52 of them and the
@@ -180,12 +181,22 @@ Replaying the landing session's two pages from the 13 December watch against
   one is the mend — late `::before`, an SVG `<style>`, a `var()` from a late
   sheet, a re-enabled late sheet, the layering and `!important` order. No
   reading is worse than `main`'s.
+- the round-trip page (`rt`): 24 of 491 readings differ from `main`, all of them
+  the mend — a rule after a valid declaration and an invalid one, and a unit
+  and property in capitals, both applied correctly only once a write has been
+  seen. The 36 lines the previous head lost on this page (`@supports not
+  (display: block)` and `@layer` order after a write) are not lost here: they
+  were `main`'s own CSSOM, mended by #1007, which this head is now built on.
+
+Re-run on `main` at `a8b486b` (`#1116` landed): 1011 suites, every conformance
+score unchanged, test262 15453 → 15453, and the three pages above read the same
+numbers against that base.
 
 ### Verification
 
 On this head, with the suite's nine new cases in it:
 
-- `make -j4 test` — **1001** suites, all passed (the nine cases in the 1107
+- `make -j4 test` — **1011** suites, all passed (the nine cases in the 1107
   suite included, each on a fresh page whose probe's sheet is the 257th);
 - `make conformance` 1973/1973, `make js-conformance` 1154/1158,
   `make dom-conformance` 678/678, `make wpt` 9570/9824 with 0 unlisted,

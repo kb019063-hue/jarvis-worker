@@ -189,11 +189,14 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     struct WrapKey {
         UnicodeBidi bidi;
         Direction dir;
-        bool operator==(const WrapKey& o) const { return bidi == o.bidi && dir == o.dir; }
+        const LayoutBox* owner{nullptr};
+        bool operator==(const WrapKey& o) const {
+            return bidi == o.bidi && dir == o.dir && owner == o.owner;
+        }
     };
     std::vector<WrapKey> open_wraps;
-    const bool para_wraps = para_style.unicode_bidi != UnicodeBidi::Normal &&
-                            para_style.unicode_bidi != UnicodeBidi::Plaintext;
+    const bool para_wraps = para_style.unicode_bidi == UnicodeBidi::BidiOverride ||
+                            para_style.unicode_bidi == UnicodeBidi::IsolateOverride;
     int page_isolate_depth = 0;
     int page_embed_depth = 0;
     std::vector<int> saved_isolate_depths;
@@ -272,9 +275,11 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     };
 
     if (para_wraps) {
-        open_wrap(WrapKey{para_style.unicode_bidi, para_style.direction}, 0);
+        open_wrap(WrapKey{para_style.unicode_bidi, para_style.direction, nullptr}, 0);
     }
 
+    std::vector<const LayoutBox*> inline_ancestors;
+    std::vector<WrapKey> target_wraps;
     for (std::size_t f = 0; f < line.fragments.size(); ++f) {
         const InlineFragment& fragment = line.fragments[f];
         if (fragment.is_text) {
@@ -290,22 +295,56 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         // nothing because the group key is the fragments' own style.
         if (decoded[f].codepoints.empty()) continue;
         const ComputedStyle& fs = fragment.style ? *fragment.style : para_style;
-        // A `Normal` fragment, and a `plaintext` fragment of a `plaintext`
-        // block, ride whatever is open: the first belongs to the element
-        // whose wrap that is, the second is answered by the paragraph level.
-        const bool rides =
-            fs.unicode_bidi == UnicodeBidi::Normal ||
-            (fs.unicode_bidi == UnicodeBidi::Plaintext &&
-             para_style.unicode_bidi == UnicodeBidi::Plaintext);
-        if (rides) {
-            while (open_wraps.size() > (para_wraps ? 1u : 0u)) close_wrap(f);
-        } else {
-            const WrapKey key{fs.unicode_bidi, fs.direction};
-            const std::size_t para_depth = para_wraps ? 1u : 0u;
-            while (open_wraps.size() > para_depth && !(open_wraps.back() == key)) {
-                close_wrap(f);
+        target_wraps.clear();
+        if (fragment.box) {
+            inline_ancestors.clear();
+            const LayoutBox* cur = (fragment.box->box_type == BoxType::InlineNode)
+                                       ? fragment.box.get()
+                                       : fragment.box->parent.lock().get();
+            while (cur && cur->box_type == BoxType::InlineNode) {
+                inline_ancestors.push_back(cur);
+                cur = cur->parent.lock().get();
             }
-            if (open_wraps.empty() || !(open_wraps.back() == key)) open_wrap(key, f);
+            for (std::size_t i = inline_ancestors.size(); i-- > 0;) {
+                const LayoutBox* owner = inline_ancestors[i];
+                const ComputedStyle& is = *owner->style;
+                if (is.unicode_bidi == UnicodeBidi::Normal) continue;
+                // An ancestor override seeds `unicode-bidi: bidi-override` onto
+                // descendants without creating a second override control.
+                if (is.unicode_bidi == UnicodeBidi::BidiOverride) {
+                    const bool prev_is_same_override =
+                        !target_wraps.empty()
+                            ? ((target_wraps.back().bidi == UnicodeBidi::BidiOverride ||
+                                target_wraps.back().bidi == UnicodeBidi::IsolateOverride) &&
+                               target_wraps.back().dir == is.direction)
+                            : (para_wraps && para_style.direction == is.direction);
+                    if (prev_is_same_override) continue;
+                }
+                target_wraps.push_back(WrapKey{is.unicode_bidi, is.direction, owner});
+            }
+        } else {
+            const bool same_as_para_override =
+                para_wraps && fs.unicode_bidi == para_style.unicode_bidi &&
+                fs.direction == para_style.direction;
+            const bool rides_plaintext =
+                fs.unicode_bidi == UnicodeBidi::Plaintext &&
+                para_style.unicode_bidi == UnicodeBidi::Plaintext;
+            if (fs.unicode_bidi != UnicodeBidi::Normal && !same_as_para_override &&
+                !rides_plaintext) {
+                target_wraps.push_back(WrapKey{fs.unicode_bidi, fs.direction, nullptr});
+            }
+        }
+        const std::size_t para_depth = para_wraps ? 1u : 0u;
+        std::size_t common = 0;
+        while (para_depth + common < open_wraps.size() && common < target_wraps.size() &&
+               open_wraps[para_depth + common] == target_wraps[common]) {
+            ++common;
+        }
+        while (open_wraps.size() > para_depth + common) {
+            close_wrap(f);
+        }
+        for (std::size_t w = common; w < target_wraps.size(); ++w) {
+            open_wrap(target_wraps[w], f);
         }
         for (std::size_t k = 0; k < decoded[f].codepoints.size(); ++k) {
             uint32_t cp = decoded[f].codepoints[k];
@@ -361,6 +400,9 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     // Non-synthetic X9-removed characters from the page (`U+200B`, `ZWNJ`,
     // `ZWJ`, `U+202C` PDF, etc.) remain attached to their fragment's run so
     // they neither flip `right_to_left` nor split a shaping/ligature run.
+    // Synthetic isolate initiators/PDIs (`!paragraph.removed[idx]`) stay as
+    // zero-width sentinels during L2 reordering so isolated spans cannot merge
+    // or reverse across their outer UAX #9 isolate boundaries.
     auto bidi_skip = [&](std::size_t idx) {
         return synthetic[idx] || paragraph.removed[idx];
     };
@@ -372,12 +414,9 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     for (std::size_t k = 0; k < text.size(); ++k) {
         if (bidi_skip(k)) continue;
         frag_has_non_removed[fragment_of[k]] = true;
-        if (paragraph.levels[k] % 2 == 1) {
-            right_to_left = true;
-        }
     }
-    if (!right_to_left) return;
 
+    constexpr std::size_t kNoFragment = std::numeric_limits<std::size_t>::max();
     struct Run {
         std::size_t fragment;
         std::size_t first_char;
@@ -387,12 +426,21 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     };
     std::vector<Run> runs;
     for (std::size_t k = 0; k < text.size();) {
-        if (bidi_skip(k)) {
+        if (synthetic[k]) {
+            if (!paragraph.removed[k]) {
+                const int level = paragraph.levels[k];
+                if (level % 2 == 1) right_to_left = true;
+                runs.push_back(Run{kNoFragment, 0, 0, level, 0.0f});
+            }
+            ++k;
+            continue;
+        }
+        if (paragraph.removed[k]) {
             // Preserve a fragment consisting solely of non-synthetic X9-removed
             // characters (such as a standalone ZWJ/ZWNJ/CGJ after a sibling span)
             // so its script-context shaping and advance are not silently dropped
             // on RTL lines.
-            if (is_removed_char(k) && !frag_has_non_removed[fragment_of[k]]) {
+            if (!frag_has_non_removed[fragment_of[k]]) {
                 const std::size_t f = fragment_of[k];
                 const int raw_level = paragraph.levels[k];
                 std::size_t run_first = char_in[k];
@@ -408,11 +456,18 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 }
                 int level = raw_level;
                 for (std::size_t p = end; p < text.size(); ++p) {
-                    if (!bidi_skip(p)) {
+                    if (synthetic[p]) {
+                        if (!paragraph.removed[p]) {
+                            level = paragraph.levels[p];
+                        }
+                        break;
+                    }
+                    if (!paragraph.removed[p]) {
                         level = paragraph.levels[p];
                         break;
                     }
                 }
+                if (level % 2 == 1) right_to_left = true;
                 runs.push_back(Run{f, run_first, char_in[end - 1] + 1, level, 0.0f});
                 k = end;
                 continue;
@@ -422,6 +477,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         }
         const std::size_t f = fragment_of[k];
         const int level = paragraph.levels[k];
+        if (level % 2 == 1) right_to_left = true;
         std::size_t run_first = char_in[k];
         if (runs.empty() || runs.back().fragment != f) {
             run_first = 0;
@@ -463,7 +519,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         runs.push_back(Run{f, run_first, char_in[end - 1] + 1, level, 0.0f});
         k = end;
     }
-    if (runs.empty()) return;
+    if (!right_to_left || runs.empty()) return;
 
     std::vector<int> levels;
     levels.reserve(runs.size());
@@ -474,6 +530,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     ordered_runs.reserve(order.size());
     for (std::size_t index : order) {
         const Run& run = runs[index];
+        if (run.fragment == kNoFragment) continue;
         if (!ordered_runs.empty()) {
             Run& prev = ordered_runs.back();
             if (prev.fragment == run.fragment && line.fragments[prev.fragment].is_text &&
@@ -486,6 +543,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         }
         ordered_runs.push_back(run);
     }
+    if (ordered_runs.empty()) return;
 
     FontRenderer& font_renderer = FontRenderer::instance();
     std::vector<float> measured(line.fragments.size(), 0.0f);

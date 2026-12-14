@@ -511,4 +511,109 @@ TEST(rtl_joiner_preserves_script_in_layout_fragments) {
             assert(direct_hebr.empty());
         }
     }
+
+    // ---- 7. `[dir]` `unicode-bidi: isolate` & isolated standalone ignorable spans ----
+    {
+        reset_fonts();
+        fr.register_webfont("fc1083", {[&] { return consume_space_bytes; }});
+
+        TestPage page(TestPage::WithUrl{});
+        page.load(
+            "<!doctype html><meta charset=utf-8><style>"
+            "body{margin:0;font:20px fc1083} p{margin:0;width:600px}"
+            ".pad{padding:0 6px}"
+            "</style><body>"
+            // `[dir]` -> `unicode-bidi: isolate` cascade & `getComputedStyle`
+            "<span id=s_rtl dir=rtl>\u05d0</span>"
+            "<span id=s_ltr dir=LTR>A</span>"
+            "<span id=s_auto dir=AuTo>\u05d0</span>"
+            "<span id=s_empty dir=''>x</span>"
+            "<span id=s_bogus dir=bogus>x</span>"
+            "<span id=s_norm dir=rtl style='unicode-bidi:normal'>\u05d0</span>"
+            "<span id=s_emb dir=rtl style='unicode-bidi:embed'>\u05d0</span>"
+            "<span id=s_dir_over dir=rtl style='direction:ltr'>x</span>"
+            "<bdo id=bdo_rtl dir=rtl>AB</bdo>"
+            "<bdi id=bdi_plain>\u05d0</bdi>"
+            // Isolated standalone ignorable at start of `dir=ltr` before RTL (`wr2` / `iso`)
+            "<p dir=ltr><span id=i_rtl class=pad dir=rtl>\u200d</span><span id=i_rtl_w>\u05d0</span></p>"
+            "<p dir=ltr><span id=i_ltr class=pad dir=ltr>\u200d</span><span id=i_ltr_w>\u05d0</span></p>"
+            "<p dir=ltr><span id=i_iso class=pad style='unicode-bidi:isolate'>\u200d</span><span id=i_iso_w>\u05d0</span></p>"
+            "<p dir=ltr><span id=i_cgj class=pad dir=rtl>\u034f</span><span id=i_cgj_w>\u05d0</span></p>"
+            "<p dir=ltr><span id=i_zwnj class=pad dir=rtl>\u200c</span><span id=i_zwnj_w>\u05d0</span></p>"
+            // Isolated standalone ignorable at start of `dir=rtl` before LTR
+            "<p dir=rtl><span id=r_rtl dir=rtl>\u200d</span><span id=r_rtl_w>AB</span></p>"
+            "<p dir=rtl><span id=r_ltr dir=ltr>\u200d</span><span id=r_ltr_w>AB</span></p>"
+            "<p dir=rtl><span id=r_cgj dir=ltr>\u034f</span><span id=r_cgj_w>AB</span></p>"
+            // Nested ancestor isolate wraps (`probe_iso_edge` / `probe_nested` patterns)
+            "<p dir=ltr><span dir=rtl><span id=e1_w>\u05d0</span><span id=e1_f dir=ltr>\u200d</span></span></p>"
+            "<p dir=ltr><span dir=rtl><span id=e2_w>\u05d0</span><span id=e2_f dir=ltr>\u034f</span></span></p>"
+            "<p dir=ltr><span id=e3_w>\u05d0</span><span id=e3_f dir=rtl>\u034f</span></p>"
+            "<p dir=ltr><span id=e4_w>\u05d0</span><span id=e4_f dir=ltr>\u034f</span></p>"
+            "<p dir=rtl><span id=e5_w>\u05d0</span><span id=e5_f dir=rtl>\u034f</span></p>"
+            "<p dir=rtl><span id=e6_w>\u05d0</span><span id=e6_f dir=ltr>\u034f</span></p>"
+            "<p dir=ltr><span id=e8_f1 class=pad dir=rtl>\u200d</span><span id=e8_f2 class=pad dir=ltr>\u200d</span><span id=e8_w>\u05d0</span></p>"
+            "<p dir=ltr><span dir=rtl><span id=e9_w>\u05d0</span><span id=e9_f style='unicode-bidi:bidi-override;direction:ltr'>AB</span></span></p>"
+            "<p dir=ltr><bdo dir=rtl><span id=e10_f>\u200d</span><span id=e10_w>AB</span></bdo></p>"
+            "<p dir=ltr><span dir=rtl><span id=n2_w>\u05d0</span><span id=n2_f>\u200d</span></span> <span id=n2_l>AB</span></p>"
+            "<p dir=ltr><span id=n5_l>AB</span><span id=n5_f dir=rtl>\u200d</span><span id=n5_w>\u05d0</span></p>"
+            // Plain span after RTL at end of `ltr` paragraph (`wr2` plain control)
+            "<p dir=ltr>AB \u05d0 <span id=plain_after>\u200d</span></p>"
+            // `<bdo>` ancestor override with plain nested `<span>` avoids duplicate `RLO`
+            "<p dir=ltr><bdo dir=rtl><span id=bdo_inner>AB</span></bdo></p>"
+            "</body>");
+
+        auto gs = [&](const char* id, const char* prop) {
+            return page.js.eval(std::string("getComputedStyle(document.getElementById('") + id + "'))." + prop).to_string();
+        };
+        auto left_of = [&](const char* id) {
+            return std::stoi(page.js.eval(std::string("Math.round(document.getElementById('") + id + "').getBoundingClientRect().left)").to_string());
+        };
+        auto width_of = [&](const char* id) {
+            return std::stoi(page.js.eval(std::string("Math.round(document.getElementById('") + id + "').getBoundingClientRect().width)").to_string());
+        };
+
+        assert(gs("s_rtl", "direction") == "rtl" && gs("s_rtl", "unicodeBidi") == "isolate");
+        assert(gs("s_ltr", "direction") == "ltr" && gs("s_ltr", "unicodeBidi") == "isolate");
+        assert(gs("s_auto", "direction") == "rtl" && gs("s_auto", "unicodeBidi") == "isolate");
+        assert(gs("s_empty", "unicodeBidi") == "normal");
+        assert(gs("s_bogus", "unicodeBidi") == "normal");
+        assert(gs("s_norm", "direction") == "rtl" && gs("s_norm", "unicodeBidi") == "normal");
+        assert(gs("s_emb", "direction") == "rtl" && gs("s_emb", "unicodeBidi") == "embed");
+        assert(gs("s_dir_over", "direction") == "ltr" && gs("s_dir_over", "unicodeBidi") == "isolate");
+        assert(gs("bdo_rtl", "direction") == "rtl" && gs("bdo_rtl", "unicodeBidi") == "bidi-override");
+        assert(gs("bdi_plain", "unicodeBidi") == "isolate");
+
+        // Isolated standalone joiner spans stay at left edge (0..12) before `\u05d0` (12..32).
+        for (const char* fid : {"i_rtl", "i_ltr", "i_iso", "i_cgj", "i_zwnj"}) {
+            assert(left_of(fid) == 0);
+            assert(width_of(fid) == 12);
+        }
+        for (const char* wid : {"i_rtl_w", "i_ltr_w", "i_iso_w", "i_cgj_w", "i_zwnj_w"}) {
+            assert(left_of(wid) == 12);
+            assert(width_of(wid) == 20);
+        }
+
+        // At start of `dir=rtl` paragraph before `AB`, isolated joiner stays at right edge (`x = 600` - `width`),
+        // inheriting `Latn` (`28px`) or standing at `600` (`0px`) to the right of `AB`.
+        for (const char* rid : {"r_rtl", "r_ltr", "r_cgj"}) {
+            assert(left_of(rid) + width_of(rid) == 600);
+        }
+        assert(left_of("r_rtl_w") + width_of("r_rtl_w") == left_of("r_rtl"));
+
+        // `e1..e10`, `n2`, `n5` exact visual positions (`\u05d0` = 20px, `AB` = 32px, `B+A` = 44px, `Latn` `\u200d` = 28px)
+        assert(left_of("e1_w") == 0 && left_of("e1_f") == 20);
+        assert(left_of("e2_w") == 0 && left_of("e2_f") == 0);
+        assert(left_of("e3_w") == 0 && left_of("e3_f") == 20);
+        assert(left_of("e4_w") == 0 && left_of("e4_f") == 20);
+        assert(left_of("e5_w") == 580 && left_of("e5_f") == 580);
+        assert(left_of("e6_w") == 580 && left_of("e6_f") == 580);
+        assert(left_of("e8_f1") == 0 && left_of("e8_f2") == 12 && left_of("e8_w") == 24);
+        assert(left_of("e9_w") == 32 && left_of("e9_f") == 0);
+        assert(left_of("e10_w") == 0 && left_of("e10_f") == 44);
+        assert(left_of("n2_w") == 0 && left_of("n2_f") == 20 && left_of("n2_l") == 32);
+        assert(left_of("n5_l") == 0 && left_of("n5_f") == 32 && left_of("n5_w") == 60);
+        // `AB`(32) + ` `(12) + `\u05d0`(20) + ` `(12) = 76
+        assert(left_of("plain_after") == 76);
+        assert(left_of("bdo_inner") == 0 && width_of("bdo_inner") == 44);
+    }
 }

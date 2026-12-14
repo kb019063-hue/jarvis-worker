@@ -7580,12 +7580,17 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // `auto` is the element-level first strong character (HTML §3.2.5) —
     // one answer over the element's whole text, not one per paragraph.
     if (pseudo_element.empty() && !element.is_foreign()) {
-        const std::string dir = element.get_attribute("dir");
-        if (ascii_lower(dir) == "ltr") block.set("direction", "ltr", false);
-        else if (ascii_lower(dir) == "rtl") block.set("direction", "rtl", false);
-        else if (ascii_lower(dir) == "auto") {
-            const int level = bidi_paragraph_utf8(element.text_content(), -1).base_level;
-            block.set("direction", level == 1 ? "rtl" : "ltr", false);
+        const std::string dir = ascii_lower(element.get_attribute("dir"));
+        if (dir == "ltr" || dir == "rtl" || dir == "auto") {
+            if (dir == "ltr") block.set("direction", "ltr", false);
+            else if (dir == "rtl") block.set("direction", "rtl", false);
+            else {
+                const int level = bidi_paragraph_utf8(element.text_content(), -1).base_level;
+                block.set("direction", level == 1 ? "rtl" : "ltr", false);
+            }
+            if (element.tag_name() != "bdo") {
+                block.set("unicode-bidi", "isolate", false);
+            }
         }
     }
 

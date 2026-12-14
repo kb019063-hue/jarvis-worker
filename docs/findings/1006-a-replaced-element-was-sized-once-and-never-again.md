@@ -144,8 +144,8 @@ that measure (§10.3.5) without joining the line, a share not being a length for
 `max_content_width`, a block-level picture taking auto margins, and a
 containing height of **zero** being definite (the default argument `0.0f` made
 a real zero and "not known" the same value, and `layout_float` passed `0.0f`
-whatever its caller knew). Against `57654dcc`: `img` 0 lost of 5,291 mended,
-`img3` 7 lost of 720, near 16 lost of 3,362. The 7 and 21 are one family —
+whatever its caller knew). Against `57654dcc`: `img` 0 lost of 5,298 mended,
+`img3` 7 lost of 720, near 0 lost of 3,418. The 7 and 21 are one family —
 `box-sizing: border-box` with a percentage height and padding or border — and
 were the bulk of the second return. They are carried now: a replaced element
 in a line had **no containing height** (`layout_as_inline_item` resolved
@@ -153,6 +153,18 @@ against `-1.0f` whatever its caller knew), a share that resolved to `auto` is
 not a declared height, and with `border-box` the ratio is asked of the
 content height. The seven left on `img3` are byte-identical to the seven
 before that work and want the second pass through the formatting context.
+
+The sixteenth and last of them was the grid: a grid item's percentage height is
+a share of its **area**, and the engine laid the item out once with no basis, so
+the share stayed `auto` and the block-axis stretch made it the row's height
+instead — a 40 by 20 picture with `width: 50%; height: 50%` in a `200` by `80`
+grid was 100 by 50 where the browser says 100 by 28. Sizing the row from the
+item's contribution with the share read as `auto`, and then laying the item out
+once more against the settled area, is what Chromium does; the second pass has
+to ask for the layout explicitly, because `resolve_percentages` writes into the
+interned style while the box's own flags are clear and `layout()` would
+otherwise return at its first test. That is sixteen of the near page's eighteen,
+and it is in the phase's own write-up with the probe.
 
 A replaced element's baseline is the bottom of its **margin** box (§10.8.1).
 An earlier attempt mended 241 answers and lost 50 for two reasons that are both

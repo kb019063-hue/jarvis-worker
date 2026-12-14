@@ -224,9 +224,9 @@ Measured against the `main` this branch now merges (`57654dcc`):
 
 ```
                          lines   main   with it   mended   LOST
-img (Lander)            12,721  7,612    2,318     5,294      0
+img (Lander)            12,721  7,612    2,314     5,298      0
 img3 (Lander)            5,884  4,417    3,704       720      7
-near (Junco)             9,601  5,214    1,868     3,362     16
+near (Junco)             9,601  5,214    1,796     3,418      0
 ```
 
 The seven and the twenty-one are one family each: `box-sizing: border-box`
@@ -311,3 +311,44 @@ a `font-size: 0` text run that should have had no baseline at all. With both of
 those right the pair mends **594** answers (2,717 to 2,123) and loses one
 (LOST 3 to 2). `object-fit` and `object-position` still paint nothing
 differently.
+
+## A grid item's height share is a share of its area
+
+The last rule this phase measured and could not mend was a grid item that
+declares **both** a width and a height share. A 40 by 20 picture with
+`width: 50%; height: 50%` in a `200` by `80` grid was 100 by **50** here where
+Chromium 158 answers 100 by **28**, and the ratio moved with the grid's height
+without being proportional to it — which read like a share of the grid, and is
+not.
+
+It is a share of the item's grid **area** (CSS Grid §6.6, §10.2), and the area
+is not known until the rows are. An isolated probe of the same picture across
+the declarations settles what the number is a share of, with the row sized from
+what the item contributes while the share reads `auto` — six-pixel marks on
+either side make rows 6 / 50 / 6, `align-content: stretch` grows them to the
+grid's 80, and the picture's area is left 56 high:
+
+```
+                                area    browser   50% of the area
+width:50%;height:50%             56      28        28
+width:50%;height:25%             56      14        14
+width:50%;height:10%             56      5.59      5.59
+width:50%;height:100%            56      56        56
+grid-template-rows: 40px         50      25        25
+grid 200x160                     82.67   41.33     41.33
+align-items: start               56      28        28
+```
+
+Every variant follows from the one rule, including `align-items: start`, which
+shows the share is resolved against the area even when the item is not
+stretched into it. So the item is laid out a second time in `layout_grid`,
+after the rows are settled, with the area's height as the basis. That second
+pass needs the box's layout flags set first: `resolve_percentages` writes its
+answer into the interned style, so a box whose own flags were cleared by its
+first pass returns at the top of `layout()` and keeps the first answer. That
+was the whole of why an earlier attempt at this moved nothing.
+
+On Junco's page the sixteen grid readings go and nothing else moves; on Lander's
+page of 1,060 images four more are mended. What is left in `img3` is the
+replaced inline's baseline, which is the second pass through the formatting
+context and not the grid.

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <string_view>
 
 namespace litebird {
 
@@ -24,11 +25,14 @@ using Args = const std::vector<JsValue>&;
 /// The text a value was written as, for §25.5.1's reviver context.
 ///
 /// It is the slice of the source between the value's first and last character,
-/// so a number keeps `1.0` and `-0` and a string keeps its escapes. An object
-/// or an array has no `source` at all: §25.5.1's Record is only made for a
-/// value that is not an Object, which is what `primitive` records.
+/// so a number keeps `1.0` and `-0` and a string keeps its escapes. A span
+/// rather than a copy: the parse holds a `std::string` that outlives every
+/// entry of the map (the caller's `text` lives until `internalize` returns),
+/// and the string is only built when a reviver actually reads `source`.
+/// An object or an array has no `source` at all: §25.5.1's Record is only made
+/// for a value that is not an Object, which is what `primitive` records.
 struct ParsedSource {
-    std::string text;        ///< empty when the value is an object or an array
+    std::string_view text;   ///< empty when the value is an object or an array
     bool primitive{false};
     /// The value the slot held when the parse put it there. The reviver walk
     /// serves a span only while the value it is about to visit is still this
@@ -116,9 +120,9 @@ private:
         const size_t start = m_pos;
         const char first = m_text[m_pos];
         JsValue value = parse_one(first);
-        // Without a reviver nobody consumes source records. In particular,
-        // avoid allocating and copying a second text string for every
-        // primitive even though remember() does not insert it in the map.
+        // Without a reviver nobody consumes source records: the spans are
+        // only read by the reviver walk, so §25.5.5's step order — ToString,
+        // then IsCallable, then the parse — lets the parser skip them entirely.
         if (!m_record) return value;
         // An object or an array is not a primitive, so it has no `source`:
         // `JSON.parse('{"a":1}', ...)` gives the reviver `{}` for it and the
@@ -127,7 +131,7 @@ private:
         if (first == '{' || first == '[') {
             last_source = ParsedSource{{}, false, value};
         } else {
-            last_source = ParsedSource{m_text.substr(start, m_pos - start), true, value};
+            last_source = ParsedSource{std::string_view(m_text).substr(start, m_pos - start), true, value};
         }
         return value;
     }
@@ -363,6 +367,8 @@ JsValue internalize(JsValue holder, const std::string& key, const JsValue& reviv
     }
     JsValue context = JsValue::make_object();
     if (source && source->primitive) {
+        // The one copy this parse makes of the value's text, and only because
+        // the reviver is reading it: the parse kept a span (ParsedSource).
         context.define_property("source", JsValue::make_string(source->text), PropertyMap::Default);
     }
     return reviver.call_with_this(holder, {JsValue::make_string(key), value, context});

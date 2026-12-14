@@ -201,7 +201,8 @@ struct SelectorParser {
         return true;
     }
 
-    bool parse_list(SelectorList& out, bool relative, char closing, bool allows_pseudo_element = false) {
+    bool parse_list(SelectorList& out, bool relative, char closing,
+                    bool allows_pseudo_element = false, bool in_has = false) {
         if (++depth > 64) return false;
         out.m_relative = relative;
         // Every list of the selector — the rule's own and the argument of
@@ -212,7 +213,7 @@ struct SelectorParser {
         if (namespaces && namespaces->has_default) out.m_parsed_under_default_namespace = true;
         for (;;) {
             Complex complex;
-            if (!parse_complex(complex, relative)) return false;
+            if (!parse_complex(complex, relative, in_has)) return false;
             // A pseudo-element is featureless, and so cannot be matched by
             // any other selector (Selectors 4 §3.6.1): `:not(::before)` and
             // `:has(::before)` are not selectors (§4.3, §4.5). Selectors 4
@@ -237,7 +238,7 @@ struct SelectorParser {
         return at_end();
     }
 
-    bool parse_complex(Complex& out, bool relative) {
+    bool parse_complex(Complex& out, bool relative, bool in_has = false) {
         skip_space();
         if (relative && (peek() == '>' || peek() == '+' || peek() == '~')) {
             out.leading = text[pos++];
@@ -245,7 +246,7 @@ struct SelectorParser {
         }
         for (;;) {
             Compound compound;
-            if (!parse_compound(compound, relative)) return false;
+            if (!parse_compound(compound, in_has)) return false;
             const bool names_pseudo_element = !compound.pseudo_element.empty();
             out.compounds.push_back(std::move(compound));
             const bool space = skip_space();
@@ -306,7 +307,7 @@ struct SelectorParser {
         return true;
     }
 
-    bool parse_compound_parts(Compound& out, bool in_has) {
+    bool parse_compound_parts(Compound& out, bool in_has = false) {
         bool any = false;
         // A namespace before the type: `*|` for any and `|` for none. A
         // named prefix has to be declared by the sheet (`@namespace p
@@ -446,7 +447,8 @@ struct SelectorParser {
     /// `::backdrop` (CSS Positioned Layout 4 §3.2) -- the three this matcher
     /// gives a cascade of their own. The others stay what they were -- valid
     /// to write, and nothing an element is.
-    bool parse_pseudo(PseudoPart& out, std::string* pseudo_element, bool in_has) {
+    bool parse_pseudo(PseudoPart& out, std::string* pseudo_element,
+                      bool in_has = false) {
         bool element = false;
         if (peek() == ':') { ++pos; element = true; }
         std::string name;
@@ -529,11 +531,16 @@ struct SelectorParser {
             return true;
         }
         if (name == "not" || name == "is" || name == "where" || name == "matches" || name == "has") {
-            // A `:has()` inside a `:has()`'s argument is not a selector
-            // (Selectors 4): Chromium 158 answers `selector(:has(:has(a)))`
-            // false, and both references drop a style rule that names one.
-            // `in_has` is set only while a `:has()` argument is read, so
-            // `:has(a)` itself and `:not(:has(a))` stay selectors.
+            // A `:has()` inside the argument of a `:has()` is no selector
+            // (Selectors 4), and the browser refuses the selector where the
+            // inner `:has()` stands: through a `:not()`, which forgives
+            // nothing, the whole selector drops; inside an `:is()` or a
+            // `:where()` the browser would drop only that branch and keep
+            // the rest — a forgiveness this engine's `:is()`/`:where()` do
+            // not have (task 1116), so the whole selector fails here, as it
+            // fails on `main` (the landing watch's third return: the refusal
+            // is the parse's, so whoever mends that row finds the nested
+            // `:has()` failing at its own pseudo and nothing left to move).
             if (name == "has" && in_has) return false;
             out.kind = name == "not" ? Pseudo::Not : name == "has" ? Pseudo::Has : Pseudo::Is;
             out.no_specificity = name == "where";
@@ -542,7 +549,18 @@ struct SelectorParser {
             // as `::backdrop` has been since Phase 776, so `:not(::before)`
             // and `:has(::before)` are not selectors; `:is()` and `:where()`
             // take them, as both references do, and match nothing with them.
-            return parse_list(*out.list, out.kind == Pseudo::Has, ')', out.kind == Pseudo::Is);
+            // The argument is parsed with `in_has`: the `:has()` of its own
+            // compounds fails there, and so does one inside an
+            // `:is()`/`:where()`/`:not()` of the argument, whose list keeps
+            // the flag it came in with. The sheet keeps no rule of
+            // the selector and the script API throws SyntaxError (the
+            // landing watch's second send-back: `:host:has(:has(.inner))`,
+            // `:host:has(.wrap:has(.inner))` and
+            // `:host:has(:not(:has(.inner)))` drop, where a parser that took
+            // the nesting kept the rule and, with a `:host:has()` that asks
+            // the shadow tree, styled the host with it).
+            return parse_list(*out.list, out.kind == Pseudo::Has, ')', out.kind == Pseudo::Is,
+                              out.kind == Pseudo::Has || in_has);
         }
         if (name == "lang") {
             // Selectors 4: `:lang( <language-range> )`. Phase 735: this used

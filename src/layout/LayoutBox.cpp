@@ -2634,6 +2634,16 @@ void LayoutBox::layout_grid(float containing_width) {
         size_t ce = std::min(placements[i].c_end, num_cols);
         float item_w = (ce > cs) ? (col_x[ce - 1] + col_widths[ce - 1] - col_x[cs]) : col_widths[cs];
 
+        // A share of **height** on a grid item is a share of the item's grid
+        // **area**, not of the grid's own height (CSS Grid §6.6, §10.2). The
+        // area's height depends on the row, and the row depends on the item —
+        // Chromium resolves the loop by sizing the area from the item's
+        // intrinsic contribution first. A single `layout()` here cannot: with
+        // no basis the share stays `auto` and the stretch below fills the row,
+        // and with the grid's own height as the basis the answer moved with
+        // the grid in a way the browser's does not (100 by 80 for a picture
+        // that is 80 by 40 in Chromium). Left as it is until the row sizing
+        // can be run twice, which is a change of its own.
         in_flow[i]->layout(item_w);
         float item_h = in_flow[i]->dimensions.margin_box().height;
         size_t rs = std::min(placements[i].r_start, num_rows - 1);

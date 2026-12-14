@@ -52,6 +52,21 @@ Four files.
 
 `LayoutBox` is untouched (392 bytes) and so is `Element`.
 
+### A generated box that has a transform paints no picture
+
+The engine does not move a generated box by its transform:
+`cascade_pseudo_element` stores the declared value and never parses it into
+`transform_matrix`, which `resolve_style` does for an element, so
+`box_has_transform` is false for every generated box and the box is painted
+where it would stand without one. A picture painted there is a picture 10px
+from where the browser has it, which is farther from the browser than no
+picture at all. `generated_box_declares_transform` reads the declared value
+in the painter: `none` and the CSS-wide keywords are no transform, and a
+host's transform is not the box's own, since the host's `paint_atom` applies
+it to every child as it does for an element's. This is the mend of 14
+December 2026, after the landing session sent the first head back (see
+§ Verification); the gap it leaves is the fourth row of §4.
+
 ### Where the browser paints an inline box's picture
 
 An inline generated box's picture is not painted over the line box. The
@@ -93,10 +108,46 @@ the host's background (`background: inherit`), five pixels out of phase with
 the host's own picture under it; two layers, at the box's origin and 4px in
 and 2px down; an atomic inline with `no-repeat 50% 50%`; a flex item; a real
 element's picture, still read through its node; a generated box with no
-`url()` layer; and inline boxes — the content area at line-heights of 20px
-and 30px, `no-repeat 3px 2px`, an `::after` after 9.64px of host text, and a
-box that wraps, whose second line's picture is the first line's carried on
-by its width.
+`url()` layer; a generated box with a transform, which paints no picture and
+nothing where the transform would put it, while its colour stays where the
+box stands; `transform: none`, which paints; a transformed host, whose
+generated box is painted inside the host's transform; and inline boxes — the
+content area at line-heights of 20px and 30px, `no-repeat 3px 2px`, an
+`::after` after 9.64px of host text, a box that wraps, whose second line's
+picture is the first line's carried on by its width, and one with a
+transform, which paints no picture.
+
+### The landing session's cells, and the send-back
+
+On 13 December 2026 the landing session tried the first head `c898ef3`
+alone on `main` `84b312a` against Chromium 158, on two new pages of 80×60px
+cells — `gen`, 10 kinds of generated box by 10 kinds of background, and
+`gen2`, where a picture must not be painted, boxes in a line of text and the
+other background properties — and sent it back on one cell of `gen2`: a
+generated box with `transform: translate(10px, 8px)` painted its picture
+where the box would stand without the transform, 1,184 pixels from the
+browser where `main` is 960 away with no picture at all (comment 7676098453
+on pull request 1106). `main` paints that box's colour at the same wrong
+place; the count is larger because a displaced picture differs from the
+browser both where it stands and where it should stand.
+
+The mend is the one the landing session named: a generated box that has a
+transform paints no picture, as on `main`. With it, on the same two pages
+generated from that comment and measured as it measures them (a pixel
+differs when a channel differs by more than 24), beside `main`'s binary of
+`57654dcc`, whose four engine files are `main`'s today:
+
+| page | cells | the same on all three | mended | nearer | as far | farther | lost |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `gen` | 100 | 2 | 50 | 20 | 28 | 0 | 0 |
+| `gen2` | 40 | 11 | 17 | 10 | 2 | 0 | 0 |
+
+The two cells of `gen2` that are as far as on `main` are the transformed
+box (960 pixels, where the browser paints the picture from (16, 14) to (55,
+37)) and the quote mark of a `q` element (190 pixels on both). The 28 of
+`gen` are the generated boxes with no text that are absolutely positioned,
+floated or `display: table` with no `display: block` of their own: they have
+no box on either build (the fifth row of §4).
 
 On twelve pages at 800×600, each rendered by the browser, by `main` and by
 this branch, a pixel that is a flat tile or cell colour in two pictures and
@@ -155,7 +206,10 @@ On the head this pull request ends on:
   `make diff-xml` 4000 documents with 0 differing and 3000 of 3000 round
   trips;
 - `make -j2 asan-suite SUITE=tests/suites/1106-a-generated-box-paints-its-background-picture.cpp`:
-  the suite passes in the sanitizer build.
+  the suite passes in the sanitizer build on the head before the mend
+  (`c898ef39`). The mend adds a comparison of the declared `transform` in the
+  painter and four cases to the suite; the sanitizer lanes of CI run on the
+  lot the pull request lands in.
 
 A gradient on a generated box is painted as `main` paints it: nine hosts of
 `grad.html`, a gradient alone, with a colour, on a block, an atomic inline
@@ -164,7 +218,7 @@ differ between `main` and this branch in no pixel.
 
 ## What is still open
 
-Three rows in `AGENTS.md`, each with its file in `docs/tasks/`:
+Five rows in `AGENTS.md`, each with its file in `docs/tasks/`:
 
 - **A real inline element's `url()` background picture is not painted**
   (`1106-a-real-inline-elements-url-picture-is-not-painted.md`): a `<span>`
@@ -180,6 +234,17 @@ Three rows in `AGENTS.md`, each with its file in `docs/tasks/`:
   breaks** (`1106-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md`):
   `content: "ab cd ef gh"` before the text `xy` in a 60px box breaks as
   `ab cd` / `ef gh` / `xy`, where the browser has `ab cd` / `ef` / `ghxy`.
+- **A generated box that has a transform paints no picture**
+  (`1106-a-generated-box-that-has-a-transform-paints-no-picture.md`): the
+  engine does not move a generated box by its transform, so the browser's
+  picture, from (16, 14) to (55, 37) for `translate(10px, 8px)` in a host at
+  (6, 6), is painted by neither `main` nor this branch, and the box's colour
+  and border stand at (6, 6).
+- **A generated box with no text that is absolutely positioned or floated
+  has no box unless it is `display: block`**
+  (`1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md`):
+  `content: ""` with `position: absolute` or `float: left` generates no box,
+  where the browser paints a 40×24 one.
 
 Beside them, and in a row that stands already: the line box of a 32px font
 at `line-height: 20px` is 21.078px high where the browser's is 20px

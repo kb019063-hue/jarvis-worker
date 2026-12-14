@@ -25,6 +25,13 @@
 // here: the engine's line box is 21.078px high where the browser's is 20px
 // (docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md).
 //
+// A generated box that declares a transform of its own paints no picture: the
+// engine does not move a generated box by its transform, so the picture would
+// stand where the box does not
+// (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
+// `transform: none` is no transform, and a host's transform is not the box's
+// own: the host paints its children inside it.
+//
 // Still open, and not asserted here: a real inline element's `url()` picture
 // is not painted; a gradient on an inline box is not painted; an inline box's
 // background colour is painted over its line box, where the browser paints
@@ -155,6 +162,42 @@ TEST(a_generated_box_paints_its_background_picture) {
         assert(bmp.get_pixel(19, 9) == Color(9, 9, 9, 255));
     }
 
+    // A generated box that declares a transform of its own paints no picture:
+    // the engine does not move a generated box by its transform, so the
+    // picture would stand where the box does not. Its colour is where the box
+    // stands, as it was before, and nothing is painted where the transform
+    // would put the box.
+    {
+        const BitmapRenderer bmp = render(
+            host + ".h::before{content:\"x\";display:block;width:20px;height:10px;"
+                   "background:url(" + uri + ") rgb(9,9,9);transform:translate(10px,8px)}",
+            "<div class=h></div>");
+        assert(bmp.get_pixel(0, 0) == Color(9, 9, 9, 255));
+        assert(bmp.get_pixel(19, 9) == Color(9, 9, 9, 255));
+        assert(bmp.get_pixel(10, 8) == Color(9, 9, 9, 255));
+        assert(bmp.get_pixel(25, 14) == page);
+    }
+
+    // `transform: none` is no transform: the picture is painted.
+    {
+        const BitmapRenderer bmp = render(
+            host + ".h::before{content:\"x\";display:block;width:20px;height:10px;background:url(" + uri +
+                   ");transform:none}",
+            "<div class=h></div>");
+        assert(tiled(bmp, 0, 0, 20, 10, 0, 0));
+    }
+
+    // A host that has a transform is not a generated box that has one: the box
+    // stands inside the host's transform, and paints its picture there.
+    {
+        const BitmapRenderer bmp = render(
+            host + ".h{transform:translate(5px,5px)}"
+                   ".h::before{content:\"x\";display:block;width:20px;height:10px;background:url(" + uri + ")}",
+            "<div class=h></div>");
+        assert(tiled(bmp, 5, 5, 20, 10, 5, 5));
+        assert(bmp.get_pixel(0, 0) == page);
+    }
+
     // An inline generated box: its content area, which the browser measures in
     // whole pixels, half the leading above the text and half below.
     FontRenderer& fonts = FontRenderer::instance();
@@ -172,6 +215,18 @@ TEST(a_generated_box_paints_its_background_picture) {
         assert(tiled(bmp, 0, top, two_words, content, 0, top));
         assert(bmp.get_pixel(two_words, top) == page);
         assert(bmp.get_pixel(0, top + content) == page);
+    }
+    {
+        // An inline generated box that has a transform paints no picture
+        // either, and nothing where the transform would put it.
+        const BitmapRenderer bmp = render(
+            host + inline_text +
+                ".h::before{content:\"ab\";display:inline;background:url(" + uri +
+                ");transform:translate(10px,8px)}",
+            "<div class=h></div>");
+        const int top = top_of(20);
+        assert(bmp.get_pixel(0, top) == page);
+        assert(bmp.get_pixel(10, top + 8) == page);
     }
     {
         // A line box of 30px: the picture is the content area, and stands in

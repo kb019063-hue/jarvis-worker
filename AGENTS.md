@@ -967,6 +967,10 @@ was when the last watch ended.
 | | | | |
 | **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |
+| **A generated box that has a transform paints no picture** ([task](docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md)) | | | |
+| | | | |
+| **A generated box with no text that is absolutely positioned or floated has no box unless it is `display: block`** ([task](docs/tasks/1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md)) | | | |
+| | | | |
 | **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
 | | | | |
 | **A table wraps a block-level child and its raw text in one anonymous cell** ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |

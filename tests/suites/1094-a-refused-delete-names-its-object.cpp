@@ -93,6 +93,50 @@ TEST(a_refused_delete_names_its_object) {
     assert(refusal("var e = new Error(); Object.defineProperty(e, 'k', { value: 1 });"
                    "(function () { 'use strict'; delete e.k; })();") ==
            "TypeError: Cannot delete property 'k' of Error");
+    // Junco's `errors` page lost three lines here: with both `name` and
+    // `message` emptied, the sentence ends after "of " and names nothing. That
+    // is V8's answer, not a hole in the string — `new Error('m')` with both
+    // set to '' is "of " and no more.
+    for (const char* kind : {"Error", "TypeError", "RangeError"}) {
+        const std::string makes = std::string("var e = new ") + kind + "('m'); e.name = '';" +
+                                  " e.message = ''; Object.defineProperty(e, 'k', { value: 1 });";
+        assert(refusal((makes + "(function () { 'use strict'; delete e.k; })();").c_str()) ==
+               "TypeError: Cannot delete property 'k' of ");
+    }
+    // An accessor with no getter called is a *barrier*: V8 stops at it rather
+    // than reading an inherited data property behind it, so the name is the
+    // message alone. Before this, a getter was passed over as absent and the
+    // name came from the prototype — `Error: m` where the browser says `m`.
+    assert(refusal("var e = new Error('m');"
+                   "Object.defineProperty(e, 'name', { get: function () { return 'Got'; } });"
+                   "Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of m");
+    // No getter runs while the sentence is written, which the absence of a
+    // side effect proves: the getter below would throw if it were called.
+    assert(value("var e = new Error('m');"
+                 "Object.defineProperty(e, 'name', { get: function () { throw new Error('ran'); } });"
+                 "Object.defineProperty(e, 'k', { value: 1 });"
+                 "(function () { 'use strict'; try { delete e.k; } catch (x) {"
+                 " return /ran/.test(x.message) ? 'getter ran' : 'getter not run'; } })()") ==
+           "getter not run");
+    // The child's own properties win over the error its chain reaches.
+    assert(refusal("var e = Object.create(new Error('parent')); e.name = 'Mine';"
+                   "Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of Mine: parent");
+    // `Object.create(Error.prototype)` reaches the *prototype*, which this
+    // engine holds as a plain object, so the intrinsic comparison is what
+    // finds it; a TypeError.prototype is the same and names its own kind.
+    assert(refusal("var e = Object.create(Error.prototype);"
+                   "Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of Error");
+    assert(refusal("var e = Object.create(TypeError.prototype);"
+                   "Object.defineProperty(e, 'k', { value: 1 });"
+                   "(function () { 'use strict'; delete e.k; })();") ==
+           "TypeError: Cannot delete property 'k' of TypeError");
+
     // An ordinary object whose chain reaches an Error is named as one, which
     // is what its `toString` says; one that reaches no error is not.
     assert(refusal("var e = Object.create(new Error('m'));"

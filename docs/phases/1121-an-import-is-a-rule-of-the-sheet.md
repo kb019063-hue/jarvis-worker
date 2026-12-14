@@ -1,4 +1,4 @@
-# Phase 1120 — an `@import` is a rule of the sheet
+# Phase 1121 — an `@import` is a rule of the sheet
 
 Task 947 ([task](../tasks/947-a-sheets-rule-list-has-no-import-namespace-or-layer-statement.md))
 was opened on 8 December beside Phase 928, which could name a misplaced

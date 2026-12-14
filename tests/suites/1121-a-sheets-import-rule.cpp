@@ -1,4 +1,4 @@
-// Phase 1120: an `@import` is a rule of the sheet, with the interface CSSOM
+// Phase 1121: an `@import` is a rule of the sheet, with the interface CSSOM
 // gives it, and the position it may stand in is the browser's.
 //
 // Task 947 asked this after Phase 928 could name a misplaced import and after

@@ -1,4 +1,4 @@
-# Finding 1120 — the rule that was a string
+# Finding 1121 — the rule that was a string
 
 An `@import` has been in this engine's `cssRules` since Phase 1007, with the
 right text and the right place, and every question a page can ask of it was

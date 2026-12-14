@@ -8031,8 +8031,10 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
     // `revert` for `font-size`: the reader's own sheet answers for this element,
     // then the user-agent answer, and where neither says anything the keyword is
     // `unset` and the size inherits (CSS Cascade 5 §7.3.1), so the walk goes on.
-    // True when the size is absolute and the chain ends there.
-    const auto revert_size = [&](const Block& source, const Element& at) -> bool {
+    // True when the size is absolute and the chain ends there. `ends_on_relative`
+    // keeps `revert-layer` as `main` answers it (a relative size ends the walk
+    // there); `revert` walks on to the parent (Phase 1098).
+    const auto revert_size = [&](const Block& source, const Element& at, bool ends_on_relative) -> bool {
         std::string lower;
         const auto in_sheet = source.user_agent.find("font-size");
         if (in_sheet != source.user_agent.end()) lower = ascii_lower(in_sheet->second);
@@ -8040,7 +8042,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
         if (lower.empty()) return false;
         if (absolute_font_size(lower, size)) return true;
         chain.push_back(lower);
-        return false;
+        return ends_on_relative;
     };
     // What one block says about `font-size`, as the next link of the chain:
     // true when the chain ends there.
@@ -8068,11 +8070,14 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
                 size = 16;
                 return true;
             }
-            if (all_keyword == "revert" || all_keyword == "revert-layer") return revert_size(source, at);
+            if (all_keyword == "revert" || all_keyword == "revert-layer")
+                return revert_size(source, at, all_keyword == "revert-layer");
             lower = std::string();
         } else if (entry) {
             lower = ascii_lower(entry->value);
-            if (lower == "revert" || lower == "revert-layer") return revert_size(source, at);
+            // Only `revert` reads the sheet here: `font-size: revert-layer` in a
+            // style attribute is answered as `main` answers it (it inherits).
+            if (lower == "revert") return revert_size(source, at, false);
             // A `var()` in `font-size` is substituted before the number is read
             // (CSS Variables 1 §3), so `font-size: var(--s)` with `--s: 12px` is
             // a 12px step, not a missing one. A substitution that cannot be made

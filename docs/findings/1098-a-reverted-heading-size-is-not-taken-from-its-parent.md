@@ -13,3 +13,10 @@ walks on, and the sizes then match Chromium 158 and jsdom 31 in nested and
 Still open beside it, in row 861: `td` `vertical-align` reads `inherit` where the
 references read `middle`, because the `inherit` keyword is not resolved against
 the parent (`td` → `tr` → `tbody`).
+
+Found on `d9bbbc2` by the landing session (`rv`): `font-size: revert-layer` in a style
+attribute went to the user-agent sheet as `revert` does, and with an author rule the
+browser rolls back to that rule instead. 28 lines were lost on that page. The fix keeps
+`revert-layer` on the path `main` takes; only plain `revert` reads the sheet
+(`revert_size` takes an `ends_on_relative` flag for the `all: revert-layer` case, which
+keeps `main`'s ending too).

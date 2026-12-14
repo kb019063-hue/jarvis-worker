@@ -5,11 +5,12 @@
 TEST(all_revert_reads_a_heading_size_from_its_parent) {
     using namespace litebird;
     TestPage page;
-    page.load("<!doctype html><html><head><style>.r { all: revert } .u { font-size: revert }</style></head><body>"
+    page.load("<!doctype html><html><head><style>.r { all: revert } .u { font-size: revert } .au * { font-size: 40px }</style></head><body>"
               "<div style=\"font-size: 30px\">"
               "<h1 id=h1 class=r>x</h1><h2 id=h2 class=r>x</h2><h3 id=h3 class=r>x</h3>"
               "<small id=sm class=r>x</small><sub id=sb class=r>x</sub>"
               "<h1 id=hu class=u>x</h1>"
+              "<div class=\"au\"><div><h1 id=rl style=\"font-size: revert-layer\">x</h1></div></div>"
               "</div>"
               "<div style=\"font-size: 30px\"><div style=\"font-size: 10px\">"
               "<h2 id=nest class=r>x</h2></div></div>"
@@ -23,6 +24,9 @@ TEST(all_revert_reads_a_heading_size_from_its_parent) {
     assert(js.eval("getComputedStyle(document.getElementById('sb')).fontSize").to_string() == "25px");
     // The same through `font-size: revert` written alone.
     assert(js.eval("getComputedStyle(document.getElementById('hu')).fontSize").to_string() == "60px");
+    // `revert-layer` in a style attribute is answered as `main` answers it: it
+    // inherits, so under an author rule of 40px the heading is 40px (not 80px).
+    assert(js.eval("getComputedStyle(document.getElementById('rl')).fontSize").to_string() == "40px");
     // The parent of the nested heading is 10px: 1.5em of that.
     assert(js.eval("getComputedStyle(document.getElementById('nest')).fontSize").to_string() == "15px");
 }

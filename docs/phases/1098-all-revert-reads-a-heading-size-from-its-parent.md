@@ -31,6 +31,13 @@ Under `.r { all: revert }` in a 30px parent (font size, margin-top):
 | `small`, `sub`, `sup` | 25px | 13.3333px | 25px |
 | `h1` with `font-size: revert` | 60px | 30px | 60px |
 
+`font-size: revert-layer` in a style attribute is not changed: it keeps `main`'s
+answer (it inherits). The Lander's 05:02 note (28 lines of `rv` lost on
+`d9bbbc2`) was that the revert path also took `revert-layer` to the user-agent
+sheet; the lost lines are exactly those, and this change keeps `revert-layer` on
+the path `main` takes. `revert-layer` with no author rule is still 16px where the
+browser gives 32px: that is `main`'s answer too, and not a loss.
+
 The `td` `vertical-align` (`middle` in both references, `inherit` in the engine)
 is a separate step and is not changed here.
 

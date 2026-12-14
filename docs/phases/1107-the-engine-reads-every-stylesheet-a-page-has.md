@@ -135,22 +135,25 @@ alone.
 Replaying the landing session's two pages from the 13 December watch against
 `main` at `57654dc`:
 
-- the CSSOM page (`dis`): all 243 comparable readings match Chromium, where
-  `main` was wrong on 40 of them — `disabled` before or after a read →
+- the CSSOM page (`dis`): all 244 readings match Chromium exactly — the 9 ways
+  at each of 0, 1, 100, 254, 255, 256, 257, 300 and 1,000 sheets before the
+  probe, each read as `offsetWidth`, `getComputedStyle().width` and
+  `getComputedStyle().display` — where `main` was wrong on 52 of them and the
+  previous head of this pull request on 28 — `disabled` before or after a read →
   `offsetWidth 0` and `width auto`; re-enabled → `23`/`23px`; `deleteRule(0)`,
   `textContent = ""`, `remove()`, `media="print"` → `0`/`auto`;
   `cssRules[0].style.width = "31px"` → `31`/`31px`. The same at 0, 1, 100, 254,
   255, 256, 257, 300 and 1,000 sheets ahead of the probe's.
-- the sheet-wide page (`sh`): 10 of 183 readings differ from `main`, and every
+- the sheet-wide page (`sh`): 75 of 369 readings differ from `main` and every
   one is the mend — late `::before`, an SVG `<style>`, a `var()` from a late
   sheet, a re-enabled late sheet, the layering and `!important` order. No
   reading is worse than `main`'s.
 
 ### Verification
 
-On this head, with the suite's eight new cases in it:
+On this head, with the suite's nine new cases in it:
 
-- `make -j4 test` — **1001** suites, all passed (the eight cases in the 1107
+- `make -j4 test` — **1001** suites, all passed (the nine cases in the 1107
   suite included, each on a fresh page whose probe's sheet is the 257th);
 - `make conformance` 1973/1973, `make js-conformance` 1154/1158,
   `make dom-conformance` 678/678, `make wpt` 9570/9824 with 0 unlisted,
@@ -161,6 +164,28 @@ On this head, with the suite's eight new cases in it:
   `run_test262.py --binary before=/home/user/mainwt/build/litebird --binary
   now=build/litebird` — **15453 → 15453, 0 gained, 0 lost**;
 - the 1107 suite fails on `main` at its 256th-sheet assertion and passes here.
+
+### Time
+
+The landing session measured `main` and the previous head on its own pages and
+said time was not why the pull request went back; the comparison, repeated
+here on their `sh` page with one `<style>` appended and a layout read after
+each, in ms:
+
+```text
+sheets appended, the layout read after each     main    this head
+   200                                            381     412
+   500                                          2,260   2,785
+   1,000                                        8,192  13,954
+   2,000                                       30,902  87,191
+```
+
+Reading four times the sheets costs what reading four times the sheets costs;
+the growth past `main` is the parse of the sheets `main` never read. One
+`getComputedStyle` per append is 10 ms at 1,000 sheets on both (11 ms here).
+What this mend adds is proportional to what a script writes, not to the page:
+0.44 s for 20,000 style elements each written to once, against 0.12 s on
+`main`, which does not write the record at all.
 
 ## Still open
 

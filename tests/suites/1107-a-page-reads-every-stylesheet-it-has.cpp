@@ -114,6 +114,7 @@ TEST(a_page_reads_every_stylesheet_it_has) {
         {"read, then its rule deleted", "probe.offsetWidth; sheet.sheet.deleteRule(0);", "auto", "0"},
         {"read, then its text emptied", "probe.offsetWidth; sheet.textContent = '';", "auto", "0"},
         {"read, then removed", "probe.offsetWidth; sheet.remove();", "auto", "0"},
+        {"read, then its media set to print", "probe.offsetWidth; sheet.media = 'print';", "auto", "0"},
         {"read, then its rule's width changed through the rule's style",
          "probe.offsetWidth; sheet.sheet.cssRules[0].style.width = '31px';", "31px", "31"},
         {"never written to", "probe.offsetWidth;", "23px", "23"},

@@ -2097,6 +2097,8 @@ namespace {
 /// not start with that function at all.
 struct Function {
     std::string argument;     ///< the text between the parens, quotes removed
+    std::string raw;          ///< the same, untrimmed: what the quotes held
+    bool quoted{false};       ///< the argument was written inside quotes
     std::size_t consumed{0};
     bool ok{false};
 };
@@ -2114,6 +2116,7 @@ Function read_function(std::string_view text, std::string_view fn) {
 
     std::string out;
     char quote = '\0';
+    bool quoted = false;
     for (; i < text.size(); ++i) {
         const char c = text[i];
         if (quote) {
@@ -2126,13 +2129,15 @@ Function read_function(std::string_view text, std::string_view fn) {
             }
             continue;
         }
-        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\'' || c == '"') { quote = c; quoted = true; continue; }
         if (c == ')') { ++i; break; }
         if (css_is_space(c) && out.empty()) continue;   // url( "x.ttf" )
         out += c;
     }
     if (quote) return f;                                 // an argument that never closed
     f.argument = std::string(css_trim_view(out));
+    f.raw = out;
+    f.quoted = quoted;
     f.consumed = i;
     f.ok = true;
     return f;
@@ -2233,8 +2238,28 @@ std::vector<FontFaceSrc> parse_font_face_src(std::string_view value) {
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "format"); f.ok) {
-                src.has_format = true;
-                src.format = ascii_lower(f.argument);   // the file-scope helper at the top
+                if (src.has_format) {
+                    src.valid_format = false;        // a second format( function spoils the source
+                } else {
+                    src.has_format = true;
+                    src.format = ascii_lower(f.argument);   // the file-scope helper at the top
+                    // CSS Fonts 4: the format keyword matches exactly as written.
+                    // Quoted ' opentype ' has different text than opentype; unquoted
+                    // tokens are already normalized, and an empty () stays empty.
+                    if (f.quoted && f.raw != f.argument && f.raw != "opentype" &&
+                        f.raw != "woff" && f.raw != "woff2" && f.raw != "truetype") {
+                        src.valid_format = false;    // exact text kept, never matches
+                    }
+                }
+                at += f.consumed;
+                continue;
+            }
+            if (const Function f = read_function(item.substr(at), "tech"); f.ok) {
+                const std::string tech = ascii_lower(css_trim_view(f.raw.empty() ? f.argument : f.raw));
+                if (tech != "feature-clipping" && tech != "color-cbdt" &&
+                    tech != "color-colrv1" && tech != "incremental-patch") {
+                    src.valid_format = false;        // an unknown tech() spoils the source
+                }
                 at += f.consumed;
                 continue;
             }

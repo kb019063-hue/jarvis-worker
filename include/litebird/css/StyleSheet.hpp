@@ -371,6 +371,11 @@ struct FontFaceSrc {
     /// `format()`) names no format a browser knows and skips the source, as
     /// an unknown keyword does.
     bool has_format{false};
+    /// False when the written `format(...)`/`tech(...)` is invalid as syntax:
+    /// the format text does not match a keyword exactly (quoted spaces stay in
+    /// the match) or a second `format(` appears, or a `tech(` names a technology
+    /// the engine has none of. Such a source is skipped whole, before its bytes.
+    bool valid_format{true};
 };
 
 /// One `@font-face` rule.

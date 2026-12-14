@@ -82,3 +82,16 @@ the source exactly as an unknown keyword does, while a source that names no
 five forms against the Ahem fallback, the sniffing and known-hint cases
 against the CFF2 face, a broken first source skipping without breaking the
 list, and a rule with nothing filter-readable registering no family.
+
+The re-trial of the mended head found the next three, all in the same
+source-validation grammar: a quoted hint must read *exactly* as a keyword —
+`format(' opentype ')` keeps its spaces and is no browser's `opentype` — a
+second `format(` in one source spoils it (`format('opentype')
+format('woff2')`), and a `tech(` naming a technology the engine has none of
+(`tech(bogus)`) spoils it too; the engine took the CFF2 face each time where
+the browser fell through to the TrueType fallback (48 against 30.4, again
+first and after a broken source). The parser now keeps the raw quoted text
+and the `tech(` list beside the trimmed hint, and the filter refuses an
+inexact quoted hint, a repeated `format(` and an unknown technology whole.
+`format('opentype')` — the exact keyword, quoted — stays valid, as does the
+unquoted spelling, which the CSS tokenizer already normalizes.

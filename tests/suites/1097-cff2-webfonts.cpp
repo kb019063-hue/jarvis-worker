@@ -194,6 +194,11 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
     // case the 652 suite pins), a known hint keeps the CFF2 face, a source
     // that fails to load before a usable one skips without breaking the
     // list, and a rule with nothing usable registers no family at all.
+    // The second trial added three syntax doors that spoil a source the
+    // same way: a quoted hint that does not read exactly as a keyword
+    // (format(' opentype ')), a second format( in one source, and a tech(
+    // the engine has none of (tech(bogus)) -- each falls through to the
+    // TrueType source, also with a broken source ahead of it.
     {
         FontRenderer& fr = FontRenderer::instance();
         struct RestoreFonts {
@@ -220,13 +225,18 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
             "@font-face{font-family:SpaceS;src:url('" + cff2_url + "') format('  '),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:SpaceD;src:url('" + cff2_url + "') format(\" \"),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:Bare;src:url('" + cff2_url + "') format(),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:SpaceQuoteS;src:url('" + cff2_url + "') format(' opentype '),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:TwiceS;src:url('" + cff2_url + "') format('opentype') format('woff2'),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:TechS;src:url('" + cff2_url + "') format('opentype') tech(bogus),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:TechBrokenS;src:url('" + broken + "') format('opentype'),url('" + cff2_url + "') tech(bogus),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:BrokenFirst;src:url('" + broken + "') format('opentype'),url('" + cff2_url + "') format('opentype')}" +
             "@font-face{font-family:Sniff;src:url('" + cff2_url + "')}" +
             "@font-face{font-family:Known;src:url('" + cff2_url + "') format('opentype')}" +
             "@font-face{font-family:NothingUsable;src:url('" + cff2_url + "') format(''),url('" + broken + "') format('embedded-opentype')}" +
             "</style><div>IOS</div>");
         auto resolver = DocumentStyles::build_resolver(*doc, nullptr, 300, 100);
-        for (const char* family : {"EmptyS", "EmptyD", "SpaceS", "SpaceD", "Bare"}) {
+        for (const char* family : {"EmptyS", "EmptyD", "SpaceS", "SpaceD", "Bare",
+                                   "SpaceQuoteS", "TwiceS", "TechS", "TechBrokenS"}) {
             require(fr.family_id_for(family) != FontRenderer::kDefaultFamily, __LINE__);
             require(std::fabs(fr.measure_text("IOS", 16, 400, family) - 48.0f) < 0.01f, __LINE__);
         }

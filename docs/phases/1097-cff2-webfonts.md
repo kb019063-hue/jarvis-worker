@@ -157,7 +157,12 @@ suite list by its file) proves, against the same fixtures:
   source as an unknown keyword does; a source with no `format()` stays the
   sniffing case, a known hint keeps the CFF2 face, a broken source before a
   usable one skips without breaking the list, and a rule with nothing
-  filter-readable registers no family.
+  filter-readable registers no family. The re-trial added three syntax
+  doors the same trial shape caught: a quoted hint that does not read
+  exactly as a keyword (`format(' opentype ')` is not `opentype`), a second
+  `format(` in one source, and a `tech(` the engine has none of
+  (`tech(bogus)`) — each spoils the source and falls through to the next,
+  also with a broken source ahead of it.
 
 ## Files
 

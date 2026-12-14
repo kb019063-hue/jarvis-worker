@@ -109,12 +109,18 @@ constexpr std::size_t kMaxFontFacesPerDocument = 64;
 /// but empty -- `format('')`, a whitespace-only argument, bare `format()` --
 /// names no format either and skips the source the same way (the CFF2
 /// slice's trial: an empty hint let the first source through where the
-/// browser fell through to the next). A source that names no `format()` at
+/// browser fell through to the next). Invalid-as-syntax sources are skipped
+/// whole: the hint text must match a keyword exactly as written (quoted
+/// `' opentype '` is different text than `opentype`), a second `format(`
+/// in one source spoils it, and a `tech(` the engine has none of
+/// (`tech(bogus)`) spoils it -- all three the trial's hints3 losses. A
+/// source that names no `format()` at
 /// all is fetched and judged by its bytes, as before. WOFF 1 is unpacked
 /// to SFNT before the outline layer; WOFF 2 is reconstructed to SFNT the same
 /// way; since Phase 995 an OTTO flavor reaches the CFF interpreter instead of
 /// being refused.
 bool font_format_is_readable(const FontFaceSrc& src) {
+    if (!src.valid_format) return false;
     if (src.has_format && src.format.empty()) return false;
     return src.format.empty() || src.format == "woff" || src.format == "woff2" ||
            src.format == "truetype" || src.format == "opentype" ||

@@ -62,6 +62,71 @@ gives a layer to each image and each repeat, `computed_value` assembles `mask`
 from the two longhands, and the attribute's text is written only from an exact
 round-trip.
 
+## The return of 14 December
+
+The landing session tried the branch against `main` `f102262` on a page of its
+own (`mk`, 2,009 lines: a `mask` value in a rule, in the style object, in
+`cssText` and in `@supports`, each beside a longhand written after it) and on
+the 11,617-line trial, and returned it with **18 lines lost** on `mk`:
+
+```
+d.style.maskImage='linear-gradient(red, blue)'; d.style.maskRepeat='round';
+d.style.mask='cover';               // refused, and nothing changes
+d.style.cssText  // browser and main: mask-image: linear-gradient(red, blue); mask-repeat: round;
+                 // this branch:     mask: linear-gradient(red, blue) round;
+```
+
+Two longhands set one at a time were being written as a shorthand: `text()`
+assembled `mask` whenever both longhands were there, which in this engine is
+always (it has two of the eight), so `cssText` invented a declaration that was
+never written. Chromium 158 writes the shorthand only when the shorthand was
+written — two declarations set one at a time are two declarations, `mask` reads
+`""` and both longhands are listed (`length` 2, not 9) — and the engine now
+does the same:
+
+* `Block::set` leaves an implicit mark under `mask`'s own name when it takes a
+  `mask` apart — the shape `columns` has had since Phase 981 — and only then is
+  `mask` written, and only then does it read back;
+* the mark is not a value: a longhand written after it does not erase it, so
+  `mask: none, none` beside a later `mask-image: none` still reads `mask` as
+  `none, none` (Chromium 158's answer), while the attribute text stays the two
+  longhands, because that text is read again and `mask: none, none` would lose
+  the `none` that was written;
+* a longhand taken away takes the read-back with it: `removeProperty('mask')`
+  empties both longhands and `mask`, and `removeProperty('mask-image')` after a
+  `mask` leaves `mask` reading `""`.
+
+A *read* of the shorthand is looser than its text where two lists are the same
+layers: a list shorter than the layer count is padded with its initial value,
+so `mask-image: none` beside `mask-repeat: repeat, repeat` reads `none, none`,
+and two images beside one `round` read `round, none` — both Chromium 158's
+answers, both measured (it pads; it does not repeat the shorter list). The
+attribute text uses the exact round trip, so the cascaded longhands stay the
+ones that were written.
+
+Also mended, on the way: a `mask` whose image list is empty (`mask: url(a.png)`
+with the reference dropped) was written as `mask: ` with no image, and a layer
+of no image writes `none`; a layer may end with its size (`mask: none center /
+contain`, which Chromium 158 keeps as `center center / contain`) where the
+expander refused any slash not followed by another component; and a slash need
+not have spaces around it (`mask: none 0/0` is `0px center / 0px auto` in
+Chromium, refused here before), a `/` inside a function or a string not being
+one of these slashes.
+
+Why the cross-check exists:
+
+```
+d.style.mask='none'; d.style.maskImage='none, none'   // cssText
+  browser: mask: none, none;     (and it computes mask-image: none)
+  here:    mask-image: none, none; mask-repeat: repeat;
+```
+
+Chromium's text drops a longhand that its cascade still keeps, so its own
+attribute is not the declaration set it computes from. This engine's attribute
+*is* the declaration set, and it writes what it can read back: 136 of the
+11,617 lines are a `cssText` of this shape, and none of them costs a computed
+value anything.
+
 ## Verification
 
 * `make -j2 suite SUITE=tests/suites/1100-mask-shorthand.cpp` passes: initial
@@ -69,8 +134,10 @@ round-trip.
   multi-layer lists, CSS-wide values, a position-only layer (`mask: 0`), the
   values refused whole (`cover`, `url(a.png) url(b.png)`, `none center / cover
   contain`, `none left right top bottom`), `url()` kept as `url("")`, the
-  computed `mask` of each, the read-back, and the attribute text of a list with
-  a longhand written after it.
+  computed `mask` of each, the read-back, the attribute text of a list with a
+  longhand written after it, two longhands set one at a time (two declarations
+  and `mask` reading `""`), the same after a refused `mask`, and what
+  `removeProperty` of each of the three leaves.
 * `make test` passes 998 engine suites. `tests/suites/244-...`'s `mask` block
   is rewritten to what the browser answers for a shorthand of two longhands:
   `mask: url(a.png) center / contain no-repeat` stores `url("a.png") no-repeat`
@@ -85,12 +152,23 @@ round-trip.
   ```
   TRY_LOT=$PWD/build/litebird WATCH_SANDBOX=$PWD WATCH_STATE=/tmp/watch \
     bash tools/watch/try.sh --cases ' | ' tests/computed/1100-mask-override
-  1100-mask-override: 11617 lines; main 4946, with it 1111; mended 3835, LOST 0
+  1100-mask-override: 11617 lines; main 4946, with it 1087; mended 3859, LOST 0
   1100-mask-override: 1057 cases; as the browser has them: main 1, with it 454; LOST 0
   ```
 
-  The 1,111 lines that still differ are the six longhands this engine has no
-  property for and the declared `initial` below.
+  The 1,087 lines that still differ are the six longhands this engine has no
+  property for, the declared `initial` below, and the 8 `cssText` lines where
+  the browser's own text drops a longhand it keeps.
+* The landing session's page, `mk` (2,009 lines, 96 cases), generated from the
+  script in its return; main at `f102262` and this branch:
+
+  ```
+  mk: 2009 lines; differ from the browser: main 1884, with it 1118; mended 766, LOST 0
+  mk: 96 cases; as the browser has them: main 1, with it 1; LOST 0 case(s)
+  ```
+
+  It returned 1,152 lines and 18 lost; the 18 are these, and 34 lines in all
+  are mended.
 * The five older pages are unchanged by the return, none lost:
 
   ```

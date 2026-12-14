@@ -141,8 +141,38 @@ TEST(a_mask_shorthand_sets_its_longhands_and_resets_them) {
     assert(declared("mask-repeat") == "repeat, repeat");
     assert(computed("mask-image") == "none");
     assert(computed("mask-repeat") == "repeat");
+    // `mask` still reads the list it was written with, while the text is the
+    // two longhands: Chromium 158 writes `mask: none, none;` here and computes
+    // `mask-image` as `none` -- its text drops a longhand it keeps -- and this
+    // engine writes what it can read again (Phase 1100).
     assert(js.eval("c.style.cssText").to_string() == "mask-image: none; mask-repeat: repeat, repeat;");
     assert(js.eval("c.getAttribute('style')").to_string() == "mask-image: none; mask-repeat: repeat, repeat;");
+
+    // Two longhands set one at a time are two declarations, not a `mask`:
+    // `cssText` writes them, and the shorthand reads `""` -- Chromium 158's
+    // answer, and the landing session's return of 14 December.
+    js.eval("c.style.cssText='';c.style.maskImage='linear-gradient(red, blue)';c.style.maskRepeat='round'");
+    assert(declared("mask") == "");
+    assert(js.eval("c.style.cssText").to_string() ==
+           "mask-image: linear-gradient(red, blue); mask-repeat: round;");
+    // A `mask` written after them stands, and it is the shorthand that is
+    // written again.
+    js.eval("c.style.mask='none'");
+    assert(declared("mask") == "none");
+    assert(js.eval("c.style.cssText").to_string() == "mask: none;");
+    // A refused `mask` changes nothing: the two declarations are what stands.
+    js.eval("c.style.cssText='';c.style.maskImage='linear-gradient(red, blue)';"
+            "c.style.maskRepeat='round';c.style.mask='cover'");
+    assert(declared("mask") == "");
+    assert(js.eval("c.style.cssText").to_string() ==
+           "mask-image: linear-gradient(red, blue); mask-repeat: round;");
+    // A longhand taken away leaves no shorthand to read, and removing the
+    // shorthand takes its longhands with it.
+    js.eval("c.style.mask='none';c.style.removeProperty('mask-image')");
+    assert(declared("mask") == "");
+    js.eval("c.style.cssText='';c.style.mask='none';c.style.removeProperty('mask')");
+    assert(declared("mask") == "");
+    assert(js.eval("c.style.cssText").to_string() == "");
 
     // The cascade: a longhand after the shorthand wins, and a shorthand after
     // the longhand resets it -- the reset is the point of the shorthand.

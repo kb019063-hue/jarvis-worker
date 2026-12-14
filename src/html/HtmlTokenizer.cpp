@@ -71,6 +71,27 @@ void append_utf8(std::string& out, char32_t codepoint) {
     }
 }
 
+void HtmlTokenizer::set_input_after_encoding_change(std::string_view input) {
+    // The text is copied into m_storage, whatever the caller's buffer does
+    // afterwards: the caller's restart text is a string the parse loop clears
+    // the moment the view is taken, and a cleared string writes its NUL
+    // terminator over the first byte of the buffer the view would alias.
+    m_storage.clear();
+    m_storage.reserve(input.size());
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        if (input[i] == '\r') {
+            m_storage.push_back('\n');
+            if (i + 1 < input.size() && input[i + 1] == '\n') ++i;
+        } else {
+            m_storage.push_back(input[i]);
+        }
+    }
+    m_input = m_storage;
+    m_cursor = 0;
+    m_content_model = ContentModel::Data;
+    m_text_tag.clear();
+}
+
 HtmlTokenizer::HtmlTokenizer(std::string_view input) : m_input(input) {
     // The spec's input stream preprocessing: normalise newlines up front so
     // every downstream state only has to deal with '\n'.

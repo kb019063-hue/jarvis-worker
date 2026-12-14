@@ -3147,63 +3147,55 @@ JsValue canvas_to_blob(Realm& r, Element& el, Args args) {
     return undefined();
 }
 
-/// §4.12.5.1's `createPattern(image, repetition)`, bound here because the
-/// `CanvasPattern` it answers is a script object and only this file makes
-/// those.
-///
-/// **What this phase answers, and what it does not.** The method exists, takes
-/// the two arguments, and answers `null` in each of the two cases the standard
-/// makes `null`: an unrecognised `repetition`, which is step 2 (the step's
-/// wording is "throw" in older drafts and "return null" in HTML's current
-/// text), and an image this engine cannot read. It does **not** yet paint the
-/// tile when it is assigned to `fillStyle`: a pattern colour is sampled through
-/// the paint the rasteriser keeps, and a `CanvasPattern` value has no slot
-/// there — `fillStyle` accepts a `CanvasGradient` and a colour, and a pattern
-/// needs a third kind. That is a separate change to `JsValue`'s canvas paint
-/// and to `rasterize_paths`, and it is named in the finding rather than
-/// half-done here. A page that gets a `CanvasPattern` from this method and
-/// assigns it gets the same silent no-op it got from the method being
-/// `undefined`, and now a pattern object to inspect — which is the smaller
-/// lie, but it is still not the whole method.
-void install_canvas_create_pattern(Realm& r, JsValue context_object,
-                                   const std::shared_ptr<CanvasRenderingContext2D>& context) {
-    auto get_ctx = [context]() -> CanvasRenderingContext2D* { return context.get(); };
-    context_object.set_property("createPattern", make_function(r, "createPattern", 2,
-        [get_ctx, &r](Realm&, Args args) {
-            require_args(args, 2, "CanvasRenderingContext2D.createPattern");
-            // A source this engine cannot read is `null`, which is what a
-            // source that is not an image is: §4.12.5.1's "check the
-            // usability of the image argument" failing takes this branch.
-            DrawSource source;
-            if (draw_source_from(args[0], source) != DrawSourceKind::Ready || !source.pixels) return null();
-            const std::string repetition = args[1].to_string();
-            auto pattern = get_ctx()->create_pattern(source.pixels, repetition);
-            if (!pattern) return null();
-            JsValue object = JsValue::make_object();
-            // The object carries the pattern as its payload, which is how
-            // `fillStyle` recognises it: `JsValue::set_property` looks for
-            // `canvas_pattern_value()` beside `canvas_gradient_value()`.
-            object.set_canvas_pattern_value(pattern);
-            object.set_property("setTransform", make_function(r, "setTransform", 0,
-                [pattern, &r](Realm&, Args set_args) {
-                    // §4.12.5.1: no argument (or null) clears it; six numbers
-                    // are the matrix in column order, which is the same order
-                    // `setTransform` on the context takes.
-                    if (set_args.empty() || set_args[0].is_nullish()) {
-                        pattern->transform = TransformMatrix2D::identity();
-                    } else if (set_args.size() >= 6) {
-                        pattern->transform = TransformMatrix2D{
-                            static_cast<float>(set_args[0].to_number()),
-                            static_cast<float>(set_args[1].to_number()),
-                            static_cast<float>(set_args[2].to_number()),
-                            static_cast<float>(set_args[3].to_number()),
-                            static_cast<float>(set_args[4].to_number()),
-                            static_cast<float>(set_args[5].to_number())};
-                    }
-                    return undefined();
-                }));
-            return object;
-        }));
+// A pattern is intrinsically nonserializable even after its own properties
+// or prototype are changed. Its raster payload stays in JsValue, not in an
+// opaque closure which could retain the original pattern or its canvas.
+struct CanvasPatternState : JsExotic {};
+
+void setup_canvas_pattern(Iface& I) {
+    I.method("setTransform", 0, [](Realm&, Args args) {
+        auto pattern = JsValue::current_this().canvas_pattern_value();
+        if (!pattern) throw_illegal_invocation("CanvasPattern");
+        const JsValue init = args.empty() ? undefined() : args[0];
+        if (!init.is_nullish() && !init.is_object_like())
+            js_throw_type_error("CanvasPattern.setTransform: parameter 1 is not a dictionary.");
+        // WebIDL dictionary conversion reads and converts each member in
+        // lexicographic order, including aliases, before the geometry fixup.
+        static constexpr const char* names[] = {
+            "a", "b", "c", "d", "e", "f", "m11", "m12", "m21", "m22", "m41", "m42"};
+        std::array<double, 12> values{};
+        std::array<bool, 12> present{};
+        if (!init.is_nullish()) {
+            for (size_t i = 0; i < values.size(); ++i) {
+                JsValue value = init.get_property(names[i]);
+                if (!value.is_undefined()) {
+                    present[i] = true;
+                    values[i] = to_double(value);
+                }
+            }
+        }
+        for (size_t i = 0; i < 6; ++i) {
+            if (present[i] && present[i + 6] && values[i] != values[i + 6] &&
+                !(std::isnan(values[i]) && std::isnan(values[i + 6])))
+                js_throw_type_error("CanvasPattern.setTransform: conflicting matrix aliases.");
+            if (!present[i]) values[i] = present[i + 6] ? values[i + 6] : (i == 0 || i == 3 ? 1 : 0);
+        }
+        // DOMMatrix2DInit has unrestricted doubles. Saturate at the renderer's
+        // float boundary (including infinities), rather than making infinity a
+        // no-op or introducing infinite coefficients through a narrowing cast.
+        // At this graphics-scalar boundary NaN becomes zero, as in the
+        // browser's saturated scalar conversion; alias validation above still
+        // compares the unrestricted values before this narrowing.
+        auto scalar = [](double value) {
+            if (std::isnan(value)) return 0.0f;
+            const double limit = std::numeric_limits<float>::max();
+            return static_cast<float>(std::clamp(value, -limit, limit));
+        };
+        pattern->transform = TransformMatrix2D{
+            scalar(values[0]), scalar(values[1]), scalar(values[2]),
+            scalar(values[3]), scalar(values[4]), scalar(values[5])};
+        return undefined();
+    });
 }
 
 /// Removes an **own data property** from `object`, so that a live read falls
@@ -3213,6 +3205,34 @@ void install_canvas_create_pattern(Realm& r, JsValue context_object,
 void drop_own(JsValue& object, const std::string& name) {
     if (JsObject* cell = object.property_cell()) cell->properties.erase(name);
 }
+
+// Explicit definitions are author shadows, not renderer mirrors. This
+// observer owns no JS/native context, and does not change ordinary reads or
+// setters; it only distinguishes the slots restore is allowed to synchronize.
+struct HtmlPaintMirrors : JsExotic {
+    static constexpr std::array<const char*, 4> names = {
+        "fillStyle", "strokeStyle", "lineWidth", "globalCompositeOperation"};
+    std::array<bool, 4> author_defined{};
+
+    static JsValue colour(Color c) {
+        if (c.a == 255) return str(c.to_hex());
+        CssColor css = CssColor::from_srgb8(c);
+        css.from_8bit_alpha = true;
+        return str(css.serialize_computed());
+    }
+    Definition defining(JsObject*, const std::string& name, const PropertyDefinition&) override {
+        for (size_t i = 0; i < names.size(); ++i)
+            if (name == names[i]) author_defined[i] = true;
+        return Definition::NotMine;
+    }
+    SetResult set(JsObject* self, const std::string& name, const JsValue&) override {
+        if (!self->properties.count(name)) {
+            for (size_t i = 0; i < names.size(); ++i)
+                if (name == names[i]) author_defined[i] = false;
+        }
+        return SetResult::NotHandled;
+    }
+};
 
 /// §4.12.5.1's `reset()`, bound here rather than in `Canvas2D.cpp` because
 /// four of the properties it resets were copied onto **this object** by
@@ -3265,7 +3285,7 @@ void install_canvas_reset(Realm& r, JsValue context_object,
 /// with a gradient too, so this was wrong before patterns existed: a gradient set
 /// before `save()`, a colour inside it, and `restore()` left `g.fillStyle` as
 /// the colour while the renderer painted the gradient.
-void install_canvas_save_restore(Realm& r, JsValue context_object,
+void install_legacy_canvas_save_restore(Realm& r, JsValue context_object,
                                  const std::shared_ptr<CanvasRenderingContext2D>& context) {
     auto get_ctx = [context]() -> CanvasRenderingContext2D* { return context.get(); };
     // The two styles are the only state `to_js_value` copies that `save()` can
@@ -3302,6 +3322,59 @@ void install_canvas_save_restore(Realm& r, JsValue context_object,
         });
     restore.set_payload_captured({context_object});
     context_object.set_property("restore", restore);
+}
+
+// Repair the ordinary HTML restore path without expanding it into the
+// separate context-interface/borrowed-receiver task. Keep the original method
+// for foreign receivers or authored prototype state properties: fixing the
+// bound receiver while own mirrors shadow prototype properties loses answers
+// main has right by coincidence.
+void install_canvas_save_restore(Realm& r, JsValue object,
+                                 const std::shared_ptr<CanvasRenderingContext2D>& context) {
+    install_legacy_canvas_save_restore(r, object, context);
+    JsValue legacy_restore = object.get_property("restore");
+    object.property_cell()->exotic = std::make_shared<HtmlPaintMirrors>();
+    JsValue restore = make_function(r, "restore", 0,
+        [](Realm&, Args) {
+            const auto& captured = JsValue::current_captured();
+            JsValue self = captured[0];
+            bool prototype_override = false;
+            for (JsObject* p = self.property_cell()->prototype; p && !prototype_override; p = p->prototype) {
+                for (const char* name : HtmlPaintMirrors::names) {
+                    if (p->properties.count(name) ||
+                        p->properties.count("__get_" + std::string(name) + "__") ||
+                        p->properties.count("__set_" + std::string(name) + "__")) {
+                        prototype_override = true;
+                        break;
+                    }
+                }
+            }
+            if (JsValue::current_this().property_cell() != self.property_cell() || prototype_override) {
+                JsValue legacy = captured[1];
+                return js_call(legacy, JsValue::current_this(), {});
+            }
+            auto c = self.canvas_context();
+            auto* mirrors = state_of<HtmlPaintMirrors>(self);
+            c->restore();
+            auto& properties = self.property_cell()->properties;
+            for (size_t i = 0; i < mirrors->names.size(); ++i) {
+                const char* name = mirrors->names[i];
+                auto own = properties.find(name);
+                if (own == properties.end() || mirrors->author_defined[i] ||
+                    own->flags != PropertyMap::Default) continue;
+                if (i < 2) {
+                    const JsValue& paint = i == 0 ? c->fill_paint : c->stroke_paint;
+                    if (!paint.is_undefined()) properties.erase(name); // existing live getter
+                    else own->second = HtmlPaintMirrors::colour(i == 0 ? c->fill_style : c->stroke_style);
+                } else if (i == 2) own->second = num(c->line_width);
+                else own->second = str(c->global_composite_operation);
+            }
+            return undefined();
+        });
+    // Both owner edges are visible to the collector. Retaining this method
+    // keeps exactly the owner the previous bound restore already retained.
+    restore.set_payload_captured({object, legacy_restore});
+    object.set_property("restore", restore);
 }
 
 // Offscreen contexts used to expose the renderer's bare save/restore methods.
@@ -4574,6 +4647,10 @@ void install_canvas_text_metrics(Realm& realm, JsValue object,
         }));
 }
 
+// Defined after the offscreen state, so source recognition can use its native
+// brand without broadening drawImage's separate source dispatch.
+JsValue canvas_create_pattern(Realm&, Args, const char*, const char*);
+
 // The owner is a traced JS edge, not a native lambda capture or the renderer's
 // weak direction-inheritance owner. It keeps a detached canvas's wrapper alive
 // while its context is reachable, and lets the collector reclaim the cycle.
@@ -4588,6 +4665,9 @@ void setup_canvas_2d_context(Iface& I) {
         const JsValue* owner = slot(receiver, owner_slot);
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
+    });
+    I.method("createPattern", 2, [owner_slot, interface_name](Realm& r, Args args) {
+        return canvas_create_pattern(r, args, owner_slot, interface_name);
     });
 }
 
@@ -4647,11 +4727,9 @@ void setup_canvas(Iface& I) {
                 // added here rather than in Canvas2D.cpp.
                 install_image_data_methods(r, object, backing);
                 install_draw_image(r, object, backing);
-                // Phase 280: `reset()` and `createPattern()` are object-level
-                // state, so they are installed here with the rest.
+                // reset() still synchronizes the legacy own state mirrors.
                 install_canvas_reset(r, object, backing);
                 install_canvas_save_restore(r, object, backing);
-                install_canvas_create_pattern(r, object, backing);
                 return object;
             });
         }
@@ -4802,6 +4880,84 @@ struct OffscreenCanvasState : JsExotic {
     JsValue context_obj = JsValue::make_undefined();
     void trace(Heap& heap) override { heap.mark_value(context_obj); }
 };
+
+// The factory is shared by all contexts of an interface and retains neither
+// a context nor a source. Brand and argument conversion precede image usability;
+// in particular an invalid source never invokes repetition's authored ToString.
+JsValue canvas_create_pattern(Realm& r, Args args, const char* owner_slot,
+                              const char* interface_name) {
+    const JsValue receiver = JsValue::current_this();
+    auto context = receiver.canvas_context();
+    if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+    require_args(args, 2, "createPattern");
+    const JsValue& source_value = args[0];
+    auto element = element_of(source_value);
+    // CanvasImageSource conversion is a native element identity check: an
+    // SVG/MathML/custom-namespace element called canvas or img is not one.
+    const bool canvas = element && is_html_element(*element, "canvas");
+    const bool image = element && (is_html_element(*element, "img") ||
+        (is_svg_node(*element) && element->tag_name() == "image"));
+    auto* offscreen = state_of<OffscreenCanvasState>(source_value);
+    auto* bitmap = state_of<ImageBitmapState>(source_value);
+    if (!canvas && !image && !offscreen && !bitmap)
+        js_throw_type_error("createPattern: parameter 1 is not a supported image source.");
+    // [LegacyNullToEmptyString] DOMString. Missing is not explicit undefined:
+    // the required argument check above throws, while undefined spells itself.
+    std::string repetition = (args[1].is_nullish() && !args[1].is_undefined()) ? "" : to_str(args[1]);
+    if (repetition.empty()) repetition = "repeat";
+
+    DrawSource source;
+    DrawSourceKind kind = DrawSourceKind::Unusable;
+    if (offscreen) {
+        if (offscreen->width <= 0 || offscreen->height <= 0 ||
+            !RasterBudget::allows(offscreen->width, offscreen->height))
+            throw_dom(r, "InvalidStateError", "createPattern: the source canvas has no bitmap.");
+        if (offscreen->context) {
+            source.pixels = offscreen->context->image_data();
+            source.origin_clean = offscreen->context->origin_clean();
+        } else {
+            source.pixels = std::make_shared<ImageData>();
+            source.pixels->width = offscreen->width;
+            source.pixels->height = offscreen->height;
+            source.pixels->pixels.assign(static_cast<size_t>(offscreen->width) * offscreen->height, 0);
+        }
+        kind = DrawSourceKind::Ready;
+    } else {
+        // Zero-size HTML canvases have a clamped native backing store. Check
+        // their real dimensions, not that storage, before accepting the tile.
+        if (canvas) {
+            for (const char* name : {"width", "height"}) {
+                unsigned long dimension = 0;
+                if (const std::string* text = element->attribute(name);
+                    text && parse_html_non_negative_integer(*text, dimension) && dimension == 0)
+                    throw_dom(r, "InvalidStateError", "createPattern: the source canvas has zero size.");
+            }
+        }
+        if (bitmap && bitmap->closed)
+            throw_dom(r, "InvalidStateError", "createPattern: the source bitmap is detached.");
+        // Images in documents without a browsing context cannot load. The
+        // shared draw helper may decode their data URL anyway; do not turn
+        // those bytes into a usable pattern. Check after authored conversion
+        // (which can adopt the image), and still validate repetition below.
+        auto owner = image ? element->owner_document() : nullptr;
+        if (!image || !owner || owner->has_window())
+            kind = draw_source_from(source_value, source);
+        if (canvas && kind != DrawSourceKind::Ready)
+            throw_dom(r, "InvalidStateError", "createPattern: the source canvas has no bitmap.");
+    }
+    // Detached/zero-size usability errors precede this check; an unloaded img
+    // still converts and validates repetition before returning null.
+    if (repetition != "repeat" && repetition != "repeat-x" && repetition != "repeat-y" &&
+        repetition != "no-repeat")
+        throw_dom(r, "SyntaxError", "createPattern: invalid repetition.");
+    if (kind != DrawSourceKind::Ready || !source.pixels) return null();
+    auto pattern = context->create_pattern(source.pixels, repetition);
+    if (!pattern) return null();
+    pattern->origin_clean = source.origin_clean;
+    JsValue object = r.make("CanvasPattern", std::make_shared<CanvasPatternState>());
+    object.set_canvas_pattern_value(pattern);
+    return object;
+}
 
 int clamp_offscreen_dim(const JsValue& value) {
     const double asked = to_double(value);
@@ -5578,6 +5734,7 @@ void register_html_interfaces() {
     register_interface({"HTMLImageElement", "HTMLElement", setup_image, element_ctor, 0, nullptr});
     register_interface({"HTMLScriptElement", "HTMLElement", setup_script, element_ctor, 0, nullptr});
     register_interface({"CanvasGradient", nullptr, setup_canvas_gradient, nullptr, 0, nullptr});
+    register_interface({"CanvasPattern", nullptr, setup_canvas_pattern, nullptr, 0, nullptr});
     register_interface({"TextMetrics", nullptr, setup_text_metrics, nullptr, 0, nullptr});
     register_interface({"CanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});
     register_interface({"OffscreenCanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});

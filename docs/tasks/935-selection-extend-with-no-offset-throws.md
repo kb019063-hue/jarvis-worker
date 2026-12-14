@@ -25,7 +25,32 @@ the two references and this engine now agree on every line, in the order
 above ([phase](../phases/948-extend-takes-an-optional-offset-and-ignores-a-node-without-a-document.md),
 [finding](../findings/948-extend-threw-a-typeerror-with-no-offset.md)).
 
-**Still open:** `Selection.prototype.modify` (`undefined` here; a function
-in Chromium). jsdom has no `modify` either, so the selection differential
-cannot grade it — a Chromium-and-spec measurement of its granularities
-would be its own task.
+Phase 1064 took the last line: `Selection.prototype.modify` now exists
+and moves and extends the way Chromium 158 does — ten granularities
+measured over four probe pages (502 questions; jsdom has no `modify`,
+so Chromium is the only oracle), never-throws validation, the
+two-ended move/extend split, and the element presentations, all pinned
+where engine and Chromium read the same
+([phase](../phases/1064-a-selection-modify-moves-the-way-chromium-moves.md),
+[finding](../findings/1064-a-selection-modify-moves-the-way-chromium-moves.md)).
+
+The landing session's return of 11 December (32 of 86 lines lost on a
+feature-detecting editor's page) was mended in the same phase: `left`
+and `right` are visual directions (right is forward in a left-to-right
+paragraph and backward in a right-to-left one) and `paragraphboundary`
+stops at the paragraph's own end or start — that page reads LOST 0
+now.
+
+**Done in Phase 1081** ([phase](../phases/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.md),
+[finding](../findings/1081-bidi-lines-had-no-source-pieces-and-left-right-mirrored-every-granularity.md)):
+the two gap families Phase 1064 left open on the wider `smod` page are
+closed — `left` and `right` now mirror by the focus paragraph's
+direction on `character`, `word` and `lineboundary` only and resolve to
+`forward`/`backward` on the other six granularities (matching Blink's
+`selection_modifier.cc`), and `LineBox::sources` records each
+bidi-rewritten piece's logical source slice so `word`, `sentence`,
+`sentenceboundary`, `line`, `lineboundary`, `paragraph` and
+`paragraphboundary` move and clamp over Hebrew and mixed-direction runs
+the way Chromium 158 does (535/535 probe rows, 0 differences).
+
+**Still open:** nothing from this row.

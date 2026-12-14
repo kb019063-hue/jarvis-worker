@@ -5,6 +5,8 @@
 #include <vector>
 #include <list>
 #include <deque>
+#include <bit>
+#include <utility>
 #include <unordered_map>
 #include <memory>
 #include <functional>
@@ -56,6 +58,7 @@ class AstNode;
 class JsObject;
 class PropertyMap;
 class Heap;
+class ArrayElements;
 
 /// Base of every garbage-collected cell.
 class HeapObject {
@@ -307,6 +310,9 @@ public:
     }
     /// The function a bound function was made from; empty for anything else.
     const JsValue& bound_target() const;
+    /// True when this is a bound function: `bind` kept the target here for
+    /// `instanceof`, and it is also what `IsConstructor` has to ask (§10.2.3).
+    bool has_bound_target() const;
     void set_bound_target(const JsValue& target);
     /// The node this value is the script object of; empty for anything else.
     const std::shared_ptr<Node>& dom_node_value() const;
@@ -420,8 +426,8 @@ public:
     JsObject* prototype_object() const;
     /// Human-oriented rendering used by console.log.
     std::string inspect() const;
-    std::deque<JsValue>& array_elements();
-    const std::deque<JsValue>& array_elements() const;
+    ArrayElements& array_elements();
+    const ArrayElements& array_elements() const;
 
     // --- Array holes ---------------------------------------------------------
     //
@@ -574,6 +580,52 @@ public:
     /// False when the write was refused; see the definition for what that
     /// means for strict-mode assignments.
     bool set_property(const std::string& name, JsValue val);
+
+    /// Why the last `set_property` on this value that was *refused* (`false`)
+    /// was refused. `[[Set]]` has five ways to say no, and the language's
+    /// exception for each is a different sentence: a non-writable property, an
+    /// accessor with no setter, an object that is not extensible, an array
+    /// whose `length` may not move, and an exotic object (a string's
+    /// characters, a typed array's refusal) that answers on its own. A caller
+    /// that must throw asks this, so that `Object.assign`, a strict
+    /// assignment, and `Array.prototype.push` all say the same thing about the
+    /// same cause — and so that a message is never invented where the reason
+    /// was never observed. It is the value's own last answer, not a per-thread
+    /// fact: a write that succeeded leaves the previous reason standing, which
+    /// is why a caller reads it only after `false`.
+    ///
+    /// Chrome and Node word these for a page's error log; the strings below are
+    /// theirs, measured against Node v22.22.3 (finding 1073).
+    enum class SetFailure {
+        None,           ///< no refusal seen: a write that failed for a reason not listed here
+        NotWritable,    ///< 'x' is a data property whose [[Writable]] is false
+        GetterOnly,     ///< 'x' is an accessor, or an inherited one, with no setter
+        NotExtensible,  ///< 'x' is not an own property and the object is not extensible
+        ReadOnlyLength, ///< an array's own `length` may not move
+        Exotic,         ///< an exotic object refused (a string's characters, a typed array)
+    };
+    SetFailure set_failure() const { return m_set_failure; }
+    void set_failure(SetFailure why) { m_set_failure = why; }
+    /// The sentence for a refused `[[Set]]` of `name` on `receiver`, as V8
+    /// words it. `why` is `set_failure()`. `receiver_name` is how the object is
+    /// named inside it (`#<Object>`, `#<C>`, `[object Array]`).
+    static std::string set_failure_message(const JsValue& named, const std::string& name, SetFailure why);
+    /// What a strict assignment to `name` on this value throws when `[[Set]]`
+    /// answered false, worded as Chrome and Node word it. The reason is read
+    /// off this value's own property chain *after* the refusal, the way V8's
+    /// `Object::SetProperty` reads it off its `LookupIterator`: the chain is
+    /// inspected, never run, so naming the cause cannot execute a getter the
+    /// write itself would not have. `name` is the property as the language
+    /// spells it (`Symbol(s)` for a symbol key), `key` the same name as the
+    /// engine spells it (`@@sym:s`), which only a symbol key makes different.
+    ///
+    /// This stands in for a reason carried out of `set_property` because the
+    /// answer is visible afterwards either way — the chain is what refused.
+    /// What it cannot see is a host object whose `SetResult::Refused` is about
+    /// something the chain does not hold (a collection's index, a `DOMTokenList`
+    /// entry); for those `set_property` leaves `set_failure()` saying so, and
+    /// that answer wins.
+    std::string set_refusal_text(const std::string& name, const std::string& key) const;
     /// Create a new own data property with the default writable, enumerable
     /// and configurable attributes, without consulting the prototype chain.
     /// Used by OrdinarySetWithOwnDescriptor when the receiver has no own key.
@@ -642,6 +694,88 @@ private:
     Extra& mutable_extra();
     FunctionData& mutable_function_data();
     const Extra* extra() const { return m_extra.get(); }
+    /// @see SetFailure above. This is the one reason the chain cannot show —
+    /// a host object's refusal — so it is the only one carried; everything
+    /// else is read back off the chain at the throw, which costs nothing on
+    /// the writes that succeed.
+    SetFailure m_set_failure = SetFailure::None;
+};
+
+// The deque is the array's backing store. Charge growth at powers of two:
+// at least half of every nonempty store is counted, while a long push loop
+// acquires the heap lock only logarithmically often. Shrinking never subtracts
+// allocation traffic. Requests are served only at safe points.
+class ArrayElements : public std::deque<JsValue> {
+    using Base = std::deque<JsValue>;
+    Heap* m_heap;
+    uint32_t m_agent;
+    void report_growth(size_t before);
+    void note_growth(size_t before) {
+        if (std::bit_floor(size()) > std::bit_floor(before)) report_growth(before);
+    }
+public:
+    explicit ArrayElements(Heap* heap = nullptr, uint32_t agent = 0) : m_heap(heap), m_agent(agent) {}
+    // A C++ copy is an independent temporary, not a heap-owned array. It may
+    // outlive the originating heap, so it must not retain that heap's pointer.
+    ArrayElements(const ArrayElements& other) : Base(other), m_heap(nullptr), m_agent(0) {}
+    ArrayElements(ArrayElements&& other) : Base(std::move(other)), m_heap(nullptr), m_agent(0) {}
+    ArrayElements& operator=(const ArrayElements& other) {
+        const size_t before = size();
+        Base::operator=(static_cast<const Base&>(other));
+        note_growth(before);
+        return *this;
+    }
+    void resize(size_t n) {
+        const size_t before = size(); Base::resize(n); note_growth(before);
+    }
+    void resize(size_t n, const JsValue& value) {
+        const size_t before = size(); Base::resize(n, value); note_growth(before);
+    }
+    template<class Input> void assign(Input first, Input last) {
+        const size_t before = size(); Base::assign(first, last); note_growth(before);
+    }
+    void assign(size_t n, const JsValue& value) {
+        const size_t before = size(); Base::assign(n, value); note_growth(before);
+    }
+    void push_back(const JsValue& value) {
+        const size_t before = size(); Base::push_back(value); note_growth(before);
+    }
+    void push_back(JsValue&& value) {
+        const size_t before = size(); Base::push_back(std::move(value)); note_growth(before);
+    }
+    void push_front(const JsValue& value) {
+        const size_t before = size(); Base::push_front(value); note_growth(before);
+    }
+    void push_front(JsValue&& value) {
+        const size_t before = size(); Base::push_front(std::move(value)); note_growth(before);
+    }
+    template<class... Args> reference emplace_back(Args&&... args) {
+        const size_t before = size();
+        auto& result = Base::emplace_back(std::forward<Args>(args)...);
+        note_growth(before); return result;
+    }
+    template<class... Args> reference emplace_front(Args&&... args) {
+        const size_t before = size();
+        auto& result = Base::emplace_front(std::forward<Args>(args)...);
+        note_growth(before); return result;
+    }
+    template<class... Args> iterator emplace(const_iterator pos, Args&&... args) {
+        const size_t before = size();
+        auto result = Base::emplace(pos, std::forward<Args>(args)...);
+        note_growth(before); return result;
+    }
+    iterator insert(const_iterator pos, const JsValue& value) {
+        const size_t before = size(); auto result = Base::insert(pos, value); note_growth(before); return result;
+    }
+    iterator insert(const_iterator pos, JsValue&& value) {
+        const size_t before = size(); auto result = Base::insert(pos, std::move(value)); note_growth(before); return result;
+    }
+    iterator insert(const_iterator pos, size_t count, const JsValue& value) {
+        const size_t before = size(); auto result = Base::insert(pos, count, value); note_growth(before); return result;
+    }
+    template<class Input> iterator insert(const_iterator pos, Input first, Input last) {
+        const size_t before = size(); auto result = Base::insert(pos, first, last); note_growth(before); return result;
+    }
 };
 
 /// An insertion-ordered property table.
@@ -704,6 +838,17 @@ public:
     bool empty() const { return m_entries.empty(); }
     void clear();
 
+    /// How many keys of this map begin with a digit — an array index, or a
+    /// name so like one that it is taken for one. Kept exact as keys enter
+    /// (`entry`, the one place a key enters a map) and leave (`erase`,
+    /// `clear`), so that the question "may an index read find something in
+    /// this map?" costs one load and no walk of the keys. An array's far
+    /// place — an index written more than 65,536 past its element vector —
+    /// is such a key, and so is what `Object.defineProperty` puts on an
+    /// index. Phase 1078: `js_array_get` answered `undefined` for a far place
+    /// because nothing asked this.
+    size_t index_keys() const { return m_index_keys; }
+
 private:
     // `delete` was quadratic: entries lived in a vector and the index was
     // discarded and rebuilt on every erase. A list keeps insertion order for
@@ -715,6 +860,7 @@ private:
     std::list<Entry> m_entries;
     std::unordered_map<std::string, std::list<Entry>::iterator> m_index;
     bool m_index_built{false};
+    size_t m_index_keys{0};
 };
 
 /// Upper bound on a walk up a prototype chain. Chains cannot be circular (see

@@ -111,10 +111,22 @@ struct DrawTextCommand {
     /// painter must draw the text layout measured, and `font-kerning: none`
     /// changes the width of a run, not only its appearance.
     bool font_kerning{true};
+    /// Active OpenType ligature flags (`TrueTypeFont::LigatureFlags` /
+    /// `FontVariantLigatures` bits: `Common | Contextual` = `normal`).
+    uint8_t font_ligatures{0x03u};
     /// True when UAX #9 bidi already wrote this run's characters in visual
     /// left-to-right order (mirrored and reversed); `FontRenderer` restores
     /// logical order for OpenType shaping before reordering clusters visually.
     bool is_rtl_visual{false};
+    /// Where the face's baseline sits below `position.y`, as CSS 2.1 section
+    /// 10.8.1 places it: `ascent + (line-height - (ascent + descent)) / 2`,
+    /// with the inline box's own used line-height. Negative leaves the
+    /// painter's `1.25 * font_size` ink-box convention in place, which is
+    /// what a run without layout's line box behind it uses.
+    float baseline_offset{-1.0f};
+    /// Inherited OpenType script context propagated from the inline formatting
+    /// context (`0` = none, `DFLT`, or a strong OpenType script tag).
+    uint32_t script_context{0};
 };
 
 struct DrawImageCommand {

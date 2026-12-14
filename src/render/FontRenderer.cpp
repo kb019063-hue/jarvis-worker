@@ -895,8 +895,11 @@ constexpr uint32_t kTagKana = ot_tag('k', 'a', 'n', 'a');
 constexpr uint32_t kTagHang = ot_tag('h', 'a', 'n', 'g');
 constexpr uint32_t kTagThai = ot_tag('t', 'h', 'a', 'i');
 constexpr uint32_t kTagLao  = ot_tag('l', 'a', 'o', ' ');
+constexpr uint32_t kTagKhmr = ot_tag('k', 'h', 'm', 'r');
+constexpr uint32_t kTagMong = ot_tag('m', 'o', 'n', 'g');
 constexpr uint32_t kTagDev2 = ot_tag('d', 'e', 'v', '2');
 constexpr uint32_t kTagDeva = ot_tag('d', 'e', 'v', 'a');
+constexpr uint32_t kTagZzzz = ot_tag('Z', 'z', 'z', 'z');
 
 constexpr uint32_t kHangulLBase = 0x1100u;
 constexpr uint32_t kHangulVBase = 0x1161u;
@@ -954,6 +957,7 @@ bool is_digit_codepoint(uint32_t cp) {
 constexpr uint32_t kDefaultIgnorableBit = 1u << 31;
 constexpr uint32_t kSkipIgnorableBit = 1u << 30;
 constexpr uint32_t kSynthesizedMarkBit = 1u << 29;
+constexpr uint32_t kNoIgnoreMarksBit = 1u << 28;
 
 bool is_thai_lao_nonspacing_mark(uint32_t cp) {
     return cp == 0x0E31u || (cp >= 0x0E34u && cp <= 0x0E3Au) || (cp >= 0x0E47u && cp <= 0x0E4Eu) ||
@@ -1195,7 +1199,7 @@ bool is_default_ignorable(uint32_t cp) {
         case 0x03u: return cp == 0x034Fu;
         case 0x06u: return cp == 0x061Cu;
         case 0x17u: return cp >= 0x17B4u && cp <= 0x17B5u;
-        case 0x18u: return cp >= 0x180Bu && cp <= 0x180Eu;
+        case 0x18u: return cp >= 0x180Bu && cp <= 0x180Fu;
         case 0x20u: return (cp >= 0x200Bu && cp <= 0x200Fu) ||
                            (cp >= 0x202Au && cp <= 0x202Eu) ||
                            (cp >= 0x2060u && cp <= 0x206Fu);
@@ -1328,6 +1332,27 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x0955u && cp <= 0x0963u) || (cp >= 0x0966u && cp <= 0x097Fu) ||
         (cp >= 0xA8E0u && cp <= 0xA8FFu) ||
         (cp >= 0x11B00u && cp <= 0x11B09u)) return kTagDev2;
+    // Exact Unicode 17 Script=Khmer (including U+17B4..U+17B5 vowel inherent
+    // signs) and Script=Mongolian (including U+180B..U+180F variation
+    // selectors / vowel separator): script runs must split across Latin and
+    // other scripts, rather than coalescing through Common/Inherited.
+    if ((cp >= 0x1780u && cp <= 0x17DDu) || (cp >= 0x17E0u && cp <= 0x17E9u) ||
+        (cp >= 0x17F0u && cp <= 0x17F9u) || (cp >= 0x19E0u && cp <= 0x19FFu)) {
+        return kTagKhmr;
+    }
+    if ((cp >= 0x1800u && cp <= 0x1801u) || cp == 0x1804u ||
+        (cp >= 0x1806u && cp <= 0x1819u) || (cp >= 0x1820u && cp <= 0x1878u) ||
+        (cp >= 0x1880u && cp <= 0x18AAu) || (cp >= 0x11660u && cp <= 0x1166Cu)) {
+        return kTagMong;
+    }
+    // Unassigned Other_Default_Ignorable_Code_Point Cn ranges: Blink's
+    // ScriptRunIterator assigns Script=Unknown (Zzzz), splitting adjacent runs
+    // without disturbing unassigned holes inside assigned script blocks.
+    if (cp == 0x2065u || (cp >= 0xFFF0u && cp <= 0xFFF8u) ||
+        cp == 0xE0000u || (cp >= 0xE0002u && cp <= 0xE001Fu) ||
+        (cp >= 0xE0080u && cp <= 0xE00FFu) || (cp >= 0xE01F0u && cp <= 0xE0FFFu)) {
+        return kTagZzzz;
+    }
     if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
         cp == 0x00AAu || cp == 0x00BAu ||
         (cp >= 0x00C0u && cp <= 0x00D6u) || (cp >= 0x00D8u && cp <= 0x00F6u) ||
@@ -1339,7 +1364,8 @@ uint32_t classify_codepoint_script(uint32_t cp) {
     return kTagCommon;
 }
 
-std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps) {
+std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps,
+                                                uint32_t script_context = 0u) {
     const std::size_t n = cps.size();
     std::vector<uint32_t> out(n, kTagLatn);
     if (n == 0) return out;
@@ -1347,15 +1373,27 @@ std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps
     for (std::size_t i = 0; i < n; ++i) {
         out[i] = classify_codepoint_script(cps[i]);
     }
-    // Attach Inherited (combining marks, ZWJ/ZWNJ) to preceding strong/common script.
+    // Attach Inherited (combining marks, ZWJ/ZWNJ, CGJ, variation selectors)
+    // to the active strong script, skipping Common spans (spaces, digits,
+    // punctuation, U+FFFC) and honoring caller script context before looking
+    // forward to the first strong script in this run.
+    uint32_t active_strong =
+        (script_context != kTagCommon && script_context != kTagInherited &&
+         script_context != kTagZzzz) ? script_context : 0u;
     for (std::size_t i = 0; i < n; ++i) {
         if (out[i] == kTagInherited) {
-            if (i > 0) out[i] = out[i - 1];
-            else {
+            if (active_strong != 0u) {
+                out[i] = active_strong;
+            } else {
                 std::size_t k = i + 1;
-                while (k < n && out[k] == kTagInherited) ++k;
+                while (k < n && (out[k] == kTagInherited || out[k] == kTagCommon ||
+                                 out[k] == kTagZzzz)) {
+                    ++k;
+                }
                 out[i] = (k < n) ? out[k] : kTagLatn;
             }
+        } else if (out[i] != kTagCommon && out[i] != kTagZzzz) {
+            active_strong = out[i];
         }
     }
     // Resolve Common spans: spaces/punctuation bounded by identical strong scripts
@@ -1976,12 +2014,18 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
             if (ftag == ot_tag('c', 'c', 'm', 'p') ||
                 ftag == ot_tag('l', 'o', 'c', 'l') ||
                 ftag == ot_tag('r', 'l', 'i', 'g') ||
-                ftag == ot_tag('l', 'i', 'g', 'a') ||
-                ftag == ot_tag('c', 'l', 'i', 'g') ||
                 ftag == ot_tag('r', 'c', 'l', 't')) {
                 fmask |= kGsubFeatGlobal;
+            } else if (ftag == ot_tag('l', 'i', 'g', 'a')) {
+                fmask |= kGsubFeatLiga;
+            } else if (ftag == ot_tag('c', 'l', 'i', 'g')) {
+                fmask |= kGsubFeatClig;
             } else if (ftag == ot_tag('c', 'a', 'l', 't')) {
                 fmask |= kGsubFeatCalt;
+            } else if (ftag == ot_tag('d', 'l', 'i', 'g')) {
+                fmask |= kGsubFeatDlig;
+            } else if (ftag == ot_tag('h', 'l', 'i', 'g')) {
+                fmask |= kGsubFeatHlig;
             } else if (ftag == ot_tag('l', 'j', 'm', 'o')) {
                 fmask |= kGsubFeatLjmo;
             } else if (ftag == ot_tag('v', 'j', 'm', 'o')) {
@@ -2852,7 +2896,8 @@ int32_t TrueTypeFont::next_unignored(const std::vector<ShapingGlyph>& run, std::
                                      uint16_t flag, uint16_t mark_filtering_set) const {
     for (std::size_t k = idx + 1; k < run.size(); ++k) {
         if ((run[k].feature_mask & kSkipIgnorableBit) == 0u &&
-            !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set)) {
+            ((run[k].feature_mask & kNoIgnoreMarksBit) != 0u ||
+             !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set))) {
             return static_cast<int32_t>(k);
         }
     }
@@ -2865,7 +2910,8 @@ int32_t TrueTypeFont::prev_unignored(const std::vector<ShapingGlyph>& run, std::
     while (k > 0) {
         --k;
         if ((run[k].feature_mask & kSkipIgnorableBit) == 0u &&
-            !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set)) {
+            ((run[k].feature_mask & kNoIgnoreMarksBit) != 0u ||
+             !is_ignored_by_lookup(run[k].glyph, flag, mark_filtering_set))) {
             return static_cast<int32_t>(k);
         }
     }
@@ -2985,7 +3031,10 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
     if (pos >= run.size() || lookup_index >= m_gsub_lookups.size()) return false;
     const GsubLookup& lk = m_gsub_lookups[lookup_index];
     if (lk.subtables.empty()) return false;
-    if (is_ignored_by_lookup(run[pos].glyph, lk.flag, lk.mark_filtering_set)) return false;
+    if ((run[pos].feature_mask & kNoIgnoreMarksBit) == 0u &&
+        is_ignored_by_lookup(run[pos].glyph, lk.flag, lk.mark_filtering_set)) {
+        return false;
+    }
     if (check_feat_mask && (run[pos].feature_mask & feat_mask) == 0u) return false;
 
     for (const GsubSubRef& ref : lk.subtables) {
@@ -2996,12 +3045,12 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
             if (st.format == 1) {
                 run[pos].glyph = static_cast<uint16_t>(
                     (static_cast<int32_t>(run[pos].glyph) + st.delta) & 0xFFFF);
-                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
                 return true;
             }
             if (st.format == 2 && static_cast<std::size_t>(ci) < st.substitutes.size()) {
                 run[pos].glyph = st.substitutes[static_cast<std::size_t>(ci)];
-                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
                 return true;
             }
         } else if (ref.kind == GsubSubRef::Kind::Multiple) {
@@ -3032,7 +3081,7 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
             }
             if (run.size() - 1u + seq.size() > max_glyphs) return false;
             ShapingGlyph base = run[pos];
-            base.feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+            base.feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
             if (seq.size() > 1u && !m_has_gdef_glyph_class) {
                 base.feature_mask &= ~kSynthesizedMarkBit;
             }
@@ -3053,7 +3102,7 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
             const auto& alts = st.alternates[static_cast<std::size_t>(ci)];
             if (alts.empty()) continue;
             run[pos].glyph = alts[0];
-            run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+            run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
             return true;
         } else if (ref.kind == GsubSubRef::Kind::Ligature) {
             const auto& st = m_gsub_ligatures[ref.index];
@@ -3114,7 +3163,7 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
                 }
 
                 run[pos].glyph = lig.glyph;
-                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit);
+                run[pos].feature_mask &= ~(kDefaultIgnorableBit | kSkipIgnorableBit | kNoIgnoreMarksBit);
                 if (!m_has_gdef_glyph_class && !all_mark_components) {
                     run[pos].feature_mask &= ~kSynthesizedMarkBit;
                 }
@@ -3469,7 +3518,8 @@ bool TrueTypeFont::apply_gpos_lookup_at(uint16_t lookup_index,
 }
 
 std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
-    const std::vector<uint32_t>& original, bool kerning, bool visual_rtl) const {
+    const std::vector<uint32_t>& original, bool kerning, bool visual_rtl,
+    uint8_t ligature_flags, std::span<const uint32_t> pre_itemized_scripts) const {
     std::vector<PositionedGlyph> result;
     if (!m_loaded || original.empty()) return result;
 
@@ -3790,14 +3840,24 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         return false;
     };
 
-    const auto original_scripts = itemize_codepoint_scripts(original);
+    const std::vector<uint32_t> computed_scripts =
+        (pre_itemized_scripts.size() == original.size())
+            ? std::vector<uint32_t>{}
+            : itemize_codepoint_scripts(original);
+    const std::span<const uint32_t> original_scripts =
+        (pre_itemized_scripts.size() == original.size())
+            ? pre_itemized_scripts
+            : std::span<const uint32_t>(computed_scripts);
 
     // HarfBuzz `hb_set_unicode_props` + `hb_form_clusters`
     // (`HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES`, `hb-ot-shape.cc:295-408`):
     // initialize 0-based codepoint cluster indices and merge UAX #29 grapheme
     // continuations (`Mn`/`Mc`/`Me` marks, `ZWJ` + `Extended_Pictographic`,
     // Regional Indicator pairs, Emoji modifiers, `U+FF9E..U+FF9F`, and Emoji
-    // tag characters; excluding `U+200C` `ZWNJ`) within each script slice.
+    // tag characters; excluding `U+200C` `ZWNJ`) within each script slice,
+    // allowing default-ignorable continuation marks (such as `U+17B4..U+17B5`
+    // and `U+180B..U+180F`) to continue the preceding cluster even after
+    // script splitting.
     std::vector<uint32_t> orig_clusters(original.size());
     for (std::size_t i = 0; i < original.size(); ++i) {
         orig_clusters[i] = static_cast<uint32_t>(i);
@@ -3821,20 +3881,21 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                     !orig_cont[i - 1u]) {
                     orig_cont[i] = 1u;
                 }
-            } else if (is_grapheme_continuation(u)) {
+            } else if (is_grapheme_continuation(u) &&
+                       (i > rs || is_default_ignorable(u))) {
                 orig_cont[i] = 1u;
             }
         }
-        for (std::size_t g = rs; g < re;) {
-            std::size_t ge = g + 1u;
-            while (ge < re && orig_cont[ge]) ++ge;
-            if (ge - g > 1u) {
-                const uint32_t cmin = orig_clusters[g];
-                for (std::size_t m = g + 1u; m < ge; ++m) orig_clusters[m] = cmin;
-            }
-            g = ge;
-        }
         rs = re;
+    }
+    for (std::size_t g = 0; g < original.size();) {
+        std::size_t ge = g + 1u;
+        while (ge < original.size() && orig_cont[ge]) ++ge;
+        if (ge - g > 1u) {
+            const uint32_t cmin = orig_clusters[g];
+            for (std::size_t m = g + 1u; m < ge; ++m) orig_clusters[m] = cmin;
+        }
+        g = ge;
     }
     auto merge_orig_clusters = [&](std::size_t slice_lo, std::size_t slice_hi,
                                    std::size_t start, std::size_t end) {
@@ -4428,11 +4489,34 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         while (run_end < codepoints.size() && scripts[run_end] == script_tag) ++run_end;
         const bool is_rtl = is_rtl_script_tag(script_tag);
 
+        // HarfBuzz's Khmer shaper disables `liga` (`hb-ot-shaper-khmer.cc`);
+        // other scripts keep `liga` enabled unless CSS `font-variant-ligatures`
+        // or `font-feature-settings` disables it.
+        const bool allow_common = (ligature_flags & kLigCommon) != 0u;
+        const bool allow_contextual = (ligature_flags & kLigContextual) != 0u;
+        const bool allow_discretionary = (ligature_flags & kLigDiscretionary) != 0u;
+        const bool allow_historical = (ligature_flags & kLigHistorical) != 0u;
+        uint32_t base_feat_mask = kGsubFeatGlobal;
+        if (allow_contextual) base_feat_mask |= kGsubFeatCalt;
+        if (allow_common) {
+            if (script_tag != kTagKhmr) base_feat_mask |= kGsubFeatLiga;
+            base_feat_mask |= kGsubFeatClig;
+        }
+        if (allow_discretionary) base_feat_mask |= kGsubFeatDlig;
+        if (allow_historical) base_feat_mask |= kGsubFeatHlig;
         std::vector<uint32_t> feat_masks;
         if (script_tag == kTagArab || script_tag == kTagNko || script_tag == kTagSyrc) {
             feat_masks = compute_arabic_feature_masks(codepoints, run_start, run_end);
+            const uint32_t arab_extra =
+                (allow_common ? (kGsubFeatLiga | kGsubFeatClig) : 0u) |
+                (allow_discretionary ? kGsubFeatDlig : 0u) |
+                (allow_historical ? kGsubFeatHlig : 0u);
+            for (uint32_t& m : feat_masks) {
+                m |= arab_extra;
+                if (!allow_contextual) m &= ~static_cast<uint32_t>(kGsubFeatCalt);
+            }
         } else if (script_tag == kTagHang) {
-            feat_masks.assign(run_end - run_start, kGsubFeatGlobal | kGsubFeatCalt);
+            feat_masks.assign(run_end - run_start, base_feat_mask);
             for (std::size_t i = run_start; i < run_end; ++i) {
                 uint32_t& m = feat_masks[i - run_start];
                 const uint8_t hf = codepoint_hangul_feats[i];
@@ -4445,7 +4529,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                 }
             }
         } else {
-            feat_masks.assign(run_end - run_start, kGsubFeatGlobal | kGsubFeatCalt);
+            feat_masks.assign(run_end - run_start, base_feat_mask);
         }
 
         std::vector<ShapingGlyph> run;
@@ -4459,7 +4543,15 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             sg.feature_mask = feat_masks[i - run_start];
             if (is_default_ignorable(prop_cp)) {
                 sg.feature_mask |= kDefaultIgnorableBit;
-                if (prop_cp != 0x200Cu && !codepoint_cgj_blocks[i]) {
+                if (prop_cp == 0x200Cu) sg.feature_mask |= kNoIgnoreMarksBit;
+                const bool arabic_joining_zwj =
+                    (prop_cp == 0x200Du) &&
+                    (script_tag == kTagArab || script_tag == kTagNko || script_tag == kTagSyrc);
+                if (prop_cp != 0x200Cu && !arabic_joining_zwj &&
+                    !(prop_cp >= 0x180Bu && prop_cp <= 0x180Du) &&
+                    prop_cp != 0x180Fu &&
+                    !(prop_cp >= 0xE0020u && prop_cp <= 0xE007Fu) &&
+                    !codepoint_cgj_blocks[i]) {
                     sg.feature_mask |= kSkipIgnorableBit;
                 }
             } else if (!m_has_gdef_glyph_class &&
@@ -5140,6 +5232,7 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
     bool have_private = false;
     bool cid_keyed = false;
     uint32_t charstrings_off = 0, private_off = 0, private_size = 0;
+    uint32_t fdarray_off = 0, fdselect_off = 0;
     double matrix[6] = {0.001, 0.0, 0.0, 0.001, 0.0, 0.0}; // the default FontMatrix
     std::size_t pc = top_index.offsets[0];
     const std::size_t top_end = top_index.offsets[1];
@@ -5189,17 +5282,34 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
                 sp = 0;
                 break;
             case 1230: // ROS: a CID-keyed CFF
-            case 1236: // FDArray
-            case 1237: // FDSelect
+                cid_keyed = true;
+                sp = 0;
+                break;
+            case 1236: // FDArray: the INDEX of Font DICTs
+                if (sp < 1) return false;
+                fdarray_off = static_cast<uint32_t>(stack[sp - 1]);
+                cid_keyed = true;
+                sp = 0;
+                break;
+            case 1237: // FDSelect: glyph id -> FD index
+                if (sp < 1) return false;
+                fdselect_off = static_cast<uint32_t>(stack[sp - 1]);
                 cid_keyed = true;
                 sp = 0;
                 break;
             default:
-                return false;
+                // An operator this engine does not read is ignored with its
+                // operands discarded, as TN 5176 section 4 asks (real Top
+                // DICTs carry Notice, FullName, XUID, the CID keys -- none
+                // of which changes what the outlines draw).
+                sp = 0;
+                break;
         }
     }
-    if (cid_keyed) return false; // a CID-keyed CFF is its own slice
-    if (!have_charstrings || !have_private) return false;
+    // A CID-keyed face keeps its Private DICTs in the FDArray's Font DICTs,
+    // not in the Top DICT; a name-keyed face keeps one in the Top DICT.
+    if (!have_charstrings) return false;
+    if (!cid_keyed && !have_private) return false;
 
     // String INDEX, then the Global Subr INDEX, in the order the header fixes.
     CffIndex string_index;
@@ -5220,6 +5330,7 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
     // operator it needs is Subrs, whose offset is relative to the DICT's own
     // start. Unknown operators are ignored: real Private DICTs carry hints,
     // blues and widths this outline path does not read.
+    if (!cid_keyed) {
     if (private_off > length || static_cast<std::size_t>(private_off) + private_size > length) return false;
     const std::size_t private_abs = static_cast<std::size_t>(offset) + private_off;
     const std::size_t priv_end = private_abs + private_size;
@@ -5256,11 +5367,151 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
         }
         m_cff_lsubr_bias = cff_subr_bias(m_cff_lsubrs.count);
     }
+    } else {
+        // A CID-keyed face: FDArray (an INDEX of Font DICTs) and FDSelect
+        // are required, and every FD they name must exist. Each Font DICT
+        // carries its own Private [size, offset] -- table-relative, like the
+        // Top DICT's -- with its own Subrs, and may override the FontMatrix.
+        // Unknown operators are ignored: real Font DICTs carry FontName.
+        if (fdarray_off == 0 || fdselect_off == 0 ||
+            fdarray_off >= length || fdselect_off >= length) {
+            return false;
+        }
+        CffIndex fdarray;
+        if (!read_cff_index(static_cast<uint32_t>(offset) + fdarray_off,
+                            static_cast<uint32_t>(end), fdarray)) {
+            return false;
+        }
+        if (fdarray.count < 1 || fdarray.count > 256) return false;
+        for (uint32_t f = 0; f < fdarray.count; ++f) {
+            CffFd fd;
+            std::size_t dpc = fdarray.start(f);
+            const std::size_t dict_end = fdarray.end(f);
+            bool have_fd_private = false, have_fd_matrix = false;
+            uint32_t fd_priv_off = 0, fd_priv_size = 0;
+            double fdm[6] = {0.001, 0.0, 0.0, 0.001, 0.0, 0.0};
+            int fsp = 0;
+            double fstack[48];
+            while (dpc < dict_end) {
+                double value = 0.0;
+                if (cff_dict_operand(m_data, dpc, dict_end, value)) {
+                    if (fsp >= 48) return false;
+                    fstack[fsp++] = value;
+                    continue;
+                }
+                if (dpc >= dict_end) return false;
+                const uint8_t b0 = m_data[dpc++];
+                int op = b0;
+                if (b0 == 12) {
+                    if (dpc >= dict_end) return false;
+                    op = 1200 + m_data[dpc++];
+                }
+                if (op == 18) { // Private [size, offset]
+                    if (fsp < 2) return false;
+                    fd_priv_size = static_cast<uint32_t>(fstack[fsp - 2]);
+                    fd_priv_off = static_cast<uint32_t>(fstack[fsp - 1]);
+                    have_fd_private = true;
+                } else if (op == 1207) { // FontMatrix
+                    if (fsp < 6) return false;
+                    for (int i = 0; i < 6; ++i) fdm[i] = fstack[fsp - 6 + i];
+                    have_fd_matrix = true;
+                }
+                fsp = 0;
+            }
+            if (have_fd_private) {
+                if (fd_priv_off > length ||
+                    static_cast<std::size_t>(fd_priv_off) + fd_priv_size > length) {
+                    return false;
+                }
+                const std::size_t pabs = static_cast<std::size_t>(offset) + fd_priv_off;
+                const std::size_t pend = pabs + fd_priv_size;
+                std::size_t rel = 0;
+                bool have_rel = false;
+                fsp = 0;
+                std::size_t ppc = pabs;
+                while (ppc < pend) {
+                    double value = 0.0;
+                    if (cff_dict_operand(m_data, ppc, pend, value)) {
+                        if (fsp >= 48) return false;
+                        fstack[fsp++] = value;
+                        continue;
+                    }
+                    if (ppc >= pend) return false;
+                    const uint8_t b0 = m_data[ppc++];
+                    int op = b0;
+                    if (b0 == 12) {
+                        if (ppc >= pend) return false;
+                        op = 1200 + m_data[ppc++];
+                    }
+                    if (op == 19) { // Subrs: relative to this Private DICT
+                        if (fsp < 1) return false;
+                        rel = static_cast<std::size_t>(fstack[fsp - 1]);
+                        have_rel = true;
+                    }
+                    fsp = 0;
+                }
+                if (have_rel) {
+                    if (rel > fd_priv_size ||
+                        !read_cff_index(static_cast<uint32_t>(pabs + rel),
+                                        static_cast<uint32_t>(end), fd.lsubrs)) {
+                        return false;
+                    }
+                    fd.lsubr_bias = cff_subr_bias(fd.lsubrs.count);
+                }
+            }
+            if (have_fd_matrix) {
+                for (int i = 0; i < 6; ++i) fd.matrix[i] = static_cast<float>(fdm[i] * m_units_per_em);
+                fd.have_matrix = true;
+            }
+            m_cff_fds.push_back(fd);
+        }
+        // FDSelect: format 0 is numGlyphs FD bytes; format 3 is contiguous
+        // (first, fd) ranges plus a sentinel that must equal numGlyphs.
+        // Anything else refuses, as does an FD the FDArray does not have.
+        const std::size_t sel = static_cast<std::size_t>(offset) + fdselect_off;
+        if (m_data[sel] == 0) {
+            if (sel + 1 + m_num_glyphs > end) return false;
+            m_cff_fdselect.assign(m_data.begin() + sel + 1,
+                                  m_data.begin() + sel + 1 + m_num_glyphs);
+            for (const uint8_t fdi : m_cff_fdselect) {
+                if (fdi >= m_cff_fds.size()) return false;
+            }
+        } else if (m_data[sel] == 3) {
+            if (sel + 3 > end) return false;
+            const uint16_t ranges = read_u16_be(m_data, sel + 1);
+            if (ranges == 0 || sel + 3 + ranges * 3 + 2 > end) return false;
+            const uint16_t sentinel = read_u16_be(m_data, sel + 3 + ranges * 3);
+            if (sentinel != m_num_glyphs) return false;
+            m_cff_fdselect.assign(m_num_glyphs, 0);
+            std::size_t at = sel + 3;
+            uint16_t covered = 0;
+            for (uint16_t r = 0; r < ranges; ++r, at += 3) {
+                const uint16_t first = read_u16_be(m_data, at);
+                const uint8_t fdi = m_data[at + 2];
+                if (first != covered) return false; // contiguous, ascending
+                if (fdi >= m_cff_fds.size()) return false;
+                covered = (r + 1 < ranges) ? read_u16_be(m_data, at + 3) : sentinel;
+                if (covered > m_num_glyphs || covered < first) return false;
+                for (uint16_t g = first; g < covered; ++g) m_cff_fdselect[g] = fdi;
+            }
+            if (covered != m_num_glyphs) return false;
+        } else {
+            return false;
+        }
+        m_cff_cid = true;
+    }
 
     // The FontMatrix maps charstring units to text space; scaled by the
     // head's units-per-em it maps them to the font units the glyf pipeline
     // already works in. 0.001 with a 1000-upem head is the identity.
     for (int i = 0; i < 6; ++i) m_cff_matrix[i] = static_cast<float>(matrix[i] * m_units_per_em);
+
+    // A charstring that cannot be run to its end refuses the face. For a
+    // CID-keyed face every glyph's charstring is run to its end here, at
+    // load; a name-keyed face keeps the 995 contract (a bomb there loads
+    // and the burning glyph draws nothing -- the browser refuses it, and
+    // that row is #995's ground, not this slice's).
+    if (m_cff_cid && !cff_charstrings_run_to_end()) return false;
 
     m_cff_loaded = true;
     return true;
@@ -5291,6 +5542,15 @@ struct TrueTypeFont::CffState {
     float tx{0.0f}, ty{0.0f};
     float scale{1.0f};
     float baseline_y{0.0f};
+    // whose subroutines and FontMatrix this glyph executes with: the face's
+    // own for a name-keyed CFF, the FD's for a CID-keyed one
+    const CffIndex* lsubrs{nullptr};
+    int lsubr_bias{107};
+    const float* matrix{nullptr};
+    // load-time validation: the glyph's own bytes ended in a return, the way
+    // OTS distinguishes a charstring that ran off its end from one that ended
+    // (a subroutine's return ends the subroutine, not the glyph)
+    bool returned{false};
 
     bool push(float v) {
         if (sp >= 64) return false;
@@ -5323,8 +5583,9 @@ struct TrueTypeFont::CffState {
     }
     TrueTypeFont::Vec2 map(float cx, float cy) const {
         // charstring units -> font units (FontMatrix, pre-scaled by upem)
-        const float fx = self->m_cff_matrix[0] * cx + self->m_cff_matrix[2] * cy + self->m_cff_matrix[4];
-        const float fy = self->m_cff_matrix[1] * cx + self->m_cff_matrix[3] * cy + self->m_cff_matrix[5];
+        const float* m = matrix ? matrix : self->m_cff_matrix;
+        const float fx = m[0] * cx + m[2] * cy + m[4];
+        const float fy = m[1] * cx + m[3] * cy + m[5];
         // font units -> pixels, the same mapping the glyf path applies
         const float ux = a * fx + c * fy + tx;
         const float uy = b * fx + d * fy + ty;
@@ -5598,10 +5859,11 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
             }
             case 10: { // callsubr
                 if (st.sp < 1) return false;
-                const int idx = static_cast<int>(st.pop()) + m_cff_lsubr_bias;
-                if (idx < 0 || static_cast<uint32_t>(idx) >= m_cff_lsubrs.count) return false;
-                if (!cff_exec(m_cff_lsubrs.start(static_cast<uint32_t>(idx)),
-                              m_cff_lsubrs.end(static_cast<uint32_t>(idx)), st, depth + 1)) {
+                const int idx = static_cast<int>(st.pop()) + st.lsubr_bias;
+                if (st.lsubrs == nullptr || idx < 0 ||
+                    static_cast<uint32_t>(idx) >= st.lsubrs->count) return false;
+                if (!cff_exec(st.lsubrs->start(static_cast<uint32_t>(idx)),
+                              st.lsubrs->end(static_cast<uint32_t>(idx)), st, depth + 1)) {
                     return false;
                 }
                 break;
@@ -5617,6 +5879,7 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
                 break;
             }
             case 11: // return
+                if (depth == 0) st.returned = true;
                 return true;
             case 14: { // endchar
                 st.take_width(0);
@@ -5750,6 +6013,43 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
     return true;
 }
 
+// A charstring that cannot be run to its end refuses the face. The
+// browser's webfont sanitizer runs every glyph's charstring to its end
+// before the face is usable at all and refuses the font whole when one
+// cannot -- a subroutine that calls itself without end (OTS caps the
+// nesting; here the depth guard), a call to a subroutine the INDEX does
+// not have, a glyph that runs off its end without endchar or return --
+// and since a page can ask for any glyph of the face, the face is
+// validated here, at load, for every glyph, with its own FD's
+// subroutines and matrix. seac composition (endchar with operands) runs
+// to its end and draws nothing by design in this engine; it is not a
+// refusal. This grades the CID-keyed slice: a name-keyed face keeps the
+// 995 contract, whose bomb fixture loads and draws nothing.
+bool TrueTypeFont::cff_charstrings_run_to_end() const {
+    for (uint16_t g = 0; g < m_num_glyphs; ++g) {
+        CffState probe;
+        probe.self = this;
+        if (m_cff_cid) {
+            if (g >= m_cff_fdselect.size()) return false;
+            const uint8_t fdi = m_cff_fdselect[g];
+            if (fdi >= m_cff_fds.size()) return false;
+            probe.lsubrs = &m_cff_fds[fdi].lsubrs;
+            probe.lsubr_bias = m_cff_fds[fdi].lsubr_bias;
+            probe.matrix = m_cff_fds[fdi].have_matrix ? m_cff_fds[fdi].matrix : m_cff_matrix;
+        } else {
+            probe.lsubrs = &m_cff_lsubrs;
+            probe.lsubr_bias = m_cff_lsubr_bias;
+            probe.matrix = m_cff_matrix;
+        }
+        if (!cff_exec(m_cff_charstrings.start(g), m_cff_charstrings.end(g), probe, 0) &&
+            !probe.failed) {
+            return false;
+        }
+        if (!probe.done && !probe.returned && !probe.failed) return false;
+    }
+    return true;
+}
+
 void TrueTypeFont::append_cff_glyph_edges(
     uint16_t glyph_id,
     float scale,
@@ -5768,6 +6068,18 @@ void TrueTypeFont::append_cff_glyph_edges(
     st.tx = tx_units; st.ty = ty_units;
     st.scale = scale;
     st.baseline_y = baseline_y;
+    st.lsubrs = &m_cff_lsubrs;
+    st.lsubr_bias = m_cff_lsubr_bias;
+    st.matrix = m_cff_matrix;
+    if (m_cff_cid) {
+        if (glyph_id >= m_cff_fdselect.size()) return;
+        const uint8_t fdi = m_cff_fdselect[glyph_id];
+        if (fdi >= m_cff_fds.size()) return;
+        const CffFd& fd = m_cff_fds[fdi];
+        st.lsubrs = &fd.lsubrs;
+        st.lsubr_bias = fd.lsubr_bias;
+        st.matrix = fd.have_matrix ? fd.matrix : m_cff_matrix;
+    }
     if (!cff_exec(m_cff_charstrings.start(glyph_id), m_cff_charstrings.end(glyph_id), st, 0)) return;
 
     for (auto& contour : st.contours) {
@@ -6643,6 +6955,18 @@ std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int fon
     return {asc, desc};
 }
 
+float FontRenderer::css_baseline_offset(float font_size, int font_weight,
+                                        std::string_view css_family, bool italic,
+                                        int width_class, float line_height) const {
+    const auto [ascent, descent] =
+        em_ascent_descent(font_size, font_weight, css_family, italic, width_class);
+    // CSS 2.1 section 10.8.1: the leading is the line box's height less the
+    // content area's, half above and half below -- negative when the content
+    // area is the taller, which is how a face with a high ascent still fits
+    // the line-height its span asked for.
+    return ascent + (line_height - (ascent + descent)) * 0.5f;
+}
+
 std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font_weight,
                                                       std::string_view css_family, bool italic,
                                                       int width_class) {
@@ -6720,11 +7044,32 @@ bool FontRenderer::font_kerning(std::string_view css_family, int font_weight, bo
     return face && face->has_kerning();
 }
 
+uint32_t FontRenderer::classify_codepoint_script(uint32_t codepoint) {
+    return litebird::classify_codepoint_script(codepoint);
+}
+
+std::pair<uint32_t, uint32_t> FontRenderer::strong_script_endpoints(std::string_view utf8_text) {
+    uint32_t first = 0u;
+    uint32_t last = 0u;
+    std::size_t pos = 0u;
+    while (pos < utf8_text.size()) {
+        const uint32_t cp = next_utf8_codepoint(utf8_text, pos);
+        const uint32_t sc = litebird::classify_codepoint_script(cp);
+        if (sc != kTagCommon && sc != kTagInherited && sc != kTagZzzz) {
+            if (first == 0u) first = sc;
+            last = sc;
+        }
+    }
+    return {first, last};
+}
+
 std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view utf8_text,
                                                                 float font_size, int font_weight,
                                                                 int family_id, bool italic,
                                                                 bool kerning, bool visual_rtl,
-                                                                bool pre_reversed, int width_class) const {
+                                                                bool pre_reversed, int width_class,
+                                                                uint8_t ligature_flags,
+                                                                uint32_t script_context) const {
     std::vector<ShapedGlyph> out;
     if (utf8_text.empty()) return out;
 
@@ -6743,7 +7088,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         std::reverse(cps.begin(), cps.end());
         std::reverse(cp_byte_offsets.begin(), cp_byte_offsets.end());
     }
-    const std::vector<uint32_t> scripts = itemize_codepoint_scripts(cps);
+    const std::vector<uint32_t> scripts = itemize_codepoint_scripts(cps, script_context);
 
     struct FaceRun {
         const TrueTypeFont* face{nullptr};
@@ -6752,6 +7097,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         bool is_rtl{false};
         bool has_devanagari{false};
         std::vector<uint32_t> cps;
+        std::vector<uint32_t> scripts;
         std::vector<uint32_t> byte_offsets;
         std::vector<ShapedGlyph> glyphs;
     };
@@ -6903,16 +7249,12 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             }
         }
         // A sequence-selected face overrides the legacy RTL run heuristic.
+        // Default ignorables also remain on the selected face so unmapped
+        // controls (or fallback-only fonts) do not break shaping runs into
+        // separate `FaceRun`s and block ligatures or fallback hiding.
         if (!face && !runs.empty() && cur_face &&
             (is_join_control(cp) || is_variation_selector(cp) ||
-             // CGJ is normalization input even when the face has no cmap
-             // glyph for it. Keep this invisible Indic mark in the selected
-             // face run, as selectors/joiners already are; otherwise a missing
-             // CGJ silently turns a mark-bearing Indic run into all_simple.
-             // A fallback face fragment containing only inherited marks is
-             // not Dev2 to the face-local shaper. Leave its old matching policy
-             // alone: no paragraph-script propagation in this normalization fix.
-             (sc == kTagDev2 && cp == 0x034Fu && runs.back().has_devanagari) ||
+             is_default_ignorable(cp) ||
              (!has_subsets && sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
             face = cur_face;
             shear = cur_shear;
@@ -6938,8 +7280,9 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             cur_shear = shear;
             cur_rtl = rtl;
         }
-        if (sc == kTagDev2 && classify_codepoint_script(cp) == kTagDev2) runs.back().has_devanagari = true;
+        if (sc == kTagDev2 && litebird::classify_codepoint_script(cp) == kTagDev2) runs.back().has_devanagari = true;
         runs.back().cps.push_back(matched_composite ? matched_composite : cp);
+        runs.back().scripts.push_back(sc);
         runs.back().byte_offsets.push_back(cp_byte_offsets[k]);
         prev_script = sc;
         // Step 1.2 uses the supported canonical glyph, not unsupported
@@ -6949,12 +7292,53 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
     }
 
     for (FaceRun& fr : runs) {
+        if (pre_reversed && visual_rtl && !fr.is_rtl && fr.cps.size() > 1u) {
+            // Reorder non-RTL directional override clusters visually BEFORE
+            // GSUB/GPOS so directional reversal breaks logical ligatures (e.g.
+            // `<bdo dir="rtl">AB</bdo>` -> `BA`, matching Chrome/HarfBuzz) while
+            // keeping non-ignorable combining marks and variation selectors
+            // attached to their base scalar (`467:226` `ab\u0301` -> `b\u0301a`).
+            std::vector<std::pair<std::size_t, std::size_t>> clusters;
+            std::size_t c = 0;
+            while (c < fr.cps.size()) {
+                std::size_t ce = c + 1u;
+                while (ce < fr.cps.size() &&
+                       !is_join_control(fr.cps[ce]) &&
+                       ((!is_default_ignorable(fr.cps[ce]) && is_grapheme_continuation(fr.cps[ce])) ||
+                        is_variation_selector(fr.cps[ce]))) {
+                    ++ce;
+                }
+                clusters.emplace_back(c, ce);
+                c = ce;
+            }
+            std::vector<uint32_t> rev_cps;
+            std::vector<uint32_t> rev_scripts;
+            std::vector<uint32_t> rev_offs;
+            rev_cps.reserve(fr.cps.size());
+            rev_scripts.reserve(fr.scripts.size());
+            rev_offs.reserve(fr.byte_offsets.size());
+            for (auto it = clusters.rbegin(); it != clusters.rend(); ++it) {
+                rev_cps.insert(rev_cps.end(),
+                               fr.cps.begin() + static_cast<std::ptrdiff_t>(it->first),
+                               fr.cps.begin() + static_cast<std::ptrdiff_t>(it->second));
+                rev_scripts.insert(rev_scripts.end(),
+                                   fr.scripts.begin() + static_cast<std::ptrdiff_t>(it->first),
+                                   fr.scripts.begin() + static_cast<std::ptrdiff_t>(it->second));
+                rev_offs.insert(rev_offs.end(),
+                                fr.byte_offsets.begin() + static_cast<std::ptrdiff_t>(it->first),
+                                fr.byte_offsets.begin() + static_cast<std::ptrdiff_t>(it->second));
+            }
+            fr.cps = std::move(rev_cps);
+            fr.scripts = std::move(rev_scripts);
+            fr.byte_offsets = std::move(rev_offs);
+        }
         const bool face_visual_rtl = visual_rtl && (!pre_reversed || fr.is_rtl);
         if (fr.face) {
             const float upem = static_cast<float>(fr.face->units_per_em());
             const float scale = (upem > 0.0f) ? (font_size / upem) : 0.0f;
             const std::vector<TrueTypeFont::PositionedGlyph> positioned =
-                fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl);
+                fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags,
+                                      fr.scripts);
             fr.glyphs.reserve(positioned.size());
             for (const TrueTypeFont::PositionedGlyph& pg : positioned) {
                 ShapedGlyph shaped;
@@ -6978,11 +7362,12 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             std::vector<std::pair<uint32_t, uint32_t>> vis;
             vis.reserve(fr.cps.size());
             for (std::size_t idx = 0; idx < fr.cps.size(); ++idx) {
-                if (!is_join_control(fr.cps[idx]) && !is_variation_selector(fr.cps[idx])) {
+                if (!is_join_control(fr.cps[idx]) && !is_variation_selector(fr.cps[idx]) &&
+                    !is_default_ignorable(fr.cps[idx])) {
                     vis.emplace_back(fr.cps[idx], fr.byte_offsets[idx]);
                 }
             }
-            if (visual_rtl && (pre_reversed || fr.is_rtl) && vis.size() > 1u) {
+            if (visual_rtl && fr.is_rtl && vis.size() > 1u) {
                 std::reverse(vis.begin(), vis.end());
             }
             for (const auto& [cp, byte_off] : vis) {
@@ -6994,29 +7379,6 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 shaped.advance = std::max(1.0f, font_size * 0.55f);
                 fr.glyphs.push_back(shaped);
             }
-        }
-        if (pre_reversed && visual_rtl && !fr.is_rtl && fr.face && fr.glyphs.size() > 1u) {
-            std::vector<std::pair<std::size_t, std::size_t>> clusters;
-            std::size_t c = 0;
-            while (c < fr.glyphs.size()) {
-                if (fr.glyphs[c].is_mark) {
-                    clusters.emplace_back(c, c + 1u);
-                    ++c;
-                    continue;
-                }
-                std::size_t ce = c + 1u;
-                while (ce < fr.glyphs.size() && fr.glyphs[ce].is_mark) ++ce;
-                clusters.emplace_back(c, ce);
-                c = ce;
-            }
-            std::vector<ShapedGlyph> reordered;
-            reordered.reserve(fr.glyphs.size());
-            for (auto it = clusters.rbegin(); it != clusters.rend(); ++it) {
-                reordered.insert(reordered.end(),
-                                 fr.glyphs.begin() + static_cast<std::ptrdiff_t>(it->first),
-                                 fr.glyphs.begin() + static_cast<std::ptrdiff_t>(it->second));
-            }
-            fr.glyphs = std::move(reordered);
         }
     }
 
@@ -7060,10 +7422,12 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                bool italic, bool kerning,
                                                                bool visual_rtl,
                                                                bool pre_reversed,
-                                                               int width_class) const {
+                                                               int width_class,
+                                                               uint8_t ligature_flags,
+                                                               uint32_t script_context) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                      visual_rtl, pre_reversed, width_class);
+                      visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -7112,12 +7476,13 @@ float FontRenderer::advance_in_family(uint32_t codepoint, float font_size, int f
 
 float FontRenderer::measure_text(std::string_view utf8_text, float font_size, int font_weight,
                                  std::string_view css_family, bool italic, bool kerning,
-                                 int width_class) {
+                                 int width_class, bool visual_rtl, bool pre_reversed,
+                                 uint8_t ligature_flags, uint32_t script_context) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   true, false, width_class);
+                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
     float total = 0.0f;
     for (const ShapedGlyph& sg : shaped) {
         total += sg.advance;
@@ -7167,7 +7532,10 @@ void FontRenderer::draw_text(
     bool kerning,
     bool visual_rtl,
     bool pre_reversed,
-    int width_class
+    int width_class,
+    uint8_t ligature_flags,
+    float baseline_offset,
+    uint32_t script_context
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -7185,15 +7553,19 @@ void FontRenderer::draw_text(
                    ? &m_bold
                    : (m_regular.is_loaded() ? &m_regular : nullptr);
     }
-    // Position baseline comfortably inside the `1.25 * font_size` CSS line box.
-    float baseline_offset = font_size * 0.92f;
+    // Position the baseline inside the line box: a run laid out by the inline
+    // formatting context carries its CSS baseline offset (`ascent +
+    // (line-height - (ascent + descent)) / 2`, the used line-height's own);
+    // a run without one keeps the `1.25 * font_size` ink-box convention.
+    float ink_box_offset = font_size * 0.92f;
     if (font) {
         const float scale = font_size / static_cast<float>(font->units_per_em());
         const float asc = static_cast<float>(font->ascent()) * scale;
         const float desc = static_cast<float>(-font->descent()) * scale;
         const float leading = std::max(0.0f, font_size * 1.25f - (asc + desc));
-        baseline_offset = asc + leading * 0.5f;
+        ink_box_offset = asc + leading * 0.5f;
     }
+    if (baseline_offset < 0.0f) baseline_offset = ink_box_offset;
 
     float pen_x = top_x;
     const int baseline_y = static_cast<int>(std::lround(top_y + baseline_offset));
@@ -7204,7 +7576,7 @@ void FontRenderer::draw_text(
     // ink agree to the pixel.
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed, width_class);
+                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
         const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight);
         if (g.width > 0 && g.height > 0) {

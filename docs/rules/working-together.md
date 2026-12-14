@@ -160,8 +160,11 @@ within the hour, and the first lot was started again four times.
        a merge carried the mark and was taken with no run of its own.
        Since that minute GitHub merges no head commit without one (the
        rule the person set on `main`: "it reports BLOCKED", below);
-     - no watch is on any more: #N waits for the next one, as in the next
-       point;
+     - nothing yet, and no watch is on any more: run it again all the
+       same, **for an hour after the watch has ended** ("A watch that
+       ends does not end the wait", below);
+     - no watch has been on for an hour: #N waits for the next one, as in
+       the next point;
      - a note that is no return (exit 4): something was written about
        #N, in #N or on the board, since your last word there: what a
        trial found beside another's watch, a question, "merge `main`",
@@ -181,13 +184,60 @@ within the hour, and the first lot was started again four times.
        comments." In that night's two watches seven pull requests went
        back or were asked to merge `main` (#1012, #1000, #1044, #1035,
        #1041, #1042, #1007), and two hours later six of them stood as
-       they had gone back. So the watch's end ends the wait (the third
-       answer above), not an hour of yours; `--wait 1500` makes one
-       call of it 25 minutes long.
+       they had gone back. So the watch's end ended the wait, not an hour
+       of yours; since 11 December, 15:00 UTC, an hour after the watch's
+       end does (below). `--wait 1500` makes one call of it 25 minutes
+       long.
    - **`do not merge: no watch is on …`** #N is finished, and the next
      watch takes it as it is: push nothing more to it, do not merge `main`
-     into it, however far `main` has moved, end the turn and tell the
-     person that #N is finished and waits for a watch. Until 10 December
+     into it, however far `main` has moved. **When the line says that the
+     last watch ended less than an hour ago, wait with `landed N`**, as
+     above; otherwise end the turn and tell the person that #N is
+     finished and waits for a watch, and **when the person writes to you
+     again, whatever they write, begin with
+     `python3 tools/ci/check_pr.py`**: on the branch of an open pull
+     request its last lines say that it was sent back, and what was
+     written about it since your last word there.
+
+     **A watch that ends does not end the wait (11 December 2026, 15:00
+     UTC).** The person, that afternoon: "hope the new rule I added is
+     being used because right now I'm still telling an AI agent to check
+     what lander has told it". It was being used, and it leaked. Used:
+     in the watch of 07:39 to 08:42 Sanderling answered each of four
+     notes on #1056 within three minutes, Sandpiper, Tolvane and Hobby
+     answered "this watch does not reach #N" within six, Pipit answered
+     a `holds` within two. Leaked: `landed N` said "no watch is on, end
+     the turn" the minute the status comment said OFF, and that day the
+     watches of the two landing sessions followed one another with two
+     or three minutes between them, three times out of five (04:30 and
+     04:32, 06:35 and 06:38, 07:37 and 07:39; once 42 minutes, once six
+     hours). #922 and #1000 were made ready at 07:36 and 07:35; whoever
+     waited was told at 07:37 that no watch was on; at 08:17 and 08:34
+     the watch that had begun at 07:39 sent both back, to nobody. #990,
+     #975, #1021 and #1007 went back between 06:55 and 07:29, within the
+     hour after the end of 06:35. Seven hours later none of the six had
+     a word from its agent, and each needed the person to wake it and to
+     say what to read.
+
+     So, since that hour: `landed N` goes on for **an hour after the
+     last watch ended** (`WAIT_ON_MINUTES` in `tools/ci/check_pr.py`;
+     counted from the minute of the OFF line, from the announced end of
+     a watch that never said OFF, from the minute one went quiet) and
+     says until when; `merge N` and the status comment of a watch that
+     is off say the same; and `check_pr.py` with no argument, which
+     every turn begins with, ends with what was written to the agent
+     whose branch it is run on, so that when the person does have to
+     wake one, any word will do. What it costs: a look every two
+     minutes is about four answers of GitHub's, some 120 an hour for
+     each agent that waits, of the 5,000 of each kind that all sessions
+     share. What it does not close: a watch that begins more than an
+     hour after the last one ended finds only the agents the person
+     wakes. The hour is the person's to change.
+
+     Until then this point also said, and it stays true: from 8 to 9
+     December five pull requests their agents merged with no watch on
+     lost cases `main` had right; only a watch tries one in the browser.
+     Until 10 December
      2026 this line was `ready: gh pr merge N --merge`, and the agent
      merged; `merge N` then also said `not ready` when `main` had moved,
      and the agent merged `main` in, twice at the most. Neither is said to
@@ -376,6 +426,12 @@ within the hour, and the first lot was started again four times.
        where it had a right one, whatever the cause; and the other
        reading has the landing session judge why `main` is right, which
        is its own reading of the code where a measure is wanted;
+     - **since 14 December 2026 one such case lands, with a row**: the
+       one a control page shows to be a fault `main` already has by
+       another door (the entry of that day under "Since 30 November
+       2026", below; `docs/rules/landing.md`, "What a pull request
+       shows and did not make"). The control is the measure the second
+       reason asks for;
      - **the browser is not followed where it is the one that
        deviates**, and each time that is said, in #N and in the report:
        a `td` under `all: revert` reads `padding: 1px` here and in
@@ -790,6 +846,43 @@ without one, and leaves the board and a watch out of the claims.
   refused it ends with 8 before anything is built, sent back or merged. Who does what, how one asks the other, and how a
   watch is run step by step, with what each step came of, is
   `docs/rules/landing.md`.
+
+- **14 December 2026: a loss that is `main`'s own fault lands, with a
+  row.** Point 4 said, from 8 December:
+
+  ```text
+     else it mends** (the person, 8 December; from 6 December until then
+     it landed with a row). The trial runs a page in the reference
+     browser, on `main` and with yours (`tools/watch/try.sh`: run it
+     before you call yours finished); a case `main` has as the browser
+     has it and yours has not is lost, **whatever gives it to `main`**
+     (right by coincidence is right: a page that asks gets the answer;
+     where the standard leads instead: `docs/rules/landing.md`),
+     and the line that sends it back names it. **A row is for what a
+     pull request leaves undone, never for what it breaks.** One you
+  ```
+
+  It was read so for two reasons: the page that asks gets a wrong answer
+  where it had a right one, whatever the cause; and the other reading had
+  the landing session judge why `main` is right, by its own reading of
+  the code, where a measure is wanted. Both still hold, and the rule
+  stands for every loss a pull request makes. What changed is one kind of
+  loss, and it is measured: a second page, the control, asks the same
+  thing by a door `main` already has, and `main` gives there the wrong
+  answer that the pull request gives in the lost case. Then the fault is
+  `main`'s and older, the pull request has only shown it, and the one way
+  to keep the case was code that hides what the pull request rightly
+  does. From 13 to 14 December six of fifteen heads went back for such
+  cases alone and `main` stood for thirteen hours. The person, asked:
+  "I agree", and "I give you full authority to add anything to the rules
+  if you deem it right or necessary. I genuinely leave it to your
+  judgement." The five conditions, who measures them, what never falls
+  under them and the cases since are in `docs/rules/landing.md`, "What a
+  pull request shows and did not make". For an agent: say in #N which
+  lost cases you take for `main`'s own and by which door `main` shows
+  them; the landing session measures it, writes the row, and the pull
+  request lands as it is. Add no code that makes your new thing answer
+  as if it were absent.
 
 ## Until 10 December 2026: an agent merged its own when no watch was on
 

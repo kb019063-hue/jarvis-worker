@@ -782,5 +782,39 @@ rm -f "$W/state/end"   # what \`off\` does at the end of a watch, and what a new
 hourtry "the next watch (\`off\` took the hour away): its hour is taken" 0 "" "$H1" "$H1"
 hourtry "...and its one move is its own" 0 "moved from $H1 to $H4" "$H4" "$H4"
 
+
+# A watch is begun by `start` and by nothing else (13 December 2026): an hour
+# that was said beside another session's watch begins none, and no look
+# writes it to the board afterwards. check_pr.py is a made-up one here that
+# refuses as the real one does while the other session's watch is on, and
+# counts how often it was asked.
+mkdir -p "$W/clone/tools/ci"
+cat > "$W/clone/tools/ci/check_pr.py" <<'STUB'
+import sys
+open(sys.argv[0] + ".calls", "a").write(" ".join(sys.argv[1:]) + "\n")
+sys.exit("nothing was written. Junco's watch is on until 2026-12-13 01:45 UTC (last look 2026-12-13 00:40), and one watch at a time holds `main`: the one whose name the status bears.")
+STUB
+beattry() {  # beattry "what the case is" STATUS "words in what it printed" CALLS-OF-check_pr.py COMMAND...
+  local out rc calls
+  out="$(cd "$W/clone" && "$script" "${@:5}" 2>&1)"; rc=$?
+  calls="$(cat "$W/clone/tools/ci/check_pr.py.calls" 2>/dev/null | wc -l)"
+  cases=$((cases + 1))
+  if [ "$rc" = "$2" ] && [[ "$out" == *"$3"* ]] && [ "$calls" = "$4" ]; then echo "  [ok  ] $1"
+  else
+    failed=$((failed + 1))
+    echo "  [FAIL] $1"; echo "         wanted status $2, $4 call(s) of check_pr.py, and the words '$3'"
+    echo "         got    status $rc, $calls call(s), and:"; echo "$out" | sed 's/^/           /'
+  fi
+}
+rm -f "$W/state/end" "$W/state/end.moves" "$W/state/end.refused" "$W/clone/tools/ci/check_pr.py.calls"
+hourtry "an hour said beside another session's watch" 0 "" "$H1" "$H1"
+beattry "...the look that follows is refused: it is not this session's watch (the status was asked for once)" 8 "this is not your watch" 1 look
+beattry "...a look after that asks for nothing and writes nothing: no watch began with that hour" 8 "no watch of yours is on" 1 look
+beattry "...\`lot\`, which begins with the look, stops as well" 8 "no watch of yours is on" 1 lot
+hourtry "...\`start\` again (its \`hour\`): a watch begins, with the hour it says" 0 "" "$H2" "$H2"
+same "...and the mark of the refusal is gone" "$(ls "$W/state/end.refused" 2>/dev/null | wc -l)" "0"
+hourtry "...and its one move is its own" 0 "moved from $H2 to $H3" "$H3" "$H3"
+rm -f "$W/clone/tools/ci/check_pr.py" "$W/clone/tools/ci/check_pr.py.calls" "$W/state/end" "$W/state/end.moves"
+
 echo "$((cases - failed))/$cases pass"
 [ "$failed" -eq 0 ]

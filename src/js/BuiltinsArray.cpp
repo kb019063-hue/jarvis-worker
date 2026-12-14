@@ -18,7 +18,7 @@ using Args = const std::vector<JsValue>&;
 
 JsValue self() { return JsValue::current_this(); }
 
-std::deque<JsValue>& elements_of(const JsValue& array) {
+ArrayElements& elements_of(const JsValue& array) {
     return array.object_val->array_elements;
 }
 
@@ -136,6 +136,14 @@ size_t array_result_length(size_t length, const char* method) {
 /// holes is not walked: 16 million indices is already a test of this engine's
 /// patience, not a page.
 constexpr size_t kMaxWalkedIndices = 1u << 24;
+
+/// The number of iterations from which a loop that asks about every index is
+/// worth replacing by a walk of the places that are there. Looking at the
+/// chain and listing the places costs about as much as asking about a handful
+/// of indices, so a shorter loop is left as the standard writes it. (The
+/// methods that move every place of a length have no such choice: their loop
+/// is the length, and `few_places` has a floor of its own for them.)
+constexpr size_t kFewSteps = 16;
 
 /// The largest string `join` will build (512 MiB). A `length` whose *minimum*
 /// result — every place empty and only the separators — already exceeds it is
@@ -657,7 +665,13 @@ void set_place_or_throw(JsValue object, size_t index, const JsValue& value) {
     // Asked before the write: writing the value a read-only property already
     // holds would store a new entry, and then nothing would look read-only.
     if (read_only_own(object, key) || !object.set_property(key, value)) {
-        js_throw_type_error("Cannot assign to read only property '" + key + "' of object");
+        // The sentence says which refusal it was, and names the array and its
+        // `length` where that is the cause (finding 1073). A read-only place
+        // found before the write has no chain to read afterwards, so it says
+        // what V8 says for it: the same read-only sentence.
+        js_throw_type_error(read_only_own(object, key)
+                                ? object.set_failure_message(object, key, JsValue::SetFailure::NotWritable)
+                                : object.set_refusal_text(key, key));
     }
 }
 
@@ -672,8 +686,194 @@ void delete_place_or_throw(JsValue object, size_t index) {
 void set_length_or_throw(JsValue object, size_t length) {
     if (read_only_own(object, "length") ||
         !object.set_property("length", JsValue::make_number(static_cast<double>(length)))) {
-        js_throw_type_error("Cannot assign to read only property 'length' of object");
+        js_throw_type_error(read_only_own(object, "length")
+                                ? object.set_failure_message(object, "length", JsValue::SetFailure::ReadOnlyLength)
+                                : object.set_refusal_text("length", "length"));
     }
+}
+
+/// Leave `length` where a dense branch leaves the elements.
+///
+/// An array's `length` is its element count until a write makes it an entry
+/// of the property map (Phase 288: `a.length = 5` on `[1]`, which holds no
+/// place past the first). A write at the index that length names grows the
+/// vector up to the entry, and the entry stays beside it: `dense_path` sees
+/// as many elements as the length says and takes the dense branch, which
+/// changes the vector and never writes `length`. `push`, `pop`, `shift` and
+/// `unshift` call this at the end of that branch, for the write the
+/// standard's path makes last, Set(O, "length", n); it leaves no entry
+/// behind when the count is the length again. An array with no named property
+/// at all — nearly every array — answers the first question and nothing is
+/// written.
+void leave_length_as_element_count(const JsValue& array) {
+    const JsObject* cell = array.object_val;
+    if (cell == nullptr || cell->properties.empty() ||
+        cell->properties.find("length") == cell->properties.end()) {
+        return;
+    }
+    set_length_or_throw(array, elements_of(array).size());
+}
+
+/// True when a loop over the places of `object` may visit only the places
+/// that are there, in the order the standard's loop visits them, instead of
+/// asking about every index up to the length.
+///
+/// Two things have to hold, and both are about what a loop can observe.
+/// Nothing it does may run a script or reach a host hook: an accessor on an
+/// index, of the receiver or of anything above it, can make a place appear or
+/// vanish while the loop runs, and the list of places taken before it would
+/// then be stale. And every place `HasProperty` says yes to has to be the
+/// receiver's own: an index on a prototype is a place the receiver's own
+/// storage does not name, so a receiver whose chain holds one keeps the
+/// standard's loop.
+///
+/// Under both, an iteration whose source and whose target are both absent
+/// does nothing that can be seen: `HasProperty` says no, and
+/// `DeletePropertyOrThrow` on a property that is not there succeeds without
+/// running anything. A length of 2^32 would otherwise spend seconds on those
+/// iterations: `var a = [1, 2, 3]; a.length = 1e8; a.shift()` asked 1e8
+/// questions about places that are not there.
+static bool places_may_be_bounded(const JsValue& object) {
+    const JsObject* cell = object.object_val.get();
+    if (cell == nullptr) return false;
+    size_t guard = 0;
+    for (const JsObject* link = cell; link != nullptr && guard < 512; link = link->prototype, ++guard) {
+        if (link->exotic || link->lookup_fallback || link->assign_hook || link->own_keys_hook ||
+            link->own_property_hook || link->has_legacy_getters ||
+            link->klass == ObjectClass::Arguments || link->klass == ObjectClass::String) {
+            return false;
+        }
+        for (const auto& entry : link->properties) {
+            if (hidden_key(entry.first)) continue;
+            size_t index = 0;
+            if (!as_array_index(entry.first, index)) continue;
+            // An index of the receiver is a place of its own, which `few_places`
+            // names, unless an accessor sits on it. An index above the receiver
+            // is a place its storage does not name.
+            if (link != cell || (entry.flags & PropertyMap::Accessor)) return false;
+        }
+        // `Array.prototype` is an array: `Array.prototype[0] = "x"` writes an
+        // element there, and every array below it answers yes to index 0.
+        if (link != cell && link->is_array && !link->array_elements.empty()) {
+            for (size_t i = 0; i < link->array_elements.size(); ++i) {
+                if (!link->array_holes || !link->array_holes->empty_slot(i)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// The own places of `object` below `limit`, ascending and without repeats —
+/// the indices `HasProperty` says yes to, for a receiver
+/// `places_may_be_bounded` said yes to — when a loop over them is the cheaper
+/// walk. `places` is filled and true is returned then; otherwise false, and
+/// the caller keeps the standard's loop over every index.
+///
+/// The walk is cheaper only when the places are few beside the length. A
+/// receiver that holds a place at nearly every index is asked about every
+/// index at the same cost either way, and sorting its places first would only
+/// add to that; so the receiver's own storage — its elements and its property
+/// map — has to be an eighth of the length or less, and a length below
+/// `kFewSteps` is not worth the look at the chain at all.
+static bool few_places(const JsValue& object, size_t limit, std::vector<size_t>& places) {
+    places.clear();
+    if (limit < kFewSteps) return false;
+    const JsObject* cell = object.object_val.get();
+    if (cell == nullptr) return false;
+    if ((cell->properties.size() + cell->array_elements.size()) * 8 > limit) return false;
+    if (!places_may_be_bounded(object)) return false;
+    std::vector<size_t> keys;
+    for (const auto& entry : object.object_val->properties) {
+        if (hidden_key(entry.first)) continue;
+        size_t index = 0;
+        if (as_array_index(entry.first, index) && index < limit) keys.push_back(index);
+    }
+    std::sort(keys.begin(), keys.end());
+    if (!object.is_array()) {
+        places = std::move(keys);
+        return true;
+    }
+    // An array's places are the elements that are not holes and the integer
+    // keys of its property map, which the merge below makes one list.
+    const size_t count = std::min(elements_of(object).size(), limit);
+    places.reserve(count + keys.size());
+    size_t next = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (object.is_array_hole(i)) continue;
+        while (next < keys.size() && keys[next] < i) places.push_back(keys[next++]);
+        if (next < keys.size() && keys[next] == i) ++next;      // the element is the place
+        places.push_back(i);
+    }
+    for (; next < keys.size(); ++next) places.push_back(keys[next]);
+    return true;
+}
+
+/// Calls `step(k)` for the iterations of a loop over the places that can do
+/// anything, in the loop's own order (ascending, or descending when it is
+/// `false`).
+///
+/// The loop is at `k`, from `lo` up to `hi`; it reads the place `k + source`
+/// and writes the place `k + target`. An iteration does something only when
+/// one of those two is a place, and the loop's own writes never make a later
+/// iteration's source a place (the caller copies in the direction that reads
+/// nothing it has written), so the places taken before the loop are the
+/// places every iteration sees. The iterations in between read a place that
+/// is not there and delete one that is not there.
+template <typename Step>
+static void walk_effective_steps(const std::vector<size_t>& places, size_t lo, size_t hi,
+                                 std::ptrdiff_t source, std::ptrdiff_t target,
+                                 bool ascending, Step step) {
+    if (lo >= hi) return;
+    std::vector<size_t> steps;
+    for (size_t place : places) {
+        for (std::ptrdiff_t offset : {source, target}) {
+            // `k + offset == place`, so `k = place - offset`.
+            if (offset > 0 && static_cast<size_t>(offset) > place) continue;
+            const size_t k = offset >= 0 ? place - static_cast<size_t>(offset)
+                                         : place + static_cast<size_t>(-offset);
+            if (k >= lo && k < hi) steps.push_back(k);
+        }
+    }
+    std::sort(steps.begin(), steps.end());
+    steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+    if (!ascending) std::reverse(steps.begin(), steps.end());
+    for (size_t k : steps) step(k);
+}
+
+/// A plain array: the kind of result a species constructor makes that
+/// `create_data_property_or_throw` fills without asking anything of a host.
+static bool plain_array(const JsValue& value) {
+    const JsObject* cell = value.object_val.get();
+    return cell != nullptr && cell->is_array && !cell->exotic && !cell->lookup_fallback &&
+           !cell->assign_hook && !cell->own_keys_hook && !cell->own_property_hook &&
+           !cell->has_legacy_getters;
+}
+
+/// True when `fill` may write its places into the element vector of `array`,
+/// one after another, instead of asking `Set` for each one.
+///
+/// `Set` on a place of an array that is not frozen writes the element, or the
+/// property-map entry when the index has one (an accessor, or a data property
+/// with attributes of its own). So the receiver has to be one whose every
+/// place is an element or nothing: a plain array with no index in its property
+/// map, whose chain cannot answer for an index, that can still be written to,
+/// and whose `length` can be too (a place at or past the length moves it, and
+/// `fill` never writes one: its range is inside the length).
+///
+/// What that saves is the string key and the lookup every `Set` makes. The
+/// answer is the same either way, and as long: `fill` gives a value to every
+/// place in its range, so it costs what its range costs.
+static bool fill_may_write_elements(const JsValue& array) {
+    const JsObject* cell = array.object_val.get();
+    if (cell == nullptr || !cell->is_array) return false;
+    if (cell->frozen || cell->sealed || !cell->extensible) return false;
+    if (!places_may_be_bounded(array)) return false;
+    for (const auto& entry : cell->properties) {
+        if (hidden_key(entry.first)) continue;
+        size_t index = 0;
+        if (as_array_index(entry.first, index)) return false;
+    }
+    return !read_only_own(array, "length");
 }
 
 /// A new array of `length` places, every one of them a hole: what `splice`
@@ -1210,14 +1410,30 @@ void install_array_builtins(JsIntrinsics& realm) {
     js_define_method(array_ctor, "fromAsync", 1, [](Args args) {
         // §23.1.3.1 Array.fromAsync ( asyncItems [ , mapfn [ , thisArg ] ] ).
         //
-        // The method's whole point is that it *awaits*: every value the source
-        // produces, and the mapper's result for each. A built-in runs to
-        // completion and has no frame to park, so the wait is the same blocking
-        // one `await` at a page's top level does — run the event loop until the
-        // promise is no longer pending (JsInterpreter::eval_await's second
-        // branch, which a built-in cannot call because it is not on the
-        // interpreter).
+        // The method's whole point is that it *awaits*: every step the source
+        // takes, and the mapper's result for each. A built-in runs to
+        // completion and has no frame to park, so the call runs only the
+        // synchronous prefix — the method lookups and calls, the result's
+        // construction, and the first `next()` call (for an array-like, the
+        // length and the first element read) — and hands the rest to the
+        // microtask queue: each step subscribes its continuation to the
+        // promise the step answered, and the loop runs it once the caller has
+        // had its turn. A mutation after the call is therefore seen by every
+        // step but the first, as Node answers.
+        //
+        // `Promise::subscribe` is the Await here: its reaction runs as a
+        // microtask even when the promise is already settled, so an
+        // already-answered `next()` still yields. Reactions carry no exception
+        // guard of their own, so each continuation catches what it runs and
+        // settles the outer promise itself, closing the iterator at the same
+        // sites the sequential walk did: the mapper's call, the mapper-result
+        // await, CreateDataPropertyOrThrow, and the safe-integer guard — never
+        // the source-step `?` operations.
         auto await_value = [](const JsValue& value) -> JsValue {
+            // The blocking wait survives only for the close path: closing runs
+            // inside a step's continuation and must finish before the outer
+            // promise settles, so it spins the way `await` at a page's top
+            // level does — run the event loop until the promise is settled.
             auto promise = Promise::to_promise(value);
             promise->handled = true;
             auto& loop = EventLoop::default_loop();
@@ -1243,6 +1459,40 @@ void install_array_builtins(JsIntrinsics& realm) {
             return true;
         };
 
+        // One fromAsync call's walk, shared by its continuations. Each
+        // subscribe roots the values below until its reaction has run; the
+        // continuation holds the walk weakly, so the last reaction frees it.
+        struct Walk {
+            std::shared_ptr<PromiseData> outer;
+            std::function<void(bool, const JsValue&)> cont;
+            JsValue iterator;
+            JsValue next;
+            JsValue made;
+            JsValue map_fn;
+            JsValue this_arg;
+            JsValue source;
+            size_t k{0};
+            size_t length{0};
+            bool mapping{false};
+            bool array_like{false};
+            int stage{0};
+        };
+        // The continuation's stages: an iterable step's answer, a mapped
+        // result, an array-like element, a mapped array-like result.
+        enum : int { AwaitStep, AwaitMapped, AwaitElement, AwaitArrayMapped };
+
+        // Await as the spec writes it: subscribe, so the continuation runs on
+        // a later microtask even when the value is already settled.
+        auto subscribe_await = [](const std::shared_ptr<Walk>& walk, const JsValue& value) {
+            auto promise = Promise::to_promise(value);
+            promise->handled = true;
+            Promise::subscribe(
+                promise,
+                [walk](bool rejected, const JsValue& settled) { walk->cont(rejected, settled); },
+                js_roots({walk->iterator, walk->next, walk->made, walk->map_fn, walk->this_arg,
+                          walk->source}));
+        };
+
         const JsValue& source = js_arg(args, 0);
         const JsValue& map_fn = js_arg(args, 1);
         const JsValue& this_arg = js_arg(args, 2);
@@ -1252,6 +1502,178 @@ void install_array_builtins(JsIntrinsics& realm) {
         auto body = [&]() -> JsValue {
             const bool mapping = !map_fn.is_undefined();
             if (mapping && !map_fn.is_function()) js_throw_type_error("Array.fromAsync: the mapper is not a function");
+
+            auto walk = std::make_shared<Walk>();
+            walk->outer = std::make_shared<PromiseData>();
+            walk->map_fn = map_fn;
+            walk->this_arg = this_arg;
+            walk->mapping = mapping;
+            std::weak_ptr<Walk> weak_walk = walk;
+            walk->cont = [subscribe_await, await_value, weak_walk](bool rejected, const JsValue& settled) {
+                auto st = weak_walk.lock();
+                if (!st) return;
+
+                // IfAbruptCloseAsyncIterator (§7.4.16), then the rejection: the
+                // caller's value wins, as close_async_iterator has it for a
+                // throw completion.
+                auto close_and_reject = [&](const JsValue& thrown_value) {
+                    Promise::reject(
+                        st->outer, close_async_iterator(st->iterator, thrown_value, true, await_value));
+                };
+
+                // The iterable loop's tail, shared by an unmapped value and an
+                // awaited mapped result: define it (a throw closes), count it,
+                // and call `next()` again — a throw there does not close. The
+                // k guard from the loop's top travels with the call.
+                auto define_and_step = [&](const JsValue& mapped) {
+                    try {
+                        create_data_property_or_throw(st->made, st->k, mapped);
+                    } catch (const JsThrow& thrown) {
+                        close_and_reject(thrown.value);
+                        return;
+                    }
+                    ++st->k;
+                    // §23.1.3.1's k ≥ 2^53 - 1 abrupt completion also closes.
+                    if (st->k >= 9007199254740991ull) {
+                        close_and_reject(js_make_error(JsErrorKind::TypeError,
+                                                       "Array.fromAsync: iterator produced too many values"));
+                        return;
+                    }
+                    JsValue step_answer;
+                    try {
+                        step_answer = js_call(st->next, st->iterator, {});
+                    } catch (const JsThrow& thrown) {
+                        Promise::reject(st->outer, thrown.value);
+                        return;
+                    }
+                    st->stage = AwaitStep;
+                    subscribe_await(st, step_answer);
+                };
+
+                // The array-like loop's tail: define the element — there is no
+                // iterator to close — and read the next place, or finish.
+                auto define_and_advance = [&](const JsValue& item) {
+                    try {
+                        create_data_property_or_throw(st->made, st->k, item);
+                    } catch (const JsThrow& thrown) {
+                        Promise::reject(st->outer, thrown.value);
+                        return;
+                    }
+                    ++st->k;
+                    if (st->k >= st->length) {
+                        try {
+                            set_length_or_throw(st->made, st->length);
+                        } catch (const JsThrow& thrown) {
+                            Promise::reject(st->outer, thrown.value);
+                            return;
+                        }
+                        Promise::resolve(st->outer, st->made);
+                        return;
+                    }
+                    JsValue element;
+                    try {
+                        element =
+                            st->source.get_property(js_number_to_string(static_cast<double>(st->k)));
+                    } catch (const JsThrow& thrown) {
+                        Promise::reject(st->outer, thrown.value);
+                        return;
+                    }
+                    st->stage = AwaitElement;
+                    subscribe_await(st, element);
+                };
+
+                if (st->array_like) {
+                    // A rejection of an awaited element is the walk's own
+                    // abrupt completion; a throw out of the mapper's call is
+                    // one too. Neither closes: there is no iterator.
+                    if (rejected) {
+                        Promise::reject(st->outer, settled);
+                        return;
+                    }
+                    if (st->stage == AwaitArrayMapped) {
+                        define_and_advance(settled);
+                        return;
+                    }
+                    if (st->mapping) {
+                        JsValue call_result;
+                        try {
+                            call_result = st->map_fn.call_with_this(
+                                st->this_arg,
+                                {settled, JsValue::make_number(static_cast<double>(st->k))});
+                        } catch (const JsThrow& thrown) {
+                            Promise::reject(st->outer, thrown.value);
+                            return;
+                        }
+                        st->stage = AwaitArrayMapped;
+                        subscribe_await(st, call_result);
+                        return;
+                    }
+                    define_and_advance(settled);
+                    return;
+                }
+
+                if (st->stage == AwaitMapped) {
+                    // The mapper-result await: a rejection closes.
+                    if (rejected) {
+                        close_and_reject(settled);
+                        return;
+                    }
+                    define_and_step(settled);
+                    return;
+                }
+
+                // The step's own failures: no close.
+                if (rejected) {
+                    Promise::reject(st->outer, settled);
+                    return;
+                }
+                if (!settled.is_object_like()) {
+                    Promise::reject(st->outer,
+                                    js_make_error(JsErrorKind::TypeError,
+                                                  "Array.fromAsync: next() did not answer an object"));
+                    return;
+                }
+                JsValue done_value;
+                try {
+                    done_value = settled.get_property("done");
+                } catch (const JsThrow& thrown) {
+                    Promise::reject(st->outer, thrown.value);
+                    return;
+                }
+                if (done_value.is_truthy()) {
+                    try {
+                        set_length_or_throw(st->made, st->k);
+                    } catch (const JsThrow& thrown) {
+                        Promise::reject(st->outer, thrown.value);
+                        return;
+                    }
+                    Promise::resolve(st->outer, st->made);
+                    return;
+                }
+                JsValue value;
+                try {
+                    value = settled.get_property("value");
+                } catch (const JsThrow& thrown) {
+                    Promise::reject(st->outer, thrown.value);
+                    return;
+                }
+                if (st->mapping) {
+                    // Step 6.i.i: the mapper's call. A throw closes.
+                    JsValue call_result;
+                    try {
+                        call_result = st->map_fn.call_with_this(
+                            st->this_arg, {value, JsValue::make_number(static_cast<double>(st->k))});
+                    } catch (const JsThrow& thrown) {
+                        close_and_reject(thrown.value);
+                        return;
+                    }
+                    // Step 6.i.iii: its result, awaited. A rejection closes.
+                    st->stage = AwaitMapped;
+                    subscribe_await(st, call_result);
+                    return;
+                }
+                define_and_step(value);
+            };
 
             auto make_result = [&](size_t length) {
                 if (!constructible) {
@@ -1268,88 +1690,29 @@ void install_array_builtins(JsIntrinsics& realm) {
                 return made;
             };
 
-            // §23.1.3.1 steps 5.g.vi-viii: the value is awaited, the mapper is
-            // called on what it settled to, and the mapper's result is awaited
-            // in turn — the method is asynchronous all the way down.
-            auto take = [&](const JsValue& value, size_t index) -> JsValue {
-                if (!mapping) return value;
-                return await_value(map_fn.call_with_this(
-                    this_arg, {value, JsValue::make_number(static_cast<double>(index))}));
-            };
-
-            // IfAbruptCloseAsyncIterator (§7.4.16): AsyncIteratorClose runs
-            // before the abrupt completion leaves the walk. Its caller's throw
-            // wins even when that value is `undefined`; the separate completion
-            // kind passed below keeps that case distinct from normal completion.
-            auto close_or_throw = [&](const JsValue& iterator, const JsValue& thrown) {
-                js_throw(close_async_iterator(iterator, thrown, true, await_value));
-            };
-
-            // §23.1.3.1 steps 5.g: both sources now use one async Iterator
-            // Record. `next` was captured once before constructing the result,
-            // as GetIteratorFromMethod requires; it used to be read per step.
-            // The sync source is first adapted by CreateAsyncFromSyncIterator,
-            // so its next/return methods and awaited `value` have the exact
-            // async-from-sync behavior too.
-            //
-            // Close only at the spec's IfAbruptCloseAsyncIterator sites: mapper
-            // call, mapper-result await, CreateDataPropertyOrThrow, and the
-            // safe-integer guard. The source-step `?` operations do not close.
-            auto walk = [&](const JsValue& iterator, const JsValue& next,
-                            const JsValue& made) -> JsValue {
-                size_t k = 0;
-                while (true) {
-                    // §23.1.3.1's k ≥ 2^53 - 1 abrupt completion also closes.
-                    if (k >= 9007199254740991ull) {
-                        close_or_throw(iterator, js_make_error(
-                            JsErrorKind::TypeError, "Array.fromAsync: iterator produced too many values"));
-                    }
-                    // The step's own failures: no close.
-                    JsValue step = await_value(js_call(next, iterator, {}));
-                    if (!step.is_object_like()) {
-                        js_throw_type_error("Array.fromAsync: next() did not answer an object");
-                    }
-                    if (step.get_property("done").is_truthy()) break;
-                    JsValue value = step.get_property("value");
-                    JsValue mapped = value;
-                    if (mapping) {
-                        // Step 6.i.i: the mapper's call. A throw closes.
-                        try {
-                            mapped = map_fn.call_with_this(
-                                this_arg, {value, JsValue::make_number(static_cast<double>(k))});
-                        } catch (const JsThrow& thrown) {
-                            close_or_throw(iterator, thrown.value);
-                        }
-                        // Step 6.i.iii: its result, awaited. A rejection closes.
-                        try {
-                            mapped = await_value(mapped);
-                        } catch (const JsThrow& thrown) {
-                            close_or_throw(iterator, thrown.value);
-                        }
-                    }
-                    // Step 6.i.iv closes on a failed definition whether or not
-                    // a mapper was supplied.
-                    try {
-                        create_data_property_or_throw(made, k, mapped);
-                    } catch (const JsThrow& thrown) {
-                        close_or_throw(iterator, thrown.value);
-                    }
-                    ++k;
-                }
-                set_length_or_throw(made, k);
-                return made;
-            };
-            JsValue async_method;
             // §23.1.3.1 step 4: the async iterator first, and only a source
-            // without one is read as a sync iterable.
+            // without one is read as a sync iterable. `next` was captured once
+            // before constructing the result, as GetIteratorFromMethod
+            // requires; the sync source is adapted by
+            // CreateAsyncFromSyncIterator, so its next/return methods and
+            // awaited `value` have the exact async-from-sync behavior too. The
+            // first `next()` call is the prefix's last synchronous act.
+            JsValue async_method;
             if (get_method(source, kAsyncIteratorKey, async_method)) {
                 JsValue iterator = js_call(async_method, source, {});
                 if (!iterator.is_object_like()) {
                     js_throw_type_error("Array.fromAsync: the async iterator method did not return an object");
                 }
                 JsValue next = iterator.get_property("next");
-                JsValue made = make_result(static_cast<size_t>(-1));
-                return walk(iterator, next, made);
+                if (next.is_nullish() || !next.is_function()) {
+                    js_throw_type_error("Array.fromAsync: the async iterator has no next method");
+                }
+                walk->iterator = iterator;
+                walk->next = next;
+                walk->made = make_result(static_cast<size_t>(-1));
+                walk->stage = AwaitStep;
+                subscribe_await(walk, js_call(next, iterator, {}));
+                return Promise::create_promise_instance(walk->outer);
             }
 
             JsValue method;
@@ -1360,32 +1723,41 @@ void install_array_builtins(JsIntrinsics& realm) {
                 }
                 JsValue iterator = js_create_async_from_sync_iterator(sync_iterator);
                 JsValue next = iterator.get_property("next");
-                JsValue made = make_result(static_cast<size_t>(-1));
-                return walk(iterator, next, made);
+                walk->iterator = iterator;
+                walk->next = next;
+                walk->made = make_result(static_cast<size_t>(-1));
+                walk->stage = AwaitStep;
+                subscribe_await(walk, js_call(next, iterator, {}));
+                return Promise::create_promise_instance(walk->outer);
             }
 
             // §23.1.3.1 steps 6-7: the array-like path. `length` is read once,
-            // and the places are awaited one at a time.
+            // the first element is read with it, and the places are awaited
+            // one at a time after that.
             if (source.is_nullish()) {
                 js_throw_type_error("Array.fromAsync: the source is not iterable and is null or undefined");
             }
             const size_t length = static_cast<size_t>(to_length(source.get_property("length")));
             array_result_length(length, "fromAsync");
-            JsValue made = make_result(length);
-            for (size_t k = 0; k < length; ++k) {
-                const JsValue item =
-                    take(await_value(source.get_property(js_number_to_string(static_cast<double>(k)))), k);
-                create_data_property_or_throw(made, k, item);
+            walk->made = make_result(length);
+            walk->array_like = true;
+            walk->length = length;
+            walk->source = source;
+            if (length == 0) {
+                set_length_or_throw(walk->made, 0);
+                Promise::resolve(walk->outer, walk->made);
+                return Promise::create_promise_instance(walk->outer);
             }
-            set_length_or_throw(made, length);
-            return made;
+            walk->stage = AwaitElement;
+            subscribe_await(walk, source.get_property(js_number_to_string(0.0)));
+            return Promise::create_promise_instance(walk->outer);
         };
 
-        // Every failure inside the work is the promise's *rejection*, as
-        // §23.1.3.1's reject-capability has it; only a `this` that is not a
-        // constructor throws out of the call, which step 2 does.
+        // Every failure inside the synchronous prefix is the promise's
+        // *rejection*, as §23.1.3.1's reject-capability has it; the walk's
+        // continuations settle the outer promise themselves.
         try {
-            return Promise::make_resolved(body());
+            return body();
         } catch (const JsThrow& thrown) {
             return Promise::make_rejected(thrown.value);
         }
@@ -1403,24 +1775,41 @@ void install_array_builtins(JsIntrinsics& realm) {
                 9007199254740991.0) {
                 js_throw_type_error("Invalid array length");
             }
+            // A frozen array is not extensible, and V8 asks that before the
+            // length: `push` on `Object.freeze([1])` says "Cannot add property
+            // 1, object is not extensible", not anything about `length` (Node
+            // v22.22.3, finding 1073). A frozen array never takes the dense
+            // path, so this is the branch that answers for it.
+            if (!args.empty() && array.object_val && array.object_val->frozen) {
+                js_throw_type_error(array.set_failure_message(
+                    array, std::to_string(length), JsValue::SetFailure::NotExtensible));
+            }
             for (size_t i = 0; i < args.size(); ++i) {
                 set_place_or_throw(array, length + i, args[i]);
             }
             set_length_or_throw(array, length + args.size());
             return JsValue::make_number(static_cast<double>(length + args.size()));
         }
-        if (array.object_val->frozen) js_throw_type_error("Cannot add property, object is not extensible");
+        // A frozen array is not extensible, and V8 asks that first: `push` on
+        // `Object.freeze([1])` says "Cannot add property 1, object is not
+        // extensible", not anything about `length` (Node v22.22.3, finding
+        // 1073).
+        if (array.object_val->frozen) {
+            js_throw_type_error(array.set_failure_message(array, std::to_string(array.object_val->array_elements.size()),
+                                                          JsValue::SetFailure::NotExtensible));
+        }
         // The elements go in at the end and the length follows them, so an
         // array whose length cannot be raised takes nothing: `push` on a
-        // frozen length with places to add is the TypeError of the Set that
+        // read-only length with places to add is the TypeError of the Set that
         // `length` refuses (finding 253).
         if (!args.empty() && read_only_own(array, "length")) {
-            js_throw_type_error("Cannot assign to read only property 'length' of object");
+            js_throw_type_error(array.set_failure_message(array, "length", JsValue::SetFailure::ReadOnlyLength));
         }
         auto& elements = elements_of(array);
         const size_t start = elements.size();
         elements.insert(elements.end(), args.begin(), args.end());
         for (size_t i = start; i < elements.size(); ++i) array.clear_array_hole(i);
+        leave_length_as_element_count(array);
         return JsValue::make_number(static_cast<double>(elements.size()));
     });
     js_define_method(ap, "pop", 0, [](Args) {
@@ -1446,6 +1835,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         if (!array.is_array_hole(last_index)) {
             JsValue last = std::move(elements.back());
             elements.pop_back();
+            leave_length_as_element_count(array);
             return last;
         }
         JsValue last = js_array_get(array, last_index);
@@ -1462,6 +1852,7 @@ void install_array_builtins(JsIntrinsics& realm) {
                 }
             }
             elements.pop_back();
+            leave_length_as_element_count(array);
         }
         return last;
     });
@@ -1474,6 +1865,23 @@ void install_array_builtins(JsIntrinsics& realm) {
                 return JsValue::make_undefined();
             }
             const JsValue first = get_place(array, 0);
+            std::vector<size_t> places;
+            if (few_places(array, length, places)) {
+                // §23.1.3.22 steps 4-5: for k = 1 to len - 1, a place that is
+                // there moves down one and a place that is not there deletes
+                // the one below it. Only the iterations at a place, or
+                // directly above one, do anything; the rest read a place that
+                // is not there and delete one that is not there.
+                walk_effective_steps(places, 1, length, 0, -1, true, [&](size_t k) {
+                    if (has_place(array, k)) set_place_or_throw(array, k - 1, get_place(array, k));
+                    else delete_place_or_throw(array, k - 1);
+                });
+                // Step 6 deletes the last place, which the loop never reached
+                // when it was there and which nothing wrote when it was not.
+                if (!places.empty() && places.back() == length - 1) delete_place_or_throw(array, length - 1);
+                set_length_or_throw(array, length - 1);
+                return first;
+            }
             for (size_t k = 1; k < length; ++k) {
                 if (has_place(array, k)) set_place_or_throw(array, k - 1, get_place(array, k));
                 else delete_place_or_throw(array, k - 1);
@@ -1489,6 +1897,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         if (elements.empty()) return first;       // a getter emptied the array
         elements.erase(elements.begin());
         if (array.object_val->array_holes) array.object_val->array_holes->shift(0, -1);
+        leave_length_as_element_count(array);
         return first;
     });
     js_define_method(ap, "unshift", 1, [](Args args) {
@@ -1499,13 +1908,30 @@ void install_array_builtins(JsIntrinsics& realm) {
                 js_throw_type_error("Invalid array length");
             }
             if (!args.empty()) {
-                for (size_t k = length; k > 0; --k) {
-                    const size_t from = k - 1;
-                    const size_t to = from + args.size();
-                    if (has_place(array, from)) {
-                        set_place_or_throw(array, to, get_place(array, from));
-                    } else {
-                        delete_place_or_throw(array, to);
+                const std::ptrdiff_t count = static_cast<std::ptrdiff_t>(args.size());
+                std::vector<size_t> places;
+                if (few_places(array, length, places)) {
+                    // §23.1.3.32 step 5: for k = len down to 1, the place
+                    // k - 1 moves up by the number of items, and a place that
+                    // is not there deletes the one that far above it. Only the
+                    // iterations at a place, or that far below one, do
+                    // anything; the rest read and delete places that are not
+                    // there.
+                    walk_effective_steps(places, 1, length + 1, -1, count - 1, false, [&](size_t k) {
+                        const size_t from = k - 1;
+                        const size_t to = from + args.size();
+                        if (has_place(array, from)) set_place_or_throw(array, to, get_place(array, from));
+                        else delete_place_or_throw(array, to);
+                    });
+                } else {
+                    for (size_t k = length; k > 0; --k) {
+                        const size_t from = k - 1;
+                        const size_t to = from + args.size();
+                        if (has_place(array, from)) {
+                            set_place_or_throw(array, to, get_place(array, from));
+                        } else {
+                            delete_place_or_throw(array, to);
+                        }
                     }
                 }
                 for (size_t i = 0; i < args.size(); ++i) {
@@ -1519,7 +1945,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         // length cannot grow takes nothing, for the same reason `push` does
         // (finding 253).
         if (!args.empty() && read_only_own(array, "length")) {
-            js_throw_type_error("Cannot assign to read only property 'length' of object");
+            js_throw_type_error(array.set_failure_message(array, "length", JsValue::SetFailure::ReadOnlyLength));
         }
         auto& elements = elements_of(array);
         if (array.object_val->array_holes) {
@@ -1527,6 +1953,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         }
         elements.insert(elements.begin(), args.begin(), args.end());
         for (size_t i = 0; i < args.size(); ++i) array.clear_array_hole(i);
+        leave_length_as_element_count(array);
         return JsValue::make_number(static_cast<double>(elements.size()));
     });
 
@@ -1597,31 +2024,84 @@ void install_array_builtins(JsIntrinsics& realm) {
             // ArraySpeciesCreate(O, actualDeleteCount), before the places move
             // (§23.1.3.31 step 14).
             JsValue removed = array_species_create(array, dropped, "splice");
-            for (size_t i = 0; i < dropped; ++i) {
-                // The array `splice` returns is built, not moved: §23.1.3.31
-                // step 20.b calls CreateDataPropertyOrThrow on it, so a place
-                // the chain answers for cannot swallow the value
-                // (finding 269).
-                if (has_place(array, start + i)) create_data_property_or_throw(removed, i, get_place(array, start + i));
+            // The species constructor is script and may have changed the
+            // array, so what the loops below may skip is asked here, after it.
+            // Filling `removed` runs nothing, so the places taken now are the
+            // places the loops see.
+            std::vector<size_t> places;
+            const bool bounded = plain_array(removed) && few_places(array, length, places);
+            if (bounded) {
+                for (size_t place : places) {
+                    if (place < start) continue;
+                    if (place >= start + dropped) break;
+                    create_data_property_or_throw(removed, place - start, get_place(array, place));
+                }
+            } else {
+                for (size_t i = 0; i < dropped; ++i) {
+                    // The array `splice` returns is built, not moved: §23.1.3.31
+                    // step 20.b calls CreateDataPropertyOrThrow on it, so a place
+                    // the chain answers for cannot swallow the value
+                    // (finding 269).
+                    if (has_place(array, start + i)) create_data_property_or_throw(removed, i, get_place(array, start + i));
+                }
             }
             set_length_or_throw(removed, dropped);
             if (inserted < dropped) {
-                for (size_t k = start; k < length - dropped; ++k) {
-                    if (has_place(array, k + dropped)) {
-                        set_place_or_throw(array, k + inserted, get_place(array, k + dropped));
-                    } else {
-                        delete_place_or_throw(array, k + inserted);
+                if (bounded) {
+                    // Steps 16-17: for k = start to len - actualDeleteCount - 1,
+                    // the place k + dropped moves down to k + inserted, and a
+                    // place that is not there deletes the one it lands on. Only
+                    // the iterations at a place, or directly above one, do
+                    // anything. Step 18 then deletes the places from
+                    // len - dropped + inserted up, which the first loop left
+                    // alone: they are the places that were there.
+                    walk_effective_steps(places, start, length - dropped,
+                                         static_cast<std::ptrdiff_t>(dropped),
+                                         static_cast<std::ptrdiff_t>(inserted), true, [&](size_t k) {
+                        if (has_place(array, k + dropped)) {
+                            set_place_or_throw(array, k + inserted, get_place(array, k + dropped));
+                        } else {
+                            delete_place_or_throw(array, k + inserted);
+                        }
+                    });
+                    for (size_t i = places.size(); i > 0; --i) {
+                        if (places[i - 1] < length - dropped + inserted) break;
+                        delete_place_or_throw(array, places[i - 1]);
+                    }
+                } else {
+                    for (size_t k = start; k < length - dropped; ++k) {
+                        if (has_place(array, k + dropped)) {
+                            set_place_or_throw(array, k + inserted, get_place(array, k + dropped));
+                        } else {
+                            delete_place_or_throw(array, k + inserted);
+                        }
+                    }
+                    for (size_t k = length; k > length - dropped + inserted; --k) {
+                        delete_place_or_throw(array, k - 1);
                     }
                 }
-                for (size_t k = length; k > length - dropped + inserted; --k) {
-                    delete_place_or_throw(array, k - 1);
-                }
             } else if (inserted > dropped) {
-                for (size_t k = length - dropped; k > start; --k) {
-                    if (has_place(array, k + dropped - 1)) {
-                        set_place_or_throw(array, k + inserted - 1, get_place(array, k + dropped - 1));
-                    } else {
-                        delete_place_or_throw(array, k + inserted - 1);
+                if (bounded) {
+                    // Steps 19-20: for k = len - actualDeleteCount down to
+                    // start + 1, the place k + dropped - 1 moves up to
+                    // k + inserted - 1, and a place that is not there deletes
+                    // the one it lands on.
+                    walk_effective_steps(places, start + 1, length - dropped + 1,
+                                         static_cast<std::ptrdiff_t>(dropped) - 1,
+                                         static_cast<std::ptrdiff_t>(inserted) - 1, false, [&](size_t k) {
+                        if (has_place(array, k + dropped - 1)) {
+                            set_place_or_throw(array, k + inserted - 1, get_place(array, k + dropped - 1));
+                        } else {
+                            delete_place_or_throw(array, k + inserted - 1);
+                        }
+                    });
+                } else {
+                    for (size_t k = length - dropped; k > start; --k) {
+                        if (has_place(array, k + dropped - 1)) {
+                            set_place_or_throw(array, k + inserted - 1, get_place(array, k + dropped - 1));
+                        } else {
+                            delete_place_or_throw(array, k + inserted - 1);
+                        }
                     }
                 }
             }
@@ -1633,15 +2113,32 @@ void install_array_builtins(JsIntrinsics& realm) {
         std::vector<bool> removed_holes;
         {
             for (size_t i = 0; i < dropped; ++i) removed_holes.push_back(array.is_array_hole(start + i));
-            const std::ptrdiff_t delta = static_cast<std::ptrdiff_t>(args.size() - 2) -
-                                         static_cast<std::ptrdiff_t>(dropped);
-            if (array.object_val->array_holes && delta != 0) {
-                array.object_val->array_holes->shift(start, delta);
-            }
+            // The holes of the removed places are dropped first, and only then do
+            // the holes at and after the removed range shift — by `delta`, the
+            // places inserted minus the places dropped. Shifting from `start`
+            // instead carries a removed place's hole out of the range that is
+            // then cleared and lands it on an inserted item (growing), or brings
+            // a hole from above down into the cleared range where the clear then
+            // erases it (shrinking). The clear has to come first so the shifted
+            // hole lands on a place that is meant to be a hole, not on one the
+            // clear has already dropped.
             for (size_t i = start; i < start + dropped; ++i) array.clear_array_hole(i);
+            const std::ptrdiff_t delta = static_cast<std::ptrdiff_t>(args.size() - 2) -
+                                        static_cast<std::ptrdiff_t>(dropped);
+            if (array.object_val->array_holes && delta != 0) {
+                array.object_val->array_holes->shift(start + dropped, delta);
+            }
         }
         JsValue result = array_species_create(array, removed_holes.size(), "splice");
-        return fill_species_result(result, splice_impl(elements_of(array), args), removed_holes);
+        const JsValue spliced = fill_species_result(result, splice_impl(elements_of(array), args), removed_holes);
+        // The receiver's length follows the places it now holds: `length` minus
+        // the places dropped plus the places inserted — the same write the
+        // standard's form makes. Without it an array whose length is its element
+        // count is right by accident, and one whose length is its own entry
+        // (since Phase 288) keeps the old one, so a later `push` writes over a
+        // place `splice` made and the length never catches up with the vector.
+        set_length_or_throw(array, length - dropped + inserted);
+        return spliced;
     });
     js_define_method(ap, "toSpliced", 2, [](Args args) {
         // The length, then where to start and how many to drop, then the
@@ -1684,10 +2181,22 @@ void install_array_builtins(JsIntrinsics& realm) {
         // the drop, the inserted places, and what follows. A place the source
         // does not have is read as `undefined` and written as own.
         std::vector<JsValue> copy(length - dropped + inserted, JsValue::make_undefined());
-        size_t index = 0;
-        for (size_t k = 0; k < start; ++k, ++index) copy[index] = get_place(source, k);
-        for (size_t i = 0; i < inserted; ++i) copy[index++] = args[i + 2];
-        for (size_t k = start + dropped; k < length; ++k, ++index) copy[index] = get_place(source, k);
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // Every place of the answer is still written, but only the places
+            // the source has are read, in the standard's order. Dropping most
+            // of a huge length then costs what is left, not what was dropped.
+            for (size_t place : places) {
+                if (place < start) copy[place] = get_place(source, place);
+                else if (place >= start + dropped) copy[place - dropped + inserted] = get_place(source, place);
+            }
+            for (size_t i = 0; i < inserted; ++i) copy[start + i] = args[i + 2];
+        } else {
+            size_t index = 0;
+            for (size_t k = 0; k < start; ++k, ++index) copy[index] = get_place(source, k);
+            for (size_t i = 0; i < inserted; ++i) copy[index++] = args[i + 2];
+            for (size_t k = start + dropped; k < length; ++k, ++index) copy[index] = get_place(source, k);
+        }
         return JsValue::make_array(copy);
     });
     js_define_method(ap, "concat", 1, [](Args args) {
@@ -1811,7 +2320,8 @@ void install_array_builtins(JsIntrinsics& realm) {
             // because a place can be an accessor, an index the object does not
             // have, or an index only its prototype has.
             const size_t length = length_of(array);
-            for (size_t lower = 0; lower < length / 2; ++lower) {
+            const size_t half = length / 2;
+            auto swap_pair = [&](size_t lower) {
                 const size_t upper = length - 1 - lower;
                 // Asked and read one place at a time, in the standard's
                 // order: reading the lower one can run a getter that changes
@@ -1826,7 +2336,25 @@ void install_array_builtins(JsIntrinsics& realm) {
                 else delete_place_or_throw(array, lower);
                 if (lower_exists) set_place_or_throw(array, upper, lower_value);
                 else delete_place_or_throw(array, upper);
+            };
+            std::vector<size_t> places;
+            if (few_places(array, length, places)) {
+                // §23.1.3.27 step 4: for lower = 0 to middle - 1, the two
+                // places are exchanged. A pair whose two places are both
+                // absent is exchanged with nothing, so the pairs that do
+                // something are the ones a place is in: lower itself, or
+                // upper = length - 1 - lower.
+                std::vector<size_t> lowers;
+                for (size_t place : places) {
+                    if (place < half) lowers.push_back(place);
+                    if (length - 1 - place < half) lowers.push_back(length - 1 - place);
+                }
+                std::sort(lowers.begin(), lowers.end());
+                lowers.erase(std::unique(lowers.begin(), lowers.end()), lowers.end());
+                for (size_t lower : lowers) swap_pair(lower);
+                return array;
             }
+            for (size_t lower = 0; lower < half; ++lower) swap_pair(lower);
             return array;
         }
         std::reverse(elements_of(array).begin(), elements_of(array).end());
@@ -1857,7 +2385,19 @@ void install_array_builtins(JsIntrinsics& realm) {
         const size_t length = length_of(source);
         if (length > 4294967295u) js_throw_range_error("Invalid array length");
         std::vector<JsValue> copy(length, JsValue::make_undefined());
-        for (size_t k = 0; k < length; ++k) copy[k] = get_place(source, length - 1 - k);
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // The answer has a place for every index, so it costs what the
+            // length costs; but only the places the source has are read, in
+            // the standard's order, which is from the last one down. A place
+            // that is not there reads as the `undefined` the answer was made
+            // with.
+            for (size_t i = places.size(); i > 0; --i) {
+                copy[length - 1 - places[i - 1]] = get_place(source, places[i - 1]);
+            }
+        } else {
+            for (size_t k = 0; k < length; ++k) copy[k] = get_place(source, length - 1 - k);
+        }
         return JsValue::make_array(copy);
     });
     js_define_method(ap, "sort", 1, [](Args args) {
@@ -1872,13 +2412,30 @@ void install_array_builtins(JsIntrinsics& realm) {
             // are deleted, so a hole stays at the end.
             const size_t length = length_of(array);
             std::vector<JsValue> items;
-            for (size_t k = 0; k < length; ++k) {
-                if (has_place(array, k)) items.push_back(get_place(array, k));
+            std::vector<size_t> places;
+            const bool bounded = few_places(array, length, places);
+            if (bounded) {
+                // The places that are there are the ones read, in order.
+                for (size_t place : places) items.push_back(get_place(array, place));
+            } else {
+                for (size_t k = 0; k < length; ++k) {
+                    if (has_place(array, k)) items.push_back(get_place(array, k));
+                }
             }
             std::vector<bool> holes(items.size(), false);
             sort_values(items, holes, comparator);
             for (size_t i = 0; i < items.size(); ++i) set_place_or_throw(array, i, items[i]);
-            for (size_t i = items.size(); i < length; ++i) delete_place_or_throw(array, i);
+            // The comparator is script, and so is a `toString` the default
+            // order asks for: either may have put places anywhere, so the
+            // places that are there now are the ones the trailing deletes find.
+            std::vector<size_t> after;
+            if (bounded && few_places(array, length, after)) {
+                for (size_t place : after) {
+                    if (place >= items.size()) delete_place_or_throw(array, place);
+                }
+            } else {
+                for (size_t i = items.size(); i < length; ++i) delete_place_or_throw(array, i);
+            }
             return array;
         }
         // Sort a copy: the comparator is script and may touch the array.
@@ -1911,8 +2468,15 @@ void install_array_builtins(JsIntrinsics& realm) {
         const size_t length = length_of(source);
         if (length > 4294967295u) js_throw_range_error("Invalid array length");
         std::vector<JsValue> items;
-        for (size_t k = 0; k < length; ++k) {
-            if (has_place(source, k)) items.push_back(get_place(source, k));
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // The places that are there are the ones read, in order; the
+            // answer still gets a place for every index below.
+            for (size_t place : places) items.push_back(get_place(source, place));
+        } else {
+            for (size_t k = 0; k < length; ++k) {
+                if (has_place(source, k)) items.push_back(get_place(source, k));
+            }
         }
         std::vector<bool> holes(items.size(), false);
         sort_values(items, holes, comparator);
@@ -1941,9 +2505,20 @@ void install_array_builtins(JsIntrinsics& realm) {
             return JsValue::make_array(copy);
         }
         std::vector<JsValue> copy(length, JsValue::make_undefined());
-        for (size_t k = 0; k < length; ++k) {
-            copy[k] = (k == at) ? js_arg(args, 1) : get_place(source, k);
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // The answer has a place for every index, so it costs what the
+            // length costs; but only the places the source has are read, and
+            // the index that is replaced is not one of them.
+            for (size_t place : places) {
+                if (place != at) copy[place] = get_place(source, place);
+            }
+        } else {
+            for (size_t k = 0; k < length; ++k) {
+                copy[k] = (k == at) ? js_arg(args, 1) : get_place(source, k);
+            }
         }
+        copy[at] = js_arg(args, 1);
         return JsValue::make_array(copy);
     });
     js_define_method(ap, "fill", 1, [](Args args) {
@@ -1959,6 +2534,24 @@ void install_array_builtins(JsIntrinsics& realm) {
             for (size_t i = begin; i < end; ++i) {
                 elements[i] = js_arg(args, 0);
                 array.clear_array_hole(i);       // fill writes every place it covers
+            }
+            return array;
+        }
+        if (end - begin >= kFewSteps && fill_may_write_elements(array)) {
+            // The same writes the loop below makes, without a key for each:
+            // the places it reaches that the vector does not hold yet are
+            // made, the ones before them stay the holes they were, and every
+            // place in the range becomes an element with the value.
+            auto& elements = elements_of(array);
+            const JsValue& value = js_arg(args, 0);
+            const size_t stored = elements.size();
+            if (end > stored) {
+                elements.resize(end, JsValue::make_undefined());
+                for (size_t i = stored; i < begin; ++i) array.set_array_hole(i);
+            }
+            for (size_t i = begin; i < end; ++i) {
+                elements[i] = value;
+                array.clear_array_hole(i);
             }
             return array;
         }
@@ -1980,11 +2573,10 @@ void install_array_builtins(JsIntrinsics& realm) {
             // Overlapping, and the copy runs backwards so it does not read a
             // place it has already written.
             direction = -1;
-            from += count - 1;
-            to += count - 1;
         }
         if (dense_readable(array) && elements_of(array).size() == length) {
             auto& elements = elements_of(array);
+            if (direction < 0) { from += count - 1; to += count - 1; }
             while (count > 0) {
                 elements[to] = elements[from];
                 // Copying a hole leaves a hole at the target (the standard
@@ -1996,6 +2588,23 @@ void install_array_builtins(JsIntrinsics& realm) {
             }
             return array;
         }
+        std::vector<size_t> places;
+        if (count >= kFewSteps && few_places(array, length, places)) {
+            // §23.1.3.4 steps 15-17: the loop is at k, from 0 to count - 1;
+            // its source is from + k and its target to + k, ascending when it
+            // copies forwards and descending when it copies backwards, which
+            // is what keeps it from reading a place it has written. Only the
+            // iterations whose source or whose target is a place do anything:
+            // the rest read a place that is not there and delete one that is
+            // not there.
+            walk_effective_steps(places, 0, count, static_cast<std::ptrdiff_t>(from),
+                                 static_cast<std::ptrdiff_t>(to), direction > 0, [&](size_t k) {
+                if (has_place(array, from + k)) set_place_or_throw(array, to + k, get_place(array, from + k));
+                else delete_place_or_throw(array, to + k);
+            });
+            return array;
+        }
+        if (direction < 0) { from += count - 1; to += count - 1; }
         while (count > 0) {
             if (has_place(array, from)) set_place_or_throw(array, to, get_place(array, from));
             else delete_place_or_throw(array, to);
@@ -2016,13 +2625,30 @@ void install_array_builtins(JsIntrinsics& realm) {
             // are deleted, so a hole stays at the end.
             const size_t length = length_of(array);
             std::vector<JsValue> items;
-            for (size_t k = 0; k < length; ++k) {
-                if (has_place(array, k)) items.push_back(get_place(array, k));
+            std::vector<size_t> places;
+            const bool bounded = few_places(array, length, places);
+            if (bounded) {
+                // The places that are there are the ones read, in order.
+                for (size_t place : places) items.push_back(get_place(array, place));
+            } else {
+                for (size_t k = 0; k < length; ++k) {
+                    if (has_place(array, k)) items.push_back(get_place(array, k));
+                }
             }
             std::vector<bool> holes(items.size(), false);
             sort_values(items, holes, comparator);
             for (size_t i = 0; i < items.size(); ++i) set_place_or_throw(array, i, items[i]);
-            for (size_t i = items.size(); i < length; ++i) delete_place_or_throw(array, i);
+            // The comparator is script, and so is a `toString` the default
+            // order asks for: either may have put places anywhere, so the
+            // places that are there now are the ones the trailing deletes find.
+            std::vector<size_t> after;
+            if (bounded && few_places(array, length, after)) {
+                for (size_t place : after) {
+                    if (place >= items.size()) delete_place_or_throw(array, place);
+                }
+            } else {
+                for (size_t i = items.size(); i < length; ++i) delete_place_or_throw(array, i);
+            }
             return array;
         }
         // Sort a copy: the comparator is script and may touch the array.
@@ -2055,8 +2681,15 @@ void install_array_builtins(JsIntrinsics& realm) {
         const size_t length = length_of(source);
         if (length > 4294967295u) js_throw_range_error("Invalid array length");
         std::vector<JsValue> items;
-        for (size_t k = 0; k < length; ++k) {
-            if (has_place(source, k)) items.push_back(get_place(source, k));
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // The places that are there are the ones read, in order; the
+            // answer still gets a place for every index below.
+            for (size_t place : places) items.push_back(get_place(source, place));
+        } else {
+            for (size_t k = 0; k < length; ++k) {
+                if (has_place(source, k)) items.push_back(get_place(source, k));
+            }
         }
         std::vector<bool> holes(items.size(), false);
         sort_values(items, holes, comparator);
@@ -2085,9 +2718,20 @@ void install_array_builtins(JsIntrinsics& realm) {
             return JsValue::make_array(copy);
         }
         std::vector<JsValue> copy(length, JsValue::make_undefined());
-        for (size_t k = 0; k < length; ++k) {
-            copy[k] = (k == at) ? js_arg(args, 1) : get_place(source, k);
+        std::vector<size_t> places;
+        if (few_places(source, length, places)) {
+            // The answer has a place for every index, so it costs what the
+            // length costs; but only the places the source has are read, and
+            // the index that is replaced is not one of them.
+            for (size_t place : places) {
+                if (place != at) copy[place] = get_place(source, place);
+            }
+        } else {
+            for (size_t k = 0; k < length; ++k) {
+                copy[k] = (k == at) ? js_arg(args, 1) : get_place(source, k);
+            }
         }
+        copy[at] = js_arg(args, 1);
         return JsValue::make_array(copy);
     });
     js_define_method(ap, "fill", 1, [](Args args) {
@@ -2103,6 +2747,24 @@ void install_array_builtins(JsIntrinsics& realm) {
             for (size_t i = begin; i < end; ++i) {
                 elements[i] = js_arg(args, 0);
                 array.clear_array_hole(i);       // fill writes every place it covers
+            }
+            return array;
+        }
+        if (end - begin >= kFewSteps && fill_may_write_elements(array)) {
+            // The same writes the loop below makes, without a key for each:
+            // the places it reaches that the vector does not hold yet are
+            // made, the ones before them stay the holes they were, and every
+            // place in the range becomes an element with the value.
+            auto& elements = elements_of(array);
+            const JsValue& value = js_arg(args, 0);
+            const size_t stored = elements.size();
+            if (end > stored) {
+                elements.resize(end, JsValue::make_undefined());
+                for (size_t i = stored; i < begin; ++i) array.set_array_hole(i);
+            }
+            for (size_t i = begin; i < end; ++i) {
+                elements[i] = value;
+                array.clear_array_hole(i);
             }
             return array;
         }

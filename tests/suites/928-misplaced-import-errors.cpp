@@ -32,7 +32,8 @@ TEST(misplaced_import_reports_a_hierarchy_error) {
     js.eval("var constructed = new CSSStyleSheet(); constructed.insertRule('p{}', 0)");
     assert(js.eval("attempt(constructed, '@import \"x.css\";', 1)").to_string() == "SyntaxError");
     assert(js.eval("constructed.cssRules.length").to_string() == "1");
-    // A legal import in an ordinary sheet is still unsupported, not silently
-    // accepted as a fake rule: loading and CSSImportRule remain separate work.
-    assert(js.eval("attempt(sheet, '@import \"x.css\";', 0)").to_string() == "SyntaxError");
+    // A legal import at the front of an ordinary sheet is taken — Chromium
+    // 158 counts it (Lander's ins page, #1007) — and the rule stands in the
+    // list as itself; loading and CSSImportRule remain separate work.
+    assert(js.eval("attempt(sheet, '@import \"x.css\";', 0)").to_string() == "ok");
 }

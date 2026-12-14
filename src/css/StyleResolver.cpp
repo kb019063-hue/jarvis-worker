@@ -1168,6 +1168,129 @@ bool parse_timing_function(std::string_view val, TimingFunction& out) {
     return false;
 }
 
+bool parse_font_variant_ligatures(std::string_view val, uint8_t& out) {
+    std::string_view trimmed = css_trim_view(val);
+    if (trimmed.empty()) return false;
+    if (ascii_iequals(trimmed, "normal")) {
+        out = FontVariantLigatures::Normal;
+        return true;
+    }
+    if (ascii_iequals(trimmed, "none")) {
+        out = FontVariantLigatures::None;
+        return true;
+    }
+    uint8_t mask = FontVariantLigatures::Normal;
+    bool seen_common = false;
+    bool seen_discretionary = false;
+    bool seen_historical = false;
+    bool seen_contextual = false;
+    std::size_t i = 0;
+    while (i < trimmed.size()) {
+        while (i < trimmed.size() && std::isspace(static_cast<unsigned char>(trimmed[i]))) ++i;
+        if (i >= trimmed.size()) break;
+        std::size_t j = i;
+        while (j < trimmed.size() && !std::isspace(static_cast<unsigned char>(trimmed[j]))) ++j;
+        const std::string_view tok = trimmed.substr(i, j - i);
+        i = j;
+        if (ascii_iequals(tok, "common-ligatures")) {
+            if (seen_common) return false;
+            seen_common = true;
+            mask |= FontVariantLigatures::Common;
+        } else if (ascii_iequals(tok, "no-common-ligatures")) {
+            if (seen_common) return false;
+            seen_common = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Common);
+        } else if (ascii_iequals(tok, "discretionary-ligatures")) {
+            if (seen_discretionary) return false;
+            seen_discretionary = true;
+            mask |= FontVariantLigatures::Discretionary;
+        } else if (ascii_iequals(tok, "no-discretionary-ligatures")) {
+            if (seen_discretionary) return false;
+            seen_discretionary = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Discretionary);
+        } else if (ascii_iequals(tok, "historical-ligatures")) {
+            if (seen_historical) return false;
+            seen_historical = true;
+            mask |= FontVariantLigatures::Historical;
+        } else if (ascii_iequals(tok, "no-historical-ligatures")) {
+            if (seen_historical) return false;
+            seen_historical = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Historical);
+        } else if (ascii_iequals(tok, "contextual")) {
+            if (seen_contextual) return false;
+            seen_contextual = true;
+            mask |= FontVariantLigatures::Contextual;
+        } else if (ascii_iequals(tok, "no-contextual")) {
+            if (seen_contextual) return false;
+            seen_contextual = true;
+            mask &= static_cast<uint8_t>(~FontVariantLigatures::Contextual);
+        } else {
+            return false;
+        }
+    }
+    if (!seen_common && !seen_discretionary && !seen_historical && !seen_contextual) return false;
+    out = mask;
+    return true;
+}
+
+bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uint8_t& out_disable) {
+    std::string_view trimmed = css_trim_view(val);
+    if (trimmed.empty()) return false;
+    if (ascii_iequals(trimmed, "normal")) {
+        out_enable = 0u;
+        out_disable = 0u;
+        return true;
+    }
+    uint8_t en = 0u;
+    uint8_t dis = 0u;
+    std::size_t pos = 0;
+    while (pos < trimmed.size()) {
+        std::size_t comma = trimmed.find(',', pos);
+        if (comma == std::string_view::npos) comma = trimmed.size();
+        std::string_view item = css_trim_view(trimmed.substr(pos, comma - pos));
+        pos = comma + 1u;
+        if (item.empty()) return false;
+        const char q = item.front();
+        if (q != '"' && q != '\'') return false;
+        const std::size_t qend = item.find(q, 1);
+        if (qend == std::string_view::npos) return false;
+        const std::string_view tag = item.substr(1, qend - 1);
+        if (tag.size() != 4u) return false;
+        const std::string_view rest = css_trim_view(item.substr(qend + 1));
+        bool enabled = true;
+        if (!rest.empty()) {
+            if (ascii_iequals(rest, "0") || ascii_iequals(rest, "off")) enabled = false;
+            else if (ascii_iequals(rest, "1") || ascii_iequals(rest, "on")) enabled = true;
+            else {
+                // Any positive integer > 0 enables, negative is invalid.
+                std::size_t idx = 0;
+                while (idx < rest.size() && std::isdigit(static_cast<unsigned char>(rest[idx]))) ++idx;
+                if (idx != rest.size() || rest.empty()) return false;
+                bool all_zero = true;
+                for (char ch : rest) if (ch != '0') { all_zero = false; break; }
+                enabled = !all_zero;
+            }
+        }
+        uint8_t bit = 0u;
+        if (tag == "liga" || tag == "clig") bit = FontVariantLigatures::Common;
+        else if (tag == "calt") bit = FontVariantLigatures::Contextual;
+        else if (tag == "dlig") bit = FontVariantLigatures::Discretionary;
+        else if (tag == "hlig") bit = FontVariantLigatures::Historical;
+        if (bit != 0u) {
+            if (enabled) {
+                en |= bit;
+                dis &= static_cast<uint8_t>(~bit);
+            } else {
+                dis |= bit;
+                en &= static_cast<uint8_t>(~bit);
+            }
+        }
+    }
+    out_enable = en;
+    out_disable = dis;
+    return true;
+}
+
 } // namespace
 
 std::size_t ComputedStyle::hash() const {
@@ -1230,6 +1353,7 @@ std::size_t ComputedStyle::hash() const {
     // `font-kerning` measure to different widths, so they must not share a
     // cached style any more than they may share a cache of measured text.
     hash_combine(h, static_cast<std::size_t>(font_kerning));
+    hash_combine(h, static_cast<std::size_t>(ligature_flags()));
     if (!font_family.empty()) hash_combine(h, std::hash<std::string>{}(font_family));
     hash_combine(h, hash_float(line_height));
     hash_combine(h, hash_float(line_height_number));
@@ -1539,6 +1663,9 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // said it was.
     s.font_style = key->font_style;
     s.font_kerning = key->font_kerning;
+    s.font_variant_ligatures = key->font_variant_ligatures;
+    s.font_feature_lig_enable = key->font_feature_lig_enable;
+    s.font_feature_lig_disable = key->font_feature_lig_disable;
     s.line_height = key->line_height;
     s.line_height_number = key->line_height_number;
     s.text_align = key->text_align;
@@ -3348,6 +3475,14 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
     // repeat and the size keywords (Phase 662). Position/size component pairs
     // in the shorthand stay the row's own item.
     if (prop == "background") {
+        // CSS-wide `inherit` as the whole value is not expanded here: the
+        // cascade copies the parent's group in one place (see the `background`
+        // branch of the declaration reader).
+        {
+            std::string whole(trim(val));
+            for (char& c : whole) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (whole == "inherit") return false;
+        }
         // Layers first (CSS Backgrounds 3 §3.11): a comma piece is one <bg-layer>.
         // The final layer may carry the colour — a colour in a non-final layer
         // makes the whole declaration invalid. The repeat, size and box
@@ -3640,6 +3775,69 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         // kerns again, which is what the specification says and not what
         // inheritance would do if the shorthand were only a bag of longhands.
         out.emplace_back("font-kerning", "auto");
+        out.emplace_back("font-variant-ligatures", "normal");
+        return true;
+    }
+
+    if (prop == "font-variant") {
+        std::string lowered;
+        for (char c : trim(val)) {
+            lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+        if (lowered == "none") {
+            out.emplace_back("font-variant-ligatures", "none");
+            return true;
+        }
+        if (lowered == "normal") {
+            out.emplace_back("font-variant-ligatures", "normal");
+            return true;
+        }
+        std::string lig_tokens;
+        bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
+        const auto tokens = split_tokens(lowered);
+        if (tokens.empty()) return false;
+        for (const auto& tok : tokens) {
+            if (tok == "common-ligatures" || tok == "no-common-ligatures") {
+                if (seen_common) return false;
+                seen_common = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "discretionary-ligatures" || tok == "no-discretionary-ligatures") {
+                if (seen_disc) return false;
+                seen_disc = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "historical-ligatures" || tok == "no-historical-ligatures") {
+                if (seen_hist) return false;
+                seen_hist = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "contextual" || tok == "no-contextual") {
+                if (seen_ctx) return false;
+                seen_ctx = true;
+                if (!lig_tokens.empty()) lig_tokens += ' ';
+                lig_tokens += tok;
+            } else if (tok == "normal" || tok == "none") {
+                return false;
+            } else if (tok == "small-caps" || tok == "all-small-caps" || tok == "petite-caps" ||
+                       tok == "all-petite-caps" || tok == "unicase" || tok == "titling-caps" ||
+                       tok == "historical-forms" || tok == "lining-nums" || tok == "oldstyle-nums" ||
+                       tok == "proportional-nums" || tok == "tabular-nums" ||
+                       tok == "diagonal-fractions" || tok == "stacked-fractions" ||
+                       tok == "ordinal" || tok == "slashed-zero" || tok == "jis78" ||
+                       tok == "jis83" || tok == "jis90" || tok == "jis04" ||
+                       tok == "simplified" || tok == "traditional" || tok == "full-width" ||
+                       tok == "proportional-width" || tok == "ruby" || tok == "sub" ||
+                       tok == "super" || tok == "text" || tok == "emoji" || tok == "unicode" ||
+                       tok.rfind("stylistic(", 0) == 0 || tok.rfind("styleset(", 0) == 0 ||
+                       tok.rfind("character-variant(", 0) == 0 || tok.rfind("swash(", 0) == 0 ||
+                       tok.rfind("ornaments(", 0) == 0 || tok.rfind("annotation(", 0) == 0) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        out.emplace_back("font-variant-ligatures", lig_tokens.empty() ? "normal" : lig_tokens);
         return true;
     }
 
@@ -4159,7 +4357,7 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "outline-width", "outline-style", "outline-color", "outline-offset",
         "box-shadow",
         "color", "font-family", "font-size", "font-weight", "font-style",
-        "font-kerning", "font-variant", "font-stretch", "font-feature-settings",
+        "font-kerning", "font-variant", "font-variant-ligatures", "font-stretch", "font-feature-settings",
         "line-height", "letter-spacing", "word-spacing", "text-align",
         "text-align-last", "text-decoration-line", "text-decoration-color",
         "text-decoration-style", "text-decoration-thickness",
@@ -4752,6 +4950,26 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.color = parsed;
             }
         }
+    } else if (prop == "background" && val_lower == "inherit") {
+        // The whole shorthand inherits: each group the shorthand sets takes the
+        // parent's value (CSS Cascade 4 §7.3). The colour is the parent's
+        // resolved colour: a parent colour that depends on `currentcolor` is
+        // resolved in the parent here, a gap no reftest measures.
+        if (background_inherit_parent()) {
+            const ComputedStyle& parent = *background_inherit_parent();
+            style.background_color = parent.background_color;
+            style.has_background_image = parent.has_background_image;
+            style.background_layers = parent.background_layers;
+            style.background_image_layers = parent.background_image_layers;
+            style.background_repeat_layers = parent.background_repeat_layers;
+            style.background_repeat_axes_layers = parent.background_repeat_axes_layers;
+            style.background_attachment_layers = parent.background_attachment_layers;
+            style.background_position_x_layers = parent.background_position_x_layers;
+            style.background_position_y_layers = parent.background_position_y_layers;
+            style.background_size_layers = parent.background_size_layers;
+            style.background_origin_layers = parent.background_origin_layers;
+            style.background_clip_layers = parent.background_clip_layers;
+        }
     } else if (prop == "background-color" || prop == "background") {
         // The `background` shorthand never reaches here as one value: the
         // shorthand expander above has already split it into these longhands.
@@ -4767,7 +4985,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial" || val_lower == "unset" || is_revert_value(val_lower)) {
             style.background_color = Color(0, 0, 0, 0);
         } else if (val_lower == "inherit") {
-            // Nothing to do: the inherited copy is already in `style`.
+            // Nothing to do: the inherited copy is already in `style`. An
+            // explicit copy of the resolved colour is wrong here: a parent's
+            // `currentcolor` is inherited as the keyword, and resolves in the child.
         } else {
             Color parsed;
             if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
@@ -4786,7 +5006,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.has_background_image = false;
             style.background_layers.assign(1, BackgroundImageLayer{});
             style.background_image_layers = 1;
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            if (background_inherit_parent()) {
+                style.has_background_image = background_inherit_parent()->has_background_image;
+                style.background_layers = background_inherit_parent()->background_layers;
+                style.background_image_layers = background_inherit_parent()->background_image_layers;
+            }
+        } else {
             // The pieces split from the value as written: a data URI's base64
             // payload is case-sensitive, so lowercasing the whole piece would
             // corrupt it (the keywords are matched on a lowered copy).
@@ -4839,7 +5065,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_repeat_layers.assign(1, BackgroundRepeat::Repeat);
             style.background_repeat_axes_layers.assign(1, BackgroundRepeatAxes{});
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            if (background_inherit_parent()) {
+                style.background_repeat_layers = background_inherit_parent()->background_repeat_layers;
+                style.background_repeat_axes_layers = background_inherit_parent()->background_repeat_axes_layers;
+            }
+        } else {
             bool valid = true;
             std::vector<BackgroundRepeat> layers;
             std::vector<BackgroundRepeatAxes> axes_layers;
@@ -4871,7 +5102,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // count, and an entry the grammar refuses drops the whole declaration.
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_attachment_layers.assign(1, BackgroundAttachment::Scroll);
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            if (background_inherit_parent()) style.background_attachment_layers = background_inherit_parent()->background_attachment_layers;
+        } else {
             bool valid = true;
             std::vector<BackgroundAttachment> layers;
             for (const auto& item : split_top_level_commas(val_lower)) {
@@ -4888,7 +5121,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_origin_layers = {BackgroundOrigin::PaddingBox};
         } else if (val_lower == "inherit") {
-            if (m_inherit_parent) style.background_origin_layers = m_inherit_parent->background_origin_layers;
+            if (auto* src = background_inherit_parent()) style.background_origin_layers = src->background_origin_layers;
         } else {
             std::vector<BackgroundOrigin> layers;
             bool valid = true;
@@ -4906,7 +5139,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_clip_layers = {BackgroundClip::BorderBox};
         } else if (val_lower == "inherit") {
-            if (m_inherit_parent) style.background_clip_layers = m_inherit_parent->background_clip_layers;
+            if (auto* src = background_inherit_parent()) style.background_clip_layers = src->background_clip_layers;
         } else {
             std::vector<BackgroundClip> layers;
             bool valid = true;
@@ -4927,7 +5160,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_position_x_layers.assign(1, BackgroundComponent{0.0f, true, false});
             style.background_position_y_layers.assign(1, BackgroundComponent{0.0f, true, false});
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            if (background_inherit_parent()) {
+                style.background_position_x_layers = background_inherit_parent()->background_position_x_layers;
+                style.background_position_y_layers = background_inherit_parent()->background_position_y_layers;
+            }
+        } else {
             bool valid = true;
             std::vector<BackgroundComponent> xs, ys;
             for (const auto& item : split_top_level_commas(val_lower)) {
@@ -4949,7 +5187,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // One entry per layer, as the position above.
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_size_layers.assign(1, BackgroundSizeLayer{});
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            if (background_inherit_parent()) style.background_size_layers = background_inherit_parent()->background_size_layers;
+        } else {
             bool valid = true;
             std::vector<BackgroundSizeLayer> layers;
             for (const auto& item : split_top_level_commas(val_lower)) {
@@ -5408,11 +5648,37 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "none") style.font_kerning = FontKerning::None;
         else if (val_lower == "normal") style.font_kerning = FontKerning::Normal;
         else if (val_lower == "auto") style.font_kerning = FontKerning::Auto;
+    } else if (prop == "font-variant-ligatures") {
+        if (val_lower == "initial") {
+            style.font_variant_ligatures = FontVariantLigatures::Normal;
+        } else if (val_lower != "inherit" && val_lower != "unset") {
+            uint8_t parsed = FontVariantLigatures::Normal;
+            if (parse_font_variant_ligatures(val_lower, parsed)) {
+                style.font_variant_ligatures = parsed;
+            }
+        }
+    } else if (prop == "font-feature-settings") {
+        if (val_lower == "initial") {
+            style.font_feature_lig_enable = 0u;
+            style.font_feature_lig_disable = 0u;
+        } else if (val_lower != "inherit" && val_lower != "unset") {
+            uint8_t en = 0u, dis = 0u;
+            if (parse_font_feature_ligatures(val_lower, en, dis)) {
+                style.font_feature_lig_enable = en;
+                style.font_feature_lig_disable = dis;
+            }
+        }
     } else if (prop == "font-family") {
         // Stored as written. `font-family` was on the list of known properties
         // for a long time and nothing ever read the value back — it is read
         // now, by FontRenderer, at the point a string is measured and drawn.
-        style.font_family = val;
+        // `initial` resets to default (empty), while `inherit`/`unset` keep
+        // the inherited value (or the copy restored by `all`).
+        if (val_lower == "initial") {
+            style.font_family.clear();
+        } else if (val_lower != "inherit" && val_lower != "unset") {
+            style.font_family = val;
+        }
     } else if (prop == "text-align") {
         parse_text_align(val_lower, style.text_align);
     } else if (prop == "text-indent") {
@@ -6245,17 +6511,45 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
     return result;
 }
 
+// The element is assigned to a slot of its parent's shadow tree, or is a child
+// of `details` (its summary and its content are in the details' shadow tree):
+// its parent for inheritance is then the slot (CSS Shadow DOM §3.2, the flat
+// tree). A light child of any shadow host is taken to be assigned: the
+// assignment itself is not read here.
+static bool inherits_from_a_slot(const Element& el) {
+    auto parent = std::dynamic_pointer_cast<Element>(el.parent());
+    if (!parent) return false;
+    if (parent->shadow_root()) return true;
+    // A child of these is assigned to a slot of a shadow tree the browser makes
+    // itself (`marquee` and `object` have one; `details` has one for its summary).
+    const std::string& tag = parent->tag_name();
+    return tag == "details" || tag == "marquee" || tag == "object";
+}
+
 ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
-                                                 const ComputedStyle& base) const {
+                                                 const ComputedStyle& base,
+                                                 const ComputedStyle* inherit_from) const {
     ComputedStyle style = base;
-    // `inherit` on a generated box takes the element's own value.
+    // `inherit` on a generated box takes the element's own value, which is
+    // `base` itself unless the caller passes a base that is only what the
+    // element inherits.
     const ComputedStyle* saved_inherit_parent = m_inherit_parent;
-    m_inherit_parent = &base;
+    const bool saved_is_slot = m_inherit_parent_is_slot;
+    const ComputedStyle* saved_flat_parent = m_flat_parent;
+    m_inherit_parent = inherit_from ? inherit_from : &base;
+    m_inherit_parent_is_slot = false;
+    m_flat_parent = nullptr;
     struct RestoreInheritParent {
         const StyleResolver* self;
         const ComputedStyle* saved;
-        ~RestoreInheritParent() { self->m_inherit_parent = saved; }
-    } restore_inherit_parent{this, saved_inherit_parent};
+        bool saved_slot;
+        const ComputedStyle* saved_flat;
+        ~RestoreInheritParent() {
+            self->m_inherit_parent = saved;
+            self->m_inherit_parent_is_slot = saved_slot;
+            self->m_flat_parent = saved_flat;
+        }
+    } restore_inherit_parent{this, saved_inherit_parent, saved_is_slot, saved_flat_parent};
     // The generated box inherits everything from the element it belongs to and
     // starts as an inline box with no content of its own. `content` is set only
     // by the rules that name this pseudo-element.
@@ -6275,15 +6569,26 @@ ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& el
     ComputedStyle style;
     if (!element) return style;
     const ComputedStyle* saved_inherit_parent = m_inherit_parent;
+    const bool saved_is_slot = m_inherit_parent_is_slot;
+    const ComputedStyle* saved_flat_parent = m_flat_parent;
     const float saved_em_base = m_em_base;
     m_inherit_parent = nullptr;
+    m_inherit_parent_is_slot = false;
+    m_flat_parent = nullptr;
     m_em_base = style.font_size;
     struct Restore {
         const StyleResolver* self;
         const ComputedStyle* saved_parent;
         float saved_em;
-        ~Restore() { self->m_inherit_parent = saved_parent; self->m_em_base = saved_em; }
-    } restore{this, saved_inherit_parent, saved_em_base};
+        bool saved_slot;
+        const ComputedStyle* saved_flat;
+        ~Restore() {
+            self->m_inherit_parent = saved_parent;
+            self->m_inherit_parent_is_slot = saved_slot;
+            self->m_flat_parent = saved_flat;
+            self->m_em_base = saved_em;
+        }
+    } restore{this, saved_inherit_parent, saved_em_base, saved_is_slot, saved_flat_parent};
     // The UA sheet's `::backdrop` rules are for the element that is in the
     // top layer: the document's modal dialog, the only top layer this engine
     // has. No other element has a backdrop, and `getComputedStyle` answers
@@ -6696,7 +7001,8 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
     return style;
 }
 
-ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style) const {
+ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style,
+                                           const ComputedStyle* flat_parent) const {
     if (!parent_style && element) {
         auto p = element->parent();
         if (p && p->is_element()) {
@@ -6727,12 +7033,22 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // `inherit` takes its value from the parent. Restored on every return, since
     // the ancestor walk above recurses into this function.
     const ComputedStyle* saved_inherit_parent = m_inherit_parent;
+    const bool saved_is_slot = m_inherit_parent_is_slot;
+    const ComputedStyle* saved_flat_parent = m_flat_parent;
     m_inherit_parent = parent_style;
+    m_inherit_parent_is_slot = element && inherits_from_a_slot(*element);
+    m_flat_parent = flat_parent;
     struct RestoreInheritParent {
         const StyleResolver* self;
         const ComputedStyle* saved;
-        ~RestoreInheritParent() { self->m_inherit_parent = saved; }
-    } restore_inherit_parent{this, saved_inherit_parent};
+        bool saved_slot;
+        const ComputedStyle* saved_flat;
+        ~RestoreInheritParent() {
+            self->m_inherit_parent = saved;
+            self->m_inherit_parent_is_slot = saved_slot;
+            self->m_flat_parent = saved_flat;
+        }
+    } restore_inherit_parent{this, saved_inherit_parent, saved_is_slot, saved_flat_parent};
 
     ComputedStyle style;
     // HTML rendering default, not an unconditional layout-tree exclusion:
@@ -6752,6 +7068,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_weight = parent_style->font_weight;
         style.font_style = parent_style->font_style;
         style.font_kerning = parent_style->font_kerning;
+        style.font_variant_ligatures = parent_style->font_variant_ligatures;
+        style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
+        style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         style.text_align = parent_style->text_align;
         style.text_indent = parent_style->text_indent;
@@ -6983,14 +7302,17 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     cascade_order.insert(cascade_order.end(), important_author.begin(), important_author.end());
     cascade_order.insert(cascade_order.end(), important_inline.begin(), important_inline.end());
 
-    // Whether an author ever mentioned `direction`. The `dir` attribute hint
-    // below applies only when none did, so `direction: inherit` — which
-    // `apply_longhand` answers by keeping the value already copied from the
-    // parent, with no parent of its own to look up — still wins over the
+    // Whether an author ever mentioned `direction` or `unicode-bidi`. The `dir`
+    // attribute hint below applies only when none did, so `direction: inherit`
+    // — which `apply_longhand` answers by keeping the value already copied from
+    // the parent, with no parent of its own to look up — still wins over the
     // element's own attribute, as an author declaration should.
     bool direction_declared = false;
+    bool unicode_bidi_declared = false;
     for (const auto* declaration : cascade_order) {
-        if (declaration->property == "direction") { direction_declared = true; break; }
+        if (declaration->property == "direction") direction_declared = true;
+        else if (declaration->property == "unicode-bidi") unicode_bidi_declared = true;
+        if (direction_declared && unicode_bidi_declared) break;
     }
 
     // Custom properties first so font-size: var(--...) works, then font-size
@@ -7032,6 +7354,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // the landing session's third point).
     const Color inherited_color = style.color;
     const float inherited_font_size = style.font_size;
+    const std::string inherited_font_family = style.font_family;
+    const FontKerning inherited_font_kerning = style.font_kerning;
+    const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
+    const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
+    const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
     for (const auto* declaration : font_decls) {
         std::string value = declaration->value;
         if (value.find("var(") != std::string::npos) {
@@ -7232,7 +7559,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             auto inherited = [](const char* name) {
                 static const std::unordered_set<std::string> s_inherited = {
                     "color", "font-size", "font-family", "font-weight", "font-style",
-                    "font-variant", "font-stretch", "line-height", "letter-spacing",
+                    "font-kerning", "font-variant", "font-variant-ligatures",
+                    "font-feature-settings", "font-stretch", "line-height", "letter-spacing",
                     "word-spacing", "text-align", "text-transform", "text-indent",
                     "white-space", "visibility", "cursor", "direction", "quotes",
                     "list-style-type", "list-style-position", "list-style-image",
@@ -7271,6 +7599,13 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     if (longhand == "font-size") style.font_size = inherited_font_size;
                     else if (longhand == "color") style.color = inherited_color;
                     else if (longhand == "color-scheme") style.dark_color_scheme = inherited_dark_color_scheme;
+                    else if (longhand == "font-family") style.font_family = inherited_font_family;
+                    else if (longhand == "font-kerning") style.font_kerning = inherited_font_kerning;
+                    else if (longhand == "font-variant-ligatures") style.font_variant_ligatures = inherited_font_variant_ligatures;
+                    else if (longhand == "font-feature-settings") {
+                        style.font_feature_lig_enable = inherited_font_feature_lig_enable;
+                        style.font_feature_lig_disable = inherited_font_feature_lig_disable;
+                    }
                     else apply_longhand(style, longhand, value);
                     continue;
                 }
@@ -7356,22 +7691,34 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     }
 
     // The `dir` attribute is a presentational hint: below every author
-    // declaration (the `direction_declared` guard — a declared `direction`,
-    // `inherit` included, wins over the element's own attribute), above plain
-    // inheritance (it beats the value copied from the parent). It is applied
-    // here, after the cascade, because `apply_longhand` has no parent to
-    // answer `inherit` with; the inheritance copy above already ran.
-    // `dir` is an HTML enumerated attribute: ASCII case-insensitive, and a
-    // value that is none of the three means no hint at all. `auto` resolves
-    // once, over the element's whole text (HTML §3.2.5's element-level first
-    // strong character), not per paragraph.
-    if (element && !element->is_foreign() && !direction_declared) {
+    // declaration (the `direction_declared` / `unicode_bidi_declared` guards
+    // — a declared `direction`, `inherit` included, wins over the element's
+    // own attribute), above plain inheritance (it beats the value copied from
+    // the parent). It is applied here, after the cascade, because
+    // `apply_longhand` has no parent to answer `inherit` with; the inheritance
+    // copy above already ran. `dir` is an HTML enumerated attribute: ASCII
+    // case-insensitive, and a value that is none of the three means no hint at
+    // all. `auto` resolves once, over the element's whole text (HTML §3.2.5's
+    // element-level first strong character), not per paragraph. Per HTML
+    // §15.3.5, any element with a valid `dir` attribute (other than `<bdo>`,
+    // whose UA rule keeps `bidi-override`) also isolates its content.
+    if (element && !element->is_foreign() && (!direction_declared || !unicode_bidi_declared)) {
         const std::string dir = element->get_attribute("dir");
-        if (ascii_iequals(dir, "ltr")) style.direction = Direction::Ltr;
-        else if (ascii_iequals(dir, "rtl")) style.direction = Direction::Rtl;
-        else if (ascii_iequals(dir, "auto")) {
-            const int level = bidi_paragraph_utf8(element->text_content(), -1).base_level;
-            style.direction = level == 1 ? Direction::Rtl : Direction::Ltr;
+        const bool is_ltr = ascii_iequals(dir, "ltr");
+        const bool is_rtl = !is_ltr && ascii_iequals(dir, "rtl");
+        const bool is_auto = !is_ltr && !is_rtl && ascii_iequals(dir, "auto");
+        if (is_ltr || is_rtl || is_auto) {
+            if (!direction_declared) {
+                if (is_ltr) style.direction = Direction::Ltr;
+                else if (is_rtl) style.direction = Direction::Rtl;
+                else {
+                    const int level = bidi_paragraph_utf8(element->text_content(), -1).base_level;
+                    style.direction = level == 1 ? Direction::Rtl : Direction::Ltr;
+                }
+            }
+            if (!unicode_bidi_declared && element->tag_name() != "bdo") {
+                style.unicode_bidi = UnicodeBidi::Isolate;
+            }
         }
     }
 

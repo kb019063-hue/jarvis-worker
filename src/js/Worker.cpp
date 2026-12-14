@@ -2931,6 +2931,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
     self_obj.set_property("Path2D", env->get("Path2D"));
     self_obj.set_property("ImageData", env->get("ImageData"));
     self_obj.set_property("CanvasGradient", env->get("CanvasGradient"));
+    self_obj.set_property("CanvasPattern", env->get("CanvasPattern"));
     self_obj.set_property("TextMetrics", env->get("TextMetrics"));
     // The event family the interpreter installed above, mirrored the same way:
     // a DedicatedWorkerGlobalScope is an EventTarget whose scope exposes the

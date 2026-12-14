@@ -163,14 +163,17 @@ TEST(the_2d_context_resets_tests_points_on_a_stroke_and_makes_patterns_and_conic
         assert(js.eval(std::string("g.createPattern(tile, '") + rep + "') !== null").to_string() ==
                "true");
     }
-    // ...and anything else is `null`, which is step 2's answer and not a throw.
-    for (const char* rep : {"bogus", "REPEAT", "", "repeat "}) {
-        assert(js.eval(std::string("g.createPattern(tile, '") + rep + "') === null").to_string() ==
-               "true");
+    // Phase 1108 corrects the old null expectations to WebIDL/HTML errors.
+    // Empty repetition means repeat; other unrecognised strings throw.
+    assert(js.eval("g.createPattern(tile, '') instanceof CanvasPattern").is_truthy());
+    for (const char* rep : {"bogus", "REPEAT", "repeat "}) {
+        assert(js.eval(std::string("(function(){try{g.createPattern(tile, '") + rep +
+            "');return 'none';}catch(e){return e.name;}})()").to_string() == "SyntaxError");
     }
-    // A source that is not an image is `null` too.
-    assert(js.eval("g.createPattern({}, 'repeat') === null").to_string() == "true");
-    assert(js.eval("g.createPattern(null, 'repeat') === null").to_string() == "true");
+    for (const char* source : {"{}", "null"}) {
+        assert(js.eval(std::string("(function(){try{g.createPattern(") + source +
+            ", 'repeat');return 'none';}catch(e){return e.name;}})()").to_string() == "TypeError");
+    }
     // `setTransform` accepts nothing (clearing it), or a matrix dictionary.
     js.eval("pat.setTransform({a:1,b:0,c:0,d:1,e:5,f:5}); pat.setTransform();"
             "pat.setTransform(null); pat.setTransform();");

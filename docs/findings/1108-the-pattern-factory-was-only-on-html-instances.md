@@ -1,5 +1,18 @@
 # Finding 1108: the pattern factory was only on HTML instances
 
+## Async-image follow-up
+
+Lander's subsequent asynchronous 454-reading pla page found two LOST from
+images owned by `createHTMLDocument`. Main was correct there accidentally:
+empty/null repetitions masked its loading of bytes from a no-Window document.
+The factory now treats such images as unusable after conversion and before
+repetition validation/null, without changing drawImage or loading. It uses the
+owner's has-window flag, not a live-realm test that would discard a previously
+loaded frame image. Preserved asynchronous page and exact red/green harness:
+`tests/canvas/check_1108_async.py`. Returned **267 mended/2 LOST** becomes
+**273 mended/0 LOST**; all earlier pat/namespace/factory/PNG results hold.
+Native regression genuinely fails before the fix and passes after it.
+
 ## Landing return and repair
 
 Lander's wider 1985-answer pat page returned `a0f4d8d` with 38 LOST: eight

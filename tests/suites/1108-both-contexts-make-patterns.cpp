@@ -20,6 +20,19 @@ TEST(both_contexts_make_patterns) {
         assert(js.eval("typeof C.prototype.createPattern==='function'").is_truthy());
         assert(js.eval("!ctx.hasOwnProperty('createPattern') && ctx.createPattern===C.prototype.createPattern").is_truthy());
         assert(js.eval("var d=Object.getOwnPropertyDescriptor(C.prototype,'createPattern');d.writable && d.enumerable && d.configurable && d.value.name==='createPattern' && d.value.length===2").is_truthy());
+        // Second landing return: decoded bytes do not make an image in a
+        // document without a browsing context usable. Validate repetition first.
+        js.eval("var inert=document.implementation.createHTMLDocument('');var inertImage=inert.createElement('img');inertImage.src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR4nAXBAQEAAACAEP9PFyIJhQZA0Qb6h/GnRgAAAABJRU5ErkJggg==';");
+        for (const char* repetition : {"null", "''", "'repeat'", "'repeat-x'", "'repeat-y'", "'no-repeat'"}) {
+            assert(js.eval(std::string("ctx.createPattern(inertImage,") + repetition + ")===null").is_truthy());
+        }
+        assert(js.eval("var reads=0;ctx.createPattern(inertImage,{toString:function(){reads++;return 'repeat';}})===null && reads===1").is_truthy());
+        assert(js.eval("failure(function(){ctx.createPattern(inertImage,'bogus');})==='SyntaxError'").is_truthy());
+        assert(js.eval("failure(function(){ctx.createPattern(inertImage,undefined);})==='SyntaxError'").is_truthy());
+        assert(js.eval("failure(function(){ctx.createPattern(inertImage,{toString:function(){throw new RangeError();}});})==='RangeError'").is_truthy());
+        assert(js.eval("failure(function(){ctx.createPattern(inertImage,Symbol());})==='TypeError'").is_truthy());
+        // A document without a browsing context can still have a canvas bitmap.
+        assert(js.eval("var inertCanvas=inert.createElement('canvas');inertCanvas.width=2;inertCanvas.height=2;ctx.createPattern(inertCanvas,'repeat') instanceof CanvasPattern").is_truthy());
         // Landing return: identity is namespace plus local name, not spelling.
         js.eval("var svgImage=document.createElementNS('http://www.w3.org/2000/svg','image');");
         for (const char* repetition : {"null", "''", "'repeat'", "'repeat-x'", "'repeat-y'", "'no-repeat'", "['repeat']", "{toString:function(){return 'repeat-x';}}"}) {

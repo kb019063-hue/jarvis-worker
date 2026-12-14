@@ -4935,7 +4935,13 @@ JsValue canvas_create_pattern(Realm& r, Args args, const char* owner_slot,
         }
         if (bitmap && bitmap->closed)
             throw_dom(r, "InvalidStateError", "createPattern: the source bitmap is detached.");
-        kind = draw_source_from(source_value, source);
+        // Images in documents without a browsing context cannot load. The
+        // shared draw helper may decode their data URL anyway; do not turn
+        // those bytes into a usable pattern. Check after authored conversion
+        // (which can adopt the image), and still validate repetition below.
+        auto owner = image ? element->owner_document() : nullptr;
+        if (!image || !owner || owner->has_window())
+            kind = draw_source_from(source_value, source);
         if (canvas && kind != DrawSourceKind::Ready)
             throw_dom(r, "InvalidStateError", "createPattern: the source canvas has no bitmap.");
     }

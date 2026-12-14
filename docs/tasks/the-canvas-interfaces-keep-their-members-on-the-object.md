@@ -38,3 +38,10 @@ rejected before authored conversion. Other members/raster sampling are unchanged
 interface members, unsupported pattern source kinds (including video/loaded SVG image),
 general pattern-taint handling, singular/noninvertible and non-repeating sampling
 behavior, and general matrix/mirror/setter semantics. This task is not closed.
+
+The second #1108 landing trial adds asynchronous source readiness: the
+454-reading pla page exposed two losses for no-Window-document images that
+main got right accidentally. The bounded factory repair now gives 273 mended,
+zero LOST and preserves all earlier wider-page/PNG controls. The original async
+page, sentinel-waiting browser harness and native regression are in #1108;
+image loading/drawImage and loaded SVG/video remain outside this slice.

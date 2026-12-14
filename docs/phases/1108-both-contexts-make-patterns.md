@@ -1,5 +1,42 @@
 # Phase 1108: both context interfaces make patterns
 
+## Second landing return: images without a browsing context
+
+On `05eac5a`, Lander's new asynchronous **pla** page found two LOST among
+454 browser readings. Main accepted loaded bytes of an image created by
+`createHTMLDocument`, but its bad handling of empty/null repetition accidentally
+returned the browser's null in those two cases. Correcting repetition exposed
+that old image-usability fault; it still counts as a loss.
+
+The factory now treats an image whose owner document has never had a Window
+as unusable, using `Document::has_window()`. It observes this after authored
+repetition conversion (which may adopt the image), and still validates the
+repetition before returning null. It does not alter `draw_source_from`,
+`drawImage`, image loading, canvases from inert documents, or rendering.
+The distinction matters: checking for a *live current* browsing realm instead
+also rejected a frame's Image created before navigation; the preserved full
+async page caught that, and that attempted check was discarded before commit.
+
+The supplied `pla.html`/`pla.js` and timing `t.html`/`t.js` are preserved
+verbatim in `tests/canvas/1108-lander-*`. The async browser driver waits for
+`pla the end`, rather than using a synchronous snapshot of the output.
+
+```sh
+python3 tests/canvas/check_1108_async.py --main MAIN_BINARY --candidate build/litebird
+```
+
+The exact returned binary reproduces **454 readings, 394 main differences,
+129 candidate differences, 267 mended, 2 LOST**. The repair gives **121
+candidate differences, 273 mended, zero LOST**. The expanded native suite
+fails on the returned binary's inert-image null assertion and passes after
+repair; it covers both contexts, valid/invalid/throwing conversions and the
+inert-canvas control. Logs: `build/1108-return/context-{native,async}-{red,green}.log`.
+Fresh pat remains **1985/1199 mended/0 LOST**, namespaces **721/375/0 LOST**
+(all equal), own factory **110/76/0 LOST** (all equal), and the actual PNG
+**480000/480000**, 2048 mended, zero LOST, old control bands unchanged.
+The first-return acceptance below belongs to `e44992ec`; the second repair's
+fresh broad/sanitizer/fuzz acceptance will be recorded separately.
+
 ## Landing return: source identity repair
 
 Lander returned `a0f4d8d`: his wider **pat** page lost **38 of 1985**

@@ -18405,7 +18405,15 @@ TEST(cssom_media_rules_and_the_cascade_inside_them) {
         sheet.deleteRule(0);
         ok('no block', name(function () { sheet.insertRule('@media screen', 0); }), 'SyntaxError');
         ok('a block and then another', name(function () { sheet.insertRule('@media screen { a {} } b {}', 0); }), 'SyntaxError');
-        ok('an at-rule this engine does not hold', name(function () { sheet.insertRule('@supports (display: grid) { a {} }', 0); }), 'SyntaxError');
+        // A `@supports` block is a rule of the sheet, as both references hold
+        // it: `insertRule` takes it (it used to be the one at-rule refused
+        // here, when the block's children were flattened into the sheet and
+        // the block itself had no object), and the block answers its
+        // `conditionText` and asks its condition in the cascade (Phase 1007).
+        ok('a @supports block', name(function () { sheet.insertRule('@supports (display: grid) { a {} }', 0); }), 'no throw');
+        ok('it is a supports rule', sheet.cssRules[0].type, CSSRule.SUPPORTS_RULE);
+        ok('with its condition', sheet.cssRules[0].conditionText, '(display: grid)');
+        sheet.deleteRule(0);
 
         // The text of a `<style>` element is the sheet's rules, the blocks too.
         var made = document.createElement('style');
@@ -18480,16 +18488,20 @@ TEST(keyframes_are_rules_of_the_cssom) {
         ok('a frame is a CSSRule', slide.cssRules[0] instanceof CSSRule, true);
         ok('a frame type', slide.cssRules[0].type, CSSRule.KEYFRAME_RULE);
         ok('one object per frame', slide.cssRules.item(0) === slide.cssRules[0], true);
-        ok('from and to are kept as written', colours.cssRules[0].keyText + '|' + colours.cssRules[1].keyText,
-           'from|to');
+        // CSSOM 6.4.10: `from` and `to` read back as `0%` and `100%`, which
+        // is what Chromium 158 answers. This suite asserted the text the page
+        // wrote until Phase 1109 measured it (finding 1109).
+        ok('from and to read back as their percentages', colours.cssRules[0].keyText + '|' + colours.cssRules[1].keyText,
+           '0%|100%');
         ok('the frame style', slide.cssRules[1].style.left, '10px');
         ok('a number is a number', slide.cssRules[1].style.opacity, '0.5');
         ok('the frame is a CSSStyleDeclaration', slide.cssRules[0].style instanceof CSSStyleDeclaration, true);
         ok('parentRule of the block', slide.parentRule, null);
         ok('parentRule of a frame', slide.cssRules[0].parentRule === slide, true);
         ok('parentStyleSheet', slide.parentStyleSheet === sheet, true);
+        // One frame per line, two-space indent, closing brace on its own line.
         ok('the block cssText', slide.cssText,
-           '@keyframes slide { 0% { left: 0px; } 50%, 100% { left: 10px; opacity: 0.5; } }');
+           '@keyframes slide { \n  0% { left: 0px; }\n  50%, 100% { left: 10px; opacity: 0.5; }\n}');
         ok('the frame cssText', slide.cssRules[0].cssText, '0% { left: 0px; }');
 
         // A keyframes block declares no selector, so it colours nothing: this
@@ -18526,7 +18538,7 @@ TEST(keyframes_are_rules_of_the_cssom) {
         // through `deleteRule`, like any other rule.
         ok('insertRule of a block', sheet.insertRule('@keyframes spin { from { left: 2px } }', 1), 1);
         ok('it went in where it was put', sheet.cssRules[1].name, 'spin');
-        ok('with its frame', sheet.cssRules[1].cssRules[0].keyText, 'from');
+        ok('with its frame', sheet.cssRules[1].cssRules[0].keyText, '0%');
         ok('the rule after it moved', sheet.cssRules[2].constructor.name, 'CSSKeyframesRule');
         sheet.deleteRule(1);
         ok('and out again', sheet.cssRules.length, 5);

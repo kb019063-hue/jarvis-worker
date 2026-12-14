@@ -22,7 +22,26 @@ landing return instead requires ordinary nearest-fill cost to recover, with
 bounded per-draw checks and guarded extreme-coordinate fallback. NaN scalar and zero-area pattern cases
 are guarded by a four-colour pixel probe.
 
-**Still open:** all remaining context/canvas/Path2D/worker/broadcast/shared-worker
-interface members, source/repetition factory conversions, missing offscreen
-pattern factories, singular/noninvertible and non-repeating sampling behavior,
-and general matrix/mirror/setter semantics. This task is not closed.
+**Pattern factories in Phase 1108** ([phase](../phases/1108-both-contexts-make-patterns.md),
+[finding](../findings/1108-the-pattern-factory-was-only-on-html-instances.md))
+puts shared receiver-checked `createPattern` methods on both context prototypes,
+adds offscreen sources and worker/offscreen factories, and corrects supported
+source/repetition conversion, exception ordering and snapshot behavior. The
+110-answer browser trial mends 76, with zero LOST; actual PNGs mend 2048 pixels,
+with zero LOST. After Lander returned 38 namespace/source losses on a wider
+page, repaired source `e44992ec` reproduces that 1985-answer page with 1199
+mended, zero LOST, and a 721-answer namespace neighbour with all answers equal.
+Unloaded SVG image sources now retain null, and foreign img/canvas names are
+rejected before authored conversion. Other members/raster sampling are unchanged.
+
+**Still open:** all other context/canvas/Path2D/worker/broadcast/shared-worker
+interface members, unsupported pattern source kinds (including video/loaded SVG image),
+general pattern-taint handling, singular/noninvertible and non-repeating sampling
+behavior, and general matrix/mirror/setter semantics. This task is not closed.
+
+The second #1108 landing trial adds asynchronous source readiness: the
+454-reading pla page exposed two losses for no-Window-document images that
+main got right accidentally. The bounded factory repair now gives 273 mended,
+zero LOST and preserves all earlier wider-page/PNG controls. The original async
+page, sentinel-waiting browser harness and native regression are in #1108;
+image loading/drawImage and loaded SVG/video remain outside this slice.

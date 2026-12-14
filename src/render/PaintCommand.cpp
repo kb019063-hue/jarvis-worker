@@ -635,6 +635,7 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     text_cmd.font_kerning = fs.kerning_enabled();
     text_cmd.font_ligatures = fs.ligature_flags();
     text_cmd.is_rtl_visual = frag.is_rtl_visual;
+    text_cmd.script_context = frag.script_context;
     return text_cmd;
 }
 
@@ -690,6 +691,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_kerning = fs.kerning_enabled();
                 cmd.font_ligatures = fs.ligature_flags();
                 cmd.is_rtl_visual = frag.is_rtl_visual;
+                cmd.script_context = frag.script_context;
                 out.push_back(std::move(cmd));
             }
         }

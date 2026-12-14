@@ -5255,6 +5255,24 @@ struct RawDeclaration {
     bool escaped_opening{false};
 };
 
+// A declaration's name half is an identifier (CSS Syntax 3 §4.1.2):
+// anything else is a piece of a value that the block structure ran into,
+// and the browser has no such declaration. `#u { color` out of a block that
+// ran long is not a property (the eof2 sheets, #1007).
+bool valid_declaration_name(const std::string& name) {
+    if (name.empty()) return false;
+    const char first = name[0];
+    const bool first_ok = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') ||
+                          first == '_' || first == '-';
+    if (!first_ok) return false;
+    for (const char c : name) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
 bool has_escaped_opening_delimiter(const std::string& text) {
     char quote = 0;
     for (std::size_t i = 0; i < text.size();) {
@@ -5408,14 +5426,36 @@ std::string declaration_without_comments(const std::string& text) {
     return out;
 }
 
+// `block_shield` is how a declaration list is read when it is the sheet's
+// own text: a `{` block swallows its semicolons, a `}` under an open `(`
+// ends the declaration, closers are matched. An adopted sheet's record is
+// the sheet written back to CSS, already serialized, and is read the plain
+// way a `<style>`'s serial is in the other cascade -- `--x: {a` written
+// back as `--x: {a; }` reads as `{a`, not as the block `{a; }` (the eof2
+// replaceSync sheets, #1007).
 std::vector<RawDeclaration> parse_declarations(const std::string& text, bool check_stray_math_braces = false,
-                                               bool rule_comments_as_space = false) {
+                                               bool rule_comments_as_space = false, bool block_shield = false) {
     std::vector<RawDeclaration> out;
     std::string current;
-    int depth = 0;
+    // The `(`, `[` and `{` the declaration being read still has open. A `;`
+    // ends the declaration only when none is open — a `;` inside a `{` block
+    // is part of a custom property's value, as the browser reads
+    // `--x: {a; top: 7px } #u { \u2026 }` whole, and a `;` inside an open
+    // function is a token of its arguments: `width: calc(1px + 2px };
+    // top: 7px` is one value and the whole declaration is then invalid —
+    // the browser reads neither `width` nor `top` (suite998), while
+    // `height: calc(1px + 2px } ); top: 7px` closes the function before the
+    // `;`, so `height` is dropped and `top: 7px` survives.
+    std::vector<char> open;
+    // A closer with nothing of its own kind on top: `calc(1px + [2px)` has
+    // its `)` under a `[`, and the browser drops the declaration.
+    bool unmatched = false;
+    // A `}` inside an open function or bracket block: a stray token the
+    // whole value is invalid for, custom or not (the eof2 sheets, #1007).
+    bool stray_brace = false;
     char quote = 0;
     std::size_t segment_start = 0;
-    auto finish = [&](std::size_t segment_end) {
+    auto finish = [&](bool at_brace, std::size_t segment_end) {
         const auto colon = css_find_colon(current);
         if (colon != std::string::npos) {
             RawDeclaration declaration;
@@ -5431,6 +5471,9 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
             if (css_invalid_name_or_image_escape(declaration.name, raw_value)) {
                 current.clear();
+                open.clear();
+                unmatched = false;
+                stray_brace = false;
                 return;
             }
             const auto initial_bang = declaration.value.rfind('!');
@@ -5442,8 +5485,13 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             declaration.escaped_opening = !old_var_path && has_escaped_opening_delimiter(source_value);
             const bool open_calc = eof_length_math_property(declaration.name) &&
                                    unclosed_calc_source(source_value) && !old_var_path;
-            if (check_stray_math_braces && !is_custom_property(declaration.name) && math_has_stray_brace(source_value)) {
+            if (stray_brace ||
+                (check_stray_math_braces && !is_custom_property(declaration.name) &&
+                 math_has_stray_brace(source_value))) {
                 current.clear();
+                open.clear();
+                unmatched = false;
+                stray_brace = false;
                 return;
             }
             if (open_calc) declaration.value = source_value;
@@ -5476,13 +5524,25 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             }
             // An empty value is invalid for every property but a custom one:
             // CSS Variables 1 §2 allows any token sequence, including none,
-            // so `--x: ` is a declaration (Phase 888).
-            if (!declaration.name.empty() &&
-                (!declaration.value.empty() || is_custom_property(declaration.name))) {
+            // so `--x: ` is a declaration (Phase 888). A custom property keeps
+            // any sequence the parser reads — an unclosed `(` at the end is
+            // closed and kept — except one whose closers do not fit: a `)`
+            // under a `[`, or the stray `}` the gate above rejects (the
+            // eof2 sheets, #1007).
+            // A closer that fit nothing — `calc(1px + [2px)` has its `)` under
+            // a `[` — makes the value invalid for any property, not only a
+            // custom one: the browser computes nothing from it (the eof2
+            // sheets' @layer inserts, #1007).
+            if (valid_declaration_name(declaration.name) &&
+                (!declaration.value.empty() || is_custom_property(declaration.name)) &&
+                !unmatched) {
                 out.push_back(std::move(declaration));
             }
         }
         current.clear();
+        open.clear();
+        unmatched = false;
+        stray_brace = false;
     };
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
@@ -5505,20 +5565,53 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
         if (c == '"' || c == '\'') {
             quote = c;
             current += c;
+        } else if (c == '\\' && i + 1 < text.size()) {
+            // An escaped character is part of the value, not a delimiter:
+            // the `)` of `var(--x\)` closes nothing and the function stays
+            // open to the end (Junco's near page, #1007).
+            current += c;
+            current += text[++i];
         } else if (c == '(') {
-            ++depth;
+            open.push_back('(');
             current += c;
         } else if (c == ')') {
-            if (depth > 0) --depth;
+            if (!open.empty() && open.back() == '(') open.pop_back();
+            else if (block_shield) unmatched = true;
             current += c;
-        } else if (c == ';' && depth == 0) {
-            finish(i);
+        } else if (block_shield && c == '[') {
+            open.push_back('[');
+            current += c;
+        } else if (block_shield && c == ']') {
+            if (!open.empty() && open.back() == '[') open.pop_back();
+            else unmatched = true;
+            current += c;
+        } else if (block_shield && c == '{') {
+            open.push_back('{');
+            current += c;
+        } else if (block_shield && c == '}') {
+            if (!open.empty() && open.back() == '{') {
+                // The `{` block's own closer: part of the value.
+                open.pop_back();
+                current += c;
+            } else if (open.empty()) {
+                // The declaration's own closer, without it.
+                finish(false, i);
+                segment_start = i + 1;
+            } else {
+                // Inside an open function or bracket block: a stray token,
+                // carried with the value — the declaration it belongs to is
+                // then invalid as a whole (suite998; the eof2 sheets).
+                current += c;
+                stray_brace = true;
+            }
+        } else if (c == ';' && open.empty()) {
+            finish(false, i);
             segment_start = i + 1;
         } else {
             current += c;
         }
     }
-    finish(text.size());
+    finish(false, text.size());
     return out;
 }
 
@@ -5573,7 +5666,8 @@ struct SheetRule;
 using SheetRulePtr = std::shared_ptr<SheetRule>;
 
 struct SheetRule {
-    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace, Namespace };
+    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace, Namespace,
+                      Supports, LayerBlock, LayerStatement, Import };
 
     Kind kind{Kind::Style};
     /// A style rule: what `selectorText` reads, and the rule the cascade
@@ -5585,8 +5679,18 @@ struct SheetRule {
     /// A `CSSMediaRule`: its query, as written, and the rules inside it.
     /// The cascade applies those only when the query matches the window.
     std::string media_text;
+    /// A `CSSSupportsRule`: its condition, as written after `@supports`, and
+    /// the rules inside it. The cascade applies those only when the condition
+    /// holds — the same answer the cascade that paints asked when the sheet
+    /// was parsed, and `CSS.supports` asks.
+    std::string supports_text;
     /// A `CSSContainerRule`: its query, as written (the prelude after `@container`).
     std::string container_text;
+    /// A `CSSLayerBlockRule` / `CSSLayerStatementRule`: the layer's name as
+    /// written. A block's name may be empty (`@layer { … }` names no layer).
+    /// The statement form holds a list of names, one per `,`.
+    std::string layer_name;
+    std::vector<std::string> layer_names;
     /// A `CSSNamespaceRule`: the namespace it declares (CSSOM §6.2). The
     /// rule is a rule of the sheet — `cssRules` counts it — and the
     /// cascade matches nothing against it.
@@ -5595,8 +5699,16 @@ struct SheetRule {
     /// A `CSSKeyframesRule`: the name it declares. A `CSSKeyframeRule`: the
     /// selectors it was written with, `0%` or `50%, 100%`.
     std::string keyframes_name;
+    /// A `CSSKeyframesRule`: the at-keyword it was written with, `@keyframes`
+    /// or `@-webkit-keyframes` (both serialize with their own prefix).
+    std::string keyframes_keyword{"@keyframes"};
+    /// A `CSSKeyframesRule` whose name the page wrote as a quoted string:
+    /// CSSOM serialises the name as an identifier, so `"quoted name"` reads
+    /// back `quoted\ name` (Chromium 158).
+    bool keyframes_name_quoted{false};
     std::string key_text;
-    /// A `CSSKeyframesRule`: its frames, as `children`. Nothing else has any.
+    /// The rules inside a grouping block — `@media`, `@supports`,
+    /// `@container` — or the frames of a `@keyframes`, as `children`.
     std::vector<SheetRulePtr> children;
     /// The rule's identity: `cssRules[0] === cssRules.item(0)` holds because
     /// the object is the one made for this number, wherever the rule now is
@@ -5614,13 +5726,27 @@ struct SheetRule {
     mutable int cached_match{-1};
     mutable float cached_width{0.0f};
     mutable float cached_height{0.0f};
+    /// The answer `supports_text` was last given: a condition is a fact of
+    /// the engine, not of the window, so it is asked once per rule and kept.
+    /// -1 is "not asked yet".
+    mutable int cached_supports{-1};
 
     bool is_font_face() const { return kind == Kind::FontFace; }
     bool is_namespace() const { return kind == Kind::Namespace; }
     bool is_media() const { return kind == Kind::Media; }
+    bool is_supports() const { return kind == Kind::Supports; }
     bool is_container() const { return kind == Kind::Container; }
     bool is_keyframes() const { return kind == Kind::Keyframes; }
     bool is_keyframe() const { return kind == Kind::Keyframe; }
+    bool is_layer_block() const { return kind == Kind::LayerBlock; }
+    bool is_layer_statement() const { return kind == Kind::LayerStatement; }
+    bool is_import() const { return kind == Kind::Import; }
+    /// A rule whose block holds rules of its own: `@media`, `@container`,
+    /// `@supports` and `@layer`.
+    bool is_group() const {
+        return kind == Kind::Media || kind == Kind::Container || kind == Kind::Supports ||
+               kind == Kind::LayerBlock;
+    }
     /// Whether the cascade has anything to say about the rule: a style rule,
     /// or the block of a `@media` rule that is looked into. A `@keyframes`
     /// rule and its frames are for the animation engine and the CSSOM, not
@@ -5696,7 +5822,61 @@ void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
 
 /// The frames of a `@keyframes` block: `0%, 50% { … }` each, until the brace
 /// that ends the block. `at` is on the `{` that opened it.
-void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out);
+// A keyframe's selector, as CSSOM serialises it (CSSOM §6.4.10): `from` is
+// `0%` and `to` is `100%`, and a list keeps its order and its commas. The
+// percentages keep the text they were written with -- `50.5%` stays `50.5%`
+// -- which is what Chromium 158 answers.
+// A CSS identifier written back with the escapes CSS Syntax §3.3 needs: a
+// space is `\ `, a leading digit is escaped, and a character outside the
+// printable ASCII range becomes its hex code point. This is the serialization
+// CSSOM §6.4.9 gives a keyframes name the page wrote as a string.
+std::string escape_css_identifier(const std::string& text) {
+    std::string out;
+    for (std::size_t at = 0; at < text.size(); ++at) {
+        const unsigned char c = static_cast<unsigned char>(text[at]);
+        const bool digit = c >= '0' && c <= '9';
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        const bool plain = letter || digit || c == '-' || c == '_' || c >= 0x80;
+        if (plain && !(at == 0 && digit) && !(at == 1 && digit && text[0] == '-')) {
+            out += static_cast<char>(c);
+            continue;
+        }
+        if (c == 0) { out += "\uFFFD"; continue; }
+        // A space is the escape a person writes and Chromium 158 serialises:
+        // a backslash and the space itself, not the space's hex code point.
+        if (c == ' ') { out += "\\ "; continue; }
+        char buffer[16];
+        std::snprintf(buffer, sizeof buffer, "\\%x ", static_cast<unsigned>(c));
+        out += buffer;
+        // The trailing space is not needed when the next character cannot be
+        // read as part of the hex escape.
+        if (at + 1 < text.size()) {
+            const unsigned char next = static_cast<unsigned char>(text[at + 1]);
+            if (!((next >= '0' && next <= '9') || (next >= 'a' && next <= 'f') || (next >= 'A' && next <= 'F'))) {
+                out.pop_back();
+            }
+        } else {
+            out.pop_back();
+        }
+    }
+    return out;
+}
+
+std::string canonical_keyframe_selector(const std::string& text) {
+    std::string out;
+    for (const auto& part : split_top_level_commas(text)) {
+        const std::string item = trim(part);
+        if (!out.empty()) out += ", ";
+        const std::string lower = ascii_lower(item);
+        if (lower == "from") out += "0%";
+        else if (lower == "to") out += "100%";
+        else out += item;
+    }
+    return out;
+}
+
+void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out,
+                            bool block_shield = true);
 
 /// The prelude of one `@namespace` rule, after the keyword: the prefix —
 /// empty for the default — and the namespace URI, which is a `<url>` or a
@@ -5802,8 +5982,31 @@ SelectorNamespaces scan_namespaces(const std::string& css) {
     return ns;
 }
 
+// A `@container` condition the references keep the at-rule for: its query's
+// parentheses close. An unclosed one — `@container (min-width: 1px { … }` —
+// makes the whole at-rule invalid, and an invalid at-rule is not in the sheet
+// at all (the eof2c sheets, #1007).
+bool container_condition_valid(const std::string& text) {
+    int depth = 0;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') quote = c;
+        else if (c == '(') ++depth;
+        else if (c == ')') {
+            if (--depth < 0) return false;
+        }
+    }
+    return depth == 0;
+}
+
 void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out, bool nested,
-                 const SelectorNamespaces* ns = nullptr) {
+                 const SelectorNamespaces* ns = nullptr, bool block_shield = true) {
     while (at < css.size()) {
         // The prelude: up to "{", ";" or the "}" that ends the block we are in.
         std::string prelude;
@@ -5811,8 +6014,14 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         while (at < css.size()) {
             const char c = css[at];
             if (c == '/' && at + 1 < css.size() && css[at + 1] == '*') {
+                // The comment stays in the prelude as it was written:
+                // `conditionText` of a `@supports` rule reads it back as
+                // both references read it (`not/**/(foo)`), and the
+                // condition's own reader takes it for the space it is.
                 const auto end = css.find("*/", at + 2);
-                at = end == std::string::npos ? css.size() : end + 2;
+                const std::size_t stop = end == std::string::npos ? css.size() : end + 2;
+                prelude.append(css, at, stop - at);
+                at = stop;
                 continue;
             }
             if (c == '{') {
@@ -5838,6 +6047,17 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                         rule->namespace_uri = uri;
                         out.push_back(std::move(rule));
                     }
+                } else if (ascii_lower(statement).compare(0, 6, "@layer") == 0 && statement.size() > 6) {
+                    // `@layer a, b;` is a rule of the sheet and no block: a
+                    // `CSSLayerStatementRule` whose `nameList` is the names it
+                    // declares (CSSOM §6.4.13).
+                    auto rule = std::make_shared<SheetRule>();
+                    rule->kind = SheetRule::Kind::LayerStatement;
+                    for (const auto& name : split_top_level_commas(statement.substr(6))) {
+                        const std::string trimmed = trim(name);
+                        if (!trimmed.empty()) rule->layer_names.push_back(trimmed);
+                    }
+                    out.push_back(std::move(rule));
                 }
                 prelude.clear();
                 continue;
@@ -5853,20 +6073,42 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         }
         if (!opened) return;
         prelude = trim(prelude);
-        const std::string lower = ascii_lower(prelude);
-        if (!prelude.empty() && prelude[0] == '@') {
+        // The comment-free reading of the prelude decides what the rule is
+        // and names it: a comment before a rule is not part of its selector
+        // (`/* x */ p { … }` is the rule for `p`), and one in a media query
+        // or a keyframes name is not part of either. The raw text is kept
+        // for `@supports`, whose `conditionText` reads a comment back as
+        // written (`not/**/(foo)`), as both references read it.
+        std::string code;
+        code.reserve(prelude.size());
+        for (std::size_t ci = 0; ci < prelude.size();) {
+            if (prelude[ci] == '/' && ci + 1 < prelude.size() && prelude[ci + 1] == '*') {
+                const auto cend = prelude.find("*/", ci + 2);
+                ci = cend == std::string::npos ? prelude.size() : cend + 2;
+                continue;
+            }
+            code += prelude[ci++];
+        }
+        code = trim(code);
+        const std::string lower = ascii_lower(code);
+        if (!code.empty() && code[0] == '@') {
             const bool is_media = lower.compare(0, 6, "@media") == 0;
             const bool is_container = lower.compare(0, 10, "@container") == 0;
             const bool is_keyframes = lower.compare(0, 10, "@keyframes") == 0 ||
                                       lower.compare(0, 18, "@-webkit-keyframes") == 0;
-            const bool applies = lower.compare(0, 9, "@supports") == 0 || lower.compare(0, 6, "@layer") == 0;
+            // The at-keyword is written back as it was: Chromium 158 serialises
+            // `@-webkit-keyframes` with its prefix, and `@keyframes` without.
+            const std::string keyframes_keyword =
+                lower.compare(0, 18, "@-webkit-keyframes") == 0 ? "@-webkit-keyframes" : "@keyframes";
+            const bool is_supports = lower.compare(0, 9, "@supports") == 0;
+            const bool applies = is_supports || lower.compare(0, 6, "@layer") == 0;
             if (lower == "@font-face") {
                 // A font-face is a declaration block, not a selector or a
                 // grouping rule. Quoted braces do not close its block.
                 std::string body;
-                int depth = 1;
+                std::vector<char> open(1, '{');
                 char quote = 0;
-                while (at < css.size() && depth > 0) {
+                while (at < css.size()) {
                     char c = css[at++];
                     if (quote) {
                         body += c;
@@ -5880,14 +6122,28 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                     } else if (c == '"' || c == '\'') {
                         quote = c; body += c;
                     } else if (c == '{') {
-                        ++depth; body += c;
+                        open.push_back('{'); body += c;
+                    } else if (c == '(') {
+                        open.push_back('('); body += c;
+                    } else if (c == '[') {
+                        open.push_back('['); body += c;
+                    } else if (c == ')') {
+                        if (!open.empty() && open.back() == '(') open.pop_back();
+                        body += c;
+                    } else if (c == ']') {
+                        if (!open.empty() && open.back() == '[') open.pop_back();
+                        body += c;
                     } else if (c == '}') {
-                        if (--depth) body += c;
+                        if (!open.empty() && open.back() == '{') {
+                            open.pop_back();
+                            if (open.empty()) break;
+                        }
+                        body += c;
                     } else body += c;
                 }
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::FontFace;
-                rule->declarations = parse_declarations(body);
+                rule->declarations = parse_declarations(body, false, false, block_shield);
                 out.push_back(std::move(rule));
             } else if (is_keyframes) {
                 // A `@keyframes` block is a rule of the sheet, as it is in the
@@ -5896,51 +6152,99 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 // matches an element against it.
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Keyframes;
-                const std::size_t keyword_end = prelude.find_first_of(" \t\r\n\f");
+                const std::size_t keyword_end = code.find_first_of(" \t\r\n\f");
                 std::string name =
-                    keyword_end == std::string::npos ? std::string() : trim(prelude.substr(keyword_end));
+                    keyword_end == std::string::npos ? std::string() : trim(code.substr(keyword_end));
                 if (name.size() >= 2 && (name.front() == '"' || name.front() == '\'') &&
                     name.back() == name.front()) {
                     name = name.substr(1, name.size() - 2);
+                    rule->keyframes_name_quoted = true;
                 }
                 rule->keyframes_name = name;
-                parse_keyframe_blocks(css, at, rule->children);
+                rule->keyframes_keyword = keyframes_keyword;
+                parse_keyframe_blocks(css, at, rule->children, block_shield);
                 if (!name.empty()) out.push_back(std::move(rule));
             } else if (is_media) {
                 // A `@media` block is a rule of the sheet now, whether its
                 // query matches or not: `cssRules` lists it, and the cascade
-                // asks the query. `@supports` and `@layer` hold rules
-                // unconditionally as far as this sheet is concerned, so their
-                // rules are the sheet's own, as they always were.
+                // asks the query. `@layer` holds rules unconditionally as far
+                // as this sheet is concerned, so its rules are the sheet's
+                // own, as they always were.
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Media;
-                rule->media_text = trim(prelude.substr(6));
-                parse_rules(css, at, rule->children, true, ns);
+                rule->media_text = trim(code.substr(6));
+                parse_rules(css, at, rule->children, true, ns, block_shield);
                 out.push_back(std::move(rule));
             } else if (is_container) {
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Container;
-                rule->container_text = trim(prelude.substr(10));
-                parse_rules(css, at, rule->children, true, ns);
+                rule->container_text = trim(code.substr(10));
+                parse_rules(css, at, rule->children, true, ns, block_shield);
+                if (container_condition_valid(rule->container_text)) out.push_back(std::move(rule));
+            } else if (is_supports) {
+                // A `@supports` block is a rule of the sheet as it is in the
+                // language: `cssRules` lists it with its `conditionText` and
+                // its children, and the cascade asks the condition — the one
+                // the cascade that paints asked when the sheet was parsed,
+                // so the two cannot disagree about which rules apply. A
+                // condition the grammar refuses makes the whole at-rule
+                // invalid, and an invalid at-rule is not in the sheet at
+                // all, as both references answer: the children are read to
+                // be consumed and then dropped with the block.
+                auto rule = std::make_shared<SheetRule>();
+                rule->kind = SheetRule::Kind::Supports;
+                // The raw prelude past the keyword: a comment written in
+                // the condition stays in `conditionText` as written.
+                const std::size_t kw = ascii_lower(prelude).find("@supports");
+                rule->supports_text =
+                    trim(prelude.substr(kw == std::string::npos ? 9 : kw + 9));
+                parse_rules(css, at, rule->children, true, nullptr, block_shield);
+                if (CssParser::supports_condition_valid(rule->supports_text)) out.push_back(std::move(rule));
+            } else if (lower.compare(0, 6, "@layer") == 0) {
+                // `@layer` has two forms. A statement, `@layer a, b;`, is no
+                // block and never reaches here (it ended at its `;`). What is
+                // here is the block form, `@layer name { … }`, and `@layer { … }`
+                // with no name: a `CSSLayerBlockRule` either way.
+                auto rule = std::make_shared<SheetRule>();
+                rule->kind = SheetRule::Kind::LayerBlock;
+                rule->layer_name = trim(prelude.substr(6));
+                parse_rules(css, at, rule->children, true, ns, block_shield);
                 out.push_back(std::move(rule));
             } else if (applies) {
-                parse_rules(css, at, out, true, ns);
+                parse_rules(css, at, out, true, ns, block_shield);
             } else {
-                // Skip the block of a rule that is not understood.
-                int depth = 1;
-                while (at < css.size() && depth > 0) {
-                    if (css[at] == '{') ++depth;
-                    else if (css[at] == '}') --depth;
-                    ++at;
+                // Skip the block of a rule that is not understood, by
+                // the rule a style rule's block is read by: a `}` under
+                // an open `(` or `[` does not end it.
+                std::vector<char> open(1, '{');
+                while (at < css.size()) {
+                    const char c = css[at++];
+                    if (c == '{') open.push_back('{');
+                    else if (c == '(') open.push_back('(');
+                    else if (c == '[') open.push_back('[');
+                    else if (c == ')') {
+                        if (!open.empty() && open.back() == '(') open.pop_back();
+                    } else if (c == ']') {
+                        if (!open.empty() && open.back() == '[') open.pop_back();
+                    } else if (c == '}') {
+                        if (!open.empty() && open.back() == '{') {
+                            open.pop_back();
+                            if (open.empty()) break;
+                        }
+                    }
                 }
             }
             continue;
         }
         const std::size_t body_start = at;
         std::string body;
-        int depth = 1;
-        int parens = 0;
-        int brackets = 0;
+        // A `}` ends the rule's block only when no `(` or `[` opened
+        // inside it is still open. In `#t { width: calc(1px + {2px) } }`
+        // the `)` sits inside the calc's `{` block, so it closes nothing:
+        // the calc's `(` stays open through both `}`s, the block runs on,
+        // and the whole rest of the sheet is part of that declaration —
+        // how the browser reads it (the eof2 sheets, #1007).
+        std::vector<char> open(1, '{');
         bool closed = false;
         bool stray_brace = false;
         char quote = 0;
@@ -5961,49 +6265,52 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             } else if (c == '\\' && at < css.size()) {
                 body += c;
                 body += css[at++];
-            } else if (c == '(') {
-                ++parens;
+            } else if (c == '{') {
+                open.push_back('{');
                 body += c;
-            } else if (c == ')' && parens > 0) {
-                --parens;
+            } else if (c == '(') {
+                open.push_back('(');
                 body += c;
             } else if (c == '[') {
-                ++brackets;
+                open.push_back('[');
                 body += c;
-            } else if (c == ']' && brackets > 0) {
-                --brackets;
+            } else if (c == ')') {
+                if (!open.empty() && open.back() == '(') open.pop_back();
                 body += c;
-            } else if (c == '{') {
-                ++depth;
+            } else if (c == ']') {
+                if (!open.empty() && open.back() == '[') open.pop_back();
                 body += c;
             } else if (c == '}') {
-                // A close brace inside a function or block is a component of
-                // that value, not the end of the surrounding rule. Only EOF
-                // may recover an open function.
-                if (depth == 1 && (parens > 0 || brackets > 0)) {
-                    stray_brace = true;
-                    body += c;
-                } else if (--depth == 0) {
-                    closed = true;
-                    break;
+                // Only a `{` on top may close; a `}` under an open `(`
+                // or `[` is a token of what is being read, not the end.
+                if (!open.empty() && open.back() == '{') {
+                    open.pop_back();
+                    if (open.empty()) {
+                        closed = true;
+                        break;
+                    }
                 } else {
-                    body += c;
+                    // A `}` a function or bracket still holds open is a
+                    // token of the value; the reader is told of it.
+                    stray_brace = true;
                 }
+                body += c;
             } else body += c;
         }
         // Preserve the original token boundaries when the source ended inside
         // a rule. In particular a comment is not whitespace for calc's +/−.
         if (!closed) body = css.substr(body_start, at - body_start);
         auto rule = std::make_shared<SheetRule>();
-        if (!SelectorList::parse(prelude, rule->selector, ns)) continue;
-        rule->selector_text = prelude;
-        rule->declarations = parse_declarations(body, stray_brace, !closed);
+        if (!SelectorList::parse(code, rule->selector, ns)) continue;
+        rule->selector_text = code;
+        rule->declarations = parse_declarations(body, stray_brace, !closed, block_shield);
         filter_invalid_keyword_declarations(rule->declarations);
         out.push_back(std::move(rule));
     }
 }
 
-void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out) {
+void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out,
+                            bool block_shield) {
     while (at < css.size()) {
         std::string prelude;
         bool opened = false;
@@ -6033,17 +6340,33 @@ void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<
         }
         if (!opened) return;
         std::string body;
-        int depth = 1;
+        // The frame's block ends by the same rule as a style rule's: a
+        // `}` under an open `(` or `[` is a token of a declaration, not
+        // the frame's end.
+        std::vector<char> open(1, '{');
         while (at < css.size()) {
             const char c = css[at++];
-            if (c == '{') ++depth;
-            else if (c == '}' && --depth == 0) break;
-            body += c;
+            if (c == '{') open.push_back('{');
+            else if (c == '(') open.push_back('(');
+            else if (c == '[') open.push_back('[');
+            else if (c == ')') {
+                if (!open.empty() && open.back() == '(') open.pop_back();
+                body += c;
+            } else if (c == ']') {
+                if (!open.empty() && open.back() == '[') open.pop_back();
+                body += c;
+            } else if (c == '}') {
+                if (!open.empty() && open.back() == '{') {
+                    open.pop_back();
+                    if (open.empty()) break;
+                }
+                body += c;
+            } else body += c;
         }
         auto frame = std::make_shared<SheetRule>();
         frame->kind = SheetRule::Kind::Keyframe;
-        frame->key_text = trim(prelude);
-        frame->declarations = parse_declarations(body);
+        frame->key_text = canonical_keyframe_selector(trim(prelude));
+        frame->declarations = parse_declarations(body, false, false, block_shield);
         filter_invalid_keyword_declarations(frame->declarations);
         if (!frame->key_text.empty()) out.push_back(std::move(frame));
     }
@@ -7430,6 +7753,17 @@ bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewp
     return rule.cached_match == 1;
 }
 
+/// Whether a `@supports` block's condition holds: the same evaluator the
+/// cascade that paints asked when the sheet was parsed (CssParser) and
+/// `CSS.supports` asks, so what is read and what is painted cannot disagree.
+/// A condition is a fact of the engine rather than of the window, so the
+/// answer is asked once per rule and kept.
+bool supports_rule_matches(const SheetRule& rule) {
+    if (rule.cached_supports < 0)
+        rule.cached_supports = CssParser::supports_condition_holds(rule.supports_text) ? 1 : 0;
+    return rule.cached_supports == 1;
+}
+
 bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element);
 
 // ---------------------------------------------------------------------------
@@ -7580,18 +7914,24 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // `auto` is the element-level first strong character (HTML §3.2.5) —
     // one answer over the element's whole text, not one per paragraph.
     if (pseudo_element.empty() && !element.is_foreign()) {
-        const std::string dir = element.get_attribute("dir");
-        if (ascii_lower(dir) == "ltr") block.set("direction", "ltr", false);
-        else if (ascii_lower(dir) == "rtl") block.set("direction", "rtl", false);
-        else if (ascii_lower(dir) == "auto") {
-            const int level = bidi_paragraph_utf8(element.text_content(), -1).base_level;
-            block.set("direction", level == 1 ? "rtl" : "ltr", false);
+        const std::string dir = ascii_lower(element.get_attribute("dir"));
+        if (dir == "ltr" || dir == "rtl" || dir == "auto") {
+            if (dir == "ltr") block.set("direction", "ltr", false);
+            else if (dir == "rtl") block.set("direction", "rtl", false);
+            else {
+                const int level = bidi_paragraph_utf8(element.text_content(), -1).base_level;
+                block.set("direction", level == 1 ? "rtl" : "ltr", false);
+            }
+            if (element.tag_name() != "bdo") {
+                block.set("unicode-bidi", "isolate", false);
+            }
         }
     }
 
     // The rules of a sheet, and for a `@media` block whose query matches the
-    // window, the rules inside it: the block is not flattened into the sheet,
-    // so the cascade is where the query is asked.
+    // window, or a `@supports` block whose condition holds, the rules inside
+    // it: the block is not flattened into the sheet, so the cascade is where
+    // the query and the condition are asked.
     std::function<void(const std::vector<SheetRulePtr>&, int)> walk =
         [&](const std::vector<SheetRulePtr>& rules, int layer) {
             for (const auto& rule : rules) {
@@ -7600,8 +7940,22 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     if (media_rule_matches(*rule, viewport_width, viewport_height)) walk(rule->children, layer);
                     continue;
                 }
+                if (rule->is_supports()) {
+                    if (supports_rule_matches(*rule)) walk(rule->children, layer);
+                    continue;
+                }
                 if (rule->is_container()) {
                     if (container_rule_matches(realm, *rule, element)) walk(rule->children, layer);
+                    continue;
+                }
+                // A `@supports` block's rules are looked into as they were
+                // when the block's rules were the sheet's own, and an
+                // `@layer` block's too: the condition and the layer order are
+                // `CSS.supports`' row and the cascade's ordering work, not
+                // this one, and both were unconditional here before the block
+                // became a rule of its own.
+                if (rule->is_supports() || rule->is_layer_block()) {
+                    walk(rule->children, layer);
                     continue;
                 }
                 // A `@keyframes` rule and its frames declare no selector: they
@@ -7687,7 +8041,8 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     cached_sheet = std::make_shared<ParsedSheet>();
                     std::size_t at = 0;
                     cached_sheet->namespaces = scan_namespaces(adopted->text);
-                    parse_rules(adopted->text, at, cached_sheet->rules, false, &cached_sheet->namespaces);
+                    parse_rules(adopted->text, at, cached_sheet->rules, false, &cached_sheet->namespaces,
+                                false);
                     cached_sheet->number_rules();
                     cached_sheet->generation = adopted->generation;
                 }
@@ -7721,6 +8076,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                         }
                         if (rule->is_container()) {
                             if (container_rule_matches(realm, *rule, element)) walk_host(rule->children, layer);
+                            continue;
+                        }
+                        if (rule->is_supports() || rule->is_layer_block()) {
+                            walk_host(rule->children, layer);
                             continue;
                         }
                         if (!rule->is_style_or_media()) continue;
@@ -11173,6 +11532,34 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         // inset that is `auto` unless one was written.
         return computed_longhand(realm, element, block, name, depth + 1);
     }
+    // CSSOM exposes the same resolved side through its logical spelling.
+    // Map on the element's own writing mode (not the containing block's),
+    // and only when the existing physical path trusts its stored layout.
+    if (depth == 0 && one_of(name, {"inset-inline-start", "inset-inline-end",
+                                    "inset-block-start", "inset-block-end",
+                                    "inset-inline", "inset-block"})) {
+        std::array<float, 4> insets{};
+        if (used_insets_of(realm, element, block, insets)) {
+            const std::string mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+            const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
+            auto side = [&](const std::string& logical) -> std::string {
+                const std::string physical = inset_partner(logical, mode, rtl);
+                if (physical == "left") return px_text(insets[0]);
+                if (physical == "top") return px_text(insets[1]);
+                if (physical == "right") return px_text(insets[2]);
+                if (physical == "bottom") return px_text(insets[3]);
+                return std::string();
+            };
+            if (name == "inset-inline" || name == "inset-block") {
+                const std::string start = side(name + "-start");
+                const std::string end = side(name + "-end");
+                if (!start.empty() && !end.empty()) return start == end ? start : start + " " + end;
+            } else {
+                const std::string value = side(name);
+                if (!value.empty()) return value;
+            }
+        }
+    }
     if (depth == 0 && (name == "width" || name == "height")) {
         const std::string computed = computed_longhand(realm, element, block, name, depth + 1);
         // A value that is still a `calc()` after the cascade is left as text,
@@ -11924,6 +12311,10 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
                    : "@namespace " + state.rule->namespace_prefix + " url(\"" + state.rule->namespace_uri + "\");";
     }
     if (state.rule->is_keyframes()) {
+        // CSSOM §6.4.9: a `@keyframes` rule serialises as its frames, one per
+        // line, indented two spaces, with the closing brace on a line of its
+        // own -- and no line break at all when it holds none: `@keyframes
+        // spin { \n}` is what Chromium 158 answers for an empty one.
         std::string inner;
         for (const auto& frame : state.rule->children) {
             if (!frame) continue;
@@ -11931,18 +12322,33 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
             frame_state.sheet = state.sheet;
             frame_state.rule = frame;
             frame_state.parent = state.rule;
-            if (!inner.empty()) inner += ' ';
-            inner += rule_css_text(realm, frame_state, for_adoption);
+            inner += "  " + rule_css_text(realm, frame_state, for_adoption) + "\n";
         }
-        return "@keyframes " + state.rule->keyframes_name + " { " + inner + " }";
+        return state.rule->keyframes_keyword + " " +
+               (state.rule->keyframes_name_quoted ? escape_css_identifier(state.rule->keyframes_name)
+                                                  : state.rule->keyframes_name) +
+               " { \n" + inner + "}";
     }
     if (state.rule->is_keyframe()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
         if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
-        return state.rule->key_text + " { " + block + " }";
+        // An empty frame is `@keyframes k { \n  0% { }\n}`: one space in the
+        // braces, as every empty block here is written.
+        return block.empty() ? state.rule->key_text + " { }" : state.rule->key_text + " { " + block + " }";
     }
-    if (!state.rule->is_media() && !state.rule->is_container()) {
+    if (state.rule->is_import()) {
+        return state.rule->key_text;
+    }
+    if (state.rule->is_layer_statement()) {
+        std::string names;
+        for (const auto& name : state.rule->layer_names) {
+            if (!names.empty()) names += ", ";
+            names += name;
+        }
+        return "@layer " + names + ";";
+    }
+    if (!state.rule->is_group()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
         if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
@@ -11959,8 +12365,13 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
         // subsequent lines: nested groups serialize identically on their own.
         inner += "  " + rule_css_text(realm, child_state, for_adoption) + "\n";
     }
-    const std::string prelude = state.rule->is_media() ? "@media " + state.rule->media_text
-                                                        : "@container " + state.rule->container_text;
+    std::string prelude;
+    if (state.rule->is_media()) prelude = "@media " + state.rule->media_text;
+    else if (state.rule->is_container()) prelude = "@container " + state.rule->container_text;
+    else if (state.rule->is_supports()) prelude = "@supports " + state.rule->supports_text;
+    // `@layer { … }` and `@layer base { … }` both, with one space after the
+    // name -- none at all when the name is empty.
+    else prelude = state.rule->layer_name.empty() ? std::string("@layer") : "@layer " + state.rule->layer_name;
     return prelude + " {\n" + inner + "}";
 }
 
@@ -12072,8 +12483,47 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
             return n == lower.size() || is_ascii_space(lower[n]) || lower[n] == '{' ||
                    (lower[n] == '/' && n + 1 < lower.size() && lower[n + 1] == '*');
         };
-        if (!at_keyword("@media") && !at_keyword("@keyframes") &&
-            !at_keyword("@-webkit-keyframes") && !at_keyword("@font-face")) return false;
+        if (!at_keyword("@media") && !at_keyword("@supports") && !at_keyword("@keyframes") &&
+            !at_keyword("@-webkit-keyframes") && !at_keyword("@font-face") &&
+            !at_keyword("@layer") && !at_keyword("@container") && !at_keyword("@import")) return false;
+    }
+
+    // A statement has no block, so the walk below — which looks for one —
+    // would refuse it. `@layer a, b;` is a rule the references take at the
+    // top of a sheet or inside a group, and `@import url(x.css);` at the
+    // front of a sheet: the position is the caller's to have checked.
+    if (trimmed[first] == '@' && trimmed.find('{') == std::string::npos) {
+        const std::string lower = ascii_lower(trimmed.substr(first));
+        auto keyword_is = [&](const char* name) {
+            const std::string keyword(name);
+            if (lower.compare(0, keyword.size(), keyword) != 0) return false;
+            const std::size_t n = keyword.size();
+            return n == lower.size() || is_ascii_space(lower[n]);
+        };
+        if (keyword_is("@layer")) {
+            std::size_t at = 0;
+            std::vector<SheetRulePtr> rules;
+            parse_rules(trimmed, at, rules, false, ns);
+            while (at < trimmed.size() && is_ascii_space(trimmed[at])) ++at;
+            if (at != trimmed.size() || rules.size() != 1 || !rules.front() ||
+                !rules.front()->is_layer_statement()) return false;
+            out = std::move(rules.front());
+            return true;
+        }
+        if (keyword_is("@import")) {
+            // The specifier has to be one the references parse — a bare
+            // `@import x;` is a syntax error wherever it stands — and a
+            // constructed sheet takes no import at all (Chromium 158,
+            // suite928).
+            if (!recognized_import_rule(trimmed)) return false;
+            // The rule stands in the list so the count and `cssRules` hold
+            // it as the references do; the engine still loads nothing.
+            auto rule = std::make_shared<SheetRule>();
+            rule->kind = SheetRule::Kind::Import;
+            rule->key_text = trimmed;
+            out = std::move(rule);
+            return true;
+        }
     }
 
     int depth = 0;
@@ -12113,7 +12563,8 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
     if (!rule) return false;
     if (rule->is_keyframes()) {
         if (rule->keyframes_name.empty()) return false;
-    } else if (!rule->is_media() && !rule->is_font_face() &&
+    } else if (!rule->is_media() && !rule->is_supports() && !rule->is_font_face() &&
+               !rule->is_container() && !rule->is_layer_block() &&
                (rule->selector.empty() || rule->selector_text.empty())) {
         return false;
     }
@@ -12183,6 +12634,10 @@ JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr
     }
     auto shared_state = std::make_shared<RuleState>(state);
     const char* interface_name = rule->is_media()            ? "CSSMediaRule"
+                                 : rule->is_supports()       ? "CSSSupportsRule"
+                                 : rule->is_layer_block()    ? "CSSLayerBlockRule"
+                                 : rule->is_layer_statement()? "CSSLayerStatementRule"
+                                 : rule->is_container()      ? "CSSContainerRule"
                                  : rule->is_namespace()      ? "CSSNamespaceRule"
                                  : rule->is_keyframes()      ? "CSSKeyframesRule"
                                  : rule->is_keyframe()       ? "CSSKeyframeRule"
@@ -12402,6 +12857,14 @@ void setup_style_rule(Iface& I) {
         this_state<RuleState>("CSSStyleRule");
         return num(1); // CSSRule.STYLE_RULE
     });
+    // CSSOM 6.4.7 makes CSSStyleRule a CSSGroupingRule, so it holds a
+    // `cssRules` of its own: empty for every style rule this sheet parser
+    // makes, because a nested style rule (CSS Nesting) is not parsed here.
+    // Chromium 158 answers the empty list, and so does this.
+    I.getter("cssRules", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSStyleRule");
+        return make_rule_list(realm, state.sheet, state.rule);
+    });
     I.accessor("selectorText",
         [](Realm&) {
             RuleState& state = this_state<RuleState>("CSSStyleRule");
@@ -12502,6 +12965,164 @@ void setup_style_sheet_list(Iface& I) {
 
 // A `@media` rule: `type` 4, its query as a `MediaList`, and the rules of its
 // block as a `CSSRuleList` a script can add to and take from.
+// The block of a group rule, as `cssRules`: `@media`, `@container`,
+// `@supports` and `@layer name {}` each hold a `CSSRuleList` of their own
+// (CSSOM §6.4.3, §6.4.12, §6.4.13). `insertRule` and `deleteRule` write that
+// list, with the errors `CSSMediaRule`'s writes throw -- a nested `@import`
+// is refused for the same reason at every depth.
+void setup_group_rule_object(Iface& I, const char* interface_name) {
+    I.getter("cssRules", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSRule");
+        return make_rule_list(realm, state.sheet, state.rule);
+    });
+    I.alias("rules", "cssRules");
+    I.method("insertRule", 1, [](Realm& realm, Args args) {
+        require_args(args, 1, "insertRule");
+        RuleState& state = this_state<RuleState>("CSSRule");
+        if (!state.rule) return num(0);
+        const std::string text = trim(to_str(args[0]));
+        std::vector<SheetRulePtr>& rules = state.rule->children;
+        std::size_t index = 0;
+        if (args.size() > 1 && !args[1].is_undefined()) index = to_ulong(args[1]);
+        if (index > rules.size()) {
+            throw_dom(realm, "IndexSizeError",
+                      "Failed to execute 'insertRule': the index (" + std::to_string(index) +
+                          ") is larger than the number of rules (" + std::to_string(rules.size()) + ").");
+        }
+        if (recognized_import_rule(text)) {
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule': an @import rule cannot be nested.");
+        }
+        SheetRulePtr rule;
+        if (!parse_inserted_rule(text, rule, state.sheet ? &state.sheet->namespaces : nullptr)) {
+            throw_dom(realm, "SyntaxError",
+                      "Failed to execute 'insertRule': the rule '" + text + "' is not a valid style rule.");
+        }
+        if (state.sheet) {
+            std::vector<SheetRulePtr> one{rule};
+            number_inserted_rules(*state.sheet, one);
+        }
+        rules.insert(rules.begin() + static_cast<std::ptrdiff_t>(index), rule);
+        touch_sheet(state.sheet);
+        return num(static_cast<double>(index));
+    });
+    I.method("deleteRule", 1, [](Realm& realm, Args args) {
+        require_args(args, 1, "deleteRule");
+        RuleState& state = this_state<RuleState>("CSSRule");
+        if (!state.rule) return undefined();
+        std::vector<SheetRulePtr>& rules = state.rule->children;
+        const std::size_t index = static_cast<std::size_t>(to_ulong(args[0]));
+        if (index >= rules.size()) {
+            throw_dom(realm, "IndexSizeError",
+                      "Failed to execute 'deleteRule': the index (" + std::to_string(index) +
+                          ") is larger than the number of rules (" + std::to_string(rules.size()) + ").");
+        }
+        rules.erase(rules.begin() + static_cast<std::ptrdiff_t>(index));
+        touch_sheet(state.sheet);
+        return undefined();
+    });
+    (void)interface_name;
+}
+
+void setup_supports_rule(Iface& I) {
+    I.getter("type", [](Realm&) {
+        this_state<RuleState>("CSSSupportsRule");
+        return num(12); // CSSRule.SUPPORTS_RULE
+    });
+    I.getter("conditionText", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSSupportsRule");
+        return str(state.rule ? state.rule->supports_text : std::string());
+    });
+    setup_group_rule_object(I, "CSSSupportsRule");
+    I.getter("cssText", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSSupportsRule");
+        return str(rule_css_text(realm, state));
+    });
+}
+
+void setup_container_rule(Iface& I) {
+    I.getter("type", [](Realm&) {
+        this_state<RuleState>("CSSContainerRule");
+        // Chromium 158 answers 0, as it does for both `@layer` rules; CSSOM
+        // gives CSSContainerRule no row of its own in the `type` table.
+        return num(0);
+    });
+    I.getter("containerName", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSContainerRule");
+        const std::string text = state.rule ? state.rule->container_text : std::string();
+        // `@container name (min-width: 100px)` names one; `@container
+        // (min-width: 100px)` names none and answers the empty string.
+        if (!text.empty() && text[0] != '(') {
+            std::size_t at = 0;
+            while (at < text.size() && !is_ascii_space(text[at]) && text[at] != '(') ++at;
+            return str(text.substr(0, at));
+        }
+        return str(std::string());
+    });
+    I.getter("containerQuery", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSContainerRule");
+        const std::string text = state.rule ? state.rule->container_text : std::string();
+        if (!text.empty() && text[0] != '(') {
+            std::size_t at = 0;
+            while (at < text.size() && !is_ascii_space(text[at]) && text[at] != '(') ++at;
+            return str(trim(text.substr(at)));
+        }
+        return str(text);
+    });
+    I.getter("conditionText", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSContainerRule");
+        return str(state.rule ? state.rule->container_text : std::string());
+    });
+    setup_group_rule_object(I, "CSSContainerRule");
+    I.getter("cssText", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSContainerRule");
+        return str(rule_css_text(realm, state));
+    });
+}
+
+void setup_layer_block_rule(Iface& I) {
+    I.getter("type", [](Realm&) {
+        this_state<RuleState>("CSSLayerBlockRule");
+        // Chromium 158 answers 0 here, where CSSOM's own table has no row for
+        // an `@layer` block and CSSLayerBlockRule's `type` is not yet given a
+        // number. The two references do not disagree (jsdom has no such
+        // interface at all), so the reference's 0 is what is answered.
+        return num(0);
+    });
+    I.getter("name", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSLayerBlockRule");
+        return str(state.rule ? state.rule->layer_name : std::string());
+    });
+    setup_group_rule_object(I, "CSSLayerBlockRule");
+    I.getter("cssText", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSLayerBlockRule");
+        return str(rule_css_text(realm, state));
+    });
+}
+
+void setup_layer_statement_rule(Iface& I) {
+    I.getter("type", [](Realm&) {
+        this_state<RuleState>("CSSLayerStatementRule");
+        return num(0); // Chromium 158's number for it, as for the block
+    });
+    I.getter("nameList", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSLayerStatementRule");
+        std::vector<JsValue> names;
+        if (state.rule) {
+            for (const auto& name : state.rule->layer_names) names.push_back(str(name));
+        }
+        // CSSOM 6.4.13 makes this a frozen ObservableArray. This engine has
+        // no ObservableArray, so it is a plain Array: every element reads the
+        // same, and only freezing and observation differ, which is named in
+        // the phase write-up rather than claimed.
+        return JsValue::make_array(names);
+    });
+    I.getter("cssText", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSLayerStatementRule");
+        return str(rule_css_text(realm, state));
+    });
+}
+
 void setup_media_rule(Iface& I) {
     I.getter("type", [](Realm&) {
         this_state<RuleState>("CSSMediaRule");
@@ -12510,6 +13131,13 @@ void setup_media_rule(Iface& I) {
     I.getter("media", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSMediaRule");
         return make_media_list(realm, state.sheet, state.rule);
+    });
+    // CSSConditionRule's `conditionText`: the media query as written. A
+    // `@media` rule is a CSSMediaRule, which is one (CSSOM 6.4.8); Chromium
+    // 158 answers the query text, and jsdom 31.0.0 the same.
+    I.getter("conditionText", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSMediaRule");
+        return str(state.rule ? state.rule->media_text : std::string());
     });
     I.getter("cssRules", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSMediaRule");
@@ -12567,6 +13195,7 @@ void setup_media_rule(Iface& I) {
         return str(rule_css_text(realm, state));
     });
 }
+
 
 // `CSSKeyframesRule`: the name a `@keyframes` block declares and the frames
 // inside it. The frames are a `CSSRuleList` like any other block's rules, so
@@ -12845,6 +13474,13 @@ void setup_style_sheet(Iface& I) {
             throw_dom(realm, "HierarchyRequestError",
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must precede other rules.");
         }
+        if (state.own_sheet && recognized_import_rule(text)) {
+            // A constructed sheet has no address for an import to load from,
+            // and Chromium 158 refuses one at any index with SyntaxError
+            // (suite928).
+            throw_dom(realm, "SyntaxError",
+                      "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule is not valid in a constructed sheet.");
+        }
         SheetRulePtr rule;
         if (!parse_inserted_rule(text, rule, state.sheet ? &state.sheet->namespaces : nullptr)) {
             throw_dom(realm, "SyntaxError",
@@ -13052,6 +13688,11 @@ void register_style_interfaces() {
     register_interface({"CSSFontFaceRule", "CSSRule", setup_font_face_rule, nullptr, 0, nullptr});
     register_interface({"CSSNamespaceRule", "CSSRule", setup_namespace_rule, nullptr, 0, nullptr});
     register_interface({"CSSMediaRule", "CSSRule", setup_media_rule, nullptr, 0, nullptr});
+    register_interface({"CSSSupportsRule", "CSSRule", setup_supports_rule, nullptr, 0, nullptr});
+    register_interface({"CSSGroupingRule", "CSSRule", nullptr, nullptr, 0, nullptr});
+    register_interface({"CSSLayerBlockRule", "CSSGroupingRule", setup_layer_block_rule, nullptr, 0, nullptr});
+    register_interface({"CSSLayerStatementRule", "CSSRule", setup_layer_statement_rule, nullptr, 0, nullptr});
+    register_interface({"CSSContainerRule", "CSSGroupingRule", setup_container_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframesRule", "CSSRule", setup_keyframes_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframeRule", "CSSRule", setup_keyframe_rule, nullptr, 0, nullptr});
     register_interface({"CSSRuleList", nullptr, setup_rule_list, nullptr, 0, nullptr});

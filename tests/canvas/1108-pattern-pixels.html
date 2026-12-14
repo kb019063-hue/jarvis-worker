@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Pattern factories paint in both context interfaces</title><style>html,body{margin:0;background:white}canvas{display:block}</style><canvas id="paint" width="128" height="32"></canvas><script>
+var destination=document.getElementById('paint').getContext('2d');
+var tile=document.createElement('canvas');tile.width=2;tile.height=2;
+var t=tile.getContext('2d');t.fillStyle='#ff0000';t.fillRect(0,0,2,2);
+// Two pre-existing routes are controls; neither may change a pixel.
+destination.fillStyle='#ff0000';destination.fillRect(0,0,32,32);
+destination.fillStyle=destination.createPattern(tile,'repeat');destination.fillRect(32,0,32,32);
+// New offscreen source route, painted by an ordinary HTML canvas.
+var source=new OffscreenCanvas(2,2),s=source.getContext('2d');s.fillStyle='#00ff00';s.fillRect(0,0,2,2);
+try{var p=destination.createPattern(source,'repeat');if(p){destination.fillStyle=p;destination.fillRect(64,0,32,32);}}catch(e){}
+// New offscreen destination route, copied by the existing ImageData API.
+t.fillStyle='#0000ff';t.fillRect(0,0,2,2);
+var off=new OffscreenCanvas(32,32),o=off.getContext('2d');
+try{o.fillStyle=o.createPattern(tile,'repeat');o.fillRect(0,0,32,32);destination.putImageData(o.getImageData(0,0,32,32),96,0);}catch(e){}
+</script>

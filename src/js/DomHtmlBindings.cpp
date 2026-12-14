@@ -2907,28 +2907,23 @@ void install_draw_image(Realm& r, JsValue context_object,
 
     context_object.set_property("drawImage", make_function(r, "drawImage", 3, [get_ctx](Realm& realm, Args args) {
         require_args(args, 3, "CanvasRenderingContext2D.drawImage");
+        const std::size_t n = args.size();
+        if (n != 3 && n != 5 && n < 9) {
+            js_throw_type_error(
+                "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': Overload resolution failed.");
+        }
         DrawSource source;
-        switch (draw_source_from(args[0], source)) {
-        case DrawSourceKind::NotASource:
+        const DrawSourceKind kind = draw_source_from(args[0], source);
+        if (kind == DrawSourceKind::NotASource) {
             js_throw_type_error(
                 "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': the provided value is not "
                 "an image source this engine can read.");
-        case DrawSourceKind::Unusable:
-            // §4.12.5.1: a fetch that failed, bytes that do not decode, an
-            // element with no `src`, a closed bitmap — the call returns
-            // without drawing anything, and without the origin-clean step,
-            // because the step is about pixels that were drawn and none were.
-            return undefined();
-        case DrawSourceKind::Ready:
-            break;
         }
-        // §4.12.5.1 step: a source that is not origin-clean clears the flag.
-        if (!source.origin_clean) get_ctx()->set_origin_clean(false);
 
-        // 3, 5 and 9 argument forms. The 9-argument form takes a source
-        // rectangle first; only the forms this engine draws are accepted.
+        // 3, 5 and 9 argument forms. Numeric arguments convert in Web IDL
+        // order before the §4.12.5.1 usability return.
+        double sx = 0, sy = 0, sw = 0, sh = 0;
         double dx = 0, dy = 0, dw = 0, dh = 0;
-        const std::size_t n = args.size();
         if (n == 3) {
             dx = to_double(args[1]);
             dy = to_double(args[2]);
@@ -2937,16 +2932,28 @@ void install_draw_image(Realm& r, JsValue context_object,
             dy = to_double(args[2]);
             dw = to_double(args[3]);
             dh = to_double(args[4]);
-        } else if (n == 9) {
-            // Source rectangle, cropped out of the pixels before drawing.
-            const double sx = to_double(args[1]);
-            const double sy = to_double(args[2]);
-            const double sw = to_double(args[3]);
-            const double sh = to_double(args[4]);
+        } else {
+            sx = to_double(args[1]);
+            sy = to_double(args[2]);
+            sw = to_double(args[3]);
+            sh = to_double(args[4]);
             dx = to_double(args[5]);
             dy = to_double(args[6]);
             dw = to_double(args[7]);
             dh = to_double(args[8]);
+        }
+        if (kind == DrawSourceKind::Unusable) {
+            // §4.12.5.1: a fetch that failed, bytes that do not decode, an
+            // element with no `src` or in a windowless document, a closed
+            // bitmap — the call returns without drawing anything, and without
+            // the origin-clean step, because no pixels were drawn.
+            return undefined();
+        }
+        // §4.12.5.1 step: a source that is not origin-clean clears the flag.
+        if (!source.origin_clean) get_ctx()->set_origin_clean(false);
+
+        if (n >= 9) {
+            // Source rectangle, cropped out of the pixels before drawing.
             const int ix = static_cast<int>(std::lround(sx));
             const int iy = static_cast<int>(std::lround(sy));
             const int iw = static_cast<int>(std::lround(sw));
@@ -2963,9 +2970,6 @@ void install_draw_image(Realm& r, JsValue context_object,
                 }
             }
             source.pixels = std::move(cropped);
-        } else {
-            js_throw_type_error(
-                "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': 3, 5 or 9 arguments required.");
         }
         get_ctx()->draw_image(source.pixels, static_cast<float>(dx), static_cast<float>(dy),
                               static_cast<float>(dw), static_cast<float>(dh));
@@ -4935,13 +4939,7 @@ JsValue canvas_create_pattern(Realm& r, Args args, const char* owner_slot,
         }
         if (bitmap && bitmap->closed)
             throw_dom(r, "InvalidStateError", "createPattern: the source bitmap is detached.");
-        // Images in documents without a browsing context cannot load. The
-        // shared draw helper may decode their data URL anyway; do not turn
-        // those bytes into a usable pattern. Check after authored conversion
-        // (which can adopt the image), and still validate repetition below.
-        auto owner = image ? element->owner_document() : nullptr;
-        if (!image || !owner || owner->has_window())
-            kind = draw_source_from(source_value, source);
+        kind = draw_source_from(source_value, source);
         if (canvas && kind != DrawSourceKind::Ready)
             throw_dom(r, "InvalidStateError", "createPattern: the source canvas has no bitmap.");
     }

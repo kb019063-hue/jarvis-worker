@@ -998,7 +998,7 @@ was when the last watch ended.
 | | | | |
 | **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
 | | | | |
-| **A template's content has the page for its document, and an image in it is drawn as if it had loaded** ([task](docs/tasks/1116-a-templates-content-has-the-pages-document.md)) | | | |
+| **A template's content has its own windowless document and an image in a windowless document never loads since Phase 1118; `img.complete` is still `false` in a page that a script runs** ([phase](docs/phases/1118-a-templates-content-has-its-own-document.md), [finding](docs/findings/1118-the-html-parser-never-gave-a-templates-content-its-document.md)) ([task](docs/tasks/1116-a-templates-content-has-the-pages-document.md)) | | | |
 | | | | |
 | **`:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid** ([task](docs/tasks/1116-is-and-where-do-not-forgive.md)) | | | |
 | | | | |

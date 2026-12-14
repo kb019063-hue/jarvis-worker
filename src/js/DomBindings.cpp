@@ -1139,6 +1139,7 @@ void trace_wrapper(Heap& heap, JsObject& cell) {
             break;
         case NodeType::Document:
             mark_object_of(heap, static_cast<Document&>(*node).existing_doctype_node());
+            mark_object_of(heap, static_cast<Document&>(*node).existing_template_document());
             break;
         case NodeType::DocumentType:
             if (auto document = static_cast<DocumentTypeNode&>(*node).document()) {

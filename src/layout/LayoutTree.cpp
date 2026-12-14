@@ -1003,6 +1003,10 @@ std::shared_ptr<ImageData> load_image_for_element(const Element& element) {
 std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& element,
                                                                 std::shared_ptr<AnimatedImage>* out_animation) {
     if (out_animation) *out_animation = nullptr;
+    std::shared_ptr<Document> doc = element.owner_document();
+    // HTML §4.8.4.3.7: an image whose owner document has no browsing context
+    // (createHTMLDocument, DOMParser, createDocument, template_document) never loads.
+    if (doc && doc->is_windowless()) return nullptr;
     const std::string src(trim_ascii_sv(element.get_attribute("src")));
     if (src.empty()) return nullptr;
 
@@ -1015,7 +1019,7 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
         // immutable, so the animation can be shared like a fetched one, and
         // a rebuild must find the same AnimatedImage: a fresh decode would
         // restart the clock on every rebuild.
-        if (std::shared_ptr<Document> doc = element.owner_document()) {
+        if (doc) {
             if (out_animation) {
                 bool animation_cached = false;
                 *out_animation = doc->find_cached_animation(src, animation_cached);
@@ -1031,7 +1035,6 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
         return ImageDecoder::decode_bytes(data, body.size(), mime.essence());
     }
 
-    std::shared_ptr<Document> doc = element.owner_document();
     ResourceRequestContext ctx;
     if (doc) {
         RequestMode mode = RequestMode::NoCors;

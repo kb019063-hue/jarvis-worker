@@ -206,10 +206,8 @@ On the head this pull request ends on:
   `make diff-xml` 4000 documents with 0 differing and 3000 of 3000 round
   trips;
 - `make -j2 asan-suite SUITE=tests/suites/1106-a-generated-box-paints-its-background-picture.cpp`:
-  the suite passes in the sanitizer build on the head before the mend
-  (`c898ef39`). The mend adds a comparison of the declared `transform` in the
-  painter and four cases to the suite; the sanitizer lanes of CI run on the
-  lot the pull request lands in.
+  the suite passes in the sanitizer build, on the head after the mend
+  (`995113b`) as on the head before it (`c898ef39`).
 
 A gradient on a generated box is painted as `main` paints it: nine hosts of
 `grad.html`, a gradient alone, with a colour, on a block, an atomic inline

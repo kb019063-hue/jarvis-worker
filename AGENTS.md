@@ -822,8 +822,6 @@ was when the last watch ended.
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
-| ~~**`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist**~~ **Done in Phase 1101** ([phase](docs/phases/1101-promise-allkeyed-and-allsettledkeyed-exist.md), [finding](docs/findings/1101-promise-allkeyed-and-allsettledkeyed-were-undefined.md)) ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
-| | | | |
 | **`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`** ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
@@ -934,8 +932,6 @@ was when the last watch ended.
 | | | | |
 | **A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it** ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
 | | | | |
-| ~~**A table box's `height` is not laid out: an empty table with `height: 10px` is `0px` high, and one with a line is `10px` where Chromium has `20px`**~~ **Done in Phase 1113** ([phase](docs/phases/1113-a-table-boxs-height-is-a-minimum-over-its-rows.md), the row struck by [#1113](https://github.com/kb019063-hue/jarvis-worker/pull/1113)) ([task](docs/tasks/990-a-table-box-takes-no-height.md)) | | | |
-| | | | |
 | **`font: inherit` on a `button` is not applied by the layout: the user-agent font stays** ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
 | | | | |
 | **The layout does not read `writing-mode`: a `vertical-rl` block is laid out as a horizontal one** ([task](docs/tasks/990-the-layout-does-not-read-writing-mode.md)) | | | |
@@ -1013,4 +1009,6 @@ was when the last watch ended.
 | **A style rule whose `:not()` holds what is no selector is dropped from the sheet and styles the page all the same** ([task](docs/tasks/1116-a-rule-whose-not-holds-no-selector-still-styles.md)) | | | |
 | | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
+| | | | |
+| **A table row with no cell takes the border spacing above and below it** ([task](docs/tasks/1124-a-table-row-with-no-cell-takes-the-border-spacing.md)) | | | |
 | | | | |

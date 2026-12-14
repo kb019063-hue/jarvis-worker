@@ -122,6 +122,47 @@ because V8 words them in different functions. Sharing one helper between them
 made them collide, and that collision is what the `delete` cases caught; the
 set path names a primitive itself now.
 
+## What Junco's `errors` trial found, after that
+
+A second trial on a neighbouring page (`errors`, 817 readings) mended 70 and
+**lost 3**: an Error, a TypeError and a RangeError whose `name` and `message`
+were both set to the empty string still got the word `Error` appended. V8
+stops at the empty name: with both empty the sentence ends after `of ` and
+names nothing at all, which reads like a bug and is not one.
+
+Chasing that line turned up a rule I had backwards and a rule I had not seen:
+
+| case | Node v22.22.3 | before | after |
+| :--- | :--- | :--- | :--- |
+| `name=""`, `message=""` | `of ` — nothing after it | `of Error` | matches |
+| own `get name` returning `'Got'` | `of m` (the message alone) | `of Error: m` | matches |
+| own `get name` that throws | `of m`, getter never called | `of Error: m` | matches |
+| `Object.create(new Error('p'))`, `e.name='Mine'` | `of Mine: p` | `of Error: p` | matches |
+| `Object.create(Error.prototype)` | `of Error` | `of [object Object]` | matches |
+| `Object.create(TypeError.prototype)` | `of TypeError` | `of [object Object]` | matches |
+
+The five rules are now written into `set_refusal_object_name`:
+
+1. `name` and `message` are read with `GetDataProperty` **up the chain**, and
+   no getter runs — the sentence is written while a throw is in flight.
+2. An accessor is a **barrier**, not an absence. V8 stops at a getter rather
+   than reading an inherited data property behind it. This engine passed the
+   getter over as though it were not there, which is why `get name(){…}` gave
+   the prototype's name instead of none.
+3. Only a string counts. `name = 7`, `= null`, `= undefined` and an object all
+   contribute nothing; nothing in the sentence is converted.
+4. An empty name contributes nothing; an empty message likewise; both empty
+   and the sentence ends after `of `.
+5. `Error` is the name only when the chain has **no** `name` at all.
+
+An object created over an error reads its own properties first and the error
+behind them for the rest. `Object.create(Error.prototype)` is found by
+comparing against the seven intrinsic error prototypes, because this engine
+keeps those as plain objects whose class says nothing.
+
+All 817 lines of Junco's `errors` page now match Node v22.22.3, and 825 of
+`dl` and 215 of `del` are unchanged by this pass.
+
 Still changed, not mended, and not this file's to mend: 11 lines with a
 symbol key printed `@@sym:1` where the browser prints `Symbol(s)`; 2 on a
 typed array, named `#<Uint8Array>` before and `[object Object]` now, where

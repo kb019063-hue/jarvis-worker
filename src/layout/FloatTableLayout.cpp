@@ -1002,7 +1002,13 @@ void LayoutBox::layout_table(float containing_width) {
             cap_h += cap->dimensions.margin_box().height;
         }
         dimensions.content.width = empty_w;
-        dimensions.content.height = cap_h;
+        float explicit_height = 0.0f;
+        if (s.height >= 0.0f) {
+            explicit_height = (s.box_sizing == BoxSizing::BorderBox)
+                                  ? std::max(0.0f, s.height - v_pb)
+                                  : s.height;
+        }
+        dimensions.content.height = std::max(cap_h, explicit_height);
         return;
     }
 
@@ -1546,13 +1552,16 @@ void LayoutBox::layout_table(float containing_width) {
     // 8. Height: explicit, or the grid's own height, plus the bottom
     //    captions. The rows region stays whatever it was; the captions sit
     //    outside it (CSS 2.1 17.4.1).
-    float content_height = 0.0f;
+    // CSS 2.1 §17.5.3: the table's height is the greater of the specified
+    // height and the minimum its rows need, so a specified height never
+    // compresses the rows region (and a `height: 0` table still measures its
+    // rows).
+    float content_height = y_cursor;
     if (s.height >= 0.0f) {
-        content_height = (s.box_sizing == BoxSizing::BorderBox)
-                             ? std::max(0.0f, s.height - v_pb)
-                             : s.height;
-    } else {
-        content_height = y_cursor;
+        const float explicit_height = (s.box_sizing == BoxSizing::BorderBox)
+                                           ? std::max(0.0f, s.height - v_pb)
+                                           : s.height;
+        content_height = std::max(content_height, explicit_height);
     }
     dimensions.content.height = content_height + caption_bottom;
 

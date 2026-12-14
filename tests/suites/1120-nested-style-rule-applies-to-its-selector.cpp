@@ -1,4 +1,4 @@
-// Phase 1089: a style rule nested in a style rule (CSS Nesting) is a rule. Its
+// Phase 1120: a style rule nested in a style rule (CSS Nesting) is a rule. Its
 // declarations apply to its own selector, so width, min-width and max-width
 // take effect on the child, and the parent keeps its own. The same rules
 // written flat are the reference: each nested page must compute what its flat

@@ -1,5 +1,8 @@
 # A nested at-rule in a style rule is dropped with its block
 
+Nested style rules are fixed in Phase 1120 ([phase](docs/phases/1120-nested-style-rules-are-rules.md),
+[finding](docs/findings/1120-nested-style-rules-are-rules.md)). What is left is the at-rule case below.
+
 Nested style rules (CSS Nesting) now work. A rule written inside a style rule is
 its own rule, selecting within the one that holds it, so `width`, `min-width`
 and `max-width` apply to the nested element as they do in a plain rule. Before
@@ -22,9 +25,12 @@ declarations do not apply. Measured: `.p { width: 40px; height: 40px; @media
 1px) { background: blue }` nested in `.p` paints no blue.
 
 Not part of this task, found while testing: a custom property whose value holds
-braces, `--x: { a: b };`, ends the enclosing rule early. On a plain rule
-`.p { --x: { a: b }; width: 40px; height: 40px; background: blue }` paints
-nothing for `.p`. This happens with or without nesting.
+braces, `--x: { a: b };`, ends the enclosing rule early in the layout parser. On a
+plain rule `.p { --x: { a: b }; width: 40px; height: 40px; background: blue }`
+paints nothing for `.p`, with or without nesting. The script-facing parser reads
+the same rule correctly, so `getComputedStyle` reports `width` 800px and a blue
+background where layout drew nothing: the two cascades disagree. It needs its own
+task and its own pull request.
 
 ## Files
 

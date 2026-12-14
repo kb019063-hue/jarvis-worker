@@ -49,3 +49,25 @@ unified the sentences of `[[Set]]` and left `[[Delete]]` alone, because
 `[[Delete]]` already "had a rule". A second implementation of a naming rule
 is a latent disagreement, not a convenience. When a phase says it has made
 one rule, grep for the older copy before believing it.
+
+## After the trial: what a page found that a matrix did not
+
+Lander's `dl` trial lost one line of 825 that my own matrix of 18 cases had
+not: an Error whose `name` had been changed. The lesson is the one this
+finding is about, one level up — I had checked the sentences I *wrote* and
+not the naming rule's other callers, so a fault that only shows on an error
+kind other than a plain `Error` stayed invisible.
+
+Two things were true at once and it is hard to see both from one probe:
+
+* the naming rule was **shared** by `[[Set]]` and `[[Delete]]`, and that
+  sharing was correct for objects but wrong for **primitives** — V8 words a
+  primitive as `of string 'ab'` in one sentence and `of [object String]` in
+  the other, because they are different functions in V8;
+* the rule read an error's `name` and `message` **without walking the
+  prototype chain**, which no single hand-written case with a plain `Error`
+  can reveal.
+
+The first was caught by my own suite when I fixed the second, which is the
+argument for keeping a suite that pins both spellings side by side rather
+than one that pins the one you happen to be thinking about.

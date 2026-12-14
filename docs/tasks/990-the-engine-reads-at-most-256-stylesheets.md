@@ -30,6 +30,13 @@ why the bound did not become a sum. What bounds a document's fetching is
 elements, one rule each, read through `getComputedStyle` **and**
 `getBoundingClientRect`, plus a big-sheet-then-small-sheet case.
 
+The same suite holds the mend the landing session's 13 December return asked
+for: a sheet the CSSOM has written to is what the layout applies. `disabled`,
+`deleteRule`, a declaration through `rule.style`, `textContent = ""` and
+`remove()` each run on a fresh page whose `<style>` is the 257th, and each is
+read back through `getComputedStyle` and `offsetWidth` — eight cases, all of
+which the layout disagreed with the script about before this phase.
+
 ## Files
 
 `src/css/DocumentStyles.cpp` (`build_resolver`, `kMaxTotalSheets`),

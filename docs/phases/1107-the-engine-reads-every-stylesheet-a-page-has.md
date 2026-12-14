@@ -94,9 +94,76 @@ Measured on `build/litebird` at this head against the same binary on `main`
 - a document 9 MiB of CSS, in 3,145 sheets, is still stopped at the bound: the
   sheet after it styles nothing (`rgb(7, 7, 7)` on `#last` is not applied).
 
+## The return of 13 December: a sheet the CSSOM wrote to
+
+Reading every sheet was right, and it exposed the next disagreement. The
+layout's cascade reads a `<style>` element's *text*; `getComputedStyle` reads
+the CSSOM's own sheet. Until a script wrote anything the two agree. The moment
+one did — `sheet.disabled = true`, `deleteRule(0)`, a declaration through
+`cssRules[0].style` — the layout kept applying the sheet as it had been
+written, and `offsetWidth` disagreed with `getComputedStyle` about the same
+box. The old count of 256 had hidden this: the write went missing only past
+the 256th sheet, and no page but a wide one ever had a 257th.
+
+A record of what the CSSOM made of a `<style>` now sits on the document
+(`Document::ScriptSheetState`): the whole sheet written back to CSS, a
+`disabled` flag, and the element the sheet belongs to. `record_script_sheet`
+(through `touch_sheet`, so every CSSOM write lands there) fills it in;
+`DocumentStyles::build_resolver` reads it in place of `el.text_content()` when
+it is there and skips the element when it says `disabled`. `disabled` is
+written only by the `disabled` setter — a write about *rules* must not clear a
+sheet the page has switched off, which was the first version's defect
+(`offsetWidth 0` where the script saw the sheet applied).
+
+The record does not keep its element alive: the owner is a `std::weak_ptr`, so
+a `<style>` a page writes to and then drops is collected with its sheet, and
+the map is reaped for departed elements every 256 writes rather than on every
+write. Keyed by the element pointer, it answers in constant time, and an entry
+whose element has gone is never mistaken for a new element at the same address.
+Both of those are measured, not assumed: a page that writes one rule into each
+of 20,000 styles takes 0.44 s here (0.12 s on `main`, which skips the work),
+and 10,000 `sheet.disabled` writes take 0.17 s against 0.06 s — linear in the
+sheets, and the difference is the serialisation the layout now needs.
+
+`Document` also counts CSSOM writes (`note_style_write`, `style_generation`),
+and `ensure_layout` compares that count as well as the tree version, so a
+layout already built is not handed back after a CSSOM write that left the tree
+alone.
+
+### What the mend is measured against
+
+Replaying the landing session's two pages from the 13 December watch against
+`main` at `57654dc`:
+
+- the CSSOM page (`dis`): all 243 comparable readings match Chromium, where
+  `main` was wrong on 40 of them — `disabled` before or after a read →
+  `offsetWidth 0` and `width auto`; re-enabled → `23`/`23px`; `deleteRule(0)`,
+  `textContent = ""`, `remove()`, `media="print"` → `0`/`auto`;
+  `cssRules[0].style.width = "31px"` → `31`/`31px`. The same at 0, 1, 100, 254,
+  255, 256, 257, 300 and 1,000 sheets ahead of the probe's.
+- the sheet-wide page (`sh`): 10 of 183 readings differ from `main`, and every
+  one is the mend — late `::before`, an SVG `<style>`, a `var()` from a late
+  sheet, a re-enabled late sheet, the layering and `!important` order. No
+  reading is worse than `main`'s.
+
+### Verification
+
+On this head, with the suite's eight new cases in it:
+
+- `make -j4 test` — **1001** suites, all passed (the eight cases in the 1107
+  suite included, each on a fresh page whose probe's sheet is the 257th);
+- `make conformance` 1973/1973, `make js-conformance` 1154/1158,
+  `make dom-conformance` 678/678, `make wpt` 9570/9824 with 0 unlisted,
+  `make render-conformance` 77/78 with the one recorded, plus 41/41 and canvas
+  45016/45016, `make url-conformance` 1188/1188, `make xml-conformance`
+  1718/1718 — every score unchanged;
+- paired test262 over the default directories:
+  `run_test262.py --binary before=/home/user/mainwt/build/litebird --binary
+  now=build/litebird` — **15453 → 15453, 0 gained, 0 lost**;
+- the 1107 suite fails on `main` at its 256th-sheet assertion and passes here.
+
 ## Still open
 
-Nothing in the study of this row. The engine now reads the CSS a page sends up
-to 8 MiB of it, in however many elements it comes. A layout that wants a
-smaller bound of its own for one tree is a separate question, and Chromium has
-none.
+Nothing in the study of this row. The engine now reads every sheet a page has,
+and applies what the CSSOM made of it. A layout that wants a bound of its own
+for one tree is a separate question, and Chromium has none.

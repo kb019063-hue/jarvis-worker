@@ -834,12 +834,20 @@ StyleResolver DocumentStyles::build_resolver(
         const std::string& tag = el.tag_name();
 
         if (tag == "style") {
+            // The sheet as the CSSOM has left it, when a script has written to
+            // it: `disabled`, an `insertRule`/`deleteRule`, a `replaceSync`, a
+            // declaration written through `rule.style`. The text is the
+            // element's own until then, and reading only the text is what made
+            // the painted box disagree with `getComputedStyle` about every
+            // CSSOM write (Phase 1107, finding 1107).
+            const Document::ScriptSheetState* script_state = doc.script_sheet_state_of(&el);
+            if (script_state && script_state->disabled) return true;
             if (el.has_attribute("disabled")) return true;
             if (!is_css_type_attr(el.get_attribute("type"))) return true;
             std::string wrapped_media;
             if (!media_matches_or_needs_wrapper(el.get_attribute("media"), wrapped_media)) return true;
 
-            std::string css_text = el.text_content();
+            std::string css_text = script_state ? script_state->text : el.text_content();
             std::unordered_set<std::string> visited;
             const SheetOrigin origin{base_ctx.base_url, base_ctx.document_url, doc_policy, /*is_external=*/false};
             std::vector<SheetChunk> chunks;

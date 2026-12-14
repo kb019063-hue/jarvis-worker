@@ -37,6 +37,7 @@
 #include <sstream>
 #include <functional>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -6398,7 +6399,26 @@ uint64_t style_generation() { return s_style_generation; }
 /// Defined after the CSSOM serializers it needs; it writes an adopted sheet
 /// back to CSS so the layout's cascade reads the edit (Phase 457). `realm` is
 /// allowed to be null for a write outside a realm.
+
+/// Which `<style>` element each live sheet belongs to, so a CSSOM write to a
+/// sheet can be recorded on the document as that element's sheet. A sheet with
+/// no element behind it (`new CSSStyleSheet()`) is not here, and nothing is
+/// recorded for it: an adopted sheet travels by its adoption record instead.
+std::unordered_map<const ParsedSheet*, std::weak_ptr<Element>> s_sheet_owners;
+
 void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet);
+
+/// Records a `<style>`'s sheet as the CSSOM has left it, for the layout's
+/// cascade to read (Phase 1107). The layout reads a style element's *text*, so
+/// a `disabled`, an `insertRule`, a `deleteRule`, a `replaceSync` or a
+/// declaration written through `rule.style` reaches `getComputedStyle` and not
+/// the painted box without this. `realm` may be null, and the owner may be one
+/// with no document; both are then nothing.
+/// `disabled` is given when the write is about it (`sheet.disabled = false`
+/// must clear a flag an earlier write set) and left empty for every other write,
+/// which speaks about the rules and not about whether the sheet applies.
+void record_script_sheet(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet,
+                         const std::optional<bool>& disabled = std::nullopt);
 
 void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
     if (sheet) ++sheet->generation;
@@ -6406,6 +6426,9 @@ void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
     // An adopted sheet's text is what the layout reads, so a write to it has to
     // be written back. Nothing happens for a sheet no document adopted.
     if (sheet) refresh_adopted_record(current_realm(), sheet);
+    // A `<style>`'s text is what the layout reads too, so the same write has to
+    // reach the layout's cascade the same way.
+    if (sheet) record_script_sheet(current_realm(), sheet);
 }
 
 /// The frames of a `@keyframes` block: `0%, 50% { … }` each, until the brace
@@ -13214,6 +13237,7 @@ JsValue make_sheet(Realm& realm, std::shared_ptr<ParsedSheet> sheet, std::shared
     auto& by_sheet = realm.part<RuleObjectsPart>().sheets;
     auto found = by_sheet.find(sheet.get());
     if (found != by_sheet.end() && found->second.sheet.lock() == sheet) return found->second.object;
+    if (owner) s_sheet_owners[sheet.get()] = owner;
     auto state = std::make_shared<SheetState>();
     state->realm = &realm;
     state->sheet = std::move(sheet);
@@ -13373,6 +13397,28 @@ void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sh
     if (found == s_adopted_records.end() || !found->second) return;
     found->second->text = sheet_css_text(realm, sheet);
     ++found->second->generation;
+}
+
+void record_script_sheet(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet,
+                         const std::optional<bool>& disabled) {
+    if (!sheet) return;
+    auto found = s_sheet_owners.find(sheet.get());
+    if (found == s_sheet_owners.end()) return;
+    std::shared_ptr<Element> owner = found->second.lock();
+    if (!owner) return;
+    std::shared_ptr<Document> doc = owner->owner_document();
+    if (!doc) return;
+    // The `disabled` a write did not speak about is the one already recorded.
+    bool is_disabled = false;
+    if (disabled) {
+        is_disabled = *disabled;
+    } else if (const Document::ScriptSheetState* state = doc->script_sheet_state_of(owner.get())) {
+        is_disabled = state->disabled;
+    }
+    doc->set_script_sheet_state(owner, sheet_css_text(realm, sheet), is_disabled);
+    // A CSSOM write changes what the cascade says without touching the tree, so
+    // a layout already read must not be handed back as it was.
+    doc->note_style_write();
 }
 
 /// The live sheet whose adoption record is `record`, so a list index can be
@@ -14057,11 +14103,12 @@ void setup_style_sheet(Iface& I) {
             SheetState& state = this_state<SheetState>("CSSStyleSheet");
             return boolean(state.disabled);
         },
-        [](Realm&, const JsValue& value) {
+        [](Realm& realm, const JsValue& value) {
             SheetState& state = this_state<SheetState>("CSSStyleSheet");
             state.disabled = value.is_truthy();
             state.set_applied(!state.disabled);
             touch_sheet(state.sheet);
+            record_script_sheet(realm, state.sheet, state.disabled);
         });
     I.getter("title", [](Realm&) {
         this_state<SheetState>("CSSStyleSheet");

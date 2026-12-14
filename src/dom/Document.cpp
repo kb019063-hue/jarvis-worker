@@ -291,11 +291,15 @@ std::shared_ptr<Document> Document::template_document() {
 void Document::ensure_layout() {
     if (!m_layout_updater || m_in_layout_update) return;
     const uint64_t current_ver = tree_version();
-    if (m_layout_tree_version == current_ver && current_ver != 0) return;
+    if (m_layout_tree_version == current_ver && current_ver != 0 &&
+        m_layout_style_generation == m_style_generation) {
+        return;
+    }
 
     m_in_layout_update = true;
     m_layout_updater(*this);
     m_layout_tree_version = tree_version();
+    m_layout_style_generation = m_style_generation;
     m_in_layout_update = false;
 }
 
@@ -309,6 +313,37 @@ void Document::install_default_layout_updater() {
             doc.shared_from_this(), resolver, doc.viewport_width(), doc.viewport_height()
         );
     };
+}
+
+namespace {
+/// How many writes pass between two sweeps of the departed styles.
+constexpr std::size_t kScriptSheetSweep = 256;
+} // namespace
+
+void Document::set_script_sheet_state(const std::shared_ptr<Element>& owner, std::string text, bool disabled) {
+    if (!owner) return;
+    // Reaping is amortised, not per write: sweeping the map on every write is
+    // itself quadratic, and a page that writes to thousands of sheets is
+    // exactly the page that must not pay for it (Phase 1107).
+    if (++m_script_sheet_writes % kScriptSheetSweep == 0) {
+        for (auto it = m_script_sheet_states.begin(); it != m_script_sheet_states.end();) {
+            it = it->second.owner.expired() ? m_script_sheet_states.erase(it) : std::next(it);
+        }
+    }
+    ScriptSheetState& state = m_script_sheet_states[owner.get()];
+    state.owner = owner;
+    state.text = std::move(text);
+    state.disabled = disabled;
+}
+
+const Document::ScriptSheetState* Document::script_sheet_state_of(const Element* owner) const {
+    if (!owner) return nullptr;
+    const auto it = m_script_sheet_states.find(owner);
+    if (it == m_script_sheet_states.end()) return nullptr;
+    // An entry whose element has gone is not this element's, whatever address
+    // it now has; the write path reaps it.
+    if (it->second.owner.expired() || it->second.owner.lock().get() != owner) return nullptr;
+    return &it->second;
 }
 
 StyleSheetCache& Document::stylesheet_cache() {

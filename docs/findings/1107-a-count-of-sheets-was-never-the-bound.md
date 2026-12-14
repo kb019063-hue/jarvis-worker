@@ -67,6 +67,47 @@ The number is a choice, not a measurement, and it is written down here with its
 reason so the next person can change it knowingly. The 256 had no such note,
 which is why it survived from Phase 36 to here unexamined.
 
+## The second reader had a second idea of the sheet, too
+
+Raising the count exposed what the count had been hiding. The layout's cascade
+reads a `<style>` element's *text* (`el.text_content()`); `getComputedStyle`
+reads the CSSOM's own `ParsedSheet`. Two readers, and they agree only as long
+as no script writes. The first CSSOM write makes them disagree: `sheet.disabled
+= true` was applied by `getComputedStyle` and not by the layout, `deleteRule`
+and a declaration written through `rule.style` likewise, so `offsetWidth` and
+`getComputedStyle().width` gave different answers about one box. Before the
+count was raised, the write had to be past the 256th sheet to be visible at
+all, which is why no test had caught it and why reading every sheet is what
+found it.
+
+The fix is a record of the CSSOM's sheet per owning element
+(`Document::ScriptSheetState`), written by every CSSOM write and read by
+`DocumentStyles::build_resolver` in place of the element's text. Three things
+about it are the lesson:
+
+- **The record's `disabled` must come from the setter that means it.** The
+  first version carried the recorded `disabled` forward on every write, so a
+  sheet switched off and then written through `rule.style` stayed off — and,
+  worse, a `disabled = false` that followed a rule write did not turn it back
+  on, because the rule write had already written `true` back. The flag is now
+  written only by the `disabled` setter; every other write keeps what is
+  recorded and asks the record, not the sheet, what that was.
+- **A record must not own what it is a record of.** Keeping a
+  `shared_ptr<Element>` in the map meant a page that wrote a rule into 20,000
+  styles and dropped them could never free one. The owner is weak, the entry is
+  reaped for departed elements every 256 writes, and `script_sheet_state_of`
+  refuses an entry whose element has gone, so a new element at a recycled
+  address is never taken for the old one.
+- **A per-write linear scan is a quadratic page.** Finding the element's entry
+  by walking a vector, and sweeping that vector on every write, made 20,000
+  writes take 16 s; a hash keyed by the element pointer and a sweep every 256th
+  write make it 0.44 s.
+
+The layout also had to stop handing back a layout it had already built.
+`ensure_layout` compared the tree version only, and a CSSOM write leaves the
+tree alone; `Document` now counts those writes and the freshness test compares
+both.
+
 ## What did not change
 
 - `document.styleSheets` and `cssRules`: the CSSOM was never capped, and the
@@ -77,10 +118,12 @@ which is why it survived from Phase 36 to here unexamined.
   128) are separate bounds on separate things and are untouched; they are what
   bounds a document's fetching now that the cascade's count does not.
 
-## The lesson this pull request earned twice
+## The lesson this pull request earned three times
 
 A bound has to measure the thing that costs, and it has to be *per item*, not
-per document, or it becomes a way for one item to deny the others. The first
+per document, or it becomes a way for one item to deny the others — and a
+record of what a script did has to be *about* the thing, not a second, staler
+copy of it that owns it. The first
 attempt here fixed the count's blindness (sheets are cheap, text is what is
 parsed) and introduced the opposite defect (one sheet's text denies the next
 sheet). The trial found it in 8 readings because it asked the boundary

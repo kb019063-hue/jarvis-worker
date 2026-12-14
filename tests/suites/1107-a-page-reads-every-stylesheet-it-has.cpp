@@ -89,4 +89,50 @@ TEST(a_page_reads_every_stylesheet_it_has) {
     assert(js2.eval("getComputedStyle(target).width").to_string() == "77px");
     assert(js2.eval("String(target.getBoundingClientRect().width)").to_string() == "77");
     assert(js2.eval("getComputedStyle(target).color").to_string() == "rgb(7, 17, 27)");
+
+    // A sheet a script has switched off, or whose rule it has deleted or
+    // changed, is what the layout applies — not the text it was written with.
+    // This is Lander's return of the 13 December watch: reading every sheet is
+    // right, but the layout's cascade reads a style element's *text*, so a
+    // sheet beyond the old 256 was the first place the disagreement showed.
+    // `main` is wrong on the same lines inside the first 256, where it reads the
+    // sheet and applies the text as written.
+    struct Case {
+        const char* what;
+        const char* setup;      // JS run after the probe and its sheet exist
+        const char* width;      // getComputedStyle(probe).width, as Chromium 158
+        const char* box_width;  // offsetWidth, as Chromium 158
+    };
+    // Each runs on a fresh page whose probe's sheet is the 257th, so the old
+    // count would have hidden it.
+    const Case cases[] = {
+        {"read, then disabled", "probe.offsetWidth; sheet.sheet.disabled = true;", "auto", "0"},
+        {"disabled before any read", "sheet.sheet.disabled = true;", "auto", "0"},
+        {"read, disabled, read, enabled again",
+         "probe.offsetWidth; sheet.sheet.disabled = true; probe.offsetWidth; sheet.sheet.disabled = false;",
+         "23px", "23"},
+        {"read, then its rule deleted", "probe.offsetWidth; sheet.sheet.deleteRule(0);", "auto", "0"},
+        {"read, then its text emptied", "probe.offsetWidth; sheet.textContent = '';", "auto", "0"},
+        {"read, then removed", "probe.offsetWidth; sheet.remove();", "auto", "0"},
+        {"read, then its rule's width changed through the rule's style",
+         "probe.offsetWidth; sheet.sheet.cssRules[0].style.width = '31px';", "31px", "31"},
+        {"never written to", "probe.offsetWidth;", "23px", "23"},
+    };
+    const std::string page_script = std::string(
+        "var probe = document.createElement('i'); probe.id = 'probe'; document.body.appendChild(probe);\n"
+        "for (var i = 0; i < 256; i++) {\n"
+        "  var s = document.createElement('style');\n"
+        "  s.textContent = '#other' + i + ' { width: 7px }';\n"
+        "  document.head.appendChild(s);\n"
+        "}\n"
+        "var sheet = document.createElement('style');\n"
+        "sheet.textContent = '#probe { display: block; width: 23px; height: 1px }';\n"
+        "document.head.appendChild(sheet);\n");
+    for (const Case& c : cases) {
+        assert(shell.navigate_to("http://1107-sheets.test/big-then-small.html"));
+        JsInterpreter& js3 = *shell.js_engine();
+        js3.eval(page_script + c.setup);
+        assert(js3.eval("getComputedStyle(document.getElementById('probe')).width").to_string() == c.width);
+        assert(js3.eval("String(document.getElementById('probe').offsetWidth)").to_string() == c.box_width);
+    }
 }

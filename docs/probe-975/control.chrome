@@ -1,0 +1,11 @@
+A fillRect x=3.5 opaque => 228,178,152,255
+A fillRect x=3.5 a=0.5 => 214,139,101,255
+A fillRect x=3.5 a=0.75 => 221,158,127,255
+A fillRect x=3.25 opaque => 241,216,204,255
+A fillRect x=3.75 opaque => 214,139,101,255
+B clip x=3.5 opaque => 228,178,152,255
+B clip x=3.5 a=0.5 => 214,139,101,255
+B clip x=3.5 a=0.75 => 221,158,127,255
+B clip x=3.25 opaque => 241,216,204,255
+C tri edge x=3.5 opaque => 228,178,153,255
+the end => reached

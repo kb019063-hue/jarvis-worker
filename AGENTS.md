@@ -795,6 +795,8 @@ was when the last watch ended.
 | | | | |
 | **Annex B's legacy `RegExp` statics and `compile` since Phase 1077** ([task](docs/tasks/1077-the-legacy-regexp-statics-and-compile.md)) | | | |
 | | | | |
+| **Annex B.2.5.2's getters throw for a receiver that is not `%RegExp%`, and the seventeen phantom setters are gone** ([task](docs/tasks/1115-the-legacy-regexp-getters-are-branded.md)) | | | |
+| | | | |
 | **Date numeric timezone offsets are range-checked since Phase 569** ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
 | | | | |
 | **Date end-of-day checks every fractional digit since Phase 574** ([task](docs/tasks/date-end-of-day-checks-every-fractional-digit-since-phase.md)) | | | |

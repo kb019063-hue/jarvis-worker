@@ -5,10 +5,14 @@
 //
 // Every answer below was measured on Node v22.22.3 first (the probe is the
 // suite's own script, run under `node` and under `litebird --run-js`, the two
-// outputs diffed): the engine answers these twenty-seven lines byte for byte as
-// Node does. Where V8 disagrees with itself — the getters are not branded in
-// Node, and test262's `esid: pending` files say they should be — the engine
-// follows Node, and the finding says why.
+// outputs diffed): the engine answers these lines byte for byte as Node does,
+// except what Phase 1115 took away from Node on purpose. Annex B.2.5.2 brands
+// the getters and gives seventeen of the nineteen no setter at all; Node
+// answers the stored string for any receiver and carries a setter on every
+// name, and the lines `desc`, `inert`, `unbranded*` and `no-argument*` below
+// record the standard's answer now (finding 1115, and
+// `tests/suites/1115-the-legacy-regexp-getters-are-branded.cpp` for the whole
+// family).
 TEST(the_legacy_regexp_statics_and_compile) {
     using namespace litebird;
 
@@ -38,7 +42,7 @@ TEST(the_legacy_regexp_statics_and_compile) {
             line('dollar-names', Object.getOwnPropertyNames(RegExp).filter(function (n) {
                 return n.charCodeAt(0) === 36;
             }).join(','));
-            line('desc', [typeof d1.get, typeof d1.set, d1.get.length, d1.set.length,
+            line('desc', [typeof d1.get, typeof d1.set, d1.get.length,
                           d1.enumerable, d1.configurable].join(','));
             line('names', [d1.get.name, din.get.name, din.set.name].join(','));
             line('source', [String(d1.get), String(din.set)].join('|'));
@@ -55,9 +59,15 @@ TEST(the_legacy_regexp_statics_and_compile) {
             /(a)(b)?(c)?/.exec('a'); line('paren-c', RegExp.lastParen);
             RegExp.input = 5;         line('to-string', RegExp.input);
             RegExp.input = undefined; line('undefined', RegExp.input);
-            line('inert', R(function () { RegExp.lastMatch = Symbol('s'); return RegExp.lastMatch; }));
+            line('inert', R(function () { 'use strict'; RegExp.lastMatch = Symbol('s'); return RegExp.lastMatch; }));
             line('unbranded', R(function () { return d1.get.call({}); }));
-            line('no-argument', R(function () { din.set(); return RegExp.input; }));
+            line('unbranded-regexp', R(function () { return d1.get.call(/a/); }));
+            // The setter's brand check is B.2.5.4's first step too: `din.set()`
+            // is a call whose receiver is the descriptor object, and throws;
+            // `din.set.call(RegExp)` is the no-argument write, which stores
+            // "undefined" as before.
+            line('no-argument-unbranded', R(function () { din.set(); }));
+            line('no-argument', R(function () { din.set.call(RegExp); return RegExp.input; }));
             var re = /a/g;
             re.lastIndex = 2;
             line('compile-returns-receiver', R(function () { return re.compile('b') === re; }));
@@ -88,7 +98,7 @@ TEST(the_legacy_regexp_statics_and_compile) {
     const std::string want =
         "own-names=$',$1,$2,$3,$4,$5,$6,$7,$8,$9\n"
         "dollar-names=$_,$&,$+,$`,$',$1,$2,$3,$4,$5,$6,$7,$8,$9\n"
-        "desc=function,function,0,1,false,true\n"
+        "desc=function,undefined,0,false,true\n"
         "names=get $1,get input,set input\n"
         "source=function get $1() { [native code] }|function set input() { [native code] }\n"
         "empty=,,,,,,,,,,,\n"
@@ -99,8 +109,10 @@ TEST(the_legacy_regexp_statics_and_compile) {
         "paren-c=\n"
         "to-string=5\n"
         "undefined=undefined\n"
-        "inert=a\n"
-        "unbranded=a\n"
+        "inert=THROW:TypeError\n"
+        "unbranded=THROW:TypeError\n"
+        "unbranded-regexp=THROW:TypeError\n"
+        "no-argument-unbranded=THROW:TypeError\n"
         "no-argument=undefined\n"
         "compile-returns-receiver=true\n"
         "compile-state=b,false,0,true\n"

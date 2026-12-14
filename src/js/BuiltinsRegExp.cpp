@@ -3314,19 +3314,51 @@ void install_regexp_builtins(JsIntrinsics& realm) {
     // Annex B.2.5.2's legacy statics, on the constructor itself. Each name is
     // its own accessor function object with its own `name` ("get $1"), because
     // B.2.5.2 gives each name its own function and a suite can see the
-    // difference; the attributes are the same for all twenty, `{ enumerable:
+    // difference; the attributes are the same for all nineteen, `{ enumerable:
     // false, configurable: true }`, and the getters take no arguments.
     //
-    // The **getters are not branded** and the **setters are inert**: Node
-    // v22.22.3 answers `getInput.call({})` and `getInput.call(otherRealm)` with
-    // the stored string, and its setters coerce nothing at all (a Symbol, which
-    // ToString refuses, is accepted). test262's own `this-not-regexp-constructor`
-    // and `this-subclass-constructor` cases disagree with Node on both counts
-    // and so fail here for the same reason they fail there — see the finding.
-    // Only `input`/`$_` have a reaching setter; the other eighteen take the
-    // value and drop it, which is what "inert" means below.
+    // **The getters are branded** (Phase 1115): `GetLegacyRegExpStaticProperty(
+    // C, thisValue, …)` step 2 is `If SameValue(C, thisValue) is false, throw a
+    // TypeError`, so every reader refuses a receiver that is not `%RegExp%`
+    // itself — an instance, `RegExp.prototype`, a subclass's constructor, a
+    // primitive. Node v22.22.3 does not brand them, and Chromium 158 does not
+    // either (both measured on 14 December 2026, `tools/watch/chrome.sh` for
+    // the browser): B.2.5.3 leads the two, test262's `this-not-regexp-constructor`
+    // and `this-subclass-constructor` ask for it, and the note in #1115 carries
+    // the second measure for `docs/rules/landing.md`'s "Where the standard
+    // leads". Node is followed in nothing here.
+    //
+    // **A setter exists only where B.2.5.2's table gives one**: `input`/`$_`
+    // have `SetLegacyRegExpStaticProperty` and reach the realm's slot; the other
+    // seventeen are getters alone, and `Object.getOwnPropertyDescriptor(...).set`
+    // is `undefined` for each of them, as `prop-desc.js` asks. They used to
+    // carry an inert function that dropped its argument.
     {
         auto statics = JsIntrinsics::get().legacy;
+        // The receiver the getter was called with, and the brand check. The
+        // realm's own constructor is the only `this` B.2.5.2 accepts; a
+        // subclass constructor fetches the getter through `RegExp`'s own
+        // property, but the receiver it is then called with is the subclass,
+        // so the comparison is on the receiver and not "looked like a RegExp".
+        auto legacy_receiver_ok = [home = regexp_ctor.identity()](const JsValue& receiver) -> bool {
+            // SameValue(C, thisValue), step 2 of §B.2.5.3: for the function C
+            // is, its own identity — the payload `strict_equals` compares.
+            // The pointer is held bare on purpose: a copy of the value in this
+            // closure would hold its payload from outside the heap and root
+            // the constructor's property map after the realm's death (suite
+            // 1008's GC count sees what a page leaves behind).
+            return receiver.is_function() && receiver.identity() == home;
+        };
+        auto brand = [legacy_receiver_ok](std::string name, JsValue::NativeFn fn) {
+            return [legacy_receiver_ok, name = std::move(name),
+                    fn = std::move(fn)](Args args) -> JsValue {
+                if (!legacy_receiver_ok(JsValue::current_this())) {
+                    js_throw_type_error("RegExp." + name +
+                                        " getter called on a receiver that is not %RegExp%");
+                }
+                return fn(args);
+            };
+        };
         // §22.2.7.2's readers. Each answers against the `[[RegExpInput]]` and
         // the last successful match's spans, all held in the realm.
         auto span_string = [](const JsIntrinsics::LegacyRegExpStatics& s, long start, long end) {
@@ -3336,7 +3368,14 @@ void install_regexp_builtins(JsIntrinsics& realm) {
         auto whole = [statics](Args) {
             return JsValue::make_string(statics->input);
         };
-        auto set_whole = [statics](Args args) {
+        auto set_whole = [statics, legacy_receiver_ok](Args args) {
+            // §B.2.5.4's SetLegacyRegExpStaticProperty is step-for-step the
+            // getter's brand check first (SameValue(C, thisValue), else a
+            // TypeError), then ToString of the argument. The two setters are
+            // the only doors that reach this, and both carry it.
+            if (!legacy_receiver_ok(JsValue::current_this())) {
+                js_throw_type_error("RegExp legacy static setter called on a receiver that is not %RegExp%");
+            }
             // B.2.5.2.1 step 3: ToString of the argument, and nothing else. A
             // call with no argument stores "undefined" — Node does.
             statics->input = js_to_js_string(js_arg(args, 0));
@@ -3386,9 +3425,11 @@ void install_regexp_builtins(JsIntrinsics& realm) {
             if (!s.matched) return JsValue::make_string(JsString());
             return JsValue::make_string(Utf16View(s.subject).slice(s.match_end, Utf16View(s.subject).size()));
         };
-        auto no_set = [](Args) { return JsValue::make_undefined(); };
-
-        auto accessor = [&regexp_ctor](const char* name, JsValue::NativeFn getter, JsValue::NativeFn setter) {
+        // B.2.5.2's table, read as two installers: the two names that have a
+        // setter and the seventeen that have none. `[[Set]]` is `undefined` on
+        // the getter-only ones, so the descriptor's `set` is undefined too.
+        auto accessor_with_setter = [&regexp_ctor](const char* name, JsValue::NativeFn getter,
+                                                  JsValue::NativeFn setter) {
             const std::string get_name = accessor_name("get", name);
             const std::string set_name = accessor_name("set", name);
             regexp_ctor.define_accessor(
@@ -3397,23 +3438,31 @@ void install_regexp_builtins(JsIntrinsics& realm) {
                 make_non_constructor_native(set_name.c_str(), 1, std::move(setter)),
                 PropertyMap::Configurable | PropertyMap::Accessor);
         };
+        auto getter_only = [&regexp_ctor](const char* name, JsValue::NativeFn getter) {
+            const std::string get_name = accessor_name("get", name);
+            regexp_ctor.define_accessor(
+                name,
+                make_non_constructor_native(get_name.c_str(), 0, std::move(getter)),
+                JsValue::make_undefined(),
+                PropertyMap::Configurable | PropertyMap::Accessor);
+        };
 
         // In the order B.2.5.2's table gives them, which is the order Node
         // v22.22.3 reports from `Object.getOwnPropertyNames(RegExp)` after the
         // names `RegExp` already had: the nine `$n` come last, not first.
-        accessor("input", whole, set_whole);
-        accessor("$_", whole, set_whole);
-        accessor("lastMatch", whole_match, no_set);
-        accessor("$&", whole_match, no_set);
-        accessor("lastParen", last_paren, no_set);
-        accessor("$+", last_paren, no_set);
-        accessor("leftContext", left_context, no_set);
-        accessor("$`", left_context, no_set);
-        accessor("rightContext", right_context, no_set);
-        accessor("$'", right_context, no_set);
+        accessor_with_setter("input", brand("input", whole), set_whole);
+        accessor_with_setter("$_", brand("$_", whole), set_whole);
+        getter_only("lastMatch", brand("lastMatch", whole_match));
+        getter_only("$&", brand("$&", whole_match));
+        getter_only("lastParen", brand("lastParen", last_paren));
+        getter_only("$+", brand("$+", last_paren));
+        getter_only("leftContext", brand("leftContext", left_context));
+        getter_only("$`", brand("$`", left_context));
+        getter_only("rightContext", brand("rightContext", right_context));
+        getter_only("$'", brand("$'", right_context));
         for (int i = 1; i <= 9; ++i) {
             const std::string name = "$" + std::to_string(i);
-            accessor(name.c_str(), span(i, 0), no_set);
+            getter_only(name.c_str(), brand(name, span(i, 0)));
         }
     }
 

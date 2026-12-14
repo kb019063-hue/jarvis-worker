@@ -89,7 +89,8 @@ by `CssParser::parse` and `StyleResolver`:
   - `hh` (`309` lines / `45` cases): `main 73, with it 71; mended 2, LOST 0` (`cases: main 14, with it 16; LOST 0 case(s)`).
   - `hhc` (`155` lines / `23` cases): `main 102, with it 97; mended 5, LOST 0` (`cases: main 1, with it 6; LOST 0 case(s)`).
   - `probe` (`50` lines): `mended 17, LOST 0`; `probe2` (`20` lines): `mended 5, LOST 0`; `probe3` (`19` lines): `mended 13, LOST 0`.
-- `make -j"$(nproc)" asan-build` and `make asan-suite SUITE=tests/suites/1119-invalid-selector-in-rule-drops-from-cascade.cpp`: pending final run below.
+- `make -j2 asan-build` and `make -j1 asan-suite` (`ASAN_OPTIONS=detect_leaks=0`):
+  **6 / 6** targeted suites pass under ASan + UBSan (`1119` `invalid_selector_in_rule_drops_from_cascade`, `776` `backdrop_is_author_addressable`, `930` `getcomputedstyle_answers_for_before_and_after`, `735` `lang_matches_and_attribute_values_fold`, `1018` `getcomputedstyle_applies_a_host_rule_to_the_host`, `1047` `an_attribute_selector_keeps_its_spacing`).
 - `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py --base origin/main`, and `python3 tools/ci/check_numbers.py`.
 
 ## What is still open

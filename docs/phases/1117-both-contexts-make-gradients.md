@@ -134,9 +134,13 @@ SUITE=tests/suites/1117-both-contexts-make-gradients.cpp` passes alone, with no
 ASan/UBSan report (`build/1117/asan-suite.log`). LSan is disabled by the target;
 the explicit weak-owner and collection assertions still pass. It includes
 completed classic/module workers and the ended-frame relevant-realm case.
-No sandbox-wide sanitizer unit/deep run is attempted. Exclusive seven-lane
-fuzz acceptance is pending; no competing heavy work runs, and this section
-is completed before handoff.
+No sandbox-wide sanitizer unit/deep run is attempted. Exclusive `make fuzz`
+then passes all seven lanes: 400 parser mutations, 400 pipeline runs, 1927
+XML inputs plus 600 mutations, 2400 media cases, 5009 colour inputs, Brotli
+53 valid/49 capped/6 invalid plus 2000 mutations, and network 57 curated plus
+150 mutations with 4/4 planted controls caught. Zero findings/crashes; no
+competing heavy work ran (`build/1117/fuzz.log`). All acceptance is fresh on
+source `8303c01`, not inherited from an older task's successful run.
 
 ## Still open
 

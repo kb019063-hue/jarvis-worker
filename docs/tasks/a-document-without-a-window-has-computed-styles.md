@@ -47,13 +47,22 @@ frame has left is the neighbour to ask with it.
 #924, comment 7664731878 (13 December 2026): the table's two rows "a document
 of createHTMLDocument" and "a document of DOMParser"
 
-## Done in Phase 1111
+## Phase 1111 and what remains
 
-A connected element whose owner document has no browsing context now reads an
-empty computed declaration, including pseudo-elements and existing live
-objects after adoption out of a window. A removed frame's element likewise
-reads empty. Adoption into the page makes the same declaration live again.
-See [phase 1111](../phases/1111-windowless-computed-style.md) and
-[finding 1111](../findings/1111-windowless-computed-style.md). The separately
-observed detached-frame wrapper lifetime and computed `cssText` differences
-are tracked as new tasks, not repaired here.
+Phase 1111 ([phase](../phases/1111-windowless-computed-style.md),
+[finding](../findings/1111-windowless-computed-style.md)) makes a declaration
+created in the still-live page realm empty for a connected element in a
+windowless document, including pseudo-elements and a removed frame's element.
+That declaration is live across adoption into the page and back.
+
+**Still open:** a declaration created by the frame's own
+`frame.contentWindow.getComputedStyle(element)` before frame removal keeps
+stale values afterwards; the frame realm shuts down and the computed-style
+read path does not run. Its method functions also answer `undefined`. Junco's
+225-reading independent browser trial found eight stale readings; the smaller
+`tests/dom/1111-child-realm.html` and `.js` show five removed-child readings
+and an adopted-child method mismatch. Chromium returns the empty declaration
+after removal and a live one after adoption. This shares the frame wrapper
+lifetime issue ([task](1111-a-removed-frames-document-loses-its-accessors.md));
+the separate computed `cssText` difference is
+[here](1111-computed-style-csstext-is-not-empty.md).

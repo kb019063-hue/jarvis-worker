@@ -996,6 +996,10 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
 | | | | |
+| **A removed frame's retained document and elements lose their accessors** ([task](docs/tasks/1111-a-removed-frames-document-loses-its-accessors.md)) | | | |
+| | | | |
+| **A computed declaration's cssText serializes its block instead of being empty** ([task](docs/tasks/1111-computed-style-csstext-is-not-empty.md)) | | | |
+| | | | |
 | **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
 | | | | |
 | **A template's content has the page for its document, and an image in it is drawn as if it had loaded** ([task](docs/tasks/1116-a-templates-content-has-the-pages-document.md)) | | | |

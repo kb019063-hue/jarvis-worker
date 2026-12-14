@@ -46,3 +46,14 @@ frame has left is the neighbour to ask with it.
 
 #924, comment 7664731878 (13 December 2026): the table's two rows "a document
 of createHTMLDocument" and "a document of DOMParser"
+
+## Done in Phase 1111
+
+A connected element whose owner document has no browsing context now reads an
+empty computed declaration, including pseudo-elements and existing live
+objects after adoption out of a window. A removed frame's element likewise
+reads empty. Adoption into the page makes the same declaration live again.
+See [phase 1111](../phases/1111-windowless-computed-style.md) and
+[finding 1111](../findings/1111-windowless-computed-style.md). The separately
+observed detached-frame wrapper lifetime and computed `cssText` differences
+are tracked as new tasks, not repaired here.

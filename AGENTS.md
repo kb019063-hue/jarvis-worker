@@ -995,7 +995,11 @@ was when the last watch ended.
 | | | | |
 | **A frame's window does not follow its box: sized by CSS, hidden or resized it is 300 by 150, and its `device-width` is its own width** ([task](docs/tasks/a-frames-window-does-not-follow-its-box.md)) | | | |
 | | | | |
-| **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
+| ~~**`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string**~~ **Done in Phase 1111** ([phase](docs/phases/1111-windowless-computed-style.md), [finding](docs/findings/1111-windowless-computed-style.md)) ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
+| | | | |
+| **A removed frame's retained document and elements lose their accessors** ([task](docs/tasks/1111-a-removed-frames-document-loses-its-accessors.md)) | | | |
+| | | | |
+| **A computed declaration's cssText serializes its block instead of being empty** ([task](docs/tasks/1111-computed-style-csstext-is-not-empty.md)) | | | |
 | | | | |
 | **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
 | | | | |

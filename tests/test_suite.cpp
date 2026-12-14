@@ -14324,7 +14324,7 @@ TEST(percentage_lengths_resolve_against_containing_block) {
     // Table cells take percentage widths against the table's own width.
     auto table_root = build_doc(
         "<table style='width: 300px'><tr>"
-        "  <td id='quarter' style='width: 25%'>a</td><td>b</td><td>c</td><td>d</td>"
+        "  <td id='quarter' style='width: 25%; padding: 0'>a</td><td>b</td><td>c</td><td>d</td>"
         "</tr></table>");
     auto quarter = find_box_by_id(table_root, "quarter");
     assert(quarter);
@@ -16160,7 +16160,7 @@ TEST(table_border_collapse_and_spacing) {
 
     // border-spacing pushes the cells in from the table edge and apart.
     auto spaced_root = build_doc(
-        "<table id='pt' style='width: 220px; border-spacing: 10px 6px'>"
+        "<table id='pt' cellpadding='0' style='width: 220px; border-spacing: 10px 6px'>"
         "  <tr><td id='p'>P</td><td id='q'>Q</td></tr>"
         "  <tr><td id='r'>R</td><td id='s'>S</td></tr>"
         "</table>");
@@ -16178,7 +16178,7 @@ TEST(table_border_collapse_and_spacing) {
 
     // A collapsed table has no spacing at all.
     auto collapsed_spaced_root = build_doc(
-        "<table id='cst' style='width: 220px; border-collapse: collapse; border-spacing: 10px'>"
+        "<table id='cst' cellpadding='0' style='width: 220px; border-collapse: collapse; border-spacing: 10px'>"
         "  <tr><td id='cp'>P</td><td id='cq'>Q</td></tr>"
         "</table>");
     auto cst = find_box_by_id(collapsed_spaced_root, "cst");

@@ -21,6 +21,7 @@
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/dom/TreeWalk.hpp"
+#include "litebird/dom/TableCellPadding.hpp"
 #include "litebird/common/Color.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/css/CssParser.hpp"
@@ -6691,7 +6692,6 @@ mark { background-color: yellow; color: black }
 u, ins { text-decoration-line: underline }
 s, strike, del { text-decoration-line: line-through }
 a:link { color: rgb(0, 0, 238); text-decoration-line: underline; cursor: pointer }
-td, th { padding: 1px }
 th, caption, button { text-align: center }
 table { box-sizing: border-box; border-spacing: 2px 2px; text-indent: 0px }
 thead, tbody, tfoot { vertical-align: middle }
@@ -7107,6 +7107,7 @@ struct Matched {
     /// before the specificity, the outer tree winning the normal
     /// declarations and the inner tree the `!important` ones.
     bool from_host_tree{false};
+    bool from_inline{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -7634,6 +7635,16 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         collect(*part.defaults, 0);
     }
 
+    // HTML's cell padding is a presentational hint, below every author
+    // selector and outside the UA defaults that `revert` restores.
+    std::optional<RawDeclaration> cell_padding_hint;
+    if (pseudo_element.empty()) {
+        if (const auto padding = table_cell_padding_hint(element)) {
+            cell_padding_hint = RawDeclaration{"padding", std::to_string(static_cast<int>(*padding)) + "px", false};
+            matched.push_back({1, -1, &*cell_padding_hint});
+        }
+    }
+
     // The tree the element is in decides which style elements apply.
     if (root->is_document() || root->is_document_fragment()) {
         style_elements_of(realm, *root);
@@ -7765,7 +7776,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         if (const std::string* inline_text = element.attribute("style")) {
             inline_declarations = parse_declarations(*inline_text);
             for (const auto& declaration : inline_declarations) {
-                matched.push_back({declaration.important ? 5 : 2, 0, &declaration});
+                matched.push_back({declaration.important ? 5 : 2, 0, &declaration, false, true});
             }
         }
     }
@@ -7783,9 +7794,38 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         return a.specificity < b.specificity;
     });
 
+    std::optional<Block> before_normal_inline;
+    std::optional<Block> before_important_inline;
     for (const auto& entry : matched) {
-        const RawDeclaration& declaration = *entry.declaration;
+        if (cell_padding_hint && entry.from_inline) {
+            auto& snapshot = entry.layer == 2 ? before_normal_inline : before_important_inline;
+            if (!snapshot) snapshot = block;
+        }
+        const Block* inline_base = !entry.from_inline ? nullptr :
+            entry.layer == 2 ? (before_normal_inline ? &*before_normal_inline : nullptr) :
+                               (before_important_inline ? &*before_important_inline : nullptr);
+        auto inline_padding_value = [&](const char* side) -> std::string {
+            if (inline_base) {
+                if (const Entry* prior = inline_base->find(side)) return prior->value;
+                if (const Entry* all = inline_base->find("all")) return all->value;
+            }
+            return cell_padding_hint->value;
+        };
+        RawDeclaration declaration = *entry.declaration;
         if (!is_css_property(declaration.name)) continue;
+        // Inline `revert-layer` returns to stylesheet declarations; a
+        // stylesheet's unlayered `revert-layer` returns to the HTML hint.
+        if (cell_padding_hint && ascii_lower(trim(declaration.value)) == "revert-layer" &&
+            (declaration.name == "padding" || declaration.name == "padding-top" ||
+             declaration.name == "padding-right" || declaration.name == "padding-bottom" ||
+             declaration.name == "padding-left")) {
+            for (const char* side : {"padding-top", "padding-right", "padding-bottom", "padding-left"}) {
+                if (declaration.name == "padding" || declaration.name == side) {
+                    block.set(side, inline_padding_value(side), declaration.important);
+                }
+            }
+            continue;
+        }
         // Layer 0 is the element defaults (`collect(*part.defaults, 0)`): what
         // `revert` rolls back to. Recorded as its longhands, because `revert`
         // is asked for one, and *also* applied below -- the defaults are the
@@ -7850,6 +7890,11 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                                }),
                                 block.entries.end());
             block.set("all", keyword, declaration.important);
+            if (keyword == "revert-layer" && cell_padding_hint) {
+                for (const char* side : {"padding-top", "padding-right", "padding-bottom", "padding-left"}) {
+                    block.set(side, inline_padding_value(side), declaration.important);
+                }
+            }
             continue;
         }
         Parts parts;

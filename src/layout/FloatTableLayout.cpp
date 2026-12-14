@@ -34,7 +34,7 @@ float longest_word_width(const std::string& text, const ComputedStyle& style) {
 }
 
 float scaled_border(float value, float scale) {
-    return (scale == 1.0f) ? value : std::ceil(value * scale);
+    return value * scale;
 }
 
 /// A width the intrinsic sizes can read as a length. A percentage is not one:
@@ -419,7 +419,7 @@ static bool items_in_column(const LayoutBox& box) {
     return s.flex_direction != FlexDirection::Row && s.flex_direction != FlexDirection::RowReverse;
 }
 
-float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
+float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ignore_width) {
     if (stack_is_exhausted()) return fallback;
     const ComputedStyle& bs = *box.style;
     if (box.box_type == BoxType::TextNode) {
@@ -441,7 +441,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         if (bs.min_width >= 0) outer = std::max(outer, bs.min_width + adjustment);
         return std::max(edges, outer);
     };
-    if (definite_width(bs)) {
+    if (!ignore_width && definite_width(bs)) {
         return constrained_outer_width(bs.width + adjustment) +
                box.dimensions.margin.left + box.dimensions.margin.right;
     }
@@ -1147,9 +1147,11 @@ void LayoutBox::layout_table(float containing_width) {
             const ComputedStyle& es = *entry.box->style;
             const float spacing = horizontal_spacing(*entry.box) + es.margin.left + es.margin.right;
             float required = -1.0f;
-            if (es.width >= 0.0f) required = es.width + spacing;
+            const float width_extra = es.box_sizing == BoxSizing::BorderBox
+                ? es.margin.left + es.margin.right : spacing;
+            if (es.width >= 0.0f) required = es.width + width_extra;
             else if (es.width_percent >= 0.0f && explicit_w >= 0.0f) {
-                required = explicit_w * es.width_percent / 100.0f + spacing;
+                required = explicit_w * es.width_percent / 100.0f + width_extra;
             }
             if (required < 0.0f) continue;
             if (entry.colspan == 1) {
@@ -1192,8 +1194,12 @@ void LayoutBox::layout_table(float containing_width) {
         const auto& cell = entry.box;
         const ComputedStyle& cs = *cell->style;
         const float cell_spacing = horizontal_spacing(*cell) + cs.margin.left + cs.margin.right;
+        const float width_extra = cs.box_sizing == BoxSizing::BorderBox
+            ? cs.margin.left + cs.margin.right : cell_spacing;
+        const float content_floor = min_content_width(*cell, 0.0f, true) +
+                                    cs.margin.left + cs.margin.right;
         const float requirement = (cs.width >= 0.0f)
-                                      ? cs.width + cell_spacing
+                                      ? std::max(cs.width + width_extra, content_floor)
                                       : min_content_width(*cell, 32.0f) +
                                             cs.margin.left + cs.margin.right;
         if (entry.colspan == 1) {
@@ -1232,8 +1238,10 @@ void LayoutBox::layout_table(float containing_width) {
             const auto& cell = entry.box;
             const ComputedStyle& cs = *cell->style;
             const float cell_spacing = horizontal_spacing(*cell) + cs.margin.left + cs.margin.right;
+            const float width_extra = cs.box_sizing == BoxSizing::BorderBox
+                ? cs.margin.left + cs.margin.right : cell_spacing;
             const float requirement = (cs.width >= 0.0f)
-                                          ? cs.width + cell_spacing
+                                          ? cs.width + width_extra
                                           : max_content_width(*cell, 0.0f) +
                                                 cs.margin.left + cs.margin.right;
             if (entry.colspan == 1) {

@@ -1683,10 +1683,20 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
 
         if (box->box_type != BoxType::InlineNode && box->node && box->node->is_element()) {
             Element* el = box->node->as_element();
+            BoxDimensions geometry = box->dimensions;
+            // On a collapsed-table perimeter the painter stores a whole
+            // border so it can paint both halves, but a cell's CSSOM border
+            // box reaches only to the grid line. Use its half-edge geometry
+            // for DOM measurements; leave the painter's dimensions alone.
+            if (box->box_type == BoxType::TableCellNode && box->border_override && box->border_scale == 0.5f) {
+                const auto& b = *box->border_override;
+                geometry.border = EdgeSizes(b.top * 0.5f, b.right * 0.5f,
+                                            b.bottom * 0.5f, b.left * 0.5f);
+            }
             if (!el->has_layout_box()) {
-                el->set_layout_box(box->dimensions.border_box(), box->dimensions.border, box->dimensions.padding);
+                el->set_layout_box(geometry.border_box(), geometry.border, geometry.padding);
             } else {
-                el->union_layout_box(box->dimensions.border_box());
+                el->union_layout_box(geometry.border_box());
             }
         }
 

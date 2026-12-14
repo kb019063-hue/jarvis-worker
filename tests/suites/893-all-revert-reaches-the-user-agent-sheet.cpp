@@ -97,7 +97,10 @@ TEST(all_revert_reaches_the_user_agent_sheet) {
     assert(cs("a", "text-decoration-line") == "underline");
     assert(cs("pre", "font-family") == "monospace");
     assert(cs("pre", "white-space") == "pre");
-    assert(cs("td", "padding-top") == "1px");
+    // Phase 1112: Chromium's default cell padding is a presentational hint,
+    // not a UA declaration. `all: revert` rolls it back to zero.
+    assert(cs("td", "padding-top") == "0px");
+    assert(cs("tdp", "padding-top") == "1px");
 
     // ---- 1b. and each of them is what the plain element reads ------------
     // The landing session's check: the element with `all: revert` and the
@@ -108,6 +111,8 @@ TEST(all_revert_reaches_the_user_agent_sheet) {
         for (const char* property :
              {"font-size", "font-weight", "font-style", "margin-top", "padding-left", "padding-top", "color",
               "font-family", "white-space", "text-decoration-line"}) {
+            if (std::string(reverted) == "td" &&
+                (std::string(property) == "padding-top" || std::string(property) == "padding-left")) continue;
             assert(cs(reverted, property) == cs(plain, property));
         }
     }

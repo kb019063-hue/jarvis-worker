@@ -45,6 +45,8 @@ TEST(both_contexts_make_gradients) {
         assert(js.eval("failure(function(){ctx.createRadialGradient(0,0,0,0,0,-1);})==='IndexSizeError'").is_truthy());
         assert(js.eval("failure(function(){ctx.createRadialGradient(0,0,-1,0,0,{valueOf:function(){throw new URIError();}});})==='URIError'").is_truthy());
         assert(js.eval("ctx.createRadialGradient(0,0,-0,0,0,0) instanceof CanvasGradient").is_truthy());
+        assert(js.eval("var g=ctx.createConicGradient(1e300,2,2);g.addColorStop(0,'red');g.addColorStop(1,'red');ctx.fillStyle=g;ctx.fillRect(0,0,4,4);ctx.getImageData(1,1,1,1).data.join(',')==='255,0,0,255'").is_truthy());
+        assert(js.eval("var g=ctx.createConicGradient(1e10,2,2);g.addColorStop(0,'red');g.addColorStop(1,'red');ctx.fillStyle=g;ctx.fillRect(0,0,4,4);ctx.getImageData(1,1,1,1).data[0]===255").is_truthy());
     }
     {
         TestPage foreign_page;
@@ -53,6 +55,18 @@ TEST(both_contexts_make_gradients) {
             {JsValue::make_number(0),JsValue::make_number(0),JsValue::make_number(8),JsValue::make_number(8)});
         assert(gradient.canvas_gradient_value());
         assert(gradient.prototype_object()==foreign_page.js.eval("CanvasGradient.prototype").property_cell());
+    }
+    {
+        JsValue foreign, prototype;
+        {
+            TestPage ended_page;
+            foreign=ended_page.js.eval("document.createElement('canvas').getContext('2d')");
+            prototype=ended_page.js.eval("CanvasGradient.prototype");
+        }
+        Heap::default_heap().collect_garbage();
+        JsValue gradient=js_call(js.eval("CanvasRenderingContext2D.prototype.createLinearGradient"),foreign,
+            {JsValue::make_number(0),JsValue::make_number(0),JsValue::make_number(8),JsValue::make_number(8)});
+        assert(gradient.prototype_object()==prototype.property_cell());
     }
     // A retained shared operation or gradient is not a retained owner.
     auto context=js.eval("html").canvas_context();

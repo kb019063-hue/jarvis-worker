@@ -48,7 +48,7 @@ def main():
     baseline.symlink_to(args.main.resolve())
     env = dict(os.environ, WATCH_SANDBOX=str(ROOT), WATCH_STATE=str(directory / 'watch'),
                TRY_LOT=str(args.candidate.resolve()))
-    fixtures = [('factories', '1117-gradient-factories', 917),
+    fixtures = [('factories', '1117-gradient-factories', 929),
                 ('gradients', '1037-gradient', 505),
                 ('patterns', '1108-pattern-factories', 110)]
     for label, source, count in fixtures:
@@ -58,6 +58,9 @@ def main():
         run(['bash', 'tools/watch/try.sh', page], env=env)
         ref, before, after = (answers(page.with_suffix('.' + s).read_text()) for s in ['chrome', 'main', 'lot'])
         assert len(ref) == count, (label, len(ref))
+        if label == 'factories':
+            assert ref.get('gradient factories the end') == 'reached'
+            assert before.get('gradient factories the end') == after.get('gradient factories the end') == 'reached'
         mended, wrong = score(ref, before, after, label)
         if label == 'factories':
             assert wrong == 0 and mended > 0

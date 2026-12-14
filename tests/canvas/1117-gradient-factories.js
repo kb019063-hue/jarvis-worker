@@ -38,6 +38,9 @@ contexts.forEach(function(entry,which){
    var trace='',ar=args.map(function(v,i){return {valueOf:function(){trace+=i;return v;}};});
    OUT(prefix+' receiver '+receiver[0]+' => '+answer(function(){return x[name].apply(receiver[1],ar);})+' | '+trace);
   });
+  var hint='',primitive={};primitive[Symbol.toPrimitive]=function(h){hint+=h;return 0;};
+  var pa=args.slice();pa[0]=primitive;
+  OUT(prefix+' primitive hint => '+answer(function(){return x[name].apply(x,pa);})+' | '+hint);
   var saved=x[name],proto=Object.getPrototypeOf(y);Object.setPrototypeOf(y,{});
   OUT(prefix+' changed prototype => '+answer(function(){return saved.apply(y,args);}));Object.setPrototypeOf(y,proto);
   OUT(prefix+' prototype direct => '+answer(function(){return C.prototype[name].apply(x,args);}));
@@ -59,5 +62,10 @@ defs.forEach(function(def){
  var name=def[0],args=def[1],foreign=W.document.createElement('canvas').getContext('2d');
  OUT('realm '+name+' local on foreign => '+answer(function(){var g=CanvasRenderingContext2D.prototype[name].apply(foreign,args);return Object.getPrototypeOf(g)===CanvasGradient.prototype;}));
  OUT('realm '+name+' foreign on local => '+answer(function(){var g=W.CanvasRenderingContext2D.prototype[name].apply(contexts[0][1],args);return Object.getPrototypeOf(g)===W.CanvasGradient.prototype;}));
+});
+[[CanvasRenderingContext2D.prototype,W.document.createElement('canvas').getContext('2d'),'local on foreign'],[W.CanvasRenderingContext2D.prototype,contexts[0][1],'foreign on local']].forEach(function(v){
+ [[],[0,0,-1,0,0,2],[0,0,Infinity,0,0,2]].forEach(function(a,i){
+  OUT('realm '+v[2]+' error '+i+' => '+answer(function(){try{v[0].createRadialGradient.apply(v[1],a);return 'no error';}catch(e){return e.name+' | '+(e instanceof TypeError)+' '+(e instanceof W.TypeError)+' '+(e instanceof DOMException)+' '+(e instanceof W.DOMException);}}));
+ });
 });
 OUT('gradient factories the end => reached');

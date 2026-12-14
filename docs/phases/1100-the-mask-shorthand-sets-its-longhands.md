@@ -20,34 +20,78 @@ CSS-wide values go through the shorthand path every other inline shorthand uses,
 so `mask: inherit` sets both longhands to `inherit` and the shorthand reads
 `inherit`.
 
-`normalize_mask_layer` no longer requires a `<mask-reference>`: Chromium 158
-keeps `mask: space`, `mask: border-box` and `mask: luminance`, and reads the
-first two back as `space` and `none`. The computed `mask-image` of a layer with
-no image is `none`, as it is in Chromium, and `mask-image`'s initial value is
-now `none` in `s_initial` — the branch in `computed_longhand` that translated a
-declared `initial` into `none` is gone with it.
+What a layer has to be is Chromium 158's answer, measured (probe of 38 values):
+a layer of a position alone is a layer (`mask: 0` reads `0px center`), a layer
+of a size alone is not (`mask: cover` is no declaration), an image is one at
+most (`mask: url(a.png) url(b.png)` is none), a repeat is one `<repeat-style>`
+(`repeat no-repeat` folds to `repeat-x`; `repeat-x round` is none), `cover` and
+`contain` pair with nothing (`mask: none center / cover contain` is none), and
+`none left right top bottom` is no position. A value refused here is refused
+whole: neither longhand is written, not one of them.
 
-The shorthand's text is written only when the engine reads it back as the same
-two longhands (finding 1100). `mask-image: none; mask-repeat: inherit` reads
-back as `none`/`inherit`, but `mask: inherit, none` — the text a naive
-serializer writes — expands to `inherit`/`inherit`, so the two longhands are
-written separately instead, which is what Chromium writes too.
+The computed `mask` is its two longhands' text, put together the way the style
+object writes it — `none` when both are initial, `space` for `mask-repeat:
+space`. The style object's text is written only when reading it back gives the
+same two longhands (finding 1100), while a *read* of the shorthand may be
+looser where two lists are the same layers.
+
+## The return of 13 December
+
+The first version of this phase was tried by Junco on 11,617 correlated
+style-attribute and `setProperty` readings of `mask` with a longhand written
+after it: 3,261 mended, **96 LOST**, 1,781 still different. Four shapes were
+wrong, and all four were the same mistake in different clothes — the shorthand
+was taken apart only by the style object, and the pieces of it were not the
+shorthand's own:
+
+* the cascade path (a `style` attribute, a rule) still normalized `mask` as a
+  plain property and kept the text under its own name, so `mask: 0` computed to
+  `0` and an override could not clear it;
+* a value refused by the expander was written as half a declaration — `mask:
+  repeat-x round` wrote `mask-image` and not `mask-repeat`, so the computed
+  `mask-repeat` was `""` where the browser and main answer `repeat`;
+* the layer list was written from the images alone, so `mask-image: none` beside
+  `mask-repeat: repeat, repeat` was one layer and not `none, none`;
+* the computed `mask` was not put together at all, so it answered `""` where
+  the browser answers `none`.
+
+Each is a change in `src/js/DomStyleBindings.cpp`: the cascade takes `mask`
+apart (its longhands stored as the shorthand's own, which is how
+`background`'s are stored), the expander refuses a layer whole, the serializer
+gives a layer to each image and each repeat, `computed_value` assembles `mask`
+from the two longhands, and the attribute's text is written only from an exact
+round-trip.
 
 ## Verification
 
 * `make -j2 suite SUITE=tests/suites/1100-mask-shorthand.cpp` passes: initial
   values, `mask: none`, `mask: repeat`, `mask: none space`, `mask: space`,
-  multi-layer lists, CSS-wide values, the read-back of each, and the computed
-  `mask-image`/`mask-repeat` after each.
+  multi-layer lists, CSS-wide values, a position-only layer (`mask: 0`), the
+  values refused whole (`cover`, `url(a.png) url(b.png)`, `none center / cover
+  contain`, `none left right top bottom`), `url()` kept as `url("")`, the
+  computed `mask` of each, the read-back, and the attribute text of a list with
+  a longhand written after it.
 * `make test` passes 998 engine suites. `tests/suites/244-...`'s `mask` block
   is rewritten to what the browser answers for a shorthand of two longhands:
   `mask: url(a.png) center / contain no-repeat` stores `url("a.png") no-repeat`
   (Chromium keeps the position and size, which are not properties here),
   `mask: border-box` stores `none` and `mask: luminance` stores `none`
-  (Chromium keeps `luminance`), `mask: url()` is kept as `url("")` (Chromium
-  keeps it too, where main refused it), and `mask: cover` is still refused.
-* `tools/watch/try.sh` with a main binary at `$WATCH_STATE/pm/litebird` and
-  `TRY_LOT=build/litebird`, `WATCH_SANDBOX=$PWD`, one page at a time:
+  (Chromium keeps `luminance`), `mask: url()` is kept as `url("")`, and
+  `mask: cover` is refused.
+* `tests/computed/1100-mask-override` — 1,057 cases of a `mask` value and a
+  longhand written after it, through the style attribute and through the style
+  object. Run one page at a time with main's binary at `$WATCH_STATE/pm/litebird`:
+
+  ```
+  TRY_LOT=$PWD/build/litebird WATCH_SANDBOX=$PWD WATCH_STATE=/tmp/watch \
+    bash tools/watch/try.sh --cases ' | ' tests/computed/1100-mask-override
+  1100-mask-override: 11617 lines; main 4946, with it 1111; mended 3835, LOST 0
+  1100-mask-override: 1057 cases; as the browser has them: main 1, with it 454; LOST 0
+  ```
+
+  The 1,111 lines that still differ are the six longhands this engine has no
+  property for and the declared `initial` below.
+* The five older pages are unchanged by the return, none lost:
 
   ```
   1005-mask-shorthand: 32 lines; main 32, with it 0; mended 32, LOST 0
@@ -58,10 +102,6 @@ written separately instead, which is what Chromium writes too.
   1005-mask-isolation: 196 lines; main 14, with it 14; mended 0, LOST 0
   ```
 
-  The three that remain on `1005-mask-repeat` are not this shorthand: an
-  authored list is not expanded (`repeat-x, no-repeat, repeat` against the
-  browser's `repeat-x, no-repeat, repeat-x`) and two gradient computed colours
-  are keywords here and `rgb(...)` in the browser.
 * `make diff-computed` 2 disagreements on 2646 graded answers (the two ledger
   lines), `make diff-style-api` 0 of 4340, `make diff-declarations` 0 of 5937,
   `make diff-values` 0 of 5626 — every graded answer agrees and each ledger is
@@ -75,11 +115,15 @@ written separately instead, which is what Chromium writes too.
 The other six longhands `mask` covers — `mask-position`, `mask-size`,
 `mask-origin`, `mask-clip`, `mask-composite`, `mask-mode` — are not properties
 of this engine, so a layer's position, size, boxes, operator and mode are taken
-by the grammar and dropped, and the shorthand's stored text does not have them
-(`mask: luminance url(a.png)` reads `url("a.png")` here, `url("a.png") luminance`
-in Chromium). `mask-border-*` is not reset by the shorthand either. A layer
-that names no image has a declared `mask-image` of `none` where Chromium writes
-`initial`; the computed values agree.
+by the grammar and dropped, and neither the shorthand's stored text nor its
+computed value has them (`mask: luminance url(a.png)` reads `url("a.png")` here,
+`url("a.png") luminance` in Chromium; `mask: space, round` is written here as
+the two longhands and not as one declaration). `mask-border-*` is not reset by
+the shorthand either. A layer that names no image has a declared `mask-image`
+of `none` where Chromium writes `initial`; the computed values agree, and the
+240 declared answers of the trial above are that difference. Gradient colours
+in a computed mask are keywords here and `rgb(...)` in the browser, which is the
+serialization gap of gradients and not this shorthand.
 
 [Task 1005](../tasks/1005-mask-shorthand-does-not-set-its-longhands.md),
 [task 1100](../tasks/1100-the-rest-of-masks-longhands.md),

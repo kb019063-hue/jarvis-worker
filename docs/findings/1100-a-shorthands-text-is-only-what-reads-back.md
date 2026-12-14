@@ -46,6 +46,34 @@ it in the text made the read-back differ from the block. That translation is
 gone; `mask-image`'s initial value is `none` and the declared text says `none`,
 which the expander reads as the image it is.
 
+## What the return of 13 December added
+
+The first version took `mask` apart only in the style object, and the trial
+that came back (11,617 readings, 96 lost) showed the rest of the shape:
+
+* **the cascade is a door too.** A `style` attribute or a rule went on being
+  normalized as a plain property, so `mask: 0` was kept as the text `0` under
+  the shorthand's own name: the computed `mask` answered `0`, and a later
+  `mask: none` could not clear it. `mask` is now taken apart by the cascade as
+  well, and its longhands stand for the shorthand there (stored implicit, as
+  `background`'s are), so a later longhand replaces them and the shorthand's
+  own text is what the sheet keeps.
+* **half a shorthand is worse than none.** A layer the expander could not
+  finish — `mask: repeat-x round` — wrote `mask-image` and not `mask-repeat`,
+  and a computed `mask-repeat` of `""` is a longhand that is not the initial
+  value and not the parent's either: the browser answers `repeat`. A value is
+  now refused whole.
+* **a list has as many layers as its longest longhand.** `mask-image: none`
+  beside `mask-repeat: repeat, repeat` is two layers and reads `none, none`,
+  not one.
+* **the computed shorthand is put together from its longhands.** It is not the
+  text that was written and not empty when the two longhands are equal to their
+  initial values: it is `none`.
+
+The text of the attribute stays the strict one, because the attribute is read
+again; a read of the shorthand may be looser where two lists are the same
+layers. That is the whole of the rule, and it is what `for_text` is.
+
 ## The number
 
 Measured with `tools/watch/try.sh` against Chromium 158, one page at a time,
@@ -55,11 +83,14 @@ main at `5da8354` and this branch as `TRY_LOT=build/litebird`:
 1005-mask-shorthand: 32 lines; main 32, with it 0; mended 32, LOST 0
 1005-mask-cascade:   68 lines; main  1, with it 0; mended  1, LOST 0
 1005-mask-repeat:   497 lines; main  3, with it 3; mended  0, LOST 0
+1100-mask-override: 11617 lines; main 4946, with it 1111; mended 3835, LOST 0
+1100-mask-override: 1057 cases; as the browser has them: main 1, with it 454; LOST 0 case(s)
 ```
 
 The 33 questions the two first pages asked about a shorthand's longhands, its
 computed values and its read-back are all answered as the browser answers them,
-and nothing that main answered is lost.
+and nothing that main answered is lost. The 11,617-line page is the trial that
+came back: 96 lines of it were lost before the return, none now.
 
 ## What it leaves
 

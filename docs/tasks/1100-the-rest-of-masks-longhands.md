@@ -9,10 +9,15 @@ and dropped, so the text the shorthand writes does not have them —
 `mask: luminance url(a.png)` reads `url("a.png")` here and
 `url("a.png") luminance` in Chromium 158, and
 `mask: url(a.png) center / contain no-repeat` reads `url("a.png") no-repeat`
-against the browser's `url("a.png") center center / contain no-repeat`. The
-computed values of the two longhands that do exist agree with the browser;
-what disagrees is the declared text of the shorthand and anything a page reads
-from the six properties, which are expandos here.
+against the browser's `url("a.png") center center / contain no-repeat`, and
+`mask: space, round` — whose image list the browser reads as two layers —
+is written here as `mask-image: none; mask-repeat: space, round;` and not as
+one declaration. The computed values of the two longhands that do exist agree
+with the browser; what disagrees is the declared text of the shorthand and
+anything a page reads from the six properties, which are expandos here. The
+1,111 lines `tests/computed/1100-mask-override` still differs on, of 11,617,
+are this: `cssText` 441, the declared `mask-image` 216 (below), the declared and
+computed `mask` 406, and 24 gradient colours.
 
 **Still open:** make the six longhands properties with their own grammars,
 initial values and computed values (`mask-mode` `match-source`, `mask-position`

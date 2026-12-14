@@ -419,6 +419,7 @@ rule is too wide, and the person is told so in those words.
 
 | since | the pull request | what `main` lacks | the control | the row |
 | :--- | :--- | :--- | :--- | :--- |
+| 14 December | #1108 `038b529`: an empty repetition counts as `repeat` | a template's content has the page for its document, and an image in it is drawn | `createPattern(i, 'repeat')` for the same image on `main`: a pattern, `null` in the browser; 4 cases | `1116-a-templates-content-has-the-pages-document` |
 
 ## The gate
 

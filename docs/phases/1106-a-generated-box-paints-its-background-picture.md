@@ -188,16 +188,19 @@ picture of a generated box:
 ### The time of a page of generated boxes with a picture
 
 The landing session measured `--dump-layout` on a page of N paragraphs each
-with one 40×24px `::before` with `background: url(…)`: the head cost grew
-quadratically with N (4,000: 580ms more than `main`; 8,000: 2,270ms more),
-where `main` is linear.
+with one 40×24px `::before` with `background: url(…)`: on its machine the
+head cost grew quadratically with N (4,000: 580ms more than `main`; 8,000:
+2,270ms more), where `main` is linear. The dump was the same on both builds:
+only what it costs was in question.
 
 The cause was not the generated box's style. `decode_background_images` asks
 `DocumentStyles::request_context` for the document's base URL, and that walks
-every node of the document for the first `<base href>`. `main` asks it once
-for each element with a background picture and then caches the image in the
-document; a generated box has no element to cache its picture in, so it asked
-once a box — the size of the document once a box.
+every node of the document for the first `<base href>`: the size of the
+document, once for each box whose picture is decoded. `main` asks it once for
+each element with a background picture — its own cost of the same shape for a
+real element (4,000: 1,300ms, 8,000: 4,700ms, on both builds), which the
+landing session files as a row — and a generated box's picture is decoded for
+each box, so it asked once a box.
 
 `LayoutTree::build` and `LayoutTree::build_box` now hold the document's
 request context for the duration of one build, and a generated box's picture
@@ -207,20 +210,35 @@ still asks for itself. A suite case pins the base: under a `<base href>` a
 relative `url()` of a generated box resolves to nothing and paints nothing,
 and a `data:` picture beside it is painted.
 
-| N | `main` | the head before | the head now |
+| N | `main` | the head before the fix | the head now |
 |---:|---:|---:|---:|
-| 1,000 | 80 | 124–161 | 59 |
-| 2,000 | 150 | 307–329 | 108 |
-| 4,000 | 290 | 870–885 | 209 |
-| 8,000 | 580 | 2,773–2,917 | 421 |
+| 1,000 | 55 | 85 | 62 |
+| 2,000 | 102 | 205 | 119 |
+| 4,000 | 200 | 907 | 237 |
+| 8,000 | 400 | 3,447 | 460 |
 
-(ms, three runs, one core; 8,000 is 3ms from twice 4,000. The dump is the same
-as before.)
+(ms. `main` `a8b486b0` and the head now: this machine, one core, three runs,
+the median; the dumps are identical on the two builds for every page tried.
+The head before the fix, `31ff8714`: one run each on the same machine, not
+pinned — the landing session's own runs, one core, were 124–161, 307–329,
+870–885 and 2,773–2,917. The head now: 8,000 is 14ms under twice 4,000.)
+
+The other pages of the landing session's note, the head now against `main`:
+4,000 boxes with no background 183 / 181, with a colour 199 / 192, a file
+`url(t.png)` 223 / 221 at 4,000 and 443 / 399 at 8,000, and a real element
+with the picture 1,344 / 1,320 at 4,000.
+
+The four pages of cells, on the head now against `main` `a8b486b0` and the
+browser: `gen` 2 the same, 50 mended, 20 nearer, 28 as far, 0 lost, 0
+farther; `gen2` 11, 17, 10, 2, 0, 0; `gen3` 9, 14, 1, 12, and its 9 lost and
+5 farther, the same fourteen cells with the same pixel counts as before the
+fix; Junco's `host` 0, 21, 0, 79, 0, 0.
 
 On the head this pull request ends on:
 
-- `make -j2 test`: all 1001 engine test suites pass, with the cross-origin
-  suite's 114 checks;
+- `make -j2 test`: all 1011 engine test suites pass (the branch merged
+  with `main` `a8b486b0`, which brought ten suites of its own), with the
+  cross-origin suite's 114 checks;
 - `make reference-diff`: 35 pages, 308 boxes graded, 0 disagree;
 - `make reftests`: 502 pairs, 363 agree and 139 disagree, and the ledger's
   139 are exactly those of this run;

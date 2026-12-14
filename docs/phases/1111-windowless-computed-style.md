@@ -24,6 +24,13 @@ serialization or cascade rules change. Empty computed styles remain read-only.
 - `python3 tools/conformance/compare_with_jsdom.py tests/dom/1111-windowless.html tests/dom/1111-windowless.js`:
   81 of 89 lines agree after; the initial 87-line probe agreed on 39. jsdom
   and Chromium both answer empty here; the suite uses the browser's answers.
+- `make -j2 asan-suite SUITE=tests/suites/1111-windowless-computed-style.cpp`:
+  1 suite passed with address and undefined-behaviour sanitizers.
+- `make -j2 all && make -j2 test`: 1,006 engine suites and 114 cross-origin
+  checks passed. `make conformance`, `js-conformance`, `dom-conformance`,
+  `url-conformance`, `xml-conformance`, `wpt`, `diff-trees`, `diff-xml` and
+  `fuzz` all passed. WPT: 9,570/9,824, 0 unlisted failures; tree and XML
+  differentials reported 0 new differences.
 
 ## Still open
 

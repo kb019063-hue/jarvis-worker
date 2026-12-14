@@ -225,8 +225,8 @@ Measured against the `main` this branch now merges (`57654dcc`):
 ```
                          lines   main   with it   mended   LOST
 img (Lander)            12,721  7,612    2,318     5,294      0
-img3 (Lander)            5,884  4,417    3,711       713      7
-near (Junco)             9,601  5,214    1,864     3,368     18
+img3 (Lander)            5,884  4,417    3,704       720      7
+near (Junco)             9,601  5,214    1,868     3,362     16
 ```
 
 The seven and the twenty-one are one family each: `box-sizing: border-box`

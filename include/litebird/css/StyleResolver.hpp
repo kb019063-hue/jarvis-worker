@@ -609,6 +609,17 @@ struct ComputedStyle {
     bool height_fit_content{false};
     EdgeSizes margin{0.0f};
     EdgeSizes padding{0.0f};
+    /// Which cascade origin the winning `margin-top` (or the top of a winning
+    /// `margin`) came from: the user-agent sheet's own default, or a page's.
+    /// The quirks-mode rule that ignores a leading paragraph's top margin at
+    /// the body's top applies only to the *default* one, so the difference has
+    /// to survive the cascade: a page that writes `margin-top: 16px` — inline,
+    /// in a stylesheet, through a shorthand, in any spelling the parser takes —
+    /// gets its 16px, and only a page that says nothing is ignored (Phase
+    /// 1070). Only a value that is still the sheet's own reads true; a latter
+    /// author declaration that loses on importance still sets it false, because
+    /// it is the author's own declaration that the cascade dropped.
+    bool margin_top_from_user_agent{false};
 
     // Percentages cannot be resolved in the cascade -- they need a containing
     // block -- so they are stored here as the raw percentage (0-100) while the
@@ -886,11 +897,14 @@ struct ComputedStyle {
 
     // Grid properties
     // CSS Multi-column 1: `column-count` and the `columns` shorthand, as the
-    // number of columns. The engine lays none of them out -- the box is an
-    // ordinary block -- but a container of two or more keeps its first child's
-    // top margin and drops its last child's bottom one, which is measurable
-    // (Phase 1070).
-    int column_count{0};  // 0: not a multicol container
+    // number of columns, with `column-width` tracked only so that either alone
+    // makes a multicol container. The engine lays no columns out -- the box is
+    // an ordinary block -- but a multicol container is its own formatting
+    // context, so it keeps its first child's top margin, and a *break* at the
+    // end of a column truncates the last child's bottom margin, which is
+    // measurable (Phase 1070).
+    int column_count{0};      // 0: `column-count` is auto or never set
+    float column_width{0.0f}; // 0: `column-width` is auto or never set
     std::vector<float> grid_template_columns; // >0: fixed px, <0: fr units (-1.0f = 1fr)
     std::vector<float> grid_template_rows;
     float grid_column_gap{0.0f};

@@ -121,8 +121,11 @@ struct EventState : JsExotic {
     /// takes both.
     std::string iface;
     std::string type;
-    /// `layerX` and `layerY` as they were fixed when a MouseEvent was dispatched (Phase 1074).
+    /// `layerX` and `layerY` as the first read of either gave them, kept until the event is
+    /// initialised again or dispatched to another target (Phase 1074). `layer_target` is the
+    /// target they were kept for, as a weak pointer so that a target taken away is not matched.
     bool layer_fixed{false};
+    std::weak_ptr<Node> layer_target;
     double layer_x{0};
     double layer_y{0};
     bool bubbles{false};
@@ -636,12 +639,20 @@ double layer_value(Realm& realm, EventState& state, Node* target, bool horizonta
     return std::floor(point - origin);
 }
 
-// `layerX` and `layerY` as a read gives them: fixed when the event was
-// dispatched (Phase 1074), and before that from its pointer alone.
+// `layerX` and `layerY` as a read gives them (Phase 1074, the browser's order):
+// the first read works out both from the layout of that moment and keeps them,
+// through a later dispatch to the same target, until the event is initialised
+// again.
 double layer_read(Realm& realm, bool horizontal) {
     EventState& state = this_event_as("MouseEvent");
-    if (state.layer_fixed) return horizontal ? state.layer_x : state.layer_y;
-    return layer_value(realm, state, node_ptr(state.target), horizontal);
+    if (!state.layer_fixed) {
+        Node* target = node_ptr(state.target);
+        state.layer_x = layer_value(realm, state, target, true);
+        state.layer_y = layer_value(realm, state, target, false);
+        state.layer_target = target ? std::weak_ptr<Node>(target->shared_from_this()) : std::weak_ptr<Node>();
+        state.layer_fixed = true;
+    }
+    return horizontal ? state.layer_x : state.layer_y;
 }
 
 bool modifier_state(EventState& state, const std::string& key) {
@@ -706,6 +717,7 @@ void setup_event_class(Iface& I) {
             state.set_field("view", view.is_nullish() ? null() : view);
             state.set_field("detail", num(detail));
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     } else if (name == "MouseEvent") {
@@ -713,8 +725,9 @@ void setup_event_class(Iface& I) {
         I.getter("pageY", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
         I.getter("x", [](Realm& realm) { return field_value(realm, "clientX", "MouseEvent"); });
         I.getter("y", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
-        I.getter("offsetX", [](Realm& realm) { return field_value(realm, "clientX", "MouseEvent"); });
-        I.getter("offsetY", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
+        // An offset read is a first read too: Chromium fixes the layer pair at it (Phase 1074).
+        I.getter("offsetX", [](Realm& realm) { layer_read(realm, true); return field_value(realm, "clientX", "MouseEvent"); });
+        I.getter("offsetY", [](Realm& realm) { layer_read(realm, false); return field_value(realm, "clientY", "MouseEvent"); });
         // The getters are named `get layerX` and `get layerY` in the browser, which
         // is what their `name` shows (Phase 1074), so they are defined here and not
         // through `I.getter`, which names a getter by its property.
@@ -794,6 +807,7 @@ void setup_event_class(Iface& I) {
             state.set_field("button", num(button));
             state.set_field("relatedTarget", related.is_nullish() ? null() : related);
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     } else if (name == "KeyboardEvent") {
@@ -842,6 +856,7 @@ void setup_event_class(Iface& I) {
             static const char* const kKeys[] = {"ctrlKey", "altKey", "shiftKey", "metaKey"};
             for (int i = 0; i < 4; ++i) state.set_field(kKeys[i], boolean(keys[i]));
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     } else if (name == "MessageEvent") {
@@ -918,6 +933,7 @@ void setup_event_class(Iface& I) {
             state.set_field("source", source.is_undefined() ? JsValue(null()) : source);
             state.set_field("ports", frozen_ports(std::move(ports)));
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     } else if (name == "WheelEvent") {
@@ -941,6 +957,7 @@ void setup_event_class(Iface& I) {
             state.cancelable = cancelable;
             state.set_field("detail", detail.is_undefined() ? null() : detail);
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     }
@@ -1447,11 +1464,11 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
     state.path.clear();
     for (const auto& entry : path) state.path.push_back(entry.object);
     state.target = shown_target ? *shown_target : target;
-    // A MouseEvent's layerX and layerY are fixed now, at the dispatch (Phase 1074).
-    if (event_is(state, "MouseEvent")) {
-        state.layer_x = layer_value(realm, state, node_ptr(state.target), true);
-        state.layer_y = layer_value(realm, state, node_ptr(state.target), false);
-        state.layer_fixed = true;
+    // A MouseEvent's layerX and layerY are not worked out here (Phase 1074): the
+    // browser works them out at the first read, and a dispatch to the target they
+    // were kept for keeps them, so a dispatch nobody reads lays nothing out.
+    if (state.layer_fixed && state.layer_target.lock().get() != node_ptr(state.target)) {
+        state.layer_fixed = false;
     }
 
     // What a click does: a checkbox changes before its listeners run.

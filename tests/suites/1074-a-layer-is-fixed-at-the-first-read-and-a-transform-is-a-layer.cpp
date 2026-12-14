@@ -10,7 +10,9 @@
 // `stopPropagation`; `location` is an unsigned long (-1 reads 4294967295, 1.9
 // reads 1, 4294967297 reads 1, NaN reads 0); a fraction of a layer coordinate is
 // cut towards minus infinity (250.7 with the origin at 100 reads 150); the value
-// is fixed when the event is dispatched; a transformed box is a layer, and its
+// is worked out at the first read and kept through a dispatch to the same target,
+// until the event is initialised again (a layer moved before the first read is
+// seen; a layer moved after it is not; an offset read is a first read too); a transformed box is a layer, and its
 // `translate` moves the origin of its layer.
 //
 // Not asserted here: a rotate or a scale in a transform (only `translate` is
@@ -18,7 +20,7 @@
 // scroll of the view, which this engine cannot change (the scrolled cases are
 // Chromium's only, and the trial `kbl` shows them).
 
-TEST(a_layer_is_fixed_at_the_dispatch_and_a_transform_is_a_layer) {
+TEST(a_layer_is_fixed_at_the_first_read_and_a_transform_is_a_layer) {
     using namespace litebird;
 
     TestPage page(TestPage::WithUrl{});
@@ -76,6 +78,52 @@ var tc = document.getElementById("trchild");
 tc.addEventListener("click", function (e) { OUT("child of transformed at 100,80: " + e.layerX + "," + e.layerY); });
 tc.dispatchEvent(new MouseEvent("click", { clientX: 100, clientY: 80 }));
 
+var v = document.createElement("div"); v.id = "v";
+v.style.cssText = "position: relative; left: 20px; top: 10px; width: 40px; height: 20px";
+document.body.appendChild(v);
+v.addEventListener("click", function () { v.style.left = "60px"; }, true);
+v.addEventListener("click", function (e) { OUT("v before any read => " + e.layerX + "," + e.layerY); });
+v.dispatchEvent(new MouseEvent("click", { clientX: 100, clientY: 60, bubbles: true }));
+
+var w = document.createElement("div"); w.id = "w";
+w.style.cssText = "position: relative; left: 10px; top: 5px; width: 50px; height: 20px";
+document.body.appendChild(w);
+var wpass = 0;
+w.addEventListener("click", function (e) {
+  wpass++;
+  if (wpass === 1) { w.style.left = "40px"; w.style.top = "30px"; }
+  OUT("w pass " + wpass + " => " + e.layerX + "," + e.layerY);
+});
+var wev1 = new MouseEvent("click", { clientX: 130, clientY: 80, bubbles: true });
+w.dispatchEvent(wev1);
+OUT("w after pass 1 => " + wev1.layerX + "," + wev1.layerY);
+w.style.left = "70px";
+w.dispatchEvent(wev1);
+OUT("w after pass 2 => " + wev1.layerX + "," + wev1.layerY);
+w.style.left = "10px";
+wev1.initMouseEvent("click", true, false, window, 0, 0, 0, 300, 150, false, false, false, false, 0, null);
+OUT("w after initMouseEvent => " + wev1.layerX + "," + wev1.layerY);
+var q = document.createElement("div");
+var qa = new KeyboardEvent("keydown", { cancelable: true, bubbles: true });
+qa.preventDefault();
+OUT("dp A before init, outside dispatch: defaultPrevented " + qa.defaultPrevented);
+qa.initKeyboardEvent("keyup", true, true);
+OUT("dp A after init, outside dispatch: defaultPrevented " + qa.defaultPrevented + " type " + qa.type);
+var qb = new KeyboardEvent("keydown", { cancelable: true, bubbles: true });
+q.addEventListener("keydown", function (e) { e.preventDefault(); });
+q.dispatchEvent(qb);
+OUT("dp B after dispatch, before init: defaultPrevented " + qb.defaultPrevented);
+qb.initKeyboardEvent("keyup", true, true);
+OUT("dp B after init, after dispatch: defaultPrevented " + qb.defaultPrevented + " type " + qb.type);
+var ox = document.createElement("div");
+ox.style.cssText = "position: relative; left: 20px; top: 10px; width: 40px; height: 20px";
+document.body.appendChild(ox);
+ox.addEventListener("click", function (e) {
+  var offset = e.offsetX;
+  ox.style.left = "60px";
+  OUT("ox offsetX read first, the layer moved, layerX,Y => " + e.layerX + "," + e.layerY);
+});
+ox.dispatchEvent(new MouseEvent("click", { clientX: 100, clientY: 60, bubbles: true }));
 </script>
 </body></html>)html");
     js.notify_document_loaded();
@@ -103,5 +151,16 @@ floor: 250.7,170.2 on the static box in #p => 150,120
 fixed at dispatch: on 30,30 after 30,30
 transformed at 0,0: -15,-85
 child of transformed at 100,80: 85,-5
+v before any read => 40,-30
+w pass 1 => 90,-50
+w after pass 1 => 90,-50
+w pass 2 => 90,-50
+w after pass 2 => 90,-50
+w after initMouseEvent => 290,20
+dp A before init, outside dispatch: defaultPrevented true
+dp A after init, outside dispatch: defaultPrevented false type keyup
+dp B after dispatch, before init: defaultPrevented true
+dp B after init, after dispatch: defaultPrevented false type keyup
+ox offsetX read first, the layer moved, layerX,Y => 80,-70
 )lines");
 }

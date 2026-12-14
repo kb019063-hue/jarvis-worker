@@ -2635,15 +2635,11 @@ void LayoutBox::layout_grid(float containing_width) {
         float item_w = (ce > cs) ? (col_x[ce - 1] + col_widths[ce - 1] - col_x[cs]) : col_widths[cs];
 
         // A share of **height** on a grid item is a share of the item's grid
-        // **area**, not of the grid's own height (CSS Grid §6.6, §10.2). The
-        // area's height depends on the row, and the row depends on the item —
-        // Chromium resolves the loop by sizing the area from the item's
-        // intrinsic contribution first. A single `layout()` here cannot: with
-        // no basis the share stays `auto` and the stretch below fills the row,
-        // and with the grid's own height as the basis the answer moved with
-        // the grid in a way the browser's does not (100 by 80 for a picture
-        // that is 80 by 40 in Chromium). Left as it is until the row sizing
-        // can be run twice, which is a change of its own.
+        // **area**, and the area is not known until the rows are — so the
+        // share is `auto` in this pass and the row is sized from what the item
+        // contributes without it, which is how the loop between row and item
+        // is broken (Chromium does the same). The share is answered below,
+        // against the finished `area_h`, in the block-axis stretch case.
         in_flow[i]->layout(item_w);
         float item_h = in_flow[i]->dimensions.margin_box().height;
         size_t rs = std::min(placements[i].r_start, num_rows - 1);
@@ -2764,6 +2760,28 @@ void LayoutBox::layout_grid(float containing_width) {
             default:
                 x_offset = 0.0f;
                 break;
+        }
+
+        // A share of **height** on an item is a share of its grid **area**
+        // (CSS Grid §6.6, §10.2), and the area is settled now: the row was
+        // sized in the pass above from what the item contributes with the
+        // share left `auto`, which is how the loop between row and item is
+        // broken (Chromium does the same). So the item is laid out once more
+        // with the area's height as the basis its share resolves against.
+        // A 40 by 20 picture with `width: 50%; height: 50%` in a `200` by
+        // `80` grid: rows 6 / 50 / 6 stretched to 200 by 80 leave the
+        // picture's area 56 high, and 50% of it is 28 — the browser's answer
+        // at every grid height, where the single pass left it at the row's
+        // 50. It is laid out again whatever the alignment, because the share
+        // is resolved against the area even when the item is not stretched
+        // into it (`align-items: start` answers 28 too), and the layout is
+        // asked for again because `resolve_percentages` writes into the
+        // interned style while this box's own flags were cleared by its first
+        // pass, which would otherwise return at the top of `layout()`.
+        if (item_cs.height_percent >= 0.0f || item_cs.min_height_percent >= 0.0f ||
+            item_cs.max_height_percent >= 0.0f) {
+            child->needs_layout = true;
+            child->layout(area_w, area_h);
         }
 
         // Block-axis alignment: `align-self` overrides `align-items`.

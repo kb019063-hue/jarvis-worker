@@ -703,3 +703,35 @@ Chromium 158 part:
 - **A comment is no part of a value**: `setProperty('font-family',
   '/*var(--x)*/ red')` keeps `red`, while a value holding a `var()` keeps its
   text as written (`var(--x/**/)` is kept so).
+
+## 14. The escaped-token page (13 December)
+
+The watch returned `a9e2b23` for a new neighbour built for the trial: 12
+properties × 48 values with nested fallback blocks and functions, strings,
+comments, escaped names and shapes left open at EOF, 3,457 answers with the
+feature-query answers not set aside. 240 were lost. The page now reads 3,457
+answers, **1,184 mended, 0 LOST** (206 differ), and the three pages that guard
+it are unchanged: `near` 3,745 answers, **1,293 mended, 0 LOST**; `tokens`,
+**234 mended, 0 LOST**; `var`, **510 mended, 0 LOST**; `sup3` 23,713 answers,
+**72 mended, 0 LOST**.
+
+- **An escape is one token of a declaration's text, not one character.** A
+  `\)` or a `\]` inside a `var()`'s name closes nothing, in the query's
+  declaration reader, in its condition reader and in the sheet's declaration
+  builder alike: `var(--x\))` and `var(--x\])` are declarations, and
+  `CSS.supports('(width: var(--x\))')` is true. The length of an escape is
+  read (§4.3.1: up to six hex digits and one space), so `\28 ` is a
+  parenthesis and not a bad-url.
+- **A `var()` fallback's `[`, `(` and `{` are blocks of their own**, closing
+  only with their own kind: `var(--x, [red]` and `var(--x, {red})` are
+  declarations, `var(--x, [red)` is not.
+- **A value that holds a `url()` keeps its escapes** where the engine decodes
+  a declaration's value — a rule, a setter, a query — because an escaped
+  space or parenthesis is content of the url token.
+- **An unquoted url's content is read with its escapes decoded** and written
+  inside quotes: `url(a\ b)` reads `url("a b")`, `url(a\28 b)` reads
+  `url("a(b")`.
+- **A comment inside an unquoted `url()` is content of the url token, not a
+  comment**: `url(a/*q*/b)` is kept in a rule, through the setter, in a query
+  and inside a `var()` fallback, and `content: url(/*x*/a)` reads
+  `url("/*x*/a")`.

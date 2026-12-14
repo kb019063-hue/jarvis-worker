@@ -726,6 +726,53 @@ TEST(css_supports_reads_the_engines_own_answers) {
         assert(tokens.empty());
     }
 
+    // 15. The escaped-token page of 13 December: an escape is one token in a
+    // declaration's text, so a `\)` or a `\]` inside a `var()` name is not the
+    // close of anything; a value that holds a `url()` keeps its escapes in a
+    // rule, a setter and a query alike; an unquoted url's content is read with
+    // its escapes decoded; and a comment inside an unquoted `url()` is content
+    // of the url token, not a comment (all answers are Chromium 158's).
+    {
+        const std::string escaped = js.eval(
+            R"JS((function () {
+  var bad = [];
+  var d = document.createElement('div');
+  document.body.appendChild(d);
+  function ruleValue(prop, value) {
+    var st = document.createElement('style');
+    st.textContent = '#ee { ' + prop + ': ' + value + ' }';
+    document.head.appendChild(st);
+    var v = st.sheet.cssRules[0].style.length ? st.sheet.cssRules[0].style.getPropertyValue(prop) : null;
+    document.head.removeChild(st);
+    return v;
+  }
+  if (!CSS.supports('width', 'var(--x\\\))')) bad.push('supports two arguments var(--x\\))');
+  if (!CSS.supports('width', 'var(--x\\2c y)')) bad.push('supports two arguments var(--x\\2c y)');
+  if (!CSS.supports('(width: var(--x\\))')) bad.push('condition (width: var(--x\\))');
+  if (ruleValue('color', 'var(--x, url(a\\ b))') !== 'var(--x, url(a\\ b))')
+    bad.push('rule var(--x, url(a\\ b)) reads ' + ruleValue('color', 'var(--x, url(a\\ b))'));
+  if (ruleValue('color', 'var(--x, url(a/*q*/b))') !== 'var(--x, url(a/*q*/b))')
+    bad.push('rule var(--x, url(a/*q*/b)) reads ' + ruleValue('color', 'var(--x, url(a/*q*/b))'));
+  if (ruleValue('background', 'url(/*x*/a)') !== 'url("/*x*/a")')
+    bad.push('rule url(/*x*/a) reads ' + ruleValue('background', 'url(/*x*/a)'));
+  d.style.setProperty('content', 'url(a\\ b)');
+  if (d.style.getPropertyValue('content') !== 'url("a b")')
+    bad.push('setProperty content url(a\\ b) reads ' + d.style.getPropertyValue('content'));
+  d.removeAttribute('style');
+  d.style.setProperty('content', 'url(a\\28 b)');
+  if (d.style.getPropertyValue('content') !== 'url("a(b")')
+    bad.push('setProperty content url(a\\28 b) reads ' + d.style.getPropertyValue('content'));
+  d.removeAttribute('style');
+  d.style.setProperty('content', 'url(/*x*/a)');
+  if (d.style.getPropertyValue('content') !== 'url("/*x*/a")')
+    bad.push('setProperty content url(/*x*/a) reads ' + d.style.getPropertyValue('content'));
+  d.removeAttribute('style');
+  document.body.removeChild(d);
+  return bad.join('; ');
+})())JS").to_string();
+        assert(escaped.empty());
+    }
+
     // 14. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
     assert(js.eval("(function () { try { CSS.supports(); return 'no throw'; } catch (e) { return e.name; } })()")
                .to_string() == "TypeError");

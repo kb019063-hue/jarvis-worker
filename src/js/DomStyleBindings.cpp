@@ -2022,11 +2022,40 @@ bool content_value_is_valid(const std::string& raw_value, std::string& out) {
     // open` is `content: "abc"` in Chromium 158 and in `main`, and a comment
     // left open ends the value.
     std::string value;
+    int parens = 0;
+    int url_depth = 0;
+    bool in_url = false;
     for (std::size_t i = 0; i < raw_value.size();) {
-        if (raw_value[i] == '/' && i + 1 < raw_value.size() && raw_value[i + 1] == '*') {
+        const char c = raw_value[i];
+        // A comment inside an unquoted `url()` is content of the url token:
+        // `url(/*x*/a)` reads `url("/*x*/a")` in Chromium 158.
+        if (c == '/' && i + 1 < raw_value.size() && raw_value[i + 1] == '*' && !in_url) {
             const std::size_t end = raw_value.find("*/", i + 2);
             value += ' ';
             i = end == std::string::npos ? raw_value.size() : end + 2;
+            continue;
+        }
+        if (c == '(') {
+            ++parens;
+            value += c;
+            ++i;
+            const std::string head = ascii_lower(value);
+            if (!in_url && head.size() >= 4 && head.compare(head.size() - 4, 4, "url(") == 0 &&
+                (head.size() == 4 || !css_is_ident_char(head[head.size() - 5]))) {
+                std::size_t n = i;
+                while (n < raw_value.size() && is_ascii_space(raw_value[n])) ++n;
+                if (n >= raw_value.size() || (raw_value[n] != '"' && raw_value[n] != '\'')) {
+                    in_url = true;
+                    url_depth = parens;
+                }
+            }
+            continue;
+        }
+        if (c == ')' && parens > 0) {
+            --parens;
+            if (in_url && parens < url_depth) in_url = false;
+            value += c;
+            ++i;
             continue;
         }
         value += raw_value[i++];
@@ -6169,6 +6198,11 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         int brackets = 0;
         bool closed = false;
         bool stray_brace = false;
+        // An unquoted `url(` is one token whose content is read verbatim: a
+        // comment inside it is content (`url(a/*q*/b)` keeps it), and a space
+        // in its place would make a bad-url of the value.
+        bool in_url = false;
+        int url_depth = 0;
         char quote = 0;
         while (at < css.size()) {
             const char c = css[at++];
@@ -6178,6 +6212,13 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 else if (c == quote) quote = 0;
             } else if (c == '/' && at < css.size() && css[at] == '*') {
                 const auto end = css.find("*/", at + 1);
+                if (in_url) {
+                    body += c;
+                    if (end == std::string::npos) { at = css.size(); break; }
+                    body += css.substr(at, end + 2 - at);
+                    at = end + 2;
+                    continue;
+                }
                 body += ' ';
                 if (end == std::string::npos) { at = css.size(); break; }
                 at = end + 2;
@@ -6190,8 +6231,21 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
             } else if (c == '(') {
                 ++parens;
                 body += c;
+                if (!in_url && parens >= 1) {
+                    const std::string head = ascii_lower(body);
+                    if (head.size() >= 4 && head.compare(head.size() - 4, 4, "url(") == 0 &&
+                        (head.size() == 4 || !css_is_ident_char(head[head.size() - 5]))) {
+                        std::size_t n = at;
+                        while (n < css.size() && (css[n] == ' ' || css[n] == '\t' || css[n] == '\n' || css[n] == '\r')) ++n;
+                        if (n >= css.size() || (css[n] != '"' && css[n] != '\'')) {
+                            in_url = true;
+                            url_depth = parens;
+                        }
+                    }
+                }
             } else if (c == ')' && parens > 0) {
                 --parens;
+                if (in_url && parens < url_depth) in_url = false;
                 body += c;
             } else if (c == '[') {
                 ++brackets;

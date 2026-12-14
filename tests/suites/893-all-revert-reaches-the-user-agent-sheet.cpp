@@ -20,7 +20,8 @@
 // with `all: revert` read back as 28px while the plain `h1` beside it read
 // 32px -- two answers from one page (finding 893, the landing session's second
 // point). Every one of the 18 numbers here is checked against the plain
-// element of the same page in section 1b.
+// element of the same page in section 1b, except HTML cell padding since
+// Phase 1112: it is a presentational hint and `revert` removes it.
 //
 // The other half is one block: a declaration followed by `all` was undone for
 // `getComputedStyle` and not for layout and paint, so a script was told of a
@@ -84,7 +85,8 @@ TEST(all_revert_reaches_the_user_agent_sheet) {
     // `ul { margin: 1em 0; padding-left: 40px }`, `b, strong { font-weight:
     // bolder }`, `i { font-style: italic }`, `a:link { color: rgb(0, 0, 238);
     // text-decoration: underline }`, `pre { font-family: monospace }` and
-    // `td, th { padding: 1px }`.
+    // HTML cell padding was once treated as a UA rule; Phase 1112 corrects
+    // that exception to a presentational hint.
     assert(cs("h1", "font-size") == "32px");
     assert(cs("h1", "font-weight") == "700");
     assert(cs("h1", "margin-top") == "21.44px");

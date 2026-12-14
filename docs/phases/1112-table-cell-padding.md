@@ -19,7 +19,10 @@ while the perimeter painter still draws the whole border.
 ## Verification
 
 `make -j2 suite SUITE=tests/suites/1112-table-cell-user-agent-padding.cpp`
-passes. `make test` passes 1,006 engine suites. HTML is 1,973/1,973, JS
+and `make -j2 asan-suite SUITE=tests/suites/1112-table-cell-user-agent-padding.cpp`
+pass. `make -j1 fuzz` finishes with zero findings (including 400 parser
+mutations, 600 XML mutations and 2,400 media cases). `make test` passes 1,006
+engine suites. HTML is 1,973/1,973, JS
 1,154/1,158, DOM 678/678, URL 1,188/1,188, XML 1,718/1,718, and WPT
 9,570/9,824 with no unlisted failures. `make diff-trees` and `make diff-xml`
 report zero differences from their stated references.

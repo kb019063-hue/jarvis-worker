@@ -3308,7 +3308,25 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             band = FloatBand{0.0f, margin_box_h, 0.0f, right_intrusion + margin_box_w};
         }
         has_floats = true;
-        if (band.bottom > band.top) {
+        // A float **taller than the block's declared height** does not band
+        // that block's lines: Chromium 158 leaves the line at the top and lets
+        // the float overflow it (a picture 200 wide and 100 high floated into
+        // a block of `height: 80px` sits with the marks at `0 0` and `10 0`).
+        // Banding it moved the marks to the float's own width, `200 0` and
+        // `200 10`, because no line can get past a float that wide — and
+        // `measure_band` floors its answer at 1, which turned "no room" into
+        // "one pixel of room" rather than moving the line down.
+        const float declared_h =
+            (s.height >= 0.0f)
+                ? ((s.box_sizing == BoxSizing::BorderBox)
+                       ? std::max(0.0f, s.height - dimensions.border.top -
+                                            dimensions.border.bottom -
+                                            dimensions.padding.top -
+                                            dimensions.padding.bottom)
+                       : s.height)
+                : -1.0f;
+        const bool taller_than_block = declared_h > 0.0f && band.bottom > declared_h;
+        if (band.bottom > band.top && !taller_than_block) {
             // What band_at(float_bands, 0, ...) would add to its answer.
             left_reach = std::max(left_reach, band.left);
             right_reach = std::max(right_reach, band.right);

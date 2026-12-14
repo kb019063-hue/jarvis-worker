@@ -1479,6 +1479,10 @@ struct Ctx {
         };
         for (std::size_t line_id = 0; line_id < lines.size(); ++line_id) {
             LineRef& ref = lines[line_id];
+            if (ref.pieces.empty()) {
+                flush();
+                continue;
+            }
             if (current_block && ref.block != current_block) flush();
             current_block = ref.block;
             current.push_back(line_id);
@@ -1638,15 +1642,31 @@ struct Ctx {
             auto it = info.find(node.get());
             if (it != info.end()) ti = &it->second;
         }
+        if (!ti || !ti->block) return t;
+        const Node* stop_block = nullptr;
+        for (const LayoutBox* b = ti->block; b && !stop_block; ) {
+            stop_block = b->node.get();
+            const auto up = b->parent.lock();
+            b = up.get();
+        }
+        auto same_block = [&](const Boundary& b) {
+            if (!b.node || !b.node->is_text()) return false;
+            auto it = info.find(b.node.get());
+            if (it == info.end() || it->second.block != ti->block) return false;
+            if (b.offset > 0 && b.offset <= it->second.units.size()) {
+                const char16_t prev_ch = it->second.units[b.offset - 1];
+                if (prev_ch == u'\n' || prev_ch == u'\r') return false;
+            }
+            return true;
+        };
         bool climbed = false;
-        while (parent && parent->is_element() && ti && ti->block &&
-               parent.get() != ti->block->node.get()) {
+        while (parent && parent->is_element() && parent.get() != stop_block) {
             const auto siblings = parent->children();
             const std::size_t index = node->index_in(*parent);
             if (index > 0) {
                 Boundary last;
-                if (last_visible(siblings[index - 1], last)) return last;
-                // first child with an empty previous sibling (a <br>): the
+                if (last_visible(siblings[index - 1], last) && same_block(last)) return last;
+                // first child with an empty or block previous sibling: the
                 // caret reads as text where it stands.
                 return t;
             }
@@ -1659,7 +1679,8 @@ struct Ctx {
             climbed = true;
         }
         if (!climbed) return t;
-        return canonical_start(Boundary(parent, node->index_in(*parent)));
+        const Boundary joined = canonical_start(Boundary(parent, node->index_in(*parent)));
+        return same_block(joined) ? joined : t;
     }
 
     // ---- the character stream --------------------------------------------
@@ -1764,17 +1785,26 @@ struct Ctx {
         if (it == info.end()) return false;
         const TextInfo& ti = it->second;
         if (ti.line_ids.empty()) return false;
-        // The piece whose range contains the offset; a caret at the very
-        // end of the node belongs to the last line that shows it.
+        // The piece whose range contains the offset; intra-line collapsed
+        // whitespace belongs to the line of the piece after it, and a caret
+        // past the last piece belongs to the last line that shows the node.
         std::size_t found = ti.line_ids.back();
+        bool have_found = false;
+        const std::size_t t_idx = text_pos.at(p.node.get());
         for (std::size_t lid : ti.line_ids) {
             for (const Piece& piece : lines[lid].pieces) {
-                if (piece.text_index != text_pos.at(p.node.get())) continue;
+                if (piece.text_index != t_idx) continue;
                 if (p.offset >= piece.begin && p.offset < piece.end) {
                     line_id = lid;
                     return true;
                 }
-                if (p.offset == piece.end) found = lid;
+                if (p.offset == piece.end) {
+                    found = lid;
+                    have_found = true;
+                } else if (!have_found && p.offset < piece.begin) {
+                    found = lid;
+                    have_found = true;
+                }
             }
         }
         line_id = found;
@@ -2295,9 +2325,11 @@ struct Ctx {
             }
             if (d <= 0.001f) {
                 // Same-fragment ties (the k fixture's space and mark both sit
-                // at 28.8px -> k@4) take the last; at a bidi seam between two
-                // fragments, keep the one whose direction matches the line.
+                // at 28.8px -> k@4) and same-direction LTR seams ("abc " +
+                // "def" -> s1s@0) take the later point; at a bidi seam between
+                // two fragments, keep the one whose direction matches the line.
                 if (!exact || points[i].frag == points[best].frag ||
+                    (!points[i].rtl && !points[best].rtl) ||
                     (points[i].rtl == line_rtl && points[best].rtl != line_rtl)) {
                     best = i;
                 }
@@ -2379,7 +2411,7 @@ struct Ctx {
         }
         if (gran == "line" || gran == "lineboundary" || gran == "paragraph" ||
             gran == "paragraphboundary") {
-            return move_layout(base, fwd, gran, target);
+            return move_layout(start, base, fwd, gran, target);
         }
         // word / sentence / sentenceboundary run over the base's segment.
         if (!base.node->is_text()) return false;
@@ -2530,7 +2562,15 @@ struct Ctx {
                 found = true;
             }
         }
-        if (!found) return false;
+        if (!found) {
+            if (seg.id == 0 || segments[seg.id].empty() || segments[seg.id - 1].empty()) return false;
+            const LayoutBox* blk = lines[segments[seg.id].front()].block;
+            if (!blk || blk != lines[segments[seg.id - 1].front()].block) return false;
+            const SegText prev = segment_text(seg.id - 1);
+            const std::vector<std::size_t> pb = sentence_boundaries(prev);
+            if (pb.empty()) return false;
+            return boundary_of_local(prev, pb.size() < 2 ? pb.front() : pb[pb.size() - 2], target);
+        }
         return boundary_of_local(seg, best, target);
     }
 
@@ -2554,14 +2594,14 @@ struct Ctx {
         return segment_edge(prev, true, target);
     }
 
-    bool move_layout(const Boundary& base, bool fwd, const std::string& gran, Boundary& target) const {
+    bool move_layout(const Boundary& start, const Boundary& base, bool fwd, const std::string& gran, Boundary& target) const {
         if (!base.node || !base.node->is_text()) return false;
         std::size_t line_id = 0;
         if (!line_of(base, line_id)) return false;
         if (gran == "lineboundary") {
             Boundary edge;
             if (!line_edge(line_id, fwd, edge)) return false;
-            if (compare_points(edge, base) == 0) return false;
+            if (compare_points(edge, start) == 0) return false;
             target = edge;
             return true;
         }
@@ -2576,7 +2616,7 @@ struct Ctx {
             const std::size_t edge_line = fwd ? segments[seg_id].back() : segments[seg_id].front();
             Boundary edge;
             if (!line_edge(edge_line, fwd, edge)) return false;
-            if (compare_points(edge, base) == 0) return false;
+            if (compare_points(edge, start) == 0) return false;
             target = edge;
             return true;
         }
@@ -2683,15 +2723,19 @@ inline void apply_modify(Realm& r, SelectionState& selection, RangeState* range,
         return;
     }
     if (type == "move") {
-        const Boundary landing = ctx.canonical_move_target(target);
+        Boundary landing = ctx.canonical_move_target(target);
+        if (gran == "line" || gran == "paragraph") landing = ctx.present(landing);
         selection.range = new_range(r, landing, landing);
         return;
     }
     Boundary anchor = ctx.canonical_anchor(selection.anchor(*range));
     const int cmp = compare_points(anchor, target);
-    if (cmp > 0 && anchor.node && anchor.node->is_text() && anchor.offset == 0 &&
-        anchor.node->parent() && anchor.node->parent()->is_element()) {
-        anchor = Boundary(anchor.node->parent(), anchor.node->index_in(*anchor.node->parent()));
+    if (cmp > 0) {
+        target = ctx.canonical_move_target(target);
+        if (anchor.node && anchor.node->is_text() && anchor.offset == 0 &&
+            anchor.node->parent() && anchor.node->parent()->is_element()) {
+            anchor = Boundary(anchor.node->parent(), anchor.node->index_in(*anchor.node->parent()));
+        }
     }
     selection.range = cmp > 0 ? new_range(r, target, anchor) : new_range(r, anchor, target);
     selection.state()->direction = direction_from(cmp);

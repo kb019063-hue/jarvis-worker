@@ -323,4 +323,91 @@ TEST(selection_modify_moves_over_rtl_runs_and_bidi_lines) {
     assert(page4.js.eval("step('brs0', 1, 'extend', 'left', 'word'); s.modify('extend', 'left', 'word');"
                          " pt(s.anchorNode, s.anchorOffset) + ' ' + pt(s.focusNode, s.focusOffset)").to_string() ==
            "brs0@1 brs:2");
+
+    // F — Preserved-newline sentenceboundary backward, anonymous-block
+    // character backward, backward line-extend at line start and inline
+    // seams, pre-line intra-line collapsed space, and <br> element carets
+    // (smod4).
+    TestPage page5(TestPage::WithUrl{});
+    page5.load("<!doctype html><html><head><meta charset=\"utf-8\">"
+               "<style>html,body{margin:0}</style></head><body>"
+               "<div style=\"font:16px/20px monospace;width:300px\">"
+               "<pre id=\"p1\">abc def\nghi jkl\nmno</pre>"
+               "<p id=\"w2\" style=\"white-space:pre-line\">abc   def\n  ghi  </p>"
+               "<p id=\"s1\">abc <span id=\"s1s\" style=\"white-space:pre\">def\nghi</span> jkl</p>"
+               "<pre id=\"r1\" dir=\"rtl\">\u05d0\u05d1\u05d2 abc\n\u05d3\u05d4\u05d5 123\n\u05d6\u05d7\u05d8</pre>"
+               "<div id=\"d1\">before<div id=\"d1i\">inner block</div>after</div>"
+               "<p id=\"b1\">abc<br>def<br><br>ghi</p>"
+               "</div></body></html>");
+    page5.js.eval(R"JS(
+        var s = getSelection();
+        var P = [
+            [document.getElementById('p1').firstChild, 'p1'],
+            [document.getElementById('w2').firstChild, 'w2'],
+            [document.getElementById('s1').childNodes[0], 's1a'],
+            [document.getElementById('s1s').firstChild, 's1s'],
+            [document.getElementById('s1').childNodes[2], 's1b'],
+            [document.getElementById('r1').firstChild, 'r1'],
+            [document.getElementById('d1').childNodes[0], 'd1a'],
+            [document.getElementById('d1i').firstChild, 'd1i'],
+            [document.getElementById('d1').childNodes[2], 'd1b'],
+            [document.getElementById('b1'), 'b1el'],
+            [document.getElementById('b1').childNodes[0], 'b1_0'],
+            [document.getElementById('b1').childNodes[2], 'b1_2'],
+            [document.getElementById('b1').childNodes[5], 'b1_5'],
+        ];
+        function nd(k) {
+            for (var i = 0; i < P.length; i++) if (P[i][1] === k) return P[i][0];
+            return null;
+        }
+        function pt(n, o) {
+            if (!n) return 'null';
+            for (var i = 0; i < P.length; i++) if (P[i][0] === n) return P[i][1] + '@' + o;
+            return (n.id || n.nodeName) + ':' + o;
+        }
+        function step(k, off, type, dir, gran) {
+            s.collapse(nd(k), off);
+            s.modify(type, dir, gran);
+            return pt(s.anchorNode, s.anchorOffset) + ' ' + pt(s.focusNode, s.focusOffset) + ' ' + s.direction;
+        }
+    )JS");
+
+    // 1. sentenceboundary backward steps across intra-block '\n' and '<br>',
+    //    clamping only at block boundaries.
+    assert(page5.js.eval("step('p1', 8, 'move', 'backward', 'sentenceboundary')").to_string() == "p1@0 p1@0 none");
+    assert(page5.js.eval("step('p1', 8, 'move', 'left', 'sentenceboundary')").to_string() == "p1@0 p1@0 none");
+    assert(page5.js.eval("step('p1', 8, 'extend', 'backward', 'sentenceboundary')").to_string() == "p1@8 p1@0 backward");
+    assert(page5.js.eval("step('p1', 16, 'move', 'backward', 'sentenceboundary')").to_string() == "p1@8 p1@8 none");
+    assert(page5.js.eval("step('w2', 12, 'move', 'backward', 'sentenceboundary')").to_string() == "w2@0 w2@0 none");
+    assert(page5.js.eval("step('w2', 0, 'move', 'backward', 'sentenceboundary')").to_string() == "w2@0 w2@0 none");
+    assert(page5.js.eval("step('s1s', 4, 'move', 'backward', 'sentenceboundary')").to_string() == "s1a@0 s1a@0 none");
+    assert(page5.js.eval("step('s1s', 4, 'extend', 'backward', 'sentenceboundary')").to_string() == "s1s@4 s1a@0 backward");
+    assert(page5.js.eval("step('b1_2', 0, 'move', 'backward', 'sentenceboundary')").to_string() == "b1_0@0 b1_0@0 none");
+
+    // 2. character backward from anonymous-block text lands on the previous
+    //    block's end without joining across block boundaries in present().
+    assert(page5.js.eval("step('d1a', 0, 'move', 'backward', 'character')").to_string() == "r1@19 r1@19 none");
+    assert(page5.js.eval("step('d1a', 0, 'move', 'left', 'character')").to_string() == "r1@19 r1@19 none");
+    assert(page5.js.eval("step('d1b', 0, 'move', 'backward', 'character')").to_string() == "d1i@11 d1i@11 none");
+    assert(page5.js.eval("step('d1b', 0, 'move', 'left', 'character')").to_string() == "d1i@11 d1i@11 none");
+    assert(page5.js.eval("step('d1i', 11, 'move', 'forward', 'character')").to_string() == "d1b@0 d1b@0 none");
+
+    // 3. backward line-extend keeps text@0 when target is the range start,
+    //    and hits s1s@0 on extend while canonicalizing move onto s1a@4.
+    assert(page5.js.eval("step('p1', 8, 'extend', 'backward', 'line')").to_string() == "p1@8 p1@0 backward");
+    assert(page5.js.eval("step('p1', 8, 'extend', 'left', 'line')").to_string() == "p1@8 p1@0 backward");
+    assert(page5.js.eval("step('s1b', 1, 'extend', 'backward', 'line')").to_string() == "s1b@1 s1s@0 backward");
+    assert(page5.js.eval("step('s1b', 1, 'move', 'backward', 'line')").to_string() == "s1a@4 s1a@4 none");
+
+    // 4. intra-line collapsed space in white-space:pre-line resolves to its
+    //    own line rather than falling through to the node's last line.
+    assert(page5.js.eval("step('w2', 5, 'move', 'backward', 'paragraphboundary')").to_string() == "w2@0 w2@0 none");
+    assert(page5.js.eval("step('w2', 5, 'move', 'left', 'paragraphboundary')").to_string() == "w2@0 w2@0 none");
+    assert(page5.js.eval("step('w2', 5, 'move', 'forward', 'lineboundary')").to_string() == "w2@9 w2@9 none");
+
+    // 5. element caret after <br> canonicalizes onto the text line start on
+    //    lineboundary / paragraphboundary backward.
+    assert(page5.js.eval("step('b1el', 5, 'move', 'backward', 'lineboundary')").to_string() == "b1_5@0 b1_5@0 none");
+    assert(page5.js.eval("step('b1el', 5, 'move', 'left', 'lineboundary')").to_string() == "b1_5@0 b1_5@0 none");
+    assert(page5.js.eval("step('b1el', 5, 'move', 'backward', 'paragraphboundary')").to_string() == "b1_5@0 b1_5@0 none");
 }

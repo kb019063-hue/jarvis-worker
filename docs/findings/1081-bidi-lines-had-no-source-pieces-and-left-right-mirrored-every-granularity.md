@@ -81,7 +81,23 @@ wider `smod` page.
      fragments on rewritten lines clipped at `logical_last == 1`, and
      forward `cross_segment` within the same `LayoutBox` (`<br>` or
      preserved `\n`) targeted `(blk->node, 0)` instead of the next
-     segment's own start.
+     segment's own start;
+   - on `smod4`'s preserved-newline, `white-space: pre-line`, inline
+     `<span style="white-space: pre">`, anonymous-block and `<br>`
+     fixtures: backward `move_sentenceboundary` stopped at intra-block
+     segment starts instead of stepping across preserved `\n`/`<br>` and
+     clamping only at block boundaries; `present()` climbed out of
+     anonymous blocks (`ti->block->node == nullptr`) and descended into
+     preceding block siblings (`<pre id="r1">`, `<div id="d1i">`),
+     joining across block boundaries before `prev_raw` stepped back;
+     backward `extend` on `line` kept `present_line_start`'s `(parent,
+     index)` when `target` became the range's start (`cmp > 0`) and
+     `map_column` preferred the earlier fragment's `end` over `begin` at
+     same-direction LTR inline seams (`s1@4` vs `s1s@0`); `line_of`
+     defaulted intra-line collapsed `pre-line` spaces (`w2@5`) to
+     `ti.line_ids.back()`; and `lineboundary` / `paragraphboundary`
+     compared `edge` against `canonical_start(start)` instead of `start`
+     so `<br>` element carets (`b1:5`) stayed uncanonicalized.
 
 **What changed:**
 
@@ -93,7 +109,9 @@ wider `smod` page.
   `sizeof(InlineFragment) < 128` untouched).
 - `src/js/DomTraversalBindings.cpp`:
   - `apply_modify` mirrors `left`/`right` on `character`, `word` and
-    `lineboundary` only;
+    `lineboundary` only, canonicalizes `line`/`paragraph` moves via
+    `present`, and descends `target` via `canonical_move_target` when an
+    `extend` produces a backward range (`cmp > 0`);
   - `Ctx` supplies default `white-space: pre` for `<pre>`, `<xmp>`,
     `<plaintext>` and `<listing>` (falling back to zero-specificity
     `:where(...)` when an author `<style>` mentions `white-space`);
@@ -101,32 +119,37 @@ wider `smod` page.
     ascending logical order, matches each source text once via
     `match_frag` (keeping full extent on non-text `Space` fragments),
     and records per-piece UTF-16 slices tagged with their visual
-    fragment index; `build_segments` breaks segments at preserved
-    `\n`/`\r` as well as `<br>`, and `move_sentence`,
-    `move_sentenceboundary` and forward `cross_segment` within the same
-    block resolve the next segment's start via `present_line_start`;
+    fragment index; `build_segments` flushes on empty `<br>` lines and
+    breaks segments at preserved `\n`/`\r` as well as `<br>`,
+    `move_sentence`, `move_sentenceboundary` and forward `cross_segment`
+    within the same block resolve the next segment's start via
+    `present_line_start`, and backward `move_sentenceboundary` steps
+    into the previous segment when it shares `LayoutBox`;
   - `caret_x` and `line_points` position boundaries from `frag.rect.x`
     (measuring the logical tail on `is_rtl_visual` pieces), keep both
     edges of every fragment for per-fragment hit testing, place each
     line's logical start and end at its base-direction edges, and check
     `line_edge(line_id, false)` in `present_line_start`; `line_edge`
-    selects logical min/max via `compare_points`, `lineboundary` keeps
-    `text@0`, `map_column` clamps columns outside `[min_x, max_x]` to
-    the logical edge on that side and hits the containing fragment
-    inside the span, `paragraph` forward on the last segment lands on
-    its end, `class_of_cluster` consults Unicode `Alphabetic` and
-    `Decimal_Number` ranges from `RegExpUnicodeTables`, and
-    `next_raw`/`prev_raw` step across shared inline-sibling boundaries.
+    selects logical min/max via `compare_points`, `lineboundary` and
+    `paragraphboundary` compare `edge` against `start` while keeping
+    `text@0`, `line_of` assigns intra-line collapsed spaces to the line
+    of the piece after them, `map_column` clamps columns outside
+    `[min_x, max_x]` to the logical edge on that side, hits the
+    containing fragment inside the span and takes the later point at
+    same-direction LTR seams, `paragraph` forward on the last segment
+    lands on its end, `class_of_cluster` consults Unicode `Alphabetic`
+    and `Decimal_Number` ranges from `RegExpUnicodeTables`, and
+    `present`/`next_raw`/`prev_raw` step across inline-sibling
+    boundaries only within the same `LayoutBox` and without crossing a
+    preserved newline.
 
-**Verification:** `tools/watch/try.sh` on `smod3` (6,419 lines: `2,539 mended, LOST 0`),
-`smod2` (3,509 lines: `659 mended, LOST 0`), `smod` (3,475 lines:
-`125 mended, LOST 0`), `smodf` (86 lines: `0 mended, LOST 0`), the
-per-place `par_smod2` probe (`31/31` forward and `31/31` backward from
-`w1`, `28/28` backward from `w2`, `4/4` forward from `r1`, `10/10`
-forward and `10/10` backward from `pr1`, 0 places lost), and 535
-targeted bidi probe rows against Chromium 158;
+**Verification:** `tools/watch/try.sh` on `smod4` (8,553 lines: `2,308 mended, LOST 0`),
+`smod3` (6,419 lines: `2,528 mended, LOST 0`), `smod2` (3,509 lines:
+`684 mended, LOST 0`), `par` (9 lines: `6 mended, LOST 0`), and `wsn`
+(7,345 lines: `2,890 mended, LOST 0`) against `origin/main` (`d6b9722`)
+and Chromium 158;
 `make -j2 suite SUITE=selection_modify_moves_over_rtl_runs_and_bidi_lines`
-passes alone, and `make -j2 test` passes all 988 suites (114
-cross-origin checks). Nothing from row 935 remains open.
+passes alone, and `make -j2 test` passes all suites. Nothing from row
+935 remains open.
 
 **Write-up:** [`docs/phases/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.md`](../phases/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.md)

@@ -1002,3 +1002,7 @@ was when the last watch ended.
 | | | | |
 | **A template's content has the page for its document, and an image in it is drawn as if it had loaded** ([task](docs/tasks/1116-a-templates-content-has-the-pages-document.md)) | | | |
 | | | | |
+| **`:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid** ([task](docs/tasks/1116-is-and-where-do-not-forgive.md)) | | | |
+| | | | |
+| **A style rule whose `:not()` holds what is no selector is dropped from the sheet and styles the page all the same** ([task](docs/tasks/1116-a-rule-whose-not-holds-no-selector-still-styles.md)) | | | |
+| | | | |

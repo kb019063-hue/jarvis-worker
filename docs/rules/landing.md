@@ -420,6 +420,8 @@ rule is too wide, and the person is told so in those words.
 | since | the pull request | what `main` lacks | the control | the row |
 | :--- | :--- | :--- | :--- | :--- |
 | 14 December | #1108 `038b529`: an empty repetition counts as `repeat` | a template's content has the page for its document, and an image in it is drawn | `createPattern(i, 'repeat')` for the same image on `main`: a pattern, `null` in the browser; 4 cases | `1116-a-templates-content-has-the-pages-document` |
+| 14 December | #1007 `6802b39`: a `:has()` in a `:has()` is no selector | `:is()` and `:where()` do not forgive an argument that is no selector | `:is(:bogus, div)`, `:where(div:has(), div)` and twelve like them on `main`: `SyntaxError`, no rule; 11 lines | `1116-is-and-where-do-not-forgive` |
+| 14 December | the same | a style rule whose `:not()` holds what is no selector is dropped from the sheet and still styles | `div:not(:bogus) { width: 7px }` and three like it on `main`: 7px; 1 line | `1116-a-rule-whose-not-holds-no-selector-still-styles` |
 
 ## The gate
 

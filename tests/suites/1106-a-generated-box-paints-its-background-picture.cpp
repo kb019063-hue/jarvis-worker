@@ -198,6 +198,20 @@ TEST(a_generated_box_paints_its_background_picture) {
         assert(bmp.get_pixel(0, 0) == page);
     }
 
+    // A document with a `<base href>`: a generated box's `url()` is resolved
+    // against the document's base, which the build asks the document for once
+    // and every generated box of the build reads. A relative URL that resolves
+    // to nothing paints nothing; the `data:` picture beside it is painted.
+    {
+        const BitmapRenderer bmp = render(
+            host + ".h::before{content:\"x\";display:block;width:20px;height:10px;background:url(pic.png)}"
+                   ".g::before{content:\"x\";display:block;width:20px;height:10px;background:url(" + uri + ")}",
+            "<base href=\"data:text/plain,x\"><div class=h></div><div class=\"h g\"></div>");
+        assert(bmp.get_pixel(0, 0) == page);
+        assert(bmp.get_pixel(19, 9) == page);
+        assert(tiled(bmp, 0, 60, 20, 10, 0, 60));
+    }
+
     // An inline generated box: its content area, which the browser measures in
     // whole pixels, half the leading above the text and half below.
     FontRenderer& fonts = FontRenderer::instance();

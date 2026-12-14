@@ -80,6 +80,31 @@ thread_local CounterContext* t_counter_ctx = nullptr;
 // fallback of a slot). Consumed on entry to build_boxes.
 thread_local const ComputedStyle* t_flat_parent_style = nullptr;
 
+// The document's request context for the layout tree build in progress
+// (Phase 1106). `DocumentStyles::request_context` finds the first `<base href>`
+// by walking every node of the document, so asking it once for every box with
+// a background picture pays for the document's size once a box: 8,000
+// paragraphs took 2,270ms more than `main`, where 4,000 took 580ms more. A
+// generated box's picture is decoded for the box alone, so nothing keeps the
+// context between two boxes; it reads the document's from here instead. A
+// document does not change while its layout tree is built. An element's own
+// picture is untouched: it asks for itself, as `main` does.
+struct BuildRequestContext {
+    std::weak_ptr<Document> document;
+    ResourceRequestContext ctx;
+};
+thread_local BuildRequestContext t_build_request_context;
+
+// A build starts with no context and leaves none behind, so that a later
+// build (after a `<base href>` changed, or of another document) never reads
+// what a build before it asked for. A nested build, an iframe's document,
+// starts afresh the same way; the build around it asks again if it still
+// needs the context.
+struct BuildRequestContextGuard {
+    BuildRequestContextGuard() { t_build_request_context = BuildRequestContext{}; }
+    ~BuildRequestContextGuard() { t_build_request_context = BuildRequestContext{}; }
+};
+
 namespace CounterUtil {
     // Helper to normalize name for lookup
 }
@@ -922,7 +947,8 @@ void split_inline_box_around_blocks(
 /// `<img>` of the same URL — one download, one decode. One entry per style
 /// layer in the style's order, `nullptr` where a layer names no `url()`.
 std::vector<std::shared_ptr<ImageData>> decode_background_images(const Element& element,
-                                                                 const ComputedStyle& style) {
+                                                                 const ComputedStyle& style,
+                                                                 bool generated_box) {
     std::vector<std::shared_ptr<ImageData>> images(style.background_layers.size(), nullptr);
     if (!style.has_background_image) return images;
     bool any = false;
@@ -959,7 +985,22 @@ std::vector<std::shared_ptr<ImageData>> decode_background_images(const Element& 
         for (char& ch : co) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
         if (co == "use-credentials") creds = true;
     }
-    ctx = DocumentStyles::request_context(*doc, mode, creds);
+    if (generated_box) {
+        // The context of the build in progress, asked for once a build. The
+        // mode and the credentials are all that `request_context` takes from
+        // its parameters; the rest it reads from the document, which is the
+        // one this build is laying out.
+        if (t_build_request_context.document.expired() ||
+            t_build_request_context.document.lock() != doc) {
+            t_build_request_context.document = doc;
+            t_build_request_context.ctx = DocumentStyles::request_context(*doc, mode, creds);
+        }
+        ctx = t_build_request_context.ctx;
+        ctx.mode = mode;
+        ctx.include_credentials = creds;
+    } else {
+        ctx = DocumentStyles::request_context(*doc, mode, creds);
+    }
     for (std::size_t i = 0; i < images.size(); ++i) {
         const std::string& url_spec = style.background_layers[i].url;
         if (url_spec.empty()) continue;
@@ -1004,7 +1045,7 @@ std::vector<std::shared_ptr<ImageData>> decode_background_images(const Element& 
 /// the painter reads through the box's node.
 std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const Element& element,
                                                                           const ComputedStyle& style) {
-    std::vector<std::shared_ptr<ImageData>> images = decode_background_images(element, style);
+    std::vector<std::shared_ptr<ImageData>> images = decode_background_images(element, style, false);
     element.set_background_images(std::move(images));
     return element.background_images();
 }
@@ -1356,7 +1397,7 @@ void LayoutTree::build_boxes(
                     }
                     if (!box_style.has_background_image || !any_url) return pool.intern(std::move(box_style));
                     return pool.intern_generated(std::move(box_style),
-                                                 decode_background_images(*element, box_style));
+                                                 decode_background_images(*element, box_style, true));
                 };
                 if (pseudo.is_inline()) {
                     if (!has_text) {
@@ -1510,6 +1551,7 @@ std::shared_ptr<LayoutBox> LayoutTree::build_box(
     CounterContext counter_ctx;
     CounterContext* prev = t_counter_ctx;
     if (!prev) t_counter_ctx = &counter_ctx;
+    BuildRequestContextGuard build_request_context;
     build_boxes(node, resolver, parent_style, pool, depth, boxes, split_inline_blocks);
     if (!prev) t_counter_ctx = nullptr;
     if (boxes.empty()) return nullptr;
@@ -1569,6 +1611,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
     // CSS counters (Phase 379): fresh scope per layout.
     CounterContext counter_ctx;
     t_counter_ctx = &counter_ctx;
+    // The document's request context, for the generated boxes of this build.
+    BuildRequestContextGuard build_request_context;
     // The tree normally starts at body, but a display:none HTML ancestor hides
     // that whole tree, including both candidates for canvas propagation.
     if (!html_style || !html_style->is_none()) {

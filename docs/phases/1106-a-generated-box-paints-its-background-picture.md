@@ -185,6 +185,38 @@ picture of a generated box:
   the browser's is 20px, the strut's descent being the font's own — puts 1px
   lower.
 
+### The time of a page of generated boxes with a picture
+
+The landing session measured `--dump-layout` on a page of N paragraphs each
+with one 40×24px `::before` with `background: url(…)`: the head cost grew
+quadratically with N (4,000: 580ms more than `main`; 8,000: 2,270ms more),
+where `main` is linear.
+
+The cause was not the generated box's style. `decode_background_images` asks
+`DocumentStyles::request_context` for the document's base URL, and that walks
+every node of the document for the first `<base href>`. `main` asks it once
+for each element with a background picture and then caches the image in the
+document; a generated box has no element to cache its picture in, so it asked
+once a box — the size of the document once a box.
+
+`LayoutTree::build` and `LayoutTree::build_box` now hold the document's
+request context for the duration of one build, and a generated box's picture
+is resolved with that context and its own mode. A document does not change
+while its layout tree is built. An element's own picture is untouched: it
+still asks for itself. A suite case pins the base: under a `<base href>` a
+relative `url()` of a generated box resolves to nothing and paints nothing,
+and a `data:` picture beside it is painted.
+
+| N | `main` | the head before | the head now |
+|---:|---:|---:|---:|
+| 1,000 | 80 | 124–161 | 59 |
+| 2,000 | 150 | 307–329 | 108 |
+| 4,000 | 290 | 870–885 | 209 |
+| 8,000 | 580 | 2,773–2,917 | 421 |
+
+(ms, three runs, one core; 8,000 is 3ms from twice 4,000. The dump is the same
+as before.)
+
 On the head this pull request ends on:
 
 - `make -j2 test`: all 1001 engine test suites pass, with the cross-origin

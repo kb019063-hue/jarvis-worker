@@ -109,7 +109,8 @@ bool crl_check_enabled_for_testing() {
     // generally has no CRLs. With the flag set, OpenSSL must find and validate
     // a CRL from each issuer for every certificate below the anchor: the full
     // chain's check (X509_V_FLAG_CRL_CHECK_ALL beside the leaf's own), where a
-    // chain certificate with no usable CRL in the store is refused.
+    // chain certificate with no usable CRL in the store is refused. The
+    // anchor is taken as given (crl_anchor_preverify).
     const char* value = std::getenv("LITEBIRD_SSL_CRL_CHECK");
     return value && std::string_view(value) == "1";
 }
@@ -159,6 +160,19 @@ struct OpenSslApi {
     // The code itself is enough to tell one refusal from another, which is
     // what a page author and a test both need.
     const char* (*X509_verify_cert_error_string_fn)(long) = nullptr;
+    // The anchor rule's instruments (see crl_anchor_preverify). Optional like
+    // the error-string loader: a failure to load them keeps the behaviour
+    // without the rule, where a chain that ends at a trusted non-self-issued
+    // certificate refuses.
+    int (*X509_STORE_CTX_get_error_fn)(void*) = nullptr;
+    int (*X509_STORE_CTX_get_error_depth_fn)(void*) = nullptr;
+    void* (*X509_STORE_CTX_get0_chain_fn)(void*) = nullptr;
+    void (*X509_STORE_CTX_set_error_fn)(void*, int) = nullptr;
+    int (*sk_X509_num_fn)(void*) = nullptr;
+    void* (*sk_X509_value_fn)(void*, int) = nullptr;
+    void* (*X509_get_subject_name_fn)(void*) = nullptr;
+    void* (*X509_get_issuer_name_fn)(void*) = nullptr;
+    int (*X509_NAME_cmp_fn)(const void*, const void*) = nullptr;
 
     static const OpenSslApi& instance() {
         static const OpenSslApi api = []() {
@@ -216,6 +230,15 @@ struct OpenSslApi {
             (void)load(out.SSL_peek_fn, "SSL_peek");
             (void)load(out.SSL_pending_fn, "SSL_pending");
             (void)load(out.X509_verify_cert_error_string_fn, "X509_verify_cert_error_string");
+            (void)load(out.X509_STORE_CTX_get_error_fn, "X509_STORE_CTX_get_error");
+            (void)load(out.X509_STORE_CTX_get_error_depth_fn, "X509_STORE_CTX_get_error_depth");
+            (void)load(out.X509_STORE_CTX_get0_chain_fn, "X509_STORE_CTX_get0_chain");
+            (void)load(out.X509_STORE_CTX_set_error_fn, "X509_STORE_CTX_set_error");
+            (void)load(out.sk_X509_num_fn, "OPENSSL_sk_num");
+            (void)load(out.sk_X509_value_fn, "OPENSSL_sk_value");
+            (void)load(out.X509_get_subject_name_fn, "X509_get_subject_name");
+            (void)load(out.X509_get_issuer_name_fn, "X509_get_issuer_name");
+            (void)load(out.X509_NAME_cmp_fn, "X509_NAME_cmp");
 
             out.available = ok;
             return out;
@@ -223,6 +246,62 @@ struct OpenSslApi {
         return api;
     }
 };
+
+/// The trust anchor is taken as given (RFC 5280 6.1): the certificates below
+/// it answer to the CRLs, the anchor itself is not evaluated. OpenSSL's
+/// X509_V_FLAG_CRL_CHECK_ALL cannot say that — its check_revocation walks the
+/// built chain to the last certificate, and check_crl there takes the
+/// certificate itself as the issuer of its CRL ("If not self-issued, can't
+/// check signature") — so a chain that ends at a trusted certificate which is
+/// not self-issued refuses whatever that dead end produces: code 3 with no
+/// CRL in the store, code 8 with one it cannot attribute, code 35 when the
+/// key usage of the certificate itself is read for the CRL's signature, and
+/// the rest of the CRL family behind them; no store content helps, and a CRL
+/// that names the anchor revoked or expired is never reached. The callback
+/// waives exactly that family at the depth of the chain's last certificate
+/// when the certificate is not self-issued — it is there only because the
+/// store trusts it — and lets every other error stand: the checks below the
+/// anchor, identity and dates included, are OpenSSL's and keep their say.
+/// Optional symbols missing, the callback refuses as before.
+int crl_anchor_preverify(int preverify_ok, void* store_ctx) {
+    if (preverify_ok) return 1;
+    const OpenSslApi& api = OpenSslApi::instance();
+    if (!api.X509_STORE_CTX_get_error_fn || !api.X509_STORE_CTX_get_error_depth_fn ||
+        !api.X509_STORE_CTX_get0_chain_fn || !api.X509_STORE_CTX_set_error_fn ||
+        !api.sk_X509_num_fn || !api.sk_X509_value_fn || !api.X509_get_subject_name_fn ||
+        !api.X509_get_issuer_name_fn || !api.X509_NAME_cmp_fn) {
+        return 0;
+    }
+    const int error = api.X509_STORE_CTX_get_error_fn(store_ctx);
+    // The CRL family check_crl can raise: unable to get certificate CRL (3),
+    // unable to decrypt CRL signature (5), CRL signature failure (8), CRL not
+    // yet valid (11), CRL has expired (12), error in CRL next update field
+    // (13), certificate revoked (23), unable to get CRL issuer (33), key
+    // usage does not include CRL signing (35), different CRL scope (60), CRL
+    // path validation error (89).
+    switch (error) {
+        case 3: case 5: case 8: case 11: case 12: case 13:
+        case 23: case 33: case 35: case 60: case 89:
+            break;
+        default:
+            return 0;
+    }
+    const int depth = api.X509_STORE_CTX_get_error_depth_fn(store_ctx);
+    void* chain = api.X509_STORE_CTX_get0_chain_fn(store_ctx);
+    const int count = chain ? api.sk_X509_num_fn(chain) : 0;
+    if (count <= 0 || depth != count - 1) return 0;
+    void* anchor = api.sk_X509_value_fn(chain, count - 1);
+    if (!anchor) return 0;
+    if (api.X509_NAME_cmp_fn(api.X509_get_subject_name_fn(anchor),
+                             api.X509_get_issuer_name_fn(anchor)) == 0) {
+        // Self-issued: the anchor's CRL is its own and the check works there,
+        // so the error is real and stands.
+        return 0;
+    }
+    // The anchor is an input of the validation, not a part of it.
+    api.X509_STORE_CTX_set_error_fn(store_ctx, 0); // X509_V_OK
+    return 1;
+}
 
 void ensure_sigpipe_ignored() {
 #ifdef SIGPIPE
@@ -504,7 +583,8 @@ bool configure_tls_session(OpenSslApi::SSL_CTX*& ctx_out,
     } else {
         (void)api.SSL_CTX_set_default_verify_paths_fn(ctx_out);
     }
-    api.SSL_CTX_set_verify_fn(ctx_out, 0x01, nullptr); // SSL_VERIFY_PEER
+    api.SSL_CTX_set_verify_fn(ctx_out, 0x01,
+                              reinterpret_cast<void*>(&crl_anchor_preverify)); // SSL_VERIFY_PEER
     ssl_out = api.SSL_new_fn(ctx_out);
     if (!ssl_out) {
         error_out = "Failed to allocate TLS session";
@@ -520,10 +600,14 @@ bool configure_tls_session(OpenSslApi::SSL_CTX*& ctx_out,
     constexpr unsigned long kCrlCheckAll = 0x8UL;   // X509_V_FLAG_CRL_CHECK_ALL
     // The CRL check is the full chain's: every certificate below the anchor is
     // checked against a CRL from its issuer, and one that has no usable CRL in
-    // the store is refused (X509 code 3, unable to get certificate CRL) —
-    // OpenSSL's rule, probed: a missing CRL is not a pass. The anchor itself is
-    // exempt, so Phase 867's leaf-only fixtures (root-issued leaves, the
-    // issuer's CRL in the bundle) answer as they did.
+    // the store is refused (X509 code 3, unable to get certificate CRL) at the
+    // depth that needed it — OpenSSL's rule, probed: a missing CRL is not a
+    // pass. The anchor itself is taken as given (RFC 5280 6.1, Chromium's
+    // verifier): the flag above cannot say so, and crl_anchor_preverify is
+    // what makes the sentence true. Phase 867's root-issued fixtures answer
+    // as they did: a self-signed root's CRL is the one the level below it
+    // demands anyway, so the walk reaches the anchor with that CRL already
+    // found, and the anchor's own check there is real and stands.
     const unsigned long verify_flags = kPartialChain |
         (crl_check_enabled_for_testing() ? (kCrlCheckLeaf | kCrlCheckAll) : 0UL);
     auto* verify_param = api.SSL_get0_param_fn(ssl_out);

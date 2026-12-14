@@ -1,14 +1,26 @@
-// Phase 1096, finding 1096: the CRL check is the full chain's. Phase 867
-// checked the leaf's issuer CRL only; OpenSSL's X509_V_FLAG_CRL_CHECK_ALL
-// extends the same demand to every certificate below the anchor, and the
-// probed rule a missing CRL obeys is refusal (X509 code 3, unable to get
-// certificate CRL), not a pass. So a revoked intermediate refuses before
-// HTTP even when its leaves are clean, and a chain whose issuer CRL is
-// absent from the store refuses at the depth that needed it. The anchor
-// itself is exempt, which is why Phase 867's root-issued fixtures answer as
-// they did. Python's ssl with VERIFY_CRL_CHECK_CHAIN and
-// `openssl verify -crl_check_all -partial_chain` answer every case here the
-// same way (tools/security/verify_https.py holds the CLI differential).
+// Phase 1096, finding 1096: the CRL check is the full chain's, and the trust
+// anchor is taken as given. Phase 867 checked the leaf's issuer CRL only;
+// OpenSSL's X509_V_FLAG_CRL_CHECK_ALL extends the same demand to every
+// certificate below the anchor, and the probed rule a missing CRL obeys is
+// refusal (X509 code 3, unable to get certificate CRL), not a pass. So a
+// revoked intermediate refuses before HTTP even when its leaves are clean,
+// and a chain whose issuer CRL is absent from the store refuses at the depth
+// that needed it. But the flag's walk does not stop below the anchor: its
+// check_revocation walks into the last certificate of the built chain, where
+// check_crl takes the certificate itself as the issuer of its CRL ("If not
+// self-issued, can't check signature") — so a chain that ends at a trusted
+// certificate which is not self-issued refused with code 3 or code 8 whatever
+// the store held. The anchor is an input of the validation, not a part of it
+// (RFC 5280 6.1; Chromium's verifier, read in its source): the engine's
+// verify callback waives exactly the CRL errors at that depth when the
+// certificate is not self-issued, and everything below keeps the full check.
+// A self-signed root needs no waiver — its CRL is the one the level below it
+// demands anyway, which is why Phase 867's root-issued fixtures answer as
+// they did. Python's ssl cannot give the anchor rows' expected answers (it is
+// the same library with the same flags); they follow from the rule as
+// written. The root-anchored rows here are the ones Python's ssl with
+// VERIFY_CRL_CHECK_CHAIN answers the same way
+// (tools/security/verify_https.py holds the CLI differential).
 TEST(https_full_chain_crl_refuses_a_revoked_intermediate) {
     using namespace litebird;
     namespace fs = std::filesystem;
@@ -162,6 +174,18 @@ TEST(https_full_chain_crl_refuses_a_revoked_intermediate) {
     const fs::path no_int_crl = bundle("trust-no-int-crl.pem", {&root_cert, &root_crl});
     const fs::path int_b_trust = bundle("trust-int-b.pem", {&root_cert, &root_crl, &int_b_crl});
     const fs::path root_only = bundle("trust-root-only.pem", {&root_cert, &root_crl});
+    // The anchor rows: the intermediate is the only trusted certificate, so
+    // the built chain ends at it and its own CRL is the one OpenSSL cannot
+    // check — the callback takes the anchor as given there. The CRLs below it
+    // keep their say: a missing one refuses, a revoked leaf refuses.
+    const fs::path anchor_a = bundle("trust-anchor-a.pem", {&int_a.first, &int_a_crl});
+    const fs::path anchor_a_wrong_crl = bundle("trust-anchor-a-wrong-crl.pem",
+                                               {&int_a.first, &int_b_crl});
+    const fs::path anchor_a_with_root = bundle("trust-anchor-a-with-root.pem",
+                                               {&int_a.first, &root_cert, &int_a_crl, &root_crl});
+    // The leaf itself as the anchor: the same rule, one certificate deep.
+    const fs::path anchor_leaf = bundle("trust-anchor-leaf.pem", {&leaf_a.first, &int_a_crl});
+    const fs::path anchor_leaf_no_crl = bundle("trust-anchor-leaf-no-crl.pem", {&leaf_a.first});
 
     auto chain_file = [&](const std::string& name, const fs::path& leaf, const fs::path* issuer) {
         const fs::path path = root / name;
@@ -326,7 +350,8 @@ TEST(https_full_chain_crl_refuses_a_revoked_intermediate) {
     }
     // Phase 867's shape keeps its answers under the full-chain flag: the
     // root-issued revoked leaf is refused (code 23) and the unrevoked
-    // sibling accepted, because the anchor is exempt from its own CRL.
+    // sibling accepted, because a self-signed root's CRL is the one the
+    // level below it demands anyway.
     {
         const auto [response, served] =
             request_once(root_leaf_revoked.first, root_leaf_revoked.second,
@@ -340,6 +365,54 @@ TEST(https_full_chain_crl_refuses_a_revoked_intermediate) {
             request_once(root_leaf_control.first, root_leaf_control.second,
                          chain_file("chain-root-control.pem", root_leaf_control.first, nullptr),
                          root_only);
+        accept(response, served);
+    }
+
+    // The anchor rows (Lander's 95-chain matrix, the 14 that were the loss):
+    // the chain ends at a trusted certificate which is not self-issued, and
+    // the anchor is taken as given there.
+    {
+        // An intermediate as the anchor with the CRLs below it: accepted.
+        const auto [response, served] =
+            request_once(leaf_a.first, leaf_a.second, chain_a, anchor_a);
+        accept(response, served);
+    }
+    {
+        // The anchor beside the root in the store: accepted as well — the
+        // root's CRL does not rescue the walk, the callback does.
+        const auto [response, served] =
+            request_once(leaf_a.first, leaf_a.second, chain_a, anchor_a_with_root);
+        accept(response, served);
+    }
+    {
+        // A CRL below the anchor missing: the leaf's own rule refuses (code 3).
+        const auto [response, served] =
+            request_once(leaf_a.first, leaf_a.second, chain_a, anchor_a_wrong_crl);
+        refuse_code(response, 3);
+        assert(!served.request_seen);
+    }
+    {
+        // A certificate below the anchor revoked: code 23, the purpose of the
+        // whole check, and a hole main has.
+        const auto [response, served] =
+            request_once(leaf_b.first, leaf_b.second, chain_b, anchor_a);
+        refuse_code(response, 23);
+        assert(!served.request_seen);
+    }
+    {
+        // The leaf itself as the anchor, its issuer's CRL in the store.
+        const auto [response, served] =
+            request_once(leaf_a.first, leaf_a.second,
+                         chain_file("chain-leaf-anchor.pem", leaf_a.first, nullptr), anchor_leaf);
+        accept(response, served);
+    }
+    {
+        // The leaf itself as the anchor with no CRL at all: accepted, which
+        // mends a refusal main has carried since Phase 867.
+        const auto [response, served] =
+            request_once(leaf_a.first, leaf_a.second,
+                         chain_file("chain-leaf-anchor.pem", leaf_a.first, nullptr),
+                         anchor_leaf_no_crl);
         accept(response, served);
     }
 

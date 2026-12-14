@@ -1001,3 +1001,5 @@ was when the last watch ended.
 | | | | |
 | **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
 | | | | |
+| **A nested at-rule in a style rule is dropped with its block: a nested `@media`, `@supports` or `@container` applies nothing** ([task](docs/tasks/nested-at-rules-in-a-style-rule-are-dropped.md)) | | | |
+| | | | |

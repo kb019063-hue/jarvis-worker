@@ -5802,6 +5802,44 @@ SelectorNamespaces scan_namespaces(const std::string& css) {
     return ns;
 }
 
+// CSS Nesting: a style rule's block may hold style rules, each selecting within
+// the rule that holds it (the same resolution the layout parser makes). Returns
+// the block's declarations, and appends the nested rules to `nested_rules` in
+// source order, each before the rules nested inside it.
+std::string split_nested_style_rules(const std::string& body, const std::string& parent,
+                                     const SelectorNamespaces* ns, std::vector<SheetRulePtr>& nested_rules) {
+    std::string own;
+    std::size_t decl_start = 0;
+    while (decl_start < body.size()) {
+        const std::size_t open = nested_rule_open_brace(body, decl_start);
+        if (open == std::string::npos) {
+            const std::size_t end = declaration_end(body, decl_start);
+            own.append(body, decl_start, end - decl_start);
+            decl_start = end;
+            continue;
+        }
+        const std::size_t close = matching_close_brace(body, open);
+        const std::size_t inner_end = close == std::string::npos ? body.size() : close;
+        std::string prelude = body.substr(decl_start, open - decl_start);
+        while (!prelude.empty() && std::isspace(static_cast<unsigned char>(prelude.back()))) prelude.pop_back();
+        std::size_t lead = 0;
+        while (lead < prelude.size() && std::isspace(static_cast<unsigned char>(prelude[lead]))) ++lead;
+        prelude.erase(0, lead);
+        const std::string inner = body.substr(open + 1, inner_end - open - 1);
+        decl_start = close == std::string::npos ? body.size() : close + 1;
+        const std::string resolved = resolve_nested_selector_list(parent, prelude);
+        auto rule = std::make_shared<SheetRule>();
+        if (resolved.empty() || !SelectorList::parse(resolved, rule->selector, ns)) continue;
+        rule->selector_text = resolved;
+        std::vector<SheetRulePtr> deeper;
+        rule->declarations = parse_declarations(split_nested_style_rules(inner, resolved, ns, deeper));
+        filter_invalid_keyword_declarations(rule->declarations);
+        nested_rules.push_back(std::move(rule));
+        for (auto& d : deeper) nested_rules.push_back(std::move(d));
+    }
+    return own;
+}
+
 void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out, bool nested,
                  const SelectorNamespaces* ns = nullptr) {
     while (at < css.size()) {
@@ -5997,9 +6035,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         auto rule = std::make_shared<SheetRule>();
         if (!SelectorList::parse(prelude, rule->selector, ns)) continue;
         rule->selector_text = prelude;
-        rule->declarations = parse_declarations(body, stray_brace, !closed);
+        std::vector<SheetRulePtr> nested_rules;
+        rule->declarations = parse_declarations(split_nested_style_rules(body, prelude, ns, nested_rules),
+                                                stray_brace, !closed);
         filter_invalid_keyword_declarations(rule->declarations);
         out.push_back(std::move(rule));
+        for (auto& n : nested_rules) out.push_back(std::move(n));
     }
 }
 

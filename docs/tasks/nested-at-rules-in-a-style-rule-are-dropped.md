@@ -1,0 +1,49 @@
+# A nested at-rule in a style rule is dropped with its block
+
+Nested style rules (CSS Nesting) now work. A rule written inside a style rule is
+its own rule, selecting within the one that holds it, so `width`, `min-width`
+and `max-width` apply to the nested element as they do in a plain rule. Before
+this change the nested block was read as declarations of the enclosing rule:
+`.p { width: 40px; height: 40px; .c { width: 10px; height: 10px; background:
+red } }` painted a red 40 by 10 box for `.p` and nothing for `.c`, and the
+nested `width`, `min-width` and `max-width` were lost. The layout parser and the
+script-facing cascade (`getComputedStyle`, `cssRules`) each read rule blocks,
+and both had the gap, so both now split nested rules out of the block.
+
+What works now: the bare form (`.c` inside `.p` is `:is(.p) .c`), the `&` forms
+(`&.r`, `.c &`), selector lists after a nesting, rules nested in a nested rule,
+and declarations after a nested rule. Measured: the nested page paints the same
+as the same rules written flat.
+
+**Still open:** an at-rule written inside a style rule. `@media`, `@supports`
+and `@container` nested in a rule are dropped with their block, and their
+declarations do not apply. Measured: `.p { width: 40px; height: 40px; @media
+(min-width: 1px) { .c { ... red } } }` paints no child, and `@media (min-width:
+1px) { background: blue }` nested in `.p` paints no blue.
+
+Not part of this task, found while testing: a custom property whose value holds
+braces, `--x: { a: b };`, ends the enclosing rule early. On a plain rule
+`.p { --x: { a: b }; width: 40px; height: 40px; background: blue }` paints
+nothing for `.p`. This happens with or without nesting.
+
+## Files
+
+- `src/css/CssParser.cpp`: `nested_rule_open_brace`, `matching_close_brace`,
+  `declaration_end` and `resolve_nested_selector_list` (free functions),
+  `CssParser::parse_rule_body`, and the stylesheet loop that emits a nested rule
+  after the rule that holds it.
+- `include/litebird/css/CssParser.hpp`: the declarations of those functions.
+- `src/js/DomStyleBindings.cpp`: `split_nested_style_rules`, called by the CSSOM
+  parser, so `getComputedStyle` reads the same rules as layout.
+- `tests/suites/1089-nested-style-rule-applies-to-its-selector.cpp`: the suite.
+
+## Described in
+
+- [ROADMAP.md](../../ROADMAP.md) row 14, Selectors level 4, which lists this gap.
+
+## Note
+
+The layout parser was fixed first. The `getComputedStyle` values for
+`min-width` and `max-width` stayed `auto` and `none` until the script-facing
+parser was fixed as well, though layout already applied them. The suite checks
+both paths, so a fix to one alone fails it.

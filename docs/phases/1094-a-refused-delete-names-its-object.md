@@ -86,6 +86,50 @@ not `>`:
 | `defineProperty(a, '2', …)` | `Cannot define property 2, object is not extensible` |
 | `defineProperty(a, '5', …)` | `Cannot define property 5, object is not extensible` |
 
+## What Lander's `dl` trial found
+
+Lander built the branch alone on `main` and ran a new page, `dl` (825
+readings): 28 mended and **1 lost**. The lost line was an Error whose `name`
+had been changed — `var e = new Error("m"); e.name = "Mine";` with a fixed
+property `k`, deleted in strict code — which said `of Error: m` where the
+browser and `main` both said `of Mine: m`.
+
+The fault was wider than the line. The error was named from its **own
+properties only**, so the name a `TypeError` inherits from
+`TypeError.prototype` was never seen and every kind but a plain `Error` fell
+back to `"Error"`. V8's `ErrorUtils::ToString` reads `name` and `message`
+with `GetDataProperty` **up the prototype chain**, converts neither, and
+counts only a string — `e.name = 7` contributes nothing, `e.name = ''` too,
+and `e.message = {}` leaves the sentence as the name alone. An object whose
+chain reaches an error (`Object.create(new Error('m'))`) is named as one.
+
+Four further families were listed as changed but not counted against the
+branch. Two are mended here:
+
+| case | Node v22.22.3 | before | after |
+| :--- | :--- | :--- | :--- |
+| strict `'ab'.x = 9` (new property) | `Cannot create property 'x' on string 'ab'` | `Cannot assign to read only property 'x' of object '[object String]'` | matches |
+| strict `'ab'[0] = 9` (a character) | `Cannot assign to read only property '0' of string 'ab'` | `… of string '[object String]'` | matches |
+| strict `true.x = 9` | `Cannot create property 'x' on boolean 'true'` | read-only sentence | matches |
+| strict `'ab'[5] = 9` | `Cannot create property '5' on string 'ab'` | read-only sentence | matches |
+| `e.name = 'Mine'` | `of Mine: m` | `of Error: m` | matches |
+| `new TypeError('t')` | `of TypeError: t` | `of TypeError` (no message) | matches |
+| `Object.create(new Error('m'))` | `of Error: m` | `of [object Object]` | matches |
+
+The `[[Set]]` sentence and the `[[Delete]]` sentence beside it word a
+primitive **differently** — `of string 'ab'` against `of [object String]` —
+because V8 words them in different functions. Sharing one helper between them
+made them collide, and that collision is what the `delete` cases caught; the
+set path names a primitive itself now.
+
+Still changed, not mended, and not this file's to mend: 11 lines with a
+symbol key printed `@@sym:1` where the browser prints `Symbol(s)`; 2 on a
+typed array, named `#<Uint8Array>` before and `[object Object]` now, where
+the browser says `[object Uint8Array]` — this engine has no typed-array
+`@@toStringTag`, which is the gap 1073 recorded; and 1 where
+`Reflect.defineProperty` of a new index on frozen `arguments` throws where
+the browser answers `false`.
+
 ## Verification
 
 * `make suite SUITE=a_refused_delete_names_its_object` — one suite, passed;

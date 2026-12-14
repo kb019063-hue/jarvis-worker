@@ -2760,14 +2760,26 @@ void LayoutBox::layout_grid(float containing_width) {
         AlignItems eff_v = resolve_item_align(item_cs.align_self, s.align_items);
         float y_offset = 0.0f;
         switch (eff_v) {
-            case AlignItems::Stretch:
-                if (item_cs.height < 0.0f) {
+            case AlignItems::Stretch: {
+                // A replaced element whose **width** the page declared is not
+                // stretched on the block axis either: the ratio has already
+                // answered its height. A 40 by 20 picture with `width: 50%` in
+                // a grid of `width: 200px` is 100 by **50** in Chromium 158 at
+                // every grid height; stretching it to the row made it 50 at 40,
+                // 53.33 at 80 and 80 at 160. A replaced element with `width:
+                // auto` is left alone by the inline-axis case above and still
+                // takes the row here, which is what the rest of the page wants.
+                const bool ratio_answers_height =
+                    child->box_type == BoxType::ImageNode &&
+                    (item_cs.width >= 0.0f || item_cs.width_percent >= 0.0f);
+                if (item_cs.height < 0.0f && !ratio_answers_height) {
                     float item_v_extra = child->dimensions.margin.top + child->dimensions.margin.bottom +
                                          child->dimensions.border.top + child->dimensions.border.bottom +
                                          child->dimensions.padding.top + child->dimensions.padding.bottom;
                     child->dimensions.content.height = std::max(0.0f, area_h - item_v_extra);
                 }
                 break;
+            }
             case AlignItems::Center:
                 y_offset = (area_h - child->dimensions.margin_box().height) / 2.0f;
                 break;

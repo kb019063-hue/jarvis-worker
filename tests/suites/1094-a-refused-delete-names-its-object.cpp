@@ -134,6 +134,27 @@ TEST(a_refused_delete_names_its_object) {
     assert(refusal("var o = { length: 1, 0: 'a' }; Object.seal(o); [].pop.call(o);") ==
            "TypeError: Cannot delete property '0' of #<Object>");
 
+    // ---- 3b. a primitive refuses a write, and names itself by its text -----
+    // Lander's `dl` had these wrong in both halves: the sentence was the
+    // read-only one for a property that does not exist, and the primitive was
+    // named by a tag. V8 creates neither; it refuses with kCreateOnPrimitive
+    // and quotes the primitive's own text (Node v22.22.3).
+    assert(refusal("(function () { 'use strict'; 'ab'.x = 9; })()") ==
+           "TypeError: Cannot create property 'x' on string 'ab'");
+    assert(refusal("(function () { 'use strict'; 'ab'[5] = 9; })()") ==
+           "TypeError: Cannot create property '5' on string 'ab'");
+    assert(refusal("(function () { 'use strict'; true.x = 9; })()") ==
+           "TypeError: Cannot create property 'x' on boolean 'true'");
+    // A character or a `length` the string already has is not created; it is
+    // read-only, and the sentence is that one, naming the primitive by text.
+    assert(refusal("(function () { 'use strict'; 'ab'[0] = 9; })()") ==
+           "TypeError: Cannot assign to read only property '0' of string 'ab'");
+    assert(refusal("(function () { 'use strict'; 'ab'.length = 9; })()") ==
+           "TypeError: Cannot assign to read only property 'length' of string 'ab'");
+    // The `delete` sentence beside it names the same primitive by tag, which is
+    // V8 too, and the two must not be confused for one another.
+    assert(strict_delete("'ab'[0]") == "TypeError: Cannot delete property '0' of [object String]");
+
     // ---- 4. defineProperty at or past a read-only length ------------------
     const char* ro_length = "var a = [1]; Object.defineProperty(a, 'length', { writable: false });";
     // The index is named, and the sentence is the non-extensible one.

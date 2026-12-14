@@ -600,6 +600,7 @@ public:
         NotExtensible,  ///< 'x' is not an own property and the object is not extensible
         ReadOnlyLength, ///< an array's own `length` may not move
         Exotic,         ///< an exotic object refused (a string's characters, a typed array)
+        CreateOnPrimitive, ///< a new property on a primitive: V8's kCreateOnPrimitive
     };
     SetFailure set_failure() const { return m_set_failure; }
     void set_failure(SetFailure why) { m_set_failure = why; }

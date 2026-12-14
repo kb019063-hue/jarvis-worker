@@ -2147,6 +2147,11 @@ std::string set_refusal_object_name(const JsValue& value) {
         // 1094). A number and a boolean are the same rule; `null` and
         // `undefined` have no cell and no tag, and a sentence about one of
         // them is not written by this engine.
+        // A primitive names itself by a tag in a `delete` sentence —
+        // `delete 'ab'[0]` is "of [object String]" — and the [[Set]] sentences
+        // that quote a primitive's text are worded separately, because V8's
+        // `kStrictReadOnlyProperty` writes "of string 'ab'" where this writes a
+        // tag. Both are measured (Node v22.22.3, finding 1094).
         switch (value.type) {
             case JsType::String: return "[object String]";
             case JsType::Number: return "[object Number]";
@@ -2301,6 +2306,28 @@ SetRefusal refusal_of(const JsValue& receiver, const std::string& name) {
         // A primitive or `null`: there is no chain, and V8 words the refusal
         // as `#<Object>` (a strict `undefined = 1`).
         out.named = JsValue();
+        if (receiver.type == JsType::String || receiver.type == JsType::Number ||
+            receiver.type == JsType::Boolean || receiver.type == JsType::Symbol) {
+            // V8's kCreateOnPrimitive, and the two halves of it are different
+            // sentences. A character or a `length` a primitive string already
+            // has stays "Cannot assign to read only property '0' of string
+            // 'ab'"; a name it does *not* have cannot be created on it at all,
+            // and is "Cannot create property 'x' on string 'ab'". Neither is
+            // `[object String]`: a primitive is named by its own text (Node
+            // v22.22.3, finding 1094 — Lander's `dl` had both wrong).
+            bool already_there = false;
+            if (receiver.type == JsType::String) {
+                if (name == "length") {
+                    already_there = true;
+                } else {
+                    size_t index = 0;
+                    already_there = parse_array_index(name, index) && index < receiver.string_val.length();
+                }
+            }
+            out.why = already_there ? JsValue::SetFailure::NotWritable
+                                    : JsValue::SetFailure::CreateOnPrimitive;
+            return out;
+        }
         out.why = JsValue::SetFailure::NotWritable;
         return out;
     }
@@ -2434,6 +2461,13 @@ std::string JsValue::set_failure_message(const JsValue& named, const std::string
         case SetFailure::ReadOnlyLength:
             return "Cannot assign to read only property 'length' of " + set_refusal_type_name(named) + " '" +
                    set_refusal_object_name(named) + "'";
+        case SetFailure::CreateOnPrimitive:
+            // kCreateOnPrimitive: a primitive is named by its own text, not by
+            // a tag, and the value is quoted — `on string 'ab'`, `on number
+            // '5'`, `on symbol 'Symbol(s)'`. The name is quoted once, around
+            // the property, and once around the value.
+            return "Cannot create property '" + name + "' on " + set_refusal_type_name(named) + " '" +
+                   named.to_string() + "'";
         case SetFailure::NotExtensible:
             // kObjectNotExtensible. (V8 words it "Cannot define property" when
             // defining rather than setting — that is Object.defineProperty's
@@ -2447,6 +2481,14 @@ std::string JsValue::set_failure_message(const JsValue& named, const std::string
     // kStrictReadOnlyProperty: "of object '[object Array]'" for an array and
     // "of object '#<Map>'" for a Map are one sentence with the object named
     // differently, so the word after "of " is the type and the quoting is V8's.
+    // A *primitive* receiver is the exception: V8 writes "of string 'ab'",
+    // quoting the primitive's own text rather than a tag, because there is no
+    // wrapper in the sentence (Node v22.22.3, finding 1094).
+    if (named.type == JsType::String || named.type == JsType::Number ||
+        named.type == JsType::Boolean || named.type == JsType::Symbol) {
+        return "Cannot assign to read only property '" + name + "' of " + set_refusal_type_name(named) + " '" +
+               named.to_string() + "'";
+    }
     return "Cannot assign to read only property '" + name + "' of " + set_refusal_type_name(named) + " '" +
            set_refusal_object_name(named) + "'";
 }

@@ -2153,6 +2153,10 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
             } else if (name == "only-child") {
                 if (sibling_elements.size() != 1 || sibling_elements.front() != element) return false;
             } else if (name == "nth-child" || name == "nth-last-child") {
+                if (pc.compiled_arg) {
+                    if (!pc.compiled_arg->matches(*element)) return false;
+                    continue;
+                }
                 int idx = 1;
                 bool found = false;
                 for (size_t i = 0; i < sibling_elements.size(); ++i) {
@@ -2213,7 +2217,7 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (!parent || !parent->is_document()) return false;
             } else if (name == "hover") {
                 if (!element->is_hovered()) return false;
-            } else if (name == "focus") {
+            } else if (name == "focus" || name == "focus-visible") {
                 if (!element->is_focused()) return false;
             } else if (name == "active") {
                 if (!element->is_active()) return false;
@@ -2236,29 +2240,16 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 auto document = element->owner_document();
                 if (!document || document->modal_dialog().get() != element.get()) return false;
             } else if (name == "not") {
-                if (!arg.empty()) {
-                    if (pc.compiled_arg) {
-                        if (pc.compiled_arg->matches(*element)) return false;
-                    } else {
-                        bool matched_sub = false;
-                        size_t comb_count = 0;
-                        for (char c : arg) {
-                            if (c == ' ' || c == '>' || c == '+' || c == '~') ++comb_count;
-                        }
-                        if (arg.size() <= 512 && comb_count <= 16) {
-                            SelectorList list;
-                            if (SelectorList::parse(arg, list)) {
-                                if (list.matches(*element)) return false;
-                                matched_sub = true;
-                            }
-                        }
-                        if (!matched_sub) {
-                            SimpleSelector sub_sel;
-                            if (arg[0] == '.') sub_sel.classes.push_back(arg.substr(1));
-                            else if (arg[0] == '#') sub_sel.id = arg.substr(1);
-                            else sub_sel.tag_name = arg;
-                            if (matches_simple_selector(element, sub_sel)) return false;
-                        }
+                if (arg.empty()) return false;
+                if (pc.compiled_arg) {
+                    if (pc.compiled_arg->matches(*element)) return false;
+                } else {
+                    SelectorList wrapped;
+                    SelectorList list;
+                    if (!SelectorList::parse(":not(" + arg + ")", wrapped) ||
+                        !SelectorList::parse(arg, list) ||
+                        list.matches(*element)) {
+                        return false;
                     }
                 }
             } else if (name == "has") {
@@ -2267,12 +2258,8 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (pc.compiled_arg) {
                     if (!pc.compiled_arg->matches(*element)) return false;
                 } else {
-                    size_t comb_count = 0;
-                    for (char c : arg) {
-                        if (c == ' ' || c == '>' || c == '+' || c == '~') ++comb_count;
-                    }
                     SelectorList list;
-                    if (arg.size() > 512 || comb_count > 16 || !SelectorList::parse(arg, list) || !list.matches(*element)) {
+                    if (!SelectorList::parse(":" + name + "(" + arg + ")", list) || !list.matches(*element)) {
                         return false;
                     }
                 }
@@ -2283,15 +2270,12 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                     if (pc.compiled_arg) {
                         if (!pc.compiled_arg->matches(*element)) return false;
                     } else {
+                        SelectorList wrapped;
                         SelectorList list;
-                        if (arg.size() <= 512 && SelectorList::parse(arg, list)) {
-                            if (!list.matches(*element)) return false;
-                        } else {
-                            SimpleSelector sub_sel;
-                            if (arg[0] == '.') sub_sel.classes.push_back(arg.substr(1));
-                            else if (arg[0] == '#') sub_sel.id = arg.substr(1);
-                            else sub_sel.tag_name = arg;
-                            if (!matches_simple_selector(element, sub_sel)) return false;
+                        if (!SelectorList::parse(":host(" + arg + ")", wrapped) ||
+                            !SelectorList::parse(arg, list) ||
+                            !list.matches(*element)) {
+                            return false;
                         }
                     }
                 }
@@ -2323,7 +2307,7 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 }
                 if (!matched) return false;
             } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter" ||
-                       name == "backdrop") {
+                       name == "backdrop" || name == "dir" || name == "host-context" || name == "state") {
                 return false;
             }
         }

@@ -105,15 +105,20 @@ constexpr std::size_t kMaxFontFacesPerDocument = 64;
 /// are CSS Fonts 4's own keywords -- `woff2`, `woff`, `truetype`,
 /// `opentype`, `collection` -- the set a browser accepts; a hint outside it
 /// (`otf`, `ttf` and the rest are not keywords any browser knows) skips the
-/// source without fetching it, as CSS Fonts 4 asks. A source that claims
-/// nothing is fetched and judged by its bytes, as before. WOFF 1 is unpacked
+/// source without fetching it, as CSS Fonts 4 asks. A hint that is present
+/// but empty -- `format('')`, a whitespace-only argument, bare `format()` --
+/// names no format either and skips the source the same way (the CFF2
+/// slice's trial: an empty hint let the first source through where the
+/// browser fell through to the next). A source that names no `format()` at
+/// all is fetched and judged by its bytes, as before. WOFF 1 is unpacked
 /// to SFNT before the outline layer; WOFF 2 is reconstructed to SFNT the same
 /// way; since Phase 995 an OTTO flavor reaches the CFF interpreter instead of
 /// being refused.
-bool font_format_is_readable(const std::string& format) {
-    return format.empty() || format == "woff" || format == "woff2" ||
-           format == "truetype" || format == "opentype" ||
-           format == "collection";
+bool font_format_is_readable(const FontFaceSrc& src) {
+    if (src.has_format && src.format.empty()) return false;
+    return src.format.empty() || src.format == "woff" || src.format == "woff2" ||
+           src.format == "truetype" || src.format == "opentype" ||
+           src.format == "collection";
 }
 
 /// Registers a document's `@font-face` rules with the rasterizer.
@@ -132,7 +137,7 @@ void register_font_faces(const StyleSheet& sheet, const std::string& base_url,
 
         std::vector<FontRenderer::WebfontFetcher> sources;
         for (const FontFaceSrc& src : rule.sources) {
-            if (!font_format_is_readable(src.format)) continue;
+            if (!font_format_is_readable(src)) continue;
 
             if (!src.local.empty()) {
                 // A font already on the host: `local()` is answered out of the

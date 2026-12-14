@@ -2233,6 +2233,7 @@ std::vector<FontFaceSrc> parse_font_face_src(std::string_view value) {
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "format"); f.ok) {
+                src.has_format = true;
                 src.format = ascii_lower(f.argument);   // the file-scope helper at the top
                 at += f.consumed;
                 continue;

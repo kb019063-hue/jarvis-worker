@@ -365,6 +365,12 @@ struct FontFaceSrc {
     std::string url;      ///< empty when this is a `local()`
     std::string local;    ///< the family name `local()` asks for; empty for a URL
     std::string format;   ///< lower-cased `format()` hint: "truetype", "woff", "" when none
+    /// Whether the source wrote a `format(...)` at all. An absent hint is the
+    /// normal webfont case -- the bytes are judged when they arrive -- while
+    /// a hint that is present but empty (`format('')`, `format('  ')`, bare
+    /// `format()`) names no format a browser knows and skips the source, as
+    /// an unknown keyword does.
+    bool has_format{false};
 };
 
 /// One `@font-face` rule.

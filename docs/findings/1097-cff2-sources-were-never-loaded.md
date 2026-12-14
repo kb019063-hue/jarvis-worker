@@ -68,3 +68,17 @@ count, where a blended rmoveto blends two values and names them two. Both
 were caught by the byte-level oracle before any engine code ran, and the
 engine's own blend arity check (`n·(k+1)+1` operands, k from the store item
 the vsindex names) is what the refusal fixtures poke.
+
+The watch's Chromium 158 trial of the merged face found one more, in the CSS
+layer above the parser: a source whose `format()` hint is present but empty —
+`format('')`, `format("")`, a whitespace-only argument, bare `format()` —
+was read as claiming nothing and taken, where the browser skips it and falls
+through to the next source in the list (the trial page: the CFF2 face first
+with an empty hint and the TrueType Ahem second answered the Ahem's 48 for
+`IOS` at 16px; the engine took the CFF2 face's 30.4). The parser now records
+whether a `format()` was written at all, and a present-but-empty hint skips
+the source exactly as an unknown keyword does, while a source that names no
+`format()` stays the sniffing case the 652 suite pins. The suite grades the
+five forms against the Ahem fallback, the sniffing and known-hint cases
+against the CFF2 face, a broken first source skipping without breaking the
+list, and a rule with nothing filter-readable registering no family.

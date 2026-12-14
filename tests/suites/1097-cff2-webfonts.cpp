@@ -183,5 +183,59 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
         litebird::TrueTypeFont face;
         require(!face.load_memory(read(bad)), __LINE__);
     }
+    // -- A source whose format() names nothing skips without being read. ---
+    // The trial of the merged face against Chromium 158 found it: the CFF2
+    // curve face as the first source with an empty hint -- format(''),
+    // format(""), a whitespace-only argument, bare format() -- was taken
+    // where the browser and main fall through to the TrueType source the
+    // list names next. IOS at 16px is the graded answer: the Ahem fallback
+    // is 48 (three 1em glyphs), the CFF2 face 30.4 (1.9em of advances).
+    // A source that names no format() at all stays usable (the sniffing
+    // case the 652 suite pins), a known hint keeps the CFF2 face, a source
+    // that fails to load before a usable one skips without breaking the
+    // list, and a rule with nothing usable registers no family at all.
+    {
+        FontRenderer& fr = FontRenderer::instance();
+        struct RestoreFonts {
+            FontRenderer& target;
+            FontRenderer saved;
+            explicit RestoreFonts(FontRenderer& f) : target(f), saved(std::move(f)) { f = saved; }
+            ~RestoreFonts() { target = std::move(saved); }
+        } restore(fr);
+        fr.clear_webfonts();
+        auto data_url = [](const std::vector<uint8_t>& b, const char* mime) {
+            std::string s = "data:";
+            s += mime;
+            s += ",";
+            static const char* hex = "0123456789ABCDEF";
+            for (auto c : b) { s += '%'; s += hex[c >> 4]; s += hex[c & 15]; }
+            return s;
+        };
+        const std::string cff2_url = data_url(read("tests/font/1097-cff2-curve.otf"), "font/opentype");
+        const std::string ahem_url = data_url(read("tests/font/652-ahem-decoded.ttf"), "font/ttf");
+        const std::string broken = "data:font/opentype,broken";
+        auto doc = HtmlParser::parse(std::string("<style>") +
+            "@font-face{font-family:EmptyS;src:url('" + cff2_url + "') format(''),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:EmptyD;src:url('" + cff2_url + "') format(\"\"),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:SpaceS;src:url('" + cff2_url + "') format('  '),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:SpaceD;src:url('" + cff2_url + "') format(\" \"),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:Bare;src:url('" + cff2_url + "') format(),url('" + ahem_url + "') format('truetype')}" +
+            "@font-face{font-family:BrokenFirst;src:url('" + broken + "') format('opentype'),url('" + cff2_url + "') format('opentype')}" +
+            "@font-face{font-family:Sniff;src:url('" + cff2_url + "')}" +
+            "@font-face{font-family:Known;src:url('" + cff2_url + "') format('opentype')}" +
+            "@font-face{font-family:NothingUsable;src:url('" + cff2_url + "') format(''),url('" + broken + "') format('embedded-opentype')}" +
+            "</style><div>IOS</div>");
+        auto resolver = DocumentStyles::build_resolver(*doc, nullptr, 300, 100);
+        for (const char* family : {"EmptyS", "EmptyD", "SpaceS", "SpaceD", "Bare"}) {
+            require(fr.family_id_for(family) != FontRenderer::kDefaultFamily, __LINE__);
+            require(std::fabs(fr.measure_text("IOS", 16, 400, family) - 48.0f) < 0.01f, __LINE__);
+        }
+        for (const char* family : {"BrokenFirst", "Sniff", "Known"}) {
+            require(fr.family_id_for(family) != FontRenderer::kDefaultFamily, __LINE__);
+            require(std::fabs(fr.measure_text("IOS", 16, 400, family) - 30.4f) < 0.05f, __LINE__);
+        }
+        require(fr.family_id_for("NothingUsable") == FontRenderer::kDefaultFamily, __LINE__);
+        fr.clear_webfonts();
+    }
     (void)checks;
 }

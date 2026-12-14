@@ -146,6 +146,18 @@ suite list by its file) proves, against the same fixtures:
   whose stack cannot hold its operands, the `return` and the `abs` CFF2
   refuses, the CharStrings count disagreeing with maxp, the Font DICT
   without a Private entry, and the minor version the format does not have.
+- The watch's Chromium 158 trial of the merged face found the one defect the
+  first landing missed, in the CSS layer above the parser: a source whose
+  `format()` hint is present but empty — `format('')`, `format("")`, a
+  whitespace-only argument, bare `format()` — was read as claiming nothing
+  and taken, where the browser skips it and falls through to the next source
+  (the trial page's graded answer: the TrueType fallback's 48 for `IOS` at
+  16px against the engine's 30.4). The parser now records whether a
+  `format()` was written at all, and a present-but-empty hint skips the
+  source as an unknown keyword does; a source with no `format()` stays the
+  sniffing case, a known hint keeps the CFF2 face, a broken source before a
+  usable one skips without breaking the list, and a rule with nothing
+  filter-readable registers no family.
 
 ## Files
 

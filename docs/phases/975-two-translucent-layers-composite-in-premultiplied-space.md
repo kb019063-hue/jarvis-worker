@@ -603,3 +603,62 @@ one change the phase's own measured constant forbids. **That is the boundary**,
 and it is recorded here so the next round starts from it rather than rediscovering
 it: closing these needs a wider store or a deferred rounding, not another
 permutation of the byte paths.
+
+## The twelfth round: the wider store, measured and refused
+
+The landing session ruled (comment 7666031869) that a wider store is *"a phase
+of its own ... it is tried like any other: nothing lost, and its time and memory
+measured against `main`."* So it was built and measured.
+
+**The store.** Four floats per pixel beside `ImageData::pixels` — red, green,
+blue premultiplied 0..255, then alpha 0..255 — *and the bitmap word each entry
+was made from*. The word is the safety property: every writer of the bitmap
+(a blend, `clearRect`, `fillRect`'s bulk assign, `putImageData`, a path nobody
+has audited) writes the word, so an entry whose word no longer matches the
+bitmap describes a pixel that no longer exists. The read path compares them and
+falls back to the byte, which is exactly `main`'s answer. A writer that forgets
+the store cannot make it lie; it can only make it be ignored. The first attempt
+at this (`m_precise_pixels` alone, with a canvas-wide validity flag) scored
+**LOST 77** because the bulk writers left the store at zero and the next blend
+read transparent black — the flag could not help, because the fast path
+re-validates on the very next pixel. The tagged store fixes that by
+construction: reads hit 91,692 times on the probe and missed 0.
+
+**The result.** The exact store is *working* — a traced pixel's destination
+reads 100.392 where the byte holds 100 — and it makes the page **worse**:
+
+| variant | right | mended | LOST |
+| :--- | ---: | ---: | ---: |
+| r11 `bb8d468` (byte destination) | **1,449** | 396 | **49** |
+| exact destination, fully covered pixels only | 1,345 | 315 | 72 |
+| exact destination, partially covered pixels only | 1,363 | 339 | 78 |
+| exact destination, both | 1,282 | 263 | **83** |
+
+Each facet regresses **on its own**, so this is not two changes fighting. And
+the direction is the opposite of what the boundary above predicted: a destination
+that really was 100.392 would let the clipped triangle read 100 (Chromium's
+answer), yet carrying 100.392 makes it read **102**. Chromium's destination
+behaves as the **8-bit premultiplied byte**, not as a wider intermediate — so
+rounding the destination into a byte is not a loss the browser avoids, it is what
+the browser does. The tenth of a count that the earlier rounds kept chasing is
+not the destination's precision being thrown away; it is this engine's own
+rounding of the *source* landing on the other side of a tie.
+
+**What it cost.** Measured on a 1600×1000 canvas (three 2.4-megapixel fills):
+
+| | `main` | wider store |
+| :--- | ---: | ---: |
+| peak RSS | **32.3 MB** | **124.1 MB** |
+| wall clock | 424–671 ms | 606–746 ms |
+
+Sixteen bytes a pixel against four: **3.8×** the canvas's memory for a page that
+scores 1,282 against 1,449. The `RasterBudget` accounting does not cover the
+twin either, so a canvas at the budget limit would allocate four times its
+allowance.
+
+**Refused**, on the landing session's own terms: it loses 83 where the branch
+loses 49, so it is not merely a phase that fails to improve — it is a phase that
+regresses. The store's code is kept beside the probe
+(`.probe/wider-store-exact.cpp`, and the three run logs) so the measurement can
+be repeated, and the boundary above is corrected: **closing the remaining 49
+needs a deferred rounding or a wider source, not a wider destination.**

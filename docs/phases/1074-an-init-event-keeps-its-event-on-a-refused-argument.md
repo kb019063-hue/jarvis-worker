@@ -178,10 +178,12 @@ Phase 1061) and the commit of the first-read mend, which is the last.
   `dom-conformance`, `url-conformance`, `xml-conformance`, `wpt`, `diff-trees`,
   `diff-xml` (with lxml 6.2.1), `tools/ci/check_suites.py` and
   `tools/ci/check_docs.py --base origin/main`. All exit 0. The floors are not
-  lowered. `fuzz` (on the sanitizer build) is not run yet on this mend; see the
-  report on the pull request.
-- `make -j2 asan-suite SUITE=…` is run on both suites of this phase after the push,
-  as AGENTS.md says for the sandbox.
+  lowered.
+- `make -j2 fuzz`, with the sanitizer build (`make -j2 asan-build`): no finding in
+  any part. The network part also ran on `build-asan/litebird` ("57 curated +
+  150 mutations, 0 finding(s)"), since `make fuzz` runs it on the plain build.
+- `make -j2 asan-suite SUITE=…` on both suites of this phase, after the push of the
+  mend (`90b47788`): both pass, under the sanitizers.
 
 ## What is still open
 

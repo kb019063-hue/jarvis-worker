@@ -67,6 +67,15 @@ and the repair's is 6.567–8.066 ms. Thus the nominal +7.8% pattern-fill delta
 is not a resolved per-pixel regression; nor is this called an optimization.
 No rasterizer/per-pixel code changed. Historical costs below are not new costs.
 
+Fresh normal acceptance on the repair passes **1006 engine suites plus 114
+cross-origin checks**. HTML 1973/1973, JS 1154/1158, DOM 678/678, URL 1188/1188,
+XML 1718/1718 and WPT 9570/9824 (zero unlisted failures) reproduce their floors.
+The four 1500-page tree lanes, 4000-document XML differential/3000 round trips,
+render-conformance and 45016/45016 canvas-data checks pass. Strict main/repair
+PNG regression is 78+41 pages, zero differences/errors at tolerance 0;
+surrounding-DOM jsdom is 80/80 on both. Fresh logs are under
+`build/1108-return/`, named for their make targets.
+
 ## What was wrong
 
 The remaining Canvas 2D interface work in ROADMAP.md Wave 1 includes the

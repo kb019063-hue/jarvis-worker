@@ -987,7 +987,7 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
+| ~~**An RTL joiner can lose its script in a layout fragment**~~ **Done in Phase 1083** ([phase](docs/phases/1083-rtl-joiner-script-in-layout-fragment.md), [finding](docs/findings/1083-rtl-joiner-lost-script-across-layout-fragments.md)) ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |

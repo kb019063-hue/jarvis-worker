@@ -508,7 +508,14 @@ bool define_array_index_descriptor(JsValue object, const std::string& key, size_
         if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
     }
     if (index >= old_length && !length_writable) {
-        return refuse("Cannot define property past a read only length");
+        // V8's word for it, measured on Node v22.22.3: an index at or past a
+        // read-only `length` is a *new* element that cannot be added, so the
+        // sentence is the non-extensible one and it names the index —
+        // "Cannot define property 5, object is not extensible". The old text,
+        // "Cannot define property past a read only length", was invented here
+        // and said no engine's words (finding 1094). An index *inside* the
+        // length is still definable, which is why this asks `>=`.
+        return refuse("Cannot define property " + key + ", object is not extensible");
     }
 
     // Reads prefer a dense element to the map; sparse entries need not be
@@ -966,7 +973,10 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
             if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
         }
         if (index >= length_now && !length_writable) {
-            js_throw_type_error("Cannot define property past a read only length");
+            // The same sentence as the other road into this rule, and V8's
+            // (Node v22.22.3, finding 1094): the new element cannot be
+            // added, and the index is named.
+            js_throw_type_error("Cannot define property " + key + ", object is not extensible");
         }
     }
     const bool host_keeps = cell && cell->exotic && array_index && cell->exotic->owns_place(cell, key);

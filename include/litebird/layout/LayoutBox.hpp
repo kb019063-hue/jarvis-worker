@@ -75,12 +75,26 @@ struct InlineFragment {
     bool is_rtl_visual{false};      // True when `apply_bidi_to_line` rewrote an odd-level run visually
 };
 
+/// Where one of a rewritten line's pieces came from, in the line's visual
+/// order: the source fragment's text in logical order, the source
+/// fragment's index, and where the piece sits in that text, in code points.
+struct FragmentSource {
+    std::string text;
+    uint32_t source_fragment{0};
+    uint32_t logical_first{0};
+    uint32_t logical_last{0};
+};
+
 struct LineBox {
     Rect rect;                            // Overall line bounds (x, y, w, h)
     float baseline{0.0f};                 // Distance from top of line to font baseline
     float left_intrusion{0.0f};           // Space taken by floats on this line
     float right_intrusion{0.0f};
     std::vector<InlineFragment> fragments; // Inline fragments forming this line
+    // Parallel to `fragments` when `apply_bidi_to_line` rewrote the line
+    // into visual order, empty otherwise: a reader maps a visual piece
+    // back onto the node's own units through it.
+    std::vector<FragmentSource> sources;
 };
 
 class LayoutBox : public std::enable_shared_from_this<LayoutBox> {

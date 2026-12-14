@@ -4873,6 +4873,31 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 }
             }
         }
+    } else if (prop == "column-count") {
+        // CSS Multi-column 1 §6. `auto` leaves the count to the width, which the
+        // engine does not do.
+        if (val == "auto") {
+            style.column_count = 0;
+        } else {
+            char* end = nullptr;
+            const long n = std::strtol(val.c_str(), &end, 10);
+            if (end && *end == '\0' && n > 0) style.column_count = static_cast<int>(n);
+        }
+    } else if (prop == "columns") {
+        // CSS Multi-column 1 §7: `<count> || <width>`, in either order, either
+        // omissible. The count is all the engine keeps.
+        std::string token;
+        auto take = [&]() {
+            if (token.empty()) return;
+            char* end = nullptr;
+            const long n = std::strtol(token.c_str(), &end, 10);
+            if (end && *end == '\0' && n > 0) style.column_count = static_cast<int>(n);
+            token.clear();
+        };
+        for (char c : val) {
+            if (c == ' ' || c == '\t') take(); else token.push_back(c);
+        }
+        take();
     } else if (prop == "grid-template-columns") {
         parse_grid_template(val, style.grid_template_columns, style.grid_col_track_defs,
                             style.grid_auto_fit_columns, style.grid_auto_fit_def);

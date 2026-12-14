@@ -885,6 +885,12 @@ struct ComputedStyle {
     float flex_basis{-1.0f}; // -1 indicates auto
 
     // Grid properties
+    // CSS Multi-column 1: `column-count` and the `columns` shorthand, as the
+    // number of columns. The engine lays none of them out -- the box is an
+    // ordinary block -- but a container of two or more keeps its first child's
+    // top margin and drops its last child's bottom one, which is measurable
+    // (Phase 1070).
+    int column_count{0};  // 0: not a multicol container
     std::vector<float> grid_template_columns; // >0: fixed px, <0: fr units (-1.0f = 1fr)
     std::vector<float> grid_template_rows;
     float grid_column_gap{0.0f};

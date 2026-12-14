@@ -932,8 +932,14 @@ void LayoutBox::layout_block(float containing_width) {
     // rather than `<html>`, so `!parent` alone must NOT block body/first-child
     // margin collapse.
     const bool is_html_root = node && node->is_element() && node->as_element()->tag_name() == "html";
+    // A multi-column container is a fragmentation context, so its children's
+    // margins do not collapse with it or through it (CSS Multi-column 1 §7.1):
+    // `<div style="columns:2"><p style="margin:16px 0">` is 35 high in the
+    // browser, its first child's top margin inside it and the last child's
+    // bottom margin outside; `columns:1` is an ordinary block. (Phase 1070)
+    const bool is_multicol_container = s.column_count >= 2;
     const bool blocks_collapse =
-        is_html_root ||
+        is_html_root || is_multicol_container ||
         (box_type != BoxType::BlockNode && box_type != BoxType::AnonymousBlock) ||
         parent_is_flex_or_grid ||
         s.is_out_of_flow() || s.is_floated() || s.is_inline_block() ||
@@ -1428,8 +1434,13 @@ void LayoutBox::layout_block(float containing_width) {
     // border/padding, no trailing clearance), auto height ends at the last
     // child's bottom border edge (`y_cursor`) even if `min-height`/`max-height`
     // later clamps the box or stops bottom margin collapse.
+    // A fragmentation context ends its last fragment at the content's edge, so
+    // the last child's bottom margin is not part of the height (CSS Multi-column
+    // 1 §7.1). With the collapse stopped above, this is what makes
+    // `<div style="columns:2">` around one paragraph of `margin:16px 0` 35 high
+    // -- the top margin inside, the bottom one outside. (Phase 1070)
     const bool include_bottom_margin_in_auto_height =
-        !bottom_edge_is_open || pending_has_clearance;
+        (!bottom_edge_is_open || pending_has_clearance) && !is_multicol_container;
     float auto_height = 0.0f;
     if (has_non_empty_child) {
         auto_height = include_bottom_margin_in_auto_height

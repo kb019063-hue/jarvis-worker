@@ -30621,10 +30621,14 @@ TEST(arraybuffer_and_typed_arrays) {
     assert(text("class L extends Uint8Array {} var l = new L(2); "
                 "(l instanceof L) + '|' + (l instanceof Uint8Array) + '|' + l.length") == "true|true|2");
     // ---- the errors a browser throws ------------------------------------
-    assert(text("errName(function () { new Uint8Array(-1); })") == "TypeError");
-    assert(text("errName(function () { new Uint16Array(new ArrayBuffer(8), 1); })") == "TypeError");
-    assert(text("errName(function () { new Uint32Array(new ArrayBuffer(8), 0, 3); })") == "TypeError");
-    assert(text("errName(function () { new Uint16Array(new ArrayBuffer(7)); })") == "TypeError");
+    // §23.2.5.1 makes all four of these a RangeError — the length and the
+    // byteOffset are ? ToIndex, and the three bounds steps say "throw a
+    // RangeError" — and Node v22.22.3 answers RangeError to each (finding
+    // 1114). This suite asked for a TypeError until that phase.
+    assert(text("errName(function () { new Uint8Array(-1); })") == "RangeError");
+    assert(text("errName(function () { new Uint16Array(new ArrayBuffer(8), 1); })") == "RangeError");
+    assert(text("errName(function () { new Uint32Array(new ArrayBuffer(8), 0, 3); })") == "RangeError");
+    assert(text("errName(function () { new Uint16Array(new ArrayBuffer(7)); })") == "RangeError");
 }
 
 // ECMA-262 §25.3 (`DataView`) and §23.2.3 (the iterating half of

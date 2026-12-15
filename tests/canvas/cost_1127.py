@@ -42,7 +42,8 @@ for script in ['1127-measure-cost.js', '1127-measure-lookup-cost.js']:
             elapsed=time.perf_counter()-start
             output, error = proc.communicate()
             assert proc.returncode == 0, (proc.returncode, error)
-            assert output.startswith('measure checksum=') if script == '1127-measure-cost.js' else output.strip() == 'lookup checksum=80000', (script, output, error)
+            expected = 'measure checksum=800000' if script == '1127-measure-cost.js' else 'lookup checksum=80000'
+            assert output.strip() == expected, (script, output, error)
             assert not error.strip(), error
             checksums.add(output.strip())
             rss=usage.ru_maxrss

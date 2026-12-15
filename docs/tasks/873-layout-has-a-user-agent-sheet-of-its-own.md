@@ -104,3 +104,5 @@ Found on 7 December 2026 while the landing session tried #774 with a list in
 the page. Nobody's step back: the two sheets are as old as `getComputedStyle`.
 No lane can see it, because each lane asks one of the two; the lane that
 would is one page asked both ways, as above.
+
+**Done in Phase 1130:** the lists of step 2: `ul` and `ol` have the standard's 16px vertical margins and 40px indent in layout, and a list inside a list has no vertical margin (see [phase 1130](../phases/1130-a-list-has-the-standards-indent-in-layout.md)). Still open: the markers, `dl`, `dd` and the other elements of step 1 and 2.

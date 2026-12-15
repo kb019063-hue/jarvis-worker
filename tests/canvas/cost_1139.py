@@ -42,7 +42,7 @@ for script in ['1139-dash-cost.js', '1139-dash-lookup-cost.js']:
             elapsed=time.perf_counter()-start
             output, error = proc.communicate()
             assert proc.returncode == 0, (proc.returncode, error)
-            expected = 'dash checksum=160000' if script == '1139-dash-cost.js' else 'lookup checksum=80000'
+            expected = 'dash checksum=1600000' if script == '1139-dash-cost.js' else 'lookup checksum=800000'
             assert output.strip() == expected, (script, output, error)
             assert not error.strip(), error
             checksums.add(output.strip())

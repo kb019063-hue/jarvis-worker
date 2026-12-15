@@ -1006,7 +1006,7 @@ was when the last watch ended.
 | | | | |
 | **`:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid** ([task](docs/tasks/1116-is-and-where-do-not-forgive.md)) | | | |
 | | | | |
-| **A style rule whose `:not()` holds what is no selector is dropped from the sheet and styles the page all the same** ([task](docs/tasks/1116-a-rule-whose-not-holds-no-selector-still-styles.md)) | | | |
+| ~~**A style rule whose `:not()` holds what is no selector is dropped from the sheet and styles the page all the same**~~ **Done in Phase 1119** ([phase](docs/phases/1119-invalid-selector-in-rule-drops-from-cascade.md), [finding](docs/findings/1119-cascade-kept-and-matched-invalid-not-arguments.md)) ([task](docs/tasks/1116-a-rule-whose-not-holds-no-selector-still-styles.md)) | | | |
 | | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |

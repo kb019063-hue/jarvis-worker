@@ -18,6 +18,9 @@ while the perimeter painter still draws the whole border. After the first
 landing trial, a winning padding declaration whose variable is missing now
 uses the initial padding rather than exposing the lower-priority hint, and a
 positive collapsed border is rounded to whole CSS pixels before it is halved.
+After Phase 1113 landed, its height-only suite was made explicit about zero
+cell padding: Chromium reports 20px and 40px for the one- and two-row controls
+with `padding:0`, and 22px and 44px without it.
 
 ## Verification
 

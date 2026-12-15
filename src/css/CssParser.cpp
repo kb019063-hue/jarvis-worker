@@ -328,7 +328,37 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         for (std::size_t k = 0; k + 1 < items.size(); ++k) {
             const std::string_view item = css_trim_view(items[k]);
             if (item.size() < 4 || item.substr(0, 4) != "url(") return false;
-            const std::size_t close = item.find(')');
+            // The address runs to the `)` that closes the function: a `\)`
+            // inside it quotes the paren and does not close it, so
+            // `url(x\).png)` is one image and not a broken token (task 847).
+            std::size_t close = std::string_view::npos;
+            {
+                std::size_t scan = 4;
+                if (scan < item.size() && (item[scan] == '"' || item[scan] == '\'')) {
+                    const char quote = item[scan++];
+                    while (scan < item.size()) {
+                        const char c = item[scan++];
+                        if (c == '\\' && scan < item.size()) {
+                            ++scan;
+                            continue;
+                        }
+                        if (c == quote) break;
+                    }
+                    if (scan < item.size() && item[scan] == ')') close = scan;
+                } else {
+                    while (scan < item.size()) {
+                        const char c = item[scan++];
+                        if (c == '\\' && scan < item.size()) {
+                            ++scan;
+                            continue;
+                        }
+                        if (c == ')') {
+                            close = scan - 1;
+                            break;
+                        }
+                    }
+                }
+            }
             if (close == std::string_view::npos) return false;
             std::size_t p = close + 1;
             std::size_t numbers = 0;
@@ -2423,7 +2453,7 @@ Declaration CssParser::parse_declaration() {
     // which is the literal `!`'s to make; a quoted string keeps its source,
     // and so does a grid property's value, which GridGrammar reads from the
     // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
-    if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes(decl.value);
+    if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes_outside_urls(decl.value);
 
     if (peek() == ';') advance();
 

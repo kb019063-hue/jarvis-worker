@@ -34,8 +34,10 @@ layout properties such as `getComputedStyle(el).width`):
 Phase 1119 validates functional and non-functional pseudo-classes, empty `#`/`.`,
 brackets, and combinators in `CssParser` against `SelectorList::parse`, compiles
 `:nth-[last-]child(... of ...)` arguments (`1` class + inner specificity), removes
-the literal fallback inside `StyleResolver` for `:not()` and `:host()`, handles
-`:focus-visible`/`:dir()`/`:host-context()`/`:state()` consistently with
-`Selector.cpp`, and preserves suite `776`'s `::backdrop span, dialog::backdrop`
+the literal fallback inside `StyleResolver` for `:not()` and `:host()`, evaluates
+`:dir(ltr)` / `:dir(rtl)` from the nearest HTML `dir` attribute (including across
+shadow boundaries) while rejecting non-directionality arguments, gates
+`:focus-visible` on focus and `:state()` to `false`, leaves `:host-context()` as
+`main` has it, and preserves suite `776`'s `::backdrop span, dialog::backdrop`
 contract and existing `nth-child(+ 2n + 1)` / `a:visited` expectations. See
 [Phase 1119](../phases/1119-invalid-selector-in-rule-drops-from-cascade.md).

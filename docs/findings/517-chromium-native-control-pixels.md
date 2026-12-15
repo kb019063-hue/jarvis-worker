@@ -385,3 +385,46 @@ PYTHONPATH=build/python-deps python3 "$H/glyph_chromium_compare.py" "$F" "$R/gly
 The Chromium comparator refuses non-grayscale or non-opaque images and wrong
 sizes instead of silently accepting them. Its zero-difference gate is a
 single-glyph diagnostic only; strict full-RGBA H3 equality remains final.
+
+## Chromium/FreeType calibration matrix (14 December)
+
+The single embedded-font `H` witness above is now a per-glyph matrix. With
+identical embedded DejaVu Sans font bytes (SHA-256
+`abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322`),
+HeadlessChrome 131.0.6778.0, FreeType 2.13.2, unhinted grayscale, opaque black
+on white and integer y baseline, **all 180 isolated glyph masks match exactly**:
+15 distinct characters from the H3 button labels × sizes 13, 13.3333, 16px ×
+horizontal phases 0, 0.25, 0.5, 0.75px. Two Chromium captures matched exactly.
+The browser embeds the font as a data URL and waits for loading; CDP confirms
+the companion span uses the custom DejaVuSans. FreeType rounds the 13.3333px
+size to 853/64px. Each glyph is compared in its own 48×48 tile, in baseline
+coordinates, with zero tolerance. A glyph exceeding its tile is rejected.
+
+On the current baseline `284f44a3`, the **actual engine** rasterizer compared
+at the supported integer origin against the same FreeType font differs for all
+15 distinct glyphs: at 13px **481 of 616** union-ink pixels differ (150 by at
+least four levels; maximum 31), and at 16px **578 of 798** (157 by at least
+four; maximum 28). Those are separate per-glyph masks, not H3 page pixels.
+The fractional sizes and phases are a *Chromium versus FreeType* calibration,
+not an engine result: the current engine API rounds those inputs. This is
+stronger evidence that this particular FreeType oracle models these particular
+Chromium masks, but it does not establish other fonts, H3 font configuration,
+blending, text shaping, layout, native chrome or full-frame equivalence.
+
+Reproduce, using the pinned Chromium and Pillow/FreeType setup from above:
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+F=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/glyph_matrix_reference.cjs" "$F" "$R/glyph-matrix.png"
+PYTHONPATH=build/python-deps python3 "$H/glyph_matrix_compare.py" "$F" "$R/glyph-matrix.png"
+PYTHONPATH=build/python-deps python3 "$H/test_glyph_matrix_compare.py"
+# The actual-engine integer-origin recipe in the preceding section also works
+# at size 16; the strict glyph comparison currently exits 1.
+```
+
+The comparator reports all 180 cases and exits 1 for **any** different byte,
+not merely an aggregate regression. Its synthetic Ahem controls verify an
+exact match, a one-level mismatch, colour/alpha rejection and wrong dimensions.
+No renderer or frozen reference changed. The full-RGBA H3 target remains unmet.

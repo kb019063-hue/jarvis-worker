@@ -83,6 +83,8 @@ listed it.
   answers carry the symbols this phase adds: with four enumerable symbols
   written on `Promise`, `Object.assign({}, Promise)` now copies four where
   `main`'s copied none.
+- The suite passes alone and under `make -j2 asan-suite` with no ASan/UBSan
+  findings (run after the push of this tree).
 
 ## What is still open
 

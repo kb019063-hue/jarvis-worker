@@ -2606,6 +2606,9 @@ namespace {
 /// not start with that function at all.
 struct Function {
     std::string argument;     ///< the text between the parens, quotes removed
+    std::string raw;          ///< the same, untrimmed: what the quotes held
+    bool quoted{false};       ///< the argument was written inside quotes
+    bool malformed{false};    ///< an argument that never closed, or text after it: a parse error
     std::size_t consumed{0};
     bool ok{false};
 };
@@ -2621,27 +2624,116 @@ Function read_function(std::string_view text, std::string_view fn) {
     if (i >= text.size() || text[i] != '(') return f;
     ++i;
 
+    static const auto hex_value = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    static const auto append_utf8 = [](std::string& out, unsigned value) {
+        if (value >= 0xD800 && value <= 0xDFFF) value = 0xFFFD;
+        if (value <= 0x7F) {
+            out += static_cast<char>(value);
+        } else if (value <= 0x7FF) {
+            out += static_cast<char>(0xC0 | (value >> 6));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        } else if (value <= 0xFFFF) {
+            out += static_cast<char>(0xE0 | (value >> 12));
+            out += static_cast<char>(0x80 | ((value >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (value >> 18));
+            out += static_cast<char>(0x80 | ((value >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((value >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        }
+    };
+
     std::string out;
     char quote = '\0';
-    for (; i < text.size(); ++i) {
+    bool quoted = false;
+    // Whitespace and CSS comments separate the tokens between the parens;
+    // after the argument they run on to the closing `)` -- format('truetype'
+    // ) and format('truetype'/**/) claim truetype as surely as the bare
+    // keyword does (the re-trial's whitespace-outside-the-quote losses).
+    const auto skip_separators = [&]() {
+        for (;;) {
+            while (i < text.size() && css_is_space(text[i])) ++i;
+            if (i + 1 < text.size() && text[i] == '/' && text[i + 1] == '*') {
+                const std::size_t close = text.find("*/", i + 2);
+                i = (close == std::string_view::npos) ? text.size() : close + 2;
+                continue;
+            }
+            return;
+        }
+    };
+    // One CSS escape: a backslash, then 1-6 hex digits naming a code point --
+    // one whitespace after it is the terminator -- or the next character
+    // taken literally. format('true\74 ype') reads as truetype.
+    const auto read_escape = [&]() {
+        std::size_t j = i + 1;
+        unsigned value = 0;
+        int digits = 0;
+        while (j < text.size() && digits < 6 && hex_value(text[j]) >= 0) {
+            value = value * 16 + static_cast<unsigned>(hex_value(text[j]));
+            ++j;
+            ++digits;
+        }
+        if (digits > 0 && value > 0 && value <= 0x10FFFF) {
+            i = j;
+            if (i < text.size() && css_is_space(text[i])) ++i;
+            append_utf8(out, value);
+        } else if (i + 1 < text.size()) {
+            const char n = text[i + 1];
+            if (n == '\r') {                        // a quoted string's line
+                i += (i + 2 < text.size() && text[i + 2] == '\n') ? 3 : 2;
+            } else if (n == '\n' || n == '\f') {    // continuation: backslash and
+                i += 2;                             // the newline produce nothing
+            } else {
+                out += n;
+                i += 2;
+            }
+        } else {
+            ++i;                                    // a bare trailing backslash
+        }
+    };
+    while (i < text.size()) {
         const char c = text[i];
         if (quote) {
-            if (c == '\\' && i + 1 < text.size()) {
-                out += text[++i];
-            } else if (c == quote) {
+            if (c == '\\') { read_escape(); continue; }
+            if (c == quote) {
                 quote = '\0';
-            } else {
-                out += c;
+                ++i;
+                skip_separators();
+                if (i < text.size() && text[i] == ')') { ++i; break; }
+                // After the string only whitespace, comments and the closing
+                // paren may follow -- anything else ('true' 'type') is a
+                // second token, and CSS parses the function as an error.
+                f.malformed = true;
+                break;
             }
+            out += c;
+            ++i;
             continue;
         }
-        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\'' || c == '"') { quote = c; quoted = true; ++i; continue; }
         if (c == ')') { ++i; break; }
-        if (css_is_space(c) && out.empty()) continue;   // url( "x.ttf" )
+        if (css_is_space(c) && out.empty()) { ++i; continue; }   // url( "x.ttf" )
         out += c;
+        ++i;
     }
-    if (quote) return f;                                 // an argument that never closed
+    if (quote) {                                         // an argument that never closed
+        f.malformed = true;
+        f.argument = std::string(css_trim_view(out));
+        f.raw = out;
+        f.quoted = quoted;
+        f.consumed = i;
+        f.ok = true;
+        return f;
+    }
     f.argument = std::string(css_trim_view(out));
+    f.raw = out;
+    f.quoted = quoted;
     f.consumed = i;
     f.ok = true;
     return f;
@@ -2732,17 +2824,58 @@ std::vector<FontFaceSrc> parse_font_face_src(std::string_view value) {
         std::size_t at = 0;
         while (at < item.size()) {
             if (const Function f = read_function(item.substr(at), "url"); f.ok) {
+                if (f.malformed) src.valid_format = false;   // a parse error spoils the source
                 src.url = f.argument;
                 at += f.consumed;
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "local"); f.ok) {
+                if (f.malformed) src.valid_format = false;
                 src.local = f.argument;
                 at += f.consumed;
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "format"); f.ok) {
-                src.format = ascii_lower(f.argument);   // the file-scope helper at the top
+                if (f.malformed) {
+                    src.has_format = true;           // recorded, and the source spoiled:
+                    src.valid_format = false;        // a parse error is not a missing hint
+                } else if (src.has_format) {
+                    src.valid_format = false;        // a second format( function spoils the source
+                } else {
+                    src.has_format = true;
+                    src.format = ascii_lower(f.argument);   // the file-scope helper at the top
+                    // CSS Fonts 4: the format keyword matches exactly as written.
+                    // Quoted ' opentype ' has different text than opentype; unquoted
+                    // tokens are already normalized, and an empty () stays empty.
+                    if (f.quoted && f.raw != f.argument && f.raw != "opentype" &&
+                        f.raw != "woff" && f.raw != "woff2" && f.raw != "truetype") {
+                        src.valid_format = false;    // exact text kept, never matches
+                    }
+                }
+                at += f.consumed;
+                continue;
+            }
+            if (const Function f = read_function(item.substr(at), "tech"); f.ok) {
+                // CSS Fonts 4: tech( <font-tech># ) -- a comma list of the
+                // spec's technology names, matched case-insensitively, written
+                // as identifiers (a quoted name is a parse error). A name
+                // outside the grammar spoils the source the way an unknown
+                // format keyword does (tech(bogus)); the engine gates on the
+                // names the grammar has, and the bytes decide the rest.
+                bool tech_known = !f.raw.empty() && !f.quoted && !f.malformed;
+                for (const std::string_view name : split_top_level(f.raw, ',')) {
+                    const std::string tech = ascii_lower(css_trim_view(name));
+                    if (!(tech == "variations" || tech == "palettes" ||
+                          tech == "incremental" ||
+                          tech == "features-opentype" || tech == "features-aat" ||
+                          tech == "features-graphite" ||
+                          tech == "color-colrv0" || tech == "color-colrv1" ||
+                          tech == "color-svg" || tech == "color-sbix" ||
+                          tech == "color-cbdt")) {
+                        tech_known = false;
+                    }
+                }
+                if (!tech_known) src.valid_format = false;
                 at += f.consumed;
                 continue;
             }

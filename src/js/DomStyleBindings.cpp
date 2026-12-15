@@ -555,6 +555,7 @@ bool normalize_color(const std::string& text, std::string& out) {
 }
 
 std::vector<std::string> split_components(const std::string& value);
+bool has_unquoted_char(const std::string& text, char wanted);
 
 bool one_of(const std::string& value, std::initializer_list<const char*> options) {
     for (const char* option : options) {
@@ -1503,6 +1504,39 @@ bool normalize_mask_layer(const std::string& layer) {
     return true;
 }
 
+// mask-image: none | <image># — the reference is the initial `none` or an
+// image function, and a value that is neither is not a value at all:
+// Chromium 158 refuses `mask-image: bogus` and leaves the property as it
+// was, in the style object and in a sheet alike.
+bool normalize_mask_image(const std::string& value, std::string& out) {
+    if (ascii_lower(trim(value)) == "none") {
+        out = "none";
+        return true;
+    }
+    const std::vector<std::string> layers = split_top_level_commas(value);
+    if (layers.empty()) return false;
+    std::vector<std::string> normalized;
+    for (const auto& layer : layers) {
+        const std::string item = trim(layer);
+        if (ascii_lower(item) == "none") {
+            normalized.push_back("none");
+            continue;
+        }
+        std::string name, args;
+        if (!split_function_token(item, name, args)) return false;
+        // One reference per layer: `url(a.png) url(b.png)` is two of them in
+        // one layer, which no image property takes.
+        if (has_unquoted_char(args, ')')) return false;
+        if (!is_image_function(ascii_lower(name))) return false;
+        // `url()` with nothing in it is a reference all the same; a gradient
+        // with no arguments is none.
+        if (ascii_lower(name) != "url" && trim(args).empty()) return false;
+        normalized.push_back(canonicalize_css_value("mask-image", item));
+    }
+    out = join_strings(normalized, ", ");
+    return true;
+}
+
 bool normalize_mask(const std::string& value, std::string& out) {
     if (ascii_lower(trim(value)) == "none") {
         out = "none";
@@ -2270,6 +2304,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     if (property == "contain") return normalize_contain(value, out);
     if (property == "filter") return normalize_filter(value, out);
+    if (property == "mask-image") return normalize_mask_image(value, out);
     if (property == "mask") return normalize_mask(value, out);
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
@@ -3422,6 +3457,28 @@ bool normalize_keyword_list(const std::string& text, std::string& out,
     }
     out = out_text;
     return true;
+}
+
+bool has_unquoted_char(const std::string& text, char wanted) {
+    int depth = 0;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            if (depth == 0) return true;
+            --depth;
+        } else if (c == wanted) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool has_unquoted_comma(const std::string& text) {

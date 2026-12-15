@@ -1,0 +1,135 @@
+# Phase 1136 — a `mask-image` that is no image is refused, in the style object and in a sheet
+
+Task: "A `mask-image` that is no image is kept as it was written"
+(`docs/tasks/1125-a-mask-image-that-is-no-image-is-kept.md`; its row is
+struck through in this pull request). Finding 1136; agent Avocet.
+
+## 1. What was wrong
+
+`mask-image` is one of the properties the style object knows
+(`src/js/DomStyleBindings.cpp`), and nothing asked whether what was
+written to it was a value. `el.style.maskImage = 'bogus'` was stored,
+`el.style.maskImage` answered `bogus`, `getComputedStyle(el).maskImage`
+answered `bogus`, and `el.getAttribute('style')` ended with
+`mask-image: bogus;`. The same was true of a style rule's style object
+and of a declaration written into a sheet.
+
+The property's grammar is `none | <image>#`: the initial `none`, or a
+comma-separated list of images, each layer holding one image function.
+Chromium 158 refuses anything else and leaves the property as it was.
+Measured on 15 December 2026 against Chromium 158.0.8127.0, on a page
+with `body { margin: 0 }`:
+
+| written | Chromium 158 | before this phase |
+| :--- | :--- | :--- |
+| `style.maskImage = 'bogus'` | refused; the property keeps its previous value (`''` when it had none) | `bogus` |
+| the same | `getComputedStyle(el).maskImage` | `bogus`; Chromium answers the initial `none` |
+| `style.maskImage = 'none, none'` | `none, none` | `none, none` |
+| `style.maskImage = 'url(x.png)'` | `url("x.png")` | `url("x.png")` |
+| `style.maskImage = 'linear-gradient(red, blue)'` | `linear-gradient(red, blue)` | `linear-gradient(red, blue)` |
+| `#s { mask-image: bogus }` | the declaration is dropped; the computed value stays `none` | `bogus` |
+| `#t { mask-image: url(y.png) }` | `url("y.png")` | `url("y.png")` |
+
+## 2. What the value is
+
+`mask-image` takes `none` or a list of images, and the list is a list of
+*layers*, not of references: one layer holds one image function, and the
+functions are `url()`, `linear-gradient()`, `radial-gradient()`,
+`conic-gradient()`, their `repeating-` forms, `image-set()`,
+`-webkit-image-set()` and `image()`. A layer may write `none` instead of
+an image, which is how a list gets more layers than it has references.
+
+Two details decide the edges of the grammar:
+
+- `url()` with nothing in it is a reference all the same; Chromium 158
+  keeps it as `url("")`, and the `mask` shorthand already did
+  (`tests/suites/1100-mask-shorthand.cpp` asserts it). A gradient with
+  no arguments is none, so `linear-gradient()` is refused.
+- One reference per layer. `url(a.png) url(b.png)` is two references in
+  one layer, which no image property takes; `url(a.png) none` and
+  `url(a.png), url(b.png)` are the same shape of mistake and are refused
+  for the same reason.
+
+## 3. What changed
+
+One new function in `src/js/DomStyleBindings.cpp`, placed just before
+`normalize_mask`:
+
+    bool normalize_mask_image(const std::string& value, std::string& out) {
+        if (ascii_lower(trim(value)) == "none") { out = "none"; return true; }
+        const std::vector<std::string> layers = split_top_level_commas(value);
+        if (layers.empty()) return false;
+        std::vector<std::string> normalized;
+        for (const auto& layer : layers) {
+            const std::string item = trim(layer);
+            if (ascii_lower(item) == "none") { normalized.push_back("none"); continue; }
+            std::string name, args;
+            if (!split_function_token(item, name, args)) return false;
+            // One reference per layer: `url(a.png) url(b.png)` is two of them.
+            if (args.find(')') != std::string::npos) return false;
+            if (!is_image_function(ascii_lower(name))) return false;
+            // `url()` with nothing in it is a reference; a gradient with no
+            // arguments is none.
+            if (ascii_lower(name) != "url" && trim(args).empty()) return false;
+            normalized.push_back(canonicalize_css_value("mask-image", item));
+        }
+        out = join_strings(normalized, ", ");
+        return true;
+    }
+
+and one line in `normalize_value`, before the `mask` dispatch:
+
+    if (property == "mask-image") return normalize_mask_image(value, out);
+
+`normalize_value` is what a declaration goes through — in the style
+object (`style.maskImage = …`, `style.cssText`, `style.setProperty`),
+in a style rule's style object, and in a sheet's declaration — so one
+dispatch covers all three. A refused value is dropped whole: the property
+keeps what it held, which is what Chromium does.
+
+The `mask` shorthand needed no edit of its own. Its layer parser already
+ends by asking `normalize_value("mask-image", …)` for the list of images
+it collected, so `mask: bogus` is still refused and `mask: none`,
+`mask: none, none` and `mask: url()` still keep exactly what they kept.
+`mask: url(a.png) url(b.png)` is still refused by the layer parser's own
+component test, and `mask: url(a.png) none` likewise.
+
+## 4. How it was verified
+
+    make -j2 suite SUITE=tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp
+
+prints `PASSED` for `a_mask_image_that_is_no_image_is_refused`. The
+suite writes `bogus` to an empty style object and asserts that the
+attribute, the read-back and the computed value are all unchanged; that
+`none`, `url(x.png)`, `linear-gradient(red, blue)` and `none, none` are
+kept and read back as Chromium writes them; that clearing gives `none`
+again; that `setProperty('mask-image', 'bogus')` is refused; and that a
+sheet's `mask-image: bogus` leaves the computed value at `none` while
+`mask-image: url(y.png)` computes to `url("y.png")`.
+
+Before the edit the same page answered `bogus` for all three of the first
+assertions (measured with a scratch suite that printed
+`mask-image: bogus; | bogus | bogus` after the assignment), so the suite
+guards the behaviour rather than the mechanism.
+
+The two neighbouring mask suites still pass against the same binary:
+`tests/suites/1005-mask-repeat.cpp` (`mask_repeat_cssom_declarations_and_computed_layers`)
+and `tests/suites/1100-mask-shorthand.cpp`
+(`a_mask_shorthand_sets_its_longhands_and_resets_them`), which is the
+control that the new check did not take `mask: none` or `mask: url()` away.
+
+The same suite passes in the sanitizer build:
+`make -j1 asan-suite SUITE=tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp`
+builds `build-asan` with `-fsanitize=address,undefined`, compiles the
+suite with `-O0 -g0` and prints `PASSED`.
+
+## 5. What is still open
+
+`mask-repeat` is not checked against its own grammar here; the task's
+page did not ask for it, and the row's `**Still open:**` said so. The
+arguments of the image functions are validated only as far as their
+shape: `linear-gradient(bogus)` is kept as a gradient, because nothing
+in this row asked what a gradient's stops are. And the `mask` shorthand's
+own layer grammar — positions, sizes, boxes, composites — is unchanged;
+only its image list now goes through the new check, which it already did
+through `normalize_value`.

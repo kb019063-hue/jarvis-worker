@@ -1,36 +1,58 @@
 # A `mask-image` that is no image is kept as it was written
 
-Found by the landing session on 15 December 2026 on the page that tried
-#1100 (the `mask` shorthand sets `mask-image` and `mask-repeat`; Snipe),
-and older than it: `main` at `808034d` answers so without #1100.
+**Done in Phase 1136** (`docs/phases/1136-a-mask-image-that-is-no-image-is-refused.md`,
+`docs/findings/1136-a-mask-image-that-is-no-image-is-refused.md`).
 
-`el.style.maskImage = 'bogus'`, and the same through a style rule's
-style object. Chromium 158 refuses the value and nothing changes. `main`
-keeps it:
+`el.style.maskImage = 'bogus'` — and the same through a style rule's style
+object and through a declaration in a sheet — was kept as written, so
+`style.maskImage` answered `bogus` and `getComputedStyle(el).maskImage`
+answered `bogus`, where Chromium 158 refuses the value and leaves the property
+as it was. Measured on 15 December 2026 against Chromium 158.0.8127.0:
 
-| asked after `style.maskImage = 'bogus'` | Chromium 158 | on `main` |
+| asked after `style.maskImage = 'bogus'` | Chromium 158 | before |
 | :--- | :--- | :--- |
-| `style.maskImage` | what it was before | `bogus` |
-| `getComputedStyle(el).maskImage` | what it was before | `bogus` |
+| `style.maskImage` | what it was before (`''` when it had none) | `bogus` |
+| `getComputedStyle(el).maskImage` | what it was before (`none` when it had none) | `bogus` |
 | `style.cssText` | what it was before | ends with `mask-image: bogus;` |
 
 `mask-image` is among the properties the style object knows
-(`src/js/DomStyleBindings.cpp`), and nothing asks whether what is
-written to it is `none`, an image or a list of them.
+(`src/js/DomStyleBindings.cpp`), and nothing asked whether what is written
+to it is `none`, an image or a list of them.
 
-**Landed with #1100 under the rule of 14 December 2026**
-(`docs/rules/landing.md`, "What a pull request shows and did not make").
-Until #1100 `style.mask` answered the text that was written to it
-whatever its longhands held, so after `mask = 'linear-gradient(red,
-blue) round'` and then `maskImage = 'bogus'` it still read the first
-text, which is the browser's answer, by accident. #1100 reads `mask`
-from its two longhands, as the standard says, and with `bogus` in one of
-them there is no shorthand to read: 5 lines of the page `mm` are lost
-(`mask`, `getPropertyValue('mask')` and a copy's `mask`, on an element
-and on a rule), each beside the line that shows `main` keeping `bogus`.
-The page has 2,861 lines; 958 are mended. The page, its script and the
-counts are in the note of 15 December in #1100 that says it holds.
+`normalize_mask_image` now reads the value as `none` or as a comma-separated
+list of layers, each layer being `none` or one image function from
+`is_image_function` (`url`, the gradients and their `repeating-` forms,
+`image-set`, `-webkit-image-set`, `image`). `url()` with nothing in it is a
+reference and is kept as `url("")`; a gradient with no arguments is refused;
+one layer holds one reference, so `url(a.png) url(b.png)` is refused while
+`url(a.png), url(b.png)` is kept. A value that fails the check makes
+`normalize_value` answer false, and the declaration is dropped whole — the
+property keeps what it held, which is the browser's behaviour. The dispatch
+sits before the `mask` one, and `mask`'s layer parser already ends by asking
+`normalize_value("mask-image", …)` for its list, so the shorthand's image
+list is checked by the same call; `mask: none`, `mask: none, none` and
+`mask: url()` are unchanged.
 
-**Still open:** a value that is no `<image>` list is refused for
-`mask-image`, in the style object and in a sheet; the page did not ask
-`mask-repeat`, which wants the same look.
+## Files
+
+`src/js/DomStyleBindings.cpp` (`normalize_mask_image`, the `mask-image`
+dispatch in `normalize_value`), `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp`
+
+## Described in
+
+CSS Images 3 §2.3 (`mask-image`: `none | <image>#`), §3.1 (`<image>`: an
+image function or a `url()`), §3.2 (`<image-set()>`); CSS Masking 1 §3.3
+(`<mask-layer>`), §4.1 (`<mask-reference>`); `tests/suites/1100-mask-shorthand.cpp`,
+whose `mask: url()` case is the precedent for `url()` being kept.
+
+## Note
+
+Found by the landing session on 15 December 2026 on the page that tried
+#1100 (the `mask` shorthand sets `mask-image` and `mask-repeat`; Snipe),
+and older than it: `main` at `808034d` answers so without #1100. Until #1100
+`style.mask` answered the text written to it whatever its longhands held, so
+after `mask = 'linear-gradient(red, blue) round'` and then `maskImage =
+'bogus'` it still read the first text — the browser's answer, by accident.
+#1100 reads `mask` from its two longhands, and with `bogus` in one of them
+there is no shorthand to read. The page's counts are in the note of 15
+December in #1100 that says it holds.

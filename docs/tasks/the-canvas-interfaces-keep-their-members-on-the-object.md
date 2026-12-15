@@ -45,6 +45,17 @@ The independent 929-answer page mends 502 with zero LOST; the original wider
 with zero LOST and unchanged instance-door controls. Renderer sampling and
 other interface members are not changed; full acceptance is in the phase.
 
+**Shared measurement in Phase 1127**
+([phase](../phases/1127-both-contexts-measure-text.md),
+[finding](../findings/1127-measure-text-kept-a-captured-context.md))
+moves `measureText` to both branded context prototypes, validates the actual
+receiver before required DOMString conversion, and returns snapshots in the
+receiver's relevant realm without retaining its context. The 151-reading
+browser trial mends 38 with zero LOST; all 634 historical metric answers
+(including 360 renderer numbers) are unchanged. Actual PNGs mend 12800 pixels
+with zero LOST. TextMetrics numbers/getters, text styles and renderer code are
+unchanged; other interface members remain open.
+
 **Still open:** all other context/canvas/Path2D/worker/broadcast/shared-worker
 interface members, unsupported pattern source kinds (including video/loaded SVG image),
 general pattern-taint handling, singular/noninvertible and non-repeating sampling

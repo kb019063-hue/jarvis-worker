@@ -29,10 +29,31 @@ selector and had them right: 11 lines of the page `hh` (309 lines, 67
 mended). Both pages and all their answers are in the note of that day in
 #1007 (7690425774).
 
+**Landed with #1133 under the same rule, 15 December 2026.** #1133
+(Merlin; the work of #1090 on a new branch) passes the refusal of a
+nested `:has()` down into the lists of `:is()`, `:where()` and `:not()`
+that stand in the argument of a `:has()`. Through `:not()` the whole
+selector is then refused, as in the browser. Through `:is()` and
+`:where()` the browser drops the branch and keeps the rest, and here the
+whole selector falls, because these two do not forgive:
+`div:has(:is(p, :has(span)))`, `div:has(:where(p, :has(span)))`,
+`div:has(:is(:is(:has(span)), p))`, `div:has(:is(p, :not(:has(span))))`
+(5 lines each: `querySelector`, `matches`, `closest`, the rules kept, the
+width) and `div:has(:is(:has(span)))`, `div:has(:where(:has(span)))`,
+`div:has(:is(p:has(span)))` (the rules kept): 23 lines of the page `hhd`
+(127 lines), where `main` took the nested `:has()` for a selector and was
+right by it. The control is each selector with `:bogus` in place of the
+nested `:has(span)`: the browser answers it as it answers the lost case,
+and `main` answers it as #1133 answers the lost case, for all 23. The
+pages and the answers are in the note of that day in #1133. Whoever
+mends this row finds the nested `:has()` failing at its own pseudo and
+nothing of #1133 to move: with a forgiving list the 23 come right.
+
 **Still open:** the forgiving list of `:is()` and `:where()`, in
 `parse_list` of `src/dom/Selector.cpp`: an argument that is no selector
 is dropped, an empty list matches nothing, and the `selectorText` shows
 what is left. In the same page, wrong here and with #1007 alike: a
 `:has()` behind `:not()`, `:is()`, `:where()` or `:nth-child(… of …)`
-inside a `:has()` is still taken for a selector (33 lines), and
+inside a `:has()` is still taken for a selector (33 lines; since #1133
+only behind `:nth-child(… of …)`, 6 lines of `hh`), and
 `CSS.supports('selector(…)')` is false for every selector.

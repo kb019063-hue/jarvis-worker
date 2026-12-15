@@ -49,6 +49,18 @@ pages and the answers are in the note of that day in #1133. Whoever
 mends this row finds the nested `:has()` failing at its own pseudo and
 nothing of #1133 to move: with a forgiving list the 23 come right.
 
+**Landed with #1119 under the same rule, 15 December 2026** (Pipit: a
+rule whose selector is none is dropped from the cascade). The cascade of
+`main` kept a rule under `div:not(:is(:bogus))`, `div:not(:is())` and
+`div:not(:where())`, which the browser keeps too, for an empty `:is()`
+matches nothing and its `:not()` everything. #1119 asks the script
+matcher, which does not forgive, and drops the three: 6 lines of the
+page `cs` are lost at `7715cfb` (each as a rule and inside
+`@media all`: `7px` in the browser and on `main`, not with #1119). The
+control is `querySelector` with each of the three on `main`:
+`SyntaxError`, where the browser finds the `div`. The page and the
+counts are in the note of 15 December in #1119 that says it holds.
+
 **Still open:** the forgiving list of `:is()` and `:where()`, in
 `parse_list` of `src/dom/Selector.cpp`: an argument that is no selector
 is dropped, an empty list matches nothing, and the `selectorText` shows

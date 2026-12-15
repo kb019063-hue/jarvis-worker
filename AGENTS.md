@@ -1020,3 +1020,5 @@ was when the last watch ended.
 | | | | |
 | **A sheet that a script changes is not laid out again** ([task](docs/tasks/1140-a-sheet-that-a-script-changes-is-not-laid-out-again.md)) | | | |
 | | | | |
+| **Fifteen pseudo-classes the script matcher does not know** ([task](docs/tasks/1140-fifteen-pseudo-classes-the-script-matcher-does-not-know.md)) | | | |
+| | | | |

@@ -1010,7 +1010,7 @@ was when the last watch ended.
 | | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |
-| **A table row with no cell takes the border spacing above and below it** ([task](docs/tasks/1124-a-table-row-with-no-cell-takes-the-border-spacing.md)) | | | |
+| ~~**A table row with no cell takes the border spacing above and below it**~~ **Done in Phase 1126** ([phase](docs/phases/1126-a-table-row-with-no-cell-takes-no-border-spacing.md), [finding](docs/findings/1126-a-row-with-no-cell-still-stepped-y-cursor-by-border-spacing.md)) ([task](docs/tasks/1124-a-table-row-with-no-cell-takes-the-border-spacing.md)) | | | |
 | | | | |
 | **A `mask-image` that is no image is kept as it was written** ([task](docs/tasks/1125-a-mask-image-that-is-no-image-is-kept.md)) | | | |
 | | | | |

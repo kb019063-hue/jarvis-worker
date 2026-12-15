@@ -11,17 +11,21 @@
 //   `8 x 8` (`content-box` computed height `0px`, `border-box` `8px`), row at
 //   `4, 4`; with `width: 200px; border-spacing: 5px` (automatic or fixed) it is
 //   `200 x 0`, row at `0, 0` of `200 x 0`.
-// - A `<col>` or childless `<colgroup>` with a positive width (or any `<col>`
-//   under `table-layout: fixed` with a definite table width) materializes its
-//   columns, so `<col style="width: 80px"><tr></tr>` with `border-spacing: 5px`
-//   is `90 x 10`, row at `5, 5` of `80 x 0`, while `<col>` with `width: auto`
-//   or `width: 0` in automatic layout leaves zero columns (`0 x 0`).
-// - Control: when another row in the table has a cell (`column_count >= 1`), a
-//   cell-less `<tr></tr>` is a real grid row and keeps `border-spacing` above
-//   and below it (`35px` for an empty row before or after one `20px` row with
-//   `border-spacing: 5px`, `60px` between two `20px` rows), while an empty row
-//   group (`<tbody></tbody>`) with no `<tr>` adds no spacing and sits at the
-//   bottom of the preceding row (`y = 25`).
+// - A `<col>` or childless `<colgroup>` with a positive CSS or HTML `width`
+//   (or any `<col>` under `table-layout: fixed` with a definite table width)
+//   materializes its columns, so `<col style="width: 80px"><tr></tr>` with
+//   `border-spacing: 5px` is `90 x 10`, row at `5, 5` of `80 x 0`, while
+//   `<col>` with `width: auto`, `style="width: 0"`, or `width="0"` in
+//   automatic layout leaves zero columns (`0 x 0`).
+// - In `table-layout: fixed; width: 100px`, specified `<col>`/`<colgroup>`
+//   columns scale up to fill the table's available width (`100 x 4`, row
+//   `2, 2` of `96 x 0`); in automatic `width: 0`, `<col>`/`<colgroup>` widths
+//   do not widen an empty column past `width: 0` (`4 x 4`, row `2, 2` of
+//   `0 x 0`).
+// - A row-less row group in a row-less table takes the table's content width
+//   (`0` when `width: auto`, `100` when `width: 100px`), and a collapsed table
+//   with an extra `<col>` column that holds no cell still resolves its top and
+//   bottom outer borders across the occupied columns (`offsetHeight` 28).
 TEST(a_table_row_with_no_cell_takes_no_border_spacing) {
     using namespace litebird;
 
@@ -30,7 +34,7 @@ TEST(a_table_row_with_no_cell_takes_no_border_spacing) {
 <style>
   body { margin: 0; font: 16px/20px monospace; }
   .w { width: 300px; }
-  td, th { padding: 0; }
+  td.box, th.box { padding: 0; }
   .b { width: 20px; height: 20px; }
 </style>
 <div class="w"><table id="ua-empty-tr"><tr></tr></table></div>
@@ -48,13 +52,22 @@ TEST(a_table_row_with_no_cell_takes_no_border_spacing) {
 <div class="w"><table id="top-cap" style="border-spacing: 5px"><caption style="width: 60px"><div style="height: 20px"></div></caption><tr></tr></table></div>
 <div class="w"><table id="col-auto" style="border-spacing: 5px"><colgroup><col></colgroup><tr></tr></table></div>
 <div class="w"><table id="col-w0" style="border-spacing: 5px"><colgroup><col style="width: 0"></colgroup><tr></tr></table></div>
+<div class="w"><table id="col-attr-w0"><col width="0"><tr></tr></table></div>
+<div class="w"><table id="col-attr-w40"><col width="40"><tr></tr></table></div>
 <div class="w"><table id="col-w80" style="border-spacing: 5px"><colgroup><col style="width: 80px"></colgroup><tr></tr></table></div>
 <div class="w"><table id="colgroup-span2-w40" style="border-spacing: 5px"><colgroup span="2" style="width: 40px"></colgroup><tr></tr></table></div>
 <div class="w"><table id="fixed-w200-col" style="table-layout: fixed; width: 200px; border-spacing: 5px"><col><tr></tr></table></div>
-<div class="w"><table id="ctrl-before" style="border-spacing: 5px"><tr></tr><tr><td><div class="b"></div></td></tr></table></div>
-<div class="w"><table id="ctrl-between" style="border-spacing: 5px"><tr><td><div class="b"></div></td></tr><tr></tr><tr><td><div class="b"></div></td></tr></table></div>
-<div class="w"><table id="ctrl-empty-tbody" style="border-spacing: 5px"><thead><tr><td><div class="b"></div></td></tr></thead><tbody id="empty-mid-tbody"></tbody><tfoot><tr><td><div class="b"></div></td></tr></tfoot></table></div>
+<div class="w"><table id="fixed-w100-cg30" style="table-layout: fixed; width: 100px"><colgroup style="width: 30px"></colgroup><tr></tr></table></div>
+<div class="w"><table id="fixed-w100-col30" style="table-layout: fixed; width: 100px"><col style="width: 30px"><tr></tr></table></div>
+<div class="w"><table id="w0-cg30" style="width: 0"><colgroup style="width: 30px"></colgroup><tr></tr></table></div>
+<div class="w"><table id="w0-col30" style="width: 0"><col style="width: 30px"><tr></tr></table></div>
+<div class="w"><table id="ctrl-before" style="border-spacing: 5px"><tr></tr><tr><td class="box"><div class="b"></div></td></tr></table></div>
+<div class="w"><table id="ctrl-between" style="border-spacing: 5px"><tr><td class="box"><div class="b"></div></td></tr><tr></tr><tr><td class="box"><div class="b"></div></td></tr></table></div>
+<div class="w"><table id="ctrl-empty-tbody" style="border-spacing: 5px"><thead><tr><td class="box"><div class="b"></div></td></tr></thead><tbody id="empty-mid-tbody"></tbody><tfoot><tr><td class="box"><div class="b"></div></td></tr></tfoot></table></div>
+<div class="w"><table id="plain-empty-tbody-table"><tbody id="plain-empty-tbody"></tbody></table></div>
 <div class="w"><table id="lone-empty-tbody-table" style="padding: 4px; border-spacing: 5px"><tbody id="lone-empty-tbody"></tbody></table></div>
+<div class="w"><table id="sized-empty-tbody-table" style="width: 100px"><tbody id="sized-empty-tbody"></tbody></table></div>
+<div class="w" id="collapsed-two-cols-wrap"><table id="collapsed-two-cols" style="border-collapse: collapse; border: 3px solid"><col style="width: 30px"><col style="width: 30px"><tr><td>x</td></tr></table><div id="after-collapsed-two-cols" style="height: 7px"></div></div>
 </body></html>)HTML");
 
     auto num = [&page](const std::string& expr) {
@@ -107,15 +120,24 @@ TEST(a_table_row_with_no_cell_takes_no_border_spacing) {
                     " return t.querySelector('tr').getBoundingClientRect().top - t.getBoundingClientRect().top; })()"),
                 20, "top-cap row top");
 
-    // Column materialization from <col> and <colgroup>.
+    // Column materialization from <col> and <colgroup>, including HTML width=""
+    // attributes, fixed-layout surplus distribution, and automatic width: 0.
     check_table("col-auto", 0, 0, "0px", 0, 0, 0, 0);
     check_table("col-w0", 0, 0, "0px", 0, 0, 0, 0);
+    check_table("col-attr-w0", 0, 0, "0px", 0, 0, 0, 0);
+    assert_near(num("document.getElementById('col-attr-w40').offsetHeight"), 4, "col-attr-w40 height");
     check_table("col-w80", 90, 10, "10px", 5, 5, 80, 0);
     check_table("colgroup-span2-w40", 95, 10, "10px", 5, 5, 85, 0);
     check_table("fixed-w200-col", 200, 10, "10px", 5, 5, 190, 0);
+    check_table("fixed-w100-cg30", 100, 4, "4px", 2, 2, 96, 0);
+    check_table("fixed-w100-col30", 100, 4, "4px", 2, 2, 96, 0);
+    check_table("w0-cg30", 4, 4, "4px", 2, 2, 0, 0);
+    check_table("w0-col30", 4, 4, "4px", 2, 2, 0, 0);
 
     // Controls: tables with columns keep border-spacing around empty rows,
-    // while row-less row groups add none and sit at the prior row's bottom.
+    // row-less row groups sit at the prior row's bottom or match the row-less
+    // table's own content width, and a collapsed table with an extra <col>
+    // column resolves top and bottom outer edges across its occupied columns.
     check_table("ctrl-before", 30, 35, "35px", 5, 5, 20, 0);
     assert_near(num("(function(){ var t = document.getElementById('ctrl-before');"
                     " return t.querySelectorAll('tr')[1].getBoundingClientRect().top - t.getBoundingClientRect().top; })()"),
@@ -129,6 +151,10 @@ TEST(a_table_row_with_no_cell_takes_no_border_spacing) {
                     " var b = document.getElementById('empty-mid-tbody');"
                     " return b.getBoundingClientRect().top - t.getBoundingClientRect().top; })()"),
                 25, "ctrl-empty-tbody y");
+
+    assert_near(num("document.getElementById('plain-empty-tbody-table').offsetWidth"), 0, "plain-empty-tbody-table width");
+    assert_near(num("document.getElementById('plain-empty-tbody').getBoundingClientRect().width"), 0, "plain-empty-tbody width");
+    assert_near(num("document.getElementById('lone-empty-tbody-table').offsetWidth"), 8, "lone-empty-tbody-table width");
     assert_near(num("document.getElementById('lone-empty-tbody-table').offsetHeight"), 8, "lone-empty-tbody-table height");
     assert_near(num("(function(){ var t = document.getElementById('lone-empty-tbody-table');"
                     " var b = document.getElementById('lone-empty-tbody');"
@@ -138,5 +164,14 @@ TEST(a_table_row_with_no_cell_takes_no_border_spacing) {
                     " var b = document.getElementById('lone-empty-tbody');"
                     " return b.getBoundingClientRect().top - t.getBoundingClientRect().top; })()"),
                 4, "lone-empty-tbody y");
+    assert_near(num("document.getElementById('lone-empty-tbody').getBoundingClientRect().width"), 0, "lone-empty-tbody width");
     assert_near(num("document.getElementById('lone-empty-tbody').getBoundingClientRect().height"), 0, "lone-empty-tbody height");
+    assert_near(num("document.getElementById('sized-empty-tbody-table').offsetWidth"), 100, "sized-empty-tbody-table width");
+    assert_near(num("document.getElementById('sized-empty-tbody').getBoundingClientRect().width"), 100, "sized-empty-tbody width");
+
+    assert_near(num("document.getElementById('collapsed-two-cols').offsetHeight"), 28, "collapsed-two-cols height");
+    assert_near(num("(function(){ var w = document.getElementById('collapsed-two-cols-wrap');"
+                    " var a = document.getElementById('after-collapsed-two-cols');"
+                    " return a.getBoundingClientRect().top - w.getBoundingClientRect().top; })()"),
+                28, "after-collapsed-two-cols top");
 }

@@ -65,19 +65,31 @@ All edits are in `LayoutBox::layout_table` (`src/layout/FloatTableLayout.cpp`):
   specified width on `<colgroup span="N">` reaches its columns. After placing
   cells, `column_count` is extended by `<col>` / childless `<colgroup>` entries
   when `table-layout: fixed` has a definite table width or when the column box
-  specifies a positive length or percentage width (`cs.width > 0.0f ||
-  cs.width_percent > 0.0f`), and stays `0` when neither cells nor sized columns
-  exist.
-- **Zero grid border-spacing when `column_count == 0`.** `grid_spacing_x` and
+  specifies a positive CSS length/percentage width or HTML `width` attribute
+  (`cs.width > 0.0f || cs.width_percent > 0.0f ||
+  has_positive_width_attribute(col_entry.box)`), and stays `0` when neither
+  cells nor sized columns exist. In `table-layout: fixed` with an explicit table
+  width and all columns specified, surplus width scales columns up to fill the
+  available grid width; in automatic layout with an explicit table width,
+  `<col>`/`<colgroup>` preferred widths grow columns only up to the table's
+  target width (`width: 0` is not widened by a column's preferred width when no
+  cell stands in it).
+- **Zero grid border-spacing when `column_count == 0`, and collapsed outer
+  borders across occupied columns.** `grid_spacing_x` and
   `grid_spacing_y` are `spacing_x` and `spacing_y` when `column_count > 0` and
   `0.0f` when `column_count == 0`. `grid_width()` returns `0.0f` when
   `column_count == 0`, an explicit table `width` still sets `total` when
   `column_count == 0` (in both automatic and fixed table layout), `y_cursor`
   steps by `grid_spacing_y`, and `row_grid_x` / `row_grid_width` omit outer
-  spacing when `column_count == 0`.
+  spacing when `column_count == 0`. In `resolve_collapsed_borders`, top and
+  bottom perimeter coverage checks `cell_column_count` so a trailing cell-less
+  `<col>` column does not prevent outer top/bottom border collapse on the
+  occupied columns.
 - **Row-less row groups (`<thead></thead>`, `<tbody></tbody>`, `<tfoot></tfoot>`).**
-  In `grid.empty()` tables, empty row groups are placed at the content box edge
-  below top captions (`width = empty_w`, `height = 0`). In tables that do have
+  In `grid.empty()` tables, `empty_w` is `0` when `width: auto` and there are no
+  captions (and respects `box-sizing` when `s.width >= 0`), so both the table's
+  content box and empty row groups take `empty_w` (`0` when unsized, `100` under
+  `width: 100px`) below top captions with height `0`. In tables that do have
   rows, an empty row group (`group.last_row == group.first_row`) sits at
   `caption_top` before row `0` or at `row_top[first_row - 1] +
   row_heights[first_row - 1]` after the preceding row, with height `0`.
@@ -90,6 +102,10 @@ All edits are in `LayoutBox::layout_table` (`src/layout/FloatTableLayout.cpp`):
     All 114 mended lines are in `"a row with no cell"` (including all 20 lines
     that #1113 exposed on `height: 0` and `height: 10px` with `border-box;
     padding: 4px`).
+  - On Lander's `er` trial page (#1126, 4,867 lines across 15 table styles × 45
+    HTML contents + 6 CSS-table contents + 8 HTML attribute sets + dynamic
+    `insertCell`/`deleteCell`/`insertRow`):
+    `er: 4867 lines; differ from the browser: main 2768, with it 2065; mended 703, LOST 0`.
   - On a focused 37-table border-spacing and empty-row/group trial:
     `spacing1126: 110 lines; differ from the browser: main 73, with it 1; mended 72, LOST 0`
     (the single remaining line is the `20px` outer line-box strut after an
@@ -100,7 +116,7 @@ All edits are in `LayoutBox::layout_table` (`src/layout/FloatTableLayout.cpp`):
     `python3 tools/ci/check_suites.py` passes.
   - `make -j2 asan-suite SUITE=tests/suites/1126-a-table-row-with-no-cell-takes-no-border-spacing.cpp`
     passes cleanly under `-fsanitize=address,undefined`.
-  - Full `./build/test_suite` passes all 1,021 suites; `make reftests` matches
+  - Full `./build/test_suite` passes all 1,022 suites; `make reftests` matches
     the pinned ledger (`363 agree, 139 disagree`); `make conformance` passes
     `1973/1973 (100.0%)`; `make wpt` passes `9570/9824` (`0` unlisted failures).
 

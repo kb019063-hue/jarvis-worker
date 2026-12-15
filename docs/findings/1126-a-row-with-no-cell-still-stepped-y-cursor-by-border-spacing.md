@@ -45,6 +45,9 @@ spacing.
 
 `tests/suites/1126-a-table-row-with-no-cell-takes-no-border-spacing.cpp` locks
 in the zero-column cases, padding/border/width/caption combinations, `<col>` and
-`<colgroup>` column materialization, and populated-table controls (both normal
-and ASan/UBSan builds). On #1113's 8,283-line `th` trial page against Chromium
-158, 114 lines are mended and 0 are lost (`3871 -> 3757`).
+`<colgroup>` column materialization (including HTML `width` attributes, fixed
+surplus distribution, and `width: 0` bounds), collapsed outer borders with
+cell-less `<col>` columns, and populated-table controls. Against Chromium 158,
+#1113's 8,283-line `th` trial page mends 114 lines with 0 lost (`3871 -> 3757`),
+and #1126's 4,867-line `er` trial page mends 703 lines with 0 lost
+(`2768 -> 2065`).

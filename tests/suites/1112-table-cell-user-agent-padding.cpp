@@ -47,4 +47,28 @@ TEST(table_cell_padding_participates_in_layout_and_cascade) {
     assert(js.eval("getComputedStyle(c).paddingTop").to_string() == "65535px");
     js.eval("t.setAttribute('cellpadding','2147483648')");
     assert(js.eval("getComputedStyle(c).paddingTop").to_string() == "0px");
+
+    // A winning variable declaration that cannot be computed resets to the
+    // initial padding; it must not uncover the lower-priority HTML hint.
+    js.eval("t.setAttribute('cellpadding','5');sheet.textContent='#c { padding:var(--missing) }'");
+    assert(js.eval("result()").to_string() == "0px|20|10|24|14");
+    js.eval("sheet.textContent='#c { padding-left:var(--missing) }'");
+    assert(js.eval("result()").to_string() == "5px|25|20|29|24");
+    js.eval("sheet.textContent='#c { padding:var(--missing) }';t.removeAttribute('cellpadding')");
+    assert(js.eval("result()").to_string() == "0px|20|10|24|14");
+    js.eval("sheet.textContent='#c { padding:var(--missing, 3px) }'");
+    assert(js.eval("result()").to_string() == "3px|26|16|30|20");
+    js.eval("sheet.textContent='#c { padding:var(--missing) 3px }'");
+    assert(js.eval("result().split(\"|\").slice(1).join(\"|\")").to_string() == "20|10|24|14");
+
+    // Collapsed borders are rounded to CSS pixels before taking their half.
+    js.eval("sheet.textContent='';t.style.borderCollapse='collapse';c.style.border='1.5px solid black'");
+    assert(js.eval("result()").to_string() == "1px|23|13|24|14");
+    assert(js.eval("c.firstChild.getBoundingClientRect().left-c.getBoundingClientRect().left").to_string() == "1.5");
+    js.eval("c.style.border='';t.style.border='1.5px solid black'");
+    assert(js.eval("result()").to_string() == "1px|23|13|24|14");
+    assert(js.eval("c.firstChild.getBoundingClientRect().left-c.getBoundingClientRect().left").to_string() == "1.5");
+    js.eval("t.style.border='';t.setAttribute('cellpadding','0');c.style.border='0.5px solid black'");
+    assert(js.eval("result()").to_string() == "0px|21|11|22|12");
+    assert(js.eval("c.firstChild.getBoundingClientRect().left-c.getBoundingClientRect().left").to_string() == "0.5");
 }

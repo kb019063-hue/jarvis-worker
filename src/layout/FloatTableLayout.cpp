@@ -37,6 +37,12 @@ float scaled_border(float value, float scale) {
     return value * scale;
 }
 
+// At the default CSS pixel scale Chromium resolves a positive border width
+// to whole pixels, with a minimum of one, before collapsing and halving it.
+float collapsed_border_width(float value) {
+    return value > 0.0f ? std::max(1.0f, std::floor(value)) : 0.0f;
+}
+
 /// A width the intrinsic sizes can read as a length. A percentage is not one:
 /// CSS Intrinsic and Extrinsic Sizing 3 §4.1 has a percentage width treated as
 /// `auto` while a min-content or max-content size is computed, because the
@@ -144,6 +150,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
         // border before width, style, or origin can decide between the rest.
         if (style == BorderStyle::Hidden && current_style != BorderStyle::Hidden) return true;
         if (style != BorderStyle::Hidden && current_style == BorderStyle::Hidden) return false;
+        width = collapsed_border_width(width);
+        current_width = collapsed_border_width(current_width);
         if (width != current_width) return width > current_width;
         if (style_priority(style) != style_priority(current_style)) {
             return style_priority(style) > style_priority(current_style);
@@ -159,7 +167,9 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
     used_colors.reserve(n);
     used_styles.reserve(n);
     for (const auto& entry : placed) {
-        used.push_back(entry.box->style->border_width);
+        const auto& border = entry.box->style->border_width;
+        used.emplace_back(collapsed_border_width(border.top), collapsed_border_width(border.right),
+                          collapsed_border_width(border.bottom), collapsed_border_width(border.left));
         used_colors.push_back(EdgeColors(entry.box->style->border_color));
         used_styles.push_back(entry.box->style->border_style);
     }
@@ -172,7 +182,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                   : used[index].left;
         BorderStyle& edge_style = style_ref(used_styles[index], side);
         if (candidate_wins(width, style, 2, edge, edge_style, 2)) {
-            edge = width;
+            edge = collapsed_border_width(width);
             edge_style = style;
             Color& colored = (side == 0) ? used_colors[index].top
                            : (side == 1) ? used_colors[index].right
@@ -371,7 +381,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                     winning_origin = 2;
                 }
             }
-            max_width = std::max(max_width, winner);
+            max_width = std::max(max_width, collapsed_border_width(winner));
             for (const auto& [i, member_side] : members) {
                 relax(i, member_side, winner, winner_color, winning_style);
             }

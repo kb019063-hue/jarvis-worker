@@ -6144,9 +6144,12 @@ static TransformMatrix2D parse_transform_matrix(const std::string& str) {
 std::string StyleResolver::resolve_var_functions(
     const std::string& value,
     const std::unordered_map<std::string, std::string>& custom_props,
-    int depth
+    int depth, bool* invalid
 ) const {
-    if (depth > 12) return "";
+    if (depth > 12) {
+        if (invalid) *invalid = true;
+        return "";
+    }
     if (value.find("var(") == std::string::npos) return value;
 
     // Where each "(" closes, found in one pass. Looking for the end of every
@@ -6210,9 +6213,19 @@ std::string StyleResolver::resolve_var_functions(
 
         auto it = custom_props.find(var_name);
         if (it != custom_props.end()) {
-            result += resolve_var_functions(it->second, custom_props, depth + 1);
+            bool nested_invalid = false;
+            const std::string resolved = resolve_var_functions(it->second, custom_props, depth + 1,
+                                                               invalid ? &nested_invalid : nullptr);
+            if (nested_invalid && has_fallback) {
+                result += resolve_var_functions(trimmed(value, comma + 1, content_end), custom_props, depth + 1, invalid);
+            } else {
+                result += resolved;
+                if (invalid && nested_invalid) *invalid = true;
+            }
         } else if (has_fallback) {
-            result += resolve_var_functions(trimmed(value, comma + 1, content_end), custom_props, depth + 1);
+            result += resolve_var_functions(trimmed(value, comma + 1, content_end), custom_props, depth + 1, invalid);
+        } else if (invalid) {
+            *invalid = true;
         }
         pos = content_end + 1;
     }
@@ -7727,7 +7740,16 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
         std::string value = declaration->value;
         if (value.find("var(") != std::string::npos) {
-            value = resolve_var_functions(value, style.custom_properties);
+            const bool cell_padding = cell_hint &&
+                (prop == "padding" || prop == "padding-top" || prop == "padding-right" ||
+                 prop == "padding-bottom" || prop == "padding-left");
+            bool invalid = false;
+            value = resolve_var_functions(value, style.custom_properties, 0, cell_padding ? &invalid : nullptr);
+            // A winning declaration that is invalid at computed-value time
+            // does not reveal the lower-priority HTML hint. Padding is not
+            // inherited, so it instead takes its initial value, including for
+            // a missing variable embedded in a multi-value shorthand.
+            if (cell_padding && (invalid || css_trim_view(value).empty())) value = "initial";
         }
         apply_declaration(style, declaration->property, value);
     }

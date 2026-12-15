@@ -619,18 +619,19 @@ JsValue make_view_object(std::shared_ptr<TypedArrayData> data, JsObject* proto) 
     return JsValue::make_object(cell);
 }
 
+/// `ToIndex(value)` (§7.1.13), in this engine's sentence: a negative or
+/// too-large number is a RangeError, and a Symbol is the TypeError ToNumber
+/// gives it. `word` is what the sentence calls the number — an index, a
+/// length, a byteOffset — because one message for all three reads wrong on at
+/// least two of them. Defined below, with the DataView helpers.
+std::size_t to_index(const JsValue& value, const char* what, const char* word = "index");
+
 std::shared_ptr<TypedArrayData> require_view(const JsValue& value, const char* what) {
     auto data = view_of(value);
     if (!data) js_throw_type_error(std::string(what) + ": receiver is not a typed array");
     if (is_out_of_bounds(*data))
         js_throw_type_error(std::string(what) + ": the buffer was detached or resized out of bounds");
     return data;
-}
-
-double require_count(const JsValue& argument, const char* what) {
-    const double integer = to_integer_or_infinity(js_to_number(argument));
-    if (integer < 0) js_throw_type_error(std::string(what) + ": length must not be negative");
-    return integer;
 }
 
 /// The begin/end pair of a method whose first range argument is at `first`.
@@ -665,10 +666,10 @@ std::shared_ptr<TypedArrayData> make_view_data(std::shared_ptr<ArrayBufferData> 
     const std::size_t size = static_cast<std::size_t>(element_size(type));
     if (buffer->detached) js_throw_type_error(std::string(what) + ": the buffer was detached");
     if (byte_offset % size != 0)
-        js_throw_type_error(std::string(what) + ": the offset is not a multiple of the element size");
+        js_throw_range_error(std::string(what) + ": the byteOffset is not a multiple of the element size");
     const std::size_t available = buffer->bytes.size() > byte_offset ? buffer->bytes.size() - byte_offset : 0;
     if (buffer->bytes.size() < byte_offset || (!length_tracking && length > available / size))
-        js_throw_type_error(std::string(what) + ": the view is larger than the buffer");
+        js_throw_range_error(std::string(what) + ": the view is larger than the buffer");
     auto data = std::make_shared<TypedArrayData>();
     data->buffer = std::move(buffer);
     data->byte_offset = byte_offset;
@@ -745,38 +746,32 @@ JsValue construct_view(Args args, ElementType self_type) {
     }
     if (auto buffer = buffer_of(first)) {
         const std::size_t size = static_cast<std::size_t>(element_size(type));
-        const double offset_number = args.size() > 1 ? require_count(args[1], what) : 0;
-        if (std::isinf(offset_number) || offset_number > 9007199254740991.0)
-            js_throw_range_error(std::string(what) + ": the byteOffset is out of range");
-        const std::size_t offset = static_cast<std::size_t>(offset_number);
+        const std::size_t offset =
+            args.size() > 1 ? to_index(args[1], what, "byteOffset") : 0;
         const bool has_length = args.size() > 2 && !args[2].is_undefined();
-        std::size_t length = 0;
-        if (has_length) {
-            const double len_num = require_count(args[2], what);
-            if (std::isinf(len_num) || len_num > 9007199254740991.0)
-                js_throw_range_error(std::string(what) + ": the length is out of range");
-            length = static_cast<std::size_t>(len_num);
-        }
+        std::size_t length = has_length ? to_index(args[2], what, "length") : 0;
         if (buffer->detached)
             js_throw_type_error(std::string(what) + ": the buffer was detached");
         if (offset % size != 0)
-            js_throw_type_error(std::string(what) + ": the offset is not a multiple of the element size");
+            js_throw_range_error(std::string(what) + ": the byteOffset is not a multiple of the element size");
         bool length_tracking = false;
         if (!has_length) {
             if (buffer->resizable) {
                 if (buffer->bytes.size() < offset)
-                    js_throw_type_error(std::string(what) + ": the offset is past the end of the buffer");
+                    js_throw_range_error(std::string(what) + ": the byteOffset is past the end of the buffer");
                 length_tracking = true;
             } else {
-                if (buffer->bytes.size() < offset || (buffer->bytes.size() - offset) % size != 0)
-                    js_throw_type_error(std::string(what) +
-                                        ": the buffer length is not a multiple of the element size");
+                if (buffer->bytes.size() < offset)
+                    js_throw_range_error(std::string(what) + ": the byteOffset is past the end of the buffer");
+                if ((buffer->bytes.size() - offset) % size != 0)
+                    js_throw_range_error(std::string(what) +
+                                         ": the buffer length is not a multiple of the element size");
                 length = (buffer->bytes.size() - offset) / size;
             }
         } else {
             if (length > (std::numeric_limits<std::size_t>::max() - offset) / size ||
                 offset + length * size > buffer->bytes.size()) {
-                js_throw_type_error(std::string(what) + ": the view runs past the end of the buffer");
+                js_throw_range_error(std::string(what) + ": the view runs past the end of the buffer");
             }
         }
         // §23.2.5.1.3 step 6: AllocateTypedArray resolves NewTarget.prototype,
@@ -785,9 +780,11 @@ JsValue construct_view(Args args, ElementType self_type) {
         if (!has_length && !buffer->resizable) {
             if (buffer->detached)
                 js_throw_type_error(std::string(what) + ": the buffer was detached");
-            if (buffer->bytes.size() < offset || (buffer->bytes.size() - offset) % size != 0)
-                js_throw_type_error(std::string(what) +
-                                    ": the buffer length is not a multiple of the element size");
+            if (buffer->bytes.size() < offset)
+                js_throw_range_error(std::string(what) + ": the byteOffset is past the end of the buffer");
+            if ((buffer->bytes.size() - offset) % size != 0)
+                js_throw_range_error(std::string(what) +
+                                     ": the buffer length is not a multiple of the element size");
             length = (buffer->bytes.size() - offset) / size;
         }
         return finish(make_view_data(std::move(buffer), offset, length, length_tracking, type, what));
@@ -845,14 +842,13 @@ JsValue construct_view(Args args, ElementType self_type) {
         return finish(std::move(data));
     }
 
-    const double length_number = require_count(first, what);
+    const std::size_t length_number = to_index(first, what, "length");
     const std::size_t elem_size = static_cast<std::size_t>(element_size(type));
-    if (std::isinf(length_number) ||
-        length_number > static_cast<double>(kMaxArrayBufferByteLength / elem_size))
+    if (length_number > kMaxArrayBufferByteLength / elem_size)
         js_throw_range_error(std::string(what) + ": the length is too large");
     resolve_derived();
     auto data = std::make_shared<TypedArrayData>();
-    data->length = static_cast<std::size_t>(length_number);
+    data->length = length_number;
     data->type = type;
     data->buffer = make_fixed_buffer(data->length * elem_size);
     return finish(std::move(data));
@@ -1035,15 +1031,15 @@ std::shared_ptr<DataViewData> require_dataview(const JsValue& value, const char*
 
 /// ToIndex for an offset or byte length: NaN is 0, a negative or an infinite
 /// value is a RangeError, and the result is a whole number of bytes.
-std::size_t to_index(const JsValue& value, const char* what) {
+std::size_t to_index(const JsValue& value, const char* what, const char* word) {
     if (value.is_undefined()) return 0;
     const double number = js_to_number(value);
     if (std::isnan(number) || number == 0.0) return 0;
     const double integer = std::trunc(number);
     if (integer < 0)
-        js_throw_range_error(std::string(what) + ": the index must not be negative");
+        js_throw_range_error(std::string(what) + ": the " + word + " must not be negative");
     if (integer > 9007199254740991.0)
-        js_throw_range_error(std::string(what) + ": the index is out of range");
+        js_throw_range_error(std::string(what) + ": the " + word + " is out of range");
     return static_cast<std::size_t>(integer);
 }
 
@@ -1517,6 +1513,11 @@ JsValue typed_array_from_impl(Args args) {
         js_throw_type_error("TypedArray.from called on a value that is not a constructor");
 
     const JsValue& source = js_arg(args, 0);
+    // §23.2.2.1 step 3: `Let arrayLike be ! ToObject(items)`. `from(null)` and
+    // `from(undefined)` are a TypeError, and the engine read them as an
+    // array-like of length 0 and made an empty view (finding, Phase N).
+    if (source.is_nullish())
+        js_throw_type_error("TypedArray.from: the argument is null or undefined");
     const bool map = args.size() > 1 && !args[1].is_undefined();
     const JsValue mapper = map ? args[1] : JsValue::make_undefined();
     if (map && !mapper.is_function())

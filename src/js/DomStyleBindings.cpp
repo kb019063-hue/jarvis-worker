@@ -1319,6 +1319,22 @@ bool font_family_name(const std::string& component, std::string& out) {
             break;
         }
     }
+    // A lone hyphen, or a hyphen and then a digit, is no identifier: CSS
+    // Syntax 3 4.2 needs a name-start after a leading hyphen, so `'\-1'`
+    // and `'-'` keep their quotes where Chromium 158 writes `\-1` and `\-`
+    // back inside them (task 847). `'\-a'`, `'\--a'`, `'1A'` and `'_a'`
+    // are already right either way.
+    if (simple && decoded.front() == '-') {
+        if (decoded.size() == 1) {
+            simple = false;
+        } else {
+            const char c1 = decoded[1];
+            const bool name_start =
+                (c1 >= 'a' && c1 <= 'z') || (c1 >= 'A' && c1 <= 'Z') || c1 == '_' || c1 == '-' ||
+                static_cast<unsigned char>(c1) >= 0x80;
+            if (!name_start) simple = false;
+        }
+    }
     // The bare word would mean something else where it names a generic
     // family, a CSS-wide keyword or `default` (in any case of letters), or
     // where it is a dashed identifier: Chromium 158 keeps those quotes —

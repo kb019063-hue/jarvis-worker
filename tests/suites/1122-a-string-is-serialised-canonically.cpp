@@ -43,6 +43,10 @@ TEST(a_string_is_serialised_canonically) {
         eq('fam wide', read("font-family: 'inherit'"), 'font-family: "inherit";');
         eq('fam default', read("font-family: 'DEFAULT'"), 'font-family: "DEFAULT";');
         eq('fam dashed', read("font-family: '--a'"), 'font-family: "--a";');
+        // A lone hyphen, or a hyphen and then a digit, is no identifier
+        // (Chromium 158; Lander's second trial, 15 December).
+        eq('fam hyphen digit', read("font-family: '-1'"), 'font-family: "-1";');
+        eq('fam hyphen', read("font-family: '-'"), 'font-family: "-";');
         eq('font generic', read("font: 12px 'serif'"), 'font: 12px "serif";');
         eq('fam keyword', read('font-family: inherit'), 'font-family: inherit;');
         // The font shorthand takes the same rule for its families.

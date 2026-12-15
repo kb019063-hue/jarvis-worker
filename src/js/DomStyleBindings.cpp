@@ -181,6 +181,15 @@ const std::unordered_map<std::string, std::string>& webkit_aliases() {
         // one pages have written for years, and it is the same property as the
         // plain one -- read, written and read back as `background-clip`.
         {"-webkit-background-clip", "background-clip"},
+        // CSS Masking 1 §7.10 and the Compatibility Standard: `mask` has a
+        // `-webkit-` name, and both are one property -- Chromium 158 writes
+        // and serializes the plain name whatever was written, reads either
+        // name back, and `removeProperty('-webkit-mask')` takes the `mask`
+        // away with its longhands (task 1125, Phase 1134). The two longhands
+        // this engine has take the prefixed names the same way.
+        {"-webkit-mask", "mask"},
+        {"-webkit-mask-image", "mask-image"},
+        {"-webkit-mask-repeat", "mask-repeat"},
         {"-webkit-flex", "flex"},
         {"-webkit-flex-basis", "flex-basis"},
         {"-webkit-flex-direction", "flex-direction"},

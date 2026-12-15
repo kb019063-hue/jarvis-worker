@@ -30,9 +30,9 @@ names the host) and lost none; the rest stand on `main` as they stand with
   ancestor); `:host:has(.inner)` and `:host:has(*)` style the host in the browser
   and not here — a `:has()` beside a `:host` is a question about the tree this
   engine's host judgment does not ask, uncounted by the watch (as on `main`) and
-  left with the rest of the † set~~ — **done in Phase 1090**
-  ([phase](../phases/1090-host-context-and-host-has-follow-the-browser.md),
-  [finding](../findings/1090-a-host-question-names-the-host-through-its-wrappers.md)):
+  left with the rest of the † set~~ — **done in Phase 1133**
+  ([phase](../phases/1133-host-context-and-host-has-follow-the-browser.md),
+  [finding](../findings/1133-a-host-question-names-the-host-through-its-wrappers.md)):
   the parser takes `:host-context( <compound-selector> )` — one compound, no
   list, no combinator, no `:has()`, as the browser takes it — and the matcher
   asks it over the flat chain (the host itself, a light ancestor, a nested host
@@ -49,7 +49,7 @@ names the host) and lost none; the rest stand on `main` as they stand with
   `:is()` rows of task 1116, not this mend's). 2,695 answers mended over the
   watch's pages, the landing watch's send-back pages `hq`, `hq2`, `hh`/`hhd`
   and the neighbours, LOST 0 (suite
-  `1090-host-context-and-host-has-follow-the-browser.cpp`);
+  `1133-host-context-and-host-has-follow-the-browser.cpp`);
 - ~~`matches()` and `querySelector` throw `SyntaxError` where the browser
   answers: `el.matches(':host')` on the host is `false` from the document and
   `:not(:host)` matches the elements that are not hosts, inside a tree and

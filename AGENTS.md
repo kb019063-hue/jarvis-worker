@@ -976,7 +976,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`getComputedStyle` does not apply a `:host` rule to the host**~~ **Done in Phase 1018** ([phase](docs/phases/1018-getcomputedstyle-applies-a-host-rule-to-the-host.md), [finding](docs/findings/1018-the-host-rule-was-dropped-before-any-cascade-could-see-it.md), the row struck by [#1018](https://github.com/kb019063-hue/jarvis-worker/pull/1018)) ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
 | | | | |
-| ~~**The rest of the host cascade: `:host-context(…)` matches no host and `:host:has(…)` styles the host where this engine matches nothing**~~ **Done in Phase 1090** ([phase](docs/phases/1090-host-context-and-host-has-follow-the-browser.md), [finding](docs/findings/1090-a-host-question-names-the-host-through-its-wrappers.md)); **`&:host` in the tree's sheet drops the rule** — open ([task](docs/tasks/1018-the-rest-of-the-host-cascade.md)) | | | |
+| ~~**The rest of the host cascade: `:host-context(…)` matches no host and `:host:has(…)` styles the host where this engine matches nothing**~~ **Done in Phase 1133** ([phase](docs/phases/1133-host-context-and-host-has-follow-the-browser.md), [finding](docs/findings/1133-a-host-question-names-the-host-through-its-wrappers.md)); **`&:host` in the tree's sheet drops the rule** — open ([task](docs/tasks/1018-the-rest-of-the-host-cascade.md)) | | | |
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |

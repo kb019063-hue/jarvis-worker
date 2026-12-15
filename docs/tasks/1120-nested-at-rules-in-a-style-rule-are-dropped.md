@@ -24,24 +24,28 @@ declarations do not apply. Measured: `.p { width: 40px; height: 40px; @media
 (min-width: 1px) { .c { ... red } } }` paints no child, and `@media (min-width:
 1px) { background: blue }` nested in `.p` paints no blue.
 
-Not part of this task, found while testing: a custom property whose value holds
-braces, `--x: { a: b };`, ends the enclosing rule early in the layout parser. On a
-plain rule `.p { --x: { a: b }; width: 40px; height: 40px; background: blue }`
-paints nothing for `.p`, with or without nesting. The script-facing parser reads
-the same rule correctly, so `getComputedStyle` reports `width` 800px and a blue
-background where layout drew nothing: the two cascades disagree. It needs its own
-task and its own pull request.
+**Still open (separate task, not part of this pull request):** a custom property
+whose value holds braces, `--x: { a: b };`, ends the enclosing rule early in the
+layout parser. On a plain rule `.p { --x: { a: b }; width: 40px; height: 40px;
+background: blue }` paints nothing for `.p`, with or without nesting. The
+script-facing parser reads the same rule correctly, so `getComputedStyle` reports
+`width` 800px and a blue background where layout drew nothing: the two cascades
+disagree. Its fix belongs in layout's `parse_declaration` and gets its own task
+and pull request.
 
 ## Files
 
-- `src/css/CssParser.cpp`: `nested_rule_open_brace`, `matching_close_brace`,
-  `declaration_end` and `resolve_nested_selector_list` (free functions),
-  `CssParser::parse_rule_body`, and the stylesheet loop that emits a nested rule
-  after the rule that holds it.
+- `src/css/CssParser.cpp`: `nested_rule_open_brace` (skips white space and
+  comments before the `--` test), `matching_close_brace`, `declaration_end` and
+  `resolve_nested_selector_list` (free functions), `CssParser::parse_rule_body`,
+  and the stylesheet loop that emits a nested rule after the rule that holds it.
 - `include/litebird/css/CssParser.hpp`: the declarations of those functions.
 - `src/js/DomStyleBindings.cpp`: `split_nested_style_rules`, called by the CSSOM
-  parser, so `getComputedStyle` reads the same rules as layout.
-- `tests/suites/1089-nested-style-rule-applies-to-its-selector.cpp`: the suite.
+  parser, so `getComputedStyle` reads the same rules as layout. Its nested rules
+  go into `SheetRule::nested`, not into the sheet's `cssRules`; declarations after
+  the first nested rule go into `SheetRule::late_declarations`, not `style`. The
+  cascade reads both lists, and the nested rules, on their own selectors.
+- `tests/suites/1120-nested-style-rule-applies-to-its-selector.cpp`: the suite.
 
 ## Described in
 

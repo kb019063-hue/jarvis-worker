@@ -1900,9 +1900,22 @@ std::size_t skip_string_or_comment(std::string_view text, std::size_t i) {
 } // namespace
 
 std::size_t nested_rule_open_brace(std::string_view text, std::size_t from) {
-    if (from >= text.size()) return std::string_view::npos;
+    // White space and comments before the first token are not part of it.
+    std::size_t start = from;
+    while (start < text.size()) {
+        if (std::isspace(static_cast<unsigned char>(text[start]))) { ++start; continue; }
+        if (text[start] == '/' && start + 1 < text.size() && text[start + 1] == '*') {
+            const std::size_t end = text.find("*/", start + 2);
+            if (end == std::string_view::npos) return std::string_view::npos;
+            start = end + 2;
+            continue;
+        }
+        break;
+    }
+    if (start >= text.size()) return std::string_view::npos;
     // A custom property's value may hold braces: `--x: { a }` is a declaration.
-    if (text.compare(from, 2, "--") == 0) return std::string_view::npos;
+    if (text.compare(start, 2, "--") == 0) return std::string_view::npos;
+    from = start;
     int depth = 0;
     for (std::size_t i = from; i < text.size(); ++i) {
         const char c = text[i];

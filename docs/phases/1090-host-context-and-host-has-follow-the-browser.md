@@ -78,7 +78,7 @@ standing pages (host 23,630 answer lines, hde 12,361, hin 10,229, hde2 31,201):
 - the landing watch's send-back page `hq` (15,005 lines, 124 selectors ×
   three sheets × four dependent states): **main differs on 560, this head on
   185 — 375 mended, LOST 0**, its second `hq2` (23,049 lines, 134 selectors
-  new, six dependent states): **main 542 → this head 174 — 350 mended,
+  new, six dependent states): **main 524 → this head 174 — 350 mended,
   LOST 0**, its `hh` and `hhd` (309 and 127 lines, the nested-`:has()`
   question and its controls): **15 mended, LOST 18 and 23, all the
   forgiving-`:is()` rows that task 1116 holds**; and the watch's own neighbour

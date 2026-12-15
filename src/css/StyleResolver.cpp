@@ -1641,6 +1641,20 @@ SharedComputedStyle ComputedStylePool::intern(const ComputedStyle& style) {
     return created;
 }
 
+SharedComputedStyle ComputedStylePool::intern_generated(ComputedStyle&& style,
+                                                        std::vector<std::shared_ptr<ImageData>> images) {
+    // Not a bucket: two generated boxes with the same declarations have the same style and
+    // neither shares it, because the images are the deleter's and a shared style would carry
+    // one box's images to the other. Each is kept here for the pool's lifetime, so that no
+    // address `inherited_only` has remembered is freed while the pool can still be asked.
+    SharedComputedStyle created(
+        new ComputedStyle(std::move(style)),
+        GeneratedBackgroundDeleter{
+            std::make_shared<const std::vector<std::shared_ptr<ImageData>>>(std::move(images))});
+    m_generated.push_back(created);
+    return created;
+}
+
 SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle& parent, Display display) {
     const ComputedStyle* key = parent ? parent.get() : default_computed_style().get();
     if (display == Display::Inline) {
@@ -7322,14 +7336,17 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     cascade_order.insert(cascade_order.end(), important_author.begin(), important_author.end());
     cascade_order.insert(cascade_order.end(), important_inline.begin(), important_inline.end());
 
-    // Whether an author ever mentioned `direction`. The `dir` attribute hint
-    // below applies only when none did, so `direction: inherit` — which
-    // `apply_longhand` answers by keeping the value already copied from the
-    // parent, with no parent of its own to look up — still wins over the
+    // Whether an author ever mentioned `direction` or `unicode-bidi`. The `dir`
+    // attribute hint below applies only when none did, so `direction: inherit`
+    // — which `apply_longhand` answers by keeping the value already copied from
+    // the parent, with no parent of its own to look up — still wins over the
     // element's own attribute, as an author declaration should.
     bool direction_declared = false;
+    bool unicode_bidi_declared = false;
     for (const auto* declaration : cascade_order) {
-        if (declaration->property == "direction") { direction_declared = true; break; }
+        if (declaration->property == "direction") direction_declared = true;
+        else if (declaration->property == "unicode-bidi") unicode_bidi_declared = true;
+        if (direction_declared && unicode_bidi_declared) break;
     }
 
     // Custom properties first so font-size: var(--...) works, then font-size
@@ -7780,22 +7797,34 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     }
 
     // The `dir` attribute is a presentational hint: below every author
-    // declaration (the `direction_declared` guard — a declared `direction`,
-    // `inherit` included, wins over the element's own attribute), above plain
-    // inheritance (it beats the value copied from the parent). It is applied
-    // here, after the cascade, because `apply_longhand` has no parent to
-    // answer `inherit` with; the inheritance copy above already ran.
-    // `dir` is an HTML enumerated attribute: ASCII case-insensitive, and a
-    // value that is none of the three means no hint at all. `auto` resolves
-    // once, over the element's whole text (HTML §3.2.5's element-level first
-    // strong character), not per paragraph.
-    if (element && !element->is_foreign() && !direction_declared) {
+    // declaration (the `direction_declared` / `unicode_bidi_declared` guards
+    // — a declared `direction`, `inherit` included, wins over the element's
+    // own attribute), above plain inheritance (it beats the value copied from
+    // the parent). It is applied here, after the cascade, because
+    // `apply_longhand` has no parent to answer `inherit` with; the inheritance
+    // copy above already ran. `dir` is an HTML enumerated attribute: ASCII
+    // case-insensitive, and a value that is none of the three means no hint at
+    // all. `auto` resolves once, over the element's whole text (HTML §3.2.5's
+    // element-level first strong character), not per paragraph. Per HTML
+    // §15.3.5, any element with a valid `dir` attribute (other than `<bdo>`,
+    // whose UA rule keeps `bidi-override`) also isolates its content.
+    if (element && !element->is_foreign() && (!direction_declared || !unicode_bidi_declared)) {
         const std::string dir = element->get_attribute("dir");
-        if (ascii_iequals(dir, "ltr")) style.direction = Direction::Ltr;
-        else if (ascii_iequals(dir, "rtl")) style.direction = Direction::Rtl;
-        else if (ascii_iequals(dir, "auto")) {
-            const int level = bidi_paragraph_utf8(element->text_content(), -1).base_level;
-            style.direction = level == 1 ? Direction::Rtl : Direction::Ltr;
+        const bool is_ltr = ascii_iequals(dir, "ltr");
+        const bool is_rtl = !is_ltr && ascii_iequals(dir, "rtl");
+        const bool is_auto = !is_ltr && !is_rtl && ascii_iequals(dir, "auto");
+        if (is_ltr || is_rtl || is_auto) {
+            if (!direction_declared) {
+                if (is_ltr) style.direction = Direction::Ltr;
+                else if (is_rtl) style.direction = Direction::Rtl;
+                else {
+                    const int level = bidi_paragraph_utf8(element->text_content(), -1).base_level;
+                    style.direction = level == 1 ? Direction::Rtl : Direction::Ltr;
+                }
+            }
+            if (!unicode_bidi_declared && element->tag_name() != "bdo") {
+                style.unicode_bidi = UnicodeBidi::Isolate;
+            }
         }
     }
 

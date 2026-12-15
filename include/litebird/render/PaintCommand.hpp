@@ -124,6 +124,9 @@ struct DrawTextCommand {
     /// painter's `1.25 * font_size` ink-box convention in place, which is
     /// what a run without layout's line box behind it uses.
     float baseline_offset{-1.0f};
+    /// Inherited OpenType script context propagated from the inline formatting
+    /// context (`0` = none, `DFLT`, or a strong OpenType script tag).
+    uint32_t script_context{0};
 };
 
 struct DrawImageCommand {

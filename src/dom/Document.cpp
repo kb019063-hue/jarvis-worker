@@ -273,11 +273,17 @@ void Document::remove_doctype() {
 }
 
 std::shared_ptr<Document> Document::template_document() {
+    if (m_is_template_document) {
+        return std::static_pointer_cast<Document>(shared_from_this());
+    }
     if (!m_template_document) {
         m_template_document = std::make_shared<Document>();
-        m_template_document->set_quirks_mode(m_quirks_mode);
-        // An XML document's templates hold XML: names keep their case there too.
-        m_template_document->set_content_type(m_content_type);
+        m_template_document->m_is_template_document = true;
+        m_template_document->m_windowless = true;
+        // HTML §4.12.3: an HTML document's associated inert template document
+        // is an HTML document ("text/html") in no-quirks mode; every XML
+        // document's is an XML document ("application/xml").
+        m_template_document->set_content_type(m_is_html ? "text/html" : "application/xml");
     }
     return m_template_document;
 }

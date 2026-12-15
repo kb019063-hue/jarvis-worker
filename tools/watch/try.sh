@@ -35,6 +35,9 @@
 # An agent runs this as the landing session does, before it calls a pull
 # request finished: main's binary is `git worktree add /tmp/m origin/main`,
 # built once, as $WATCH_STATE/pm/litebird, and its own is TRY_LOT=build/litebird.
+# The browser needs nothing from the agent: with no /tmp/sandbox,
+# tools/watch/chrome.sh takes the checkout it stands in and puts the browser
+# into its build/reference (about a minute, once).
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 STATE="${WATCH_STATE:-/tmp/watch}"

@@ -134,9 +134,17 @@ Canonical post-push `make -j2 asan-suite
 SUITE=tests/suites/1139-both-contexts-return-line-dashes.cpp` passes alone,
 with no ASan/UBSan report (`build/1139/asan-suite.log`). LSan is disabled by
 the target; explicit collection/weak-owner assertions still pass. No
-sandbox-wide sanitizer unit/deep run is attempted. Strict broader PNG
-regression and exclusive fuzz are still running; this draft is not yet offered
-for landing.
+sandbox-wide sanitizer unit/deep run is attempted. Strict main/candidate RGBA
+comparison over **78+41 pages** has zero differences/errors at tolerance zero
+(`build/1139/{pixel-regression,body-regression}.log`).
+
+After the focused suite, `make -j2 asan-build` supplies the sanitizer engine
+for the exclusive `make fuzz` run. All seven lanes pass: 400 parser mutations,
+400 pipeline runs, 1927 XML inputs plus 600 mutations, 2400 media cases,
+5009 colour inputs, Brotli 53 valid/49 capped/6 invalid plus 2000 mutations,
+and network 57 curated plus 150 mutations with 4/4 planted controls caught.
+Zero findings/crashes; nothing heavy runs beside fuzzing (`build/1139/fuzz.log`).
+All acceptance is fresh on source `3fe1c8e`, not inherited from an earlier phase.
 
 ## Still open
 

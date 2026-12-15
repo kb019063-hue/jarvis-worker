@@ -4660,17 +4660,22 @@ void setup_text_metrics(Iface& I) {
     }
 }
 
-void install_canvas_text_metrics(Realm& realm, JsValue object,
-                                 const std::shared_ptr<CanvasRenderingContext2D>& context) {
-    object.set_property("measureText", make_function(realm, "measureText", 1,
-        [context](Realm& r, Args args) {
-            require_args(args, 1, "CanvasRenderingContext2D.measureText");
-            auto state = std::make_shared<TextMetricsState>();
-            // DOMString uses ECMAScript ToString: in particular, a Symbol is
-            // not converted to its descriptive spelling and instead throws.
-            state->values = context->measure_text(to_str(args[0]));
-            return r.make("TextMetrics", state);
-        }));
+JsValue canvas_measure_text(Realm& realm, Args args, const char* owner_slot,
+                            const char* interface_name) {
+    const JsValue receiver = JsValue::current_this();
+    auto context = receiver.canvas_context();
+    if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+    require_args(args, 1, "CanvasRenderingContext2D.measureText");
+    auto state = std::make_shared<TextMetricsState>();
+    // DOMString conversion runs only after the receiver and arity checks,
+    // and before measurement, so authored conversion may change text state.
+    state->values = context->measure_text(to_str(args[0]));
+    JsValue object = realm.make("TextMetrics", state);
+    // Like gradients, the snapshot belongs to the receiver's relevant realm,
+    // even when the operation was borrowed or the context's prototype changed.
+    if (const JsValue* prototype = slot(receiver, "textMetricsPrototype"))
+        object.property_cell()->prototype = prototype->property_cell();
+    return object;
 }
 
 // Defined after the offscreen state, so source recognition can use its native
@@ -4692,6 +4697,9 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
+    I.method("measureText", 1, [owner_slot, interface_name](Realm& r, Args args) {
+        return canvas_measure_text(r, args, owner_slot, interface_name);
+    });
     I.method("createPattern", 2, [owner_slot, interface_name](Realm& r, Args args) {
         return canvas_create_pattern(r, args, owner_slot, interface_name);
     });
@@ -4709,10 +4717,11 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
         "OffscreenCanvasRenderingContext2D" : "CanvasRenderingContext2D"));
     set_slot(context, offscreen ? "offscreen2dCanvas" : "html2dCanvas", canvas);
     set_slot(context, "canvasGradientPrototype", realm.ctor("CanvasGradient").get_property("prototype"));
+    set_slot(context, "textMetricsPrototype", realm.ctor("TextMetrics").get_property("prototype"));
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText"})
         context.property_cell()->properties.erase(name);
 }
 
@@ -4760,7 +4769,6 @@ void setup_canvas(Iface& I) {
                 backing->set_owner_element(el.shared_from_this());
                 JsValue object = backing->to_js_value(backing);
                 associate_canvas_2d(r, object, wrapper, false);
-                install_canvas_text_metrics(r, object, backing);
                 // ImageData needs a realm, so the three methods that speak it are
                 // added here rather than in Canvas2D.cpp.
                 install_image_data_methods(r, object, backing);
@@ -5047,7 +5055,6 @@ void setup_offscreen_canvas(Iface& I) {
             if (type == "2d") {
                 JsValue object = st.context->to_js_value(st.context);
                 associate_canvas_2d(r, object, JsValue::current_this(), true);
-                install_canvas_text_metrics(r, object, st.context);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
                 install_offscreen_canvas_save_restore(r, object);

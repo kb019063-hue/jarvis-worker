@@ -71,3 +71,8 @@ Chromium gives 24px, although the table's content floor is 28px in both.
 The multi-cell page has 174 differing readings, and the cascade page has six.
 The earlier percentage-width layout remains different as well: a quarter cell
 in a 300px, four-column table reads 77px instead of Chromium's 72.5px.
+
+On the merged main through `284f44a`, the corrected height control and cell
+suite pass, as do all 1,023 engine suites, the focused ASan suite, serial fuzz,
+conformance, WPT, both tree differentials and reftests. The Lander `cp` page
+still reads 935 mended, 0 lost against its exact `808034d` main baseline.

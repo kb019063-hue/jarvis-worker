@@ -17,13 +17,14 @@
 //
 // The oracle is Chromium 158.0.0, the install `make diff-selectors` uses
 // (`build/reference`), measured on 15 December 2026 at 800x600. Every
-// rectangle below is the browser's. Each of the 39 pages holds one host, a
-// 200x90 box at (6, 6) with seven words of transparent text; on every page
-// the head's picture is the browser's pixel for pixel (a pixel differs when
-// a channel differs by more than 24). `main` differs on 23 of them: 960
-// pixels where a 40x24 box is missing, 180 where a positioned box with text
-// in it is a run of its host's line, 1536 and 720 for the box with a border
-// and the box sized in percentages.
+// rectangle below is the browser's. Each of the 37 pages holds one host, a
+// 200x90 box at (6, 6) with seven words of transparent text, and one
+// generated box or none; on every page the head's picture is the browser's
+// pixel for pixel (a pixel differs when a channel differs by more than 24).
+// `main` differs on 24 of them: 960 pixels on 21, where a 40x24 box is
+// missing; 180 where a positioned box with text in it is a run of its host's
+// line; 1536 and 720 for the box with a border and the box sized in
+// percentages.
 //
 // Still open, and not asserted here: an out-of-flow generated box with no
 // offsets stands at its containing block's origin, where every absolutely

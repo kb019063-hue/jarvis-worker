@@ -52,3 +52,12 @@ loaded (`pld`: `main 41` -> `23`, `mended 18, LOST 0`).
 script runs (`pld`: 16 lines; setting `src` synchronously leaves
 `complete === false` on that turn, as `tests/canvas/1108-lander-pla.js`
 `ATONCE` checks, and transitions to `true` asynchronously once loaded).
+
+Also still open, found by the landing session on the page that tried
+#1118 (`tp`, note 7712811321 in #1118; wrong on `main` before it and
+with it alike): `host.appendChild(template.content)` leaves the content
+itself belonging to the page (`template.content.ownerDocument`: the
+page here, the template document in Chromium 158). Inserting a fragment
+adopts its children and not the fragment (DOM, "insert"), so what is put
+into that template afterwards belongs to the page here and is no longer
+inert.

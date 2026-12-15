@@ -428,6 +428,8 @@ rule is too wide, and the person is told so in those words.
 | 14 December | the same | a style rule whose `:not()` holds what is no selector is dropped from the sheet and still styles | `div:not(:bogus) { width: 7px }` and three like it on `main`: 7px; 1 line | `1116-a-rule-whose-not-holds-no-selector-still-styles` |
 | 14 December | #1106 `7fd182f`: a `::before` or `::after` box paints its background picture | a box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image`, `content-visibility: hidden` on its parent or a paused animation is painted as if the rule were not there | the same 50 cells with a real element in place of the generated box, on `main`: the same count of pixels in each of the 14; 9 cells lost, 5 farther | `1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture` |
 | 14 December | #1113 `8d5c9e9`: a table box's height is the greater of its `height` and what its rows need | a row with no cell takes the border spacing above and below it | `<table><tr></tr></table>` with no `height`, and the same with padding, a border and a spacing of 5px, on `main`: 4px (12, 12, 10, 10) where the browser has 0 (8, 8, 6, 0); 20 lines | `1124-a-table-row-with-no-cell-takes-the-border-spacing` |
+| 15 December | #1100 `ab25721`: the `mask` shorthand sets `mask-image` and `mask-repeat` | a `mask-image` that is no image is kept as it was written | after `style.maskImage = 'bogus'` on `main`: `style.maskImage` and the computed value read `bogus` where the browser keeps what was there; 5 lines | `1125-a-mask-image-that-is-no-image-is-kept` |
+| 15 December | the same | `-webkit-mask` is not known as the other name of `mask` | `style.webkitMask = …` on `main` sets nothing, and `removeProperty('-webkit-mask')` after a `mask` leaves the `mask` in `cssText`; 8 lines | `1125-webkit-mask-is-not-known-as-masks-other-name` |
 
 ## A loss of its own, written down
 
@@ -457,6 +459,11 @@ all four hold. The landing session measures them.
 3. **It went back for that loss once**, and came back with the reason:
    where the loss comes from, and what was tried to keep the gain
    without it. Nothing lands with a loss at its first trial.
+   A loss that the mend of such a return brings counts as gone back
+   for, when the pull request's own finding names it with its reason
+   at the head that lands (#1100 on 15 December: it went back for the
+   text its `mask` writes, mended that, and wrote down why the text is
+   what it is now, which costs 2 lines of another kind).
 4. **The loss is a row, in the watch that lands it**:
    `docs/tasks/W-a-few-words.md` in the watch's own pull request (#W),
    its title what the engine answers wrongly from then on, with every
@@ -475,6 +482,10 @@ too, open and closed, apart from the rows of `main`'s own faults.** The
 eight to one, and the three conditions beside it, are how the landing
 session took the person's three words; the person may set another
 measure.
+
+| since | the pull request | what it loses | the lines | the row |
+| :--- | :--- | :--- | :--- | :--- |
+| 15 December | #1100 `ab25721`: the `mask` shorthand sets `mask-image` and `mask-repeat` | a `mask` of more layers than its `mask-image` has is written to the attribute as the two longhands, and a copy made from that text reads `mask` as empty | 2 lost beside 5,583 mended, of 16,487 | `1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written` |
 
 ## The gate
 

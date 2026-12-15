@@ -860,7 +860,9 @@ was when the last watch ended.
 | | | | |
 | **A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear** ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
 | | | | |
-| **A `mask` shorthand does not set its longhands** ([task](docs/tasks/1005-mask-shorthand-does-not-set-its-longhands.md)) | | | |
+| ~~**A `mask` shorthand does not set its longhands**~~ **Done in Phase 1100** ([phase](docs/phases/1100-the-mask-shorthand-sets-its-longhands.md), [finding](docs/findings/1100-a-shorthands-text-is-only-what-reads-back.md)) ([task](docs/tasks/1005-mask-shorthand-does-not-set-its-longhands.md)) | | | |
+| | | | |
+| **The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset** ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
 | | | | |
 | **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |
@@ -1011,4 +1013,10 @@ was when the last watch ended.
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |
 | **A table row with no cell takes the border spacing above and below it** ([task](docs/tasks/1124-a-table-row-with-no-cell-takes-the-border-spacing.md)) | | | |
+| | | | |
+| **A `mask-image` that is no image is kept as it was written** ([task](docs/tasks/1125-a-mask-image-that-is-no-image-is-kept.md)) | | | |
+| | | | |
+| **`-webkit-mask` is not known as the other name of `mask`** ([task](docs/tasks/1125-webkit-mask-is-not-known-as-masks-other-name.md)) | | | |
+| | | | |
+| **A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty** ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
 | | | | |

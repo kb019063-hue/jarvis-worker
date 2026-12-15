@@ -1471,13 +1471,16 @@ bool normalize_filter(const std::string& value, std::string& out) {
 
 // --- mask ----------------------------------------------------------------
 // mask: none | <mask-layer># — layers separated by top-level commas; each
-// layer carries a <mask-reference> (an image function, a url, or `none`)
-// and zero or more components (position/size lengths, repeat and mode
-// keywords, the `/` separator).
+// layer carries a <mask-reference> (an image function, a url, or `none`) and
+// zero or more components (position/size lengths, repeat and mode keywords,
+// the `/` separator). A reference is not required: Chromium 158 takes
+// `mask: space` and reads it back as `space`, with `mask-image` the initial
+// `none` (Phase 1100, finding 1100), and a shorthand that writes its own
+// initial image is serialized that way -- `mask: none space` reads `space` --
+// so the whole form has to parse for its own read-back to be a value.
 bool normalize_mask_layer(const std::string& layer) {
     const std::vector<std::string> tokens = split_components(layer);
     if (tokens.empty()) return false;
-    bool saw_reference = false;
     for (const auto& raw : tokens) {
         const std::string token = ascii_lower(raw);
         if (token == "/") continue;
@@ -1485,7 +1488,6 @@ bool normalize_mask_layer(const std::string& layer) {
         if (split_function_token(raw, name, args)) {
             if (!is_image_function(name)) return false;
             if (trim(args).empty()) return false;
-            saw_reference = true;
             continue;
         }
         if (one_of(token, {"none", "luminance", "alpha", "match-source", "add", "subtract", "intersect", "exclude",
@@ -1493,13 +1495,12 @@ bool normalize_mask_layer(const std::string& layer) {
                            "local", "border-box", "padding-box", "content-box", "margin-box", "fill-box", "stroke-box",
                            "view-box", "no-clip", "border-area", "text", "center", "left", "right", "top", "bottom",
                            "x", "y", "auto", "cover", "contain"})) {
-            if (token == "none") saw_reference = true;
             continue;
         }
         if (is_length_percentage(raw)) continue;
         return false;
     }
-    return saw_reference;
+    return true;
 }
 
 bool normalize_mask(const std::string& value, std::string& out) {
@@ -3575,6 +3576,13 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"background",
          {"background-image", "background-position", "background-size", "background-repeat",
           "background-attachment", "background-origin", "background-clip", "background-color"}},
+        // CSS Masking 1 §7.10: `mask` covers eight longhands. Two of them are
+        // properties of this engine since Phase 1005 (`mask-image`, whose
+        // declared value a shorthand layer that does not write one leaves
+        // `initial`, and `mask-repeat`); the other six are not properties here
+        // yet, so the shorthand takes the grammar -- and refuses what the
+        // grammar refuses -- but writes only the two it has (Phase 1100).
+        {"mask", {"mask-image", "mask-repeat"}},
         {"place-items", {"align-items", "justify-items"}},
     };
     return s_table;
@@ -4099,6 +4107,224 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         return true;
     }
 
+    if (name == "mask") {
+        // CSS Masking 1 §7.10: a comma-separated list of layers, and each
+        // layer is `[ <mask-reference> || <position> [ / <bg-size> ]? ||
+        // <repeat-style> || <geometry-box> || [ <geometry-box> | no-clip ] ||
+        // <compositing-operator> || <masking-mode> ]`, every component at most
+        // once and in any order. The layer's image is what `mask-image` holds
+        // and its repeat what `mask-repeat` holds; the rest this engine has no
+        // property for, so it is checked and not kept -- `mask: luminance
+        // url(a.png)` reads back `url("a.png")` here and `url("a.png")
+        // luminance` in Chromium 158 (task 1100).
+        //
+        // What a layer has to be is Chromium 158's answer, measured: a layer
+        // of a position alone is a layer (`mask: 0` reads `0px center`), a
+        // layer of a size alone is not (`mask: cover` is no declaration), an
+        // image is one at most (`mask: url(a.png) url(b.png)` is none), and
+        // `cover`/`contain` pair with nothing (`mask: none center / cover
+        // contain` is none). A value refused here is refused whole: writing
+        // one longhand and not the other is what made `computed mask-repeat`
+        // `""` where the browser and main answer `repeat`.
+        const auto layers = split_top_level_commas(value);
+        if (layers.empty()) return false;
+
+        auto repeat_word = [](const std::string& pl) {
+            return pl == "repeat" || pl == "repeat-x" || pl == "repeat-y" ||
+                   pl == "no-repeat" || pl == "space" || pl == "round";
+        };
+        auto box_word = [](const std::string& pl) {
+            return pl == "border-box" || pl == "padding-box" || pl == "content-box" ||
+                   pl == "margin-box" || pl == "fill-box" || pl == "stroke-box" || pl == "view-box";
+        };
+        auto edge_word = [](const std::string& pl) {
+            return pl == "left" || pl == "right" || pl == "top" || pl == "bottom" || pl == "center";
+        };
+        auto side_word = [](const std::string& pl) {
+            return pl == "left" || pl == "right" || pl == "top" || pl == "bottom";
+        };
+        auto length_word = [](const std::string& raw) {
+            std::string norm;
+            return normalize_length(raw, norm) || is_length_percentage(raw);
+        };
+        auto position_ok = [&](const std::vector<std::string>& words) {
+            if (words.empty() || words.size() > 4) return false;
+            if (words.size() == 1) return edge_word(words[0]) || length_word(words[0]);
+            if (words.size() == 2) {
+                auto horizontal = [](const std::string& w) { return w == "left" || w == "right"; };
+                auto vertical = [](const std::string& w) { return w == "top" || w == "bottom"; };
+                if (!edge_word(words[0]) && !length_word(words[0])) return false;
+                if (!edge_word(words[1]) && !length_word(words[1])) return false;
+                if (horizontal(words[0]) && horizontal(words[1])) return false;
+                if (vertical(words[0]) && vertical(words[1])) return false;
+                return true;
+            }
+            // Three or four: an edge and its offset, then another edge and its
+            // offset -- `left 10px top 20px`, and `left 10px top`.
+            if (!side_word(words[0]) || !length_word(words[1])) return false;
+            if (!side_word(words[2])) return false;
+            if (words.size() == 3) return true;
+            return length_word(words[3]);
+        };
+        auto size_ok = [&](const std::vector<std::string>& words) {
+            if (words.empty() || words.size() > 2) return false;
+            auto keyword = [](const std::string& w) { return w == "cover" || w == "contain"; };
+            if (words.size() == 1) return keyword(words[0]) || words[0] == "auto" || length_word(words[0]);
+            if (keyword(words[0]) || keyword(words[1])) return false;
+            return (words[0] == "auto" || length_word(words[0])) &&
+                   (words[1] == "auto" || length_word(words[1]));
+        };
+
+        std::vector<std::string> images, repeats;
+        for (const auto& layer : layers) {
+            const std::string one = trim(layer);
+            if (one.empty()) return false;
+            // A slash need not be written with spaces around it: Chromium 158
+            // reads `mask: none 0/0` as `0px center / 0px auto`. A `/` inside
+            // a function or a string (`url(data:image/png;base64,...)`) is not
+            // one of these slashes.
+            std::vector<std::string> parts;
+            for (const auto& part : split_components(one)) {
+                std::size_t start = 0;
+                int depth = 0;
+                char quote = 0;
+                for (std::size_t i = 0; i <= part.size(); ++i) {
+                    const char ch = i < part.size() ? part[i] : '/';
+                    if (quote) {
+                        if (ch == quote && (i == 0 || part[i - 1] != '\\')) quote = 0;
+                        continue;
+                    }
+                    if (ch == '"' || ch == '\'') { quote = ch; continue; }
+                    if (ch == '(') { ++depth; continue; }
+                    if (ch == ')') { --depth; continue; }
+                    if (ch == '/' && depth == 0) {
+                        const std::string piece = trim(part.substr(start, i - start));
+                        if (!piece.empty()) parts.push_back(piece);
+                        if (i < part.size()) parts.push_back("/");
+                        start = i + 1;
+                    }
+                }
+            }
+            if (parts.empty()) return false;
+            std::string image, repeat;
+            bool seen_image = false, seen_position = false, seen_composite = false, seen_mode = false;
+            bool seen_no_clip = false, seen_slash = false, after_slash = false, after_size = false;
+            bool repeat_pair = false, last_was_repeat = false;
+            int boxes = 0;
+            std::vector<std::string> position_words, size_words, repeat_words;
+            for (const auto& part : parts) {
+                if (part == "/") {
+                    if (seen_slash || position_words.empty()) return false;
+                    seen_slash = after_slash = true;
+                    last_was_repeat = false;
+                    continue;
+                }
+                const std::string pl = ascii_lower(part);
+                if (after_slash) {
+                    if (pl == "cover" || pl == "contain" || pl == "auto" || length_word(part)) {
+                        size_words.push_back(pl == "cover" || pl == "contain" || pl == "auto"
+                                                 ? pl
+                                                 : canonicalize_css_value("background-size", part));
+                        last_was_repeat = false;
+                        continue;
+                    }
+                    if (size_words.empty()) return false;
+                    // The size is written: what follows it is a component.
+                    after_slash = false;
+                    after_size = true;
+                }
+                if (!seen_image) {
+                    std::string fn, args;
+                    if (pl == "none") {
+                        image = "none";
+                        seen_image = true;
+                        last_was_repeat = false;
+                        continue;
+                    }
+                    // `url()` with nothing in it is a reference all the same:
+                    // Chromium 158 keeps it as `url("")`. A gradient with no
+                    // arguments is none.
+                    if (split_function_token(part, fn, args) && is_image_function(ascii_lower(fn)) &&
+                        (ascii_lower(fn) == "url" || !trim(args).empty())) {
+                        image = canonicalize_css_value("mask-image", part);
+                        seen_image = true;
+                        last_was_repeat = false;
+                        continue;
+                    }
+                }
+                if (repeat_word(pl)) {
+                    // One `<repeat-style>`: one keyword, or two written side by
+                    // side (`repeat no-repeat`), and `repeat-x` stands alone.
+                    if (repeat_pair || repeat_words.size() >= 2) return false;
+                    if (repeat_words.size() == 1 && !last_was_repeat) return false;
+                    if (repeat_words.size() == 1 && (repeat_words[0] == "repeat-x" || repeat_words[0] == "repeat-y")) {
+                        return false;
+                    }
+                    repeat_words.push_back(pl);
+                    if (repeat_words.size() == 2) repeat_pair = true;
+                    last_was_repeat = true;
+                    continue;
+                }
+                if (box_word(pl)) {
+                    if (++boxes > 2) return false;
+                    last_was_repeat = false;
+                    continue;
+                }
+                if (pl == "no-clip") {
+                    if (seen_no_clip || boxes == 2) return false;
+                    seen_no_clip = true;
+                    last_was_repeat = false;
+                    continue;
+                }
+                if (pl == "add" || pl == "subtract" || pl == "intersect" || pl == "exclude") {
+                    if (seen_composite) return false;
+                    seen_composite = true;
+                    last_was_repeat = false;
+                    continue;
+                }
+                if (pl == "luminance" || pl == "alpha" || pl == "match-source") {
+                    if (seen_mode) return false;
+                    seen_mode = true;
+                    last_was_repeat = false;
+                    continue;
+                }
+                if (edge_word(pl) || length_word(part)) {
+                    if (seen_position || after_size) return false;
+                    position_words.push_back(edge_word(pl) ? pl : canonicalize_css_value("background-position", part));
+                    last_was_repeat = false;
+                    continue;
+                }
+                return false;
+            }
+            // A layer may end with its size (`mask: none center / contain`,
+            // which Chromium 158 keeps); a slash with nothing after it is no
+            // layer at all (`mask: none /`).
+            if (seen_slash && size_words.empty()) return false;
+            if (!position_words.empty() && !position_ok(position_words)) return false;
+            if (!size_words.empty() && !size_ok(size_words)) return false;
+            if (repeat_words.size() == 2) {
+                std::string folded;
+                if (!normalize_value("mask-repeat", repeat_words[0] + " " + repeat_words[1], folded, false, true)) {
+                    return false;
+                }
+                repeat = folded;
+            } else if (repeat_words.size() == 1) {
+                repeat = repeat_words[0];
+            }
+            // A layer that writes no image takes the initial one, `none`, and
+            // written as the keyword rather than `initial` so that the
+            // shorthand's read-back expands to the longhands it came from.
+            images.push_back(seen_image ? image : "none");
+            repeats.push_back(repeat.empty() ? "repeat" : repeat);
+        }
+        std::string image_list, repeat_list;
+        if (!normalize_value("mask-image", join_strings(images, ", "), image_list, false, true)) return false;
+        if (!normalize_value("mask-repeat", join_strings(repeats, ", "), repeat_list, false, true)) return false;
+        out.emplace_back("mask-image", image_list);
+        out.emplace_back("mask-repeat", repeat_list);
+        return true;
+    }
+
     if (name == "background") {
         if (has_unquoted_comma(value)) return false;
         std::string img = "none", pos = "0% 0%", size = "auto", rep = "repeat", att = "scroll";
@@ -4277,7 +4503,16 @@ public:
         return std::string();
     }
 
-    static std::string serialize_inline(const InlineShorthandDef& def, const Block& block) {
+    // `for_text` is the text of the style attribute, which is read again: it
+    // may only be written when reading it back gives the same longhands
+    // (Phase 1100, finding 1100). A *read* of the shorthand is looser where
+    // two lists are the same layers, a list shorter than the layer count
+    // being padded with its initial value -- Chromium 158 reads `mask: none,
+    // none` written beside `mask-image: none` as `none, none` while it
+    // computes `none`, and this engine keeps the computed value right by
+    // writing the two longhands and not the shorthand.
+    static std::string serialize_inline(const InlineShorthandDef& def, const Block& block,
+                                        bool for_text = false) {
         std::vector<std::string> values;
         values.reserve(def.longhands.size());
         bool first_imp = false;
@@ -4503,6 +4738,69 @@ public:
             }
             return out;
         }
+        if (name == "mask") {
+            // CSS Masking 1 §7.10 reads a layer back as the components it
+            // writes, and a layer with none to write is `none`: `mask: none`
+            // and `mask: none repeat` both read `none`, `mask: none space`
+            // reads `space` (the image is the initial one), `mask: repeat`
+            // reads `none`, and `mask: none, space` reads `none, space`.
+            const auto images = split_top_level_commas(values[0]);
+            const auto repeats = split_top_level_commas(values[1]);
+            // A layer for each image and one for each repeat: `mask-image:
+            // none` beside `mask-repeat: repeat, repeat` is two layers and
+            // reads `none, none`, which is the browser's answer too.
+            const std::size_t count = std::max<std::size_t>({1, images.size(), repeats.size()});
+            std::vector<std::string> layers;
+            for (std::size_t i = 0; i < count; ++i) {
+                std::string layer;
+                // The shorter list is padded with its initial value and not
+                // cycled: `mask: none` with `mask-image: none, none` reads
+                // `none, none`, while `mask-repeat: round` with two images
+                // reads `round, none` (Chromium 158, measured) -- the second
+                // layer's repeat is the initial one and is not written.
+                const std::string image = i < images.size() ? trim(images[i]) : std::string("none");
+                if (image != "none" && image != "initial" && !image.empty()) layer += image;
+                const std::string repeat = i < repeats.size() ? trim(repeats[i]) : std::string("repeat");
+                if (!repeat.empty() && repeat != "repeat") {
+                    if (!layer.empty()) layer += ' ';
+                    layer += repeat;
+                }
+                layers.push_back(layer.empty() ? "none" : layer);
+            }
+            if (layers.empty()) return "none";
+            const std::string text = join_strings(layers, ", ");
+            // A read-back is text that is written again, and this engine reads
+            // what it wrote: `mask-image: none; mask-repeat: inherit` is no
+            // `mask` at all, and writing it as one would lose the image. So the
+            // text is taken apart again, and one that does not give the two
+            // longhands back is no `mask` -- the longhands are written instead.
+            std::vector<std::pair<std::string, std::string>> back;
+            // The two lists are compared as the layers they stand for: a list
+            // shorter than the layer count is padded with its initial value,
+            // so `mask-image: none` beside `mask-repeat: repeat, repeat` is
+            // the text `none, none` and comes back that way (Chromium 158
+            // reads it so as well). A longhand no layer can hold -- `inherit`,
+            // a var() -- makes the expansion fail, and then there is no
+            // shorthand to write at all.
+            auto padded = [&](const std::string& list, const char* initially) {
+                const auto items = split_top_level_commas(list);
+                std::string out;
+                for (std::size_t i = 0; i < count; ++i) {
+                    if (i) out += ", ";
+                    out += i < items.size() ? trim(items[i]) : initially;
+                }
+                return out;
+            };
+            auto same = [&](const std::string& written, const std::string& value, const char* initially) {
+                if (for_text) return written == value;
+                return padded(written, initially) == padded(value, initially);
+            };
+            if (!expand_inline_shorthand(def, text, back) || back.size() != def.longhands.size() ||
+                !same(back[0].second, values[0], "none") || !same(back[1].second, values[1], "repeat")) {
+                return std::string();
+            }
+            return text;
+        }
         if (name == "place-items") {
             // The shortest form that reads back: one value when both axes agree.
             return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
@@ -4522,6 +4820,14 @@ public:
                     // `serialize_inline` gives it (`font: menu` beside
                     // `font-family: monospace !important` reads `""`).
                     return pending->value;
+                }
+                if (name == "mask") {
+                    // Not written, or a longhand of it taken away: the answer
+                    // is no shorthand (`""`), as Chromium 158's is.
+                    if (!find(name)) return std::string();
+                    for (const auto& longhand : def->longhands) {
+                        if (!find(longhand)) return std::string();
+                    }
                 }
                 return serialize_inline(*def, *this);
             }
@@ -4722,8 +5028,14 @@ public:
     // Stores a declaration. False when the value is not one the property
     // accepts, in which case nothing changes.
     bool set(const std::string& name, const std::string& text, bool important, bool inline_mode = false) {
-        if (inline_mode) {
-            if (const InlineShorthandDef* def = find_inline_shorthand(name)) {
+        // `mask` is this engine's shorthand of its two mask longhands
+        // everywhere, not only in the style object: the cascade takes it apart
+        // as well, so a computed `mask` is the two longhands' and not the text
+        // as it was written (`mask: 0` must not read back `0` -- Phase 1100,
+        // the return of 13 December).
+        if (const InlineShorthandDef* def = find_inline_shorthand(name);
+            def && (inline_mode || name == "mask")) {
+            {
                 const std::string trimmed = trim(text);
                 if (trimmed.empty()) return false;
                 if (ascii_lower(trimmed).find("var(") != std::string::npos) {
@@ -4741,13 +5053,26 @@ public:
                     return other != nullptr && std::any_of(other->longhands.begin(), other->longhands.end(),
                                                            [&](const std::string& lh) { return inline_covers(*def, lh); });
                 }), entries.end());
-                for (const auto& [lh, val] : expanded) store(lh, val, important, false);
+                // In the style object the longhands are the author's own
+                // declaration and are listed; in the cascade they stand for
+                // the shorthand and are implicit, as `background`'s are, so
+                // that the shorthand's own text is what the sheet writes and
+                // a later `mask-image` of the same declaration set replaces
+                // this one rather than being erased beside it.
+                for (const auto& [lh, val] : expanded) store(lh, val, important, !inline_mode);
                 // `columns` leaves a marker under its own name: a shorthand is
                 // assembled from its longhands only when it was *written*, and not
                 // when the reader set the two longhands one at a time, where both
                 // references answer `''` and leave the longhands listed (Phase 981).
                 // The marker is implicit, so it is never listed itself.
                 if (name == "columns") store(name, std::string(), important, true);
+                // `mask` reads back and is written in `cssText` only when it
+                // was written: two of its longhands set one at a time by hand
+                // are two declarations, and Chromium 158 writes them so --
+                // `mask-image: linear-gradient(red, blue); mask-repeat: round;`
+                // (the landing session's return of 14 December). The mark is
+                // implicit, so it is never listed itself.
+                if (name == "mask") store(name, std::string(), important, true);
                 // A system font keeps its value under its own name: the
                 // nineteen longhands answer "" where the references answer "",
                 // and `font` reads back as the keyword (Phase 1032).
@@ -4837,10 +5162,13 @@ public:
         }
         if (inline_mode) {
             // A longhand written on its own no longer stands for the inline
-            // shorthand that covered it.
+            // shorthand that covered it -- but `mask`'s mark is not a value and
+            // stays: a `mask: none, none` whose `mask-image` is then written
+            // still reads `mask` as the list it was, `none, none`, as Chromium
+            // 158's does (Phase 1100).
             entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
                 const InlineShorthandDef* def = find_inline_shorthand(e.name);
-                return def != nullptr && inline_covers(*def, name);
+                return def != nullptr && def->name != "mask" && inline_covers(*def, name);
             }), entries.end());
         }
         store(name, value, important, covered);
@@ -4983,12 +5311,22 @@ public:
                 bool collapsed = false;
                 for (const auto& def : inline_shorthands()) {
                     if (!inline_covers(def, entry.name)) continue;
+                    if (def.name == "mask") {
+                        // Only a `mask` that was written stands for its two
+                        // longhands (see the mark `set` leaves).
+                        if (!find("mask")) continue;
+                        bool whole = true;
+                        for (const auto& longhand : def.longhands) {
+                            if (!find(longhand)) { whole = false; break; }
+                        }
+                        if (!whole) continue;
+                    }
                     bool already = false;
                     for (const auto& lh : def.longhands) {
                         if (emitted.count(lh)) { already = true; break; }
                     }
                     if (already) continue;
-                    const std::string serialized = serialize_inline(def, *this);
+                    const std::string serialized = serialize_inline(def, *this, /*for_text=*/true);
                     if (serialized.empty()) continue;
                     write(def.name, serialized, entry.important);
                     for (const auto& lh : def.longhands) emitted.insert(lh);
@@ -6939,7 +7277,7 @@ const char* initial_value(const std::string& property) {
         {"list-style-position", "outside"}, {"list-style-type", "disc"}, {"margin-block-end", "0px"},
         {"margin-block-start", "0px"}, {"margin-bottom", "0px"}, {"margin-inline-end", "0px"},
         {"margin-inline-start", "0px"}, {"margin-left", "0px"}, {"margin-right", "0px"},
-        {"margin-top", "0px"}, {"mask-repeat", "repeat"}, {"max-height", "none"},
+        {"margin-top", "0px"}, {"mask-image", "none"}, {"mask-repeat", "repeat"}, {"max-height", "none"},
         {"max-width", "none"}, {"min-height", "auto"}, {"min-width", "auto"}, {"mix-blend-mode", "normal"},
         {"object-fit", "fill"}, {"object-position", "50% 50%"}, {"opacity", "1"}, {"order", "0"}, {"orphans", "2"},
         {"outline-color", "currentcolor"}, {"outline-offset", "0px"}, {"outline-style", "none"},
@@ -11575,6 +11913,21 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         float used = 0.0f;
         if (used_content_size(realm, element, block, name == "width", used)) return px_text(used);
         return computed;
+    }
+    // `mask` is put together from the computed values of its longhands, the
+    // same text the style object writes and Chromium 158's computed value is:
+    // `none` when both are initial, `space` for `mask-repeat: space`.
+    if (name == "mask") {
+        const InlineShorthandDef* def = find_inline_shorthand("mask");
+        if (!def) return std::string();
+        Block parts;
+        // The marker the style object keeps only where the shorthand was
+        // written; a computed value is the longhands', whether it was or not.
+        parts.store(name, std::string(), false, true);
+        for (const auto& longhand : def->longhands) {
+            parts.store(longhand, computed_longhand(realm, element, block, longhand, depth + 1), false, false);
+        }
+        return parts.get(name, /*inline_mode=*/true);
     }
     if (const Shorthand* shorthand = find_shorthand(name)) {
         if (shorthand->kind == ShorthandKind::Background) {

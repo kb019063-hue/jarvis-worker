@@ -14,7 +14,10 @@ This is also applied to HTML cells outside a table and does not give an SVG
 cell or an arbitrary `display: table-cell` the HTML hint. Table-cell
 intrinsic requirements account for border-box sizing and content floors.
 Collapsed borders retain fractional half-edges in layout and DOM geometry,
-while the perimeter painter still draws the whole border.
+while the perimeter painter still draws the whole border. After the first
+landing trial, a winning padding declaration whose variable is missing now
+uses the initial padding rather than exposing the lower-priority hint, and a
+positive collapsed border is rounded to whole CSS pixels before it is halved.
 
 ## Verification
 
@@ -42,6 +45,18 @@ and separate borders: 666 mended and zero lost. Generate each page in a build
 directory, put the baseline binary in `$WATCH_STATE/pm/litebird`, and run
 `WATCH_STATE=... TRY_LOT=... tools/watch/try.sh DIRECTORY/cells` (or `cascade`
 or `neighbours`); each reading is graded separately.
+
+Lander's first trial of head `1d51bec` found 26 losses: 22 from an
+unresolved variable and four from fractional collapsed borders. The follow-up
+suite covers both, including a table border, a cell border, a side-only
+variable, and explicit fallbacks. The landing session's 2,590-reading `cp`
+page, compared against that returned head, mends 81 readings with no losses.
+On Lander's exact main `808034d` and its merge with the corrected head, the
+same page has 935 mended and zero lost (main differs on 1,840 of 2,590
+readings; the merge on 905). `tools/computed/1112-table-cell-return-probe.py` exercises 630 cases of
+padding variables, author rules, inline declarations, `cellpadding`, and
+fractional cell/table borders: 5,041 readings, 477 mended, none lost against
+that same head. The original three generator pages lose nothing on the follow-up.
 
 ## Still open
 

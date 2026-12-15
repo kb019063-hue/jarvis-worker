@@ -1791,6 +1791,18 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         p {
             margin: 8px 0;
         }
+        /* HTML §Rendering: a list has the margins of a block and its indent is
+           its padding, so `<ul><li>` is indented as a browser draws it, not two
+           bare lines at the page's edge (Phase 1130). */
+        ul, ol {
+            margin: 16px 0;
+            padding-left: 40px;
+        }
+        /* HTML §Rendering: a list inside a list has no vertical margin. */
+        ul ul, ul ol, ol ul, ol ol {
+            margin-top: 0;
+            margin-bottom: 0;
+        }
         dialog p {
             margin: 16px 0;
         }

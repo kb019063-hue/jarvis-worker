@@ -27,12 +27,14 @@
 // percentages.
 //
 // Still open, and not asserted here: an out-of-flow generated box with no
-// offsets stands at its containing block's origin, where every absolutely
-// positioned element stands in this engine -- a real element beside it does
+// offsets in a host that has text stands at the host's content origin, where
+// every absolutely positioned box with no offsets inside an inline
+// formatting context stands in this engine -- a real element beside it does
 // the same, and a generated box with `display: block` did so on `main` too;
 // a generated box on an inline host is a block box inside an inline box,
 // which this engine lays out at no size.
-// (docs/tasks/1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md)
+// (docs/tasks/873-an-absolutely-positioned-box-among-text.md,
+// docs/tasks/990-a-float-inside-an-inline-box-is-not-laid-out.md)
 TEST(a_generated_box_with_no_text_that_is_floated_or_positioned_has_a_box) {
     using namespace litebird;
 

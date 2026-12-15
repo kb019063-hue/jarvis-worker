@@ -156,9 +156,9 @@ On the head this pull request ends on:
   3000 of 3000 round trips;
 - `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py --base
   origin/main`, `make check-numbers` and `python3 tools/ci/check_rows.py`:
-  0 failures each.
-
-ASAN
+  0 failures each;
+- `make -j2 asan-suite SUITE=tests/suites/1129-a-generated-box-with-no-text-that-is-floated-or-positioned-has-a-box.cpp`:
+  the suite passes in the sanitizer build.
 
 ## What is still open
 

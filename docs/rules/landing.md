@@ -430,6 +430,7 @@ rule is too wide, and the person is told so in those words.
 | 14 December | #1113 `8d5c9e9`: a table box's height is the greater of its `height` and what its rows need | a row with no cell takes the border spacing above and below it | `<table><tr></tr></table>` with no `height`, and the same with padding, a border and a spacing of 5px, on `main`: 4px (12, 12, 10, 10) where the browser has 0 (8, 8, 6, 0); 20 lines | `1124-a-table-row-with-no-cell-takes-the-border-spacing` |
 | 15 December | #1100 `ab25721`: the `mask` shorthand sets `mask-image` and `mask-repeat` | a `mask-image` that is no image is kept as it was written | after `style.maskImage = 'bogus'` on `main`: `style.maskImage` and the computed value read `bogus` where the browser keeps what was there; 5 lines | `1125-a-mask-image-that-is-no-image-is-kept` |
 | 15 December | the same | `-webkit-mask` is not known as the other name of `mask` | `style.webkitMask = …` on `main` sets nothing, and `removeProperty('-webkit-mask')` after a `mask` leaves the `mask` in `cssText`; 8 lines | `1125-webkit-mask-is-not-known-as-masks-other-name` |
+| 15 December | #1133 `5db9e67`: a `:has()` behind `:is()`, `:where()` or `:not()` in a `:has()` is no selector | `:is()` and `:where()` do not forgive an argument that is no selector (the row of #1007, no new one) | each lost selector with `:bogus` in place of the nested `:has(span)`, on `main`: `SyntaxError`, no rule, where the browser keeps the rest; 23 lines | `1116-is-and-where-do-not-forgive` |
 
 ## A loss of its own, written down
 

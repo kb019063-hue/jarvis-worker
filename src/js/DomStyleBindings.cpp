@@ -12078,6 +12078,10 @@ void setup_style_declaration(Iface& I) {
     I.accessor("cssText",
         [](Realm&) {
             StyleState& state = this_style();
+            // CSSOM's computed declaration serializes to the empty string,
+            // independently of the live values it exposes through properties.
+            // Inline and rule declarations still serialize their own block.
+            if (state.computed) return str("");
             state.load();
             return str(state.block_text());
         },

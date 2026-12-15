@@ -27,8 +27,8 @@ An independent Chromium158 probe established that these arrays belong to the
 **receiver context's relevant realm**, not the operation's realm, in both
 borrowing directions. A hidden traced intrinsic Array prototype edge on each
 context supplies that identity after public prototype mutation or native realm
-shutdown. TypeErrors still use the called operation's realm. There is no new
-native Realm/Window/context capture on the operation or result. DOM association
+shutdown. TypeErrors still use the called operation's realm. No owning native
+Realm/Window/context capture is added by the operation or result. DOM association
 erases only the bridge's old own dash reader, alongside already-shared members;
 renderer-only consumers keep their old bridge. No renderer file, setter,
 sequence conversion, dash offset, stroke algorithm or other context operation
@@ -130,9 +130,13 @@ claimed as a canvas backend. Fresh-sandbox dependencies are installed under
 ignored build directories. Logs: `build/1139/gate-TARGET.log` and
 `build/1139/jsdom-{main,candidate}.log`.
 
-Canonical post-push focused sanitizer is running alone; strict broader PNG
-regression and exclusive fuzz still follow. This draft is not yet offered for
-landing.
+Canonical post-push `make -j2 asan-suite
+SUITE=tests/suites/1139-both-contexts-return-line-dashes.cpp` passes alone,
+with no ASan/UBSan report (`build/1139/asan-suite.log`). LSan is disabled by
+the target; explicit collection/weak-owner assertions still pass. No
+sandbox-wide sanitizer unit/deep run is attempted. Strict broader PNG
+regression and exclusive fuzz are still running; this draft is not yet offered
+for landing.
 
 ## Still open
 

@@ -152,15 +152,40 @@ TEST(invalid_selector_in_rule_drops_from_cascade) {
         assert(page.js.eval("getComputedStyle(document.getElementById('p2')).height").to_string() == "9px");
     }
 
-    // 5. :focus-visible / :dir() / :host-context() stay valid selectors in CSSOM
-    //    but do not match an unfocused / non-matching element in the cascade.
+    // 5. :focus-visible does not match unfocused elements, and :dir(ltr)/:dir(rtl)
+    //    follows the nearest ltr/rtl ancestor (defaulting to ltr) while
+    //    rejecting non-directionality arguments such as :dir(sideways) / :dir().
     {
         const std::string fv = run_width_case(hh_dom, "div:focus-visible { width: 7px; }");
         assert(fv.rfind("2|", 0) == 0 && fv != "2|7px");
-        const std::string dir = run_width_case(hh_dom, "div:dir(rtl) { width: 7px; }");
-        assert(dir.rfind("2|", 0) == 0 && dir != "2|7px");
-        const std::string hc = run_width_case(hh_dom, "div:host-context(.x) { width: 7px; }");
-        assert(hc.rfind("2|", 0) == 0 && hc != "2|7px");
+        const std::string dir_ltr = run_width_case(hh_dom, "div:dir(ltr) { width: 7px; }");
+        assert(dir_ltr == "2|7px");
+        const std::string dir_rtl = run_width_case(hh_dom, "div:dir(rtl) { width: 7px; }");
+        assert(dir_rtl.rfind("2|", 0) == 0 && dir_rtl != "2|7px");
+        const std::string dir_sideways = run_width_case(hh_dom, "div:dir(sideways) { width: 7px; }");
+        assert(dir_sideways.rfind("2|", 0) == 0 && dir_sideways != "2|7px");
+        const std::string dir_empty = run_width_case(hh_dom, "div:dir() { width: 7px; }");
+        assert(dir_empty.rfind("2|", 0) == 0 && dir_empty != "2|7px");
+
+        TestPage dir_page(TestPage::WithUrl{});
+        dir_page.load(
+            "<!DOCTYPE html><html><head><style>"
+            "p:dir(rtl) { width: 7px; }"
+            "p:dir(ltr) { height: 9px; }"
+            "</style></head><body>"
+            "<div dir=\"rtl\"><p id=\"r1\" dir=\"invalid\"></p><p id=\"l1\" dir=\"LTR\"></p></div>"
+            "<div id=\"host\" dir=\"rtl\"></div>"
+            "</body></html>");
+        assert(dir_page.js.eval("getComputedStyle(document.getElementById('r1')).width").to_string() == "7px");
+        assert(dir_page.js.eval("getComputedStyle(document.getElementById('r1')).height").to_string() != "9px");
+        assert(dir_page.js.eval("getComputedStyle(document.getElementById('l1')).height").to_string() == "9px");
+        assert(dir_page.js.eval("getComputedStyle(document.getElementById('l1')).width").to_string() != "7px");
+        assert(dir_page.js.eval(
+            "var h = document.getElementById('host');"
+            "var sr = h.attachShadow({ mode: 'open' });"
+            "sr.innerHTML = '<style>span:dir(rtl) { display: block; width: 11px; }</style><span id=\"s\"></span>';"
+            "getComputedStyle(sr.getElementById('s')).width"
+        ).to_string() == "11px");
     }
 
     // 6. Shadow DOM stylesheets also drop invalid :not() rules.

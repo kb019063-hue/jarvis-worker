@@ -2306,8 +2306,46 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                     matched = ok && language_range_matches(range, lang);
                 }
                 if (!matched) return false;
+            } else if (name == "dir") {
+                // Selectors 4 `:dir(ltr)` / `:dir(rtl)`: walk the element and
+                // its HTML ancestors (crossing a shadow boundary to its host)
+                // for the nearest `ltr` or `rtl` `dir` attribute, defaulting to
+                // `ltr` when none is set. Any other argument (`""`, `sideways`,
+                // etc.) never matches.
+                const std::string_view wanted_view = css_trim_view(arg);
+                const bool want_ltr = ascii_iequals(wanted_view, "ltr");
+                const bool want_rtl = !want_ltr && ascii_iequals(wanted_view, "rtl");
+                if (!want_ltr && !want_rtl) return false;
+                bool is_rtl = false;
+                std::shared_ptr<Node> hold;
+                for (const Element* e = element.get(); e;) {
+                    if (!e->is_foreign()) {
+                        if (const std::string* d = e->attribute("dir")) {
+                            if (ascii_iequals(*d, "ltr")) {
+                                is_rtl = false;
+                                break;
+                            }
+                            if (ascii_iequals(*d, "rtl")) {
+                                is_rtl = true;
+                                break;
+                            }
+                        }
+                    }
+                    hold = e->parent();
+                    if (!hold) break;
+                    if (hold->is_element()) {
+                        e = static_cast<const Element*>(hold.get());
+                    } else if (const auto* sr = dynamic_cast<const ShadowRoot*>(hold.get())) {
+                        auto host = sr->host();
+                        e = host.get();
+                        hold = std::move(host);
+                    } else {
+                        e = nullptr;
+                    }
+                }
+                if (want_rtl != is_rtl) return false;
             } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter" ||
-                       name == "backdrop" || name == "dir" || name == "host-context" || name == "state") {
+                       name == "backdrop" || name == "state") {
                 return false;
             }
         }

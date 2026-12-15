@@ -6569,7 +6569,20 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     // by the rules that name this pseudo-element.
     style.display = Display::Inline;
     style.content.clear();
-    return cascade_pseudo_element(element, which, std::move(style), /*with_user_agent_sheet=*/false);
+    ComputedStyle pseudo = cascade_pseudo_element(element, which, std::move(style), /*with_user_agent_sheet=*/false);
+    // CSS 2.1 §9.7 (`position`) and §9.5.1 (`float`), CSS Display 3 §2.7: an
+    // out-of-flow or floated box is **blockified**, and `inline` computes to
+    // `block`. `resolve_style` does that for an element once its cascade is
+    // over; a generated box's cascade ends here, so it is done here. Without
+    // it a `::before` or `::after` with `position: absolute` or `float` stayed
+    // `inline`, and an inline box with no text in it is not generated outside
+    // a flex or grid container: such a box had none at all
+    // (docs/tasks/1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md).
+    if ((pseudo.is_out_of_flow() || pseudo.is_floated()) &&
+        (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock)) {
+        pseudo.display = Display::Block;
+    }
+    return pseudo;
 }
 
 ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& element) const {

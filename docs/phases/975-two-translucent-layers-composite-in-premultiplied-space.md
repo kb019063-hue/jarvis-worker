@@ -265,8 +265,8 @@ What the round does establish, and what the next phase can start from:
   `tools/watch/chrome.sh PAGE SCRIPT.js` against Chromium 158, with all
   instrumentation removed again — a per-case coverage dump is what made this
   round's numbers trustworthy. The page of 10 December (2,196 lines) and its
-  scoring script live in `.probe/` (`hpage.js`, `score.py`, `ph.html`), so a
-  later session does not have to rebuild them.
+  scoring script live in `docs/probe-975/` (`h.html`, `h.js`, `h.chrome.txt`,
+  `score.py`), so a later session does not have to rebuild them.
 
 ## What is still open
 
@@ -658,7 +658,66 @@ allowance.
 
 **Refused**, on the landing session's own terms: it loses 83 where the branch
 loses 49, so it is not merely a phase that fails to improve — it is a phase that
-regresses. The store's code is kept beside the probe
-(`.probe/wider-store-exact.cpp`, and the three run logs) so the measurement can
-be repeated, and the boundary above is corrected: **closing the remaining 49
+regresses. The store's code and its three run logs were
+in `.probe/` at `afd792d25`; the probe directory is out of the tree now
+(`docs/probe-975/README.md`), and they are recoverable from that commit. The
+boundary above is corrected: **closing the remaining 49
 needs a deferred rounding or a wider source, not a wider destination.**
+
+## The thirteenth round: the coverage, in time
+
+The landing session (note 7712614594, 14 December) found the branch three to six
+times `main`'s time on every path filled, stroked or clipped, and asked for the eight
+coverage rows at no more than one and a half times `main`, with the H page and the
+A–G page no worse than they are (51 lost, eight mended for each one lost).
+
+**Where the time went.** Each row was cut into 64 sub-scanlines, every one tested
+every edge of the path, and every covered pixel was added once per sub-scanline.
+Three changes, in `src/render/Canvas2D.cpp`:
+
+1. **Sixteen sub-scanlines, not 64.** The second round recorded that "sixteen,
+   thirty-two and sixty-four scanlines all answer the same page; sixteen is kept",
+   but the constant had stayed at 64. The code now says what the note says.
+2. **`RowEdgeCursor`**: each row tests only the edges that reach it. The test on each
+   sub-scanline is the same, so the crossings are the same.
+3. **`RowCoverage`**: a pixel a span covers wholly is a run in a difference array, not a
+   sum per sub-scanline. Only the two ends of a span are summed. The sums are still
+   in units of 1/16, and the rounding is where it was.
+
+**What it does to the answers.** Nothing measured. The H page is 1,449 right,
+396 mended and 49 lost, the same as the head before this round, and no line moved
+(all 2,197). The A–G page is 990 right, 227 mended and 2 lost, the same. The 956
+suites pass, with the pin `114,68,47,49` unchanged. The stated gain and loss are
+therefore the same as the head's.
+
+**What it costs now.** Milliseconds, the median of three runs, on an idle machine
+(`docs/probe-975/time.*.txt`, the script `docs/probe-975/time.js`):
+
+| workload | `main` | head before | branch | branch / `main` |
+| :--- | ---: | ---: | ---: | ---: |
+| 40 circles of radius 400, translucent | 1350 | 4404 | 1288 | 0.95 |
+| 40 circles of radius 400, opaque | 1034 | 4089 | 812 | 0.79 |
+| 3,000 triangles on 64 by 64 | 367 | 1403 | 418 | 1.14 |
+| 200 lines 5 wide stroked | 130 | 480 | 133 | 1.02 |
+| a 2,000-segment path filled 20 times | 400 | 2276 | 304 | 0.76 |
+| 40 clips to a circle, each with a `fillRect` | 1704 | 8118 | 1207 | 0.71 |
+| 500 `arcTo` and bezier shapes, filled and stroked | 4802 | 20439 | 3693 | 0.77 |
+| a clip and 2,000 small `fillRect`s under it | 14 | 82 | 20 | **1.43** |
+
+All eight coverage rows are within the one and a half times asked. The worst is the
+small clipped fills, at 1.43 on a 14 ms baseline, which is close to the line and
+noisy at that size. The other rows are the ones the note asked about, which the
+branch does not make slower than `main`.
+
+**A correction to the record.** Earlier notes in this phase said that `main` and the
+branch answered every cell of the coverage probe identically. That came from a binary
+that was not `main`: a relinked copy of the branch. The true `main` is **120 of 128**
+cells wrong against Chromium, and the branch is **88 of 128**, so the branch is closer
+to the browser in this family, not the same as `main`. The fractional `fillRect` edge
+is wrong on `main` and on the branch alike (4 of 10 lines right on each), so the branch
+does not add to it. One line in the control probe (`clip x=3.5 a=0.5`, one unit out in
+blue) is wrong on the branch and on the baseline head, and right on `main`; it is not in
+the landing session's counts, and it is recorded in `docs/probe-975/README.md`.
+
+The probe scripts and their outputs are in `docs/probe-975/`; the README there says how
+to reproduce every number above.

@@ -124,3 +124,13 @@ string but separators as a parse error (an argument that never closes is
 the same), a backslash-newline inside the quotes is the string's line
 continuation and produces nothing, and a quoted name in `tech()` — the
 grammar's values are identifiers — is an error too; the source skips whole.
+
+The container got its own door: the table's tag names the format. A CFF2
+body placed in a table called `CFF ` was being read as a face —
+`parse_cff` handed a first byte of 2 straight to `parse_cff2` — where
+Chromium's sanitizer and `main` refuse it (a `CFF ` table is CFF 1, first
+byte 1, and nothing else) and the `src` list falls through. The
+hand-off is gone: `parse_cff` refuses a first byte that is not 1, and
+`load_memory`'s `CFF2`-table call is the only road to `parse_cff2`. The
+suite retags the curve face's table directory in place and grades the
+fallthrough against the TrueType source.

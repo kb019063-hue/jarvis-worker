@@ -5624,12 +5624,16 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
     m_cff_lsubrs = CffIndex{};
     const std::size_t end = static_cast<std::size_t>(offset) + length;
     if (length < 4 || end > m_data.size()) return false;
-    // A CFF 2 table is its own format: a 5-byte header, a whitelisted Top
-    // DICT, no Name/String/Charset INDEXes, 32-bit INDEX counts, and an
-    // ItemVariationStore behind the blend operators. It shares the charstring
-    // interpreter, the FDSelect/FDArray machinery and the run-to-end probe
-    // with the CID-keyed CFF above, so it parses in its own function.
-    if (m_data[offset] == 2) return parse_cff2(offset, length);
+    // A `CFF ` table is CFF 1: the first byte is the major version and only 1
+    // is this format. A CFF2 body does not live here -- it lives in a table
+    // called `CFF2`, which load_memory routes to parse_cff2 -- and a CFF2
+    // body under the `CFF ` tag refuses, as the browser's sanitizer does:
+    // the tag names the format, the body does not get re-read as its sister
+    // (the re-trial's `fd` send-back: Chromium and main take the next source,
+    // a first byte of 2 here had the face parsed as CFF2 all the same). It
+    // shares the charstring interpreter, the FDSelect/FDArray machinery and
+    // the run-to-end probe with the CID-keyed CFF above, so CFF2 parses in
+    // its own function.
     if (m_data[offset] != 1) return false;
     const std::size_t header_size = m_data[offset + 2];
     if (header_size < 4 || offset + header_size > end) return false;

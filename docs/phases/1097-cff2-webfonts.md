@@ -177,7 +177,13 @@ suite list by its file) proves, against the same fixtures:
   token (`format('true' 'type')`) is a parse error that spoils the source
   — the parser had been reading the second token into the same argument —
   and a backslash-newline inside the quotes is the string's line
-  continuation, which produces nothing and keeps it.
+  continuation, which produces nothing and keeps it. The trial of the
+  merged head turned to the container: the tag of the charstring table
+  names the format, so `parse_cff` no longer hands a first byte of 2 to
+  `parse_cff2` — a CFF2 body under the `CFF ` tag refuses, as Chromium's
+  sanitizer and `main` refuse it, and the `src` list falls through to the
+  next source; a CFF2 body lives in the table called `CFF2`, which is the
+  only call `load_memory` routes there.
 
 ## Files
 

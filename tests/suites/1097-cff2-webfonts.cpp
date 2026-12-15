@@ -231,6 +231,27 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
         const std::string cff2_url = data_url(read("tests/font/1097-cff2-curve.otf"), "font/opentype");
         const std::string ahem_url = data_url(read("tests/font/652-ahem-decoded.ttf"), "font/ttf");
         const std::string broken = "data:font/opentype,broken";
+        // The trial's `fd` page: the table's tag names the format, so a CFF2
+        // body in a table called `CFF ` refuses (parse_cff takes a first byte
+        // of 1 only; the CFF2 body's own table is `CFF2`) and the list falls
+        // through to the TrueType source, where Chromium and main land too.
+        std::size_t retag_hits = 0;
+        auto retag_cff = [&](const std::vector<uint8_t>& font) {
+            std::vector<uint8_t> out = font;
+            const std::size_t n = static_cast<std::size_t>((out[4] << 8) | out[5]);
+            std::size_t hits = 0;
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t at = 12 + 16 * i;
+                if (out[at] == 'C' && out[at + 1] == 'F' && out[at + 2] == 'F' && out[at + 3] == '2') {
+                    out[at + 3] = ' ';
+                    ++hits;
+                }
+            }
+            retag_hits = hits;
+            return out;
+        };
+        const std::string retagged_url = data_url(retag_cff(read("tests/font/1097-cff2-curve.otf")), "font/opentype");
+        require(retag_hits == 1, __LINE__);
         auto doc = HtmlParser::parse(std::string("<style>") +
             "@font-face{font-family:EmptyS;src:url('" + cff2_url + "') format(''),url('" + ahem_url + "') format('truetype')}" +
             "@font-face{font-family:EmptyD;src:url('" + cff2_url + "') format(\"\"),url('" + ahem_url + "') format('truetype')}" +
@@ -254,11 +275,12 @@ TEST(cff2_variable_webfonts_reach_the_glyph_pipeline) {
             "@font-face{font-family:Sniff;src:url('" + cff2_url + "')}" +
             "@font-face{font-family:Known;src:url('" + cff2_url + "') format('opentype')}" +
             "@font-face{font-family:NothingUsable;src:url('" + cff2_url + "') format(''),url('" + broken + "') format('embedded-opentype')}" +
+            "@font-face{font-family:RetagS;src:url('" + retagged_url + "'),url('" + ahem_url + "') format('truetype')}" +
             "</style><div>IOS</div>");
         auto resolver = DocumentStyles::build_resolver(*doc, nullptr, 300, 100);
         for (const char* family : {"EmptyS", "EmptyD", "SpaceS", "SpaceD", "Bare",
                                    "SpaceQuoteS", "TwiceS", "TechS", "TechClipS",
-                                   "JoinS", "TechBrokenS"}) {
+                                   "JoinS", "TechBrokenS", "RetagS"}) {
             require(fr.family_id_for(family) != FontRenderer::kDefaultFamily, __LINE__);
             require(std::fabs(fr.measure_text("IOS", 16, 400, family) - 48.0f) < 0.01f, __LINE__);
         }

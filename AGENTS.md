@@ -1022,3 +1022,5 @@ was when the last watch ended.
 | | | | |
 | **Fifteen pseudo-classes the script matcher does not know** ([task](docs/tasks/1140-fifteen-pseudo-classes-the-script-matcher-does-not-know.md)) | | | |
 | | | | |
+| **The layout applies no logical margin or padding** ([task](docs/tasks/1140-the-layout-applies-no-logical-margin-or-padding.md)) | | | |
+| | | | |

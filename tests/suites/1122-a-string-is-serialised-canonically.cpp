@@ -35,6 +35,15 @@ TEST(a_string_is_serialised_canonically) {
            'font-family: "A B", "C D", serif;');
         eq('fam nonascii', read("font-family: 'Mémoire', serif"),
            'font-family: Mémoire, serif;');
+        // The bare word would mean something else where it names a generic
+        // family, a CSS-wide keyword or `default`, or is a dashed
+        // identifier: the quotes stay (Chromium 158).
+        eq('fam generic', read('font-family: "sans-serif"'), 'font-family: "sans-serif";');
+        eq('fam generic sq', read("font-family: 'serif'"), 'font-family: "serif";');
+        eq('fam wide', read("font-family: 'inherit'"), 'font-family: "inherit";');
+        eq('fam default', read("font-family: 'DEFAULT'"), 'font-family: "DEFAULT";');
+        eq('fam dashed', read("font-family: '--a'"), 'font-family: "--a";');
+        eq('font generic', read("font: 12px 'serif'"), 'font: 12px "serif";');
         eq('fam keyword', read('font-family: inherit'), 'font-family: inherit;');
         // The font shorthand takes the same rule for its families.
         eq('font sq', read("font: 12px 'Arial', sans-serif"), 'font: 12px Arial, sans-serif;');
@@ -74,11 +83,22 @@ TEST(a_string_is_serialised_canonically) {
            'color: red; background: blue;');
         eq('nl fam', read('font-family: "a' + '\n' + 'b"'), '');
         eq('nl custom', read('--x: "a' + '\n' + 'b"'), '');
+        // The declaration is bad up to the next `;` outside a string, and
+        // the list goes on after it — unless the `;` itself is swallowed
+        // by a string the recovery opens.
+        eq('nl to semicolon', read('content: "a' + '\n' + 'b; color: red'), 'color: red;');
+        eq('nl segment', read('content: "a' + '\n' + '" "; color: red'), 'color: red;');
+        eq('nl keeps width', read('color: red; content: "a' + '\n' + 'b; width: 1px'),
+           'color: red; width: 1px;');
+        eq('nl swallows', read('content: "a' + '\n' + 'b"; color: red'), '');
         // An EOF-closed string keeps its trailing whitespace; a plain or
         // backslash-ended one has none to keep.
         eq('eof space', read('content: "x '), 'content: "x ";');
         eq('eof plain', read('content: "x'), 'content: "x";');
         eq('eof bs', read('content: "x\\'), 'content: "x";');
+        // A custom property keeps its text and is trimmed: the whitespace
+        // an EOF-closed string holds is content for `content`, not here.
+        eq('custom eof space', read('--x: "x '), '--x: "x;');
         // A custom property and a var() keep their contents as written.
         eq('custom sq', read("--x: 'a'"), "--x: 'a';");
         eq('custom esc', read('--x: "a" \\22 b'), '--x: "a" \\22 b;');

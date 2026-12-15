@@ -1319,6 +1319,24 @@ bool font_family_name(const std::string& component, std::string& out) {
             break;
         }
     }
+    // The bare word would mean something else where it names a generic
+    // family, a CSS-wide keyword or `default` (in any case of letters), or
+    // where it is a dashed identifier: Chromium 158 keeps those quotes —
+    // `font-family: "sans-serif"` reads back `"sans-serif"`, not the
+    // generic one (task 847). `emoji`, `fangsong` and the `ui-` names are
+    // written bare; they are not in this set.
+    if (simple) {
+        const std::string lower = ascii_lower(decoded);
+        for (const char* reserved : {"serif", "sans-serif", "monospace", "cursive", "fantasy",
+                                     "system-ui", "math", "inherit", "initial", "unset",
+                                     "revert", "revert-layer", "default"}) {
+            if (lower == reserved) {
+                simple = false;
+                break;
+            }
+        }
+        if (simple && decoded.rfind("--", 0) == 0) simple = false;
+    }
     out = prefix + (simple ? decoded : canonical) + suffix;
     return true;
 }
@@ -2258,7 +2276,10 @@ std::string trim_declaration_value(const std::string& text);
 // substitution, which has no new CSS input boundary.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out,
                    bool inline_mode = false, bool at_declaration_eof = false) {
-    const std::string value = trim_declaration_value(text);
+    // A custom property keeps its text and is trimmed: the whitespace an
+    // EOF-closed string holds is content for `content` (`"x ` reads back
+    // `"x "`), but `--x: "x ` reads back `"x` (Chromium 158, task 847).
+    const std::string value = is_custom_property(property) ? trim(text) : trim_declaration_value(text);
     // CSS Variables 1 §2: any token sequence is a custom property's value,
     // including none — `--x: ` is the declaration the references write back
     // as `--x: ;` (Phase 888, finding 888; finding 847's cause 7). The empty
@@ -5600,7 +5621,9 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // CSS Syntax 3 §4.3.8 makes `\63 olor` the property `color`, and a
             // custom property's `--\78 ` the property `--x` (Phase 944).
             declaration.name = css_decode_escapes(trim(current.substr(0, colon)));
-            declaration.value = trim_declaration_value(current.substr(colon + 1));
+            declaration.value = is_custom_property(declaration.name)
+                                   ? trim(current.substr(colon + 1))
+                                   : trim_declaration_value(current.substr(colon + 1));
             const std::string source = text.substr(segment_start, segment_end - segment_start);
             const auto source_colon = raw_declaration_colon(source);
             const std::string raw_value = source_colon == std::string::npos ? std::string() : source.substr(source_colon + 1);
@@ -5684,14 +5707,14 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
         if (quote) {
-            // A raw newline ends the string token (CSS Syntax 3 §4.3.4) and
-            // the declaration with it: the close quote never comes, the rest
-            // of the list is read into the runaway string, and both
-            // references drop this declaration and every one after it —
-            // `content: "a<LF>b"; color: red` answers an empty `cssText`,
-            // `color: red; content: "a<LF>b"` answers `color: red;`
-            // (Chromium 158 and jsdom 31, task 847). An escaped newline is
-            // a line continuation and stays inside the string.
+            // A raw newline ends the string token (CSS Syntax 3 §4.3.4)
+            // and makes the declaration a bad string: it is invalid up to
+            // the next `;` outside a string, and the list goes on after
+            // that `;` — `content: "a<LF>b; color: red` holds one
+            // declaration, `color: red`, and `content: "a<LF>b"; color:
+            // red` holds none, because the `"` after `b` opens a string
+            // that swallows the `;` (Chromium 158, task 847). An escaped
+            // newline is a line continuation and stays inside the string.
             if (c == '\\' && i + 1 < text.size()) {
                 current += c;
                 current += text[++i];
@@ -5702,7 +5725,55 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 quote = 0;
                 continue;
             }
-            if (c == '\n' || c == '\r' || c == '\f') return out;
+            if (c == '\n' || c == '\r' || c == '\f') {
+                if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
+                current.clear();
+                quote = 0;   // the newline closed the string, as a bad string
+                unmatched = false;
+                stray_brace = false;
+                // Recovery: to the next `;` at the depth the declaration
+                // left the list at, with the strings of the rest read as
+                // the tokenizer reads them. `open` carries the depth.
+                while (i + 1 < text.size()) {
+                    const char r = text[++i];
+                    if (quote) {
+                        if (r == '\\' && i + 1 < text.size()) {
+                            ++i;
+                            continue;
+                        }
+                        if (r == quote) quote = 0;
+                        continue;
+                    }
+                    if (r == '"' || r == '\'') {
+                        quote = r;
+                        continue;
+                    }
+                    if (r == '\\' && i + 1 < text.size()) {
+                        ++i;
+                        continue;
+                    }
+                    if (r == '(' || (block_shield && (r == '[' || r == '{'))) {
+                        open.push_back(r);
+                        continue;
+                    }
+                    if (r == ')' || (block_shield && (r == ']' || r == '}'))) {
+                        if (!open.empty() &&
+                            ((r == ')' && open.back() == '(') ||
+                             (r == ']' && open.back() == '[') ||
+                             (r == '}' && open.back() == '{'))) {
+                            open.pop_back();
+                        }
+                        continue;
+                    }
+                    if (r == ';' && open.empty()) break;
+                }
+                const bool found = i < text.size() && text[i] == ';';
+                quote = 0;
+                open.clear();
+                segment_start = found ? i + 1 : text.size();
+                if (!found) break;
+                continue;
+            }
             current += c;
             continue;
         }

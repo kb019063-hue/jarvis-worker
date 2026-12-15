@@ -30,6 +30,20 @@ ContainerPrelude parse_container_prelude(std::string_view prelude);
 class CssParser {
 public:
     static StyleSheet parse(std::string_view css);
+    /// Whether a `@supports` condition holds — the answer the cascade that
+    /// paints asks when the sheet is parsed, `CSS.supports` asks directly,
+    /// and (since Phase 1007) the cascade behind `getComputedStyle` asks
+    /// without re-parsing the sheet. The condition is a fact of the engine,
+    /// so every caller gets the same answer. A condition that is not
+    /// well-formed does not hold.
+    static bool supports_condition_holds(std::string_view cond);
+    /// Whether a `@supports` condition is well-formed at all — the grammar
+    /// CSS Conditional Rules 3 gives it, which both references ask before
+    /// they ask whether it holds: a malformed condition makes the whole
+    /// at-rule invalid, and an invalid at-rule is not in the sheet. This is
+    /// the half `supports_condition_holds` answers no to for free; the CSSOM
+    /// needs it on its own to decide whether the block exists.
+    static bool supports_condition_valid(std::string_view cond);
 
 private:
     explicit CssParser(std::string_view css);

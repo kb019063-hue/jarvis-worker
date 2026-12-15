@@ -189,11 +189,14 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     struct WrapKey {
         UnicodeBidi bidi;
         Direction dir;
-        bool operator==(const WrapKey& o) const { return bidi == o.bidi && dir == o.dir; }
+        const LayoutBox* owner{nullptr};
+        bool operator==(const WrapKey& o) const {
+            return bidi == o.bidi && dir == o.dir && owner == o.owner;
+        }
     };
     std::vector<WrapKey> open_wraps;
-    const bool para_wraps = para_style.unicode_bidi != UnicodeBidi::Normal &&
-                            para_style.unicode_bidi != UnicodeBidi::Plaintext;
+    const bool para_wraps = para_style.unicode_bidi == UnicodeBidi::BidiOverride ||
+                            para_style.unicode_bidi == UnicodeBidi::IsolateOverride;
     int page_isolate_depth = 0;
     int page_embed_depth = 0;
     std::vector<int> saved_isolate_depths;
@@ -272,9 +275,11 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     };
 
     if (para_wraps) {
-        open_wrap(WrapKey{para_style.unicode_bidi, para_style.direction}, 0);
+        open_wrap(WrapKey{para_style.unicode_bidi, para_style.direction, nullptr}, 0);
     }
 
+    std::vector<const LayoutBox*> inline_ancestors;
+    std::vector<WrapKey> target_wraps;
     for (std::size_t f = 0; f < line.fragments.size(); ++f) {
         const InlineFragment& fragment = line.fragments[f];
         if (fragment.is_text) {
@@ -290,22 +295,56 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         // nothing because the group key is the fragments' own style.
         if (decoded[f].codepoints.empty()) continue;
         const ComputedStyle& fs = fragment.style ? *fragment.style : para_style;
-        // A `Normal` fragment, and a `plaintext` fragment of a `plaintext`
-        // block, ride whatever is open: the first belongs to the element
-        // whose wrap that is, the second is answered by the paragraph level.
-        const bool rides =
-            fs.unicode_bidi == UnicodeBidi::Normal ||
-            (fs.unicode_bidi == UnicodeBidi::Plaintext &&
-             para_style.unicode_bidi == UnicodeBidi::Plaintext);
-        if (rides) {
-            while (open_wraps.size() > (para_wraps ? 1u : 0u)) close_wrap(f);
-        } else {
-            const WrapKey key{fs.unicode_bidi, fs.direction};
-            const std::size_t para_depth = para_wraps ? 1u : 0u;
-            while (open_wraps.size() > para_depth && !(open_wraps.back() == key)) {
-                close_wrap(f);
+        target_wraps.clear();
+        if (fragment.box) {
+            inline_ancestors.clear();
+            const LayoutBox* cur = (fragment.box->box_type == BoxType::InlineNode)
+                                       ? fragment.box.get()
+                                       : fragment.box->parent.lock().get();
+            while (cur && cur->box_type == BoxType::InlineNode) {
+                inline_ancestors.push_back(cur);
+                cur = cur->parent.lock().get();
             }
-            if (open_wraps.empty() || !(open_wraps.back() == key)) open_wrap(key, f);
+            for (std::size_t i = inline_ancestors.size(); i-- > 0;) {
+                const LayoutBox* owner = inline_ancestors[i];
+                const ComputedStyle& is = *owner->style;
+                if (is.unicode_bidi == UnicodeBidi::Normal) continue;
+                // An ancestor override seeds `unicode-bidi: bidi-override` onto
+                // descendants without creating a second override control.
+                if (is.unicode_bidi == UnicodeBidi::BidiOverride) {
+                    const bool prev_is_same_override =
+                        !target_wraps.empty()
+                            ? ((target_wraps.back().bidi == UnicodeBidi::BidiOverride ||
+                                target_wraps.back().bidi == UnicodeBidi::IsolateOverride) &&
+                               target_wraps.back().dir == is.direction)
+                            : (para_wraps && para_style.direction == is.direction);
+                    if (prev_is_same_override) continue;
+                }
+                target_wraps.push_back(WrapKey{is.unicode_bidi, is.direction, owner});
+            }
+        } else {
+            const bool same_as_para_override =
+                para_wraps && fs.unicode_bidi == para_style.unicode_bidi &&
+                fs.direction == para_style.direction;
+            const bool rides_plaintext =
+                fs.unicode_bidi == UnicodeBidi::Plaintext &&
+                para_style.unicode_bidi == UnicodeBidi::Plaintext;
+            if (fs.unicode_bidi != UnicodeBidi::Normal && !same_as_para_override &&
+                !rides_plaintext) {
+                target_wraps.push_back(WrapKey{fs.unicode_bidi, fs.direction, nullptr});
+            }
+        }
+        const std::size_t para_depth = para_wraps ? 1u : 0u;
+        std::size_t common = 0;
+        while (para_depth + common < open_wraps.size() && common < target_wraps.size() &&
+               open_wraps[para_depth + common] == target_wraps[common]) {
+            ++common;
+        }
+        while (open_wraps.size() > para_depth + common) {
+            close_wrap(f);
+        }
+        for (std::size_t w = common; w < target_wraps.size(); ++w) {
+            open_wrap(target_wraps[w], f);
         }
         for (std::size_t k = 0; k < decoded[f].codepoints.size(); ++k) {
             uint32_t cp = decoded[f].codepoints[k];
@@ -361,6 +400,9 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     // Non-synthetic X9-removed characters from the page (`U+200B`, `ZWNJ`,
     // `ZWJ`, `U+202C` PDF, etc.) remain attached to their fragment's run so
     // they neither flip `right_to_left` nor split a shaping/ligature run.
+    // Synthetic isolate initiators/PDIs (`!paragraph.removed[idx]`) stay as
+    // zero-width sentinels during L2 reordering so isolated spans cannot merge
+    // or reverse across their outer UAX #9 isolate boundaries.
     auto bidi_skip = [&](std::size_t idx) {
         return synthetic[idx] || paragraph.removed[idx];
     };
@@ -368,15 +410,13 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         return !synthetic[idx] && paragraph.removed[idx];
     };
     bool right_to_left = false;
+    std::vector<bool> frag_has_non_removed(line.fragments.size(), false);
     for (std::size_t k = 0; k < text.size(); ++k) {
         if (bidi_skip(k)) continue;
-        if (paragraph.levels[k] % 2 == 1) {
-            right_to_left = true;
-            break;
-        }
+        frag_has_non_removed[fragment_of[k]] = true;
     }
-    if (!right_to_left) return;
 
+    constexpr std::size_t kNoFragment = std::numeric_limits<std::size_t>::max();
     struct Run {
         std::size_t fragment;
         std::size_t first_char;
@@ -386,12 +426,58 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     };
     std::vector<Run> runs;
     for (std::size_t k = 0; k < text.size();) {
-        if (bidi_skip(k)) {
+        if (synthetic[k]) {
+            if (!paragraph.removed[k]) {
+                const int level = paragraph.levels[k];
+                if (level % 2 == 1) right_to_left = true;
+                runs.push_back(Run{kNoFragment, 0, 0, level, 0.0f});
+            }
+            ++k;
+            continue;
+        }
+        if (paragraph.removed[k]) {
+            // Preserve a fragment consisting solely of non-synthetic X9-removed
+            // characters (such as a standalone ZWJ/ZWNJ/CGJ after a sibling span)
+            // so its script-context shaping and advance are not silently dropped
+            // on RTL lines.
+            if (!frag_has_non_removed[fragment_of[k]]) {
+                const std::size_t f = fragment_of[k];
+                const int raw_level = paragraph.levels[k];
+                std::size_t run_first = char_in[k];
+                if (runs.empty() || runs.back().fragment != f) {
+                    run_first = 0;
+                } else if (runs.back().last_char < char_in[k]) {
+                    run_first = runs.back().last_char;
+                }
+                std::size_t end = k + 1;
+                while (end < text.size() && fragment_of[end] == f &&
+                       is_removed_char(end) && paragraph.levels[end] == raw_level) {
+                    ++end;
+                }
+                int level = raw_level;
+                for (std::size_t p = end; p < text.size(); ++p) {
+                    if (synthetic[p]) {
+                        if (!paragraph.removed[p]) {
+                            level = paragraph.levels[p];
+                        }
+                        break;
+                    }
+                    if (!paragraph.removed[p]) {
+                        level = paragraph.levels[p];
+                        break;
+                    }
+                }
+                if (level % 2 == 1) right_to_left = true;
+                runs.push_back(Run{f, run_first, char_in[end - 1] + 1, level, 0.0f});
+                k = end;
+                continue;
+            }
             ++k;
             continue;
         }
         const std::size_t f = fragment_of[k];
         const int level = paragraph.levels[k];
+        if (level % 2 == 1) right_to_left = true;
         std::size_t run_first = char_in[k];
         if (runs.empty() || runs.back().fragment != f) {
             run_first = 0;
@@ -433,7 +519,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         runs.push_back(Run{f, run_first, char_in[end - 1] + 1, level, 0.0f});
         k = end;
     }
-    if (runs.empty()) return;
+    if (!right_to_left || runs.empty()) return;
 
     std::vector<int> levels;
     levels.reserve(runs.size());
@@ -444,6 +530,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     ordered_runs.reserve(order.size());
     for (std::size_t index : order) {
         const Run& run = runs[index];
+        if (run.fragment == kNoFragment) continue;
         if (!ordered_runs.empty()) {
             Run& prev = ordered_runs.back();
             if (prev.fragment == run.fragment && line.fragments[prev.fragment].is_text &&
@@ -456,11 +543,14 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         }
         ordered_runs.push_back(run);
     }
+    if (ordered_runs.empty()) return;
 
     FontRenderer& font_renderer = FontRenderer::instance();
     std::vector<float> measured(line.fragments.size(), 0.0f);
     std::vector<InlineFragment> visual;
     visual.reserve(ordered_runs.size());
+    std::vector<FragmentSource> sources;
+    if (keep_fragment_width) sources.reserve(ordered_runs.size());
     for (Run& run : ordered_runs) {
         const InlineFragment& source = line.fragments[run.fragment];
         const DecodedFragment& decoded_source = decoded[run.fragment];
@@ -475,6 +565,41 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
             // Arabic/Hebrew glyphs or reverse non-RTL directional override
             // clusters before ligature lookup.
             piece.text.clear();
+            if (run.first_char > 0) {
+                uint32_t prior_strong = 0u;
+                for (std::size_t k = run.first_char; k-- > 0;) {
+                    const uint32_t sc = FontRenderer::classify_codepoint_script(
+                        decoded_source.codepoints[k]);
+                    if (FontRenderer::is_strong_script_tag(sc)) {
+                        prior_strong = sc;
+                        break;
+                    }
+                }
+                if (prior_strong != 0u) {
+                    piece.script_context = prior_strong;
+                }
+            }
+            if (piece.script_context == 0u) {
+                bool run_has_strong = false;
+                for (std::size_t k = run.first_char; k < run.last_char; ++k) {
+                    const uint32_t sc = FontRenderer::classify_codepoint_script(
+                        decoded_source.codepoints[k]);
+                    if (FontRenderer::is_strong_script_tag(sc)) {
+                        run_has_strong = true;
+                        break;
+                    }
+                }
+                if (!run_has_strong) {
+                    for (std::size_t k = run.last_char; k < decoded_source.codepoints.size(); ++k) {
+                        const uint32_t sc = FontRenderer::classify_codepoint_script(
+                            decoded_source.codepoints[k]);
+                        if (FontRenderer::is_strong_script_tag(sc)) {
+                            piece.script_context = sc;
+                            break;
+                        }
+                    }
+                }
+            }
             if (run.level % 2 == 1) {
                 for (std::size_t k = run.last_char; k-- > run.first_char;) {
                     append_utf8(piece.text, bidi_mirror(decoded_source.codepoints[k]));
@@ -497,7 +622,13 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 piece.text,
                 style.font_size, style.font_weight, style.font_family,
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
-                5, true, piece.is_rtl_visual, style.ligature_flags());
+                5, true, piece.is_rtl_visual, style.ligature_flags(),
+                piece.script_context);
+        }
+        if (keep_fragment_width) {
+            sources.push_back(FragmentSource{source.text, static_cast<uint32_t>(run.fragment),
+                                             static_cast<uint32_t>(run.first_char),
+                                             static_cast<uint32_t>(run.last_char)});
         }
         measured[run.fragment] += run.width;
         visual.push_back(std::move(piece));
@@ -524,6 +655,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         cursor += piece.rect.width;
     }
     line.fragments = std::move(visual);
+    if (keep_fragment_width) line.sources = std::move(sources);
 }
 
 void apply_bidi_to_line(LineBox& line, const ComputedStyle& para_style) {
@@ -533,14 +665,15 @@ void apply_bidi_to_line(LineBox& line, const ComputedStyle& para_style) {
 static float measure_text_word_for_bidi(const std::string& word,
                                         const SharedComputedStyle& style,
                                         const ComputedStyle& para_style,
-                                        bool kerning) {
+                                        bool kerning,
+                                        uint32_t script_context = 0u) {
     FontRenderer& font_renderer = FontRenderer::instance();
     const ComputedStyle& es = *style;
     const bool italic = es.font_style != FontStyle::Normal;
     const uint8_t ligs = es.ligature_flags();
     const float whole_w = font_renderer.measure_text(word, es.font_size, es.font_weight,
                                                      es.font_family, italic, kerning,
-                                                     5, true, false, ligs);
+                                                     5, true, false, ligs, script_context);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
         if (c >= 0x80) {
@@ -562,6 +695,7 @@ static float measure_text_word_for_bidi(const std::string& word,
     frag.text = word;
     frag.style = style;
     frag.is_text = true;
+    frag.script_context = script_context;
     frag.rect.width = whole_w;
     probe.fragments.push_back(std::move(frag));
     apply_bidi_to_line_impl(probe, para_style, false);
@@ -893,8 +1027,24 @@ void LayoutBox::layout_block(float containing_width) {
         s.overflow != Overflow::Visible || s.contains_layout() || s.contains_paint() ||
         s.is_flex() || s.is_grid() || s.is_table() || s.is_table_cell();
 
+    // CSS Writing Modes 3 §7.1: in a vertical writing mode `margin-top` and
+    // `margin-bottom` are the inline-start and inline-end margins, and margins
+    // on the inline axis do not collapse (CSS 2.1 §8.3.1 collapses the
+    // block-axis margins only). A box in such a mode keeps its children's top
+    // and bottom margins inside it, between its children as well as at its
+    // edges; a box whose parent is in one presents its own top and bottom
+    // margins as they are. Chromium 158 gives `<div style="writing-mode:
+    // vertical-rl"><div style="margin:5px 0">x</div>host</div>` a top of 0,
+    // where the collapsed margin moved the host itself down to 5.
+    const bool inline_axis_margins = s.writing_mode != "horizontal-tb";
+    const bool parent_inline_axis_margins = [&]() {
+        if (auto p = parent.lock()) return p->style && p->style->writing_mode != "horizontal-tb";
+        return false;
+    }();
+
     const bool can_self_collapse_base =
-        !blocks_collapse && dimensions.border.top == 0.0f && dimensions.border.bottom == 0.0f &&
+        !blocks_collapse && !parent_inline_axis_margins &&
+        dimensions.border.top == 0.0f && dimensions.border.bottom == 0.0f &&
         dimensions.padding.top == 0.0f && dimensions.padding.bottom == 0.0f &&
         s.height <= 0.0f && s.min_height <= 0.0f;
 
@@ -1003,9 +1153,11 @@ void LayoutBox::layout_block(float containing_width) {
         s.min_height > 0.0f &&
         ((s.box_sizing == BoxSizing::BorderBox) ? (s.min_height - v_padding_border > 0.0f) : true);
     const bool can_collapse_top =
-        !blocks_collapse && dimensions.border.top == 0.0f && dimensions.padding.top == 0.0f;
+        !blocks_collapse && !inline_axis_margins &&
+        dimensions.border.top == 0.0f && dimensions.padding.top == 0.0f;
     const bool bottom_edge_is_open =
-        !blocks_collapse && dimensions.border.bottom == 0.0f && dimensions.padding.bottom == 0.0f;
+        !blocks_collapse && !inline_axis_margins &&
+        dimensions.border.bottom == 0.0f && dimensions.padding.bottom == 0.0f;
     const bool can_collapse_bottom_base =
         bottom_edge_is_open && s.height < 0.0f && !has_positive_min_height;
 
@@ -1041,8 +1193,42 @@ void LayoutBox::layout_block(float containing_width) {
         }
     };
 
+    // CSS 2.1 §9.5.1: "The top of a floated box is aligned with the top of the
+    // current line box". A float that follows a run of this box's own inline
+    // content comes on that run's last line box when it fits there, after the
+    // line's content and the floats already on it; the run is laid out around
+    // it. The run was laid out before the float was placed, so it is laid out
+    // again, once, when the floats placed on it are all placed. A float that
+    // does not fit on the line is shifted down to the line box after the run.
+    LayoutBox* inline_run = nullptr;   // the last in-flow child, when it is an anonymous block with lines
+    float inline_run_top = 0.0f;       // its border-box top, from this box's content origin
+    float inline_run_taken = 0.0f;     // width of the floats put on its last line since it was laid out
+    bool inline_run_dirty = false;     // a float was placed on it
+    auto relayout_inline_run = [&]() {
+        if (!inline_run || !inline_run_dirty) return;
+        const ComputedStyle& rs = *inline_run->style;
+        inline_run->inherited_bands = has_floats ? &float_bands : inherited_bands;
+        inline_run->inherited_bands_offset_y =
+            (has_floats ? 0.0f : inherited_bands_offset_y) + inline_run_top +
+            rs.border_width.top + rs.padding.top;
+        inline_run->mark_needs_layout();
+        inline_run->layout(dimensions.content.width, definite_height);
+        const float run_x = dimensions.content.x + inline_run->dimensions.margin.left +
+                            inline_run->dimensions.border.left + inline_run->dimensions.padding.left;
+        const float run_y = dimensions.content.y + inline_run_top +
+                            inline_run->dimensions.border.top + inline_run->dimensions.padding.top;
+        inline_run->shift_position(run_x - inline_run->dimensions.content.x,
+                                   run_y - inline_run->dimensions.content.y);
+        y_cursor = inline_run_top + inline_run->dimensions.border_box().height;
+        pending_margin = inline_run->collapsed_margin_bottom;
+        pending_has_clearance = inline_run->bottom_margin_has_clearance;
+        inline_run_dirty = false;
+        inline_run_taken = 0.0f;
+    };
+
     for (auto& child : children) {
         const ComputedStyle& cs = *child->style;
+        if (!cs.is_floated()) relayout_inline_run();
         if (cs.is_out_of_flow()) {
             // CSS 2.1 §10.6.4: before handing this box to the out-of-flow pass,
             // record where the flow would have put it. This loop is the only
@@ -1076,10 +1262,39 @@ void LayoutBox::layout_block(float containing_width) {
             // collapsing margins, the float sits at the hypothetical empty
             // block's top border edge.
             if (!placement_index) placement_index.emplace(dimensions.content.width);
-            const float float_y0 = (!has_non_empty_child && can_collapse_top && !top_collapse_broken)
-                                       ? 0.0f
-                                       : (y_cursor + pending_margin.value());
-            const FloatPlacement placement = placement_index->place(float_y0, margin_box_w);
+            float float_y0 = (!has_non_empty_child && can_collapse_top && !top_collapse_broken)
+                                 ? 0.0f
+                                 : (y_cursor + pending_margin.value());
+            FloatPlacement placement;
+            bool on_run_line = false;
+            if (inline_run) {
+                // The line box the float comes on is the run's last one, as
+                // the run was laid out before any float was placed on it. The
+                // float is on that line only if it fits there: after the
+                // line's content, and beside the floats already on it.
+                const LineBox& line = inline_run->line_boxes.back();
+                const float line_top = line.rect.y - dimensions.content.y;
+                const float room = dimensions.content.width - line.left_intrusion -
+                                   line.right_intrusion - line.rect.width;
+                placement = placement_index->place(line_top, margin_box_w);
+                // The widths are sums of measured pieces, so a line that is
+                // filled to the last hundredth of a pixel by what it holds
+                // and the float is not a line the float does not fit on.
+                on_run_line = placement.top == line_top &&
+                              margin_box_w + inline_run_taken <= room + 0.001f;
+                if (on_run_line) {
+                    float_y0 = line_top;
+                } else {
+                    // Shifted down to the line box after the run: the floats
+                    // already on the line are laid out around first, for the
+                    // run's height is what the float is placed under.
+                    relayout_inline_run();
+                    float_y0 = y_cursor + pending_margin.value();
+                    placement = placement_index->place(float_y0, margin_box_w);
+                }
+            } else {
+                placement = placement_index->place(float_y0, margin_box_w);
+            }
             const float float_top = placement.top;
             const float left_intrusion = placement.left_intrusion;
             const float right_intrusion = placement.right_intrusion;
@@ -1101,6 +1316,11 @@ void LayoutBox::layout_block(float containing_width) {
                                   child->dimensions.padding.top;
             child->shift_position(float_x - child->dimensions.content.x,
                                   float_y - child->dimensions.content.y);
+            if (on_run_line && margin_box_h > 0.0f) {
+                // A float with no height covers no line: the run stays as it is.
+                inline_run_taken += margin_box_w;
+                inline_run_dirty = true;
+            }
             continue;  // floats never advance the flow cursor
         }
 
@@ -1185,12 +1405,14 @@ void LayoutBox::layout_block(float containing_width) {
 
         // Relative positioning offset
         const ComputedStyle& post_cs = *child->style;
+        child->relative_offset_x = 0.0f;
+        child->relative_offset_y = 0.0f;
         if (post_cs.position == Position::Relative) {
             const auto inset = post_cs.used_insets(dimensions.content.width, std::max(0.0f, definite_height));
-            if (post_cs.has_left) new_x += inset.left;
-            else if (post_cs.has_right) new_x -= inset.right;
-            if (post_cs.has_top) new_y += inset.top;
-            else if (post_cs.has_bottom) new_y -= inset.bottom;
+            if (post_cs.has_left) { new_x += inset.left; child->relative_offset_x = inset.left; }
+            else if (post_cs.has_right) { new_x -= inset.right; child->relative_offset_x = -inset.right; }
+            if (post_cs.has_top) { new_y += inset.top; child->relative_offset_y = inset.top; }
+            else if (post_cs.has_bottom) { new_y -= inset.bottom; child->relative_offset_y = -inset.bottom; }
         }
 
         float dx = new_x - child->dimensions.content.x;
@@ -1215,7 +1437,19 @@ void LayoutBox::layout_block(float containing_width) {
             pending_margin = child->collapsed_margin_bottom;
             pending_has_clearance = child->bottom_margin_has_clearance;
         }
+
+        // A float that follows comes on this run's last line box when it fits
+        // there (CSS 2.1 §9.5.1); any other child ends the run.
+        if (child->box_type == BoxType::AnonymousBlock && !child->line_boxes.empty()) {
+            inline_run = child.get();
+            inline_run_top = child_border_top;
+        } else {
+            inline_run = nullptr;
+        }
+        inline_run_dirty = false;
+        inline_run_taken = 0.0f;
     }
+    relayout_inline_run();
 
     // 3. Self-collapsing block check (CSS 2.1 §8.3.1): top and bottom margins
     //    are adjoining when the block establishes no BFC, has no vertical
@@ -1835,12 +2069,14 @@ void LayoutBox::layout_flex(float containing_width) {
                 float new_y = dimensions.content.y + y_line_cursor + y_offset +
                               child->dimensions.margin.top + child->dimensions.border.top + child->dimensions.padding.top;
 
+                child->relative_offset_x = 0.0f;
+                child->relative_offset_y = 0.0f;
                 if (cs.position == Position::Relative) {
                     const auto inset = cs.used_insets(dimensions.content.width, std::max(0.0f, s.height));
-                    if (cs.has_left) new_x += inset.left;
-                    else if (cs.has_right) new_x -= inset.right;
-                    if (cs.has_top) new_y += inset.top;
-                    else if (cs.has_bottom) new_y -= inset.bottom;
+                    if (cs.has_left) { new_x += inset.left; child->relative_offset_x = inset.left; }
+                    else if (cs.has_right) { new_x -= inset.right; child->relative_offset_x = -inset.right; }
+                    if (cs.has_top) { new_y += inset.top; child->relative_offset_y = inset.top; }
+                    else if (cs.has_bottom) { new_y -= inset.bottom; child->relative_offset_y = -inset.bottom; }
                 }
 
                 float dx = new_x - child->dimensions.content.x;
@@ -2013,12 +2249,14 @@ void LayoutBox::layout_flex(float containing_width) {
                 float new_y = dimensions.content.y + y_cursor +
                               child->dimensions.margin.top + child->dimensions.border.top + child->dimensions.padding.top;
 
+                child->relative_offset_x = 0.0f;
+                child->relative_offset_y = 0.0f;
                 if (cs.position == Position::Relative) {
                     const auto inset = cs.used_insets(dimensions.content.width, std::max(0.0f, s.height));
-                    if (cs.has_left) new_x += inset.left;
-                    else if (cs.has_right) new_x -= inset.right;
-                    if (cs.has_top) new_y += inset.top;
-                    else if (cs.has_bottom) new_y -= inset.bottom;
+                    if (cs.has_left) { new_x += inset.left; child->relative_offset_x = inset.left; }
+                    else if (cs.has_right) { new_x -= inset.right; child->relative_offset_x = -inset.right; }
+                    if (cs.has_top) { new_y += inset.top; child->relative_offset_y = inset.top; }
+                    else if (cs.has_bottom) { new_y -= inset.bottom; child->relative_offset_y = -inset.bottom; }
                 }
 
                 float dx = new_x - child->dimensions.content.x;
@@ -2595,12 +2833,14 @@ void LayoutBox::layout_grid(float containing_width) {
                       child->dimensions.margin.top + child->dimensions.border.top + child->dimensions.padding.top;
 
         const ComputedStyle& post_cs = *child->style;
+        child->relative_offset_x = 0.0f;
+        child->relative_offset_y = 0.0f;
         if (post_cs.position == Position::Relative) {
             const auto inset = post_cs.used_insets(area_w, area_h);
-            if (post_cs.has_left) new_x += inset.left;
-            else if (post_cs.has_right) new_x -= inset.right;
-            if (post_cs.has_top) new_y += inset.top;
-            else if (post_cs.has_bottom) new_y -= inset.bottom;
+            if (post_cs.has_left) { new_x += inset.left; child->relative_offset_x = inset.left; }
+            else if (post_cs.has_right) { new_x -= inset.right; child->relative_offset_x = -inset.right; }
+            if (post_cs.has_top) { new_y += inset.top; child->relative_offset_y = inset.top; }
+            else if (post_cs.has_bottom) { new_y -= inset.bottom; child->relative_offset_y = -inset.bottom; }
         }
 
         float dx = new_x - child->dimensions.content.x;
@@ -2692,6 +2932,7 @@ struct InlineItem {
     float width{0.0f};
     float height{0.0f};
     bool preserve_space{false};
+    uint32_t script_context{0};
     SharedComputedStyle style;
     std::shared_ptr<LayoutBox> source_box;
     std::vector<Color> ancestor_backgrounds;
@@ -2783,7 +3024,6 @@ static void collect_items(
                 std::string word = str.substr(start, i - start);
                 InlineItem item;
                 item.type = InlineItem::Type::Text;
-                item.width = measure_text_word_for_bidi(word, effective_style, para_style, kerning);
                 item.text = std::move(word);
                 item.height = line_h;
                 item.style = effective_style;
@@ -3003,6 +3243,42 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         return;
     }
 
+    // 2a. Propagate OpenType strong script context across the flat logical
+    //     inline stream of this formatting context (`<span>`, `<bdi>`, spaces,
+    //     `<br>`, and atomic `U+FFFC` inline-blocks/images are transparent),
+    //     then measure each word item with its resolved context before line breaking.
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> item_strong(items.size(), {0u, 0u});
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (items[i].type == InlineItem::Type::Text && !items[i].text.empty()) {
+                item_strong[i] = FontRenderer::strong_script_endpoints(items[i].text);
+            }
+        }
+        std::vector<uint32_t> next_strong(items.size(), 0u);
+        uint32_t following = 0u;
+        for (std::size_t i = items.size(); i-- > 0;) {
+            next_strong[i] = following;
+            if (item_strong[i].first != 0u) following = item_strong[i].first;
+        }
+        uint32_t prev_strong = 0u;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            InlineItem& item = items[i];
+            if (item.type == InlineItem::Type::Text && !item.text.empty()) {
+                uint32_t ctx = 0u;
+                if (prev_strong != 0u) {
+                    ctx = prev_strong;
+                } else if (item_strong[i].first == 0u) {
+                    ctx = next_strong[i] != 0u ? next_strong[i] : FontRenderer::kDfltScriptTag;
+                }
+                item.script_context = ctx;
+                if (item_strong[i].second != 0u) prev_strong = item_strong[i].second;
+                const ComputedStyle& es = *item.style;
+                item.width = measure_text_word_for_bidi(
+                    item.text, item.style, s, es.kerning_enabled(), item.script_context);
+            }
+        }
+    }
+
     // 2b. Floats that share this formatting context are placed first, so the
     //     line boxes can wrap around them.
     //
@@ -3115,15 +3391,46 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             text_style.effective_line_height());
     };
 
-    auto inline_block_baseline = [](const LayoutBox& box) {
-        const auto& d = box.dimensions;
-        if (!box.line_boxes.empty()) {
-            const auto& last_line = box.line_boxes.back();
-            return d.margin.top + d.border.top + d.padding.top +
-                   (last_line.rect.y - d.content.y) + last_line.baseline;
+    // CSS 2.1 §10.8.1: the baseline of an inline-block is the baseline of its
+    // last line box in the normal flow, unless it has no in-flow line box or
+    // its `overflow` is not `visible`, in which case the baseline is the
+    // bottom margin edge. The line boxes are not always its own: inline
+    // content that sits beside a float or a block child is wrapped in an
+    // anonymous block, and the lines are there.
+    //
+    // A relative offset is a paint-time shift (CSS 2.1 §9.4.3): it moves the
+    // box and everything in it, the line boxes included, but the flow keeps
+    // the places it had given them. The line found is therefore reported with
+    // the offsets of the boxes between `box` and the one that owns the line
+    // (that one included, `box` itself not), so the baseline can be read from
+    // where the normal flow put the line.
+    struct FlowLine {
+        const LineBox* line{nullptr};
+        float shift_y{0.0f};
+    };
+    auto last_line_in_flow = [](const LayoutBox& box, auto& self) -> std::optional<FlowLine> {
+        if (!box.line_boxes.empty()) return FlowLine{&box.line_boxes.back(), 0.0f};
+        if (stack_is_exhausted()) return std::nullopt;
+        for (auto it = box.children.rbegin(); it != box.children.rend(); ++it) {
+            const auto& ch = *it;
+            if (!ch || !ch->style) continue;
+            if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+            if (auto found = self(*ch, self)) {
+                found->shift_y += ch->relative_offset_y;
+                return found;
+            }
         }
-        // CSS 2.1 §10.8.1: an inline-block without an in-flow line box has
-        // its baseline at the bottom margin edge.
+        return std::nullopt;
+    };
+    auto inline_block_baseline = [&](const LayoutBox& box) {
+        const auto& d = box.dimensions;
+        if (box.style->overflow == Overflow::Visible) {
+            if (const auto found = last_line_in_flow(box, last_line_in_flow)) {
+                return d.margin.top + d.border.top + d.padding.top +
+                       (found->line->rect.y - d.content.y - found->shift_y) +
+                       found->line->baseline;
+            }
+        }
         return d.margin_box().height;
     };
 
@@ -3222,6 +3529,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         frag.is_text = (item.type == InlineItem::Type::Text);
         frag.is_space = (item.type == InlineItem::Type::Space);
         frag.preserve_space = item.preserve_space;
+        frag.script_context = item.script_context;
 
         current_line.fragments.push_back(std::move(frag));
         current_line.left_intrusion = line_left;
@@ -3234,11 +3542,41 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     }
 
     if (s.is_inline_block() && s.width < 0.0f) {
-        float max_line_w = 0.0f;
+        // CSS 2.1 §10.3.9: the shrink-to-fit width is
+        // min(max-content, max(min-content, available)). The lines were
+        // wrapped at the available width, so the widest of them is the
+        // max-content width when nothing wrapped and less than the available
+        // width when the content did; then the box is as wide as the available
+        // width and not as the widest line. Chromium 158 gives an
+        // `inline-block` of six `xxxxxxxx` words in a 300px block 300px (the
+        // word `host` after it wraps to a second line, and the block is 60px
+        // high), where the widest line made the box 250.45px and `host` fitted
+        // beside it.
+        //
+        // Neither intrinsic width is measured the way the lines are. The
+        // ceiling, `max_content_width`, measures a word as one string, where
+        // `collect_items` measures the runs a word is split into: `A` + U+200F
+        // + `B` is 32px as one string and 44px as two bidi runs, which is what
+        // the line holds. The widest line is the max-content width when nothing
+        // wrapped, and never more than it when the content did, so it is a
+        // floor for the ceiling. The floor, `min_content_width`, is for text an
+        // estimate: the widest word at 0.55em a byte (`longest_word_width`),
+        // which is wider than the measured width for a word of narrow letters
+        // or of more than one byte a letter. A min-content width is never more
+        // than a max-content width, so it is held under the ceiling. An
+        // `inline-block` of `A` + U+200D + `B` in a font that ligates them is
+        // then 32px wide, as Chromium 158 and `main` have it, and not the 55px
+        // of five bytes at 0.55em (suite 1035).
+        float widest_line = 0.0f;
         for (const auto& line : line_boxes) {
-            max_line_w = std::max(max_line_w, line.rect.width);
+            widest_line = std::max(widest_line, line.rect.width);
         }
-        dimensions.content.width = max_line_w;
+        const float max_content = std::max(
+            widest_line, std::max(0.0f, max_content_width(*this, 0.0f) - h_padding_border));
+        const float min_content = std::min(
+            max_content, std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border));
+        dimensions.content.width =
+            std::min(max_content, std::max(min_content, available_width));
         if (s.min_width >= 0.0f) {
             float min_w = (s.box_sizing == BoxSizing::BorderBox)
                               ? std::max(0.0f, s.min_width - h_padding_border)

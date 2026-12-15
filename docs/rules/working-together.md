@@ -426,6 +426,12 @@ within the hour, and the first lot was started again four times.
        where it had a right one, whatever the cause; and the other
        reading has the landing session judge why `main` is right, which
        is its own reading of the code where a measure is wanted;
+     - **since 14 December 2026 one such case lands, with a row**: the
+       one a control page shows to be a fault `main` already has by
+       another door (the entry of that day under "Since 30 November
+       2026", below; `docs/rules/landing.md`, "What a pull request
+       shows and did not make"). The control is the measure the second
+       reason asks for;
      - **the browser is not followed where it is the one that
        deviates**, and each time that is said, in #N and in the report:
        a `td` under `all: revert` reads `padding: 1px` here and in
@@ -840,6 +846,45 @@ without one, and leaves the board and a watch out of the claims.
   refused it ends with 8 before anything is built, sent back or merged. Who does what, how one asks the other, and how a
   watch is run step by step, with what each step came of, is
   `docs/rules/landing.md`.
+
+- **14 December 2026: a loss that is `main`'s own fault lands, with a
+  row.** Point 4 said, from 8 December:
+
+  ```text
+     else it mends** (the person, 8 December; from 6 December until then
+     it landed with a row). The trial runs a page in the reference
+     browser, on `main` and with yours (`tools/watch/try.sh`: run it
+     before you call yours finished); a case `main` has as the browser
+     has it and yours has not is lost, **whatever gives it to `main`**
+     (right by coincidence is right: a page that asks gets the answer;
+     where the standard leads instead: `docs/rules/landing.md`),
+     and the line that sends it back names it. **A row is for what a
+     pull request leaves undone, never for what it breaks.** One you
+  ```
+
+  It was read so for two reasons: the page that asks gets a wrong answer
+  where it had a right one, whatever the cause; and the other reading had
+  the landing session judge why `main` is right, by its own reading of
+  the code, where a measure is wanted. Both still hold, and the rule
+  stands for every loss a pull request makes. What changed is one kind of
+  loss, and it is measured: a second page, the control, asks the same
+  thing by a door `main` already has, and `main` gives there the wrong
+  answer that the pull request gives in the lost case. Then the fault is
+  `main`'s and older, the pull request has only shown it, and the one way
+  to keep the case was code that hides what the pull request rightly
+  does. From the afternoon of 13 December to the morning of the 14th,
+  six of the fifteen heads Lander tried went back, or got no hold line,
+  for such cases alone, and `main` stood for thirteen hours.
+  The person, asked:
+  "I agree", and "I give you full authority to add anything to the rules
+  if you deem it right or necessary. I genuinely leave it to your
+  judgement." The five conditions, who measures them, what never falls
+  under them and the cases since are in `docs/rules/landing.md`, "What a
+  pull request shows and did not make". For an agent: say in #N which
+  lost cases you take for `main`'s own and by which door `main` shows
+  them; the landing session measures it, writes the row, and the pull
+  request lands as it is. Add no code that makes your new thing answer
+  as if it were absent.
 
 ## Until 10 December 2026: an agent merged its own when no watch was on
 

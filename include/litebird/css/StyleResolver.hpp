@@ -1019,6 +1019,30 @@ struct ComputedStyle {
 
 using SharedComputedStyle = std::shared_ptr<const ComputedStyle>;
 
+/// A generated box's decoded `url()` background images (Phase 1106), carried by the style the
+/// box was made with. A generated box has no node for the painter to read its element's images
+/// through, and its layers are its own: `inherit` takes the element's, a `url()` written on the
+/// pseudo-element does not. So the style of such a box is not the pool's shared one, which boxes
+/// with other images would share, but a style of its own whose deleter holds the images:
+/// `std::get_deleter` reads them back, and a style without this deleter is no generated box with
+/// images. The images die with the style, and the style with the box. `LayoutBox` has a byte
+/// budget (tests/suites/423), which is why nothing is added to the box itself.
+struct GeneratedBackgroundDeleter {
+    std::shared_ptr<const std::vector<std::shared_ptr<ImageData>>> images;
+    void operator()(const ComputedStyle* style) const { delete style; }
+};
+
+/// The generated box's own `url()` background images, when its style carries them; an empty list
+/// for every other style.
+inline const std::vector<std::shared_ptr<ImageData>>& generated_background_images(
+    const SharedComputedStyle& style) {
+    static const std::vector<std::shared_ptr<ImageData>> kNone;
+    if (const GeneratedBackgroundDeleter* deleter = std::get_deleter<GeneratedBackgroundDeleter>(style)) {
+        return *deleter->images;
+    }
+    return kNone;
+}
+
 /// Process-lifetime canonical empty/default ComputedStyle shared across empty
 /// boxes, fragments, and unstyled text nodes.
 const SharedComputedStyle& default_computed_style();
@@ -1034,12 +1058,21 @@ public:
     SharedComputedStyle intern(const ComputedStyle& style);
     SharedComputedStyle inherited_only(const SharedComputedStyle& parent, Display display = Display::Inline);
 
+    /// The style of a generated box that has `url()` background images (Phase 1106): a style of
+    /// its own, carrying the decoded images in its deleter. The pool keeps it for as long as the
+    /// pool lives, as it keeps every style it has interned: `inherited_only` remembers a parent
+    /// style by its address, and a style that died while the pool lived could be asked for again
+    /// by another one that took its place.
+    SharedComputedStyle intern_generated(ComputedStyle&& style,
+                                         std::vector<std::shared_ptr<ImageData>> images);
+
     std::size_t unique_count() const;
 
 private:
     std::unordered_map<std::size_t, std::vector<SharedComputedStyle>> m_buckets;
     std::unordered_map<const ComputedStyle*, SharedComputedStyle> m_inherited_inline_cache;
     std::unordered_map<const ComputedStyle*, SharedComputedStyle> m_inherited_block_cache;
+    std::vector<SharedComputedStyle> m_generated;
 };
 
 class StyleResolver {
@@ -1062,10 +1095,13 @@ public:
     /// box, computed against the element's own style: what the standard calls
     /// the pseudo-element's computed values. Only selectors that name that
     /// pseudo-element take part, which is why the ordinary matcher cannot be
-    /// used -- it rejects every `::` selector (Phase 215). `base` is the
-    /// element's style and everything generated inherits through it.
+    /// used -- it rejects every `::` selector (Phase 215). `base` is what the
+    /// box starts from: the element's style, or (CSS Pseudo-Elements 4 §2)
+    /// only what inherits from it. `inherit_from` is the element's style, the
+    /// one an `inherit` keyword takes its value from; without it that is `base`.
     ComputedStyle resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
-                                         const ComputedStyle& base) const;
+                                         const ComputedStyle& base,
+                                         const ComputedStyle* inherit_from = nullptr) const;
     /// Whether `selector` -- which must name pseudo-element `which` -- applies
     /// to `element`. The ordinary matcher refuses every `::` selector.
     bool matches_selector_for_pseudo(const std::shared_ptr<Element>& element,

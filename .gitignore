@@ -10,3 +10,11 @@ __pycache__/
 # What `npm install` at the root leaves: #621 committed 1,480 files of it on
 # 30 November 2026. The oracles install what they need under build/.
 node_modules/
+
+# `tools/watch/try.sh` writes three files beside a trial page -- the browser's
+# lines (`.chrome`), main's (`.main`) and this tree's (`.lot`) -- so that a
+# page measured once is not asked again. They are a measurement, not a page,
+# and main tracks none of them (Phase 1100 committed 18 by mistake).
+tests/computed/*.chrome
+tests/computed/*.lot
+tests/computed/*.main

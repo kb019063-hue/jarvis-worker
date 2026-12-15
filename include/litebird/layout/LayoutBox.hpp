@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <cstdint>
 #include "litebird/dom/Node.hpp"
 #include "litebird/css/StyleResolver.hpp"
 #include "litebird/layout/Dimensions.hpp"
@@ -73,6 +74,19 @@ struct InlineFragment {
     bool is_space{false};
     bool preserve_space{false};     // Preserved whitespace or inline margin/padding advance (not stripped)
     bool is_rtl_visual{false};      // True when `apply_bidi_to_line` rewrote an odd-level run visually
+    /// Inherited script context propagated from the enclosing inline formatting
+    /// context (`0` = none, `kDfltScriptTag` = `DFLT`, or an OpenType script tag).
+    uint32_t script_context{0};
+};
+
+/// Where one of a rewritten line's pieces came from, in the line's visual
+/// order: the source fragment's text in logical order, the source
+/// fragment's index, and where the piece sits in that text, in code points.
+struct FragmentSource {
+    std::string text;
+    uint32_t source_fragment{0};
+    uint32_t logical_first{0};
+    uint32_t logical_last{0};
 };
 
 struct LineBox {
@@ -81,12 +95,27 @@ struct LineBox {
     float left_intrusion{0.0f};           // Space taken by floats on this line
     float right_intrusion{0.0f};
     std::vector<InlineFragment> fragments; // Inline fragments forming this line
+    // Parallel to `fragments` when `apply_bidi_to_line` rewrote the line
+    // into visual order, empty otherwise: a reader maps a visual piece
+    // back onto the node's own units through it.
+    std::vector<FragmentSource> sources;
 };
 
 class LayoutBox : public std::enable_shared_from_this<LayoutBox> {
 public:
     BoxType box_type{BoxType::BlockNode};
     BoxDimensions dimensions;
+    /// CSS 2.1 §9.4.3: the horizontal offset `position: relative` moved this
+    /// box by, as its parent applied it (`shift_position` adds it to the box
+    /// and to every in-flow descendant, line boxes included). It is kept
+    /// because a relative offset is a paint-time shift that must not count
+    /// where the flow says a lifted block is: the border box an inline
+    /// element reports is the union of its fragments and its block-level
+    /// children where the flow put them. Declared here, where the four floats
+    /// of `dimensions` leave four bytes of padding before the pointer
+    /// alignment `style` needs, so the box does not grow (tests/suites/423
+    /// keeps `LayoutBox` under 400 bytes).
+    float relative_offset_x{0.0f};
     SharedComputedStyle style;
     std::shared_ptr<Node> node;
     std::string text;
@@ -219,6 +248,10 @@ public:
     /// position was ever recorded for this box, and the containing block's
     /// corner is then the answer, as it always was.
     float static_offset_y{-1.0f};
+    /// The vertical half of `relative_offset_x`: the baseline of an
+    /// inline-block is that of its last line box *in the normal flow*, so a
+    /// relative offset between the two is not counted.
+    float relative_offset_y{0.0f};
     float inherited_bands_offset_y{0.0f};
     Color canvas_background{Color::transparent()};
 
@@ -231,20 +264,22 @@ public:
     /// Force the used width from layout() to fill the containing width,
     /// ignoring style.width. Fixed table layout: a cell's own width must
     /// not resize its column after the first row was read.
-    bool ignore_own_width{false};
+    bool ignore_own_width : 1 {false};
     /// Only the root box of an HTML document owns a canvas. The color can be
     /// transparent (notably in iframes), so ownership is tracked separately.
     /// The canvas is independent of box geometry and viewport scrolling.
-    bool has_document_canvas{false};
+    // The eight flags of a box share one byte: `LayoutBox` has a byte budget
+    // (tests/suites/423), and a byte each spent seven of them.
+    bool has_document_canvas : 1 {false};
     /// The selected root/body background is painted on the canvas instead of
     /// as this box's chrome. Computed styles remain unchanged and shareable;
     /// inline-body line fragments follow the separately observed browser rule.
-    bool background_propagated{false};
-    bool needs_layout{true};
-    bool child_needs_layout{true};
-    bool has_collapsed_margins{false};
-    bool margin_self_collapsing{false};
-    bool bottom_margin_has_clearance{false};
+    bool background_propagated : 1 {false};
+    bool needs_layout : 1 {true};
+    bool child_needs_layout : 1 {true};
+    bool has_collapsed_margins : 1 {false};
+    bool margin_self_collapsing : 1 {false};
+    bool bottom_margin_has_clearance : 1 {false};
 
     void mark_needs_layout() {
         needs_layout = true;

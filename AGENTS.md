@@ -1016,7 +1016,7 @@ was when the last watch ended.
 | | | | |
 | **A `mask-image` that is no image is kept as it was written** ([task](docs/tasks/1125-a-mask-image-that-is-no-image-is-kept.md)) | | | |
 | | | | |
-| **`-webkit-mask` is not known as the other name of `mask`** ([task](docs/tasks/1125-webkit-mask-is-not-known-as-masks-other-name.md)) | | | |
+| ~~**`-webkit-mask` is not known as the other name of `mask`**~~ **Done in Phase 1134** ([phase](docs/phases/1134-webkit-mask-is-the-other-name-of-mask.md), [finding](docs/findings/1134-an-alias-is-the-property-it-names.md)) ([task](docs/tasks/1125-webkit-mask-is-not-known-as-masks-other-name.md)) | | | |
 | | | | |
 | **A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty** ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
 | | | | |

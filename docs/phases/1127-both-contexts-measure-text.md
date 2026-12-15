@@ -109,8 +109,25 @@ differential invocation could not run without lxml in the fresh sandbox;
 installing it under ignored build/python and rerunning passes without changes.
 Logs: `build/1127/gate-TARGET.log`.
 
-Focused sanitizer, exclusive fuzz and remaining render/DOM controls are still
-being run; this draft is not yet offered for landing.
+Canonical post-push `make -j2 asan-suite
+SUITE=tests/suites/1127-both-contexts-measure-text.cpp` passes alone with no
+ASan/UBSan report (`build/1127/asan-suite.log`); LSan is disabled by the target,
+while explicit collection/weak-owner checks still run. No sandbox-wide
+sanitizer unit/deep run is attempted. Render-conformance and 45016/45016
+canvas-data checks pass; strict main/candidate RGBA comparison over 78+41
+pages has zero differences/errors at tolerance zero. Surrounding-DOM jsdom
+controls are 80/80 on both binaries, using pinned jsdom31 installed in the
+fresh sandbox. Logs: `build/1127/{render-conformance,pixel-regression,
+body-regression,jsdom-main,jsdom-candidate}.log`.
+
+Exclusive `make fuzz` then passes all seven lanes: 400 parser mutations,
+400 pipeline runs, 1927 XML inputs plus 600 mutations, 2400 media cases,
+5009 colour inputs, Brotli 53 valid/49 capped/6 invalid plus 2000 mutations,
+and network 57 curated plus 150 mutations with 4/4 planted controls caught.
+Zero findings/crashes; nothing heavy runs beside fuzzing (`build/1127/fuzz.log`).
+The sanitizer engine was built with `make -j2 asan-build` after the focused
+suite, before fuzzing. All acceptance is fresh on source `0ed6014`, not
+inherited from an earlier phase's successful run.
 
 ## Still open
 

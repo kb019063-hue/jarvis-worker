@@ -54,10 +54,17 @@ TEST(computed_declarations_have_empty_css_text) {
         frame.contentDocument.body.appendChild(child);
         eq('frame own cssText', frame.contentWindow.getComputedStyle(child).cssText, '');
         var parentStyle = getComputedStyle(child); eq('frame parent cssText', parentStyle.cssText, '');
+        var ownStyle = frame.contentWindow.getComputedStyle(child);
+        var cssTextGetter = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'cssText').get;
+        eq('borrowed getter computed', cssTextGetter.call(ownStyle), '');
         frame.remove(); eq('removed frame parent cssText', parentStyle.cssText, '');
+        eq('borrowed getter of dead frame declaration', cssTextGetter.call(ownStyle), '');
+        var invalid = ''; try { cssTextGetter.call({}); } catch(e) { invalid = e.name; }
+        eq('illegal receiver still refused', invalid, 'TypeError');
         var inline = document.createElement('div').style; eq('inline empty', inline.cssText, '');
         inline.cssText = 'color: red; margin-left: 3px;';
         eq('inline assigned', inline.cssText, 'color: red; margin-left: 3px;');
+        eq('borrowed getter inline', cssTextGetter.call(inline), 'color: red; margin-left: 3px;');
         inline.setProperty('color', 'blue', 'important');
         eq('inline mutated', inline.cssText, 'color: blue !important; margin-left: 3px;');
         var rule = document.getElementById('sheet').sheet.cssRules[0].style;

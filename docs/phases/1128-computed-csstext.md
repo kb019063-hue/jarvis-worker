@@ -25,6 +25,15 @@ Receiver validation is still done before the computed check.
   font-face and keyframe declarations, borrowed and illegal getters, and
   a declaration from a removed frame through a surviving getter. Chromium:
   6 mended, 0 LOST, 0 still wrong; jsdom agrees on 24/24.
+- `make -j2 asan-suite SUITE=tests/suites/1128-computed-csstext.cpp`:
+  1 suite passed under address and undefined-behaviour sanitizers.
+- `make -j2 all && make -j2 test`: all 1,021 suites and 114 cross-origin
+  checks passed. `make conformance`, `js-conformance`, `dom-conformance`,
+  `url-conformance`, `xml-conformance`, `wpt`, `diff-trees`, `diff-xml` and
+  `fuzz` passed. WPT: 9,570/9,824, zero unlisted failures; the tree and XML
+  differentials reported zero new differences.
+- `make diff-style-api` and `make diff-computed`: 4,340 and 2,646 graded
+  answers respectively, each with 0 disagreements and an exact empty ledger.
 
 ## Still open
 

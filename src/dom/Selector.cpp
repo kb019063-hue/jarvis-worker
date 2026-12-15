@@ -201,7 +201,8 @@ struct SelectorParser {
         return true;
     }
 
-    bool parse_list(SelectorList& out, bool relative, char closing, bool allows_pseudo_element = false) {
+    bool parse_list(SelectorList& out, bool relative, char closing,
+                    bool allows_pseudo_element = false, bool in_has = false) {
         if (++depth > 64) return false;
         out.m_relative = relative;
         // Every list of the selector — the rule's own and the argument of
@@ -212,7 +213,7 @@ struct SelectorParser {
         if (namespaces && namespaces->has_default) out.m_parsed_under_default_namespace = true;
         for (;;) {
             Complex complex;
-            if (!parse_complex(complex, relative)) return false;
+            if (!parse_complex(complex, relative, in_has)) return false;
             // A pseudo-element is featureless, and so cannot be matched by
             // any other selector (Selectors 4 §3.6.1): `:not(::before)` and
             // `:has(::before)` are not selectors (§4.3, §4.5). Selectors 4
@@ -237,7 +238,7 @@ struct SelectorParser {
         return at_end();
     }
 
-    bool parse_complex(Complex& out, bool relative) {
+    bool parse_complex(Complex& out, bool relative, bool in_has = false) {
         skip_space();
         if (relative && (peek() == '>' || peek() == '+' || peek() == '~')) {
             out.leading = text[pos++];
@@ -245,7 +246,7 @@ struct SelectorParser {
         }
         for (;;) {
             Compound compound;
-            if (!parse_compound(compound, relative)) return false;
+            if (!parse_compound(compound, in_has)) return false;
             const bool names_pseudo_element = !compound.pseudo_element.empty();
             out.compounds.push_back(std::move(compound));
             const bool space = skip_space();
@@ -306,7 +307,7 @@ struct SelectorParser {
         return true;
     }
 
-    bool parse_compound_parts(Compound& out, bool in_has) {
+    bool parse_compound_parts(Compound& out, bool in_has = false) {
         bool any = false;
         // A namespace before the type: `*|` for any and `|` for none. A
         // named prefix has to be declared by the sheet (`@namespace p
@@ -446,7 +447,8 @@ struct SelectorParser {
     /// `::backdrop` (CSS Positioned Layout 4 §3.2) -- the three this matcher
     /// gives a cascade of their own. The others stay what they were -- valid
     /// to write, and nothing an element is.
-    bool parse_pseudo(PseudoPart& out, std::string* pseudo_element, bool in_has) {
+    bool parse_pseudo(PseudoPart& out, std::string* pseudo_element,
+                      bool in_has = false) {
         bool element = false;
         if (peek() == ':') { ++pos; element = true; }
         std::string name;
@@ -529,11 +531,16 @@ struct SelectorParser {
             return true;
         }
         if (name == "not" || name == "is" || name == "where" || name == "matches" || name == "has") {
-            // A `:has()` inside a `:has()`'s argument is not a selector
-            // (Selectors 4): Chromium 158 answers `selector(:has(:has(a)))`
-            // false, and both references drop a style rule that names one.
-            // `in_has` is set only while a `:has()` argument is read, so
-            // `:has(a)` itself and `:not(:has(a))` stay selectors.
+            // A `:has()` inside the argument of a `:has()` is no selector
+            // (Selectors 4), and the browser refuses the selector where the
+            // inner `:has()` stands: through a `:not()`, which forgives
+            // nothing, the whole selector drops; inside an `:is()` or a
+            // `:where()` the browser would drop only that branch and keep
+            // the rest — a forgiveness this engine's `:is()`/`:where()` do
+            // not have (task 1116), so the whole selector fails here, as it
+            // fails on `main` (the landing watch's third return: the refusal
+            // is the parse's, so whoever mends that row finds the nested
+            // `:has()` failing at its own pseudo and nothing left to move).
             if (name == "has" && in_has) return false;
             out.kind = name == "not" ? Pseudo::Not : name == "has" ? Pseudo::Has : Pseudo::Is;
             out.no_specificity = name == "where";
@@ -542,7 +549,18 @@ struct SelectorParser {
             // as `::backdrop` has been since Phase 776, so `:not(::before)`
             // and `:has(::before)` are not selectors; `:is()` and `:where()`
             // take them, as both references do, and match nothing with them.
-            return parse_list(*out.list, out.kind == Pseudo::Has, ')', out.kind == Pseudo::Is);
+            // The argument is parsed with `in_has`: the `:has()` of its own
+            // compounds fails there, and so does one inside an
+            // `:is()`/`:where()`/`:not()` of the argument, whose list keeps
+            // the flag it came in with. The sheet keeps no rule of
+            // the selector and the script API throws SyntaxError (the
+            // landing watch's second send-back: `:host:has(:has(.inner))`,
+            // `:host:has(.wrap:has(.inner))` and
+            // `:host:has(:not(:has(.inner)))` drop, where a parser that took
+            // the nesting kept the rule and, with a `:host:has()` that asks
+            // the shadow tree, styled the host with it).
+            return parse_list(*out.list, out.kind == Pseudo::Has, ')', out.kind == Pseudo::Is,
+                              out.kind == Pseudo::Has || in_has);
         }
         if (name == "lang") {
             // Selectors 4: `:lang( <language-range> )`. Phase 735: this used
@@ -576,11 +594,39 @@ struct SelectorParser {
             out.list->m_selectors.push_back(std::move(held));
             return true;
         }
-        if (name == "dir" || name == "host-context" || name == "state") {
-            // `:host-context` needs a shadow tree this DOM does not
-            // build for matching, `:state` needs custom states, and `:dir()`
-            // is a direction question no oracle of this repository asks yet.
-            // They stay "never matches", honestly.
+        if (name == "host-context") {
+            // CSS Scoping 1 §3.2: `:host-context( <compound-selector> )` —
+            // the host question about the flat tree. The host itself and
+            // every flat ancestor answer it, crossing a shadow boundary
+            // upward (the watch's probe of 12 December: the nested host
+            // answers through the outer host's light chain, and the host
+            // itself answers its own class — Chromium 158 does not stop at
+            // the nearest shadow host, nor at the host's parent). The
+            // browser takes one compound here, as it does for `:host`: a
+            // list (`:host-context(.c,.d)`), a combinator
+            // (`:host-context(.outer .nomatch)`) and a `:has()`
+            // (`:host-context(:has(i))`) are no selectors, and the sheet
+            // keeps no rule of them (the watch's probes of 12 December).
+            out.kind = Pseudo::HostContext;
+            skip_space();
+            Compound arg;
+            if (!parse_compound(arg)) return false;
+            skip_space();
+            if (peek() != ')') return false;
+            ++pos;
+            for (const auto& part : arg.pseudos) {
+                if (part.kind == Pseudo::Has) return false;
+            }
+            out.list = std::make_shared<SelectorList>();
+            Complex held;
+            held.compounds.push_back(std::move(arg));
+            out.list->m_selectors.push_back(std::move(held));
+            return true;
+        }
+        if (name == "dir" || name == "state") {
+            // `:state` needs custom states, and `:dir()` is a direction
+            // question no oracle of this repository asks yet. They stay
+            // "never matches", honestly.
             out.kind = Pseudo::Never;
             --pos;
             return skip_balanced();
@@ -755,6 +801,32 @@ namespace {
 const Element* parent_element(const Node& node) {
     auto parent = node.parent();
     return parent && parent->is_element() ? static_cast<const Element*>(parent.get()) : nullptr;
+}
+
+// The parent in the flat tree: over a shadow boundary upward, where the
+// parent node is a shadow root, to its host (CSS Scoping 1 §3.2's
+// `:host-context` walks the flat chain — the nested host of the watch's
+// probe answers through the outer host's light ancestors).
+const Element* flat_parent_element(const Node& node, std::shared_ptr<Node>& keep) {
+    keep = node.parent();
+    if (!keep) return nullptr;
+    if (const auto* shadow = dynamic_cast<const ShadowRoot*>(keep.get())) {
+        auto host = shadow->host();
+        if (!host) return nullptr;
+        keep = host;
+    }
+    return keep->is_element() ? static_cast<const Element*>(keep.get()) : nullptr;
+}
+
+// The `:host-context(S)` answer for the host `element`: S asked of the host
+// itself and of every flat ancestor, stopping at the document.
+bool host_context_list_matches(const SelectorList& list, const Element& element) {
+    if (list.matches(element)) return true;
+    std::shared_ptr<Node> keep;
+    for (const Element* at = flat_parent_element(element, keep); at; at = flat_parent_element(*at, keep)) {
+        if (list.matches(*at)) return true;
+    }
+    return false;
 }
 
 // The shadow host of the tree `element` belongs to: the host of the shadow
@@ -1008,8 +1080,12 @@ struct SelectorMatcher {
         if (crossed && &element == tree_host && index > 0) return false;
         if (index == 0) {
             if (!anchor) return true;
+            std::shared_ptr<Node> hold_anchor;
             switch (complex.leading) {
-                case '>': return parent_element(element) == anchor;
+                case '>': {
+                    std::shared_ptr<Node> hold;
+                    return flat_parent_element(element, hold) == anchor;
+                }
                 case '+': return previous_element(element) == anchor;
                 case '~':
                     for (const Element* e = previous_element(element); e; e = previous_element(*e)) {
@@ -1017,7 +1093,8 @@ struct SelectorMatcher {
                     }
                     return false;
                 default:
-                    for (const Element* e = parent_element(element); e; e = parent_element(*e)) {
+                    for (const Element* e = flat_parent_element(element, hold_anchor); e;
+                         e = flat_parent_element(*e, hold_anchor)) {
                         if (e == anchor) return true;
                     }
                     return false;
@@ -1101,7 +1178,12 @@ struct SelectorMatcher {
         }
         for (std::size_t i = 0; i < compound.pseudos.size(); ++i) {
             if (skip_pseudo_element && static_cast<int>(i) == compound.pseudo_element_index) continue;
-            if (!match_pseudo(compound.pseudos[i], element)) return false;
+            const bool beside_host_part = std::any_of(
+                compound.pseudos.begin(), compound.pseudos.end(),
+                [](const PseudoPart& p) {
+                    return p.kind == Pseudo::Host || p.kind == Pseudo::HostContext;
+                });
+            if (!match_pseudo(compound.pseudos[i], element, beside_host_part)) return false;
         }
         return true;
     }
@@ -1128,7 +1210,8 @@ struct SelectorMatcher {
         return from_end ? total - before + 1 : before;
     }
 
-    bool match_pseudo(const PseudoPart& part, const Element& element) const {
+    bool match_pseudo(const PseudoPart& part, const Element& element,
+                      bool beside_host_part = false) const {
         switch (part.kind) {
             case Pseudo::FirstChild: return position(element, false, false, nullptr) == 1;
             case Pseudo::LastChild: return position(element, true, false, nullptr) == 1;
@@ -1150,7 +1233,24 @@ struct SelectorMatcher {
             }
             case Pseudo::Not: return !match_list(*part.list, element);
             case Pseudo::Is: return match_list(*part.list, element);
-            case Pseudo::Has: return match_has(*part.list, element);
+            case Pseudo::Has:
+                // A `:has()` on the tree host asks the shadow tree only
+                // where it stands bare beside a top-level `:host` or
+                // `:host-context` part of its compound (the watch's probe:
+                // the host's light children name nothing there). A `:has()`
+                // inside an `:is()`/`:where()`/`:not()`, or beside a host
+                // named through an `:is()` — any compound without a
+                // top-level host part of its own — is asked of the host's
+                // own light context like any other element's, where the
+                // tree's `.inner` is not (the landing watch's send-back:
+                // `:host:is(:has(.inner))` styles nothing and
+                // `:host:not(:has(.inner))` styles the host).
+                if (tree_host && &element == tree_host && beside_host_part) {
+                    const auto shadow = element.shadow_root();
+                    if (shadow && match_has(*part.list, element, shadow.get())) return true;
+                    return false;
+                }
+                return match_has(*part.list, element);
             case Pseudo::Empty:
                 for (const auto& child : element.children()) {
                     if (child->is_element()) return false;
@@ -1231,12 +1331,19 @@ struct SelectorMatcher {
                 // goes (CSS Scoping 1 §3.2).
                 if (!tree_host || &element != tree_host) return false;
                 return !part.list || part.list->matches(element);
+            case Pseudo::HostContext:
+                // The host question about the flat tree: only the tree host
+                // answers it, and the argument is asked of the host itself
+                // and of its flat ancestors (see the parser's note).
+                if (!tree_host || &element != tree_host) return false;
+                return part.list && host_context_list_matches(*part.list, element);
             case Pseudo::Never: return false;
         }
         return false;
     }
 
-    bool match_has(const SelectorList& list, const Element& element) const {
+    bool match_has(const SelectorList& list, const Element& element,
+                   const Node* subtree = nullptr) const {
         for (const auto& complex : list.m_selectors) {
             const std::size_t last = complex.compounds.size() - 1;
             bool found = false;
@@ -1255,6 +1362,14 @@ struct SelectorMatcher {
                 });
             };
             if (complex.leading == '+' || complex.leading == '~') {
+                if (subtree) {
+                    // The relative selector is asked of the shadow tree
+                    // only, and the host it anchors has no sibling inside
+                    // it: a sibling step names no candidate there (the
+                    // landing watch's send-back: `:host:has(+ .next)`
+                    // styles nothing where `.next` is a light sibling).
+                    continue;
+                }
                 std::shared_ptr<Node> keep;
                 bool after = false;
                 for (const auto& sibling : siblings_of(element, keep)) {
@@ -1262,6 +1377,13 @@ struct SelectorMatcher {
                     if (after) try_subtree(*sibling, true);
                     if (found) break;
                 }
+            } else if (subtree) {
+                // The candidates are another tree's elements — a host
+                // question's `:has()` is asked of the shadow tree whose
+                // host the compound names, never of the host's light
+                // children (the watch's probe: `:host:has(.inner)` styles,
+                // `:host:has(i)` with a light `i` styles nothing).
+                try_subtree(*subtree, false);
             } else {
                 try_subtree(element, false);
             }
@@ -1355,9 +1477,23 @@ bool list_names_host(const SelectorList& list) {
 int SelectorList::host_question_compound(const selector_detail::Compound& compound,
                                          const Element& element, bool& names) {
     if (!compound.pseudo_element.empty()) return 0;
-    if (!compound.any_type || compound.universal || !compound.ids.empty() ||
+    if (!compound.any_type || !compound.ids.empty() ||
         !compound.classes.empty() || !compound.attributes.empty()) {
         return 0;
+    }
+    // A universal type beside the host parts: the browser refuses it beside
+    // a bare `:host` family (`*:host`, `*:host(.c)`, `*:host:not(.z)` — the
+    // watch's seventh take) but lets it through beside a wrapper of one —
+    // `*:is(:host)`, `*:where(:host)` and `*:not(:not(:host))` style the
+    // host and cross, Chromium 158, where the wrapper's branches are judged
+    // as usual and a feature branch still refuses the compound
+    // (`*:host:not(.z)` through its `.z`). A real type refuses either way.
+    if (compound.universal) {
+        const bool has_wrapper = std::any_of(compound.pseudos.begin(), compound.pseudos.end(),
+                                             [](const PseudoPart& part) {
+                                                 return part.kind == Pseudo::Is || part.kind == Pseudo::Not;
+                                             });
+        if (!has_wrapper) return 0;
     }
     // The sheet's default namespace gates the compound (CSS Namespaces 1
     // §4, as the browser answers it): one written bare — type or no type —
@@ -1384,6 +1520,49 @@ int SelectorList::host_question_compound(const selector_detail::Compound& compou
             } else {
                 names = true;
             }
+        } else if (pseudo.kind == selector_detail::Pseudo::HostContext) {
+            // The argument is asked of the host itself and of its flat
+            // ancestors (the parser's note — Chromium 158 answers the host
+            // its own class and the nested host through the outer chain).
+            // The part is a question about the host either way, so a
+            // compound that names it crosses with it, and a `:not` of a
+            // host-context question answers through it as `:not(:host)`
+            // does.
+            if (!pseudo.list || !host_context_list_matches(*pseudo.list, element)) {
+                answer = 1;
+            }
+            names = true;
+        } else if (pseudo.kind == selector_detail::Pseudo::Has) {
+            // A `:has()` beside the host is a question about the tree whose
+            // host the compound names: the relative selector is asked with
+            // the host as its subject and the shadow tree's elements as the
+            // candidates it can name — `:host:has(.inner)` styles the host
+            // where `.inner` is of the tree, and `:host:has(i)` with a
+            // light child `i` styles nothing (the watch's probe). The part
+            // names no host by itself: a bare `:has()` is a tree rule's
+            // compound, and the host-rule path and the crossing still want
+            // a part that names the host.
+            // The shadow tree is asked only where the `:has()` stands bare
+            // beside a top-level `:host`/`:host-context` part of this
+            // compound; inside a wrapper — or beside a host named through
+            // one — the browser asks the host's own light context:
+            // `:host:not(:has(.inner))` styles the host while `.inner` is
+            // of the tree, and `:host:is(:has(.inner))` styles nothing (the
+            // landing watch's send-back).
+            const bool beside_host_part = std::any_of(
+                compound.pseudos.begin(), compound.pseudos.end(),
+                [](const PseudoPart& p) {
+                    return p.kind == Pseudo::Host || p.kind == Pseudo::HostContext;
+                });
+            bool yes = false;
+            if (pseudo.list) {
+                const auto shadow = element.shadow_root();
+                SelectorMatcher matcher{nullptr, &element};
+                yes = beside_host_part
+                          ? shadow && matcher.match_has(*pseudo.list, element, shadow.get())
+                          : matcher.match_has(*pseudo.list, element);
+            }
+            if (!yes) answer = 1;
         } else if (pseudo.kind == selector_detail::Pseudo::Is ||
                    pseudo.kind == selector_detail::Pseudo::Not) {
             if (!pseudo.list) return 0;
@@ -1399,6 +1578,15 @@ int SelectorList::host_question_compound(const selector_detail::Compound& compou
             if (branch == 0) return 0;
             const bool yes = pseudo.kind == selector_detail::Pseudo::Not ? branch == 1 : branch == 2;
             if (!yes) answer = 1;
+            else if (pseudo.kind == selector_detail::Pseudo::Not) {
+                // A `:not` that answers yes through a host question names the
+                // host by the question's own answer: `:not(:host(.x))` on
+                // the host is the host not being of `.x`, and the browser
+                // styles the host with it and crosses for it, where
+                // `:not(:host)` — the host IS a host, the not unsatisfied —
+                // styles nothing (the watch's probe, Chromium 158).
+                names = true;
+            }
         } else {
             return 0;
         }

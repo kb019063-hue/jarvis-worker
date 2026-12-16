@@ -6817,6 +6817,15 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
         (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock)) {
         pseudo.display = Display::Block;
     }
+    // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
+    // box is absolutely positioned, the computed value of 'float' is 'none'".
+    // `resolve_style` does that for an element once its cascade is over; a
+    // generated box's cascade ends here, so it is done here. Without it a
+    // `::before` or `::after` with `position: absolute; float: left` kept its
+    // float: the layout made a band of it and the word beside it moved over,
+    // where Chromium 158 leaves the word where it was
+    // (docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md).
+    if (pseudo.is_out_of_flow()) pseudo.float_type = FloatType::None;
     return pseudo;
 }
 
@@ -8170,6 +8179,15 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         (style.display == Display::Inline || style.display == Display::InlineBlock)) {
         style.display = Display::Block;
     }
+    // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
+    // box is absolutely positioned, the computed value of 'float' is 'none'".
+    // It runs here, after the whole cascade, for the same reason as the
+    // blockification above: `position` and `float` may come in any order.
+    // Without it an absolutely positioned box that declares a float was laid
+    // out as a float as well: the inline pass made a band of it and the text
+    // beside it moved over, where Chromium 158 leaves the text where it was
+    // (docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md).
+    if (style.is_out_of_flow()) style.float_type = FloatType::None;
 
     if (style.border_radius_percent >= 0.0f && style.width > 0.0f) {
         float ref = style.height > 0.0f ? std::min(style.width, style.height) : style.width;

@@ -1014,7 +1014,11 @@ was when the last watch ended.
 | | | | |
 | ~~**The layout applies no logical margin or padding**~~ **Done in Phase 1150** ([phase](docs/phases/1150-the-layout-applies-no-logical-margin-or-padding.md), [finding](docs/findings/1150-a-logical-margin-or-padding-was-computed-and-never-moved.md)) ([task](docs/tasks/1140-the-layout-applies-no-logical-margin-or-padding.md)) | | | |
 | | | | |
-| **An absolutely positioned box keeps its float** ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
+| ~~**An absolutely positioned box keeps its float**~~ **Done in Phase 1156** ([phase](docs/phases/1156-an-absolutely-positioned-box-has-no-float.md), [finding](docs/findings/1156-an-absolutely-positioned-box-kept-its-float.md)) ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
+| | | | |
+| **A `position: relative` floated or inline box is not moved by `left` and `top`** ([task](docs/tasks/1156-a-relative-floated-or-inline-box-is-not-moved-by-left-and-top.md)) | | | |
+| | | | |
+| **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |

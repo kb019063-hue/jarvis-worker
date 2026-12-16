@@ -1685,7 +1685,11 @@ void LayoutBox::layout_block(float containing_width) {
     }
 
     // A block formatting context contains its floats: grow to the lowest one.
-    if (has_floats && establishes_bfc()) {
+    // An out-of-flow box does so with an auto height only: CSS 2.1 10.6.4
+    // gives an absolutely positioned box the height its style says, and the
+    // float inside it then overflows (Chromium 158: 10, not 30, for
+    // `height:10px` over a 30px float).
+    if (has_floats && establishes_bfc() && !(s.is_out_of_flow() && s.height >= 0.0f)) {
         dimensions.content.height = std::max(dimensions.content.height, std::max(0.0f, lowest_float));
     }
 

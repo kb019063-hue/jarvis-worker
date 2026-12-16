@@ -12226,6 +12226,19 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     std::string computed = subject_color ? resolved(realm, element, element, block, name, value, depth, hint)
                                          : resolved(realm, element, *from, *from_block, name, value, depth, hint);
     if (takes_url_value(name)) computed = absolute_url_tokens(realm, element, computed);
+    if (name == "float") {
+        // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed',
+        // the box is absolutely positioned, the computed value of 'float' is
+        // 'none'". Chromium 158 answers `none` for an absolutely positioned
+        // span that declares `float: left`, and for its `::before`. The
+        // cascade does the same (StyleResolver.cpp); this is the same rule on
+        // the read path, which answers from the declarations. `position` is
+        // asked through `computed_longhand`, which has no depth limit, so the
+        // answer does not depend on how the `float` was reached.
+        const std::string position =
+            ascii_lower(computed_longhand(realm, element, block, "position", depth + 1));
+        if (position == "absolute" || position == "fixed") return "none";
+    }
     if (name == "display") {
         std::string out = display_serialisation(computed);
         // CSS 2.1 §9.7 and §9.5.1, CSS Display 3 §2.7: the *computed value*

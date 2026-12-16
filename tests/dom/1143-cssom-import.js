@@ -3,4 +3,5 @@ var sheet=document.getElementById('sheet').sheet;var target=document.querySelect
 OUT('import before => '+target.offsetWidth);OUT('edit before => '+edit.offsetWidth);
 var rule=sheet.cssRules[sheet.cssRules.length-1];rule.style.width='21px';
 OUT('import after edit => '+target.offsetWidth);OUT('edit after => '+edit.offsetWidth);
+sheet.deleteRule(0);OUT('import after delete => '+target.offsetWidth);OUT('edit after import delete => '+edit.offsetWidth);
 OUT('end => reached');

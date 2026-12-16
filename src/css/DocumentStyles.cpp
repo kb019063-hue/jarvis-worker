@@ -506,11 +506,10 @@ void collect_css_chunks(
     StyleSheetCache* cache,
     std::unordered_set<std::string>& visited,
     int depth,
-    std::vector<SheetChunk>& chunks_out,
-    bool imports_only = false
+    std::vector<SheetChunk>& chunks_out
 ) {
     if (depth >= 4 || css.find('@') == std::string::npos) {
-        if (!imports_only && !css.empty()) chunks_out.push_back(SheetChunk{css, origin});
+        if (!css.empty()) chunks_out.push_back(SheetChunk{css, origin});
         return;
     }
 
@@ -643,10 +642,10 @@ void collect_css_chunks(
     }
 
     if (!consumed_any_import) {
-        if (!imports_only && !css.empty()) chunks_out.push_back(SheetChunk{css, origin});
+        if (!css.empty()) chunks_out.push_back(SheetChunk{css, origin});
         return;
     }
-    if (!imports_only && body_start < n) {
+    if (body_start < n) {
         chunks_out.push_back(SheetChunk{css.substr(body_start), origin});
     }
 }
@@ -831,13 +830,7 @@ StyleResolver DocumentStyles::build_resolver(
             std::unordered_set<std::string> visited;
             const SheetOrigin origin{base_ctx.base_url, base_ctx.document_url, doc_policy, /*is_external=*/false};
             std::vector<SheetChunk> chunks;
-            // This CSSOM currently omits source @imports from its rule list.
-            // Keep their loaded chunks, including their own URL origins.
-            if (cssom) {
-                collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
-                                   origin, doc.character_set(), cache, visited, 0, chunks, true);
-                css_text = cssom->text;
-            }
+            if (cssom) css_text = cssom->text;
             collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
                                origin, doc.character_set(), cache, visited, 0, chunks);
             add_chunks(chunks, wrapped_media);

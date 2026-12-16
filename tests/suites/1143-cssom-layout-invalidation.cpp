@@ -66,7 +66,7 @@ TEST(stylesheet_cssom_writes_reflow_the_document) {
         "<!doctype html><style id=s>@import url('data:text/css,.imported%7Bwidth%3A37px%3Bdisplay%3Ablock%7D');"
         ".edited{width:19px;display:block}</style><div class=imported></div><div class=edited></div>");
     assert(css.eval("document.querySelector('.imported').offsetWidth").to_string() == "37");
-    css.eval("document.getElementById('s').sheet.cssRules[0].style.width='21px'");
+    css.eval("document.getElementById('s').sheet.cssRules[1].style.width='21px'");
     assert(css.eval("document.querySelector('.imported').offsetWidth").to_string() == "37");
     assert(css.eval("document.querySelector('.edited').offsetWidth").to_string() == "21");
 }

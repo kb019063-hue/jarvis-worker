@@ -37,5 +37,6 @@ container, on `main`. The page has 1,153 lines; 201 are mended, 16 lost.
 The page, the controls and the counts are in the note of 16 December in
 #1135 that says it holds.
 
-**Still open:** a run of white space alone is no item of a flex or grid
-container, whatever `white-space` is.
+**Done in Phase 1157** ([phase](../phases/1157-white-space-in-flex-and-grid-containers.md), [finding](../findings/1157-preserved-whitespace-became-a-flex-or-grid-item.md)): `normalize_flex_or_grid_children` in `src/layout/LayoutTree.cpp` drops any whitespace-only child text run not preceded by kept text regardless of `white-space`.
+
+**Still open:** nothing from this row (the `inline-flex`/`inline-grid` strut height of an empty container belongs to `docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md`).

@@ -21,8 +21,16 @@ container's other items.
   (`blockified_element_item`): the element's own style with
   `display: block`, the element's inline box kept as the child a block
   element's inline content is, so its text is laid out as line boxes and the
-  geometry pass registers the item's border box for the element. An inline
-  element whose build was split around block-level descendants
+  geometry pass registers the item's border box for the element. That inner
+  box sheds the box model it passes to the item — padding, border and
+  margin are on the item once (`pool.inherited_only`), where the same style
+  on both boxes measured a 10px-wider item than Chromium 158's. A `br` or a
+  `wbr` is no item at all (`element_stays_in_the_text_run`): the browser
+  keeps `a<br>b` of a flex column one anonymous item of two lines, the
+  container 40px high, where the `br` as an item is a 400x20 box that makes
+  it 60 — they stay the inline boxes they are, as `main` lays them, while
+  their computed `display` still blockifies, as the browser reads it. An
+  inline element whose build was split around block-level descendants
   (`inline_box_is_its_element_only_box`) is left as it was — its pieces are
   not items of their own. Text runs keep their anonymous-item wrapper; the
   generated-box path keeps its Phase 990 blockification; out-of-flow and
@@ -48,7 +56,15 @@ container's other items.
   the item inside its container — and the controls `main` had right: a
   `div` item, a `span` with `display: block`, a `span` inside a block that
   is the flex item (still inline, in that block's line), a `span` in a
-  plain block, an `inline-block` item blockified to a block.
+  plain block, an `inline-block` item blockified to a block. The watch's
+  return of 16 December added its two: a `br` of a flex column is no item
+  (the container 40px high as the browser's, where the item made it 60; the
+  br's missing rectangle is the engine's own, in a plain block as well) and
+  a `wbr` of a grid the same, and the element's padding on the item once
+  (the padded span is its plain neighbour plus the 10px). The pages of the
+  two trials are kept beside this phase
+  ([probe-1160](../probe-1160/)): the row's page and the trial page `fx`,
+  30 inline elements as items of five containers, alone and between others.
 
 ## The measurements
 
@@ -62,6 +78,19 @@ container's other items.
   head against the browser): 33 lines, `main` 25 wrong, with it 18;
   **mended 7, LOST 0**. Suite 990's page, the same: its two controls
   mended, nothing lost.
+- **The landing watch's trial page `fx`** (the same grader, the page kept
+  beside this phase): 781 lines of 261 cases, `main` 590 wrong; the first
+  head 254 wrong with 347 mended and 11 lost — a `br` an item of its own
+  (400x20 in a column, the container 60 against the browser's 40), a `wbr`
+  a box where the browser gives none — the returned head **212 wrong with
+  378 mended and LOST 0**: the padding, border and margin of the item
+  counted once (29.27 where 39.27 was measured, the border 23.27, the
+  margin's item 19.27), the `br` and `wbr` back in the run of text. What is
+  left wrong is `main`'s: the engine's br rectangle (none, in a plain block
+  too), the text around a `wbr` in a grid as two anonymous items where the
+  browser keeps one line (40 against 20), an `input` item 180 wide where
+  the browser stretches it to 400, the 32px-font line, and the engine's
+  sub-pixel 9.63 against the browser's 9.64.
 - **The battery**, on this tree: `make -j2 test` — all 1,043 engine
   suites pass, with 114/114 cross-origin checks (suite 990's two lines move
   to the browser's exact answers, everything else unchanged);
@@ -84,15 +113,16 @@ container's other items.
   `Reflect.ownKeys` of a flex container and two `getBoundingClientRect`
   reads — answers identical in the two builds — measure 321.3 ms against
   `main`'s binary and 335.8 ms here (medians; 253.8–532.3 and 226.0–448.3),
-  within the 3–5% a binary is from itself. The change adds work only where
-  an inline element child of a flex or grid container is blockified, and
-  this bench has none..
+  within the 3–5% a binary is from itself; on the returned head the same
+  bench is 216.9 against `main`'s 232.7. The change adds work only where an
+  inline element child of a flex or grid container is blockified, and this
+  bench has none..
 - The suite passes alone and under `make -j2 asan-suite` with no ASan/UBSan
   findings (run after the push of this tree).
 
 ## What is still open
 
-- Nothing of the row. A grid item's rectangle was "likely the same" — it
+- Nothing of the row, and nothing of the two returns. A grid item's rectangle was "likely the same" — it
   is, and the suite asks it.
 - The engine's 20px line-height against the browser's 19, and the sub-pixel
   width roundings (`a2` 29.1 against 29.2, `inner` 41.1 against 41.2), are

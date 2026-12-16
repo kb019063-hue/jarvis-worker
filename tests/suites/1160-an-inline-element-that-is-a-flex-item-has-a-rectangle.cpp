@@ -66,6 +66,27 @@ TEST(an_inline_element_that_is_a_flex_item_has_a_rectangle) {
         c7.appendChild(el('span', undefined, 'x', 'sib1'));
         c7.appendChild(el('span', undefined, 'y', 'sib2'));
         document.body.appendChild(c7);
+        // The watch's return of 16 December asked the two elements that are
+        // no items at all: a `br` and a `wbr` stand in the run of text
+        // around them (Chromium 158 keeps `a<br>b` of a flex column one
+        // anonymous item of two lines, the container 40px high, where the
+        // `br` as an item is a 400x20 box that makes it 60).
+        var brcol = el('div', 'display:flex;flex-direction:column', undefined, 'brcol');
+        brcol.appendChild(document.createTextNode('a'));
+        brcol.appendChild(el('br', undefined, undefined, 'thebr'));
+        brcol.appendChild(document.createTextNode('b'));
+        document.body.appendChild(brcol);
+        var wbgrid = el('div', 'display:grid', undefined, 'wbgrid');
+        wbgrid.appendChild(document.createTextNode('a'));
+        wbgrid.appendChild(el('wbr', undefined, undefined, 'thewbr'));
+        wbgrid.appendChild(document.createTextNode('b'));
+        document.body.appendChild(wbgrid);
+        // And the element's padding on the item once: the inner inline box
+        // sheds the box model it passes to the item.
+        var prow = el('div', 'display:flex', undefined, 'prow');
+        prow.appendChild(el('span', 'padding:5px', 'xy', 'padded'));
+        prow.appendChild(el('span', undefined, 'xy', 'plainxy'));
+        document.body.appendChild(prow);
         function rect(id) {
             var b = document.getElementById(id).getBoundingClientRect();
             return [b.left, b.top, b.width, b.height];
@@ -147,6 +168,36 @@ TEST(an_inline_element_that_is_a_flex_item_has_a_rectangle) {
     // read path too: a nested ask through `cssText`-independent doors.
     assert(js.eval("getComputedStyle(document.getElementById('s1')).getPropertyValue('display')")
                .to_string() == "block");
+    // A `br` of a flex column stays in the run of text it stands in and is
+    // no item: the container is 40px high as the browser's, where the `br`
+    // as an item of its own made it 60. Its rectangle is the engine's own
+    // fault, on `main` too -- the browser gives it a 0-wide 19px one at the
+    // end of the first line, and the engine gives no element's `br` a
+    // rectangle anywhere, in a plain block as well. Its computed `display`
+    // still blockifies, as the browser reads it.
+    assert(js.eval("height('brcol')").to_string() == "40");
+    assert(js.eval("offs('thebr').split('+')[0]").to_string() == "0x0");
+    assert(js.eval("rects('thebr')").to_string() == "0");
+    assert(js.eval("disp('thebr')").to_string() == "block");
+    // A `wbr` likewise: no rectangle, no box, `display: block`. The grid
+    // here is 40px high where the browser has 20: the engine makes two
+    // anonymous items of the text around it where the browser keeps one
+    // line, `main`'s own road, on `main` too.
+    assert(js.eval("offs('thewbr').split('+')[0]").to_string() == "0x0");
+    assert(js.eval("rects('thewbr')").to_string() == "0");
+    assert(js.eval("disp('thewbr')").to_string() == "block");
+    assert(js.eval("height('wbgrid')").to_string() == "40");
+    // The element's padding is on the item once: the padded span is its
+    // plain neighbour plus the 10px of padding, 28.9 with 18.9 at this
+    // page's font, where both boxes carrying the style measured 38.9
+    // (Chromium 158 measures the pair 29.27 and 19.27 at its monospace and
+    // answers the item's offsets 29 and 30, as the engine does). The plain
+    // neighbour is stretched to the padded item's 30px: `align-items`
+    // stretch, as the browser lays the row.
+    assert(js.eval("width('padded') === width('plainxy') + 10").to_string() == "true");
+    assert(js.eval("width('padded')").to_string() == "28.9");
+    assert(js.eval("offs('padded').split('+')[0]").to_string() == "29x30");
+    assert(js.eval("offs('plainxy').split('+')[0]").to_string() == "19x30");
     // The container's own answers did not move.
     assert(js.eval("disp('nav1')").to_string() == "flex");
     assert(js.eval("disp('g1')").to_string() == "grid");

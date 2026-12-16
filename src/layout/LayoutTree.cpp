@@ -594,6 +594,19 @@ std::shared_ptr<LayoutBox> blockified_generated_box(const std::shared_ptr<Layout
     return item;
 }
 
+// A `br` or a `wbr` stands in the run of text around it and is no item of
+// its own: Chromium 158 keeps `a<br>b` of a flex column one anonymous item
+// of two lines — the container 40px high, the `br` a 0-wide 19px rectangle
+// at the end of the first line, the `wbr` no rectangle — where a `br` as an
+// item is a 400x20 box that makes the container 60px (Phase 1160). They
+// stay the inline boxes they are, as `main` lays them; their computed
+// `display` still blockifies, as the browser reads it.
+bool element_stays_in_the_text_run(const std::shared_ptr<Node>& node) {
+    if (!node || !node->is_element()) return false;
+    const auto element = std::static_pointer_cast<Element>(node);
+    return element->tag_name() == "br" || element->tag_name() == "wbr";
+}
+
 // CSS Display 3 §2.7: the display type of a flex or grid item is
 // blockified. An inline *element* child of a flex or grid container (`<span>`
 // in `nav { display: flex }`) was left as the inline box it is in the tree,
@@ -613,6 +626,14 @@ std::shared_ptr<LayoutBox> blockified_element_item(const std::shared_ptr<LayoutB
     item_style.display = Display::Block;
     SharedComputedStyle interned = pool.intern(std::move(item_style));
     auto item = LayoutBox::create_block(inline_box->node, interned);
+    // The item's border box carries the element's padding, border and
+    // margin; the inline box kept inside it is the run of the element's
+    // text and must not carry them a second time: Chromium 158 gives
+    // `<span style="padding:5px">xy</span>` of a flex row a 29.27px item
+    // (text 19.27 + the padding once), where the same style on both boxes
+    // measured 39.27 (Phase 1160). The inner box keeps the inherited style
+    // its text lays out with, the shape a text carrier has.
+    inline_box->style = pool.inherited_only(inline_box->style, Display::Inline);
     item->append_child(inline_box);
     return item;
 }
@@ -666,6 +687,7 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
             // (`inline_box_is_its_element_only_box`).
             if (ch && ch->node && ch->box_type == BoxType::InlineNode && ch->style &&
                 ch->style->is_inline() && !ch->style->is_out_of_flow() && !ch->style->is_floated() &&
+                !element_stays_in_the_text_run(ch->node) &&
                 inline_box_is_its_element_only_box(ch, box->children)) {
                 current_anon = nullptr;
                 normalized.push_back(blockified_element_item(ch, pool));
@@ -741,6 +763,7 @@ void normalize_grid_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
             // (`inline_box_is_its_element_only_box`).
             if (ch && ch->node && ch->box_type == BoxType::InlineNode && ch->style &&
                 ch->style->is_inline() && !ch->style->is_out_of_flow() && !ch->style->is_floated() &&
+                !element_stays_in_the_text_run(ch->node) &&
                 inline_box_is_its_element_only_box(ch, box->children)) {
                 current_anon = nullptr;
                 normalized.push_back(blockified_element_item(ch, pool));

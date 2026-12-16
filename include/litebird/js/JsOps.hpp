@@ -588,6 +588,11 @@ struct JsIntrinsics {
     /// The DOM side of the realm (a dom::Realm), made the first time a DOM
     /// object is needed; see DomBindings.hpp. Null until then.
     void* dom_realm{nullptr};
+    /// A reference a DOM record can hold to `dom_realm` without owning this
+    /// realm: a weak one, so a `<style>`'s record never keeps a page's script
+    /// world alive after its page has gone (Phase 1107). It is the record's
+    /// `realm`, and `dom_realm_from_token` reads the realm back out of it.
+    std::weak_ptr<void> dom_realm_token;
 
     /// Annex B.2.5's legacy `RegExp` statics — `RegExp.input`/`$_`,
     /// `lastMatch`/`$&`, `lastParen`/`$+`, `leftContext`/``$` ``,

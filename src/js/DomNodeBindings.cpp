@@ -437,6 +437,7 @@ void store_character_data(Node& node, const std::string& data) {
     node.mark_needs_layout();
     Node::bump_tree_version();
     note_character_data_changed(node, old);
+    if (auto hook = Node::hooks().character_data_changed) hook(node, old);
 }
 
 void set_text_content(Node& node, const std::string& text) {

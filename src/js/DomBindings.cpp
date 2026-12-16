@@ -8,6 +8,7 @@
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/xml/XmlDom.hpp"
 #include "litebird/dom/CustomElementRegistry.hpp"
+#include "litebird/css/DocumentStyles.hpp"
 
 #include <cmath>
 #include <deque>
@@ -899,6 +900,10 @@ Realm& realm_of(JsIntrinsics& intrinsics) {
     table.live[raw->id] = raw;
     table.all.push_back(std::move(realm));
     intrinsics.dom_realm = raw;
+    // The realm of this record is the script world it was made in, and it can
+    // let go of it: `dom_realm_token` is the weak reference a DOM record keeps
+    // (Document::ScriptSheetState::realm).
+    intrinsics.dom_realm_token = raw->token;
     if (!JsObject::trace_dom_node) {
         JsObject::trace_dom_node = &trace_wrapper;
         JsObject::release_dom_node = &release_wrapper;
@@ -1067,6 +1072,11 @@ JsValue Realm::make(const char* name, std::shared_ptr<JsExotic> state, const JsV
 // The object of a node
 // ---------------------------------------------------------------------------
 
+// `set_inner_markup` writes a style element's children without the browser
+// making a new sheet from them, so the record-end the tree hooks would make
+// for that write is suppressed for its length (see end_style_sheet_record).
+static thread_local int s_inner_html_replace = 0;
+
 namespace {
 
 JsObject* existing_object(const Node& node) {
@@ -1166,23 +1176,72 @@ void hook_wrapper_needs_parent(Node& parent, const Node& child) {
     if (realm) wrap(*realm, parent.shared_from_this());
 }
 
+// The record of a written sheet ends when the browser's sheet does: the
+// element's children change, or the element leaves a document or enters one
+// (Phase 1107, the landing session's `tx` page of 14 December). These hooks are
+// the tree's own notifications, so a move native code makes ends the record as
+// well as a move a script makes.
+//
+// `innerHTML` is the one children change that does not end it: the browser
+// does not make a new sheet from a style element's text when its innerHTML is
+// written (the sheet keeps the rules the CSSOM holds), so the replacement
+// `set_inner_markup` makes suppresses the drop for the length of the write.
+static void end_style_sheet_record(Element& element) {
+    if (s_inner_html_replace) return;
+    if (auto* realm = realm_if_any(element)) end_script_sheet_state(*realm, element);
+    if (auto doc = element.owner_document()) doc->end_script_sheet(&element);
+}
+
 void hook_children_changed(Node& parent, const NodeVector& added, const NodeVector& removed,
                            const std::shared_ptr<Node>& previous, const std::shared_ptr<Node>& next) {
     live_note_children_changed(parent, added, removed, previous, next);
     note_children_changed(parent, added, removed, previous, next);
+    if (is_html_element(parent, "style")) end_style_sheet_record(static_cast<Element&>(parent));
 }
 
 void hook_attribute_changed(Element& element, const AttributeChange& change) {
     note_svg_view_box_changed(element, change);
     note_attribute_changed(element, change);
+    // The element's own `disabled` is written: the browser reflects the
+    // content attribute into the sheet's `disabled`, so the record's word for
+    // the sheet follows the element's from now on -- switching the sheet off
+    // or on while the record (and its rules) stays.
+    if (is_html_element(element, "style") && change.local_name && *change.local_name == "disabled") {
+        const bool disabled = element.has_attribute("disabled");
+        if (auto* realm = realm_if_any(element)) set_script_sheet_disabled_state(*realm, element, disabled);
+        if (auto doc = element.owner_document()) doc->set_script_sheet_disabled(&element, disabled);
+    }
 }
 
 void hook_character_data_changed(Node& node, const std::string& old_value) {
-    note_character_data_changed(node, old_value);
+    // The observer's record is queued by the caller (`store_character_data`
+    // notes it before it fires this hook); what this hook adds is the end of
+    // a style element's record when its text node's data is written.
+    if (auto parent = node.parent(); parent && is_html_element(*parent, "style")) {
+        end_style_sheet_record(static_cast<Element&>(*parent));
+    }
 }
 
 void hook_connected(Element& element, bool connected) {
     note_connected(element, connected);
+    // A style element whose `type` is not a CSS type has no sheet in the
+    // browser, and its written rules stay in the record the document keeps:
+    // taking it out of a document and putting it back again does not end it.
+    if (!is_html_element(element, "style") ||
+        !DocumentStyles::is_css_type_attr(element.get_attribute("type"))) {
+        return;
+    }
+    if (connected) {
+        // Put back into a document: the browser makes the sheet from the
+        // element's text again, the same object, and the record was ended when
+        // the element left -- so the cascade reads the text from then on.
+        if (auto* realm = realm_if_any(element)) reconnect_style_sheet(*realm, element);
+    } else {
+        // The record ends with the element's departure. The sheet object itself
+        // is kept: a script that held it goes on reading it, and a re-insertion
+        // hands back the same one (Phase 72's `sheet` semantics).
+        if (auto doc = element.owner_document()) doc->end_script_sheet(&element);
+    }
 }
 
 bool hook_click(Element& element) {
@@ -1247,6 +1306,9 @@ void install_tree_hooks() {
 }
 
 } // namespace
+
+void suppress_style_record_end() { ++s_inner_html_replace; }
+void release_style_record_end() { --s_inner_html_replace; }
 
 JsValue wrap(Realm& realm, const std::shared_ptr<Node>& node) {
     if (!node) return JsValue::make_null();

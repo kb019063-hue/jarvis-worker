@@ -291,11 +291,15 @@ std::shared_ptr<Document> Document::template_document() {
 void Document::ensure_layout() {
     if (!m_layout_updater || m_in_layout_update) return;
     const uint64_t current_ver = tree_version();
-    if (m_layout_tree_version == current_ver && current_ver != 0) return;
+    if (m_layout_tree_version == current_ver && current_ver != 0 &&
+        m_layout_style_writes == m_style_writes) {
+        return;
+    }
 
     m_in_layout_update = true;
     m_layout_updater(*this);
     m_layout_tree_version = tree_version();
+    m_layout_style_writes = m_style_writes;
     m_in_layout_update = false;
 }
 
@@ -309,6 +313,57 @@ void Document::install_default_layout_updater() {
             doc.shared_from_this(), resolver, doc.viewport_width(), doc.viewport_height()
         );
     };
+}
+
+void Document::record_script_sheet(const std::shared_ptr<Element>& owner, std::shared_ptr<void> sheet,
+                                   std::weak_ptr<void> realm, std::optional<bool> disabled) {
+    if (!owner) return;
+    // A record whose element has gone is dropped, every so often rather than on
+    // every write: sweeping on every write is itself quadratic, and the page
+    // that writes to thousands of sheets is the page that must not pay for it.
+    if (++m_script_sheet_writes % 256 == 0) {
+        for (auto it = m_script_sheet_states.begin(); it != m_script_sheet_states.end();) {
+            it = it->second.owner.expired() ? m_script_sheet_states.erase(it) : std::next(it);
+        }
+    }
+    // Only the setter says what `disabled` is; a write about rules keeps it.
+    ScriptSheetState& state = m_script_sheet_states[owner.get()];
+    state.owner = owner;
+    state.sheet = std::move(sheet);
+    state.realm = std::move(realm);
+    if (disabled) state.disabled = *disabled;
+    state.stale = true;
+}
+
+Document::ScriptSheetState* Document::script_sheet_state_of(const Element* owner) {
+    if (!owner) return nullptr;
+    auto it = m_script_sheet_states.find(owner);
+    return it == m_script_sheet_states.end() || !it->second.sheet ? nullptr : &it->second;
+}
+
+const Document::ScriptSheetState* Document::script_sheet_state_of(const Element* owner) const {
+    if (!owner) return nullptr;
+    const auto it = m_script_sheet_states.find(owner);
+    return it == m_script_sheet_states.end() || !it->second.sheet ? nullptr : &it->second;
+}
+
+void Document::end_script_sheet(const Element* owner) {
+    if (!owner) return;
+    m_script_sheet_states.erase(owner);
+    // What the cascade reads of this sheet has changed -- it reads the
+    // element's text from now on -- so a layout already read must not be
+    // handed back as it was.
+    note_style_write();
+}
+
+void Document::set_script_sheet_disabled(const Element* owner, bool disabled) {
+    if (!owner) return;
+    auto it = m_script_sheet_states.find(owner);
+    if (it == m_script_sheet_states.end()) return;
+    it->second.disabled = disabled;
+    // What the cascade reads of this sheet has changed, so a layout already
+    // read must not be handed back as it was.
+    note_style_write();
 }
 
 StyleSheetCache& Document::stylesheet_cache() {

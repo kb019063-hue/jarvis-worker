@@ -738,6 +738,12 @@ void set_inner_markup(Realm& realm, Node& node, const std::string& markup) {
     if (!node.is_element()) return;
     auto& element = static_cast<Element&>(node);
     Node& target = markup_target(element);
+    // A style element's innerHTML is written without the browser making a new
+    // sheet from the new children (the sheet keeps the rules the CSSOM holds),
+    // so the record-end the tree hooks would make is suppressed here.
+    const bool style_target = is_html_element(element, "style");
+    StyleRecordEndSuppressor suppress_record_end;
+    if (!style_target) suppress_record_end.release();
     if (!in_html_document(element)) {
         auto fragment = parse_fragment(realm, element, markup);
         const NodeVector children = fragment->children();

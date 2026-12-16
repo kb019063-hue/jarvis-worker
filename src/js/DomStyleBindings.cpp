@@ -37,6 +37,7 @@
 #include <sstream>
 #include <functional>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -6398,7 +6399,28 @@ uint64_t style_generation() { return s_style_generation; }
 /// Defined after the CSSOM serializers it needs; it writes an adopted sheet
 /// back to CSS so the layout's cascade reads the edit (Phase 457). `realm` is
 /// allowed to be null for a write outside a realm.
+
+/// Which `<style>` element each live sheet belongs to, so a CSSOM write to a
+/// sheet can be recorded on the document as that element's sheet. A sheet with
+/// no element behind it (`new CSSStyleSheet()`) is not here, and nothing is
+/// recorded for it: an adopted sheet travels by its adoption record instead.
+std::unordered_map<const ParsedSheet*, std::weak_ptr<Element>> s_sheet_owners;
+
 void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet);
+
+/// Records a `<style>`'s sheet as the CSSOM has left it, for the layout's
+/// cascade to read (Phase 1107). The layout reads a style element's *text*, so
+/// a `disabled`, an `insertRule`, a `deleteRule`, a `replaceSync` or a
+/// declaration written through `rule.style` reaches `getComputedStyle` and not
+/// the painted box without this. `realm` may be null, and the owner may be one
+/// with no document; both are then nothing.
+/// `disabled` is given when the write is about it (`sheet.disabled = false`
+/// must clear a flag an earlier write set) and left empty for every other write,
+/// which speaks about the rules and not about whether the sheet applies.
+void record_script_sheet(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet,
+                         const std::optional<bool>& disabled = std::nullopt);
+
+
 
 void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
     if (sheet) ++sheet->generation;
@@ -6406,6 +6428,9 @@ void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
     // An adopted sheet's text is what the layout reads, so a write to it has to
     // be written back. Nothing happens for a sheet no document adopted.
     if (sheet) refresh_adopted_record(current_realm(), sheet);
+    // A `<style>`'s text is what the layout reads too, so the same write has to
+    // reach the layout's cascade the same way.
+    if (sheet) record_script_sheet(current_realm(), sheet);
 }
 
 /// The frames of a `@keyframes` block: `0%, 50% { … }` each, until the brace
@@ -8590,6 +8615,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     found->second.applied = sheet_is_applied(*part.style_elements[i]);
                     found->second.version = Node::tree_version();
                 }
+                // The element's own `disabled` takes the sheet out of the
+                // cascade, as it does in the browser; the setter's word for the
+                // sheet (`part.is_disabled`) is the other way to switch it off.
+                if (owner->has_attribute("disabled")) continue;
                 if (part.is_disabled(part.style_sheets[i].get())) continue;
             }
             // The sheet's own media list decides, through the one evaluator
@@ -8689,6 +8718,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 if (!owner) return true;
                 std::shared_ptr<ParsedSheet> sheet = sheet_of(realm, *owner);
                 if (!sheet) return true;
+                // The same two ways out of the cascade as the document's sheets
+                // have: the element's own `disabled`, and the setter's word for
+                // the sheet.
+                if (owner->has_attribute("disabled")) return true;
                 if (part.is_disabled(sheet.get())) return true;
                 // The owner's `media` attribute feeds the sheet's list, the
                 // way the document's sheets get it above (Phase 864), so a
@@ -13214,6 +13247,7 @@ JsValue make_sheet(Realm& realm, std::shared_ptr<ParsedSheet> sheet, std::shared
     auto& by_sheet = realm.part<RuleObjectsPart>().sheets;
     auto found = by_sheet.find(sheet.get());
     if (found != by_sheet.end() && found->second.sheet.lock() == sheet) return found->second.object;
+    if (owner) s_sheet_owners[sheet.get()] = owner;
     auto state = std::make_shared<SheetState>();
     state->realm = &realm;
     state->sheet = std::move(sheet);
@@ -13373,6 +13407,28 @@ void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sh
     if (found == s_adopted_records.end() || !found->second) return;
     found->second->text = sheet_css_text(realm, sheet);
     ++found->second->generation;
+}
+
+void record_script_sheet(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet,
+                         const std::optional<bool>& disabled) {
+    if (!sheet) return;
+    auto found = s_sheet_owners.find(sheet.get());
+    if (found == s_sheet_owners.end()) return;
+    std::shared_ptr<Element> owner = found->second.lock();
+    if (!owner) return;
+    std::shared_ptr<Document> doc = owner->owner_document();
+    if (!doc) return;
+    // A write costs what it writes, whatever the size of the sheet: nothing is
+    // written out here. The record names the sheet and the realm that holds its
+    // model, and `ScriptSheetText` (src/css/DocumentStyles.cpp) makes the text
+    // when the layout next reads -- once, for however many writes reached it.
+    // Writing the sheet out at every write made 2,000 `insertRule`s into one
+    // sheet take 7.8 s against `main`'s 9 ms (the landing session's trial of
+    // the head before this one, 14 December).
+    doc->record_script_sheet(owner, sheet, realm.token, disabled);
+    // A CSSOM write changes what the cascade says without touching the tree, so
+    // a layout already read must not be handed back as it was.
+    doc->note_style_write();
 }
 
 /// The live sheet whose adoption record is `record`, so a list index can be
@@ -14057,10 +14113,14 @@ void setup_style_sheet(Iface& I) {
             SheetState& state = this_state<SheetState>("CSSStyleSheet");
             return boolean(state.disabled);
         },
-        [](Realm&, const JsValue& value) {
+        [](Realm& realm, const JsValue& value) {
             SheetState& state = this_state<SheetState>("CSSStyleSheet");
             state.disabled = value.is_truthy();
             state.set_applied(!state.disabled);
+            // The setter's word is the record's, so it is said once, and not
+            // through `touch_sheet`, whose other callers speak about rules and
+            // must leave `disabled` as the setter left it.
+            record_script_sheet(realm, state.sheet, state.disabled);
             touch_sheet(state.sheet);
         });
     I.getter("title", [](Realm&) {
@@ -14156,6 +14216,60 @@ JsValue make_style(Realm& realm, Element& element, bool computed, std::string_vi
 }
 
 } // namespace
+
+std::string written_sheet_text(Realm& realm, const std::shared_ptr<void>& sheet) {
+    return sheet_css_text(realm, std::static_pointer_cast<ParsedSheet>(sheet));
+}
+
+std::string (*sheet_text_writer())(Realm&, const std::shared_ptr<void>&) { return &written_sheet_text; }
+
+void end_script_sheet_state(Realm& realm, Element& element) {
+    StylePart& part = realm.part<StylePart>();
+    auto found = part.sheet_objects.find(&element);
+    if (found == part.sheet_objects.end()) return;
+    // The setter's disabled word was about the sheet that ended; the cascade
+    // takes the element's own `disabled` from now on (see the collect loop).
+    if (found->second.sheet) part.set_disabled(found->second.sheet.get(), false);
+    // The sheet ends here: the cascade's next read of this element makes a new
+    // sheet from its text, and the old one finds no owner, so a later write to
+    // the object a script still holds reaches neither cascade.
+    if (found->second.sheet) s_sheet_owners.erase(found->second.sheet.get());
+    part.sheet_objects.erase(&element);
+}
+
+void set_script_sheet_disabled_state(Realm& realm, Element& element, bool disabled) {
+    StylePart& part = realm.part<StylePart>();
+    auto found = part.sheet_objects.find(&element);
+    if (found == part.sheet_objects.end() || !found->second.sheet) return;
+    part.set_disabled(found->second.sheet.get(), disabled);
+}
+
+/// The element is put back into a document. The browser makes the sheet from
+/// the element's text again -- the same object, its rules the text's -- so the
+/// rules a script wrote to the sheet it had before the removal are gone (the
+/// landing session's `tx` page, 14 December). The record was ended when the
+/// element left, so the cascade reads the text from then on; this is the
+/// CSSOM's half of the same answer. The object itself is kept: a script that
+/// held it goes on reading it, and the element gets the same one back.
+void reconnect_style_sheet(Realm& realm, Element& element) {
+    StylePart& part = realm.part<StylePart>();
+    auto found = part.sheet_objects.find(&element);
+    if (found == part.sheet_objects.end() || !found->second.sheet) return;
+    SheetEntry& entry = found->second;
+    const std::string text = sheet_text_of(element);
+    std::vector<SheetRulePtr> parsed;
+    std::size_t at = 0;
+    entry.sheet->namespaces = scan_namespaces(text);
+    parse_rules(text, at, parsed, false, &entry.sheet->namespaces);
+    entry.sheet->rules = std::move(parsed);
+    entry.sheet->number_rules();
+    entry.sheet->media_text = element.get_attribute("media");
+    entry.media_attr_seen = entry.sheet->media_text;
+    entry.source = text;
+    entry.applied = sheet_is_applied(element);
+    entry.version = Node::tree_version();
+    touch_sheet(entry.sheet);
+}
 
 void note_style_media_attribute_changed(Realm& realm, Element& element) {
     // A removed element no longer owns its old sheet. In particular, do not

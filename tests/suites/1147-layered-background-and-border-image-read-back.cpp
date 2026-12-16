@@ -1,5 +1,6 @@
-// Phase 963: a multi-layer `background` and a `border-image` shorthand read
-// back composed from their per-layer longhands. The declared `background`
+// Phase 1147, from the reads Phase 963 left open: a multi-layer `background`
+// and a `border-image` shorthand read back composed from their per-layer
+// longhands. The declared `background`
 // composes one layer per image with the non-initial components (the colour
 // rides the final layer), the computed `background` is Chromium 158's layered
 // full form from the per-layer longhand lists, and a `border-image` reads

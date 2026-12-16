@@ -2,7 +2,7 @@
 
 **Task:** [docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md](../tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)
 **Finding:** [docs/findings/1147-a-shorthand-reads-what-its-layers-wrote.md](../findings/1147-a-shorthand-reads-what-its-layers-wrote.md)
-**Suite:** `tests/suites/963-layered-background-and-border-image-read-back.cpp`
+**Suite:** `tests/suites/1147-layered-background-and-border-image-read-back.cpp`
 
 Phase 963 made a computed `url()` absolute and left two reads open, measured
 on the same probes: a multi-layer `background` shorthand kept its stored text,
@@ -103,7 +103,7 @@ shorthand's grammar fills them in.
   composition, the computed layered form, the border-image shorthand whole,
   and the computed `1`/`0` width and outset.
 - `make test` passes 1,032 engine suites — 1,031 and this phase's
-  `tests/suites/963-layered-background-and-border-image-read-back.cpp`, which
+  `tests/suites/1147-layered-background-and-border-image-read-back.cpp`, which
   pins the probe's answers (the layered declared and computed texts, the
   per-layer longhand lists, the border-image grammar forms, the longhands
   written one at a time, and the `none` of an element with no

@@ -37,7 +37,7 @@ the longhands read their initials where nothing wrote them — all as Chromium
 --references` (15 cases, each read to all three engines) — every engine read
 matches Chromium 158's answer, including the four places jsdom 31 differs and
 the Phase 934 choice stands; `make test` passes 1,032 engine suites, this
-phase's `tests/suites/963-layered-background-and-border-image-read-back.cpp`
+phase's `tests/suites/1147-layered-background-and-border-image-read-back.cpp`
 pinning the probe's answers and suite 934's three stale lines re-pinned.
 
 **Still open:** a single-layer gradient keeps the Phase 934 fallback; the
@@ -51,7 +51,7 @@ shorthand's.
 `src/js/DomStyleBindings.cpp` (`background_layer_from_parts`,
 `normalize_gradient_colors`, `border_image_longhands`, `ShorthandKind::BorderImage`,
 `expand_inline_shorthand`, `serialize_inline`, `put_together`, `Block::expand`,
-`initial_value`, `computed_longhand`), `tests/suites/963-layered-background-and-border-image-read-back.cpp`,
+`initial_value`, `computed_longhand`), `tests/suites/1147-layered-background-and-border-image-read-back.cpp`,
 `tests/suites/934-computed-background-color-override.cpp`, `tools/computed/1147-layered-background-border-image-probe.py`
 
 ## Described in

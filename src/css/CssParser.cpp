@@ -434,6 +434,17 @@ StyleSheet CssParser::parse(std::string_view css) {
     return parser.parse_stylesheet();
 }
 
+/// The two-argument `CSS.supports(property, value)` reads the pair as one
+/// declaration's text; the one-argument form reads a whole condition.
+bool CssParser::supports_declaration_text(std::string_view decl) {
+    CssParser parser("");
+    return parser.supports_declaration(decl);
+}
+
+bool CssParser::supports_condition(std::string_view condition) {
+    return supports_condition_holds(condition);
+}
+
 bool CssParser::supports_condition_holds(std::string_view cond) {
     if (!supports_condition_valid(cond)) return false;
     // The condition is read against the engine's own feature knowledge, not

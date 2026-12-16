@@ -1,14 +1,15 @@
 # A table cell's 1px padding is answered by `getComputedStyle` and not laid out
 
-**Still open:** `<td>host</td>` with `font: 16px/20px monospace` is `20px`
+**Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md),
+[finding](docs/findings/1112-table-cell-padding.md)): plain HTML cell padding
+now reaches layout and computed style as an HTML presentational hint. A table's
+`cellpadding` and author cascade override it. Other table sizing and logical
+padding discrepancies remain as recorded in the phase.
+
+Before the fix, `<td>host</td>` with `font: 16px/20px monospace` was `20px`
 high and `38.53px` wide in the engine, and `22px` and `40.53px` in Chromium
-158.0.8127.0, while `getComputedStyle(td).paddingTop` is `1px` in both. The
-reader's user-agent sheet (`src/js/DomStyleBindings.cpp`) has
-`td, th { padding: 1px }` and the layout's
-(`src/css/StyleResolver.cpp`, `default_user_agent_stylesheet`) has
-`td, th { display: table-cell }` and nothing else, so the cell is laid out
-without the padding it answers. Measured on 10 December 2026 on
-`86fbc10e3`.
+158.0.8127.0, while `getComputedStyle(td).paddingTop` was `1px` in both.
+Measured on 10 December 2026 on `86fbc10e3`.
 
 The table-cell rows of the suite of Phase 990 give their cells a padding
 and a border of their own, so that this does not stand between them and
@@ -16,9 +17,9 @@ Chromium.
 
 ## Files
 
-`src/css/StyleResolver.cpp` (`default_user_agent_stylesheet`),
-`src/js/DomStyleBindings.cpp` (the reader's user-agent sheet),
-`tests/suites/`
+`include/litebird/dom/TableCellPadding.hpp`, `src/css/StyleResolver.cpp`,
+`src/js/DomStyleBindings.cpp`, `src/layout/FloatTableLayout.cpp`,
+`src/layout/LayoutBox.cpp`, `src/layout/LayoutTree.cpp`, `tests/suites/`
 
 ## Described in
 
@@ -27,6 +28,6 @@ Chromium.
 ## Note
 
 Found while the table-cell rows of the suite of Phase 990 were measured
-against Chromium, on 10 December 2026. Start from the two user-agent
-sheets: which of them the layout's cells are built from, and which the
-reader answers from.
+against Chromium, on 10 December 2026. Although the two UA sheets prompted the
+investigation, the browser comparison showed that the padding has the cascade
+semantics of a presentational hint, not a UA declaration.

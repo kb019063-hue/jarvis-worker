@@ -321,7 +321,7 @@ private:
     /// Lays a floated child out with a shrink-to-fit width.
     void layout_float(float containing_width);
     /// Largest unbreakable inline content width, used as a table column floor.
-    static float min_content_width(const LayoutBox& box, float fallback);
+    static float min_content_width(const LayoutBox& box, float fallback, bool ignore_width = false);
     /// Unwrapped preferred width, used by fit-content and shrink-to-fit sizing.
     static float max_content_width(const LayoutBox& box, float fallback);
     void layout_flex(float containing_width);

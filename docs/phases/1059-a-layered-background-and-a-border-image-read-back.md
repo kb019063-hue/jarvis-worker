@@ -5,8 +5,7 @@ already carried: a layered `background` echoed the text it was stored with
 (relative urls and all), and a `border-image` was not read back at all. Both
 references compose these shorthands from their longhands; this phase does the
 same. The original measurements use jsdom 31.0.0 and Chromium 158.0.0 on a page
-whose base is `http://example.test/dir/`; follow-up regression probes also
-exercise mixed inherited layers at `https://example.test/`.
+whose base is `http://example.test/dir/`.
 
 ## What was wrong, and what the references answer
 
@@ -71,8 +70,8 @@ holds the strings above: the ones both references agree on word for word, and
 Chromium 158.0's where they split (jsdom's shorter forms named beside them,
 the pattern suite 934 set). The follow-up assertions also cover rejected
 invalid border-image values preserving prior declarations, a trailing empty
-background layer, mixed inherited background longhands, `all: unset` inline
-and in a rule, and border reset serialization. Suite 934's `#layer` pin — the
+background layer, `all: unset` inline and in a rule, and border reset
+serialization. Suite 934's `#layer` pin — the
 stored-text fallback — moved to the composed form and its comment says why;
 its other pins did not move. On the reconstructed candidate merged with
 `origin/main` at `a8b486b07`, `make test` passed all 1,011 engine suites and
@@ -129,3 +128,21 @@ to a shorter image list, and preserving a longer image list in declared
 from this branch. The Chromium results above describe that temporary candidate,
 not the current head. This PR retains its separate relative-URL and
 `border-image` work.
+
+## Integration with #1000
+
+After #1000 landed (`123eaad`, with `main` at `7050c4c`), this branch merged
+that `main` and resolved the two CSSOM conflicts in favor of #1000's general
+background read-back implementation, retaining #1059's independent
+`border-image` grammar and tests. The inherited-background probe was removed
+from this suite because it belongs to #1000's ground.
+
+I ran Smew's 15-case three-engine probe from #1147 against the merged tree.
+Fourteen cases matched Chromium 158 on every reading, including all five
+`border-image` cases and the layered URL, color, and longhand cases. The only
+remaining difference is `b3-kw`: two computed `background` readings place the
+`10px 20px` position on the second layer instead of the first. This is a
+background-composition issue outside the retained `border-image` work; it is
+being reported on #1000 rather than reimplemented here.
+`make test` passes all 1,050 engine suites and 114 cross-origin checks on this
+merged tree; suite and documentation shape checks pass.

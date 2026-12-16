@@ -23,8 +23,6 @@ TEST(a_layered_background_and_a_border_image_read_back) {
               "<div id='reset' style='border-image: url(img.png) 100%'></div>"
               "<div id='source-none' style='border-image: none 30'></div>"
               "<div id='plain'></div>"
-              "<div id='parent' style='background: url(parent.png) 3px 4px / 5px 6px no-repeat fixed content-box padding-box rgb(10, 20, 30)'>"
-              "<div id='mix'></div></div>"
               "<div id='invalid' style='border-image-source: url(old.png)'></div>"
               "<div id='wipe' style='border-image: url(x.png) 30 / 2px / 3px round'></div>"
               "<div id='border-reset' style='border: none'></div>"
@@ -126,25 +124,6 @@ TEST(a_layered_background_and_a_border_image_read_back) {
         page.js.eval("document.getElementById('trailing').style.setProperty('background', 'url(x.png),')");
         assert(declared("trailing", "background") == "");
         assert(page.js.eval("document.getElementById('trailing').style.cssText").to_string() == "");
-    }
-    {
-        // A longhand `inherit` beside a layered background cannot be folded
-        // into `background: inherit`: its other layer slots stay listed, while
-        // the computed longhand lists clip to the inherited image count.
-        page.js.eval("var m=document.getElementById('mix');"
-                     "m.style.setProperty('background', 'conic-gradient(red, blue), "
-                     "repeating-linear-gradient(45deg, red 0 10px, blue 10px 20px) 100% 100% / auto 50% repeat-y scroll');"
-                     "m.style.setProperty('background-image', 'inherit');");
-        assert(declared("mix", "background") == "");
-        assert(page.js.eval("document.getElementById('mix').style.length").to_string() == "9");
-        assert(read("mix", "background") ==
-               "rgba(0, 0, 0, 0) url(\"https://example.test/parent.png\") repeat scroll 0% 0% / auto padding-box border-box");
-        assert(read("mix", "background-position") == "0% 0%");
-        assert(read("mix", "background-size") == "auto");
-        assert(read("mix", "background-repeat") == "repeat");
-        assert(read("mix", "background-attachment") == "scroll");
-        assert(read("mix", "background-origin") == "padding-box");
-        assert(read("mix", "background-clip") == "border-box");
     }
     {
         // `all` erases the earlier border-image block in both an inline style

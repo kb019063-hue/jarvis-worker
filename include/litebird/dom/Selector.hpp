@@ -83,6 +83,12 @@ enum class Pseudo {
     /// property of the tree, so it is answered from the document at match time
     /// the way `:target` and `:focus` are.
     Modal,
+    /// `:open`: an HTML `<details>` or `<dialog>` element carrying its `open`
+    /// attribute (HTML §4.14.2 / Selectors 4 §9.4).
+    Open,
+    /// `:playing`, `:paused`, `:muted`: live playback and mute states of an
+    /// HTML `<video>` or `<audio>` element (HTML §4.14.2 / Selectors 4 §10).
+    Playing, Paused, Muted,
     /// `:lang()`: the element is in one of the language ranges in the
     /// argument. Selectors 4; the language is the nearest `lang` or
     /// `xml:lang` attribute on the element or an ancestor (Phase 735).
@@ -145,6 +151,11 @@ struct Compound {
     /// out of the match and the specificity counts as a type.
     std::string pseudo_element;
     int pseudo_element_index{-1};
+    /// True when the compound names any pseudo-element (`::before`, `::first-line`,
+    /// `::selection`, `::part()`, etc.), including those without a cascade of
+    /// their own, so functional pseudo-classes (`:not()`, `:has()`, `:is()`,
+    /// `:where()`, `:nth-child(... of ...)`, `:host()`) can reject or drop it.
+    bool has_pseudo_element{false};
 };
 
 struct Complex {
@@ -262,8 +273,10 @@ private:
     bool m_parsed_under_default_namespace{false};
 };
 
-/// Serialize attribute values for CSSStyleRule without changing the stored selector.
-std::string serialize_selector_attribute_values(std::string_view text);
+/// Serialize attribute values and forgiving `:is()`/`:where()` selector lists
+/// for CSSStyleRule without changing the stored selector.
+std::string serialize_selector_attribute_values(std::string_view text,
+                                              const SelectorNamespaces* namespaces = nullptr);
 
 /// CSS.escape(): `text` written as a CSS identifier.
 std::string css_escape_identifier(std::string_view text);

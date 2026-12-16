@@ -9,7 +9,8 @@
 //   UIEvent.prototype                  7 names, 5 before  (pseudoTarget,
 //                                      sourceCapabilities)
 //   MouseEvent.prototype              26 names, 22 before (fromElement,
-//                                      toElement; layerX and layerY stay open)
+//                                      toElement; layerX and layerY came with
+//                                      Phase 1074, which is why 24 here is 26)
 //   `me.initMessageEvent(...)`         the seven fields it sets, the two
 //                                      answers it leaves, and the TypeError a
 //                                      port it cannot take raises
@@ -92,7 +93,7 @@ TEST(the_event_interfaces_keep_their_members_where_the_browser_has_them) {
     // The prototype shapes: `Event` loses the getter it should never have had
     // (DOM §2.2 makes `isTrusted` [LegacyUnforgeable]), and the three
     // subclasses gain the members the browser lists.
-    assert(ask("counts") == "22|8|7|24");
+    assert(ask("counts") == "22|8|7|26");
     assert(ask("protoTrusted") == "undefined");
 
     // `initMessageEvent` sets its seven fields, and with the arguments the

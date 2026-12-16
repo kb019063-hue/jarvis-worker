@@ -888,8 +888,6 @@ was when the last watch ended.
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
-| ~~**A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height**~~ **Done in Phase 956** ([phase](docs/phases/956-a-percentage-gap-is-a-share-of-the-width.md), [finding](docs/findings/956-a-gap-was-a-raw-number-and-a-stretched-item-was-not-re-flowed.md)) ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
-| | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
 | **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
@@ -958,8 +956,6 @@ was when the last watch ended.
 | | | | |
 | **A generated box that has a transform paints no picture** ([task](docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md)) | | | |
 | | | | |
-| ~~**A generated box with no text that is absolutely positioned or floated has no box unless it is `display: block`**~~ **Done in Phase 1129** ([phase](docs/phases/1129-a-generated-box-with-no-text-that-is-floated-or-positioned-has-a-box.md), [finding](docs/findings/1129-a-generated-box-with-no-text-that-is-floated-or-positioned-had-no-box.md)) ([task](docs/tasks/1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md)) | | | |
-| | | | |
 | **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
 | | | | |
 | **A table wraps a block-level child and its raw text in one anonymous cell** ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |
@@ -990,23 +986,15 @@ was when the last watch ended.
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
-| ~~**A generator's value is a hand-over between two threads: seven times slower on an idle machine than pinned to one core**~~ **Done in Phase 1138** ([task](docs/tasks/a-generators-value-is-a-hand-over-between-two-threads.md)) | | | |
-| | | | |
 | **A frame's window does not follow its box: sized by CSS, hidden or resized it is 300 by 150, and its `device-width` is its own width** ([task](docs/tasks/a-frames-window-does-not-follow-its-box.md)) | | | |
 | | | | |
 | **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
 | | | | |
 | **A removed frame's retained document and elements lose their accessors** ([task](docs/tasks/1111-a-removed-frames-document-loses-its-accessors.md)) | | | |
 | | | | |
-| ~~**A computed declaration's cssText serializes its block instead of being empty**~~ **Done in Phase 1128** ([phase](docs/phases/1128-computed-csstext.md), [finding](docs/findings/1128-computed-csstext.md)) ([task](docs/tasks/1111-computed-style-csstext-is-not-empty.md)) | | | |
-| | | | |
 | **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
 | | | | |
 | **A template's content has its own windowless document and an image in a windowless document never loads since Phase 1118; `img.complete` is still `false` in a page that a script runs** ([phase](docs/phases/1118-a-templates-content-has-its-own-document.md), [finding](docs/findings/1118-the-html-parser-never-gave-a-templates-content-its-document.md)) ([task](docs/tasks/1116-a-templates-content-has-the-pages-document.md)) | | | |
-| | | | |
-| ~~**`:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid**~~ **Done in Phase 1144** ([phase](docs/phases/1144-is-and-where-forgive.md), [finding](docs/findings/1144-is-and-where-forgave-nothing-and-serialized-raw.md)) ([task](docs/tasks/1116-is-and-where-do-not-forgive.md)) | | | |
-| | | | |
-| ~~**A style rule whose `:not()` holds what is no selector is dropped from the sheet and styles the page all the same**~~ **Done in Phase 1119** ([phase](docs/phases/1119-invalid-selector-in-rule-drops-from-cascade.md), [finding](docs/findings/1119-cascade-kept-and-matched-invalid-not-arguments.md)) ([task](docs/tasks/1116-a-rule-whose-not-holds-no-selector-still-styles.md)) | | | |
 | | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |

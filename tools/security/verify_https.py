@@ -295,6 +295,9 @@ def confirm_verify_names(root: Path) -> None:
                                    [subordinate_ca[0], path_limited_ca[0]])
     revoked = issued(root, 'names-revoked', 'names-root', *root_ca, san='DNS:localhost')
     revoked_bundle = revoke_and_bundle(root, 'names-root', root_ca, revoked[0])
+    names_int = issued(root, 'names-int', 'names-root', *root_ca, is_ca=True)
+    names_int_leaf = issued(root, 'names-int-leaf', 'names-int', *names_int, san='DNS:localhost')
+    names_int_chain = chain_file(root, 'names-int-chain', [names_int_leaf[0], names_int[0]])
     fixtures = [
         (issued(root, 'names-wrong', 'names-root', *root_ca, san='DNS:other.invalid'), root_ca[0], 'localhost', None, []),
         (issued(root, 'names-ut', 'names-root', *root_ca, san='DNS:localhost'), other_ca[0], 'localhost', None, []),
@@ -304,6 +307,10 @@ def confirm_verify_names(root: Path) -> None:
                 startdate='20200101000000Z', enddate='20200102000000Z'), root_ca[0], 'localhost', None, []),
         (path_length_leaf, root_ca[0], 'localhost', path_length_chain, []),
         (revoked, revoked_bundle, 'localhost', None, ['-crl_check']),
+        # A chain certificate whose issuer's CRL is not in the store is
+        # refused under the full-chain check, and its code's wording is
+        # OpenSSL's to give: the leaf's issuer has issued no CRL here.
+        (names_int_leaf, root_ca[0], 'localhost', names_int_chain, ['-crl_check_all']),
     ]
     for (certificate, _), trust, host, untrusted, verify_options in fixtures:
         command = ['openssl', 'verify', '-CAfile', str(trust), '-verify_hostname', host]
@@ -337,6 +344,9 @@ CODE_FOR_REASON = {
     'self-signed certificate in certificate chain': 19,
     'unable to verify the first certificate': 21,
     'certificate not trusted': 27,
+    'unable to get certificate CRL': 3,
+    'CRL has expired': 12,
+    'CRL signature failure': 8,
 }
 
 
@@ -349,7 +359,8 @@ def engine_reason(stderr: bytes) -> tuple[int, str] | None:
     return int(match.group(1)), (match.group(2) or '').strip()
 
 
-def reason(port: int, host: str, trust: Path, *, crl_check: bool = False) -> str:
+def reason(port: int, host: str, trust: Path, *, crl_check: bool = False,
+           crl_all: bool = False) -> str:
     """Which X.509 verification code Python's ssl gives for this fixture.
 
     `oracle()` answers whether the fixture is accepted. This answers *why* it
@@ -362,6 +373,11 @@ def reason(port: int, host: str, trust: Path, *, crl_check: bool = False) -> str
     ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
     if crl_check:
         ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
+    if crl_all:
+        # The full chain's check: every certificate below the anchor is checked
+        # against a CRL from its issuer, and a certificate whose issuer's CRL
+        # is not in the store is refused (unable to get certificate CRL).
+        ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_CHAIN
     try:
         with socket.create_connection((host, port), timeout=3) as raw:
             with ctx.wrap_socket(raw, server_hostname=host) as tls:
@@ -640,8 +656,45 @@ def main() -> int:
             'crl-control': leaf('crl-control', 'root', root_ca,
                                 san='DNS:localhost,IP:127.0.0.1'),
         }
+        # The full-chain CRL hierarchy: two intermediates under the root and a
+        # leaf under each, so every level of a chain can be checked against
+        # its issuer's CRL and a revoked intermediate is observable below its
+        # own clean leaves. The revocations land in their issuers' databases
+        # (int-b's entry is in the root's), then every issuer generates its
+        # CRL, and the bundles are the trust stores the engine and Python load.
+        full_int_a = issued(root, 'full-int-a', 'root', *root_ca, is_ca=True)
+        full_int_b = issued(root, 'full-int-b', 'root', *root_ca, is_ca=True)
+        full_leaf_a = leaf('full-leaf-a', 'full-int-a', full_int_a,
+                           san='DNS:localhost,IP:127.0.0.1')
+        full_leaf_b = leaf('full-leaf-b', 'full-int-a', full_int_a,
+                           san='DNS:localhost,IP:127.0.0.1')
+        full_leaf_c = leaf('full-leaf-c', 'full-int-b', full_int_b,
+                           san='DNS:localhost,IP:127.0.0.1')
+        openssl('ca', '-batch', '-config', str(ca_config(root, 'full-int-a', *full_int_a)),
+                '-revoke', str(full_leaf_b[0]), '-crl_reason', 'keyCompromise')
+        openssl('ca', '-batch', '-config', str(ca_config(root, 'root', *root_ca)),
+                '-revoke', str(full_int_b[0]), '-crl_reason', 'keyCompromise')
+        root_crl = root / 'full-root.crl.pem'
+        int_a_crl = root / 'full-int-a.crl.pem'
+        int_b_crl = root / 'full-int-b.crl.pem'
+        openssl('ca', '-batch', '-config', str(ca_config(root, 'root', *root_ca)),
+                '-gencrl', '-crldays', '2', '-out', str(root_crl))
+        openssl('ca', '-batch', '-config', str(ca_config(root, 'full-int-a', *full_int_a)),
+                '-gencrl', '-crldays', '2', '-out', str(int_a_crl))
+        openssl('ca', '-batch', '-config', str(ca_config(root, 'full-int-b', *full_int_b)),
+                '-gencrl', '-crldays', '2', '-out', str(int_b_crl))
         revocation_bundle = revoke_and_bundle(root, 'root', root_ca,
                                               identities['crl-revoked'][0])
+        def trust_bundle(name: str, crls: list[Path]) -> Path:
+            """The root certificate plus the CRLs named: one store, one file."""
+            path = root / name
+            path.write_bytes(root_ca[0].read_bytes()
+                             + b''.join(crl.read_bytes() for crl in crls))
+            return path
+        full_bundle = trust_bundle('full-trust.pem', [root_crl, int_a_crl])
+        full_no_root_crl = trust_bundle('full-trust-no-root-crl.pem', [int_a_crl])
+        full_no_int_crl = trust_bundle('full-trust-no-int-crl.pem', [root_crl])
+        full_int_b_bundle = trust_bundle('full-trust-int-b.pem', [root_crl, int_b_crl])
         proxy_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         proxy_tls.load_cert_chain(*identities['ip'])
         wrong_proxy_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -664,6 +717,11 @@ def main() -> int:
             'v6-only': chain_file(root, 'v6-only', [identities['v6-only'][0], intermediate[0]]),
             'crl-revoked': chain_file(root, 'crl-revoked', [identities['crl-revoked'][0]]),
             'crl-control': chain_file(root, 'crl-control', [identities['crl-control'][0]]),
+            'full-good': chain_file(root, 'full-good', [full_leaf_a[0], full_int_a[0]]),
+            'full-revoked-leaf': chain_file(root, 'full-revoked-leaf',
+                                            [full_leaf_b[0], full_int_a[0]]),
+            'full-revoked-int': chain_file(root, 'full-revoked-int',
+                                           [full_leaf_c[0], full_int_b[0]]),
         }
         # A virtual host for the SNI cases: the name `localhost` is answered by the
         # chain above, and anything else — or no name at all — by this certificate.
@@ -811,6 +869,61 @@ def main() -> int:
             with server(certificates, key, '127.0.0.1') as (port, requests, _):
                 env = os.environ.copy()
                 env['LITEBIRD_SSL_CA_FILE'] = str(revocation_bundle)
+                env['LITEBIRD_SSL_CRL_CHECK'] = '1'
+                result = subprocess.run([binary, '--dump-dom', url_for('127.0.0.1', port)],
+                                        env=env, capture_output=True, timeout=15)
+            accepted = result.returncode == 0 and MARKER in result.stdout
+            reported = engine_reason(result.stderr)
+            rejected = result.returncode == 1 and not requests and reported is not None
+            if expected is None:
+                ok = accepted and reference_reason == 'OK'
+            else:
+                wanted = CODE_FOR_REASON.get(reference_reason)
+                ok = (rejected and reference_reason == expected and reported is not None and
+                      (wanted is None or reported[0] == wanted))
+            failures += not ok
+            if expected is not None and reference_reason != expected:
+                detail = f'FIXTURE IS WRONG: refused as {reference_reason!r}, built as {expected!r}'
+                failures += 1
+            else:
+                if accepted:
+                    verdict = 'Litebird loaded it'
+                elif reported is None:
+                    verdict = 'Litebird refused it without a reason'
+                else:
+                    verdict = f'Litebird refused it: code {reported[0]} {reported[1]}'.strip()
+                detail = f'Python={reference_reason}, {verdict}'
+            print(f'{"PASS" if ok else "FAIL"} {label}: {detail}')
+            if not ok:
+                print(result.stderr.decode(errors='replace')[:2000])
+
+        # The full chain's CRL check: every certificate below the anchor is
+        # checked against a CRL from its issuer, and one whose issuer's CRL is
+        # not in the store is refused (unable to get certificate CRL) — a
+        # missing CRL is not a pass. The anchor itself is exempt, which is why
+        # the leaf-only cases above answer as they did. Python's ssl answers
+        # with VERIFY_CRL_CHECK_CHAIN here, and the bundles each carry a CRL
+        # for every issuer a chain walks through.
+        full_chain_crl_cases = [
+            ('full-chain CRLs: an unrevoked chain passes', served['full-good'],
+             full_leaf_a[1], full_bundle, None),
+            ('full-chain CRLs: a revoked leaf is refused', served['full-revoked-leaf'],
+             full_leaf_b[1], full_bundle, 'certificate revoked'),
+            ('full-chain CRLs: a revoked intermediate is refused', served['full-revoked-int'],
+             full_leaf_c[1], full_int_b_bundle, 'certificate revoked'),
+            ('full-chain CRLs: the root\'s CRL missing refuses the intermediate',
+             served['full-good'], full_leaf_a[1], full_no_root_crl,
+             'unable to get certificate CRL'),
+            ('full-chain CRLs: the intermediate\'s CRL missing refuses the leaf',
+             served['full-good'], full_leaf_a[1], full_no_int_crl,
+             'unable to get certificate CRL'),
+        ]
+        for label, certificates, key, trust, expected in full_chain_crl_cases:
+            with server(certificates, key, '127.0.0.1') as (port, _, _):
+                reference_reason = reason(port, '127.0.0.1', trust, crl_all=True)
+            with server(certificates, key, '127.0.0.1') as (port, requests, _):
+                env = os.environ.copy()
+                env['LITEBIRD_SSL_CA_FILE'] = str(trust)
                 env['LITEBIRD_SSL_CRL_CHECK'] = '1'
                 result = subprocess.run([binary, '--dump-dom', url_for('127.0.0.1', port)],
                                         env=env, capture_output=True, timeout=15)
@@ -1034,7 +1147,7 @@ def main() -> int:
                     ok,
                     f'engine={rep}, proxy_recs={len(proxy_recs)}, origin_reqs={len(requests)}')
 
-        print(f'{len(cases) + len(crl_cases) + proxy_cases} HTTPS cases; {failures} failure(s).')
+        print(f'{len(cases) + len(crl_cases) + len(full_chain_crl_cases) + proxy_cases} HTTPS cases; {failures} failure(s).')
     return int(bool(failures))
 
 

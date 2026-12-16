@@ -74,19 +74,26 @@ invalid border-image values preserving prior declarations, a trailing empty
 background layer, mixed inherited background longhands, `all: unset` inline
 and in a rule, and border reset serialization. Suite 934's `#layer` pin — the
 stored-text fallback — moved to the composed form and its comment says why;
-its other pins did not move. On the reconstructed PR head merged with
-`origin/main` at `a8b486b07`, the focused suite passes and `make test` passes all
-1,011 engine suites plus 114 cross-origin checks. `make conformance` passes
-1,973/1,973; `make dom-conformance` 678/678; `make url-conformance` 1,188/1,188;
-`make xml-conformance` 1,718/1,718; `make diff-trees` 6,000/6,000; and
-`make diff-xml` reports 3,958/4,000 agreement, with 13 Expat/libxml2 reference
-disagreements and 29 out-of-grammar cases refused. The existing JS corpus is
-1,154/1,158 (four listed failures), and WPT is 9,570/9,824 (254 failures listed
+its other pins did not move. On the reconstructed candidate merged with
+`origin/main` at `a8b486b07`, `make test` passed all 1,011 engine suites and
+114 cross-origin checks. That candidate also passed `make conformance`
+(1,973/1,973), `make dom-conformance` (678/678), `make url-conformance`
+(1,188/1,188), `make xml-conformance` (1,718/1,718), `make diff-trees`
+(6,000/6,000), `make diff-computed`, `make diff-style-api`, `make diff-values`,
+and `make reference-diff` (308 boxes, 35 pages, no disagreements).
+`make diff-xml` reported 3,958/4,000 agreement, with 13 Expat/libxml2 reference
+disagreements and 29 out-of-grammar cases refused. The JS corpus was
+1,154/1,158 (four listed failures), and WPT was 9,570/9,824 (254 failures listed
 by the existing triage reasons). `make fuzz` could not run because its required
-`build-asan/litebird` is absent; repository rules prohibit building ASan in
+`build-asan/litebird` was absent; repository rules prohibit building ASan in
 this sandbox.
 
-Fresh Chromium 158 watch pages on the rebuilt tree report no losses:
+The browser comparisons below are from that pre-latest-main candidate. After
+Lander returned the PR for a code conflict caused by #1100, the branch was
+merged with `origin/main` at `e259f78ae`; the focused suite and `make test` then
+passed on the merged tree (1,032 engine suites and 114 cross-origin checks).
+
+Chromium 158 watch pages on the pre-latest-main candidate reported no losses:
 
 | page | lines | main differs | candidate differs | mended | LOST |
 | :--- | ---: | ---: | ---: | ---: | ---: |

@@ -181,6 +181,15 @@ const std::unordered_map<std::string, std::string>& webkit_aliases() {
         // one pages have written for years, and it is the same property as the
         // plain one -- read, written and read back as `background-clip`.
         {"-webkit-background-clip", "background-clip"},
+        // CSS Masking 1 §7.10 and the Compatibility Standard: `mask` has a
+        // `-webkit-` name, and both are one property -- Chromium 158 writes
+        // and serializes the plain name whatever was written, reads either
+        // name back, and `removeProperty('-webkit-mask')` takes the `mask`
+        // away with its longhands (task 1125, Phase 1134). The two longhands
+        // this engine has take the prefixed names the same way.
+        {"-webkit-mask", "mask"},
+        {"-webkit-mask-image", "mask-image"},
+        {"-webkit-mask-repeat", "mask-repeat"},
         {"-webkit-flex", "flex"},
         {"-webkit-flex-basis", "flex-basis"},
         {"-webkit-flex-direction", "flex-direction"},
@@ -1210,6 +1219,12 @@ std::string canonicalize_css_value(const std::string& property, const std::strin
                 } else if (uc == '"' || uc == '\'') {
                     q = uc;
                     inner += uc;
+                } else if (uc == '\\' && j < trimmed.size()) {
+                    // An unquoted URL's escape: `url(x\).png)` has one `)`
+                    // inside the address, and the function runs to the `)`
+                    // after it (task 847).
+                    inner += uc;
+                    inner += trimmed[j++];
                 } else if (uc == '(') {
                     ++depth;
                     inner += uc;
@@ -1223,21 +1238,30 @@ std::string canonicalize_css_value(const std::string& property, const std::strin
             std::string target = trim(inner);
             if (target.size() >= 2 && ((target.front() == '"' && target.back() == '"') ||
                                        (target.front() == '\'' && target.back() == '\''))) {
-                const char oldq = target.front();
-                std::string unq = target.substr(1, target.size() - 2);
-                if (oldq == '\'') {
-                    std::string esc;
-                    for (char ch : unq) {
-                        if (ch == '"') esc += "\\\"";
-                        else esc += ch;
-                    }
-                    target = std::move(esc);
+                target = target.substr(1, target.size() - 2);
+            }
+            // The address is the URL the token spells: escapes are decoded
+            // and the body is written inside `url("...")`, quoting what needs
+            // quoting — both references answer `url("x).png")` for
+            // `url(x\).png)` (task 847).
+            target = css_decode_escapes(target);
+            std::string encoded;
+            const char* digits = "0123456789abcdef";
+            for (unsigned char uc : target) {
+                if (uc == '"' || uc == '\\') {
+                    encoded += '\\';
+                    encoded += static_cast<char>(uc);
+                } else if (uc < 0x20 || uc == 0x7f) {
+                    encoded += '\\';
+                    if (uc >= 16) encoded += digits[uc >> 4];
+                    encoded += digits[uc & 15];
+                    encoded += ' ';
                 } else {
-                    target = std::move(unq);
+                    encoded += static_cast<char>(uc);
                 }
             }
             out += "url(\"";
-            out += target;
+            out += encoded;
             out += "\")";
             i = j;
             continue;
@@ -1252,6 +1276,115 @@ std::string canonicalize_css_value(const std::string& property, const std::strin
     return trim(out);
 }
 
+// Defined below: the string decoder and the component splitter this uses.
+bool canonical_content_strings(const std::string& value, std::string& out);
+std::vector<std::string> split_components(const std::string& value);
+
+// A family name of `font-family` or a `font` shorthand: the string is the
+// name it spells, written bare when the name is an identifier and quoted
+// when it is not — `'Arial'` reads back `Arial` and `"Times New Roman"`
+// reads back `"Times New Roman"` in Chromium 158 and jsdom 31 (task 847).
+// jsdom drops the quotes from a name with spaces too, where the two
+// references disagree and nothing here is graded on it; the suite holds
+// Chromium's answer.
+bool font_family_name(const std::string& component, std::string& out) {
+    std::size_t begin = 0, end = component.size();
+    std::string prefix, suffix;
+    while (begin < end && component[begin] == ',') {
+        prefix += ',';
+        ++begin;
+    }
+    while (end > begin && component[end - 1] == ',') {
+        suffix = "," + suffix;
+        --end;
+    }
+    const std::string core = component.substr(begin, end - begin);
+    if (core.empty()) {
+        out = component;
+        return false;
+    }
+    if (core.front() != '"' && core.front() != '\'') {
+        out = component; // a keyword or an identifier as written
+        return true;
+    }
+    std::string canonical;
+    if (!canonical_content_strings(core, canonical)) {
+        out = component;
+        return false;
+    }
+    const std::string decoded = canonical.substr(1, canonical.size() - 2);
+    const auto ident_start = [](char c) {
+        // A letter, an underscore, a hyphen or any non-ASCII byte: CSS
+        // Syntax 3 4.2 calls all of those an identifier's start, so
+        // `'M\xc3\xa9moire'` is the bare name `M\xc3\xa9moire`.
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-' ||
+               static_cast<unsigned char>(c) >= 0x80;
+    };
+    const auto ident_char = [&](char c) { return ident_start(c) || (c >= '0' && c <= '9'); };
+    bool simple = !decoded.empty() && ident_start(decoded.front());
+    for (char c : decoded) {
+        if (!ident_char(c)) {
+            simple = false;
+            break;
+        }
+    }
+    // A lone hyphen, or a hyphen and then a digit, is no identifier: CSS
+    // Syntax 3 4.2 needs a name-start after a leading hyphen, so `'\-1'`
+    // and `'-'` keep their quotes where Chromium 158 writes `\-1` and `\-`
+    // back inside them (task 847). `'\-a'`, `'\--a'`, `'1A'` and `'_a'`
+    // are already right either way.
+    if (simple && decoded.front() == '-') {
+        if (decoded.size() == 1) {
+            simple = false;
+        } else {
+            const char c1 = decoded[1];
+            const bool name_start =
+                (c1 >= 'a' && c1 <= 'z') || (c1 >= 'A' && c1 <= 'Z') || c1 == '_' || c1 == '-' ||
+                static_cast<unsigned char>(c1) >= 0x80;
+            if (!name_start) simple = false;
+        }
+    }
+    // The bare word would mean something else where it names a generic
+    // family, a CSS-wide keyword or `default` (in any case of letters), or
+    // where it is a dashed identifier: Chromium 158 keeps those quotes —
+    // `font-family: "sans-serif"` reads back `"sans-serif"`, not the
+    // generic one (task 847). `emoji`, `fangsong` and the `ui-` names are
+    // written bare; they are not in this set.
+    if (simple) {
+        const std::string lower = ascii_lower(decoded);
+        for (const char* reserved : {"serif", "sans-serif", "monospace", "cursive", "fantasy",
+                                     "system-ui", "math", "inherit", "initial", "unset",
+                                     "revert", "revert-layer", "default"}) {
+            if (lower == reserved) {
+                simple = false;
+                break;
+            }
+        }
+        if (simple && decoded.rfind("--", 0) == 0) simple = false;
+    }
+    out = prefix + (simple ? decoded : canonical) + suffix;
+    return true;
+}
+
+// `font-family` and `font` read back with their family names through the
+// rule above; everything else in the value keeps the canonical spacing
+// `canonicalize_css_value` gives it.
+bool normalize_font_families(const std::string& property, const std::string& value, std::string& out) {
+    const std::string base = canonicalize_css_value(property, value);
+    if (base.empty()) {
+        out = base;
+        return true;
+    }
+    std::string result;
+    for (const std::string& component : split_components(base)) {
+        if (!result.empty()) result += ' ';
+        std::string family;
+        font_family_name(component, family);
+        result += family;
+    }
+    out = std::move(result);
+    return true;
+}
 
 // Splits a value on the commas that are not inside parentheses or quotes.
 std::vector<std::string> split_top_level_commas(const std::string& value) {
@@ -1471,13 +1604,16 @@ bool normalize_filter(const std::string& value, std::string& out) {
 
 // --- mask ----------------------------------------------------------------
 // mask: none | <mask-layer># — layers separated by top-level commas; each
-// layer carries a <mask-reference> (an image function, a url, or `none`)
-// and zero or more components (position/size lengths, repeat and mode
-// keywords, the `/` separator).
+// layer carries a <mask-reference> (an image function, a url, or `none`) and
+// zero or more components (position/size lengths, repeat and mode keywords,
+// the `/` separator). A reference is not required: Chromium 158 takes
+// `mask: space` and reads it back as `space`, with `mask-image` the initial
+// `none` (Phase 1100, finding 1100), and a shorthand that writes its own
+// initial image is serialized that way -- `mask: none space` reads `space` --
+// so the whole form has to parse for its own read-back to be a value.
 bool normalize_mask_layer(const std::string& layer) {
     const std::vector<std::string> tokens = split_components(layer);
     if (tokens.empty()) return false;
-    bool saw_reference = false;
     for (const auto& raw : tokens) {
         const std::string token = ascii_lower(raw);
         if (token == "/") continue;
@@ -1485,7 +1621,6 @@ bool normalize_mask_layer(const std::string& layer) {
         if (split_function_token(raw, name, args)) {
             if (!is_image_function(name)) return false;
             if (trim(args).empty()) return false;
-            saw_reference = true;
             continue;
         }
         if (one_of(token, {"none", "luminance", "alpha", "match-source", "add", "subtract", "intersect", "exclude",
@@ -1493,13 +1628,12 @@ bool normalize_mask_layer(const std::string& layer) {
                            "local", "border-box", "padding-box", "content-box", "margin-box", "fill-box", "stroke-box",
                            "view-box", "no-clip", "border-area", "text", "center", "left", "right", "top", "bottom",
                            "x", "y", "auto", "cover", "contain"})) {
-            if (token == "none") saw_reference = true;
             continue;
         }
         if (is_length_percentage(raw)) continue;
         return false;
     }
-    return saw_reference;
+    return true;
 }
 
 bool normalize_mask(const std::string& value, std::string& out) {
@@ -1694,12 +1828,21 @@ bool normalize_will_change(const std::string& value, std::string& out) {
 // a `"` inside one escaped (CSSOM §6.2: a string is serialised the way
 // `JSON.stringify` writes one, which is what both references answer — `'«'`
 // comes back `"«"`). `auto` is the initial value and not a declaration.
+// Defined below, beside the `content` strings it shares its decoder with.
+bool canonical_content_strings(const std::string& value, std::string& out);
+
 bool normalize_quotes(const std::string& value, std::string& out) {
     const std::string trimmed = trim(value);
     if (ascii_lower(trimmed) == "none") {
         out = "none";
         return true;
     }
+    // Each string token is read whole and handed to the same decoder the
+    // `content` strings use: escapes are decoded to the code points they
+    // spell, and the token is written back double-quoted (CSSOM 6.2) --
+    // the character it spells, as a double-quoted string, in both
+    // references, where this used to echo the hex digits with the
+    // backslash of their escape dropped (task 847).
     std::vector<std::string> strings;
     std::size_t i = 0;
     while (i < trimmed.size()) {
@@ -1707,36 +1850,33 @@ bool normalize_quotes(const std::string& value, std::string& out) {
         if (i == trimmed.size()) break;
         const char quote = trimmed[i];
         if (quote != '"' && quote != '\'') return false;
-        ++i;
-        std::string text;
+        const std::size_t start = i++;
         bool closed = false;
         while (i < trimmed.size()) {
             const char c = trimmed[i++];
-            if (c == quote) { closed = true; break; }
             if (c == '\\' && i < trimmed.size()) {
-                // A quoted string's escapes are the author's: a `"` that was
-                // escaped stays a `"`, one that was not becomes an escape.
-                const char escaped = trimmed[i];
-                if (escaped == '\\' || escaped == '"' || escaped == '\'') ++i;
-                text += escaped;
+                if (trimmed[i] == '\n' || trimmed[i] == '\r' || trimmed[i] == '\f') {
+                    // A line continuation carries no content of its own.
+                    const char nl = trimmed[i++];
+                    if (nl == '\r' && i < trimmed.size() && trimmed[i] == '\n') ++i;
+                    continue;
+                }
+                ++i;
                 continue;
             }
+            if (c == quote) { closed = true; break; }
             if (c == '\n' || c == '\r' || c == '\f') return false;   // an unescaped line break
-            text += c;
         }
         if (!closed) return false;
-        strings.push_back(std::move(text));
+        std::string canonical;
+        if (!canonical_content_strings(trimmed.substr(start, i - start), canonical)) return false;
+        strings.push_back(std::move(canonical));
     }
     if (strings.empty() || strings.size() % 2 != 0) return false;
     std::string joined;
     for (const auto& text : strings) {
         if (!joined.empty()) joined += ' ';
-        joined += '"';
-        for (const char c : text) {
-            if (c == '"' || c == '\\') joined += '\\';
-            joined += c;
-        }
-        joined += '"';
+        joined += text;
     }
     out = std::move(joined);
     return true;
@@ -2153,13 +2293,19 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
     return true;
 }
 
+// Defined below, beside the parser of a declaration list.
+std::string trim_declaration_value(const std::string& text);
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped. EOF recovery is
 // only for a declaration's original input, not text produced by later var()
 // substitution, which has no new CSS input boundary.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out,
-                     bool inline_mode = false, bool at_declaration_eof = false) {
-    const std::string value = trim(text);
+                   bool inline_mode = false, bool at_declaration_eof = false) {
+    // A custom property keeps its text and is trimmed: the whitespace an
+    // EOF-closed string holds is content for `content` (`"x ` reads back
+    // `"x "`), but `--x: "x ` reads back `"x` (Chromium 158, task 847).
+    const std::string value = is_custom_property(property) ? trim(text) : trim_declaration_value(text);
     // CSS Variables 1 §2: any token sequence is a custom property's value,
     // including none — `--x: ` is the declaration the references write back
     // as `--x: ;` (Phase 888, finding 888; finding 847's cause 7). The empty
@@ -2272,6 +2418,9 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "mask") return normalize_mask(value, out);
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
+    if (property == "font-family" || property == "font") {
+        return normalize_font_families(property, value, out);
+    }
     if (property == "quotes") return normalize_quotes(value, out);
     if (property == "box-shadow") return normalize_box_shadow(value, out);
     if (property == "text-size-adjust") return normalize_text_size_adjust(value, out);
@@ -3575,6 +3724,13 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"background",
          {"background-image", "background-position", "background-size", "background-repeat",
           "background-attachment", "background-origin", "background-clip", "background-color"}},
+        // CSS Masking 1 §7.10: `mask` covers eight longhands. Two of them are
+        // properties of this engine since Phase 1005 (`mask-image`, whose
+        // declared value a shorthand layer that does not write one leaves
+        // `initial`, and `mask-repeat`); the other six are not properties here
+        // yet, so the shorthand takes the grammar -- and refuses what the
+        // grammar refuses -- but writes only the two it has (Phase 1100).
+        {"mask", {"mask-image", "mask-repeat"}},
         {"place-items", {"align-items", "justify-items"}},
     };
     return s_table;
@@ -4202,7 +4358,17 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
             family += parts[at];
         }
         if (!font_family_list_ok(family)) return false;
-        family = canonicalize_css_value("font-family", family);
+        // Each family through the rule `font-family` uses: the string is
+        // the name it spells, bare when the name is an identifier (task
+        // 847) — `font: 12px 'Arial', sans-serif` reads back with `Arial`.
+        std::string families;
+        for (const std::string& component : split_components(family)) {
+            if (!families.empty()) families += ' ';
+            std::string named;
+            font_family_name(component, named);
+            families += named;
+        }
+        family = std::move(families);
         out.emplace_back("font-style", style);
         for (std::size_t i = 0; i < variant.size(); ++i) {
             out.emplace_back(font_variant_longhands()[i], variant[i]);
@@ -4270,6 +4436,224 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         out.emplace_back("transition-timing-function", join_strings(timings, ", "));
         out.emplace_back("transition-delay", join_strings(delays, ", "));
         out.emplace_back("transition-behavior", join_strings(behaviors, ", "));
+        return true;
+    }
+
+    if (name == "mask") {
+        // CSS Masking 1 §7.10: a comma-separated list of layers, and each
+        // layer is `[ <mask-reference> || <position> [ / <bg-size> ]? ||
+        // <repeat-style> || <geometry-box> || [ <geometry-box> | no-clip ] ||
+        // <compositing-operator> || <masking-mode> ]`, every component at most
+        // once and in any order. The layer's image is what `mask-image` holds
+        // and its repeat what `mask-repeat` holds; the rest this engine has no
+        // property for, so it is checked and not kept -- `mask: luminance
+        // url(a.png)` reads back `url("a.png")` here and `url("a.png")
+        // luminance` in Chromium 158 (task 1100).
+        //
+        // What a layer has to be is Chromium 158's answer, measured: a layer
+        // of a position alone is a layer (`mask: 0` reads `0px center`), a
+        // layer of a size alone is not (`mask: cover` is no declaration), an
+        // image is one at most (`mask: url(a.png) url(b.png)` is none), and
+        // `cover`/`contain` pair with nothing (`mask: none center / cover
+        // contain` is none). A value refused here is refused whole: writing
+        // one longhand and not the other is what made `computed mask-repeat`
+        // `""` where the browser and main answer `repeat`.
+        const auto layers = split_top_level_commas(value);
+        if (layers.empty()) return false;
+
+        auto repeat_word = [](const std::string& pl) {
+            return pl == "repeat" || pl == "repeat-x" || pl == "repeat-y" ||
+                   pl == "no-repeat" || pl == "space" || pl == "round";
+        };
+        auto box_word = [](const std::string& pl) {
+            return pl == "border-box" || pl == "padding-box" || pl == "content-box" ||
+                   pl == "margin-box" || pl == "fill-box" || pl == "stroke-box" || pl == "view-box";
+        };
+        auto edge_word = [](const std::string& pl) {
+            return pl == "left" || pl == "right" || pl == "top" || pl == "bottom" || pl == "center";
+        };
+        auto side_word = [](const std::string& pl) {
+            return pl == "left" || pl == "right" || pl == "top" || pl == "bottom";
+        };
+        auto length_word = [](const std::string& raw) {
+            std::string norm;
+            return normalize_length(raw, norm) || is_length_percentage(raw);
+        };
+        auto position_ok = [&](const std::vector<std::string>& words) {
+            if (words.empty() || words.size() > 4) return false;
+            if (words.size() == 1) return edge_word(words[0]) || length_word(words[0]);
+            if (words.size() == 2) {
+                auto horizontal = [](const std::string& w) { return w == "left" || w == "right"; };
+                auto vertical = [](const std::string& w) { return w == "top" || w == "bottom"; };
+                if (!edge_word(words[0]) && !length_word(words[0])) return false;
+                if (!edge_word(words[1]) && !length_word(words[1])) return false;
+                if (horizontal(words[0]) && horizontal(words[1])) return false;
+                if (vertical(words[0]) && vertical(words[1])) return false;
+                return true;
+            }
+            // Three or four: an edge and its offset, then another edge and its
+            // offset -- `left 10px top 20px`, and `left 10px top`.
+            if (!side_word(words[0]) || !length_word(words[1])) return false;
+            if (!side_word(words[2])) return false;
+            if (words.size() == 3) return true;
+            return length_word(words[3]);
+        };
+        auto size_ok = [&](const std::vector<std::string>& words) {
+            if (words.empty() || words.size() > 2) return false;
+            auto keyword = [](const std::string& w) { return w == "cover" || w == "contain"; };
+            if (words.size() == 1) return keyword(words[0]) || words[0] == "auto" || length_word(words[0]);
+            if (keyword(words[0]) || keyword(words[1])) return false;
+            return (words[0] == "auto" || length_word(words[0])) &&
+                   (words[1] == "auto" || length_word(words[1]));
+        };
+
+        std::vector<std::string> images, repeats;
+        for (const auto& layer : layers) {
+            const std::string one = trim(layer);
+            if (one.empty()) return false;
+            // A slash need not be written with spaces around it: Chromium 158
+            // reads `mask: none 0/0` as `0px center / 0px auto`. A `/` inside
+            // a function or a string (`url(data:image/png;base64,...)`) is not
+            // one of these slashes.
+            std::vector<std::string> parts;
+            for (const auto& part : split_components(one)) {
+                std::size_t start = 0;
+                int depth = 0;
+                char quote = 0;
+                for (std::size_t i = 0; i <= part.size(); ++i) {
+                    const char ch = i < part.size() ? part[i] : '/';
+                    if (quote) {
+                        if (ch == quote && (i == 0 || part[i - 1] != '\\')) quote = 0;
+                        continue;
+                    }
+                    if (ch == '"' || ch == '\'') { quote = ch; continue; }
+                    if (ch == '(') { ++depth; continue; }
+                    if (ch == ')') { --depth; continue; }
+                    if (ch == '/' && depth == 0) {
+                        const std::string piece = trim(part.substr(start, i - start));
+                        if (!piece.empty()) parts.push_back(piece);
+                        if (i < part.size()) parts.push_back("/");
+                        start = i + 1;
+                    }
+                }
+            }
+            if (parts.empty()) return false;
+            std::string image, repeat;
+            bool seen_image = false, seen_position = false, seen_composite = false, seen_mode = false;
+            bool seen_no_clip = false, seen_slash = false, after_slash = false, after_size = false;
+            bool repeat_pair = false, last_was_repeat = false;
+            int boxes = 0;
+            std::vector<std::string> position_words, size_words, repeat_words;
+            for (const auto& part : parts) {
+                if (part == "/") {
+                    if (seen_slash || position_words.empty()) return false;
+                    seen_slash = after_slash = true;
+                    last_was_repeat = false;
+                    continue;
+                }
+                const std::string pl = ascii_lower(part);
+                if (after_slash) {
+                    if (pl == "cover" || pl == "contain" || pl == "auto" || length_word(part)) {
+                        size_words.push_back(pl == "cover" || pl == "contain" || pl == "auto"
+                                                 ? pl
+                                                 : canonicalize_css_value("background-size", part));
+                        last_was_repeat = false;
+                        continue;
+                    }
+                    if (size_words.empty()) return false;
+                    // The size is written: what follows it is a component.
+                    after_slash = false;
+                    after_size = true;
+                }
+                if (!seen_image) {
+                    std::string fn, args;
+                    if (pl == "none") {
+                        image = "none";
+                        seen_image = true;
+                        last_was_repeat = false;
+                        continue;
+                    }
+                    // `url()` with nothing in it is a reference all the same:
+                    // Chromium 158 keeps it as `url("")`. A gradient with no
+                    // arguments is none.
+                    if (split_function_token(part, fn, args) && is_image_function(ascii_lower(fn)) &&
+                        (ascii_lower(fn) == "url" || !trim(args).empty())) {
+                        image = canonicalize_css_value("mask-image", part);
+                        seen_image = true;
+                        last_was_repeat = false;
+                        continue;
+                    }
+                }
+                if (repeat_word(pl)) {
+                    // One `<repeat-style>`: one keyword, or two written side by
+                    // side (`repeat no-repeat`), and `repeat-x` stands alone.
+                    if (repeat_pair || repeat_words.size() >= 2) return false;
+                    if (repeat_words.size() == 1 && !last_was_repeat) return false;
+                    if (repeat_words.size() == 1 && (repeat_words[0] == "repeat-x" || repeat_words[0] == "repeat-y")) {
+                        return false;
+                    }
+                    repeat_words.push_back(pl);
+                    if (repeat_words.size() == 2) repeat_pair = true;
+                    last_was_repeat = true;
+                    continue;
+                }
+                if (box_word(pl)) {
+                    if (++boxes > 2) return false;
+                    last_was_repeat = false;
+                    continue;
+                }
+                if (pl == "no-clip") {
+                    if (seen_no_clip || boxes == 2) return false;
+                    seen_no_clip = true;
+                    last_was_repeat = false;
+                    continue;
+                }
+                if (pl == "add" || pl == "subtract" || pl == "intersect" || pl == "exclude") {
+                    if (seen_composite) return false;
+                    seen_composite = true;
+                    last_was_repeat = false;
+                    continue;
+                }
+                if (pl == "luminance" || pl == "alpha" || pl == "match-source") {
+                    if (seen_mode) return false;
+                    seen_mode = true;
+                    last_was_repeat = false;
+                    continue;
+                }
+                if (edge_word(pl) || length_word(part)) {
+                    if (seen_position || after_size) return false;
+                    position_words.push_back(edge_word(pl) ? pl : canonicalize_css_value("background-position", part));
+                    last_was_repeat = false;
+                    continue;
+                }
+                return false;
+            }
+            // A layer may end with its size (`mask: none center / contain`,
+            // which Chromium 158 keeps); a slash with nothing after it is no
+            // layer at all (`mask: none /`).
+            if (seen_slash && size_words.empty()) return false;
+            if (!position_words.empty() && !position_ok(position_words)) return false;
+            if (!size_words.empty() && !size_ok(size_words)) return false;
+            if (repeat_words.size() == 2) {
+                std::string folded;
+                if (!normalize_value("mask-repeat", repeat_words[0] + " " + repeat_words[1], folded, false, true)) {
+                    return false;
+                }
+                repeat = folded;
+            } else if (repeat_words.size() == 1) {
+                repeat = repeat_words[0];
+            }
+            // A layer that writes no image takes the initial one, `none`, and
+            // written as the keyword rather than `initial` so that the
+            // shorthand's read-back expands to the longhands it came from.
+            images.push_back(seen_image ? image : "none");
+            repeats.push_back(repeat.empty() ? "repeat" : repeat);
+        }
+        std::string image_list, repeat_list;
+        if (!normalize_value("mask-image", join_strings(images, ", "), image_list, false, true)) return false;
+        if (!normalize_value("mask-repeat", join_strings(repeats, ", "), repeat_list, false, true)) return false;
+        out.emplace_back("mask-image", image_list);
+        out.emplace_back("mask-repeat", repeat_list);
         return true;
     }
 
@@ -4481,7 +4865,16 @@ public:
         return std::string();
     }
 
-    static std::string serialize_inline(const InlineShorthandDef& def, const Block& block) {
+    // `for_text` is the text of the style attribute, which is read again: it
+    // may only be written when reading it back gives the same longhands
+    // (Phase 1100, finding 1100). A *read* of the shorthand is looser where
+    // two lists are the same layers, a list shorter than the layer count
+    // being padded with its initial value -- Chromium 158 reads `mask: none,
+    // none` written beside `mask-image: none` as `none, none` while it
+    // computes `none`, and this engine keeps the computed value right by
+    // writing the two longhands and not the shorthand.
+    static std::string serialize_inline(const InlineShorthandDef& def, const Block& block,
+                                        bool for_text = false) {
         std::vector<std::string> values;
         values.reserve(def.longhands.size());
         bool first_imp = false;
@@ -4749,6 +5142,69 @@ public:
             }
             return out;
         }
+        if (name == "mask") {
+            // CSS Masking 1 §7.10 reads a layer back as the components it
+            // writes, and a layer with none to write is `none`: `mask: none`
+            // and `mask: none repeat` both read `none`, `mask: none space`
+            // reads `space` (the image is the initial one), `mask: repeat`
+            // reads `none`, and `mask: none, space` reads `none, space`.
+            const auto images = split_top_level_commas(values[0]);
+            const auto repeats = split_top_level_commas(values[1]);
+            // A layer for each image and one for each repeat: `mask-image:
+            // none` beside `mask-repeat: repeat, repeat` is two layers and
+            // reads `none, none`, which is the browser's answer too.
+            const std::size_t count = std::max<std::size_t>({1, images.size(), repeats.size()});
+            std::vector<std::string> layers;
+            for (std::size_t i = 0; i < count; ++i) {
+                std::string layer;
+                // The shorter list is padded with its initial value and not
+                // cycled: `mask: none` with `mask-image: none, none` reads
+                // `none, none`, while `mask-repeat: round` with two images
+                // reads `round, none` (Chromium 158, measured) -- the second
+                // layer's repeat is the initial one and is not written.
+                const std::string image = i < images.size() ? trim(images[i]) : std::string("none");
+                if (image != "none" && image != "initial" && !image.empty()) layer += image;
+                const std::string repeat = i < repeats.size() ? trim(repeats[i]) : std::string("repeat");
+                if (!repeat.empty() && repeat != "repeat") {
+                    if (!layer.empty()) layer += ' ';
+                    layer += repeat;
+                }
+                layers.push_back(layer.empty() ? "none" : layer);
+            }
+            if (layers.empty()) return "none";
+            const std::string text = join_strings(layers, ", ");
+            // A read-back is text that is written again, and this engine reads
+            // what it wrote: `mask-image: none; mask-repeat: inherit` is no
+            // `mask` at all, and writing it as one would lose the image. So the
+            // text is taken apart again, and one that does not give the two
+            // longhands back is no `mask` -- the longhands are written instead.
+            std::vector<std::pair<std::string, std::string>> back;
+            // The two lists are compared as the layers they stand for: a list
+            // shorter than the layer count is padded with its initial value,
+            // so `mask-image: none` beside `mask-repeat: repeat, repeat` is
+            // the text `none, none` and comes back that way (Chromium 158
+            // reads it so as well). A longhand no layer can hold -- `inherit`,
+            // a var() -- makes the expansion fail, and then there is no
+            // shorthand to write at all.
+            auto padded = [&](const std::string& list, const char* initially) {
+                const auto items = split_top_level_commas(list);
+                std::string out;
+                for (std::size_t i = 0; i < count; ++i) {
+                    if (i) out += ", ";
+                    out += i < items.size() ? trim(items[i]) : initially;
+                }
+                return out;
+            };
+            auto same = [&](const std::string& written, const std::string& value, const char* initially) {
+                if (for_text) return written == value;
+                return padded(written, initially) == padded(value, initially);
+            };
+            if (!expand_inline_shorthand(def, text, back) || back.size() != def.longhands.size() ||
+                !same(back[0].second, values[0], "none") || !same(back[1].second, values[1], "repeat")) {
+                return std::string();
+            }
+            return text;
+        }
         if (name == "place-items") {
             // The shortest form that reads back: one value when both axes agree.
             return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
@@ -4768,6 +5224,14 @@ public:
                     // `serialize_inline` gives it (`font: menu` beside
                     // `font-family: monospace !important` reads `""`).
                     return pending->value;
+                }
+                if (name == "mask") {
+                    // Not written, or a longhand of it taken away: the answer
+                    // is no shorthand (`""`), as Chromium 158's is.
+                    if (!find(name)) return std::string();
+                    for (const auto& longhand : def->longhands) {
+                        if (!find(longhand)) return std::string();
+                    }
                 }
                 return serialize_inline(*def, *this);
             }
@@ -4981,8 +5445,14 @@ public:
     // Stores a declaration. False when the value is not one the property
     // accepts, in which case nothing changes.
     bool set(const std::string& name, const std::string& text, bool important, bool inline_mode = false) {
-        if (inline_mode) {
-            if (const InlineShorthandDef* def = find_inline_shorthand(name)) {
+        // `mask` is this engine's shorthand of its two mask longhands
+        // everywhere, not only in the style object: the cascade takes it apart
+        // as well, so a computed `mask` is the two longhands' and not the text
+        // as it was written (`mask: 0` must not read back `0` -- Phase 1100,
+        // the return of 13 December).
+        if (const InlineShorthandDef* def = find_inline_shorthand(name);
+            def && (inline_mode || name == "mask")) {
+            {
                 const std::string trimmed = trim(text);
                 if (trimmed.empty()) return false;
                 if (ascii_lower(trimmed).find("var(") != std::string::npos) {
@@ -5000,7 +5470,13 @@ public:
                     return other != nullptr && std::any_of(other->longhands.begin(), other->longhands.end(),
                                                            [&](const std::string& lh) { return inline_covers(*def, lh); });
                 }), entries.end());
-                for (const auto& [lh, val] : expanded) store(lh, val, important, false);
+                // In the style object the longhands are the author's own
+                // declaration and are listed; in the cascade they stand for
+                // the shorthand and are implicit, as `background`'s are, so
+                // that the shorthand's own text is what the sheet writes and
+                // a later `mask-image` of the same declaration set replaces
+                // this one rather than being erased beside it.
+                for (const auto& [lh, val] : expanded) store(lh, val, important, !inline_mode);
                 // Keep an implicit marker for an explicitly written
                 // border-image. The five values can also be reset by `border`,
                 // which must not make CSSOM invent a border-image shorthand.
@@ -5012,6 +5488,13 @@ public:
                 // references answer `''` and leave the longhands listed (Phase 981).
                 // The marker is implicit, so it is never listed itself.
                 if (name == "columns") store(name, std::string(), important, true);
+                // `mask` reads back and is written in `cssText` only when it
+                // was written: two of its longhands set one at a time by hand
+                // are two declarations, and Chromium 158 writes them so --
+                // `mask-image: linear-gradient(red, blue); mask-repeat: round;`
+                // (the landing session's return of 14 December). The mark is
+                // implicit, so it is never listed itself.
+                if (name == "mask") store(name, std::string(), important, true);
                 // A system font keeps its value under its own name: the
                 // nineteen longhands answer "" where the references answer "",
                 // and `font` reads back as the keyword (Phase 1032).
@@ -5108,10 +5591,13 @@ public:
         }
         if (inline_mode) {
             // A longhand written on its own no longer stands for the inline
-            // shorthand that covered it.
+            // shorthand that covered it -- but `mask`'s mark is not a value and
+            // stays: a `mask: none, none` whose `mask-image` is then written
+            // still reads `mask` as the list it was, `none, none`, as Chromium
+            // 158's does (Phase 1100).
             entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
                 const InlineShorthandDef* def = find_inline_shorthand(e.name);
-                return def != nullptr && inline_covers(*def, name) &&
+                return def != nullptr && def->name != "mask" && inline_covers(*def, name) &&
                        !(e.name == "border" && name.rfind("border-image-", 0) == 0);
             }), entries.end());
         }
@@ -5280,12 +5766,22 @@ public:
                 bool collapsed = false;
                 for (const auto& def : inline_shorthands()) {
                     if (!inline_covers(def, entry.name)) continue;
+                    if (def.name == "mask") {
+                        // Only a `mask` that was written stands for its two
+                        // longhands (see the mark `set` leaves).
+                        if (!find("mask")) continue;
+                        bool whole = true;
+                        for (const auto& longhand : def.longhands) {
+                            if (!find(longhand)) { whole = false; break; }
+                        }
+                        if (!whole) continue;
+                    }
                     bool already = false;
                     for (const auto& lh : def.longhands) {
                         if (emitted.count(lh)) { already = true; break; }
                     }
                     if (already) continue;
-                    const std::string serialized = serialize_inline(def, *this);
+                    const std::string serialized = serialize_inline(def, *this, /*for_text=*/true);
                     if (serialized.empty()) continue;
                     write(def.name, serialized, entry.important);
                     for (const auto& lh : def.longhands) emitted.insert(lh);
@@ -5723,6 +6219,31 @@ std::string declaration_without_comments(const std::string& text) {
     return out;
 }
 
+// The value half of a declaration, trimmed the way both references keep it:
+// a declaration's leading and trailing whitespace is not part of what it
+// holds, but a string closed by the end of the input is closed by EOF (CSS
+// Syntax 3 §4.3.4), so whitespace inside that open string is content —
+// `content: "x ` reads back `content: "x "` in Chromium 158 and jsdom 31
+// (task 847), where a plain trim would write `"x"`.
+std::string trim_declaration_value(const std::string& text) {
+    std::size_t begin = 0;
+    while (begin < text.size() && is_ascii_space(text[begin])) ++begin;
+    std::size_t end = text.size();
+    char quote = 0;
+    for (std::size_t i = begin; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        }
+    }
+    if (quote != 0) return text.substr(begin); // EOF closes the string; keep it whole
+    while (end > begin && is_ascii_space(text[end - 1])) --end;
+    return text.substr(begin, end - begin);
+}
+
 // `block_shield` is how a declaration list is read when it is the sheet's
 // own text: a `{` block swallows its semicolons, a `}` under an open `(`
 // ends the declaration, closers are matched. An adopted sheet's record is
@@ -5760,7 +6281,9 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // CSS Syntax 3 §4.3.8 makes `\63 olor` the property `color`, and a
             // custom property's `--\78 ` the property `--x` (Phase 944).
             declaration.name = css_decode_escapes(trim(current.substr(0, colon)));
-            declaration.value = trim(current.substr(colon + 1));
+            declaration.value = is_custom_property(declaration.name)
+                                   ? trim(current.substr(colon + 1))
+                                   : trim_declaration_value(current.substr(colon + 1));
             const std::string source = text.substr(segment_start, segment_end - segment_start);
             const auto source_colon = raw_declaration_colon(source);
             const std::string raw_value = source_colon == std::string::npos ? std::string() : source.substr(source_colon + 1);
@@ -5817,7 +6340,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // `1st` (a number and an ident, invalid) stay distinguishable.
             // Custom properties and recovered open calculations keep their source.
             if (!is_grid_property(declaration.name) && !css_is_custom_name(declaration.name) && !open_calc) {
-                declaration.value = css_decode_escapes(declaration.value);
+                declaration.value = css_decode_escapes_outside_urls(declaration.value);
             }
             // An empty value is invalid for every property but a custom one:
             // CSS Variables 1 §2 allows any token sequence, including none,
@@ -5844,9 +6367,74 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
         if (quote) {
+            // A raw newline ends the string token (CSS Syntax 3 §4.3.4)
+            // and makes the declaration a bad string: it is invalid up to
+            // the next `;` outside a string, and the list goes on after
+            // that `;` — `content: "a<LF>b; color: red` holds one
+            // declaration, `color: red`, and `content: "a<LF>b"; color:
+            // red` holds none, because the `"` after `b` opens a string
+            // that swallows the `;` (Chromium 158, task 847). An escaped
+            // newline is a line continuation and stays inside the string.
+            if (c == '\\' && i + 1 < text.size()) {
+                current += c;
+                current += text[++i];
+                continue;
+            }
+            if (c == quote) {
+                current += c;
+                quote = 0;
+                continue;
+            }
+            if (c == '\n' || c == '\r' || c == '\f') {
+                if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
+                current.clear();
+                quote = 0;   // the newline closed the string, as a bad string
+                unmatched = false;
+                stray_brace = false;
+                // Recovery: to the next `;` at the depth the declaration
+                // left the list at, with the strings of the rest read as
+                // the tokenizer reads them. `open` carries the depth.
+                while (i + 1 < text.size()) {
+                    const char r = text[++i];
+                    if (quote) {
+                        if (r == '\\' && i + 1 < text.size()) {
+                            ++i;
+                            continue;
+                        }
+                        if (r == quote) quote = 0;
+                        continue;
+                    }
+                    if (r == '"' || r == '\'') {
+                        quote = r;
+                        continue;
+                    }
+                    if (r == '\\' && i + 1 < text.size()) {
+                        ++i;
+                        continue;
+                    }
+                    if (r == '(' || (block_shield && (r == '[' || r == '{'))) {
+                        open.push_back(r);
+                        continue;
+                    }
+                    if (r == ')' || (block_shield && (r == ']' || r == '}'))) {
+                        if (!open.empty() &&
+                            ((r == ')' && open.back() == '(') ||
+                             (r == ']' && open.back() == '[') ||
+                             (r == '}' && open.back() == '{'))) {
+                            open.pop_back();
+                        }
+                        continue;
+                    }
+                    if (r == ';' && open.empty()) break;
+                }
+                const bool found = i < text.size() && text[i] == ';';
+                quote = 0;
+                open.clear();
+                segment_start = found ? i + 1 : text.size();
+                if (!found) break;
+                continue;
+            }
             current += c;
-            if (c == '\\' && i + 1 < text.size()) current += text[++i];
-            else if (c == quote) quote = 0;
             continue;
         }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
@@ -7238,7 +7826,7 @@ const char* initial_value(const std::string& property) {
         {"list-style-position", "outside"}, {"list-style-type", "disc"}, {"margin-block-end", "0px"},
         {"margin-block-start", "0px"}, {"margin-bottom", "0px"}, {"margin-inline-end", "0px"},
         {"margin-inline-start", "0px"}, {"margin-left", "0px"}, {"margin-right", "0px"},
-        {"margin-top", "0px"}, {"mask-repeat", "repeat"}, {"max-height", "none"},
+        {"margin-top", "0px"}, {"mask-image", "none"}, {"mask-repeat", "repeat"}, {"max-height", "none"},
         {"max-width", "none"}, {"min-height", "auto"}, {"min-width", "auto"}, {"mix-blend-mode", "normal"},
         {"object-fit", "fill"}, {"object-position", "50% 50%"}, {"opacity", "1"}, {"order", "0"}, {"orphans", "2"},
         {"outline-color", "currentcolor"}, {"outline-offset", "0px"}, {"outline-style", "none"},
@@ -8820,6 +9408,22 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
     Block scratch;
     std::shared_ptr<Node> keep;
     std::shared_ptr<Node> next;
+    // `revert` for `font-size`: the reader's own sheet answers for this element,
+    // then the user-agent answer, and where neither says anything the keyword is
+    // `unset` and the size inherits (CSS Cascade 5 §7.3.1), so the walk goes on.
+    // True when the size is absolute and the chain ends there. `ends_on_relative`
+    // keeps `revert-layer` as `main` answers it (a relative size ends the walk
+    // there); `revert` walks on to the parent (Phase 1098).
+    const auto revert_size = [&](const Block& source, const Element& at, bool ends_on_relative) -> bool {
+        std::string lower;
+        const auto in_sheet = source.user_agent.find("font-size");
+        if (in_sheet != source.user_agent.end()) lower = ascii_lower(in_sheet->second);
+        else lower = ascii_lower(user_agent_value(at, "font-size"));
+        if (lower.empty()) return false;
+        if (absolute_font_size(lower, size)) return true;
+        chain.push_back(lower);
+        return ends_on_relative;
+    };
     // What one block says about `font-size`, as the next link of the chain:
     // true when the chain ends there.
     const auto link = [&](const Block& source, const Element& at) -> bool {
@@ -8846,32 +9450,14 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
                 size = 16;
                 return true;
             }
-            if (all_keyword == "revert" || all_keyword == "revert-layer") {
-                // The reader's own sheet first: `h1 { font-size: 2em }` is
-                // 32px there, against this element's parent.
-                const auto in_sheet = source.user_agent.find("font-size");
-                if (in_sheet != source.user_agent.end()) {
-                    lower = ascii_lower(in_sheet->second);
-                    if (absolute_font_size(lower, size)) return true;
-                    chain.push_back(lower);
-                    return true;
-                }
-                const std::string from_sheet = user_agent_value(at, "font-size");
-                if (!from_sheet.empty()) {
-                    lower = ascii_lower(from_sheet);
-                    if (absolute_font_size(lower, size)) return true;
-                    chain.push_back(lower);
-                    return true;
-                }
-                // The sheet says nothing: §7.3.1 makes the keyword `unset`,
-                // and `font-size` inherits, so the walk goes on to the parent
-                // -- answering 16px here read a reverting span at 48px under
-                // a 72px parent (finding 893, on the pair page).
-                lower = std::string();
-            }
+            if (all_keyword == "revert" || all_keyword == "revert-layer")
+                return revert_size(source, at, all_keyword == "revert-layer");
             lower = std::string();
         } else if (entry) {
             lower = ascii_lower(entry->value);
+            // Only `revert` reads the sheet here: `font-size: revert-layer` in a
+            // style attribute is answered as `main` answers it (it inherits).
+            if (lower == "revert") return revert_size(source, at, false);
             // A `var()` in `font-size` is substituted before the number is read
             // (CSS Variables 1 §3), so `font-size: var(--s)` with `--s: 12px` is
             // a 12px step, not a missing one. A substitution that cannot be made
@@ -11975,6 +12561,21 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
                                  computed_longhand(realm, element, block, "border-image-outset", depth + 1),
                                  computed_longhand(realm, element, block, "border-image-repeat", depth + 1), true);
     }
+    // `mask` is put together from the computed values of its longhands, the
+    // same text the style object writes and Chromium 158's computed value is:
+    // `none` when both are initial, `space` for `mask-repeat: space`.
+    if (name == "mask") {
+        const InlineShorthandDef* def = find_inline_shorthand("mask");
+        if (!def) return std::string();
+        Block parts;
+        // The marker the style object keeps only where the shorthand was
+        // written; a computed value is the longhands', whether it was or not.
+        parts.store(name, std::string(), false, true);
+        for (const auto& longhand : def->longhands) {
+            parts.store(longhand, computed_longhand(realm, element, block, longhand, depth + 1), false, false);
+        }
+        return parts.get(name, /*inline_mode=*/true);
+    }
     if (const Shorthand* shorthand = find_shorthand(name)) {
         if (shorthand->kind == ShorthandKind::Background) {
             const Entry* declared = block.find(name);
@@ -12317,8 +12918,18 @@ struct StyleState : JsExotic {
     uint64_t version{0};
     /// Computed: the style generation it was computed at.
     uint64_t style_version{0};
+    /// The previous computed read had no browsing context or connection.
+    bool computed_unavailable{false};
 
     bool font_face() const { return rule && rule->rule && rule->rule->is_font_face(); }
+
+    // The declaration is live: an element can be adopted into or out of a
+    // document with a browsing context after getComputedStyle returned it.
+    bool has_computed_style() const {
+        if (!element->is_connected()) return false;
+        auto document = element->owner_document();
+        return document && browsing_realm_of(*document);
+    }
 
     std::string block_text() const { return font_face() ? font_face_text(block) : block.text(!computed); }
 
@@ -12353,18 +12964,21 @@ struct StyleState : JsExotic {
             return;
         }
         if (computed) {
-            // An element that is not connected has no computed style: every
-            // property, the priority, the length and the cssText read as
-            // empty, the way a browser answers it (HTML, window.getComputedStyle).
-            if (realm->alive && !element->is_connected()) {
+            // A disconnected element or one in a document without a window
+            // has no computed style. Ask on every read, before the cache:
+            // the document can lose its browsing context independently of
+            // the element's own tree, and the declaration remains live.
+            if (realm->alive && !has_computed_style()) {
                 block.clear();
-                version = Node::tree_version();
+                computed_unavailable = true;
                 return;
             }
-            if (version == Node::tree_version() && style_version == style_generation() && realm->alive) return;
+            if (!computed_unavailable && version == Node::tree_version() &&
+                style_version == style_generation() && realm->alive) return;
             if (realm->alive) {
                 compute_block(*realm, *element, block, pseudo_element.empty() ? nullptr : tree_root_of(*element),
                               pseudo_element);
+                computed_unavailable = false;
             }
             version = Node::tree_version();
             style_version = style_generation();
@@ -12413,7 +13027,7 @@ struct StyleState : JsExotic {
 
     std::string value_of(const std::string& name) {
         load();
-        if (computed && realm->alive && !element->is_connected()) return std::string();
+        if (computed && realm->alive && computed_unavailable) return std::string();
         if (font_face()) { const Entry* entry = block.find(name); return entry ? entry->value : std::string(); }
         if (!computed || !realm->alive) return block.get(name, true);
         return computed_value(*realm, *element, block, name, 0);
@@ -12514,6 +13128,10 @@ void setup_style_declaration(Iface& I) {
     I.accessor("cssText",
         [](Realm&) {
             StyleState& state = this_style();
+            // CSSOM's computed declaration serializes to the empty string,
+            // independently of the live values it exposes through properties.
+            // Inline and rule declarations still serialize their own block.
+            if (state.computed) return str("");
             state.load();
             return str(state.block_text());
         },

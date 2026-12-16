@@ -13,6 +13,15 @@
 // initial images; `bogus` is not, and a sheet's `mask-image: bogus` leaves
 // the computed value at the initial `none`.
 //
+// The shapes beside it are kept too, because they are what the browser keeps:
+// the `-webkit-` gradients and `-webkit-cross-fade()` (an old sheet writes a
+// mask that way), a function closed by the end of the input
+// (`linear-gradient(red, blue`), a value that cannot be judged before
+// substitution (`var(--m)`, `env(x)`, `if()` and `light-dark()`), and a
+// comment beside the value (`url(a.png) /* c */`). A value whose arguments
+// carry an unclosed function (`linear-gradient(red, rgb(0, 0, 255)`) is not
+// one, and neither are two references in one layer (`url(a.png) url(b.png)`).
+//
 // The page is loaded into a document with no tree yet (`TestPage::Built`),
 // for the reason the table suite records: a default `TestPage` already holds
 // an empty page, and `load_page` would append a second `<html>` beside it.
@@ -69,19 +78,61 @@ TEST(a_mask_image_that_is_no_image_is_refused) {
         var twoReferences = d.style.maskImage === 'url("")';
         d.style.maskImage = 'linear-gradient()';
         var emptyGradient = d.style.maskImage === 'url("")';
+        var kept = function (value) {
+            d.style.maskImage = 'url(z.png)';
+            d.style.maskImage = value;
+            return d.style.maskImage !== 'url("z.png")';
+        };
+        var webkitGradient = kept('-webkit-linear-gradient(red, blue)');
+        var webkitGradientOld = kept('-webkit-gradient(linear, left top, left bottom, from(red), to(blue))');
+        var webkitCrossFade = kept('-webkit-cross-fade(url(a.png), url(b.png), 50%)');
+        var openGradient = kept('linear-gradient(red, blue') && d.style.maskImage === 'linear-gradient(red, blue)';
+        var openNested = !kept('linear-gradient(red, rgb(0, 0, 255');
+        var openImageSet = kept('image-set(url(a.png) 1x') && d.style.maskImage === 'image-set(url("a.png") 1x)';
+        var imageSetTwo = kept('image-set(url(a.png) 1x, url(b.png) 2x)');
+        var varFallback = kept('var(--m) , none');
+        var varLayer = kept('url(a.png), var(--m)');
+        var envToken = kept('env(x)');
+        var conditional = kept('if(media(print): none; else: url(a.png))');
+        var lightDark = kept('light-dark(url(a.png), url(b.png))');
+        var commentAfter = kept('url(a.png) /* c */');
+        var commentBefore = kept('/* c */ url(a.png)');
+        var webkitName = (function () {
+            d.style.maskImage = 'url(z.png)';
+            d.style.webkitMaskImage = '-webkit-linear-gradient(red, blue)';
+            var ok = d.style.maskImage !== 'url("z.png")';
+            d.style.webkitMaskImage = 'url(z.png)';
+            return ok;
+        })();
+        var varInRule = (function () {
+            var sh = document.createElement('style');
+            sh.textContent = '.q { mask-image: var(--m) }';
+            document.head.appendChild(sh);
+            var r = sh.sheet.cssRules[0];
+            var ok = r !== undefined && r.style.maskImage !== '';
+            sh.remove();
+            return ok;
+        })();
+        var webkitInRule = (function () {
+            var sh = document.createElement('style');
+            sh.textContent = '.q { -webkit-mask-image: -webkit-linear-gradient(red, blue) }';
+            document.head.appendChild(sh);
+            var r = sh.sheet.cssRules[0];
+            var ok = r !== undefined && r.style.maskImage !== '';
+            sh.remove();
+            return ok;
+        })();
         d.style.maskImage = '';
         var cleared = d.style.maskImage === '' && getComputedStyle(d).maskImage === 'none';
         d.style.setProperty('mask-image', 'bogus');
         var setPropertyRefused = d.style.maskImage === '';
-        var s = document.getElementById('s');
-        var sheetRefused = s.style.maskImage === '' && getComputedStyle(s).maskImage === 'none';
+        var s2 = document.getElementById('s');
+        var sheetRefused = s2.style.maskImage === '' && getComputedStyle(s2).maskImage === 'none';
         var t = document.getElementById('t');
         var sheetKept = t.style.maskImage === '' && getComputedStyle(t).maskImage === 'url("y.png")';
-        window.__mask = [refused, none, stillNone, url, gradient, list, emptyReference, twoReferences,
-                         emptyGradient, attr, attrOver, openUrl, openQuotedUrl, attrInRule,
-                         cleared, setPropertyRefused, sheetRefused, sheetKept];
+        window.__mask = [refused, none, stillNone, url, gradient, list, emptyReference, twoReferences, emptyGradient, attr, attrOver, openUrl, openQuotedUrl, attrInRule, webkitGradient, webkitGradientOld, webkitCrossFade, openGradient, openNested, openImageSet, varFallback, varLayer, envToken, conditional, lightDark, commentAfter, commentBefore, webkitName, varInRule, webkitInRule, imageSetTwo, cleared, setPropertyRefused, sheetRefused, sheetKept];
     )JS");
 
     const std::string answers = js.eval("window.__mask.join(',')").to_string();
-    assert(answers == "true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true");
+    assert(answers == "true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true");
 }

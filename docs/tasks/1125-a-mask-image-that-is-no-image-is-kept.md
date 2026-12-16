@@ -22,18 +22,32 @@ to it is `none`, an image or a list of them.
 `normalize_mask_image` now reads the value as `none` or as a comma-separated
 list of layers, each layer being `none`, an `attr(…)` reference or one image
 function from `is_image_function` (`url`, the gradients and their
-`repeating-` forms, `image-set`, `-webkit-image-set`, `image`). `url()` with
-nothing in it is a reference and is kept as `url("")`; a `url(` that the end of
-the input closes is kept and reads back closed (`url(a.png` and
-`url("a.png` both give `url("a.png")`), as the image properties beside it do; a
-gradient with no arguments is refused; one layer holds one reference, so
-`url(a.png) url(b.png)` is refused while `url(a.png), url(b.png)` is kept. A
-value that fails the check makes `normalize_value` answer false, and the
-declaration is dropped whole — the property keeps what it held, which is the
-browser's behaviour. The dispatch sits before the `mask` one, and `mask`'s
-layer parser already ends by asking `normalize_value("mask-image", …)` for its
-list, so the shorthand's image list is checked by the same call; `mask: none`,
-`mask: none, none` and `mask: url()` are unchanged.
+`repeating-` forms, `image-set`, `-webkit-image-set`, `image` and the old
+`-webkit-` spellings). `url()` with nothing in it is a reference and is kept
+as `url("")`; a function that the end of the input closes is kept and reads
+back closed (`url(a.png`, `url("a.png` and `linear-gradient(red, blue` all
+read back closed), as the image properties beside it do; a gradient with no
+arguments is refused; one layer holds one reference, so `url(a.png) url(b.png)`
+is refused while `url(a.png), url(b.png)` is kept, and
+`image-set(url(a.png) 1x, url(b.png) 2x)` keeps its two addresses as a single
+image set. A value that waits for substitution (`var(--m)`, `env(x)`,
+`if(media(print): none; else: url(a.png))`, `light-dark(url(a.png), url(b.png))`)
+is kept as written, a comment beside the value is kept, and
+`linear-gradient(red, rgb(0, 0, 255)` is refused because the inner `rgb(`
+never closes. A value that fails the check makes `normalize_value` answer
+false, and the declaration is dropped whole — the property keeps what it
+held, which is the browser's behaviour. The dispatch sits before the `mask`
+one, and `mask`'s layer parser already ends by asking `normalize_value
+("mask-image", …)` for its list, so the shorthand's image list is checked by
+the same call; `mask: none`, `mask: none, none` and `mask: url()` are
+unchanged.
+
+**The second landing trial, 16 December 2026** (Lander, page `mj` at
+`51ef278`): five kinds were still refused that the browser keeps — the
+`-webkit-` gradients and `-webkit-cross-fade()`, a function closed by the end
+of the input, a value that waits for substitution, and a comment beside the
+value. Each is kept now and each has a suite case; the unprefixed
+`cross-fade()` and the unclosed inner `rgb(` are still refused.
 
 **Landed with #1134 under the same rule, 15 December 2026** (Snipe:
 `-webkit-mask`, `-webkit-mask-image` and `-webkit-mask-repeat` are the
@@ -51,8 +65,10 @@ control and the counts are in the note 7750815346 in #1134.
 
 ## Files
 
-`src/js/DomStyleBindings.cpp` (`normalize_mask_image`, the `mask-image`
-dispatch in `normalize_value`), `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp`
+`src/js/DomStyleBindings.cpp` (`normalize_mask_image`, its helpers
+`count_references`, `strip_comments` and `has_unresolvable_token`, the
+`mask-image` dispatch in `normalize_value`, and the `-webkit-` spellings in
+`is_image_function`), `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp`
 
 ## Described in
 

@@ -65,6 +65,33 @@ closed, and rebuilds the token so that `canonicalize_css_value` writes it
 closed. `url(a.png) url(b.png` is still refused, because the inside then
 holds a `)`.
 
+The same rule covers every other image function: `linear-gradient(red,
+blue`, `radial-gradient(red, blue` and `image-set(url(a.png) 1x` read back
+closed, because the token ends with the value. The inside must hold no
+unclosed function of its own — `linear-gradient(red, rgb(0, 0, 255` is
+refused — and `url(` alone is still refused.
+
+A value that cannot be judged before substitution is kept as written:
+`var(--m)`, `var(--m, none)`, `env(x)`, `if(media(print): none; else:
+url(a.png))` and `light-dark(url(a.png), url(b.png))` wait for a custom
+property, an environment or a condition, and Chromium 158 keeps them in
+the style object. The check looks for a `var(`, `env(`, `if(` or
+`light-dark(` token outside a string and outside the address of a `url()`;
+a string such as `url("if(a.png")` holds none, and `url(a.png), var(--m)`
+keeps its one reference beside the value that waits.
+
+A comment beside the value is kept as well: `url(a.png) /* c */` and
+`/* c */ url(a.png)` are not changed by the write path, and the browser
+keeps them. A comment is not a token, so the layer is read for its
+function with the comments taken out, and the read-back keeps them.
+
+The `-webkit-` spellings are references too. `is_image_function` named
+`-webkit-image-set` but not the old gradients, so `-webkit-linear-gradient(red,
+blue)`, `-webkit-gradient(linear, left top, left bottom, from(red), to(blue))`
+and `-webkit-cross-fade(url(a.png), url(b.png), 50%)` were refused while
+`main` and the browser keep them; they are named now, and the unprefixed
+`cross-fade()` is still refused.
+
 ## 3. What changed
 
 One new function in `src/js/DomStyleBindings.cpp`, placed just before
@@ -78,37 +105,44 @@ One new function in `src/js/DomStyleBindings.cpp`, placed just before
         for (const auto& layer : layers) {
             std::string item = trim(layer);
             if (ascii_lower(item) == "none") { normalized.push_back("none"); continue; }
-            std::string name, args;
-            bool closed = split_function_token(item, name, args);
-            if (!closed) {
-                // A `url(` closed by the end of the input: the token ends
-                // there and reads back closed.
-                if (ascii_lower(item).rfind("url(", 0) != 0) return false;
-                std::string inner = item.substr(4);
-                if (inner.empty() || has_unquoted_char(inner, ')')) return false;
-                const char quote = inner.front();
-                if (quote == '"' || quote == '\'') {
-                    bool closed_quote = false;
-                    for (std::size_t i = 1; i < inner.size(); ++i) {
-                        if (inner[i] == '\\') { ++i; continue; }
-                        if (inner[i] == quote) { closed_quote = true; break; }
-                    }
-                    if (!closed_quote) inner += quote;
-                }
-                item = "url(" + inner + ")";
-                name = "url";
-                args = inner;
-            }
-            if (has_unquoted_char(args, ')')) return false;
-            // `attr()` is a reference whose value comes from the element;
-            // the browser keeps it as written, as do the image properties.
-            if (ascii_lower(name) == "attr") {
+            // A value that waits for substitution is kept as written.
+            if (has_unresolvable_token(item)) {
                 normalized.push_back(canonicalize_css_value("mask-image", item));
+                continue;
+            }
+            // A comment is not a token; it is kept in the read-back.
+            std::string bare = strip_comments(item);
+            std::string name, args;
+            bool closed = split_function_token(bare, name, args);
+            std::string source = item;
+            if (!closed) {
+                // A function the end of the input closes: the token ends
+                // there and reads back closed.
+                const std::size_t open = bare.find('(');
+                if (open == std::string::npos || open == 0) return false;
+                const std::string head = ascii_lower(bare.substr(0, open));
+                if (has_unquoted_char(head, ')')) return false;
+                std::string inner = bare.substr(open + 1);
+                if (inner.empty()) return false;
+                if (head == "url" && has_unquoted_char(inner, ')')) return false;
+                if (!balanced_parens(inner)) return false;   // an unclosed inner one
+                if (head == "url") { /* close a quoted argument that never closed */ }
+                bare = bare + ")";
+                name = head;
+                args = inner;
+                source = bare;
+            }
+            // One reference per layer; a `url()` inside another function's
+            // arguments is that function's, not a second image.
+            if (count_references(source) > 1) return false;
+            // `attr()` is a reference whose value comes from the element.
+            if (ascii_lower(name) == "attr") {
+                normalized.push_back(canonicalize_css_value("mask-image", source));
                 continue;
             }
             if (!is_image_function(ascii_lower(name))) return false;
             if (ascii_lower(name) != "url" && trim(args).empty()) return false;
-            normalized.push_back(canonicalize_css_value("mask-image", item));
+            normalized.push_back(canonicalize_css_value("mask-image", source));
         }
         out = join_strings(normalized, ", ");
         return true;
@@ -121,6 +155,16 @@ object (`style.maskImage = …`, `style.cssText`, `style.setProperty`),
 in a style rule's style object, and in a sheet's declaration — so one
 dispatch covers all three. A refused value is dropped whole: the property
 keeps what it held, which is what Chromium does.
+
+Three helpers sit beside it. `has_unresolvable_token` finds a `var(`,
+`env(`, `if(` or `light-dark(` outside a string and outside the address of a
+`url()`. `strip_comments` removes `/* … */` from a layer so that a comment
+beside the value does not hide its function. `count_references` counts the
+`url()` calls a layer carries at its own level, which is the difference
+between `url(a.png) url(b.png)` (two images in one layer, refused) and
+`image-set(url(a.png) 1x, url(b.png) 2x)` (one image set, kept). And
+`is_image_function` gained the six old `-webkit-` spellings; nothing else
+about it changed.
 
 The `mask` shorthand needed no edit of its own. Its layer parser already
 ends by asking `normalize_value("mask-image", …)` for the list of images
@@ -154,6 +198,21 @@ a `url(` closed by the end of the input reads back `url("a.png")`, both
 quoted and unquoted. `url(a.png) url(b.png)` is still refused, and
 `linear-gradient()` still is.
 
+The second trial (`#1136` at `51ef278`, page `mj`) named five more kinds,
+and each has a case. The `-webkit-` spellings are kept: `-webkit-linear-gradient(red,
+blue)`, `-webkit-gradient(linear, left top, left bottom, from(red), to(blue))`
+and `-webkit-cross-fade(url(a.png), url(b.png), 50%)`, both through the style
+object and through `style.webkitMaskImage`, and in a sheet's rule. A function
+closed by the end of the input is kept and read back closed: `linear-gradient(red,
+blue` and `image-set(url(a.png) 1x`; `linear-gradient(red, rgb(0, 0, 255` is
+refused, because the inner `rgb(` never closes. A value that waits for
+substitution is kept: `var(--m) , none`, `url(a.png), var(--m)`, `env(x)`,
+`if(media(print): none; else: url(a.png))` and `light-dark(url(a.png),
+url(b.png))`, the last also in a sheet's rule. A comment beside the value is
+kept: `url(a.png) /* c */` and `/* c */ url(a.png)`. `image-set(url(a.png) 1x,
+url(b.png) 2x)` keeps its two addresses, which are one image set, while
+`url(a.png) url(b.png)` is still refused.
+
 The two neighbouring mask suites still pass against the same binary:
 `tests/suites/1005-mask-repeat.cpp` (`mask_repeat_cssom_declarations_and_computed_layers`)
 and `tests/suites/1100-mask-shorthand.cpp`
@@ -169,9 +228,10 @@ suite with `-O0 -g0` and prints `PASSED`.
 
 `mask-repeat` is not checked against its own grammar here; the task's
 page did not ask for it, and the row's `**Still open:**` said so. The
-arguments of the image functions are validated only as far as their
-shape: `linear-gradient(bogus)` is kept as a gradient, because nothing
-in this row asked what a gradient's stops are. And the `mask` shorthand's
+arguments of an image function are validated only for their shape: an
+unclosed one inside (`linear-gradient(red, rgb(0, 0, 255`) is refused,
+while `linear-gradient(bogus)` is kept as a gradient, because nothing in
+this row asked what a gradient's stops are. And the `mask` shorthand's
 own layer grammar — positions, sizes, boxes, composites — is unchanged;
 only its image list now goes through the new check, which it already did
 through `normalize_value`.

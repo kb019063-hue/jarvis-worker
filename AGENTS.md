@@ -850,7 +850,7 @@ was when the last watch ended.
 | | | | |
 | **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
 | | | | |
-| **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
+| **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) — done in [Phase 1160](docs/phases/1160-an-inline-element-that-is-a-flex-item-has-a-rectangle.md): the item is blockified in the layout and in the computed-`display` read path; the grid item was the same | | | |
 | | | | |
 | **Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel** ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
 | | | | |

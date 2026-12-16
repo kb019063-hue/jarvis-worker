@@ -594,6 +594,44 @@ std::shared_ptr<LayoutBox> blockified_generated_box(const std::shared_ptr<Layout
     return item;
 }
 
+// CSS Display 3 §2.7: the display type of a flex or grid item is
+// blockified. An inline *element* child of a flex or grid container (`<span>`
+// in `nav { display: flex }`) was left as the inline box it is in the tree,
+// and an inline box is laid out only as the fragments of a line box — of
+// which a flex item has none: the item got no geometry at all, its
+// `getBoundingClientRect` was `0 0 0 0`, `offsetWidth` 0, and the computed
+// `display` stayed `inline`, where Chromium 158 blockifies it — a 24x12
+// item that stands beside the container's other items, `display: block`
+// (Phase 1160, row 85). The item is the element's block: its own style with
+// `display: block`, its inline box kept as the child a block element's
+// inline content is, so the text is laid out as line boxes and the
+// element's geometry is the item's border box. A text run is not this: an
+// element child, whose node the box carries.
+std::shared_ptr<LayoutBox> blockified_element_item(const std::shared_ptr<LayoutBox>& inline_box,
+                                                   ComputedStylePool& pool) {
+    ComputedStyle item_style = *inline_box->style;
+    item_style.display = Display::Block;
+    SharedComputedStyle interned = pool.intern(std::move(item_style));
+    auto item = LayoutBox::create_block(inline_box->node, interned);
+    item->append_child(inline_box);
+    return item;
+}
+
+// Whether the element's inline box is the only box of its element among a
+// container's children. `split_inline_box_around_blocks` gives an inline
+// element that contains a block-level child several boxes — the inline
+// pieces beside the blocks — and those are not one item here: the piece and
+// its siblings stay what they were, which is what they were before this
+// blockification existed, rather than becoming several block items where
+// the browser lays one.
+bool inline_box_is_its_element_only_box(const std::shared_ptr<LayoutBox>& inline_box,
+                                        const std::vector<std::shared_ptr<LayoutBox>>& siblings) {
+    for (const auto& other : siblings) {
+        if (other && other != inline_box && other->node == inline_box->node) return false;
+    }
+    return true;
+}
+
 // CSS Flexbox 1 §4: each in-flow child of a flex container becomes a flex
 // item, and each contiguous sequence of child text runs is wrapped in an
 // anonymous block container flex item. Without the wrapper a text run was an
@@ -620,6 +658,20 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
         const bool is_text = ch && ch->style && ch->box_type == BoxType::TextNode &&
                              !ch->style->is_out_of_flow();
         if (!is_text) {
+            // An inline element child is an item, and an item is blockified
+            // (CSS Display 3 §2.7): Chromium 158 gives the `span` of
+            // `nav { display: flex }` a 24x12 rectangle and `display: block`.
+            // Out of flow or floated, it is not an item; its box stays what
+            // it was. A split element's pieces are not items of their own
+            // (`inline_box_is_its_element_only_box`).
+            if (ch && ch->node && ch->box_type == BoxType::InlineNode && ch->style &&
+                ch->style->is_inline() && !ch->style->is_out_of_flow() && !ch->style->is_floated() &&
+                inline_box_is_its_element_only_box(ch, box->children)) {
+                current_anon = nullptr;
+                normalized.push_back(blockified_element_item(ch, pool));
+                changed = true;
+                continue;
+            }
             current_anon = nullptr;
             normalized.push_back(ch);
             continue;
@@ -681,6 +733,20 @@ void normalize_grid_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
         const bool is_text = ch && ch->style && ch->box_type == BoxType::TextNode &&
                              !ch->style->is_out_of_flow();
         if (!is_text) {
+            // An inline element child is an item, and an item is blockified
+            // (CSS Display 3 §2.7): Chromium 158 gives the `span` of
+            // `nav { display: flex }` a 24x12 rectangle and `display: block`.
+            // Out of flow or floated, it is not an item; its box stays what
+            // it was. A split element's pieces are not items of their own
+            // (`inline_box_is_its_element_only_box`).
+            if (ch && ch->node && ch->box_type == BoxType::InlineNode && ch->style &&
+                ch->style->is_inline() && !ch->style->is_out_of_flow() && !ch->style->is_floated() &&
+                inline_box_is_its_element_only_box(ch, box->children)) {
+                current_anon = nullptr;
+                normalized.push_back(blockified_element_item(ch, pool));
+                changed = true;
+                continue;
+            }
             current_anon = nullptr;
             normalized.push_back(ch);
             continue;

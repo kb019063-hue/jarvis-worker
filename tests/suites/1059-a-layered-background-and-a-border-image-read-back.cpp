@@ -23,6 +23,7 @@ TEST(a_layered_background_and_a_border_image_read_back) {
               "<div id='reset' style='border-image: url(img.png) 100%'></div>"
               "<div id='source-none' style='border-image: none 30'></div>"
               "<div id='plain'></div>"
+              "<div id='border-basic' style='border: 2px solid red'></div>"
               "<div id='invalid' style='border-image-source: url(old.png)'></div>"
               "<div id='wipe' style='border-image: url(x.png) 30 / 2px / 3px round'></div>"
               "<div id='border-reset' style='border: none'></div>"
@@ -126,6 +127,11 @@ TEST(a_layered_background_and_a_border_image_read_back) {
         assert(page.js.eval("document.getElementById('trailing').style.cssText").to_string() == "");
     }
     {
+        // An implicit `border` marker still stands for all of its expanded
+        // longhands, including the five border-image reset parts, so cssText
+        // emits the shorthand once rather than splitting it and repeating it.
+        assert(page.js.eval("document.getElementById('border-basic').style.cssText").to_string() ==
+               "border: 2px solid red;");
         // `all` erases the earlier border-image block in both an inline style
         // and a rule. A `border` shorthand reset does not invent a
         // `border-image` shorthand when one of its image longhands changes.

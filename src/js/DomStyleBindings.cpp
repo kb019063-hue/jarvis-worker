@@ -6023,7 +6023,14 @@ public:
                     if (const Entry* own = find(def.name);
                         own && def.name == "font" && !own->value.empty() &&
                         is_system_font_keyword(ascii_lower(own->value))) continue;
-                    if (find(def.name)) continue;
+                    if (const Entry* own = find(def.name)) {
+                        // `border`'s marker is implicit because its visible
+                        // declaration is assembled from all seventeen parts.
+                        // It still stands for its longhands ahead of the
+                        // narrower border-width/style/color entries.
+                        if (def.name == "border" && own->implicit) return &def;
+                        continue;
+                    }
                     // A `mask` is written only when a mask was written: two of
                     // its longhands set one at a time by hand are two
                     // declarations, and `cssText` writes them so (Phase 1100).

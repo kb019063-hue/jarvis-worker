@@ -1214,7 +1214,9 @@ void hook_attribute_changed(Element& element, const AttributeChange& change) {
 }
 
 void hook_character_data_changed(Node& node, const std::string& old_value) {
-    note_character_data_changed(node, old_value);
+    // The observer's record is queued by the caller (`store_character_data`
+    // notes it before it fires this hook); what this hook adds is the end of
+    // a style element's record when its text node's data is written.
     if (auto parent = node.parent(); parent && is_html_element(*parent, "style")) {
         end_style_sheet_record(static_cast<Element&>(*parent));
     }

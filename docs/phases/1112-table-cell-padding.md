@@ -76,6 +76,17 @@ all with zero lost. `tools/computed/1112-table-legacy-cascade.{html,js}` adds
 12,881 separate attribute, author override and height readings: 5,158 mended,
 zero lost. The suite includes both exact returned cases.
 
+After the second return all 1,032 engine suites and 114 cross-origin checks,
+conformance, WPT, reftests, tree differentials, focused ASan, and serial
+fuzz passed. An initial sanitizer compilation was killed while normal checks
+ran concurrently; retrying it without a competing build passed. Five paired
+single-core `--dump-layout` timings against `e259f78` (ms, medians): 300
+50-cell tables 406/400, 300 collapsed 50-cell tables 490/518, 20,000 divs
+533/558, and one 15,000-cell table 411/415. Three paired computed-style
+trials used Lander's five rows; medians were 58/57, 505/529, 361/341,
+374/373, and 245/253 ms. The `cellpadding=3` row's answer intentionally
+changes from 2,000 to 6,000.
+
 ## Still open
 
 These comparisons are not a complete implementation of table layout or CSS

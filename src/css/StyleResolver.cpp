@@ -4698,6 +4698,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     for (char& c : val_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
     if (prop == "display") {
+        // `inherit` keeps the flag of the parent's copy; every other value sets
+        // it below, so a later `display` does not keep an earlier `inline-flex`.
+        if (val_lower != "inherit") style.inline_outside = false;
         // The CSS-wide keywords, before everything else. `display` does not
         // inherit, so `initial`, `unset`, `revert` and `revert-layer` are all
         // its initial value `inline`; `inherit` keeps what the copy of the
@@ -4740,8 +4743,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.display = Display::Inline;
         } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
         else if (val_lower == "inline") style.display = Display::Inline;
-        else if (val_lower == "flex" || val_lower == "inline-flex") style.display = Display::Flex;
-        else if (val_lower == "grid" || val_lower == "inline-grid") style.display = Display::Grid;
+        else if (val_lower == "flex") style.display = Display::Flex;
+        else if (val_lower == "inline-flex") { style.display = Display::Flex; style.inline_outside = true; }
+        else if (val_lower == "grid") style.display = Display::Grid;
+        else if (val_lower == "inline-grid") { style.display = Display::Grid; style.inline_outside = true; }
         else if (val_lower == "none") style.display = Display::None;
         else if (val_lower == "inline-block") style.display = Display::InlineBlock;
         else if (val_lower == "table") style.display = Display::Table;
@@ -6639,6 +6644,7 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
         (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock)) {
         pseudo.display = Display::Block;
     }
+    if ((pseudo.is_out_of_flow() || pseudo.is_floated()) && pseudo.inline_outside) pseudo.inline_outside = false;
     return pseudo;
 }
 
@@ -7911,8 +7917,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // to `block`. It runs after the whole cascade, when `display` and
     // `position` are both final, because the two declarations may come in
     // any order. The engine's `Display` enum has no separate `inline-flex`
-    // or `inline-grid` (both parse to the block-level keyword), so the two
-    // inline forms of box are the ones that change here: without it a
+    // or `inline-grid`; they are `Flex` and `Grid` with `inline_outside` set,
+    // so the inline forms of box are the ones that change here: without it a
     // `position: absolute` span stayed `Display::Inline`, `build_boxes`
     // made it an `InlineNode`, and a block child split the span out of the
     // tree -- Chromium 158 reports `display: block` and a real box for the
@@ -7920,6 +7926,10 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     if ((style.is_out_of_flow() || style.is_floated()) &&
         (style.display == Display::Inline || style.display == Display::InlineBlock)) {
         style.display = Display::Block;
+    }
+    // Blockified: `inline-flex` and `inline-grid` become `flex` and `grid`.
+    if ((style.is_out_of_flow() || style.is_floated()) && style.inline_outside) {
+        style.inline_outside = false;
     }
 
     if (style.border_radius_percent >= 0.0f && style.width > 0.0f) {

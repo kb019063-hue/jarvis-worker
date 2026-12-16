@@ -36,3 +36,5 @@ are in the note of 16 December in #1135 that says it holds.
 
 **Still open:** a line that holds an `inline-flex` or `inline-grid` box
 is at least as high as the block's `line-height`.
+
+**Done in Phase 1158:** an `inline-flex` or `inline-grid` box is an atomic inline in its line, so the line is at least the block's `line-height` high (see [phase 1158](../phases/1158-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)). Still open, as a row of its own: a flex or grid box with `width: auto` in a line takes the full width of its block, where the browser shrinks it to its items.

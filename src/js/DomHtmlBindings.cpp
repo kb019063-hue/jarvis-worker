@@ -4697,6 +4697,21 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
+    I.method("getLineDash", 0, [owner_slot, interface_name](Realm&, Args) {
+        const JsValue receiver = JsValue::current_this();
+        auto context = receiver.canvas_context();
+        if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+        const auto& dashes = context->get_line_dash();
+        std::vector<JsValue> values;
+        values.reserve(dashes.size());
+        for (float dash : dashes) values.push_back(num(dash));
+        JsValue result = JsValue::make_array(values);
+        // Canvas returns the ordinary array in the context's relevant realm,
+        // including when the operation is borrowed from another realm.
+        if (const JsValue* prototype = slot(receiver, "lineDashArrayPrototype"))
+            result.property_cell()->prototype = prototype->property_cell();
+        return result;
+    });
     I.method("measureText", 1, [owner_slot, interface_name](Realm& r, Args args) {
         return canvas_measure_text(r, args, owner_slot, interface_name);
     });
@@ -4718,10 +4733,12 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     set_slot(context, offscreen ? "offscreen2dCanvas" : "html2dCanvas", canvas);
     set_slot(context, "canvasGradientPrototype", realm.ctor("CanvasGradient").get_property("prototype"));
     set_slot(context, "textMetricsPrototype", realm.ctor("TextMetrics").get_property("prototype"));
+    JsIntrinsics& intrinsics = realm.intrinsics ? *realm.intrinsics : JsIntrinsics::get();
+    set_slot(context, "lineDashArrayPrototype", JsValue::make_object(intrinsics.array_proto));
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash"})
         context.property_cell()->properties.erase(name);
 }
 

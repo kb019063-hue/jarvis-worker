@@ -837,7 +837,7 @@ void LayoutBox::apply_style_edges() {
     dimensions.padding = s.padding;
     dimensions.border = border_override ? *border_override : s.border_width;
     if (border_scale != 1.0f) {
-        auto scaled = [&](float value) { return std::ceil(value * border_scale); };
+        auto scaled = [&](float value) { return value * border_scale; };
         dimensions.border = EdgeSizes(scaled(dimensions.border.top),
                                       scaled(dimensions.border.right),
                                       scaled(dimensions.border.bottom),

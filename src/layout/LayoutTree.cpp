@@ -657,19 +657,53 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
 // the host 99px: a 40px item, a 20px one, a 13px one and a 20px one under
 // its padding and border. The engine already answers `block` for the
 // computed `display` of such a box; this lays it out as one.
+//
+// A run of the container's own text is wrapped in an anonymous block item, as
+// `normalize_flex_children` wraps a flex container's (CSS Grid 1 §4, the same
+// anonymous-item rule). A bare text box's height is `font-size * 1.25`
+// (`layout_text`), which is the font's normal line height and not the
+// container's `line-height`: `display: grid` with `line-height: 30px` and the
+// text `x` was a 12.5px item where Chromium 158 gives 30px, and beside a 12px
+// block child 24.5px against 24px. The wrapper is a block container, so the
+// run is laid out as the line boxes it is, at the container's used
+// `line-height`. An inline element child is left as the item it was, as in a
+// flex container; only text runs are wrapped here.
 void normalize_grid_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
     if (!box || box->box_type != BoxType::GridNode || box->children.empty()) return;
 
+    std::vector<std::shared_ptr<LayoutBox>> normalized;
+    normalized.reserve(box->children.size());
+    std::shared_ptr<LayoutBox> current_anon = nullptr;
+    SharedComputedStyle anon_style;
     bool changed = false;
-    for (auto& ch : box->children) {
-        if (!ch || !ch->style || ch->node || ch->box_type != BoxType::TextNode) continue;
-        if (ch->style->is_out_of_flow() || !ch->style->is_inline()) continue;
-        // A generated inline box: an item of its own, with its own style.
-        ch = blockified_generated_box(ch, pool);
-        ch->parent = box;
+
+    for (const auto& ch : box->children) {
+        const bool is_text = ch && ch->style && ch->box_type == BoxType::TextNode &&
+                             !ch->style->is_out_of_flow();
+        if (!is_text) {
+            current_anon = nullptr;
+            normalized.push_back(ch);
+            continue;
+        }
+        if (!ch->node && ch->style->is_inline()) {
+            // A generated inline box: an item of its own, not a run of its
+            // element's text.
+            current_anon = nullptr;
+            normalized.push_back(blockified_generated_box(ch, pool));
+            changed = true;
+            continue;
+        }
+        if (!current_anon) {
+            if (!anon_style) anon_style = pool.inherited_only(box->style, Display::Block);
+            current_anon = LayoutBox::create_anonymous(anon_style);
+            normalized.push_back(current_anon);
+        }
+        current_anon->append_child(ch);
         changed = true;
     }
+
     if (!changed) return;
+    box->children = std::move(normalized);
     for (auto& ch : box->children) {
         ch->parent = box;
     }
@@ -1763,10 +1797,20 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
 
         if (box->box_type != BoxType::InlineNode && box->node && box->node->is_element()) {
             Element* el = box->node->as_element();
+            BoxDimensions geometry = box->dimensions;
+            // On a collapsed-table perimeter the painter stores a whole
+            // border so it can paint both halves, but a cell's CSSOM border
+            // box reaches only to the grid line. Use its half-edge geometry
+            // for DOM measurements; leave the painter's dimensions alone.
+            if (box->box_type == BoxType::TableCellNode && box->border_override && box->border_scale == 0.5f) {
+                const auto& b = *box->border_override;
+                geometry.border = EdgeSizes(b.top * 0.5f, b.right * 0.5f,
+                                            b.bottom * 0.5f, b.left * 0.5f);
+            }
             if (!el->has_layout_box()) {
-                el->set_layout_box(box->dimensions.border_box(), box->dimensions.border, box->dimensions.padding);
+                el->set_layout_box(geometry.border_box(), geometry.border, geometry.padding);
             } else {
-                el->union_layout_box(box->dimensions.border_box());
+                el->union_layout_box(geometry.border_box());
             }
             // A MouseEvent's layerX is measured from its target's layer, which
             // is this box when it is positioned or transformed (Phase 1074).

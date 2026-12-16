@@ -822,7 +822,7 @@ was when the last watch ended.
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
-| **`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`** ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) | | | |
+| **`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`** ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) — done in [Phase 1131](docs/phases/1131-reflect-ownkeys-lists-the-symbol-keys-of-a-native-function.md): the list asked the property cell for the symbols, and a native function keeps its properties loose until a cell is made, so the five constructors listed no symbol key at all | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
@@ -887,8 +887,6 @@ was when the last watch ended.
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
-| | | | |
-| ~~**A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height**~~ **Done in Phase 956** ([phase](docs/phases/956-a-percentage-gap-is-a-share-of-the-width.md), [finding](docs/findings/956-a-gap-was-a-raw-number-and-a-stretched-item-was-not-re-flowed.md)) ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
@@ -958,13 +956,11 @@ was when the last watch ended.
 | | | | |
 | **A generated box that has a transform paints no picture** ([task](docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md)) | | | |
 | | | | |
-| **A generated box with no text that is absolutely positioned or floated has no box unless it is `display: block`** ([task](docs/tasks/1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md)) | | | |
-| | | | |
 | **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
 | | | | |
 | **A table wraps a block-level child and its raw text in one anonymous cell** ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |
 | | | | |
-| **A table cell's 1px padding is answered by `getComputedStyle` and not laid out** ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
+| ~~**A table cell's 1px padding is answered by `getComputedStyle` and not laid out**~~ **Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md), [finding](docs/findings/1112-table-cell-padding.md)) ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
 | | | | |
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
@@ -990,23 +986,15 @@ was when the last watch ended.
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
-| **A generator's value is a hand-over between two threads: seven times slower on an idle machine than pinned to one core** ([task](docs/tasks/a-generators-value-is-a-hand-over-between-two-threads.md)) | | | |
-| | | | |
 | **A frame's window does not follow its box: sized by CSS, hidden or resized it is 300 by 150, and its `device-width` is its own width** ([task](docs/tasks/a-frames-window-does-not-follow-its-box.md)) | | | |
 | | | | |
 | **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
 | | | | |
 | **A removed frame's retained document and elements lose their accessors** ([task](docs/tasks/1111-a-removed-frames-document-loses-its-accessors.md)) | | | |
 | | | | |
-| ~~**A computed declaration's cssText serializes its block instead of being empty**~~ **Done in Phase 1128** ([phase](docs/phases/1128-computed-csstext.md), [finding](docs/findings/1128-computed-csstext.md)) ([task](docs/tasks/1111-computed-style-csstext-is-not-empty.md)) | | | |
-| | | | |
 | **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
 | | | | |
 | **A template's content has its own windowless document and an image in a windowless document never loads since Phase 1118; `img.complete` is still `false` in a page that a script runs** ([phase](docs/phases/1118-a-templates-content-has-its-own-document.md), [finding](docs/findings/1118-the-html-parser-never-gave-a-templates-content-its-document.md)) ([task](docs/tasks/1116-a-templates-content-has-the-pages-document.md)) | | | |
-| | | | |
-| **`:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid** ([task](docs/tasks/1116-is-and-where-do-not-forgive.md)) | | | |
-| | | | |
-| ~~**A style rule whose `:not()` holds what is no selector is dropped from the sheet and styles the page all the same**~~ **Done in Phase 1119** ([phase](docs/phases/1119-invalid-selector-in-rule-drops-from-cascade.md), [finding](docs/findings/1119-cascade-kept-and-matched-invalid-not-arguments.md)) ([task](docs/tasks/1116-a-rule-whose-not-holds-no-selector-still-styles.md)) | | | |
 | | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |
@@ -1023,4 +1011,10 @@ was when the last watch ended.
 | **Fifteen pseudo-classes the script matcher does not know** ([task](docs/tasks/1140-fifteen-pseudo-classes-the-script-matcher-does-not-know.md)) | | | |
 | | | | |
 | **The layout applies no logical margin or padding** ([task](docs/tasks/1140-the-layout-applies-no-logical-margin-or-padding.md)) | | | |
+| | | | |
+| **An absolutely positioned box keeps its float** ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
+| | | | |
+| **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
+| | | | |
+| **White space alone that `white-space: pre` keeps is a flex or grid item** ([task](docs/tasks/1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item.md)) | | | |
 | | | | |

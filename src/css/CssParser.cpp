@@ -2230,14 +2230,25 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
             if (peek() == '(') {
                 has_paren = true;
                 advance(); // consume '('
-                int paren_depth = 1;
+                std::vector<char> open_stack(1, ')');
                 char quote = '\0';
-                while (m_cursor < m_css.size() && paren_depth > 0) {
+                while (m_cursor < m_css.size() && !open_stack.empty()) {
                     char c = peek();
                     if (quote) {
                         pseudo_arg += advance();
-                        if (c == '\\' && m_cursor < m_css.size()) pseudo_arg += advance();
-                        else if (c == quote) quote = '\0';
+                        if (c == '\\' && m_cursor < m_css.size()) {
+                            pseudo_arg += advance();
+                        } else if (c == '\n') {
+                            // An unescaped newline ends a string as a bad-string token.
+                            quote = '\0';
+                        } else if (c == quote) {
+                            quote = '\0';
+                        }
+                        continue;
+                    }
+                    if (c == '\\') {
+                        pseudo_arg += advance();
+                        if (m_cursor < m_css.size() && peek() != '\n') pseudo_arg += advance();
                         continue;
                     }
                     if (c == '\'' || c == '"') {
@@ -2249,19 +2260,25 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                         advance(); advance();
                         while (m_cursor < m_css.size() && !(peek() == '*' && peek(1) == '/')) advance();
                         if (m_cursor < m_css.size()) { advance(); advance(); }
-                        if (!pseudo_arg.empty() && !css_is_space(pseudo_arg.back())) pseudo_arg += ' ';
+                        const char next = peek();
+                        if (!pseudo_arg.empty() && is_ident_char(pseudo_arg.back()) &&
+                            (is_ident_char(next) || next == '\\')) {
+                            pseudo_arg += "/**/";
+                        }
                         continue;
                     }
-                    if (c == '(') paren_depth++;
-                    else if (c == ')') paren_depth--;
-                    if (paren_depth > 0) {
+                    if (c == '(') open_stack.push_back(')');
+                    else if (c == '[') open_stack.push_back(']');
+                    else if (c == '{') open_stack.push_back('}');
+                    else if (c == open_stack.back()) open_stack.pop_back();
+                    if (!open_stack.empty()) {
                         pseudo_arg += advance();
                     } else {
-                        advance(); // consume ')'
+                        advance(); // consume closing ')'
                         break;
                     }
                 }
-                if (paren_depth > 0 || quote != '\0') unclosed_paren = true;
+                if (!open_stack.empty() || quote != '\0') unclosed_paren = true;
             }
             const bool backdrop = double_colon && pseudo_name == "backdrop";
             // `::backdrop` takes no argument, and `:backdrop` is not the
@@ -2304,9 +2321,10 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                     }
                 } else if (pseudo_name == "not" || pseudo_name == "is" || pseudo_name == "where" ||
                            pseudo_name == "matches" || pseudo_name == "host") {
+                    const bool forgiving = pseudo_name == "is" || pseudo_name == "where";
                     if (pseudo_name == "host" && !has_paren) {
                         // Bare `:host` is valid without parentheses.
-                    } else if (!has_paren || unclosed_paren || compact_arg.empty()) {
+                    } else if (!has_paren || unclosed_paren || (compact_arg.empty() && !forgiving)) {
                         m_backdrop_invalid = true;
                     } else {
                         if (pseudo_name != "where" && pseudo_name != "host") {

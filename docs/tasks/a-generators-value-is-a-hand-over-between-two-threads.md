@@ -42,6 +42,22 @@ it is, the deep pages and the suites that park a frame inside a frame
 (`t_frame_nesting`) say whether it still holds, and the three rows above,
 measured again, say whether it is mended.
 
+**Done in Phase 1138** ([phase](../phases/1138-a-generators-value-is-a-hand-over-that-does-not-sleep.md),
+[finding](../findings/1138-the-wake-was-the-whole-cost.md)): both sides of the
+hand-over now spin for up to about forty microseconds before they park, and
+only when `sched_getcpu()` says the peer is on another core, so a machine that
+puts the two threads on one core behaves as it did; a side that is spinning
+says so and the waker skips the wake it would have sent, which loses nothing
+because every state is written under the mutex the spinner takes again before
+it parks. `waiting` and `finished` are `std::atomic<bool>` for that read alone.
+Fifty thousand generator values: 2303–2886 ms on two idle cores -> 240–269 ms,
+pinned 394–415 -> 370–401 ms. Twenty thousand `await` of a settled promise,
+which this row said had never been measured: 1002–1122 -> 40–47 ms (pinned 87).
+Five thousand async-generator steps: 785–878 -> 84–89 ms. Both are now faster
+on two idle cores than pinned to one. `make test` 1,022 suites and
+`make js-conformance` 1,154/1,158 before and after; the suite is
+`tests/suites/1138-a-generators-value-is-a-hand-over-that-does-not-sleep.cpp`.
+
 ## Files
 
 `include/litebird/js/Generator.hpp`, `src/js/Generator.cpp`, the places that
@@ -59,3 +75,6 @@ pinned (`taskset -c 0`), on a quiet machine. Beside a build the loop above ran
 four times quicker than alone, which is how it was seen: the times in the
 landing session's note on #1088 could not be repeated once the machine was
 quiet.
+
+Phase 1138 ([`docs/phases/1138-a-generators-value-is-a-hand-over-that-does-not-sleep.md`](../phases/1138-a-generators-value-is-a-hand-over-that-does-not-sleep.md)),
+finding 1138 ([`docs/findings/1138-the-wake-was-the-whole-cost.md`](../findings/1138-the-wake-was-the-whole-cost.md)).

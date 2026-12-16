@@ -13,9 +13,10 @@
 // a single line of text with `height: 10px` is 20px high — the row, not the
 // specified 10px. The same table with no `height` is 20px, which is the
 // control: the rows region was already measured correctly. `border-spacing`
-// is 0 on this page so the numbers are about the rows region itself; the
-// default 2px spacing of §17.5.2 would add 4px to both axes and is not what
-// this row is about.
+// and cell padding are 0 on this page so the numbers are about the rows
+// region itself; the default 2px spacing and 1px cell padding are not what
+// this row is about. Without the padding override Chromium reports 22px for
+// one line and 44px for two (Phase 1112).
 //
 // The page is loaded into a document with no tree yet (`TestPage::Built`): the
 // parser appends the `<html>` element it builds, and a document that already
@@ -30,6 +31,7 @@ TEST(a_table_boxs_height_is_a_minimum_over_its_rows) {
   body { margin: 0; font: 16px/20px monospace; }
   .w { width: 300px; }
   table { border-spacing: 0; }
+  td { padding: 0; }
 </style>
 <div class="w"><table id="empty" style="height: 10px"></table></div>
 <div class="w"><table id="sized" style="width: 40px; height: 12px"></table></div>

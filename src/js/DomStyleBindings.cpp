@@ -567,6 +567,9 @@ bool normalize_color(const std::string& text, std::string& out) {
 }
 
 std::vector<std::string> split_components(const std::string& value);
+bool has_unquoted_char(const std::string& text, char wanted);
+bool continues_token(char c);
+bool same_function(const std::string& text, std::size_t at, const char* name);
 
 bool one_of(const std::string& value, std::initializer_list<const char*> options) {
     for (const char* option : options) {
@@ -1511,7 +1514,13 @@ bool split_function_token(const std::string& raw_token, std::string& name, std::
 bool is_image_function(const std::string& name) {
     return one_of(name, {"url", "linear-gradient", "radial-gradient", "conic-gradient",
                          "repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient",
-                         "image-set", "-webkit-image-set", "image"});
+                         "image-set", "-webkit-image-set", "image",
+                         // The old `-webkit-` spellings are references as well:
+                         // an old sheet writes a mask with one, and Chromium 158
+                         // keeps it in the style object.
+                         "-webkit-linear-gradient", "-webkit-radial-gradient",
+                         "-webkit-repeating-linear-gradient", "-webkit-repeating-radial-gradient",
+                         "-webkit-gradient", "-webkit-cross-fade"});
 }
 
 // The colours inside an image function, serialized as computed values (CSS
@@ -1693,6 +1702,207 @@ bool normalize_mask_layer(const std::string& layer) {
         if (is_length_percentage(raw)) continue;
         return false;
     }
+    return true;
+}
+
+// Whether `text` carries a token whose meaning waits for substitution —
+// `var()`, `env()`, `if()` or `light-dark()` — and so cannot be judged before
+// it is resolved. A string and the address of a `url()` hold no such token.
+bool has_unresolvable_token(const std::string& text) {
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const char c = text[at];
+        if (c == '"' || c == '\'') {
+            std::size_t end = at + 1;
+            while (end < text.size() && text[end] != c) {
+                if (text[end] == '\\' && end + 1 < text.size()) ++end;
+                ++end;
+            }
+            at = end + 1;
+            continue;
+        }
+        if (same_function(text, at, "url(") && (at == 0 || !continues_token(text[at - 1]))) {
+            std::size_t end = at + 4;
+            int parens = 1;
+            char quote = '\0';
+            for (; end < text.size(); ++end) {
+                const char q = text[end];
+                if (quote) {
+                    if (q == quote) quote = '\0';
+                    continue;
+                }
+                if (q == '"' || q == '\'') quote = q;
+                else if (q == '(') ++parens;
+                else if (q == ')' && --parens == 0) break;
+            }
+            at = end + 1;
+            continue;
+        }
+        for (const char* name : {"var(", "env(", "if(", "light-dark("}) {
+            if (same_function(text, at, name) && (at == 0 || !continues_token(text[at - 1]))) return true;
+        }
+        ++at;
+    }
+    return false;
+}
+
+// How many references (`url()` calls) a layer carries at its own level. More
+// than one is not a value — `url(a.png) url(b.png)` is two images in one
+// layer — while a `url()` inside another function's arguments is one
+// reference of that function (`image-set(url(a.png) 1x, url(b.png) 2x)`).
+std::size_t count_references(const std::string& layer) {
+    std::size_t count = 0;
+    int depth = 0;
+    for (std::size_t i = 0; i < layer.size(); ++i) {
+        const char c = layer[i];
+        if (c == '"' || c == '\'') {
+            std::size_t end = i + 1;
+            while (end < layer.size() && layer[end] != c) {
+                if (layer[end] == '\\' && end + 1 < layer.size()) ++end;
+                ++end;
+            }
+            i = end;
+            continue;
+        }
+        if (depth == 0 && same_function(layer, i, "url(") && (i == 0 || !continues_token(layer[i - 1]))) ++count;
+        if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            --depth;
+        }
+    }
+    return count;
+}
+
+// `text` without its `/* … */` comments, a string being left whole: a
+// comment is not a token, so `url(a.png) /* c */` is the reference
+// `url(a.png)` with a comment beside it.
+std::string strip_comments(const std::string& text) {
+    std::string out;
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            out += c;
+            ++i;
+            while (i < text.size()) {
+                const char sc = text[i++];
+                out += sc;
+                if (sc == '\\' && i < text.size()) out += text[i++];
+                else if (sc == quote) break;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            i += 2;
+            continue;
+        }
+        out += c;
+        ++i;
+    }
+    return out;
+}
+
+// mask-image: none | <image># — the reference is the initial `none` or an
+// image function, and a value that is neither is not a value at all:
+// Chromium 158 refuses `mask-image: bogus` and leaves the property as it
+// was, in the style object and in a sheet alike.
+bool normalize_mask_image(const std::string& value, std::string& out) {
+    if (ascii_lower(trim(value)) == "none") {
+        out = "none";
+        return true;
+    }
+    const std::vector<std::string> layers = split_top_level_commas(value);
+    if (layers.empty()) return false;
+    std::vector<std::string> normalized;
+    for (const auto& layer : layers) {
+        std::string item = trim(layer);
+        if (ascii_lower(item) == "none") {
+            normalized.push_back("none");
+            continue;
+        }
+        // A value that cannot be judged before substitution — `var()`,
+        // `env()`, `if()` and `light-dark()` — is a reference all the same:
+        // the browser keeps it as written, and so do the image properties
+        // beside this one.
+        if (has_unresolvable_token(item)) {
+            normalized.push_back(canonicalize_css_value("mask-image", item));
+            continue;
+        }
+        // A comment beside the value is not part of the token: `url(a.png) /* c */`
+        // and `/* c */ url(a.png)` are references, and the comment stays in
+        // the read-back.
+        std::string bare = strip_comments(item);
+        std::string name, args;
+        bool closed = split_function_token(bare, name, args);
+        std::string source = item;
+        if (!closed) {
+            // A function that the end of the input closes is a reference all
+            // the same: the token ends with the value, and reads back closed
+            // (`url(a.png` -> `url("a.png")`, `linear-gradient(red, blue` ->
+            // `linear-gradient(red, blue)`), as the image properties beside
+            // this one do.
+            const std::size_t open = bare.find('(');
+            if (open == std::string::npos || open == 0) return false;
+            const std::string head = ascii_lower(bare.substr(0, open));
+            if (has_unquoted_char(head, ')')) return false;
+            std::string inner = bare.substr(open + 1);
+            // `url(` with nothing in it is a reference all the same: the
+            // end of the input closes it, and it reads back `url("")` as
+            // `url()` does.
+            if (inner.empty() && head != "url") return false;
+            if (head == "url" && has_unquoted_char(inner, ')')) return false;
+            if (head == "url" && !inner.empty()) {
+                const char quote = inner.front();
+                if (quote == '"' || quote == '\'') {
+                    bool closed_quote = false;
+                    for (std::size_t i = 1; i < inner.size(); ++i) {
+                        if (inner[i] == '\\') { ++i; continue; }
+                        if (inner[i] == quote) { closed_quote = true; break; }
+                    }
+                    if (!closed_quote) inner += quote;
+                }
+            }
+            // The end of the input closes every function that is still open,
+            // not only the outermost one: `linear-gradient(red, rgb(0, 0,
+            // 255` closes as `linear-gradient(red, rgb(0, 0, 255))`.
+            int open_parens = 0;
+            char quote = '\0';
+            for (const char c : inner) {
+                if (quote) {
+                    if (c == quote) quote = '\0';
+                    continue;
+                }
+                if (c == '"' || c == '\'') quote = c;
+                else if (c == '(') ++open_parens;
+                else if (c == ')') --open_parens;
+            }
+            if (quote || open_parens < 0) return false;
+            bare = head + "(" + inner + std::string(open_parens + 1, ')');
+            name = head;
+            args = inner;
+            source = bare;
+        }
+        // One reference per layer: `url(a.png) url(b.png)` is two of them in
+        // one layer, which no image property takes; `url(a.png), url(b.png)`
+        // is two layers, and is kept.
+        if (count_references(bare) > 1) return false;
+        // `attr()` is a reference whose value is the element's attribute, and
+        // the browser keeps it as written; so do the image properties beside
+        // this one.
+        if (ascii_lower(name) == "attr") {
+            normalized.push_back(canonicalize_css_value("mask-image", source));
+            continue;
+        }
+        if (!is_image_function(ascii_lower(name))) return false;
+        // `url()` with nothing in it is a reference all the same; a gradient
+        // with no arguments is none.
+        if (ascii_lower(name) != "url" && trim(args).empty()) return false;
+        normalized.push_back(canonicalize_css_value("mask-image", source));
+    }
+    out = join_strings(normalized, ", ");
     return true;
 }
 
@@ -2475,6 +2685,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     if (property == "contain") return normalize_contain(value, out);
     if (property == "filter") return normalize_filter(value, out);
+    if (property == "mask-image") return normalize_mask_image(value, out);
     if (property == "mask") return normalize_mask(value, out);
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
@@ -3630,6 +3841,28 @@ bool normalize_keyword_list(const std::string& text, std::string& out,
     }
     out = out_text;
     return true;
+}
+
+bool has_unquoted_char(const std::string& text, char wanted) {
+    int depth = 0;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            if (depth == 0) return true;
+            --depth;
+        } else if (c == wanted) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool has_unquoted_comma(const std::string& text) {

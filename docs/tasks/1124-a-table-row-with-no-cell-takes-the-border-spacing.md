@@ -39,5 +39,13 @@ nothing else is lost. The page, its script and the counts are in the
 note 7695835386 in #1113; the same counts on `main` `f102262` are in the
 note of the watch that landed it.
 
-**Still open:** a row with no cell takes no spacing; the same for a row
-group with no row in it, which the page did not ask.
+**Done in Phase 1126** (`docs/phases/1126-a-table-row-with-no-cell-takes-no-border-spacing.md`,
+`docs/findings/1126-a-row-with-no-cell-still-stepped-y-cursor-by-border-spacing.md`):
+a table with zero materialized columns (`column_count == 0`) adds neither
+horizontal nor vertical `border-spacing` around cell-less rows, while a
+cell-less row inside a table with `column_count >= 1` keeps its grid row
+spacing as Chromium 158 does, and row-less row groups (`<thead></thead>`,
+`<tbody></tbody>`, `<tfoot></tfoot>`) take zero spacing and sit at their flow
+position. (`border-collapse: collapse; border: 3px solid` on a zero-column
+table remains `6px` until collapsed-border resolution suppresses table borders
+when the grid has no cells/columns.)

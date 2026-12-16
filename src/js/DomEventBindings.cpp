@@ -8,6 +8,7 @@
 #include "litebird/js/EventLoop.hpp"
 
 #include <chrono>
+#include <cmath>
 
 namespace litebird {
 namespace dom {
@@ -120,6 +121,13 @@ struct EventState : JsExotic {
     /// takes both.
     std::string iface;
     std::string type;
+    /// `layerX` and `layerY` as the first read of either gave them, kept until the event is
+    /// initialised again or dispatched to another target (Phase 1074). `layer_target` is the
+    /// target they were kept for, as a weak pointer so that a target taken away is not matched.
+    bool layer_fixed{false};
+    std::weak_ptr<Node> layer_target;
+    double layer_x{0};
+    double layer_y{0};
     bool bubbles{false};
     bool cancelable{false};
     bool composed{false};
@@ -260,6 +268,15 @@ std::vector<const EventClass*> class_chain(const std::string& name) {
     return {chain.rbegin(), chain.rend()};
 }
 
+// Whether the event was made as `name` or as something derived from it (a
+// PointerEvent is a MouseEvent, and so is a WheelEvent).
+bool event_is(const EventState& state, const char* name) {
+    for (const EventClass* cls : class_chain(state.iface)) {
+        if (std::string(cls->name) == name) return true;
+    }
+    return false;
+}
+
 // A `Window?` argument's own test, `MessageEventSource`'s too: a window, and
 // nothing that merely looks like one. The brand is `is_window_object`
 // (`DomWindowBindings.cpp`): a global object wears a `WindowExotic` and nothing
@@ -302,6 +319,14 @@ static bool is_wrapped_dom_object(const JsValue& value) {
         }
     }
     return false;
+}
+
+// The state of `this` when it is an event of `iface` or of a class derived from
+// it, else a TypeError (WebIDL's brand check, which comes before the arguments).
+EventState& this_event_as(const char* iface) {
+    EventState& state = this_event();
+    if (!event_is(state, iface)) throw_illegal_invocation(iface);
+    return state;
 }
 
 // `sequence<MessagePort>`, converted as WebIDL converts it and refused in the
@@ -563,6 +588,7 @@ void setup_event(Iface& I) {
         state.stop_propagation = state.stop_immediate = state.canceled = false;
         state.trusted = false;
         state.target = JsValue();
+        state.layer_fixed = false;
         return undefined();
     });
 }
@@ -578,6 +604,55 @@ JsValue field_value(Realm& realm, const char* name, const char* iface) {
     JsValue* value = state.field(name);
     if (!value) throw_illegal_invocation(iface);
     return *value;
+}
+
+// `layerX` and `layerY` (Phase 1074), measured on Chromium 158. The value is
+// the pointer less the origin of the layer the target is in, and the layer is
+// the nearest element-or-self that is positioned or transformed (its origin is
+// its border box's top-left, moved by the translation of its transform). With no
+// target the origin is the document's (zero). The pointer is `clientX` plus the
+// view's scroll when the event has a view, and `clientX` alone when it has none.
+// A fraction is cut towards minus infinity, not rounded.
+double layer_value(Realm& realm, EventState& state, Node* target, bool horizontal) {
+    JsValue* client = state.field(horizontal ? "clientX" : "clientY");
+    double point = client ? to_double(*client) : 0;
+    JsValue* view = state.field("view");
+    if (view && !view->is_nullish() && realm.document) {
+        point += horizontal ? realm.document->scroll_x() : realm.document->scroll_y();
+    }
+    double origin = 0;
+    if (target) {
+        // The layer is a layout box, and the layout runs on demand, as the geometry
+        // getters make it run (`getBoundingClientRect`).
+        if (auto document = document_of(realm, *target)) document->ensure_layout();
+        for (std::shared_ptr<Node> at = target->shared_from_this(); at; at = at->parent()) {
+            if (!at->is_element()) continue;
+            Element* el = at->as_element();
+            if (el->layout_is_layer() && el->has_layout_box()) {
+                const Rect& box = el->bounding_box();
+                origin = horizontal ? box.x + el->layout_layer_translate_x()
+                                    : box.y + el->layout_layer_translate_y();
+                break;
+            }
+        }
+    }
+    return std::floor(point - origin);
+}
+
+// `layerX` and `layerY` as a read gives them (Phase 1074, the browser's order):
+// the first read works out both from the layout of that moment and keeps them,
+// through a later dispatch to the same target, until the event is initialised
+// again.
+double layer_read(Realm& realm, bool horizontal) {
+    EventState& state = this_event_as("MouseEvent");
+    if (!state.layer_fixed) {
+        Node* target = node_ptr(state.target);
+        state.layer_x = layer_value(realm, state, target, true);
+        state.layer_y = layer_value(realm, state, target, false);
+        state.layer_target = target ? std::weak_ptr<Node>(target->shared_from_this()) : std::weak_ptr<Node>();
+        state.layer_fixed = true;
+    }
+    return horizontal ? state.layer_x : state.layer_y;
 }
 
 bool modifier_state(EventState& state, const std::string& key) {
@@ -642,6 +717,7 @@ void setup_event_class(Iface& I) {
             state.set_field("view", view.is_nullish() ? null() : view);
             state.set_field("detail", num(detail));
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     } else if (name == "MouseEvent") {
@@ -649,8 +725,20 @@ void setup_event_class(Iface& I) {
         I.getter("pageY", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
         I.getter("x", [](Realm& realm) { return field_value(realm, "clientX", "MouseEvent"); });
         I.getter("y", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
-        I.getter("offsetX", [](Realm& realm) { return field_value(realm, "clientX", "MouseEvent"); });
-        I.getter("offsetY", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
+        // An offset read is a first read too: Chromium fixes the layer pair at it (Phase 1074).
+        I.getter("offsetX", [](Realm& realm) { layer_read(realm, true); return field_value(realm, "clientX", "MouseEvent"); });
+        I.getter("offsetY", [](Realm& realm) { layer_read(realm, false); return field_value(realm, "clientY", "MouseEvent"); });
+        // The getters are named `get layerX` and `get layerY` in the browser, which
+        // is what their `name` shows (Phase 1074), so they are defined here and not
+        // through `I.getter`, which names a getter by its property.
+        define_accessor_value(I.proto, "layerX",
+            make_function(I.realm, "get layerX", 0, [](Realm& realm, Args) -> JsValue {
+                return num(layer_read(realm, true));
+            }), JsValue());
+        define_accessor_value(I.proto, "layerY",
+            make_function(I.realm, "get layerY", 0, [](Realm& realm, Args) -> JsValue {
+                return num(layer_read(realm, false));
+            }), JsValue());
         // UI Events §3.5's two legacy aliases, which read the same
         // `relatedTarget` from two sides: `fromElement` is the target the
         // pointer left and `toElement` the one it entered. Measured on
@@ -719,6 +807,7 @@ void setup_event_class(Iface& I) {
             state.set_field("button", num(button));
             state.set_field("relatedTarget", related.is_nullish() ? null() : related);
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     } else if (name == "KeyboardEvent") {
@@ -729,6 +818,46 @@ void setup_event_class(Iface& I) {
         I.method("getModifierState", 1, [](Realm&, Args args) {
             require_args(args, 1, "KeyboardEvent.getModifierState");
             return boolean(modifier_state(this_event(), to_str(args[0])));
+        });
+        // UI Events' legacy `initKeyboardEvent`, with the argument list Chromium 158
+        // has: the fifth argument is a `keyIdentifier`, which this event does not keep
+        // (its `key` stays as it was), and the modifiers follow `location`. Measured on
+        // Chromium 158: a refused argument leaves the event as it was, a missing one
+        // takes its default, and `initKeyboardEvent("keypress")` sets only the type.
+        // Every argument is converted before the event is touched (finding 1061).
+        // (Phase 1074.)
+        I.method("initKeyboardEvent", 1, [](Realm& realm, Args args) {
+            EventState& state = this_event_as("KeyboardEvent");
+            require_args(args, 1, "KeyboardEvent.initKeyboardEvent");
+            const std::string type = to_str(args[0]);
+            const bool bubbles = to_bool(js_arg(args, 1));
+            const bool cancelable = to_bool(js_arg(args, 2));
+            const JsValue view = js_arg(args, 3);
+            if (!view.is_nullish() && !is_window(realm, view)) {
+                js_throw_type_error(
+                    "Failed to execute 'initKeyboardEvent' on 'KeyboardEvent': parameter 4 is not of type "
+                    "'Window'.");
+            }
+            (void)to_str(js_arg(args, 4));
+            // `location` is an unsigned long: ToUint32, so -1 is 4294967295.
+            const uint32_t location = js_to_uint32(to_double(js_arg(args, 5)));
+            bool keys[4];
+            for (int i = 0; i < 4; ++i) keys[i] = to_bool(js_arg(args, 6 + i));
+            if (state.dispatching) return undefined();
+            state.type = type;
+            state.bubbles = bubbles;
+            state.cancelable = cancelable;
+            state.set_field("view", view.is_nullish() ? null() : view);
+            state.set_field("detail", num(0));
+            state.set_field("location", num(location));
+            // Initialising clears `repeat` and the flags of preventDefault and stopPropagation.
+            state.set_field("repeat", boolean(false));
+            state.stop_propagation = state.stop_immediate = state.canceled = false;
+            static const char* const kKeys[] = {"ctrlKey", "altKey", "shiftKey", "metaKey"};
+            for (int i = 0; i < 4; ++i) state.set_field(kKeys[i], boolean(keys[i]));
+            state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
+            return undefined();
         });
     } else if (name == "MessageEvent") {
         // HTML §10.2.8's two members this engine had neither of. The
@@ -804,6 +933,7 @@ void setup_event_class(Iface& I) {
             state.set_field("source", source.is_undefined() ? JsValue(null()) : source);
             state.set_field("ports", frozen_ports(std::move(ports)));
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     } else if (name == "WheelEvent") {
@@ -827,6 +957,7 @@ void setup_event_class(Iface& I) {
             state.cancelable = cancelable;
             state.set_field("detail", detail.is_undefined() ? null() : detail);
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     }
@@ -1333,6 +1464,12 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
     state.path.clear();
     for (const auto& entry : path) state.path.push_back(entry.object);
     state.target = shown_target ? *shown_target : target;
+    // A MouseEvent's layerX and layerY are not worked out here (Phase 1074): the
+    // browser works them out at the first read, and a dispatch to the target they
+    // were kept for keeps them, so a dispatch nobody reads lays nothing out.
+    if (state.layer_fixed && state.layer_target.lock().get() != node_ptr(state.target)) {
+        state.layer_fixed = false;
+    }
 
     // What a click does: a checkbox changes before its listeners run.
     Activation activation;

@@ -838,7 +838,7 @@ void LayoutBox::apply_style_edges() {
     dimensions.padding = s.padding;
     dimensions.border = border_override ? *border_override : s.border_width;
     if (border_scale != 1.0f) {
-        auto scaled = [&](float value) { return std::ceil(value * border_scale); };
+        auto scaled = [&](float value) { return value * border_scale; };
         dimensions.border = EdgeSizes(scaled(dimensions.border.top),
                                       scaled(dimensions.border.right),
                                       scaled(dimensions.border.bottom),
@@ -1014,21 +1014,48 @@ namespace {
 // maximum. A margin the page declares is ordinary and does collapse. `main` used
 // to get the same answer by accident, from a fixed `8px` that happened to equal
 // `body`'s margin (Phase 1070).
+// Whether a box is the first thing in its parent, for the margin's collapse:
+// no in-flow sibling before it that holds the top of the flow. A float and an
+// out-of-flow box leave the flow where it was, an empty block's margins
+// collapse through it, and neither breaks the chain; anything with a border
+// box above zero, or a closed top edge, stands before it. (Phase 1070; the
+// landing session's `dq`.)
+bool quirks_box_leads_its_parent(const LayoutBox* box) {
+    if (!box) return false;
+    std::shared_ptr<LayoutBox> parent = box->parent.lock();
+    if (!parent) return false;
+    for (const std::shared_ptr<LayoutBox>& sibling : parent->children) {
+        if (sibling.get() == box) return true;
+        if (!sibling->style) return false;
+        const ComputedStyle& ss = *sibling->style;
+        if (ss.is_floated() || ss.is_out_of_flow()) continue;
+        if (ss.is_table_column() || ss.is_table_column_group()) continue;
+        if (sibling->dimensions.border_box().height > 0.0f) return false;
+        if (sibling->dimensions.border.top > 0.0f || sibling->dimensions.padding.top > 0.0f)
+            return false;
+    }
+    return false;
+}
+
 // The parent chain the quirk's margin would collapse up through, between the
 // paragraph and the body: the margin reaches the body's top only when every box
-// on the way is open (no border, no padding, and a plain block). A bordered
-// `body` itself is *not* in that chain -- the browser still ignores the
-// paragraph's default margin there (`<body style="border:1px solid">` puts the
-// paragraph at 9, right inside the border), but a bordered `div` between them
-// is: `<div style="border:2px solid"><p>text</p></div>` puts it at 18, border
-// plus the 16px margin. (Phase 1070; the landing session's `cols 2 border` and
-// this page's body border and padding cases, which pull opposite ways.)
+// on the way is open (no border, no padding, and a plain block) and leads its
+// parent. A bordered `body` itself is *not* in that chain -- the browser still
+// ignores the paragraph's default margin there (`<body style="border:1px solid">`
+// puts the paragraph at 9, right inside the border), but a bordered `div`
+// between them is: `<div style="border:2px solid"><p>text</p></div>` puts it at
+// 18, border plus the 16px margin. And a `div` that does not lead the body is
+// not the chain's: `<div>before</div><div><p>x</p></div>` keeps the paragraph's
+// margin, for the second div is not the first thing in the body. (Phase 1070;
+// the landing session's `cols 2 border`, this page's body border and padding
+// cases, which pull opposite ways, and its `dq`.)
 bool quirks_chain_to_body_is_open(const LayoutBox* child) {
     if (!child) return false;
     std::shared_ptr<LayoutBox> box = child->parent.lock();
     while (box) {
         auto node = box->node;
         if (node && node->is_element() && node->as_element()->tag_name() == "body") return true;
+        if (!quirks_box_leads_its_parent(box.get())) return false;
         if (!box->style) return false;
         const ComputedStyle& ps = *box->style;
         if (box->dimensions.border.top > 0.0f || box->dimensions.padding.top > 0.0f) return false;

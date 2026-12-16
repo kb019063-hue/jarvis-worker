@@ -1,5 +1,7 @@
 # `:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid
 
+**Done in Phase 1144** ([phase](../phases/1144-is-and-where-forgive.md), [finding](../findings/1144-is-and-where-forgave-nothing-and-serialized-raw.md)): `SelectorParser::parse_forgiving_list()` and `split_forgiving_item()` now parse `:is()` and `:where()` as `<forgiving-selector-list>`, dropping invalid, empty, nested-`:has()`, or pseudo-element arguments (`Compound::has_pseudo_element` across all `::...` and legacy `:before`/`:after`/`:first-line`/`:first-letter`, while keeping `:not()`, `:has()`, `:host()`, and `:host-context()` strict) and keeping valid empty lists that match nothing (`div:not(:is(:bogus))` matches `div`); `in_has` now propagates into `:nth-[last-]child(… of …)`; `CssParser::parse_simple_selector()` tracks `()`/`[]`/`{}`/escape/bad-string balance, comment boundaries, and empty `:is()`/`:where()`; and `serialize_selector_attribute_values()` canonicalizes surviving branches in `selectorText` with `@namespace` context. On Chromium `158` trials: `hhc` (`155` lines / `23` cases) drops from `97` differing lines to **`0`** (`mended 97, LOST 0`), `hhd` (`127` lines / `19` cases) drops from `78` differing lines to **`0`** (`mended 78, LOST 0`), `hh` (`309` lines / `45` cases) drops from `74` to `18` (`mended 56, LOST 0`, including `:nth-child(… of :has(…))`), `cs` (`2715` lines) drops from `811` to `711` (`mended 100, LOST 0`), and `make diff-selectors` passes `5542 / 5542` with `0` cascade drift.
+
 Found by the landing session on 14 December 2026 on the pages that tried
 #1007 (Quorvel), and older than it: `main` at `616a750` answers so
 without #1007. In Chromium 158 the argument of `:is()` and `:where()` is
@@ -49,11 +51,16 @@ pages and the answers are in the note of that day in #1133. Whoever
 mends this row finds the nested `:has()` failing at its own pseudo and
 nothing of #1133 to move: with a forgiving list the 23 come right.
 
-**Still open:** the forgiving list of `:is()` and `:where()`, in
-`parse_list` of `src/dom/Selector.cpp`: an argument that is no selector
-is dropped, an empty list matches nothing, and the `selectorText` shows
-what is left. In the same page, wrong here and with #1007 alike: a
-`:has()` behind `:not()`, `:is()`, `:where()` or `:nth-child(… of …)`
-inside a `:has()` is still taken for a selector (33 lines; since #1133
-only behind `:nth-child(… of …)`, 6 lines of `hh`), and
-`CSS.supports('selector(…)')` is false for every selector.
+**Landed with #1119 under the same rule, 15 December 2026** (Pipit: a
+rule whose selector is none is dropped from the cascade). The cascade of
+`main` kept a rule under `div:not(:is(:bogus))`, `div:not(:is())` and
+`div:not(:where())`, which the browser keeps too, for an empty `:is()`
+matches nothing and its `:not()` everything. #1119 asks the script
+matcher, which does not forgive, and drops the three: 6 lines of the
+page `cs` are lost at `7715cfb` (each as a rule and inside
+`@media all`: `7px` in the browser and on `main`, not with #1119). The
+control is `querySelector` with each of the three on `main`:
+`SyntaxError`, where the browser finds the `div`. The page and the
+counts are in the note of 15 December in #1119 that says it holds.
+
+**Still open:** nothing from this row (forgiving `:is()` and `:where()` lists, empty-list matching and specificity, `selectorText` serialization, and `:nth-[last-]child(… of …)` nested-`:has()` refusal are done in Phase 1144). `CSS.supports('selector(…)')` is row [922](922-the-supports-property-list-is-kept-by-hand.md)'s surface.

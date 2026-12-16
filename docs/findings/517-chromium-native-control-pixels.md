@@ -385,3 +385,95 @@ PYTHONPATH=build/python-deps python3 "$H/glyph_chromium_compare.py" "$F" "$R/gly
 The Chromium comparator refuses non-grayscale or non-opaque images and wrong
 sizes instead of silently accepting them. Its zero-difference gate is a
 single-glyph diagnostic only; strict full-RGBA H3 equality remains final.
+
+## Chromium/FreeType calibration matrix (14 December)
+
+The single embedded-font `H` witness above is now a per-glyph matrix. With
+identical embedded DejaVu Sans font bytes (SHA-256
+`abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322`),
+HeadlessChrome 131.0.6778.0, FreeType 2.13.2, unhinted grayscale, opaque black
+on white and integer y baseline, **all 180 isolated glyph masks match exactly**:
+15 distinct characters from the H3 button labels × sizes 13, 13.3333, 16px ×
+horizontal phases 0, 0.25, 0.5, 0.75px. Two Chromium captures matched exactly.
+The browser embeds the font as a data URL and waits for loading; CDP confirms
+the companion span uses the custom DejaVuSans. FreeType rounds the 13.3333px
+size to 853/64px. Each glyph is compared in its own 48×48 tile, in baseline
+coordinates, with zero tolerance. A glyph exceeding its tile is rejected.
+
+On the current baseline `284f44a3`, the **actual engine** rasterizer compared
+at the supported integer origin against the same FreeType font differs for all
+15 distinct glyphs: at 13px **481 of 616** union-ink pixels differ (150 by at
+least four levels; maximum 31), and at 16px **578 of 798** (157 by at least
+four; maximum 28). Those are separate per-glyph masks, not H3 page pixels.
+The fractional sizes and phases are a *Chromium versus FreeType* calibration,
+not an engine result: the current engine API rounds those inputs. This is
+stronger evidence that this particular FreeType oracle models these particular
+Chromium masks, but it does not establish other fonts, H3 font configuration,
+blending, text shaping, layout, native chrome or full-frame equivalence.
+
+Reproduce, using the pinned Chromium and Pillow/FreeType setup from above:
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+F=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/glyph_matrix_reference.cjs" "$F" "$R/glyph-matrix.png"
+PYTHONPATH=build/python-deps python3 "$H/glyph_matrix_compare.py" "$F" "$R/glyph-matrix.png"
+PYTHONPATH=build/python-deps python3 "$H/test_glyph_matrix_compare.py"
+# The actual-engine integer-origin recipe in the preceding section also works
+# at size 16; the strict glyph comparison currently exits 1.
+```
+
+The comparator reports all 180 cases and exits 1 for **any** different byte,
+not merely an aggregate regression. Its synthetic Ahem controls verify an
+exact match, a one-level mismatch, colour/alpha rejection and wrong dimensions.
+No renderer or frozen reference changed. The full-RGBA H3 target remains unmet.
+
+## Isolating the rasterizer's sampling and curve flattening
+
+On baseline `e259f78ae140e46bd2bfbe4fe41fa85a5be08a27`, temporary
+copies of `FontRenderer.cpp` changed only the number of vertical subscanlines
+(4 to 16 or 64), or the quadratic flattening squared threshold (`0.03` to
+`0.0001`, keeping the depth cap of 6), or both. Production source remained
+unchanged. The same 15 label glyphs, font bytes and FreeType oracle from the
+preceding matrix were used, at integer origins and sizes. Numbers sum
+baseline-coordinate **individual glyph pixels**, not page pixels. "Mended"
+means a byte unequal to FreeType on baseline became exactly equal; "lost"
+means an exactly equal byte became unequal, including newly inked positions.
+
+| Size | Variant | union ink | differing | delta ≥4 | max delta | mended | lost |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 13 | baseline | 616 | 481 | 150 | 31 | 0 | 0 |
+| 13 | 16 subscanlines | 621 | 428 | 39 | 12 | 81 | 28 |
+| 13 | 64 subscanlines | 622 | 408 | 18 | 12 | 104 | 31 |
+| 13 | finer curves only | 618 | 554 | 320 | 31 | 9 | 82 |
+| 13 | 64 and finer curves | 624 | 539 | 251 | 15 | 34 | 92 |
+| 16 | baseline | 798 | 578 | 157 | 28 | 0 | 0 |
+| 16 | 16 subscanlines | 798 | 570 | 62 | 16 | 55 | 47 |
+| 16 | 64 subscanlines | 798 | 551 | 26 | 16 | 78 | 51 |
+| 16 | finer curves only | 797 | 680 | 331 | 30 | 11 | 113 |
+| 16 | 64 and finer curves | 799 | 663 | 246 | 16 | 36 | 121 |
+
+Increasing vertical sampling reduces large errors on this set, but introduces
+strict byte losses. Finer flattening alone makes the exact-byte comparison
+worse, as does combining it with 64 samples relative to either baseline or
+64 samples alone. This does not establish why: FreeType's own coordinate
+quantization and rasterization, curve approximation, or other differences
+could matter. None of these variants meets strict equality or is proposed for
+production; no timing, broader-font, fractional-position or H3 comparison was
+made. In particular these results cannot be interpreted as an H3 improvement.
+
+Reproduce (temporary sources, objects, executables and JSON stay in `build/`):
+
+```sh
+make -j2 all
+python3 -m pip install --target build/python-deps freetype-py
+PYTHONPATH=build/python-deps python3 tools/real_pages/holdout-01/glyph_raster_experiment.py \
+  /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+```
+
+The experiment refuses source whose two expected anchors changed, verifies
+matching glyph IDs, compares against the same unhinted grayscale FreeType
+oracle and reports exact wins and losses as well as aggregate deltas. Check
+the font hash and FreeType version when comparing runs. Strict full-RGBA H3
+equality remains the final acceptance criterion.

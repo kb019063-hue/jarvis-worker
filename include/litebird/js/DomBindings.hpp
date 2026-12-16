@@ -190,6 +190,41 @@ std::vector<Realm*> live_realms();
 /// 1107); defined in DomStyleBindings.cpp, where the writer is.
 std::string (*sheet_text_writer())(Realm&, const std::shared_ptr<void>&);
 
+/// The script cascade's half of a record ending (Phase 1107): the sheet a
+/// script wrote to is re-made from the element's text at its next read,
+/// without the rules kept from the sheet that ended, and the setter's
+/// `disabled` word for it is dropped with them. Called when the element's
+/// children change or the element leaves a document or enters one; defined in
+/// DomStyleBindings.cpp, where the cascade's sheets are.
+void end_script_sheet_state(Realm& realm, Element& element);
+
+/// The element is put back into a document: the browser makes the sheet from
+/// the element's text again -- the same object, its rules the text's -- so the
+/// rules a script wrote before the removal are gone. The record was ended when
+/// the element left. Defined in DomStyleBindings.cpp.
+void reconnect_style_sheet(Realm& realm, Element& element);
+
+/// The element's own `disabled` is written: the browser reflects the content
+/// attribute into the sheet's `disabled`, so the record's word for the sheet
+/// follows the element's from now on. The sheet object may not exist yet (no
+/// script has asked for it); the cascade then reads the element's attribute
+/// directly. Defined in DomStyleBindings.cpp.
+void set_script_sheet_disabled_state(Realm& realm, Element& element, bool disabled);
+
+/// `set_inner_markup` writes a style element's children without the browser
+/// making a new sheet from them, so the record-end the tree hooks would make
+/// for that write is suppressed for its length. Defined in DomBindings.cpp.
+void suppress_style_record_end();
+void release_style_record_end();
+
+/// The scoped form of the two, for a write that can throw before it is done.
+struct StyleRecordEndSuppressor {
+    StyleRecordEndSuppressor() { suppress_style_record_end(); }
+    ~StyleRecordEndSuppressor() { if (active) release_style_record_end(); }
+    void release() { if (active) { active = false; release_style_record_end(); } }
+    bool active = true;
+};
+
 /// The realm a `Realm::token` refers to, or null once that realm has gone.
 inline Realm* dom_realm_from_token(const std::weak_ptr<void>& token) {
     auto locked = std::static_pointer_cast<Realm*>(token.lock());

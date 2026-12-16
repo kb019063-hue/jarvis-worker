@@ -163,4 +163,78 @@ TEST(a_page_reads_every_stylesheet_it_has) {
     // is about w0's colour: w499 keeps 500.
     assert(wrote == "500");
     assert(js4.eval("getComputedStyle(document.getElementById('w0')).color").to_string() == "rgb(1, 2, 3)");
+
+    // The record of a written sheet ends when the browser's sheet does: the
+    // element's children change (text set, a node added, a text node's data
+    // written), the element leaves a document or enters one, and then the
+    // layout reads the element's text as `main` does -- until a script writes
+    // to the sheet again. This is Lander's return of the 14 December watch
+    // (the `tx` page): the record the document keeps of a written sheet
+    // outlived the sheet itself. Three writes the browser does *not* end the
+    // record on are held here as well: `innerHTML` (the browser keeps the
+    // CSSOM sheet), the element's own `disabled` (it reflects into the
+    // sheet's `disabled`, switching the sheet off and on while the record and
+    // its rules stay), and a `type` that is not CSS (the element has no sheet
+    // in the browser, so taking it out and putting it back leaves the written
+    // rules alone).
+    struct LifetimeCase {
+        const char* what;
+        const char* write;   // JS run after the probe and its sheet exist
+        const char* then;    // JS run after the write
+        const char* width;   // getComputedStyle(probe).width, as Chromium 158
+        const char* box_width;  // offsetWidth, as Chromium 158
+    };
+    // The sheet's own text gives the probe 23px; the write makes its rule 40px
+    // (or, for the `sheet.disabled` write, leaves the text's 23px as the only
+    // rule the record holds).
+    const LifetimeCase lifetimes[] = {
+        {"textContent set to a rule of 60px",
+         "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
+         "sheet.textContent = '#probe { display: block; width: 60px }';",
+         "60px", "60"},
+        {"a text node appended: a rule of 70px",
+         "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
+         "sheet.appendChild(document.createTextNode(' #probe { width: 70px }'));",
+         "70px", "70"},
+        {"the text node's data set to a rule of 80px",
+         "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
+         "sheet.firstChild.data = '#probe { display: block; width: 80px }';",
+         "80px", "80"},
+        {"removed and appended to the head again",
+         "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
+         "sheet.remove(); document.head.appendChild(sheet);",
+         "23px", "23"},
+        {"appended to the body (moved)",
+         "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
+         "document.body.appendChild(sheet);",
+         "23px", "23"},
+        {"innerHTML set to nothing",
+         "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
+         "sheet.innerHTML = '';",
+         "40px", "40"},
+        {"the element's disabled = true, then false",
+         "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
+         "sheet.disabled = true; sheet.disabled = false;",
+         "40px", "40"},
+        {"sheet.disabled = true, then the element's disabled = true, then false",
+         "sheet.sheet.disabled = true;",
+         "sheet.disabled = true; sheet.disabled = false;",
+         "23px", "23"},
+        {"type = text/plain, removed and appended again",
+         "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
+         "sheet.type = 'text/plain'; sheet.remove(); document.head.appendChild(sheet);",
+         "40px", "40"},
+    };
+    const std::string lifetime_script = std::string(
+        "var probe = document.createElement('i'); probe.id = 'probe'; document.body.appendChild(probe);\n"
+        "var sheet = document.createElement('style');\n"
+        "sheet.textContent = '#probe { display: block; width: 23px; height: 1px }';\n"
+        "document.head.appendChild(sheet);\n");
+    for (const LifetimeCase& c : lifetimes) {
+        assert(shell.navigate_to("http://1107-sheets.test/big-then-small.html"));
+        JsInterpreter& js5 = *shell.js_engine();
+        js5.eval(lifetime_script + c.write + c.then);
+        assert(js5.eval("getComputedStyle(document.getElementById('probe')).width").to_string() == c.width);
+        assert(js5.eval("String(document.getElementById('probe').offsetWidth)").to_string() == c.box_width);
+    }
 }

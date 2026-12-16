@@ -387,6 +387,20 @@ public:
     /// written to it — or when the entry's sheet or document has gone.
     ScriptSheetState* script_sheet_state_of(const Element* owner);
     const ScriptSheetState* script_sheet_state_of(const Element* owner) const;
+    /// Ends the record of a written sheet. The browser's sheet ends when the
+    /// element's children change (a text set, a node added or taken away, a
+    /// text node's data written), when the element leaves a document or
+    /// enters one, and then what a script wrote to the old sheet is gone: the
+    /// layout reads the element's text again, as it did before any write. The
+    /// tree's own notifications call this (the landing session's `tx` page,
+    /// 14 December).
+    void end_script_sheet(const Element* owner);
+    /// The element's own `disabled` is written. The record's `disabled` is the
+    /// element's word from then on, not the setter's earlier one: the browser
+    /// keeps the sheet (what a script inserted stays in it) and only switches
+    /// it off or on. The record itself speaks until the sheet ends
+    /// (`end_script_sheet`).
+    void set_script_sheet_disabled(const Element* owner, bool disabled);
     /// The write count a record is written out at: `note_style_write` moves it
     /// on, and a record noted at the current count is up to date.
     uint64_t style_write_count() const { return m_style_writes; }

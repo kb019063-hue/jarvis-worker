@@ -347,6 +347,25 @@ const Document::ScriptSheetState* Document::script_sheet_state_of(const Element*
     return it == m_script_sheet_states.end() || !it->second.sheet ? nullptr : &it->second;
 }
 
+void Document::end_script_sheet(const Element* owner) {
+    if (!owner) return;
+    m_script_sheet_states.erase(owner);
+    // What the cascade reads of this sheet has changed -- it reads the
+    // element's text from now on -- so a layout already read must not be
+    // handed back as it was.
+    note_style_write();
+}
+
+void Document::set_script_sheet_disabled(const Element* owner, bool disabled) {
+    if (!owner) return;
+    auto it = m_script_sheet_states.find(owner);
+    if (it == m_script_sheet_states.end()) return;
+    it->second.disabled = disabled;
+    // What the cascade reads of this sheet has changed, so a layout already
+    // read must not be handed back as it was.
+    note_style_write();
+}
+
 StyleSheetCache& Document::stylesheet_cache() {
     if (!m_stylesheet_cache) {
         m_stylesheet_cache = std::make_unique<StyleSheetCache>();

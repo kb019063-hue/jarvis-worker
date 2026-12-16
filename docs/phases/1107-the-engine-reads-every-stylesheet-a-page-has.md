@@ -229,6 +229,60 @@ the growth past `main` is the parse of the sheets `main` never read. One
 Neither figure is the mend's: the record is made only by a CSSOM write, and a
 write now costs what it writes (see the table above), not the sheet it is in.
 
+## The return of 14 December: the record outlives the sheet
+
+The landing session's `tx` page put the record to its lifetime, and it went
+back on one point: the record the document keeps of a written sheet outlived
+the sheet itself. In the browser, a `<style>` element that gets new text, or
+is taken out of the document and put back, has a **new** sheet made from its
+text, and what a script wrote to the old one is gone; here the layout went on
+reading the record, while `main` (which reads the element's text) was right on
+those lines. 90 of the page's 869 lines were lost that way.
+
+The record now ends when the browser's sheet does, through the tree's own
+notifications (`src/js/DomBindings.cpp`, the hooks `install_tree_hooks` wires):
+
+- **the element's children change** — text set, a node added or taken away, a
+  text node's data written (`hook_children_changed`,
+  `hook_character_data_changed`, the latter fired from `store_character_data`,
+  where the `data` setter lands);
+- **the element leaves a document or enters one** (`hook_connected`).
+
+After that the layout reads the element's text as `main` does, until a script
+writes to the sheet again. Records are only made by CSSOM writes, which require
+scripting, so the tree hooks are sound: a record can never exist in a build
+where they were not installed.
+
+Three writes the browser does **not** end the record on are held as well, each
+against the browser's own answer on the `tx` page:
+
+- **`innerHTML`**: the browser does not make a new sheet from a style
+  element's text when its `innerHTML` is written -- the CSSOM sheet keeps its
+  rules -- so `set_inner_markup` suppresses the drop for the length of the
+  write (`StyleRecordEndSuppressor`);
+- **the element's own `disabled`**: the browser reflects the content attribute
+  into the sheet's `disabled`, switching the sheet off and on while the record
+  and its rules stay -- so the write sets the record's `disabled` word (where
+  `sheet.disabled` had set it) rather than ending the record;
+- **a `type` that is not CSS**: the element has no sheet in the browser, so
+  taking it out of a document and putting it back leaves the written rules
+  alone -- `hook_connected` ends the record only when the element's `type`
+  passes the same CSS-type test the cascade makes.
+
+### Verification
+
+The suite's nine `LifetimeCase`s run each of these on a fresh page: the write
+makes the probe's rule 40px (or, for the `sheet.disabled` write, leaves the
+text's 23px as the only rule the record holds), the then-step follows, and both
+cascades are read. Re-reading the landing session's own pages against `main`
+(`/home/user/mainwt` at `origin/main`), every line the 14 December return
+counted lost is mended, and the rest of the differences from `main` are the
+mends of the two earlier returns (`dis` 104 lines, `sh` 150, `rt` 48, `tx`
+372 -- in each, every line the head answers differently from `main`, the head
+answers as the browser does). The time page repeats the landing session's
+table within its acknowledged band (500 `insertRule`s with a layout read after
+each: 1,293 ms against `dcd88b6`'s 1,346/1,344/1,336).
+
 ## Still open
 
 Nothing in the study of this row. The engine now reads every sheet a page has,

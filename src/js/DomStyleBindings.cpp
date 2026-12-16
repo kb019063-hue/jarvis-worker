@@ -8615,6 +8615,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     found->second.applied = sheet_is_applied(*part.style_elements[i]);
                     found->second.version = Node::tree_version();
                 }
+                // The element's own `disabled` takes the sheet out of the
+                // cascade, as it does in the browser; the setter's word for the
+                // sheet (`part.is_disabled`) is the other way to switch it off.
+                if (owner->has_attribute("disabled")) continue;
                 if (part.is_disabled(part.style_sheets[i].get())) continue;
             }
             // The sheet's own media list decides, through the one evaluator
@@ -8714,6 +8718,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 if (!owner) return true;
                 std::shared_ptr<ParsedSheet> sheet = sheet_of(realm, *owner);
                 if (!sheet) return true;
+                // The same two ways out of the cascade as the document's sheets
+                // have: the element's own `disabled`, and the setter's word for
+                // the sheet.
+                if (owner->has_attribute("disabled")) return true;
                 if (part.is_disabled(sheet.get())) return true;
                 // The owner's `media` attribute feeds the sheet's list, the
                 // way the document's sheets get it above (Phase 864), so a
@@ -14214,6 +14222,54 @@ std::string written_sheet_text(Realm& realm, const std::shared_ptr<void>& sheet)
 }
 
 std::string (*sheet_text_writer())(Realm&, const std::shared_ptr<void>&) { return &written_sheet_text; }
+
+void end_script_sheet_state(Realm& realm, Element& element) {
+    StylePart& part = realm.part<StylePart>();
+    auto found = part.sheet_objects.find(&element);
+    if (found == part.sheet_objects.end()) return;
+    // The setter's disabled word was about the sheet that ended; the cascade
+    // takes the element's own `disabled` from now on (see the collect loop).
+    if (found->second.sheet) part.set_disabled(found->second.sheet.get(), false);
+    // The sheet ends here: the cascade's next read of this element makes a new
+    // sheet from its text, and the old one finds no owner, so a later write to
+    // the object a script still holds reaches neither cascade.
+    if (found->second.sheet) s_sheet_owners.erase(found->second.sheet.get());
+    part.sheet_objects.erase(&element);
+}
+
+void set_script_sheet_disabled_state(Realm& realm, Element& element, bool disabled) {
+    StylePart& part = realm.part<StylePart>();
+    auto found = part.sheet_objects.find(&element);
+    if (found == part.sheet_objects.end() || !found->second.sheet) return;
+    part.set_disabled(found->second.sheet.get(), disabled);
+}
+
+/// The element is put back into a document. The browser makes the sheet from
+/// the element's text again -- the same object, its rules the text's -- so the
+/// rules a script wrote to the sheet it had before the removal are gone (the
+/// landing session's `tx` page, 14 December). The record was ended when the
+/// element left, so the cascade reads the text from then on; this is the
+/// CSSOM's half of the same answer. The object itself is kept: a script that
+/// held it goes on reading it, and the element gets the same one back.
+void reconnect_style_sheet(Realm& realm, Element& element) {
+    StylePart& part = realm.part<StylePart>();
+    auto found = part.sheet_objects.find(&element);
+    if (found == part.sheet_objects.end() || !found->second.sheet) return;
+    SheetEntry& entry = found->second;
+    const std::string text = sheet_text_of(element);
+    std::vector<SheetRulePtr> parsed;
+    std::size_t at = 0;
+    entry.sheet->namespaces = scan_namespaces(text);
+    parse_rules(text, at, parsed, false, &entry.sheet->namespaces);
+    entry.sheet->rules = std::move(parsed);
+    entry.sheet->number_rules();
+    entry.sheet->media_text = element.get_attribute("media");
+    entry.media_attr_seen = entry.sheet->media_text;
+    entry.source = text;
+    entry.applied = sheet_is_applied(element);
+    entry.version = Node::tree_version();
+    touch_sheet(entry.sheet);
+}
 
 void note_style_media_attribute_changed(Realm& realm, Element& element) {
     // A removed element no longer owns its old sheet. In particular, do not

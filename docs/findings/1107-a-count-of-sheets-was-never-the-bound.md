@@ -111,6 +111,21 @@ about it are the lesson:
   On this head the same four rows are 9, 11, 21 and 42 ms against `main`'s 6,
   5, 8 and 21 (Chromium 3, 3, 3 and 13) — the mend is linear in the writes, and
   the sheet's size does not enter.
+- **A record must not outlive the sheet it is a record of.** The landing
+  session's `tx` page (14 December) found the record speaking for an element
+  whose sheet the browser had already ended: new text, a node appended, a text
+  node's data written, or the element taken out of the document and put back,
+  and the browser makes a new sheet from the element's text while the layout
+  kept reading the record — 90 of the page's 869 lines. The record now ends on
+  the tree's own notifications (children changed, character data changed,
+  connected/disconnected), after which the layout reads the element's text as
+  `main` does. Three writes the browser does *not* end it on are the other side
+  of the same rule, each held against the browser's answer: `innerHTML` (the
+  browser keeps the CSSOM sheet, so the drop is suppressed for the length of
+  the write), the element's own `disabled` (the browser reflects it into the
+  sheet's `disabled`, switching the sheet off and on while the record stays),
+  and a `type` that is not CSS (no sheet in the browser, so a removal and
+  re-insertion leaves the written rules alone).
 
 The layout also had to stop handing back a layout it had already built.
 `ensure_layout` compared the tree version only, and a CSSOM write leaves the

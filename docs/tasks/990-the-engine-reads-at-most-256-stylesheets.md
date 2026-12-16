@@ -37,6 +37,14 @@ for: a sheet the CSSOM has written to is what the layout applies. `disabled`,
 read back through `getComputedStyle` and `offsetWidth` — eight cases, all of
 which the layout disagreed with the script about before this phase.
 
+It holds the 14 December return as well: the record of a written sheet ends
+when the browser's sheet does — the element's children change (text set, a node
+added, a text node's data written), or the element leaves a document or enters
+one — and the layout reads the element's text afterwards, as `main` does. Nine
+`LifetimeCase`s run the writes and then-steps of the landing session's `tx`
+page on fresh pages, including the three the browser does *not* end the record
+on (`innerHTML`, the element's own `disabled`, a `type` that is not CSS).
+
 ## Files
 
 `src/css/DocumentStyles.cpp` (`build_resolver`, `kMaxTotalSheets`),

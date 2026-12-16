@@ -779,13 +779,17 @@ namespace {
 class ScriptSheetText {
 public:
     /// `state`'s text, written out if a write has reached it since the last
-    /// time. The owner is not read: the entry is the document's.
+    /// time. The owner is read only when the realm that wrote has ended: what
+    /// it wrote cannot be written out then, and the element's own text is
+    /// nearer than nothing (the landing session's frame case, 14 December).
     std::string text(Document::ScriptSheetState& state, uint64_t writes) {
         if (!state.sheet) return std::string();
         if (state.written_at == writes && !state.stale) return state.text;
         if (state.stale) {
             if (litebird::dom::Realm* realm = litebird::dom::dom_realm_from_token(state.realm)) {
                 state.text = litebird::dom::sheet_text_writer()(*realm, state.sheet);
+            } else if (auto owner = state.owner.lock()) {
+                state.text = owner->text_content();
             }
             state.stale = false;
         }
@@ -882,7 +886,12 @@ StyleResolver DocumentStyles::build_resolver(
                 const_cast<Document&>(doc).script_sheet_state_of(&el);
             if (script_state && script_state->disabled) return true;
             if (el.has_attribute("disabled")) return true;
-            if (!is_css_type_attr(el.get_attribute("type"))) return true;
+            // A `type` that is not CSS takes the element's *text* out of the
+            // cascade, as it does in the browser -- but a record the CSSOM made
+            // is the sheet the browser keeps applying whatever the element's
+            // `type` has since become (the landing session's `tx` page, 14
+            // December): the type test is for the text only.
+            if (!script_state && !is_css_type_attr(el.get_attribute("type"))) return true;
             std::string wrapped_media;
             if (!media_matches_or_needs_wrapper(el.get_attribute("media"), wrapped_media)) return true;
 
@@ -978,6 +987,10 @@ StyleResolver DocumentStyles::build_resolver(
 // a `<link>` has no text content, so the sheet a page actually links came out
 // empty and every rule in it was missing from what script was told. The two
 // cascades must agree, so this is the same fetch under the same rules.
+
+bool DocumentStyles::is_css_type_attr(std::string_view raw_type) {
+    return litebird::is_css_type_attr(raw_type);
+}
 
 bool DocumentStyles::is_stylesheet_rel(std::string_view rel) {
     bool has_stylesheet = false;

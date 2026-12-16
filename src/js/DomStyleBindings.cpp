@@ -1794,9 +1794,6 @@ bool normalize_mask_image(const std::string& value, std::string& out) {
             // `url()` does.
             if (inner.empty() && head != "url") return false;
             if (head == "url" && has_unquoted_char(inner, ')')) return false;
-            // An unclosed function inside this one (`linear-gradient(red,
-            // rgb(0, 0, 255`) leaves its arguments unfinished too.
-            if (!balanced_parens(inner)) return false;
             if (head == "url" && !inner.empty()) {
                 const char quote = inner.front();
                 if (quote == '"' || quote == '\'') {
@@ -1808,7 +1805,22 @@ bool normalize_mask_image(const std::string& value, std::string& out) {
                     if (!closed_quote) inner += quote;
                 }
             }
-            bare = bare + ")";
+            // The end of the input closes every function that is still open,
+            // not only the outermost one: `linear-gradient(red, rgb(0, 0,
+            // 255` closes as `linear-gradient(red, rgb(0, 0, 255))`.
+            int open_parens = 0;
+            char quote = '\0';
+            for (const char c : inner) {
+                if (quote) {
+                    if (c == quote) quote = '\0';
+                    continue;
+                }
+                if (c == '"' || c == '\'') quote = c;
+                else if (c == '(') ++open_parens;
+                else if (c == ')') --open_parens;
+            }
+            if (quote || open_parens < 0) return false;
+            bare = head + "(" + inner + std::string(open_parens + 1, ')');
             name = head;
             args = inner;
             source = bare;

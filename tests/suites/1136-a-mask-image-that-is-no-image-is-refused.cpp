@@ -19,9 +19,11 @@
 // (`linear-gradient(red, blue`), a value that cannot be judged before
 // substitution (`var(--m)`, `env(x)`, `if()` and `light-dark()`), and a
 // comment beside the value (`url(a.png) /* c */`). A `url(` with nothing in
-// it reads back `url("")` too, as `url()` does. A value whose arguments
-// carry an unclosed function (`linear-gradient(red, rgb(0, 0, 255)`) is not
-// one, and neither are two references in one layer (`url(a.png) url(b.png)`).
+// it reads back `url("")` too, as `url()` does; a string left open closes as
+// well (`url("a.png` reads back `url("a.png")`), and so does an inner
+// function (`linear-gradient(red, rgb(0, 0, 255` reads back with two closing
+// parens). Only two references in one layer (`url(a.png) url(b.png)`) are
+// refused.
 //
 // The page is loaded into a document with no tree yet (`TestPage::Built`),
 // for the reason the table suite records: a default `TestPage` already holds
@@ -65,6 +67,7 @@ TEST(a_mask_image_that_is_no_image_is_refused) {
         d.style.maskImage = 'url(a.png';
         var openUrl = d.style.maskImage === 'url("a.png")' &&
                       d.getAttribute('style').indexOf('mask-image: url("a.png");') >= 0;
+        d.style.maskImage = 'url(z.png)';
         d.style.maskImage = 'url("a.png';
         var openQuotedUrl = d.style.maskImage === 'url("a.png")';
         var sheet = document.createElement('style');
@@ -90,7 +93,8 @@ TEST(a_mask_image_that_is_no_image_is_refused) {
         var webkitGradientOld = kept('-webkit-gradient(linear, left top, left bottom, from(red), to(blue))');
         var webkitCrossFade = kept('-webkit-cross-fade(url(a.png), url(b.png), 50%)');
         var openGradient = kept('linear-gradient(red, blue') && d.style.maskImage === 'linear-gradient(red, blue)';
-        var openNested = !kept('linear-gradient(red, rgb(0, 0, 255');
+        var openNested = kept('linear-gradient(red, rgb(0, 0, 255') &&
+                         d.style.maskImage === 'linear-gradient(red, rgb(0, 0, 255))';
         var openImageSet = kept('image-set(url(a.png) 1x') && d.style.maskImage === 'image-set(url("a.png") 1x)';
         var imageSetTwo = kept('image-set(url(a.png) 1x, url(b.png) 2x)');
         var varFallback = kept('var(--m) , none');

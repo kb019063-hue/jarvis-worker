@@ -39,7 +39,11 @@ checks); `make -j2 conformance` (1,973/1,973), `make js-conformance`
 `make url-conformance` (1,188/1,188), `make xml-conformance` (1,718/1,718),
 `make wpt` (9,570/9,824; 254 listed failures, 0 unlisted), `make diff-trees`
 (6,000 corrected trees), `make diff-xml` (4,000 documents, 0 disagreements;
-3,000 round trips), `python3 tools/ci/check_suites.py`,
+3,000 round trips), `make -j2 asan-suite
+SUITE=tests/suites/1172-an-inline-generated-box-takes-its-edges.cpp` (passed),
+`make fuzz` (parser 400, pipeline 400, XML 600 mutations, media 2,400,
+colour 5,009, Brotli 2,000 mutations, network 57 curated + 150 mutations;
+0 findings), `python3 tools/ci/check_suites.py`,
 `python3 tools/ci/check_docs.py --base origin/main`, and `git diff --check`.
 
 ## Still open

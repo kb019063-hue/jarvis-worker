@@ -109,12 +109,10 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
     // half the leading into the line box (the engine floors the half-leading,
     // and a face's fragment placement may round it either way, so the centre
     // is judged within a pixel).
-    auto judge_band = [&](const BitmapRenderer& bmp, const Color& color, const char* what, const std::string& text,
-                          int lh, int y0, int x0, int x1, int yy0, int yy1) {
+    auto judge_band = [&](const BitmapRenderer& bmp, const Color& color, const std::string& text, int lh, int y0,
+                          int x0, int x1, int yy0, int yy1) {
         const Box box = scan(bmp, color, x0, x1, yy0, yy1);
         const int w = static_cast<int>(std::lround(text_width(text)));
-        std::fprintf(stderr, "DBG %s: box x%d..%d y%d..%d (empty %d), w %d, content %d, top_of %d, y0 %d\n", what, box.x0,
-                    box.x1, box.y0, box.y1, box.empty ? 1 : 0, w, content, top_of(lh), y0);
         assert(!box.empty);
         assert(box.y1 - box.y0 + 1 == content);
         assert(box.x1 - box.x0 + 1 == w);
@@ -124,12 +122,9 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
     // The gradient cases' common judgment: the ramp's edge stands at its stop
     // (within the pixel the sample lands on), and no red stands past it —
     // which is where a ramp that restarted at each word or each line paints.
-    auto judge_ramp = [&](const BitmapRenderer& bmp, const char* what, float stop, int wx0, int wx1, int wy0,
-                          int wy1) {
+    auto judge_ramp = [&](const BitmapRenderer& bmp, float stop, int wx0, int wx1, int wy0, int wy1) {
         const Box r = scan(bmp, red, wx0, wx1, wy0, wy1);
         const Box b = scan(bmp, blue, wx0, wx1, wy0, wy1);
-        std::fprintf(stderr, "DBG %s: red x%d..%d y%d..%d, blue x%d..%d y%d..%d, stop %.2f\n", what, r.x0, r.x1, r.y0, r.y1,
-                    b.x0, b.x1, b.y0, b.y1, stop);
         assert(!r.empty && !b.empty);
         assert(b.y1 - b.y0 + 1 == content);
         assert(r.y1 - r.y0 + 1 == content);
@@ -146,7 +141,7 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
     if (top_of(20) >= 0) {
         const BitmapRenderer bmp = render("span{background:rgb(0,128,0);line-height:20px;font:16px monospace;color:transparent}",
                                           "<span>host</span>");
-        const Box box = judge_band(bmp, green, "lh20", "host", 20, 0, 0, kW - 1, 0, kH - 1);
+        const Box box = judge_band(bmp, green, "host", 20, 0, 0, kW - 1, 0, kH - 1);
         assert(box.x0 == 0);
         assert(bmp.get_pixel(box.x1 + 1, box.y0 + content / 2) == page);
         assert(bmp.get_pixel(box.x1 + 7, box.y0 + content / 2) == page);
@@ -154,7 +149,7 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
     if (top_of(30) >= 0) {
         const BitmapRenderer bmp = render("span{background:rgb(0,128,0);line-height:30px;font:16px monospace;color:transparent}",
                                           "<span>host</span>");
-        const Box box = judge_band(bmp, green, "lh30", "host", 30, 0, 0, kW - 1, 0, kH - 1);
+        const Box box = judge_band(bmp, green, "host", 30, 0, 0, kW - 1, 0, kH - 1);
         assert(box.x0 == 0);
         assert(bmp.get_pixel(0, box.y0 - 1) == page);
         assert(bmp.get_pixel(0, box.y1 + 1) == page);
@@ -163,7 +158,7 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
     if (top_of(40) >= 0) {
         const BitmapRenderer bmp = render("span{background:rgb(0,128,0);line-height:40px;font:16px monospace;color:transparent}",
                                           "<span>host</span>");
-        const Box box = judge_band(bmp, green, "lh40", "host", 40, 0, 0, kW - 1, 0, kH - 1);
+        const Box box = judge_band(bmp, green, "host", 40, 0, 0, kW - 1, 0, kH - 1);
         assert(box.x0 == 0);
         assert(bmp.get_pixel(0, box.y0 - 1) == page);
         assert(bmp.get_pixel(0, box.y1 + 1) == page);
@@ -179,7 +174,7 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
             "<span>host</span>");
         assert(top_of(30) >= 0);
         const float wf = text_width("host");
-        const auto [r, b] = judge_ramp(bmp, "span grad", 0.5f * wf, 0, kW - 1, 0, kH - 1);
+        const auto [r, b] = judge_ramp(bmp, 0.5f * wf, 0, kW - 1, 0, kH - 1);
         assert(std::abs(r.y0 - top_of(30)) <= 1);
         assert(std::abs(b.y0 - top_of(30)) <= 1);
         assert(b.x1 == static_cast<int>(std::lround(wf)) - 1);
@@ -197,7 +192,7 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
             "<span class=s>host</span>");
         assert(top_of(20) >= 0);
         const float wf = text_width("host");
-        const auto [r, b] = judge_ramp(bmp, "longhand grad", 0.5f * wf, 0, kW - 1, 0, kH - 1);
+        const auto [r, b] = judge_ramp(bmp, 0.5f * wf, 0, kW - 1, 0, kH - 1);
         assert(std::abs(r.y0 - top_of(20)) <= 1);
         assert(b.x1 == static_cast<int>(std::lround(wf)) - 1);
         assert(bmp.get_pixel(static_cast<int>(std::lround(wf)), b.y0 + content / 2) == page);
@@ -213,7 +208,7 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
             "<span>ab cd</span>");
         assert(top_of(30) >= 0);
         const float wf = text_width("ab cd");
-        const auto [r, b] = judge_ramp(bmp, "multiword grad", 0.2f * wf, 0, kW - 1, 0, kH - 1);
+        const auto [r, b] = judge_ramp(bmp, 0.2f * wf, 0, kW - 1, 0, kH - 1);
         assert(r.x0 == 0);
         // Word 2's interior (`cd` stands at 2a + space): past the stop, blue.
         assert(bmp.get_pixel(static_cast<int>(2 * advance + space_w + advance * 0.5f), b.y0 + content / 2) == blue);
@@ -230,7 +225,7 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
             "<span></span>");
         assert(top_of(30) >= 0);
         const float wf = text_width("gen");
-        const auto [r, b] = judge_ramp(bmp, "before grad", 0.5f * wf, 0, kW - 1, 0, kH - 1);
+        const auto [r, b] = judge_ramp(bmp, 0.5f * wf, 0, kW - 1, 0, kH - 1);
         assert(r.x0 == 0);
         assert(std::abs(r.y0 - top_of(30)) <= 1);
         assert(b.x1 == static_cast<int>(std::lround(wf)) - 1);
@@ -272,7 +267,7 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
             // (past the first line's own middle — the strip's mark), blue
             // after it, to the band's end. The window stops a row above the
             // second line's band, whose blue would otherwise widen it.
-            const auto [r1, b1] = judge_ramp(bmp, "wrap line1", stop, 0, kW - 1, 0, line2_top - 1);
+            const auto [r1, b1] = judge_ramp(bmp, stop, 0, kW - 1, 0, line2_top - 1);
             assert(r1.x0 == 0);
             assert(r1.x1 >= w1p / 2); // past the line's own middle: the strip's
             assert(b1.x1 == w1p - 1);
@@ -282,8 +277,6 @@ TEST(an_inline_boxs_background_colour_is_its_content_area_and_its_gradient_paint
             // pixel; not one red pixel anywhere in it.
             const Box r2 = scan(bmp, red, 0, kW - 1, line2_top, kH - 1);
             const Box b2 = scan(bmp, blue, 0, kW - 1, line2_top, kH - 1);
-            std::fprintf(stderr, "DBG wrap line2: red x%d..%d y%d..%d, blue x%d..%d y%d..%d\n", r2.x0, r2.x1, r2.y0, r2.y1,
-                        b2.x0, b2.x1, b2.y0, b2.y1);
             assert(r2.empty);
             assert(!b2.empty);
             assert(b2.y1 - b2.y0 + 1 == content);

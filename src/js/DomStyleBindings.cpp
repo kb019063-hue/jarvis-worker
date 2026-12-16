@@ -1650,6 +1650,47 @@ bool normalize_mask(const std::string& value, std::string& out) {
     return true;
 }
 
+// mask-image: <mask-reference># — one layer per top-level comma and nothing
+// but `none` or an <image> in each (CSS Masking 1 §7.10). Anything else is no
+// declaration at all: Chromium 158 answers `style.maskImage = 'bogus'` by
+// keeping what was there, and `bogus`, `20px`, `red`, `no-repeat`,
+// `"a.png"`, `none, bogus` and a gradient with no arguments all leave the
+// style object as it was (task 1125). A value with a `var()` anywhere is not
+// checked here — CSS Variables 1 §3 leaves it to computed-value time, and
+// Chromium keeps `bogus var(--x)` exactly as written, so this does too.
+bool normalize_mask_image(const std::string& value, std::string& out) {
+    if (ascii_lower(value).find("var(") != std::string::npos) {
+        out = value;
+        return true;
+    }
+    const std::vector<std::string> layers = split_top_level_commas(value);
+    if (layers.empty()) return false;
+    std::vector<std::string> references;
+    for (const auto& layer : layers) {
+        const std::string reference = trim(layer);
+        if (reference.empty()) return false;
+        const std::string lower = ascii_lower(reference);
+        if (lower == "none") {
+            references.push_back("none");
+            continue;
+        }
+        std::string name, args;
+        if (!split_function_token(reference, name, args)) return false;
+        const std::string function = ascii_lower(name);
+        // `-webkit-gradient()` is the old spelling of a gradient and is an
+        // <image> to Chromium 158; this engine does not rewrite it, but it is
+        // kept as written rather than refused for not being in the list.
+        if (!is_image_function(function) && function != "-webkit-gradient") return false;
+        // `url()` with nothing in it is a reference all the same — Chromium
+        // reads it `url("")` — while a gradient or an `image-set()` with no
+        // arguments is no image and refuses the declaration.
+        if (ascii_lower(name) != "url" && trim(args).empty()) return false;
+        references.push_back(canonicalize_css_value("mask-image", reference));
+    }
+    out = join_strings(references, ", ");
+    return true;
+}
+
 // --- clip-path -----------------------------------------------------------
 // clip-path: none | url(...) | [ <basic-shape> || <geometry-box> ] — at
 // most one url or shape, at most one geometry box.
@@ -2416,6 +2457,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "contain") return normalize_contain(value, out);
     if (property == "filter") return normalize_filter(value, out);
     if (property == "mask") return normalize_mask(value, out);
+    if (property == "mask-image") return normalize_mask_image(value, out);
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
     if (property == "font-family" || property == "font") {

@@ -46,6 +46,20 @@ name on `main`, which answers each as #1134 answers the lost line. The
 page has 260 lines; 138 are mended. The page, the control and the counts
 are in the note 7750815346 in #1134.
 
-**Still open:** a value that is no `<image>` list is refused for
-`mask-image`, in the style object and in a sheet; the page did not ask
-`mask-repeat`, which wants the same look.
+**Done in Phase 1149** ([phase](../phases/1149-a-mask-image-that-is-no-image-is-refused.md),
+[finding](../findings/1149-what-is-no-image-is-no-declaration.md)):
+`mask-image` is `<mask-reference>#` in `normalize_value` — each layer `none` or
+an `<image>`, and a value that is neither refuses the declaration whole, so the
+style object's accessor, `setProperty` (with no `!important` left behind), a
+declaration text, a sheet's own text and the computed value all answer what was
+there before. A value with a `var()` anywhere is kept as written, as Chromium
+158 keeps it. `mask-repeat` already refused `bogus`; the suite asks it too. On
+the page written for the phase (257 lines, 40 cases) `main` differs from the
+browser at 135, this branch at 54, mended 81, LOST 0 — the doors the 5
+lines of `mm` and the 2 of `wm` above asked (`mask` and a copy's `mask` after a
+refused longhand; the prefixed `setProperty` and declaration text) are among
+them.
+
+**Still open:** `url(var(--x))`, `url(a(b))` and `url(a b)` are kept here and
+refused by Chromium 158: they are bad-url tokens, and this engine does not lex
+url tokens — a tokenizer's question, wider than this property, with no row yet.

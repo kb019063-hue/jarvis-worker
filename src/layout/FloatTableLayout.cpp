@@ -405,6 +405,11 @@ bool LayoutBox::establishes_bfc() const {
     if (!parent.lock()) return true;  // the root
     const ComputedStyle& s = *style;
     if (s.is_floated()) return true;
+    // An out-of-flow box is one whatever its computed `float`, which CSS 2.1
+    // §9.7 makes `none`: it establishes a block formatting context as a float
+    // does, so it holds the floats inside it. Only a box that was floated and
+    // positioned had one before, through its float; the check was missing.
+    if (s.is_out_of_flow()) return true;
     if (s.overflow != Overflow::Visible) return true;
     if (s.is_flex() || s.is_grid()) return true;
     if (s.is_table() || s.is_table_cell() || s.is_inline_block()) return true;

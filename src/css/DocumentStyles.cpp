@@ -506,10 +506,11 @@ void collect_css_chunks(
     StyleSheetCache* cache,
     std::unordered_set<std::string>& visited,
     int depth,
-    std::vector<SheetChunk>& chunks_out
+    std::vector<SheetChunk>& chunks_out,
+    bool imports_only = false
 ) {
     if (depth >= 4 || css.find('@') == std::string::npos) {
-        if (!css.empty()) chunks_out.push_back(SheetChunk{css, origin});
+        if (!imports_only && !css.empty()) chunks_out.push_back(SheetChunk{css, origin});
         return;
     }
 
@@ -642,10 +643,10 @@ void collect_css_chunks(
     }
 
     if (!consumed_any_import) {
-        if (!css.empty()) chunks_out.push_back(SheetChunk{css, origin});
+        if (!imports_only && !css.empty()) chunks_out.push_back(SheetChunk{css, origin});
         return;
     }
-    if (body_start < n) {
+    if (!imports_only && body_start < n) {
         chunks_out.push_back(SheetChunk{css.substr(body_start), origin});
     }
 }
@@ -820,13 +821,23 @@ StyleResolver DocumentStyles::build_resolver(
         if (tag == "style") {
             if (el.has_attribute("disabled")) return true;
             if (!is_css_type_attr(el.get_attribute("type"))) return true;
-            std::string wrapped_media;
-            if (!media_matches_or_needs_wrapper(el.get_attribute("media"), wrapped_media)) return true;
-
             std::string css_text = el.text_content();
+            const auto* cssom = doc.cssom_sheet(el, css_text);
+            if (cssom && cssom->disabled) return true;
+            const std::string media = cssom && cssom->media_attribute == el.get_attribute("media")
+                ? cssom->media : el.get_attribute("media");
+            std::string wrapped_media;
+            if (!media_matches_or_needs_wrapper(media, wrapped_media)) return true;
             std::unordered_set<std::string> visited;
             const SheetOrigin origin{base_ctx.base_url, base_ctx.document_url, doc_policy, /*is_external=*/false};
             std::vector<SheetChunk> chunks;
+            // This CSSOM currently omits source @imports from its rule list.
+            // Keep their loaded chunks, including their own URL origins.
+            if (cssom) {
+                collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
+                                   origin, doc.character_set(), cache, visited, 0, chunks, true);
+                css_text = cssom->text;
+            }
             collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
                                origin, doc.character_set(), cache, visited, 0, chunks);
             add_chunks(chunks, wrapped_media);

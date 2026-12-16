@@ -6357,6 +6357,10 @@ struct ParsedSheet {
     SelectorNamespaces namespaces;
     /// Bumped by every CSSOM write, so a style object knows to read again.
     uint64_t generation{0};
+    /// The realm holding the element-owned sheet, including when a borrowed
+    /// declaration setter runs in another realm.
+    uint64_t owner_realm_id{0};
+    bool disabled{false};
     /// The number the next rule of this sheet gets.
     uint64_t next_rule_id{1};
     /// The sheet's `media` (Phase 857): the text the sheet's own MediaList
@@ -6399,13 +6403,17 @@ uint64_t style_generation() { return s_style_generation; }
 /// back to CSS so the layout's cascade reads the edit (Phase 457). `realm` is
 /// allowed to be null for a write outside a realm.
 void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet);
+void refresh_element_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet);
 
 void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
     if (sheet) ++sheet->generation;
     ++s_style_generation;
     // An adopted sheet's text is what the layout reads, so a write to it has to
     // be written back. Nothing happens for a sheet no document adopted.
-    if (sheet) refresh_adopted_record(current_realm(), sheet);
+    if (sheet) {
+        refresh_adopted_record(current_realm(), sheet);
+        refresh_element_record(current_realm(), sheet);
+    }
 }
 
 /// The frames of a `@keyframes` block: `0%, 50% { … }` each, until the brace
@@ -6964,9 +6972,9 @@ void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<
 // The CSS Object Model
 // ---------------------------------------------------------------------------
 //
-// A sheet object is made once for a <style> element and lives as long as the
-// element can be read: `style.sheet` is the same object every time, and it is
-// still there once the element has left the tree, as browsers have it.
+// A connected <style> exposes one sheet until the source is replaced or the
+// owner leaves the document. A retained old sheet and its rules remain usable,
+// but no longer affect the newly created sheet.
 //
 // The rules of a live sheet and the rules the cascade applies are one list:
 // a sheet the cascade reads is the same ParsedSheet an `insertRule` writes, so
@@ -7125,6 +7133,7 @@ struct SheetEntry {
     std::string source;
     bool applied{false};
     uint64_t version{0};
+    uint64_t connection_epoch{0};
     /// The element's `media` attribute the sheet's list was last synced from
     /// (Phase 864): an attribute change — a set, a reflected `style.media`
     /// write, a removal — overwrites the list, exactly as jsdom 31 and
@@ -7199,10 +7208,8 @@ bool sheet_is_applied(Element& element) {
     return evaluate_media_query(std::string());
 }
 
-// The sheet one element has at this state of the tree: the one it had before
-// while its text has not changed, and a new one when it has. A sheet a script
-// has written to is not thrown away with its text: an `insertRule` survives
-// the next `getComputedStyle`.
+// The sheet one element has at this state of the tree: unchanged source keeps
+// its CSSOM edits, while replacement source or reconnection gets a new sheet.
 /// The text of the sheet an element owns. A `<style>` owns its text; a
 /// `<link rel="stylesheet">` owns whatever its href points at, which is why a
 /// `<link>` used to contribute nothing here -- it has no text content, so the
@@ -7223,46 +7230,26 @@ std::string sheet_text_of(Element& element) {
 std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
     StylePart& part = realm.part<StylePart>();
     SheetEntry& entry = part.sheet_objects[&element];
+    element.watch_sheet_connection();
+    const std::string text = sheet_text_of(element);
+    // Replacing the owner's source creates a new sheet. A rule retained from
+    // the old one must not write into the replacement (nor be reinserted).
+    if (entry.sheet && (entry.connection_epoch != element.sheet_connection_epoch() || entry.source != text))
+        entry = SheetEntry{};
     if (!entry.sheet) {
+        entry.connection_epoch = element.sheet_connection_epoch();
         entry.sheet = std::make_shared<ParsedSheet>();
+        entry.sheet->owner_realm_id = realm.id;
         entry.owner = shared(element);
         std::size_t at = 0;
-        entry.sheet->namespaces = scan_namespaces(sheet_text_of(element));
-        parse_rules(sheet_text_of(element), at, entry.sheet->rules, false, &entry.sheet->namespaces);
+        entry.sheet->namespaces = scan_namespaces(text);
+        parse_rules(text, at, entry.sheet->rules, false, &entry.sheet->namespaces);
         entry.sheet->number_rules();
-        // The sheet's MediaList starts as the element's `media` attribute
-        // (CSSOM §6.4.1), and from then on it is the list's to write: a
-        // `mediaText` write does not go back to the attribute, and neither
-        // reference reflects the attribute forward after creation either.
         entry.sheet->media_text = element.get_attribute("media");
         entry.media_attr_seen = entry.sheet->media_text;
         entry.applied = sheet_is_applied(element);
         entry.version = Node::tree_version();
-        entry.source = sheet_text_of(element);
-        return entry.sheet;
-    }
-    // The sheet is one object for as long as the element has one: its rules
-    // are the element's text (for a `<link>`, the text it points at), read
-    // again when that changes, and an `insertRule` is a rule of the sheet like
-    // any other.
-    const std::string text = sheet_text_of(element);
-    if (text != entry.source) {
-        std::vector<SheetRulePtr> parsed;
-        std::size_t at = 0;
-        entry.sheet->namespaces = scan_namespaces(text);
-        parse_rules(text, at, parsed, false, &entry.sheet->namespaces);
-        std::vector<SheetRulePtr> kept;
-        for (auto& rule : entry.sheet->rules) {
-            if (!rule || rule->from_text) continue; // it came from the text that has gone
-            kept.push_back(std::move(rule));
-        }
-        entry.sheet->rules = std::move(parsed);
-        entry.sheet->number_rules();
-        // What a script inserted stays, after the rules of the new text, as a
-        // rule inserted at the end would be.
-        for (auto& rule : kept) entry.sheet->rules.push_back(std::move(rule));
         entry.source = text;
-        touch_sheet(entry.sheet);
     }
     return entry.sheet;
 }
@@ -13203,6 +13190,7 @@ void number_inserted_rules(ParsedSheet& sheet, std::vector<SheetRulePtr>& list) 
 
 void SheetState::set_applied(bool value) {
     applied = value;
+    if (sheet) sheet->disabled = !value;
     if (realm) realm->part<StylePart>().set_disabled(sheet.get(), !value);
 }
 
@@ -13363,6 +13351,37 @@ std::string sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& she
     return out;
 }
 
+// Adopted records are consumed by both cascades. The sheet-level enabled
+// flag and media list apply to the record, without changing its CSSOM rules.
+std::string adopted_sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+    if (!sheet || sheet->disabled) return {};
+    std::string text = sheet_css_text(realm, sheet);
+    if (!sheet->media_text.empty()) text = "@media " + sheet->media_text + " {\n" + text + "\n}";
+    return text;
+}
+
+// Keep the layout model in sync without changing the element's DOM text.
+// A realm can hold many sheets, but only element-owned sheets have an entry.
+void refresh_element_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+    Realm* owner = find_realm(sheet->owner_realm_id);
+    if (!owner) return;
+    StylePart* part = owner->find_part<StylePart>();
+    if (!part) return;
+    for (const auto& [element, entry] : part->sheet_objects) {
+        if (entry.sheet != sheet || !entry.owner || !element->is_connected() ||
+            entry.connection_epoch != element->sheet_connection_epoch()) continue;
+        auto document = element->owner_document();
+        if (!document) continue;
+        Document::CssomSheet record;
+        record.source = entry.source;
+        record.media_attribute = entry.media_attr_seen;
+        record.media = sheet->media_text;
+        record.text = sheet_css_text(realm, sheet);
+        record.disabled = part->is_disabled(sheet.get());
+        document->set_cssom_sheet(entry.owner, std::move(record));
+    }
+}
+
 /// Called by every CSSOM write, through `touch_sheet`: an adopted sheet's
 /// record is brought up to date, so the next layout pass reads the rules the
 /// script just wrote. A sheet no document adopted has no record and costs
@@ -13371,7 +13390,7 @@ void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sh
     if (!sheet) return;
     auto found = s_adopted_records.find(sheet.get());
     if (found == s_adopted_records.end() || !found->second) return;
-    found->second->text = sheet_css_text(realm, sheet);
+    found->second->text = adopted_sheet_css_text(realm, sheet);
     ++found->second->generation;
 }
 
@@ -14173,9 +14192,8 @@ void note_style_media_attribute_changed(Realm& realm, Element& element) {
 }
 
 JsValue style_sheet(Realm& realm, Element& element) {
-    // `sheet` is null while the element is not in a document. The sheet object
-    // itself is kept: an element put back gets the same one, and a script that
-    // held it goes on reading it.
+    // `sheet` is null while disconnected. A retained old sheet remains
+    // readable, but reconnection creates a new sheet for the element.
     if (!element.is_connected()) return null();
     return sheet_object(realm, element);
 }
@@ -14223,7 +14241,7 @@ void set_document_adopted_style_sheets(Realm& realm, Document& document, const J
                 record = std::make_shared<Document::AdoptedStyleSheet>();
                 // Written now, so a list adopted without the text having ever
                 // been read still carries the rules it has.
-                record->text = sheet_css_text(realm, state->sheet);
+                record->text = adopted_sheet_css_text(realm, state->sheet);
             }
             s_adopted_sheets[record.get()] = state->sheet;
             next.push_back(record);

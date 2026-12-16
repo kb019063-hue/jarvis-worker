@@ -151,6 +151,15 @@ void Node::set_connected_state_subtree(bool connected) {
         pending.pop_back();
         if (node->m_is_connected == connected) continue;
         node->m_is_connected = connected;
+        // A style element that leaves the document loses its old sheet.
+        // A later insertion must not apply a CSSOM snapshot of that sheet.
+        if (!connected && node->is_element()) {
+            auto& element = static_cast<Element&>(*node);
+            if (element.tag_name() == "style") {
+                element.invalidate_sheet_identity();
+                if (auto doc = element.owner_document()) doc->forget_cssom_sheet(element);
+            }
+        }
 
         for (const auto& child : node->m_children) pending.push_back(child.get());
 
@@ -413,6 +422,19 @@ void Node::remove_event_listener(const std::string& type, const void* key, bool 
 }
 
 void Node::mark_needs_layout() {
+    // A character-data write inside <style> makes a fresh sheet, even when
+    // the new characters happen to equal the old ones. Source-string checks
+    // alone cannot distinguish that from an untouched CSSOM sheet.
+    if (is_text()) {
+        auto p = parent();
+        if (p && p->is_element()) {
+            auto& element = static_cast<Element&>(*p);
+            if (element.tag_name() == "style") {
+                element.invalidate_sheet_identity();
+                if (auto doc = element.owner_document()) doc->forget_cssom_sheet(element);
+            }
+        }
+    }
     m_needs_layout = true;
     auto curr = parent();
     while (curr) {

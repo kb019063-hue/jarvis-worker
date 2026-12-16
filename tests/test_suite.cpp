@@ -18243,7 +18243,8 @@ TEST(cssom_sheets_rules_insert_amounts_and_fonts) {
         ok('and it styles nothing', getComputedStyle(target).color, 'rgb(128, 0, 128)');
         ok('document.styleSheets drops it', document.styleSheets.length, 1);
         document.head.appendChild(made);
-        ok('put back, the same sheet', made.sheet === held, true);
+        // Removing and reinserting a style element creates a new sheet (Chromium 158).
+        ok('put back, a new sheet', made.sheet === held, false);
         ok('and it styles again', getComputedStyle(target).color, 'rgb(0, 255, 0)');
 
         // The text of the element is the sheet's rules: what a script writes to

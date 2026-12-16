@@ -292,7 +292,7 @@ public:
         m_layout_tree_version = 0;
     }
     bool has_layout_updater() const { return static_cast<bool>(m_layout_updater); }
-    void mark_layout_clean() { m_layout_tree_version = tree_version(); }
+    void mark_layout_clean();
     void invalidate_layout() { m_layout_tree_version = 0; }
     /// Runs `m_layout_updater` if attached and the DOM/style tree has mutated
     /// since the last layout pass. No-op on standalone unit-test documents
@@ -300,6 +300,21 @@ public:
     void ensure_layout();
     /// Attaches the default CSS + LayoutTree reflow updater if none is set.
     void install_default_layout_updater();
+
+    // The layout cascade reads CSS text, whereas CSSOM owns parsed rules. A
+    // snapshot is used only while its owner and source still describe the same
+    // sheet; it never changes the element's text or linked resource.
+    struct CssomSheet {
+        std::weak_ptr<Element> owner;
+        std::string source;
+        std::string media_attribute;
+        std::string media;
+        std::string text;
+        bool disabled{false};
+    };
+    void set_cssom_sheet(const std::shared_ptr<Element>& owner, CssomSheet sheet);
+    const CssomSheet* cssom_sheet(const Element& owner, const std::string& source) const;
+    void forget_cssom_sheet(const Element& owner);
 
     // --- Constructable stylesheets ---------------------------------------------
     /// One sheet a script built (`new CSSStyleSheet()`) and the document
@@ -320,6 +335,7 @@ public:
     /// Replaces the adopted list, as `document.adoptedStyleSheets = [...]` does.
     void set_adopted_sheets(std::vector<std::shared_ptr<AdoptedStyleSheet>> sheets) {
         m_adopted_sheets = std::move(sheets);
+        invalidate_layout();
     }
 
     // --- Per-document subresource caches (CSS & images) ------------------------
@@ -393,6 +409,8 @@ private:
     /// types, and text is what an `insertRule`/`replaceSync` can always be
     /// written back to. See `Document::adopted_sheets`.
     std::vector<std::shared_ptr<AdoptedStyleSheet>> m_adopted_sheets;
+    std::vector<uint64_t> m_layout_adopted_generations;
+    std::unordered_map<const Element*, CssomSheet> m_cssom_sheets;
 
     std::unique_ptr<StyleSheetCache> m_stylesheet_cache;
     mutable std::uint64_t m_css_url_origin_nonce{0};

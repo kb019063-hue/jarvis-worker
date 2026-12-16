@@ -70,6 +70,11 @@ public:
     }
 
     const std::string& tag_name() const { return m_tag_name; }
+    // A stylesheet owner gets a fresh sheet after leaving a document. Only
+    // owners whose sheet was exposed need this rare-data counter.
+    uint64_t sheet_connection_epoch() const { return m_rare ? m_rare->sheet_connection_epoch : 0; }
+    void watch_sheet_connection() { (void)rare(); }
+    void invalidate_sheet_identity() { if (m_rare) ++m_rare->sheet_connection_epoch; }
     /// Replaces the name as given. The constructors lower-case an HTML name,
     /// which is what markup means; `createElementNS` keeps the case, and an
     /// HTML element named "DIV" is not a div.
@@ -454,6 +459,7 @@ public:
     /// What almost no element has, kept out of the element itself: a page of
     /// 800,000 elements should not pay for three empty strings each.
     struct Rare {
+        uint64_t sheet_connection_epoch{0};
         std::string is_value;
         std::string prefix;
         std::string other_namespace;

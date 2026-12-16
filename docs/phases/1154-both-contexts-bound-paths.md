@@ -101,8 +101,41 @@ Source `99288e6` passed locally:
 - `make render-conformance`: 77/78 plus 41/41; one recorded RTL-inline failure;
   45016/45016 canvas checks. No floor or expectation was changed.
 
-Focused sanitizer, exclusive fuzz and controlled cost results will be added
-when those checks finish; the PR remains draft/WIP meanwhile.
+### Controlled costs
+
+Run **alone**, pinned to one core, one warmup plus 17 measured rotations of
+main / byte-identical main-copy / candidate (source `99288e6`):
+
+```
+python3 tests/canvas/cost_1154.py --main build/1154/pm/litebird \
+  --candidate build/litebird --repeats 17
+```
+
+| Work | Main median | Main-copy median | Candidate median | Candidate vs main |
+|---|---:|---:|---:|---:|
+| 160000 begin/move/line/close sequences, both interfaces | 0.267431088 s | 0.269438539 s | 0.327461759 s | +22.447% |
+| 16000 closed-rectangle strokes, both interfaces | 0.535421882 s | 0.537553495 s | 0.552472342 s | +3.184% |
+
+The first adds about 0.375 microseconds per sequence (two shared receiver-checked
+boundary calls); the drawing neighbour adds about 1.066 microseconds per
+stroke. Main-copy differs +0.751% / +0.398%. Median RSS is 35208 KiB in all
+six cells; checksums agree (160000 / 16000). These are measured costs, not a
+claim of no overhead. Short batches call `gc()` between them.
+
+### Focused sanitizer and strict rendering
+
+After push `16720a65`, the canonical own-suite command
+`make -j2 asan-suite SUITE=tests/suites/1154-both-contexts-bound-paths.cpp`
+passed, no ASan/UBSan report. The target disables leak detection. No
+sandbox-wide sanitizer suite, `make asan`, `asan-unit` or `make deep` was run.
+
+Strict `make diff-render BEFORE=build/1154/pm/litebird AFTER=build/litebird`
+and the same with `DIFF_RENDER_ARGS='--suite tests/render/body-origin.json'`
+passed: **78 + 41 pages, zero differences, zero errors, tolerance zero**,
+including the recorded browser disagreement rather than hiding it.
+
+Exclusive seven-lane fuzz results will be added when that check finishes;
+the PR remains draft/WIP meanwhile.
 
 ## Still open
 

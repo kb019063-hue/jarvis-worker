@@ -14500,6 +14500,25 @@ void setup_style_sheet(Iface& I) {
     I.alias("removeRule", "deleteRule");
 }
 
+// Does the style layer keep this declaration as a rule's? `CSS.supports(p, v)`
+// is that question and no other (CSS Conditional Rules 3, "Definition of
+// support"): the name as the style object knows it, and the value by the same
+// grammars that decide whether a rule keeps the declaration.
+bool declaration_is_accepted(std::string_view property, std::string_view value) {
+    const std::string name = canonicalize_property_name(std::string(property));
+    if (!is_css_property(name)) return false;
+    Block block;
+    return block.set(name, std::string(value), false, /*inline_mode=*/true);
+}
+
+// Handed to the CSS layer when the program starts, so that a binary which links
+// this layer answers a feature query as the layer does, whichever of `@supports`
+// and `CSS.supports` asks.
+struct DeclarationValidatorInstaller {
+    DeclarationValidatorInstaller() { install_css_declaration_validator(&declaration_is_accepted); }
+};
+const DeclarationValidatorInstaller k_declaration_validator_installer;
+
 JsValue make_style(Realm& realm, Element& element, bool computed, std::string_view pseudo_element = {}) {
     auto state = std::make_shared<StyleState>();
     state->realm = &realm;

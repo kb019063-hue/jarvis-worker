@@ -595,6 +595,7 @@ std::shared_ptr<Node> clone_node(Realm& realm, const Node& node, bool deep, cons
                 element->set_prefix(from.prefix());
                 element->set_other_namespace_uri(from.other_namespace_uri());
                 element->m_attributes = from.m_attributes;
+                element->init_media_attributes();
                 if (const FormControlState* state = from.form_state()) {
                     // What a control holds is cloned with it.
                     FormControlState& made = element->ensure_form_state();

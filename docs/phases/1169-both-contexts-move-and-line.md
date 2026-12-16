@@ -1,0 +1,143 @@
+# Phase 1169: both contexts move and line
+
+## What was wrong
+
+HTML and offscreen 2D contexts had captured own `moveTo` and `lineTo`
+closures, absent from their prototypes. Borrowing used the original context,
+unbranded receivers were accepted, missing arguments were ignored, and numeric
+conversion did not run JavaScript ToNumber in WebIDL order. This is only the
+coordinate-operation slice of ROADMAP Wave 1 Canvas 2D completion and the
+canvas-interface parent task; the parent is not closed.
+
+## What changed
+
+`src/js/DomHtmlBindings.cpp` installs shared length-two nonconstructible
+operations on both realm-local prototypes. Each validates actual native context
+plus the interface's owner slot before requiring arguments or converting them.
+Then x and y are converted in order using `to_double`/ToNumber, and the existing
+native move or line method is called. Extra arguments are ignored.
+
+CanvasPath uses **unrestricted double**, not finite double: non-finite x does
+not skip y's conversion, and the unchanged native implementation ignores a
+non-finite pair. Numeric narrowing remains the existing float representation.
+Authored conversion may change path/transform/state before the native call.
+Only the two legacy closures are removed from DOM contexts; renderer code,
+standalone bridge, geometry, precision and other operations are untouched.
+
+## Verification
+
+Baseline `b6d455b560e6eb877fafd9a8a6ba0a1815006e8a`, source `68fd1d6`,
+Chromium 158 through the repository's `tools/watch/chrome.sh`.
+
+```
+make -j2 all
+make -j2 suite SUITE=tests/suites/1169-both-contexts-move-and-line.cpp
+PYTHONPATH=build/python python3 tests/canvas/check_1169.py \
+  --main build/1169/pm/litebird --candidate build/litebird
+```
+
+Retain main's binary before changing source as `build/1169/pm/litebird`.
+The own suite fails on main at its first shared-operation assertion, passes
+with the source. It checks identity/descriptors/construction, forged/inheriting/
+cross-interface receivers, receiver-before-arity-before-conversion, ignored
+extras, left-to-right conversion even with non-finites, thrown object identity,
+number hints and valueOf/toString fallback, prototype mutation/deletion,
+borrowing, path mutation during conversion, native stroke/transform behavior,
+cross-realm/retained-receiver calls, GC reclamation, documentless offscreen,
+and **completed classic and module worker messages**, errors and termination.
+
+### Browser trials
+
+The own page has **269 readings, 156 mended, zero LOST, zero remaining
+wrong**. It includes 88 numeric vectors across two methods/two interfaces;
+80 are unchanged primitive-coordinate controls. The eight `undefined` and
+numeric-array vectors improve through IDL conversion. Twelve further native
+subpath/save/transform/closure/pixel state readings are unchanged: **92
+unchanged native numeric/state controls** in total. Non-finite admission and
+float storage are retained; no geometry/precision repair is claimed.
+
+All six historical answer maps are byte-for-byte unchanged from main: boundary
+143, dash143, measurement151, TextMetrics634 (including360 metric numbers),
+gradient929 and pattern110 readings. Their existing browser disagreements
+remain, respectively,0/3/2/184/0/0; nothing is lost on those pages.
+
+All seven actual PNGs agree with Chromium in480000/480000pixels. The own
+coordinate PNG mends32000pixels with0LOST, keeping its320×20 native path/stroke
+band byte-identical to main; all six historical PNGs are byte-identical to
+main and exact against Chromium. Offscreen pixels use `getImageData` and
+`putImageData`, not the separate unsupported `drawImage(OffscreenCanvas)` door.
+
+### Controlled costs
+
+Run alone, pinned to one core, one warmup plus17 measured rotations of main,
+byte-identical main-copy and candidate (source `68fd1d6`):
+
+```
+python3 tests/canvas/cost_1169.py --main build/1169/pm/litebird \
+  --candidate build/litebird --repeats 17
+```
+
+| Work | Main median | Main-copy median | Candidate median | Candidate vs main |
+|---|---:|---:|---:|---:|
+|160000 numeric move/line pairs, both interfaces|0.265443454s|0.260900888s|0.306779989s|+15.573%|
+|16000 native closed-rectangle strokes, both interfaces|0.567169250s|0.575027894s|0.577780707s|+1.871%|
+
+Main-copy differs -1.711%/+1.386%. The coordinate pair adds about0.258us per
+pair (two receiver-checked and converted calls); stroke about0.663us each.
+Median RSS35308KiB in all six cells, checksums160000/16000agree. These are
+measured costs, not a claim of zero overhead. Short batches call `gc()`.
+
+Focused sanitizer, strict whole-render comparisons and exclusive fuzz are
+pending; the PR remains draft/WIP during that work.
+
+### Normal regression gates
+
+Source `68fd1d6` passed locally:
+
+- `make -j2 test`:1055 engine suites plus114 cross-origin checks, zero failures.
+- HTML1973/1973, JavaScript1154/1158 plus90/90 probes, DOM678/678 plus68/68
+  probes, URL1188/1188, XML1718/1718; no crash or timeout.
+- `make wpt`:9570/9824,254 listed failures,zero unlisted.
+- `make diff-trees`:four1500-page lanes,zero corrected-parse5 differences.
+- `PYTHONPATH=build/python make diff-xml`:4000 differentials,zero DIFFER;
+  3000 unchanged round trips.
+- `make render-conformance`:77/78 plus41/41,one recorded RTL-inline failure,
+  45016/45016 canvas checks. No floor/expectation changed.
+
+### Removed-frame control — classification required before landing
+
+`tests/canvas/1169-removed-frame.js`, with the ordinary coordinate HTML, gives
+**17 readings, 7 mended, 3 LOST**. No row is excluded or called standard-leading.
+Saved unaffected `rect`, `bezierCurveTo` and `isPointInStroke` read native path
+state after removal, rather than counting a void return as success.
+
+| Reading | Chromium | Main | Candidate |
+|---|---|---|---|
+| offscreen saved move path | true | true | false |
+| offscreen saved line path | true | true | false |
+| HTML live-local move/line path | false | false | true |
+| saved measureText type, both interfaces (control) | object | undefined | undefined |
+| HTML saved move path (control) | false | true | false |
+| HTML saved line path (control) | false | true | false |
+
+The first two losses reach the unchanged shared `make_function` dead-realm
+operation guard, demonstrated by the already-shared `measureText` on main.
+Task 1111 records the realm-shutdown root. The third loss is **different**:
+live-local operations now reach retained native HTML drawing state through a
+new door, where Chromium no longer records the path after frame removal.
+The saved own HTML move/line probes show this fault on unchanged main, too.
+The two saved-result void readings still agree: checking only those would
+hide the failure. Offscreen's live-local path mends; all four live-local
+operation result readings mend the previously absent prototype doors.
+
+**Lander must classify both mechanisms and record the cases in the appropriate
+row(s), or return this PR, before landing.** Previous Phase 1139/1154
+classifications are evidence, not permission for this head. No guard bypass,
+renderer/state workaround or change to frame teardown is added.
+
+## Still open
+
+The canvas-interface parent remains open, including all other context/Path2D/
+worker members and supported-source gaps. Native path geometry, coordinate
+precision, other operations, state mirrors, save/restore/reset, and frame
+lifetime/retained-context faults remain unchanged. This is no wider path fix.

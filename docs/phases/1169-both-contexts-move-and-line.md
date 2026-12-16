@@ -87,8 +87,15 @@ pair (two receiver-checked and converted calls); stroke about0.663us each.
 Median RSS35308KiB in all six cells, checksums160000/16000agree. These are
 measured costs, not a claim of zero overhead. Short batches call `gc()`.
 
-Focused sanitizer, strict whole-render comparisons and exclusive fuzz are
-pending; the PR remains draft/WIP during that work.
+### Focused sanitizer
+
+After push `1352675`, the canonical command
+`make -j2 asan-suite SUITE=tests/suites/1169-both-contexts-move-and-line.cpp`
+passed, no ASan/UBSan report. The target disables leak detection. No
+sandbox-wide sanitizer suite, `make asan`, `asan-unit` or `make deep` was run.
+
+Strict whole-render comparisons and exclusive fuzz are pending; the PR
+remains draft/WIP during that work.
 
 ### Normal regression gates
 

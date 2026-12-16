@@ -483,7 +483,8 @@ struct SelectorParser {
             {"enabled", Pseudo::Enabled}, {"required", Pseudo::Required}, {"optional", Pseudo::Optional},
             {"read-only", Pseudo::ReadOnly}, {"read-write", Pseudo::ReadWrite},
             {"placeholder-shown", Pseudo::PlaceholderShown}, {"valid", Pseudo::Valid}, {"invalid", Pseudo::Invalid},
-            {"link", Pseudo::Link}, {"any-link", Pseudo::Link}, {"hover", Pseudo::Hover}, {"active", Pseudo::Active},
+            {"link", Pseudo::Link}, {"any-link", Pseudo::Link}, {"-webkit-any-link", Pseudo::Link},
+            {"hover", Pseudo::Hover}, {"active", Pseudo::Active},
             {"focus", Pseudo::Focus}, {"focus-visible", Pseudo::Focus}, {"focus-within", Pseudo::FocusWithin},
             {"target", Pseudo::Target}, {"defined", Pseudo::Defined},
             // `:host`: the shadow host, from its own tree (CSS Scoping 1
@@ -495,8 +496,14 @@ struct SelectorParser {
             {"host", Pseudo::Host},
             // States nothing is in here, and the old one-colon pseudo-elements.
             {"visited", Pseudo::Never}, {"indeterminate", Pseudo::Never}, {"default", Pseudo::Never},
-            {"in-range", Pseudo::Never}, {"out-of-range", Pseudo::Never}, {"autofill", Pseudo::Never},
-            {"fullscreen", Pseudo::Never}, {"modal", Pseudo::Modal}, {"popover-open", Pseudo::Never},
+            {"in-range", Pseudo::Never}, {"out-of-range", Pseudo::Never},
+            {"autofill", Pseudo::Never}, {"-webkit-autofill", Pseudo::Never},
+            {"fullscreen", Pseudo::Never}, {"modal", Pseudo::Modal}, {"open", Pseudo::Open},
+            {"popover-open", Pseudo::Never}, {"picture-in-picture", Pseudo::Never},
+            {"playing", Pseudo::Playing}, {"paused", Pseudo::Paused}, {"muted", Pseudo::Muted},
+            {"seeking", Pseudo::Never}, {"stalled", Pseudo::Never}, {"buffering", Pseudo::Never},
+            {"volume-locked", Pseudo::Never}, {"future", Pseudo::Never}, {"past", Pseudo::Never},
+            {"current", Pseudo::Never}, {"active-view-transition", Pseudo::Never},
             {"user-valid", Pseudo::Never}, {"user-invalid", Pseudo::Never}, {"target-within", Pseudo::Never},
             {"before", Pseudo::Never}, {"after", Pseudo::Never}, {"first-line", Pseudo::Never},
             {"first-letter", Pseudo::Never},
@@ -1279,8 +1286,16 @@ struct SelectorMatcher {
             case Pseudo::Valid: return forms::validity_for_selector(element) == 1;
             case Pseudo::Invalid: return forms::validity_for_selector(element) == 2;
             case Pseudo::Link:
-                return !element.is_foreign() && (element.tag_name() == "a" || element.tag_name() == "area") &&
-                       element.has_attribute("href");
+                if (element.element_namespace() == ElementNamespace::HTML) {
+                    return (element.tag_name() == "a" || element.tag_name() == "area") &&
+                           element.find_attribute_ns("", "href") != nullptr;
+                }
+                if (element.element_namespace() == ElementNamespace::SVG) {
+                    return element.tag_name() == "a" &&
+                           (element.find_attribute_ns("", "href") != nullptr ||
+                            element.find_attribute_ns("http://www.w3.org/1999/xlink", "href") != nullptr);
+                }
+                return false;
             case Pseudo::Hover: return element.is_hovered();
             case Pseudo::Active: return element.is_active();
             case Pseudo::Focus: {
@@ -1314,6 +1329,22 @@ struct SelectorMatcher {
                 auto document = element.owner_document();
                 return document && document->modal_dialog().get() == &element;
             }
+            case Pseudo::Open:
+                return !element.is_foreign() &&
+                       (element.tag_name() == "details" || element.tag_name() == "dialog") &&
+                       element.find_attribute_ns("", "open") != nullptr;
+            case Pseudo::Playing:
+                return !element.is_foreign() &&
+                       (element.tag_name() == "video" || element.tag_name() == "audio") &&
+                       !element.is_media_paused();
+            case Pseudo::Paused:
+                return !element.is_foreign() &&
+                       (element.tag_name() == "video" || element.tag_name() == "audio") &&
+                       element.is_media_paused();
+            case Pseudo::Muted:
+                return !element.is_foreign() &&
+                       (element.tag_name() == "video" || element.tag_name() == "audio") &&
+                       element.is_media_muted();
             case Pseudo::Lang: {
                 // Selectors 4: the element's content language — the nearest
                 // `lang` (an HTML document) or `xml:lang` (an XML document) on

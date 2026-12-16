@@ -373,6 +373,34 @@ public:
         m_dialog_previous_focus = std::move(element);
     }
 
+    /// Playback and mute flags for `<video>` and `<audio>` (HTML §4.8.11),
+    /// kept on the element so `:playing`, `:paused` and `:muted` read the
+    /// same live state as `element.paused` and `element.muted`.
+    bool is_media_paused() const { return m_media_paused; }
+    void set_media_paused(bool value) {
+        if (m_media_paused == value) return;
+        m_media_paused = value;
+        mark_needs_layout();
+        bump_tree_version();
+    }
+
+    bool is_media_muted() const { return m_media_muted; }
+    void set_media_muted(bool value) {
+        if (m_media_muted == value) return;
+        m_media_muted = value;
+        mark_needs_layout();
+        bump_tree_version();
+    }
+
+    /// HTML §4.8.11.4: a media element created with a `muted` attribute
+    /// starts with its live `muted` state true.
+    void init_media_attributes() {
+        if (!is_foreign() && (m_tag_name == "video" || m_tag_name == "audio") &&
+            find_attribute_ns("", "muted") != nullptr) {
+            m_media_muted = true;
+        }
+    }
+
     /// With script bindings attached this is `element.click()`: the listeners
     /// run and then what the click does (a checkbox toggles, a submit button
     /// submits). Without them: one click event.
@@ -498,6 +526,8 @@ public:
     std::shared_ptr<Element> m_dialog_previous_focus;
     bool m_has_layout_box{false};
     bool m_layout_from_fragments{false};
+    bool m_media_paused{true};
+    bool m_media_muted{false};
 };
 
 } // namespace litebird

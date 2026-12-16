@@ -260,6 +260,61 @@ inline std::string css_decode_escapes(std::string_view text) {
     return out;
 }
 
+// The same decode, with a `url()` function's body left as written: the
+// escapes there are part of the address and decide where it ends, and
+// decoding them first would turn `url(x\).png)` into `url(x).png)` and
+// lose the `)` that the backslash quoted (task 847). Both references keep
+// the address whole and read it as `url("x).png")`.
+inline std::string css_decode_escapes_outside_urls(std::string_view text) {
+    const auto is_url_at = [&](std::size_t p) {
+        return p + 4 <= text.size() && (p == 0 || !css_is_ident_char(text[p - 1])) &&
+               (text[p] | 0x20) == 'u' && (text[p + 1] | 0x20) == 'r' &&
+               (text[p + 2] | 0x20) == 'l' && text[p + 3] == '(';
+    };
+    std::string out;
+    std::size_t run = 0;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        if (!is_url_at(i)) {
+            ++i;
+            continue;
+        }
+        out.append(css_decode_escapes(text.substr(run, i - run)));
+        out.append(text.substr(i, 4));
+        i += 4;
+        if (i < text.size() && (text[i] == '"' || text[i] == '\'')) {
+            const char quote = text[i];
+            out += text[i++];
+            while (i < text.size()) {
+                const char c = text[i++];
+                out += c;
+                if (c == '\\' && i < text.size()) {
+                    out += text[i++];
+                    continue;
+                }
+                if (c == quote) break;
+            }
+            if (i < text.size() && text[i] == ')') out += text[i++];
+        } else {
+            while (i < text.size()) {
+                const char c = text[i];
+                if (c == '\\' && i + 1 < text.size()) {
+                    out += c;
+                    out += text[i + 1];
+                    i += 2;
+                    continue;
+                }
+                out += c;
+                ++i;
+                if (c == ')') break;
+            }
+        }
+        run = i;
+    }
+    out.append(css_decode_escapes(text.substr(run)));
+    return out;
+}
+
 // These declaration grammars cannot take an unescaped backslash delimiter
 // before a newline. Strings can contain line continuations and a var() or
 // env() fallback keeps a token stream for later substitution, so neither is

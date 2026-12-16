@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <cstdint>
 #include "litebird/dom/Node.hpp"
 #include "litebird/css/StyleResolver.hpp"
 #include "litebird/layout/Dimensions.hpp"
@@ -73,6 +74,19 @@ struct InlineFragment {
     bool is_space{false};
     bool preserve_space{false};     // Preserved whitespace or inline margin/padding advance (not stripped)
     bool is_rtl_visual{false};      // True when `apply_bidi_to_line` rewrote an odd-level run visually
+    /// Inherited script context propagated from the enclosing inline formatting
+    /// context (`0` = none, `kDfltScriptTag` = `DFLT`, or an OpenType script tag).
+    uint32_t script_context{0};
+};
+
+/// Where one of a rewritten line's pieces came from, in the line's visual
+/// order: the source fragment's text in logical order, the source
+/// fragment's index, and where the piece sits in that text, in code points.
+struct FragmentSource {
+    std::string text;
+    uint32_t source_fragment{0};
+    uint32_t logical_first{0};
+    uint32_t logical_last{0};
 };
 
 struct LineBox {
@@ -81,6 +95,10 @@ struct LineBox {
     float left_intrusion{0.0f};           // Space taken by floats on this line
     float right_intrusion{0.0f};
     std::vector<InlineFragment> fragments; // Inline fragments forming this line
+    // Parallel to `fragments` when `apply_bidi_to_line` rewrote the line
+    // into visual order, empty otherwise: a reader maps a visual piece
+    // back onto the node's own units through it.
+    std::vector<FragmentSource> sources;
 };
 
 class LayoutBox : public std::enable_shared_from_this<LayoutBox> {
@@ -303,7 +321,7 @@ private:
     /// Lays a floated child out with a shrink-to-fit width.
     void layout_float(float containing_width);
     /// Largest unbreakable inline content width, used as a table column floor.
-    static float min_content_width(const LayoutBox& box, float fallback);
+    static float min_content_width(const LayoutBox& box, float fallback, bool ignore_width = false);
     /// Unwrapped preferred width, used by fit-content and shrink-to-fit sizing.
     static float max_content_width(const LayoutBox& box, float fallback);
     void layout_flex(float containing_width);

@@ -3157,56 +3157,15 @@ JsValue JsInterpreter::eval_super_call(const SuperCallExpr* expr, const EnvPtr& 
 
 namespace {
 
-/// The tag V8 prints for a value inside `[object ...]` in a refused `delete`:
-/// the three kinds a browser shows by tag — an array, a Date, a RegExp — and
-/// the wrapper objects. Empty for everything else, which prints by class name.
-std::string printed_tag(const JsValue& value) {
-    const JsObject* cell = value.property_cell();
-    if (!cell) return {};
-    switch (cell->klass) {
-        case ObjectClass::Array: return "Array";
-        case ObjectClass::Date: return "Date";
-        case ObjectClass::RegExp: return "RegExp";
-        case ObjectClass::String: return "String";
-        case ObjectClass::Number: return "Number";
-        case ObjectClass::Boolean: return "Boolean";
-        case ObjectClass::Symbol: return "Symbol";
-        default: return {};
-    }
-}
-
-/// V8's words for a refused `delete`, which is what the corpus records: a
-/// function and an Error print as themselves, an array, a Date, a RegExp and
-/// the wrappers by their tag, and every other object as `#<Constructor>`.
+/// V8's words for a refused `delete`: `Cannot delete property 'x' of …`,
+/// where the object is named by the same rule every other refusal sentence
+/// uses — `#<Object>`, `[object Array]`, `[object String]`, a function's own
+/// source (finding 1073, extended in 1094). This used to be a second, older
+/// implementation of the naming rule, written for `delete` alone; the two
+/// disagreed the moment a primitive string was refused, which is how a third
+/// one came to be written here instead of a fourth.
 std::string delete_refusal_message(const JsValue& base, const std::string& key) {
-    std::string described;
-    const JsObject* cell = base.property_cell();
-    const bool is_error = cell && cell->klass == ObjectClass::Error;
-    if (base.is_function() || is_error) {
-        described = base.to_string();
-    } else {
-        const std::string tag = printed_tag(base);
-        if (!tag.empty()) {
-            described = "[object " + tag + "]";
-        } else if (!base.prototype_object()) {
-            // An object with no prototype prints by tag: there is no
-            // `Object.prototype` to give it a class name.
-            described = "[object Object]";
-        } else {
-            // The name of the class, read off the prototype's own `constructor`
-            // without running a getter or anything a script could observe.
-            std::string name = "Object";
-            if (const JsObject* proto = base.prototype_object()) {
-                auto it = proto->properties.find("constructor");
-                if (it != proto->properties.end() && !(it->flags & PropertyMap::Accessor) && it->second.is_function()) {
-                    JsValue declared = it->second.get_property("name");
-                    if (declared.type == JsType::String && declared.string_val.length()) name = declared.string_val.str();
-                }
-            }
-            described = "#<" + name + ">";
-        }
-    }
-    return "Cannot delete property '" + key + "' of " + described;
+    return "Cannot delete property '" + key + "' of " + base.describe_for_refusal();
 }
 
 /// ECMA-262 §9.1.1.2.1 Object Environment Record HasBinding(N) with

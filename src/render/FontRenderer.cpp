@@ -544,11 +544,15 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     if (m_data.size() < 32) return false;
 
     const uint32_t sfnt = read_u32_be(m_data, 0);
-    // TrueType outlines, or CFF outlines in an OTTO container.
+    // TrueType outlines, or CFF outlines in an OTTO container -- a `CFF `
+    // table for CFF 1, a `CFF2` table for the variable format (Phase 1097).
     uint32_t cff_off = 0, cff_len = 0;
     const bool has_cff = find_table("CFF ", cff_off, cff_len);
+    uint32_t cff2_off = 0, cff2_len = 0;
+    const bool has_cff2 = find_table("CFF2", cff2_off, cff2_len);
+    if (has_cff && has_cff2) return false; // one outline format or the other
     if (sfnt == 0x4F54544Fu) {
-        if (!has_cff) return false; // an OTTO container that names no CFF table
+        if (!has_cff && !has_cff2) return false; // an OTTO container that names no CFF table
     } else if (sfnt != 0x00010000u && sfnt != 0x74727565u) {
         return false;
     }
@@ -563,7 +567,7 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     if (!find_table("maxp", maxp_off, maxp_len) || maxp_len < 6) return false;
     if (!find_table("hmtx", hmtx_off, hmtx_len)) return false;
     if (!find_table("cmap", cmap_off, cmap_len) || cmap_len < 4) return false;
-    if (has_cff) {
+    if (has_cff || has_cff2) {
         // CFF outlines: no glyf or loca, and the face loader below refuses
         // the container if the CFF table does not parse against its bounds.
         m_loca_offset = 0;
@@ -671,8 +675,11 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     }
 
     // CFF outlines: parse the table once, against its own bounds, now that
-    // numGlyphs is known (the CharStrings count must equal it).
+    // numGlyphs is known (the CharStrings count must equal it). A CFF2
+    // table parses as its own format, sharing the interpreter and the
+    // run-to-end probe.
     if (has_cff && !parse_cff(cff_off, cff_len)) return false;
+    if (has_cff2 && !parse_cff2(cff2_off, cff2_len)) return false;
 
     // Select Unicode cmap subtable (prefer format 12 full Unicode, else format 4 BMP).
     const uint16_t num_cmap_tables = read_u16_be(m_data, cmap_off + 2);
@@ -1364,7 +1371,8 @@ uint32_t classify_codepoint_script(uint32_t cp) {
     return kTagCommon;
 }
 
-std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps) {
+std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps,
+                                                uint32_t script_context = 0u) {
     const std::size_t n = cps.size();
     std::vector<uint32_t> out(n, kTagLatn);
     if (n == 0) return out;
@@ -1372,15 +1380,27 @@ std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps
     for (std::size_t i = 0; i < n; ++i) {
         out[i] = classify_codepoint_script(cps[i]);
     }
-    // Attach Inherited (combining marks, ZWJ/ZWNJ) to preceding strong/common script.
+    // Attach Inherited (combining marks, ZWJ/ZWNJ, CGJ, variation selectors)
+    // to the active strong script, skipping Common spans (spaces, digits,
+    // punctuation, U+FFFC) and honoring caller script context before looking
+    // forward to the first strong script in this run.
+    uint32_t active_strong =
+        (script_context != kTagCommon && script_context != kTagInherited &&
+         script_context != kTagZzzz) ? script_context : 0u;
     for (std::size_t i = 0; i < n; ++i) {
         if (out[i] == kTagInherited) {
-            if (i > 0) out[i] = out[i - 1];
-            else {
+            if (active_strong != 0u) {
+                out[i] = active_strong;
+            } else {
                 std::size_t k = i + 1;
-                while (k < n && out[k] == kTagInherited) ++k;
+                while (k < n && (out[k] == kTagInherited || out[k] == kTagCommon ||
+                                 out[k] == kTagZzzz)) {
+                    ++k;
+                }
                 out[i] = (k < n) ? out[k] : kTagLatn;
             }
+        } else if (out[i] != kTagCommon && out[i] != kTagZzzz) {
+            active_strong = out[i];
         }
     }
     // Resolve Common spans: spaces/punctuation bounded by identical strong scripts
@@ -3506,7 +3526,7 @@ bool TrueTypeFont::apply_gpos_lookup_at(uint16_t lookup_index,
 
 std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     const std::vector<uint32_t>& original, bool kerning, bool visual_rtl,
-    uint8_t ligature_flags) const {
+    uint8_t ligature_flags, std::span<const uint32_t> pre_itemized_scripts) const {
     std::vector<PositionedGlyph> result;
     if (!m_loaded || original.empty()) return result;
 
@@ -3827,7 +3847,14 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         return false;
     };
 
-    const auto original_scripts = itemize_codepoint_scripts(original);
+    const std::vector<uint32_t> computed_scripts =
+        (pre_itemized_scripts.size() == original.size())
+            ? std::vector<uint32_t>{}
+            : itemize_codepoint_scripts(original);
+    const std::span<const uint32_t> original_scripts =
+        (pre_itemized_scripts.size() == original.size())
+            ? pre_itemized_scripts
+            : std::span<const uint32_t>(computed_scripts);
 
     // HarfBuzz `hb_set_unicode_props` + `hb_form_clusters`
     // (`HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES`, `hb-ot-shape.cc:295-408`):
@@ -5180,6 +5207,416 @@ bool TrueTypeFont::read_cff_index(uint32_t pos, uint32_t limit, CffIndex& out) c
     return true;
 }
 
+bool TrueTypeFont::read_cff_index2(uint32_t pos, uint32_t limit, CffIndex& out) const {
+    out.count = 0;
+    out.offsets.clear();
+    if (pos + 4 > limit) return false;
+    const uint32_t count = read_u32_be(m_data, pos);
+    out.count = count;
+    if (count == 0) {
+        // An empty INDEX: no offSize, no offsets, nothing follows.
+        out.offsets.assign({pos + 4, pos + 4});
+        return true;
+    }
+    if (pos + 5 > limit) return false;
+    const uint32_t off_size = m_data[pos + 4];
+    if (off_size < 1 || off_size > 4) return false;
+    const std::size_t offsets_pos = pos + 5u;
+    // count+1 offsets of off_size bytes each, guarded against the 32-bit
+    // count wrapping the size arithmetic.
+    if (count > (limit - offsets_pos) / off_size) return false;
+    const std::size_t offsets_bytes = (static_cast<std::size_t>(count) + 1u) * off_size;
+    if (offsets_pos + offsets_bytes > limit) return false;
+    const std::size_t data = offsets_pos + offsets_bytes;
+    uint32_t previous = 0;
+    for (uint32_t i = 0; i <= count; ++i) {
+        uint32_t raw = 0;
+        for (uint32_t k = 0; k < off_size; ++k) {
+            raw = (raw << 8) | m_data[offsets_pos + static_cast<std::size_t>(i) * off_size + k];
+        }
+        if (raw < 1 || previous > raw) return false; // 1-based, non-decreasing
+        previous = raw;
+        // offsets are 1-based into the data that follows them
+        if (data - 1 + raw > limit) return false;
+        out.offsets.push_back(static_cast<uint32_t>(data - 1 + raw));
+    }
+    return true;
+}
+
+bool TrueTypeFont::cff2_parse_variation_store(uint32_t pos, uint32_t limit) {
+    m_cff_region_counts.clear();
+    if (pos + 2 > limit) return false;
+    // The store opens with the byte count of everything after it; 0 is an
+    // empty store, which leaves no regions for any blend to name (a
+    // charstring that blends or switches vsindex then refuses the face).
+    const uint32_t length = read_u16_be(m_data, pos);
+    if (length == 0) return true;
+    if (static_cast<std::size_t>(pos) + 2u + length > limit) return false;
+    const std::size_t base = static_cast<std::size_t>(pos) + 2u;
+    const std::size_t end = base + length;
+    if (base + 8 > end) return false;
+    const uint16_t format = read_u16_be(m_data, base);
+    if (format != 1) return false;
+    const uint32_t region_list_rel = read_u32_be(m_data, base + 2);
+    const uint16_t item_count = read_u16_be(m_data, base + 6);
+    // The region list comes after the header and every item offset.
+    if (region_list_rel < 8u + 4u * static_cast<uint32_t>(item_count) ||
+        region_list_rel > length) {
+        return false;
+    }
+    const std::size_t region_list = base + region_list_rel;
+    if (region_list + 4 > end) return false;
+    const uint16_t axis_count = read_u16_be(m_data, region_list);
+    const uint16_t region_count = read_u16_be(m_data, region_list + 2);
+    // Each region is one F2Dot14 triple per axis. The axis count a real
+    // sanitizer ties to the fvar table; this outline path has no fvar
+    // reader, so only the arithmetic the blend arity needs is checked.
+    if (region_count != 0 &&
+        region_list + 4u + static_cast<std::size_t>(region_count) * axis_count * 6u > end) {
+        return false;
+    }
+    std::size_t region_at = region_list + 4u;
+    for (uint16_t r = 0; r < region_count; ++r) {
+        for (uint16_t a = 0; a < axis_count; ++a) {
+            const int16_t start = static_cast<int16_t>(read_u16_be(m_data, region_at));
+            const int16_t peak = static_cast<int16_t>(read_u16_be(m_data, region_at + 2));
+            const int16_t stop = static_cast<int16_t>(read_u16_be(m_data, region_at + 4));
+            region_at += 6;
+            if (start > peak || peak > stop) return false;
+            if (start < -16384 || stop > 16384) return false;
+            if ((peak < 0 && stop > 0) || (peak > 0 && start < 0)) return false;
+        }
+    }
+    // One ItemVariationData per item, each contributing its region index
+    // count -- the table the charstring vsindex indexes.
+    for (uint16_t i = 0; i < item_count; ++i) {
+        const uint32_t item_rel = read_u32_be(m_data, base + 8u + 4u * static_cast<uint32_t>(i));
+        if (item_rel >= length) return false;
+        const std::size_t item = base + item_rel;
+        if (item + 6 > end) return false;
+        const uint16_t deltas = read_u16_be(m_data, item);
+        const uint16_t word_raw = read_u16_be(m_data, item + 2);
+        const uint16_t item_regions = read_u16_be(m_data, item + 4);
+        const std::size_t value_size = (word_raw & 0x8000u) ? 2u : 1u;
+        const uint16_t word_count = word_raw & 0x7FFFu;
+        if (word_count > item_regions) return false;
+        if (item + 6u + 2u * static_cast<std::size_t>(item_regions) > end) return false;
+        for (uint16_t r = 0; r < item_regions; ++r) {
+            if (read_u16_be(m_data, item + 6u + 2u * r) >= region_count) return false;
+        }
+        const std::size_t delta_set_size =
+            value_size * (static_cast<std::size_t>(word_count) + item_regions);
+        if (delta_set_size != 0 &&
+            static_cast<std::size_t>(deltas) > (end - (item + 6u + 2u * item_regions)) / delta_set_size) {
+            return false;
+        }
+        m_cff_region_counts.push_back(item_regions);
+    }
+    return true;
+}
+
+bool TrueTypeFont::parse_cff2(uint32_t offset, uint32_t length) {
+    m_cff_loaded = false;
+    m_cff2 = true;
+    m_cff_charstrings = CffIndex{};
+    m_cff_gsubrs = CffIndex{};
+    m_cff_lsubrs = CffIndex{};
+    m_cff_fds.clear();
+    m_cff_fdselect.clear();
+    m_cff_region_counts.clear();
+    m_cff_cid = false;
+    const std::size_t end = static_cast<std::size_t>(offset) + length;
+    if (length < 5 || end > m_data.size()) return false;
+    // Header: major 2, minor 0, hdrSize, then the Top DICT length as a
+    // 16-bit field -- the Top DICT is one DICT, not an INDEX.
+    if (m_data[offset] != 2 || m_data[offset + 1] != 0) return false;
+    const std::size_t header_size = m_data[offset + 2];
+    const uint16_t top_dict_len = read_u16_be(m_data, offset + 3);
+    if (header_size < 5 || header_size >= length) return false;
+    if (top_dict_len == 0 ||
+        static_cast<std::size_t>(header_size) + top_dict_len > length) {
+        return false;
+    }
+
+    // The Top DICT: the only operators a CFF2 face may carry are the ones
+    // the outlines need -- FontMatrix, CharStrings, FDArray, FDSelect and
+    // vstore (TN 5177; the sanitizer refuses any other). Operands cap at 48
+    // like the CFF 1 DICTs.
+    double stack[48];
+    int sp = 0;
+    bool have_charstrings = false, have_fdarray = false, have_fdselect = false;
+    uint32_t charstrings_off = 0, fdarray_off = 0, fdselect_off = 0, vstore_off = 0;
+    double matrix[6] = {0.001, 0.0, 0.0, 0.001, 0.0, 0.0}; // the default FontMatrix
+    std::size_t pc = offset + header_size;
+    const std::size_t top_end = pc + top_dict_len;
+    while (pc < top_end) {
+        double value = 0.0;
+        if (cff_dict_operand(m_data, pc, top_end, value)) {
+            if (sp >= 48) return false;
+            stack[sp++] = value;
+            continue;
+        }
+        if (pc >= top_end) return false;
+        const uint8_t b0 = m_data[pc++];
+        int op = b0;
+        if (b0 == 12) {
+            if (pc >= top_end) return false;
+            op = 1200 + m_data[pc++];
+        }
+        switch (op) {
+            case 17: // CharStrings
+                if (sp < 1) return false;
+                charstrings_off = static_cast<uint32_t>(stack[sp - 1]);
+                have_charstrings = true;
+                sp = 0;
+                break;
+            case 1236: // FDArray
+                if (sp < 1) return false;
+                fdarray_off = static_cast<uint32_t>(stack[sp - 1]);
+                have_fdarray = true;
+                sp = 0;
+                break;
+            case 1237: // FDSelect
+                if (sp < 1) return false;
+                fdselect_off = static_cast<uint32_t>(stack[sp - 1]);
+                have_fdselect = true;
+                sp = 0;
+                break;
+            case 24: // vstore
+                if (sp < 1) return false;
+                vstore_off = static_cast<uint32_t>(stack[sp - 1]);
+                sp = 0;
+                break;
+            case 1207: // FontMatrix
+                if (sp < 6) return false;
+                for (int i = 0; i < 6; ++i) matrix[i] = stack[sp - 6 + i];
+                sp = 0;
+                break;
+            default:
+                // A CFF2 Top DICT carries nothing else: FontBBox, charset,
+                // Encoding, Private and the CID keys all refuse the face,
+                // as the sanitizer's operator whitelist does.
+                return false;
+        }
+    }
+    if (!have_charstrings || !have_fdarray) return false;
+    if (charstrings_off >= length || fdarray_off >= length ||
+        (have_fdselect && fdselect_off >= length)) {
+        return false;
+    }
+
+    // The Global Subr INDEX sits straight after the Top DICT -- there is no
+    // Name, String or Charset INDEX in CFF2.
+    if (!read_cff_index2(static_cast<uint32_t>(offset) + header_size + top_dict_len,
+                         static_cast<uint32_t>(end), m_cff_gsubrs)) {
+        return false;
+    }
+    m_cff_gsubr_bias = cff_subr_bias(m_cff_gsubrs.count);
+
+    // The ItemVariationStore first: it gives the blend operators their
+    // arity, and an FD's Private DICT vsindex names one of its items.
+    if (vstore_off != 0 &&
+        !cff2_parse_variation_store(offset + vstore_off, static_cast<uint32_t>(end))) {
+        return false;
+    }
+
+    // CharStrings: a CFF2 INDEX, its count equal to maxp's numGlyphs (and
+    // at least 2, as the sanitizer requires of any real face).
+    const std::size_t charstrings_abs = static_cast<std::size_t>(offset) + charstrings_off;
+    if (!read_cff_index2(static_cast<uint32_t>(charstrings_abs),
+                         static_cast<uint32_t>(end), m_cff_charstrings)) {
+        return false;
+    }
+    if (m_cff_charstrings.count != m_num_glyphs || m_cff_charstrings.count < 2) return false;
+    if (m_cff_charstrings.offsets.back() > end) return false;
+
+    // FDArray: an INDEX of Font DICTs. A CFF2 Font DICT carries nothing but
+    // its Private DICT -- there is no per-FD FontMatrix override here, and
+    // a Font DICT without a Private entry refuses the face even at size 0.
+    CffIndex fdarray;
+    if (!read_cff_index2(static_cast<uint32_t>(offset) + fdarray_off,
+                         static_cast<uint32_t>(end), fdarray)) {
+        return false;
+    }
+    if (fdarray.count < 1 || fdarray.count > 256) return false;
+    for (uint32_t f = 0; f < fdarray.count; ++f) {
+        CffFd fd;
+        std::size_t dpc = fdarray.start(f);
+        const std::size_t dict_end = fdarray.end(f);
+        bool have_fd_private = false, dict_blend_seen = false;
+        uint32_t fd_priv_off = 0, fd_priv_size = 0;
+        int fsp = 0;
+        double fstack[48];
+        while (dpc < dict_end) {
+            double value = 0.0;
+            if (cff_dict_operand(m_data, dpc, dict_end, value)) {
+                if (fsp >= 48) return false;
+                fstack[fsp++] = value;
+                continue;
+            }
+            if (dpc >= dict_end) return false;
+            const uint8_t b0 = m_data[dpc++];
+            int op = b0;
+            if (b0 == 12) {
+                if (dpc >= dict_end) return false;
+                op = 1200 + m_data[dpc++];
+            }
+            if (op == 18) { // Private [size, offset]
+                if (fsp < 2) return false;
+                fd_priv_size = static_cast<uint32_t>(fstack[fsp - 2]);
+                fd_priv_off = static_cast<uint32_t>(fstack[fsp - 1]);
+                have_fd_private = true;
+            } else if (op == 22) { // vsindex: this FD's default item
+                if (dict_blend_seen || fsp < 1) return false;
+                fd.vsindex = static_cast<int>(fstack[fsp - 1]);
+            } else if (op == 23) { // blend: a DICT-level blend operator
+                dict_blend_seen = true;
+            } else {
+                // The sanitizer's Font DICT whitelist: Private only.
+                return false;
+            }
+            fsp = 0;
+        }
+        if (!have_fd_private) return false;
+        if (fd_priv_off > length ||
+            static_cast<std::size_t>(fd_priv_off) + fd_priv_size > length) {
+            return false;
+        }
+        // The Private DICT: the CFF 1 operators minus the width/seed ones
+        // CFF2 refuses. Only Subrs (and, CFF2-only, vsindex and blend)
+        // change what the outlines draw; everything else is ignored.
+        const std::size_t pabs = static_cast<std::size_t>(offset) + fd_priv_off;
+        const std::size_t pend = pabs + fd_priv_size;
+        std::size_t rel = 0;
+        bool have_rel = false, priv_blend_seen = false;
+        fsp = 0;
+        std::size_t ppc = pabs;
+        while (ppc < pend) {
+            double value = 0.0;
+            if (cff_dict_operand(m_data, ppc, pend, value)) {
+                if (fsp >= 48) return false;
+                fstack[fsp++] = value;
+                continue;
+            }
+            if (ppc >= pend) return false;
+            const uint8_t b0 = m_data[ppc++];
+            int op = b0;
+            if (b0 == 12) {
+                if (ppc >= pend) return false;
+                op = 1200 + m_data[ppc++];
+            }
+            switch (op) {
+                case 19: // Subrs: relative to this Private DICT
+                    if (fsp < 1) return false;
+                    rel = static_cast<std::size_t>(fstack[fsp - 1]);
+                    have_rel = true;
+                    break;
+                case 22: // vsindex
+                    if (priv_blend_seen || fsp < 1) return false;
+                    fd.vsindex = static_cast<int>(fstack[fsp - 1]);
+                    break;
+                case 23: // blend
+                    priv_blend_seen = true;
+                    break;
+                case 20: case 21: // defaultWidthX, nominalWidthX
+                case 1214:        // ForceBold
+                case 1219:        // initialRandomSeed
+                    return false;
+                default:
+                    break; // hints, blues and the rest change no outline
+            }
+            fsp = 0;
+        }
+        if (have_rel) {
+            if (rel > fd_priv_size ||
+                !read_cff_index2(static_cast<uint32_t>(pabs + rel),
+                                 static_cast<uint32_t>(end), fd.lsubrs)) {
+                return false;
+            }
+            fd.lsubr_bias = cff_subr_bias(fd.lsubrs.count);
+        }
+        m_cff_fds.push_back(std::move(fd));
+    }
+
+    // FDSelect: optional -- without one every glyph belongs to FD 0. Format
+    // 0 is numGlyphs FD bytes; format 3 is contiguous 16-bit (first, fd)
+    // ranges with a sentinel; format 4 is CFF2's own: 32-bit firsts with
+    // 16-bit FDs, for faces past the 16-bit glyph counts. Every FD named
+    // must exist in the FDArray.
+    if (!have_fdselect) {
+        m_cff_fdselect.assign(m_num_glyphs, 0);
+    } else {
+        const std::size_t sel = static_cast<std::size_t>(offset) + fdselect_off;
+        if (m_data[sel] == 0) {
+            if (sel + 1 + m_num_glyphs > end) return false;
+            m_cff_fdselect.assign(m_data.begin() + sel + 1,
+                                  m_data.begin() + sel + 1 + m_num_glyphs);
+        } else if (m_data[sel] == 3) {
+            if (sel + 3 > end) return false;
+            const uint16_t ranges = read_u16_be(m_data, sel + 1);
+            if (ranges == 0 || sel + 3 + static_cast<std::size_t>(ranges) * 3 + 2 > end) return false;
+            const uint16_t sentinel = read_u16_be(m_data, sel + 3 + static_cast<std::size_t>(ranges) * 3);
+            if (sentinel != m_num_glyphs) return false;
+            m_cff_fdselect.assign(m_num_glyphs, 0);
+            std::size_t at = sel + 3;
+            uint16_t covered = 0;
+            for (uint16_t r = 0; r < ranges; ++r, at += 3) {
+                const uint16_t first = read_u16_be(m_data, at);
+                const uint8_t fdi = m_data[at + 2];
+                if (first != covered) return false; // contiguous, ascending
+                if (fdi >= m_cff_fds.size()) return false;
+                covered = (r + 1 < ranges) ? read_u16_be(m_data, at + 3) : sentinel;
+                if (covered > m_num_glyphs || covered < first) return false;
+                for (uint16_t g = first; g < covered; ++g) m_cff_fdselect[g] = fdi;
+            }
+            if (covered != m_num_glyphs) return false;
+        } else if (m_data[sel] == 4) {
+            if (sel + 5 > end) return false;
+            const uint32_t ranges = read_u32_be(m_data, sel + 1);
+            if (ranges == 0 ||
+                sel + 5 + static_cast<std::size_t>(ranges) * 6 + 4 > end) {
+                return false;
+            }
+            const uint32_t sentinel = read_u32_be(m_data, sel + 5 + static_cast<std::size_t>(ranges) * 6);
+            if (sentinel != m_num_glyphs) return false;
+            m_cff_fdselect.assign(m_num_glyphs, 0);
+            std::size_t at = sel + 5;
+            uint32_t covered = 0;
+            for (uint32_t r = 0; r < ranges; ++r, at += 6) {
+                const uint32_t first = read_u32_be(m_data, at);
+                const uint16_t fdi = read_u16_be(m_data, at + 4);
+                if (first != covered) return false; // contiguous, ascending
+                if (fdi >= m_cff_fds.size()) return false;
+                covered = (r + 1 < ranges) ? read_u32_be(m_data, at + 6) : sentinel;
+                if (covered > m_num_glyphs || covered < first) return false;
+                for (uint32_t g = first; g < covered; ++g) {
+                    m_cff_fdselect[static_cast<std::size_t>(g)] = static_cast<uint8_t>(fdi);
+                }
+            }
+            if (covered != m_num_glyphs) return false;
+        } else {
+            return false;
+        }
+        for (const uint8_t fdi : m_cff_fdselect) {
+            if (fdi >= m_cff_fds.size()) return false;
+        }
+    }
+
+    // The FontMatrix maps charstring units to text space; scaled by the
+    // head's units-per-em it maps them to the font units the glyf pipeline
+    // already works in. 0.001 with a 1000-upem head is the identity.
+    for (int i = 0; i < 6; ++i) m_cff_matrix[i] = static_cast<float>(matrix[i] * m_units_per_em);
+
+    // A charstring that cannot be run to its end refuses the face, for
+    // every glyph, at load -- what the browser's webfont sanitizer does. A
+    // CFF2 charstring ends by running out of bytes; the interpreter marks
+    // that as done for CFF2, and refuses the operators CFF2 does not have.
+    if (!cff_charstrings_run_to_end()) return false;
+
+    m_cff_loaded = true;
+    return true;
+}
+
 bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
     m_cff_loaded = false;
     m_cff_charstrings = CffIndex{};
@@ -5187,8 +5624,16 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
     m_cff_lsubrs = CffIndex{};
     const std::size_t end = static_cast<std::size_t>(offset) + length;
     if (length < 4 || end > m_data.size()) return false;
-    // CFF 1 only: a CFF 2 table has no charsets and 64-bit pushes, and is
-    // its own format. A major the engine does not read refuses the face.
+    // A `CFF ` table is CFF 1: the first byte is the major version and only 1
+    // is this format. A CFF2 body does not live here -- it lives in a table
+    // called `CFF2`, which load_memory routes to parse_cff2 -- and a CFF2
+    // body under the `CFF ` tag refuses, as the browser's sanitizer does:
+    // the tag names the format, the body does not get re-read as its sister
+    // (the re-trial's `fd` send-back: Chromium and main take the next source,
+    // a first byte of 2 here had the face parsed as CFF2 all the same). It
+    // shares the charstring interpreter, the FDSelect/FDArray machinery and
+    // the run-to-end probe with the CID-keyed CFF above, so CFF2 parses in
+    // its own function.
     if (m_data[offset] != 1) return false;
     const std::size_t header_size = m_data[offset + 2];
     if (header_size < 4 || offset + header_size > end) return false;
@@ -5503,7 +5948,10 @@ bool TrueTypeFont::parse_cff(uint32_t offset, uint32_t length) {
 /// appended, so emitting them is the same edge push the glyf path makes.
 struct TrueTypeFont::CffState {
     const TrueTypeFont* self{nullptr};
-    float stack[64]{};
+    // The argument stack: 48 deep for CFF 1, 513 for CFF2 (the caps both
+    // sanitizers enforce), so the array is the CFF2 bound and push() caps by
+    // mode.
+    float stack[513]{};
     int sp{0};
     float trans[32]{};
     bool got_width{false};
@@ -5517,13 +5965,23 @@ struct TrueTypeFont::CffState {
     bool done{false};
     bool failed{false};
     uint32_t rng{0x9E3779B9u};
+    // CFF2 (Phase 1097): no width parsing, no endchar/return, and blend
+    // operators whose deltas name items of the face's ItemVariationStore.
+    // vsindex is the item the next blend reads its delta count for; it can
+    // be set once, before the first blend, from the charstring or from the
+    // FD's Private DICT.
+    bool cff2{false};
+    const std::vector<uint16_t>* region_counts{nullptr};
+    int vsindex{0};
+    bool vsindex_seen{false};
+    bool blend_seen{false};
     // the transform of this glyph
     float a{1.0f}, b{0.0f}, c{0.0f}, d{1.0f};
     float tx{0.0f}, ty{0.0f};
     float scale{1.0f};
     float baseline_y{0.0f};
     // whose subroutines and FontMatrix this glyph executes with: the face's
-    // own for a name-keyed CFF, the FD's for a CID-keyed one
+    // own for a name-keyed CFF, the FD's for a CID-keyed one or a CFF2
     const CffIndex* lsubrs{nullptr};
     int lsubr_bias{107};
     const float* matrix{nullptr};
@@ -5533,7 +5991,7 @@ struct TrueTypeFont::CffState {
     bool returned{false};
 
     bool push(float v) {
-        if (sp >= 64) return false;
+        if (sp >= (cff2 ? 513 : 48)) return false;
         stack[sp++] = v;
         return true;
     }
@@ -5547,10 +6005,11 @@ struct TrueTypeFont::CffState {
     /// popallWidth: on the first operator that can carry one, a leading width
     /// rides the stack. `even_odd` is 1 for the single-argument movetos, 0 for
     /// everything else, and the width is present exactly when the count's
-    /// parity disagrees with it.
+    /// parity disagrees with it. A CFF2 charstring carries no width at all.
     void take_width(int even_odd) {
         if (!got_width) {
             got_width = true;
+            if (cff2) return;
             if ((even_odd != 0) ^ (sp % 2 != 0)) {
                 if (sp < 1) {
                     failed = true;
@@ -5647,7 +6106,7 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
         if (++st.ops > 400000 || st.failed) return false;
         if (st.done) return true;
         const uint8_t b0 = m_data[pc++];
-        float args[64];
+        float args[513];
         int na = 0;
         auto flush_args = [&]() {
             for (int i = 0; i < st.sp; ++i) args[i] = st.stack[i];
@@ -5858,10 +6317,44 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
                 }
                 break;
             }
+            case 15: { // vsindex (CFF2): pick the item the blends read
+                if (!st.cff2) return false;
+                if (st.sp != 1 || st.blend_seen || st.vsindex_seen) return false;
+                const int v = static_cast<int>(st.stack[0]);
+                if (!st.region_counts ||
+                    v < 0 || static_cast<std::size_t>(v) >= st.region_counts->size()) {
+                    return false;
+                }
+                st.vsindex = v;
+                st.vsindex_seen = true;
+                st.sp = 0;
+                break;
+            }
+            case 16: { // blend (CFF2): keep the first n defaults, drop the
+                // n*k deltas that follow them -- at the default coordinates
+                // every delta is zero, so what stays is what draws
+                if (!st.cff2) return false;
+                if (st.sp < 1) return false;
+                if (!st.region_counts ||
+                    st.vsindex < 0 ||
+                    static_cast<std::size_t>(st.vsindex) >= st.region_counts->size()) {
+                    return false;
+                }
+                const std::size_t k = (*st.region_counts)[static_cast<std::size_t>(st.vsindex)];
+                const int64_t n = static_cast<int64_t>(st.stack[st.sp - 1]);
+                if (n < 0 || st.sp < n * (static_cast<int64_t>(k) + 1) + 1) return false;
+                st.sp = static_cast<int>(st.sp - 1 - n * static_cast<int64_t>(k));
+                st.blend_seen = true;
+                break;
+            }
             case 11: // return
+                // CFF2 has no return: a subroutine ends by running out of
+                // bytes, and the operator itself refuses the face.
+                if (st.cff2) return false;
                 if (depth == 0) st.returned = true;
                 return true;
-            case 14: { // endchar
+            case 14: { // endchar (CFF2 refuses it: no glyph terminator)
+                if (st.cff2) return false;
                 st.take_width(0);
                 if (st.sp > 0) {
                     // seac accent composition (deprecated in Type 2): the
@@ -5878,6 +6371,12 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
             case 12: { // two-byte escape
                 if (pc >= stop) return false;
                 const uint8_t esc = m_data[pc++];
+                // CFF2 keeps only the flex family: the arithmetic, logic,
+                // storage and random operators the sanitizer refuses (and
+                // with them the CFF 1 legacy hstem3/vstem3/div) are gone.
+                if (st.cff2 && esc != 34 && esc != 35 && esc != 36 && esc != 37) {
+                    return false;
+                }
                 switch (esc) {
                     case 3: case 4: case 5: case 9: case 10: case 11: case 12:
                     case 14: case 15: case 18: case 20: case 21: case 22:
@@ -5990,6 +6489,14 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
                 return false;
         }
     }
+    // A CFF2 charstring ends by running out of bytes: there is no endchar,
+    // so the run-to-end probe grades the natural end the way the CFF 1 one
+    // grades endchar and return -- and the path a glyph ends on closes
+    // here, as endchar closes the one a CFF 1 glyph ends on.
+    if (st.cff2 && depth == 0) {
+        st.close_contour();
+        st.done = true;
+    }
     return true;
 }
 
@@ -6009,13 +6516,21 @@ bool TrueTypeFont::cff_charstrings_run_to_end() const {
     for (uint16_t g = 0; g < m_num_glyphs; ++g) {
         CffState probe;
         probe.self = this;
-        if (m_cff_cid) {
+        probe.cff2 = m_cff2;
+        probe.region_counts = &m_cff_region_counts;
+        if (m_cff_cid || m_cff2) {
             if (g >= m_cff_fdselect.size()) return false;
             const uint8_t fdi = m_cff_fdselect[g];
             if (fdi >= m_cff_fds.size()) return false;
             probe.lsubrs = &m_cff_fds[fdi].lsubrs;
             probe.lsubr_bias = m_cff_fds[fdi].lsubr_bias;
             probe.matrix = m_cff_fds[fdi].have_matrix ? m_cff_fds[fdi].matrix : m_cff_matrix;
+            // CFF2: the FD's Private DICT vsindex is the item its blends
+            // start from (a charstring vsindex may still switch once, before
+            // the first blend, as the sanitizer allows)
+            if (m_cff2) {
+                probe.vsindex = m_cff_fds[fdi].vsindex;
+            }
         } else {
             probe.lsubrs = &m_cff_lsubrs;
             probe.lsubr_bias = m_cff_lsubr_bias;
@@ -6044,6 +6559,8 @@ void TrueTypeFont::append_cff_glyph_edges(
 
     CffState st;
     st.self = this;
+    st.cff2 = m_cff2;
+    st.region_counts = &m_cff_region_counts;
     st.a = a; st.b = b; st.c = c; st.d = d;
     st.tx = tx_units; st.ty = ty_units;
     st.scale = scale;
@@ -6051,7 +6568,7 @@ void TrueTypeFont::append_cff_glyph_edges(
     st.lsubrs = &m_cff_lsubrs;
     st.lsubr_bias = m_cff_lsubr_bias;
     st.matrix = m_cff_matrix;
-    if (m_cff_cid) {
+    if (m_cff_cid || m_cff2) {
         if (glyph_id >= m_cff_fdselect.size()) return;
         const uint8_t fdi = m_cff_fdselect[glyph_id];
         if (fdi >= m_cff_fds.size()) return;
@@ -6059,6 +6576,7 @@ void TrueTypeFont::append_cff_glyph_edges(
         st.lsubrs = &fd.lsubrs;
         st.lsubr_bias = fd.lsubr_bias;
         st.matrix = fd.have_matrix ? fd.matrix : m_cff_matrix;
+        if (m_cff2) st.vsindex = fd.vsindex;
     }
     if (!cff_exec(m_cff_charstrings.start(glyph_id), m_cff_charstrings.end(glyph_id), st, 0)) return;
 
@@ -7024,12 +7542,32 @@ bool FontRenderer::font_kerning(std::string_view css_family, int font_weight, bo
     return face && face->has_kerning();
 }
 
+uint32_t FontRenderer::classify_codepoint_script(uint32_t codepoint) {
+    return litebird::classify_codepoint_script(codepoint);
+}
+
+std::pair<uint32_t, uint32_t> FontRenderer::strong_script_endpoints(std::string_view utf8_text) {
+    uint32_t first = 0u;
+    uint32_t last = 0u;
+    std::size_t pos = 0u;
+    while (pos < utf8_text.size()) {
+        const uint32_t cp = next_utf8_codepoint(utf8_text, pos);
+        const uint32_t sc = litebird::classify_codepoint_script(cp);
+        if (sc != kTagCommon && sc != kTagInherited && sc != kTagZzzz) {
+            if (first == 0u) first = sc;
+            last = sc;
+        }
+    }
+    return {first, last};
+}
+
 std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view utf8_text,
                                                                 float font_size, int font_weight,
                                                                 int family_id, bool italic,
                                                                 bool kerning, bool visual_rtl,
                                                                 bool pre_reversed, int width_class,
-                                                                uint8_t ligature_flags) const {
+                                                                uint8_t ligature_flags,
+                                                                uint32_t script_context) const {
     std::vector<ShapedGlyph> out;
     if (utf8_text.empty()) return out;
 
@@ -7048,7 +7586,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         std::reverse(cps.begin(), cps.end());
         std::reverse(cp_byte_offsets.begin(), cp_byte_offsets.end());
     }
-    const std::vector<uint32_t> scripts = itemize_codepoint_scripts(cps);
+    const std::vector<uint32_t> scripts = itemize_codepoint_scripts(cps, script_context);
 
     struct FaceRun {
         const TrueTypeFont* face{nullptr};
@@ -7057,6 +7595,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         bool is_rtl{false};
         bool has_devanagari{false};
         std::vector<uint32_t> cps;
+        std::vector<uint32_t> scripts;
         std::vector<uint32_t> byte_offsets;
         std::vector<ShapedGlyph> glyphs;
     };
@@ -7239,8 +7778,9 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             cur_shear = shear;
             cur_rtl = rtl;
         }
-        if (sc == kTagDev2 && classify_codepoint_script(cp) == kTagDev2) runs.back().has_devanagari = true;
+        if (sc == kTagDev2 && litebird::classify_codepoint_script(cp) == kTagDev2) runs.back().has_devanagari = true;
         runs.back().cps.push_back(matched_composite ? matched_composite : cp);
+        runs.back().scripts.push_back(sc);
         runs.back().byte_offsets.push_back(cp_byte_offsets[k]);
         prev_script = sc;
         // Step 1.2 uses the supported canonical glyph, not unsupported
@@ -7270,18 +7810,24 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 c = ce;
             }
             std::vector<uint32_t> rev_cps;
+            std::vector<uint32_t> rev_scripts;
             std::vector<uint32_t> rev_offs;
             rev_cps.reserve(fr.cps.size());
+            rev_scripts.reserve(fr.scripts.size());
             rev_offs.reserve(fr.byte_offsets.size());
             for (auto it = clusters.rbegin(); it != clusters.rend(); ++it) {
                 rev_cps.insert(rev_cps.end(),
                                fr.cps.begin() + static_cast<std::ptrdiff_t>(it->first),
                                fr.cps.begin() + static_cast<std::ptrdiff_t>(it->second));
+                rev_scripts.insert(rev_scripts.end(),
+                                   fr.scripts.begin() + static_cast<std::ptrdiff_t>(it->first),
+                                   fr.scripts.begin() + static_cast<std::ptrdiff_t>(it->second));
                 rev_offs.insert(rev_offs.end(),
                                 fr.byte_offsets.begin() + static_cast<std::ptrdiff_t>(it->first),
                                 fr.byte_offsets.begin() + static_cast<std::ptrdiff_t>(it->second));
             }
             fr.cps = std::move(rev_cps);
+            fr.scripts = std::move(rev_scripts);
             fr.byte_offsets = std::move(rev_offs);
         }
         const bool face_visual_rtl = visual_rtl && (!pre_reversed || fr.is_rtl);
@@ -7289,7 +7835,8 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             const float upem = static_cast<float>(fr.face->units_per_em());
             const float scale = (upem > 0.0f) ? (font_size / upem) : 0.0f;
             const std::vector<TrueTypeFont::PositionedGlyph> positioned =
-                fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags);
+                fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags,
+                                      fr.scripts);
             fr.glyphs.reserve(positioned.size());
             for (const TrueTypeFont::PositionedGlyph& pg : positioned) {
                 ShapedGlyph shaped;
@@ -7374,10 +7921,11 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                bool visual_rtl,
                                                                bool pre_reversed,
                                                                int width_class,
-                                                               uint8_t ligature_flags) const {
+                                                               uint8_t ligature_flags,
+                                                               uint32_t script_context) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                      visual_rtl, pre_reversed, width_class, ligature_flags);
+                      visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -7427,12 +7975,12 @@ float FontRenderer::advance_in_family(uint32_t codepoint, float font_size, int f
 float FontRenderer::measure_text(std::string_view utf8_text, float font_size, int font_weight,
                                  std::string_view css_family, bool italic, bool kerning,
                                  int width_class, bool visual_rtl, bool pre_reversed,
-                                 uint8_t ligature_flags) {
+                                 uint8_t ligature_flags, uint32_t script_context) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed, width_class, ligature_flags);
+                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
     float total = 0.0f;
     for (const ShapedGlyph& sg : shaped) {
         total += sg.advance;
@@ -7484,7 +8032,8 @@ void FontRenderer::draw_text(
     bool pre_reversed,
     int width_class,
     uint8_t ligature_flags,
-    float baseline_offset
+    float baseline_offset,
+    uint32_t script_context
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -7525,7 +8074,7 @@ void FontRenderer::draw_text(
     // ink agree to the pixel.
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed, width_class, ligature_flags);
+                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
         const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight);
         if (g.width > 0 && g.height > 0) {

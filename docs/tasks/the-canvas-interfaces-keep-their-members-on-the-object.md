@@ -22,7 +22,60 @@ landing return instead requires ordinary nearest-fill cost to recover, with
 bounded per-draw checks and guarded extreme-coordinate fallback. NaN scalar and zero-area pattern cases
 are guarded by a four-colour pixel probe.
 
-**Still open:** all remaining context/canvas/Path2D/worker/broadcast/shared-worker
-interface members, source/repetition factory conversions, missing offscreen
-pattern factories, singular/noninvertible and non-repeating sampling behavior,
-and general matrix/mirror/setter semantics. This task is not closed.
+**Pattern factories in Phase 1108** ([phase](../phases/1108-both-contexts-make-patterns.md),
+[finding](../findings/1108-the-pattern-factory-was-only-on-html-instances.md))
+puts shared receiver-checked `createPattern` methods on both context prototypes,
+adds offscreen sources and worker/offscreen factories, and corrects supported
+source/repetition conversion, exception ordering and snapshot behavior. The
+110-answer browser trial mends 76, with zero LOST; actual PNGs mend 2048 pixels,
+with zero LOST. After Lander returned 38 namespace/source losses on a wider
+page, repaired source `e44992ec` reproduces that 1985-answer page with 1199
+mended, zero LOST, and a 721-answer namespace neighbour with all answers equal.
+Unloaded SVG image sources now retain null, and foreign img/canvas names are
+rejected before authored conversion. Other members/raster sampling are unchanged.
+
+**Gradient factories in Phase 1117**
+([phase](../phases/1117-both-contexts-make-gradients.md),
+[finding](../findings/1117-gradient-factories-were-captured-instance-methods.md))
+moves createLinearGradient/createRadialGradient/createConicGradient to both
+branded context prototypes, with required finite-double conversion, radial
+range checks, relevant-realm return identity and bounded large-angle narrowing.
+The independent 929-answer page mends 502 with zero LOST; the original wider
+752-answer gradient page mends 248 with zero LOST. Actual PNGs mend 4800 pixels
+with zero LOST and unchanged instance-door controls. Renderer sampling and
+other interface members are not changed; full acceptance is in the phase.
+
+**Shared measurement in Phase 1127**
+([phase](../phases/1127-both-contexts-measure-text.md),
+[finding](../findings/1127-measure-text-kept-a-captured-context.md))
+moves `measureText` to both branded context prototypes, validates the actual
+receiver before required DOMString conversion, and returns snapshots in the
+receiver's relevant realm without retaining its context. The 151-reading
+browser trial mends 38 with zero LOST; all 634 historical metric answers
+(including 360 renderer numbers) are unchanged. Actual PNGs mend 12800 pixels
+with zero LOST. TextMetrics numbers/getters, text styles and renderer code are
+unchanged; other interface members remain open.
+
+**Shared dash snapshots in Phase 1139**
+([phase](../phases/1139-both-contexts-return-line-dashes.md),
+[finding](../findings/1139-the-dash-reader-kept-a-captured-context.md))
+moves `getLineDash` to both branded context prototypes, reads the actual native
+receiver and returns fresh independent ordinary arrays in its relevant realm.
+The 143-reading browser trial mends 46 with zero LOST; all 30 dash state
+readings and four historical neighbour pages are unchanged. Actual PNGs mend
+12800 pixels with zero LOST, retaining native dashed-stroke controls. Setter
+sequence conversion, finite-overflow admission (the native setter ignores
+`[1e40,2]`, unlike Chromium's clamp), offsets and other members including
+missing offscreen `reset` remain open; no renderer/state/setter code changes.
+
+**Still open:** all other context/canvas/Path2D/worker/broadcast/shared-worker
+interface members, unsupported pattern source kinds (including video/loaded SVG image),
+general pattern-taint handling, singular/noninvertible and non-repeating sampling
+behavior, and general matrix/mirror/setter semantics. This task is not closed.
+
+The second #1108 landing trial adds asynchronous source readiness: the
+454-reading pla page exposed two losses for no-Window-document images that
+main got right accidentally. The bounded factory repair now gives 273 mended,
+zero LOST and preserves all earlier wider-page/PNG controls. The original async
+page, sentinel-waiting browser harness and native regression are in #1108;
+image loading/drawImage and loaded SVG/video remain outside this slice.

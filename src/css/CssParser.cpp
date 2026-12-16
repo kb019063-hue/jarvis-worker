@@ -1,5 +1,6 @@
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/CssText.hpp"
+#include "litebird/common/Color.hpp"
 #include "litebird/dom/Selector.hpp"
 #include <algorithm>
 #include <cctype>
@@ -38,31 +39,6 @@ std::string strip_css_comments(std::string_view text) {
         if (c == '\'' || c == '"') {
             quote = c;
             out += c;
-            continue;
-        }
-        // A comment inside an unquoted `url()` is content of the url token,
-        // not a comment: `url(a/*q*/b)` is the url `a/*q*/b` (Chromium 158),
-        // and dropping it would make a bad-url of the value.
-        if ((c | 0x20) == 'u' && i + 3 < text.size() && (text[i + 1] | 0x20) == 'r' && (text[i + 2] | 0x20) == 'l' &&
-            text[i + 3] == '(') {
-            std::size_t j = i + 4;
-            int depth = 1;
-            char inner_quote = '\0';
-            while (j < text.size() && depth > 0) {
-                const char d = text[j];
-                if (inner_quote) {
-                    if (d == '\\' && j + 1 < text.size()) { j += 2; continue; }
-                    if (d == inner_quote) inner_quote = '\0';
-                    ++j;
-                    continue;
-                }
-                if (d == '"' || d == '\'') { inner_quote = d; ++j; continue; }
-                if (d == '(') ++depth;
-                else if (d == ')') --depth;
-                ++j;
-            }
-            out.append(text.substr(i, j - i));
-            i = j - 1;
             continue;
         }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
@@ -167,402 +143,7 @@ void register_layer_name(std::vector<std::string>& layers, const std::string& na
     }
 }
 
-// The style layer's parser for a declaration, once it has handed itself over:
-// null in a program that links the CSS layer alone (a tool that reads
-// stylesheets), which is the one case the older table in
-// `supports_declaration` still answers.
-CssDeclarationValidator g_declaration_validator = nullptr;
-
-// The length of the escape at `i` (CSS Syntax 3 §4.3.1): a backslash and up to
-// six hex digits with one space after them (`\2c ` is a comma), or a backslash
-// and one character.
-std::size_t css_escape_length(std::string_view text, std::size_t i) {
-    if (i >= text.size() || text[i] != '\\') return 0;
-    std::size_t k = i + 1;
-    if (k >= text.size()) return 1;
-    const auto hex = [](char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-    };
-    if (!hex(text[k])) return 2;
-    std::size_t digits = 0;
-    while (k < text.size() && digits < 6 && hex(text[k])) { ++k; ++digits; }
-    if (k < text.size() && (text[k] == ' ' || text[k] == '\t' || text[k] == '\n' || text[k] == '\f')) ++k;
-    return k - i;
-}
-
-// A `<supports-decl>` is `( <declaration> )`, and a declaration is read with
-// CSS Syntax 3's component values. Two things follow that a text scan for the
-// colon does not: a `;` outside every block is not part of a value (it would
-// have ended the declaration), and a block has to be closed by its own kind —
-// `(--a: [)` closes a `[` with a `)` and `(--a: ])` a `(` with a `]`. Chromium
-// refuses `(width: 1px;)`, `(width: 1px; height: 1px)`, `(--a: [)` and
-// `(--a: ])`, and this function answered true to all four.
-// The same, for the text of a condition's `( ... )`: Chromium reads the
-// condition's tokens itself, so a `[` or a `{` left open in it swallows the
-// `)` that was meant for the condition, while a `(` left open is a function
-// the end of the input closes. `(--x: calc[1px)` is false and
-// `(--x: var(--u)` is true.
-bool declaration_condition_is_well_formed(std::string_view text) {
-    std::vector<char> open;
-    char quote = '\0';
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const char c = text[i];
-        if (quote) {
-            if (c == '\\' && i + 1 < text.size()) ++i;
-            else if (c == quote) quote = '\0';
-            continue;
-        }
-        // An escape stands for one token and never opens or closes a block:
-        // `(--x: var(--x\))` is a declaration in Chromium 158.
-        if (c == '\\') { i += css_escape_length(text, i) - 1; continue; }
-        if (c == '\'' || c == '"') { quote = c; continue; }
-        if (c == '(' || c == '[' || c == '{') { open.push_back(c); continue; }
-        if (c == ')' || c == ']' || c == '}') {
-            const char want = c == ')' ? '(' : c == ']' ? '[' : '{';
-            if (open.empty() || open.back() != want) return false;
-            open.pop_back();
-            continue;
-        }
-        if (c == ';' && open.empty()) return false;
-    }
-    if (quote != '\0') return false;
-    for (const char c : open) {
-        if (c != '(') return false;
-    }
-    return true;
-}
-
-bool declaration_is_well_formed(std::string_view text) {
-    std::vector<char> open;
-    char quote = '\0';
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const char c = text[i];
-        if (quote) {
-            if (c == '\\' && i + 1 < text.size()) ++i;
-            else if (c == quote) quote = '\0';
-            continue;
-        }
-        if (c == '\\') { i += css_escape_length(text, i) - 1; continue; }
-        if (c == '\'' || c == '"') { quote = c; continue; }
-        if (c == '(' || c == '[' || c == '{') { open.push_back(c); continue; }
-        if (c == ')' || c == ']' || c == '}') {
-            const char want = c == ')' ? '(' : c == ']' ? '[' : '{';
-            if (open.empty() || open.back() != want) return false;
-            open.pop_back();
-            continue;
-        }
-        if (c == ';' && open.empty()) return false;
-    }
-    // A block the text leaves open is closed by the end of the input (CSS
-    // Syntax 3 §4.3.9), so `CSS.supports('--x', 'calc[1px')` is true, as
-    // Chromium 158 has it; a string the end of the input closes is a string
-    // (`CSS.supports('color', 'var(--x, "unterminated)')` is true), and only a
-    // stray close is refused, which the loop above has already refused.
-    (void)quote;
-    return true;
-}
-
-// `<dashed-ident>`: `--` and at least one name character. `(--: x)` and
-// `(--a b: x)` are not custom property declarations, and this answered true to
-// both. An escape is taken as one name character, whatever it stands for.
-bool is_custom_property_name(std::string_view name) {
-    if (name.size() <= 2 || name[0] != '-' || name[1] != '-') return false;
-    for (std::size_t i = 2; i < name.size(); ++i) {
-        const unsigned char c = static_cast<unsigned char>(name[i]);
-        if (c == '\\') {
-            if (i + 1 >= name.size()) return false;
-            ++i;
-            continue;
-        }
-        if (c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-            (c >= '0' && c <= '9') || c >= 0x80) continue;
-        return false;
-    }
-    return true;
-}
-
 } // namespace
-
-void install_css_declaration_validator(CssDeclarationValidator validator) {
-    g_declaration_validator = validator;
-}
-
-namespace {
-
-// The `var()` scan behind css_scan_var_functions. `url()` is a token of its
-// own: a `var()` inside it is not a substitution and the value is no
-// declaration (Chromium 158 refuses `color: url(var(--x))`).
-CssVarScan scan_functions(std::string_view text, bool inside_url) {
-    const auto name_char = [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
-               c == '_' || static_cast<unsigned char>(c) >= 0x80;
-    };
-    bool present = false;
-    bool stray_close = false;
-    int depth = 0;
-    for (std::size_t i = 0; i < text.size();) {
-        const char c = text[i];
-        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
-            const std::size_t end = text.find("*/", i + 2);
-            i = end == std::string_view::npos ? text.size() : end + 2;
-            continue;
-        }
-        if (c == '"' || c == '\'') {
-            const char quote = c;
-            ++i;
-            while (i < text.size()) {
-                const char d = text[i++];
-                if (d == '\\') { if (i < text.size()) ++i; continue; }
-                if (d == quote) break;
-            }
-            continue;
-        }
-        if (c == '\\') { i += (i + 1 < text.size()) ? 2 : 1; continue; }
-        if (c == ')' || c == ']' || c == '}') {
-            if (depth > 0) --depth;
-            else stray_close = true;
-            ++i;
-            continue;
-        }
-        if (c == '(' || c == '[' || c == '{') { ++depth; ++i; continue; }
-        if (!(c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) { ++i; continue; }
-        const std::size_t start = i;
-        while (i < text.size()) {
-            if (name_char(text[i])) { ++i; continue; }
-            if (text[i] == '\\') { i += css_escape_length(text, i); continue; }
-            break;
-        }
-        const std::string name = ascii_lower(std::string(text.substr(start, i - start)));
-        if (i >= text.size() || text[i] != '(') continue;
-        // A function: find its argument's text, to its close or to the end.
-        const std::size_t open = i + 1;
-        std::size_t at = open;
-        int depth = 1;
-        while (at < text.size() && depth > 0) {
-            const char d = text[at];
-            if (d == '/' && at + 1 < text.size() && text[at + 1] == '*') {
-                const std::size_t end = text.find("*/", at + 2);
-                at = end == std::string_view::npos ? text.size() : end + 2;
-                continue;
-            }
-            if (d == '"' || d == '\'') {
-                const char quote = d;
-                ++at;
-                while (at < text.size()) {
-                    const char e = text[at++];
-                    if (e == '\\') { if (at < text.size()) ++at; continue; }
-                    if (e == quote) break;
-                }
-                continue;
-            }
-            if (d == '\\') { at += (at + 1 < text.size()) ? 2 : 1; continue; }
-            if (d == '(') ++depth;
-            else if (d == ')') --depth;
-            ++at;
-        }
-        const bool closed = depth == 0;
-        const std::size_t close = closed ? at - 1 : text.size();
-        const std::string_view argument = text.substr(open, close - open);
-        if (name == "url") {
-            // `url()` is one token, and an unquoted one is a bad-url token as
-            // soon as it holds a `(`, a `)`, a quote, or a space (CSS Syntax 3
-            // §4.3.6): Chromium 158 refuses `content: url(x-var(--x))` and
-            // `url(var(--x))`, and keeps `url("var(--x)")`, whose argument is
-            // a string.
-            std::size_t u = 0;
-            std::size_t v = argument.size();
-            const auto space_at = [](char c) {
-                return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-            };
-            while (u < v && space_at(argument[u])) ++u;
-            while (v > u && space_at(argument[v - 1])) --v;
-            if (u < v && (argument[u] == '"' || argument[u] == '\'')) {
-                if (scan_functions(argument, true) != CssVarScan::None) return CssVarScan::Broken;
-                i = at;
-                continue;
-            }
-            for (std::size_t m = u; m < v; ++m) {
-                const char d = argument[m];
-                // An escape is content and may stand for a space or a
-                // parenthesis: `url(a\ b)` and `url(a\28 b)` are url tokens.
-                if (d == '\\') { m += css_escape_length(argument, m) - 1; continue; }
-                if (d == '/' && m + 1 < v && argument[m + 1] == '*') {
-                    // A comment inside an unquoted url is content, not a
-                    // comment: `url(/*x*/a)` is the url `/*x*/a`.
-                    continue;
-                }
-                if (d == '(' || d == ')' || d == '"' || d == '\'' || space_at(d) ||
-                    static_cast<unsigned char>(d) < 0x20) {
-                    return CssVarScan::Broken;
-                }
-            }
-            if (scan_functions(argument, true) != CssVarScan::None) return CssVarScan::Broken;
-            i = at;
-            continue;
-        }
-        if (name == "env") {
-            // `env()` takes an environment variable's name and then, after a
-            // comma, a fallback. A `var()` in the name is no substitution and
-            // no declaration (`color: env(var(--x))`, refused by Chromium 158
-            // and by a feature query); a `var()` in the fallback is one, and
-            // the declaration is kept as written (`width: env(foo,
-            // var(--missing))`, which browser and `main` both keep).
-            // `calc(env(x) + var(--y))` has its var() beside the env().
-            int env_depth = 0;
-            char env_quote = '\0';
-            std::size_t env_comma = std::string_view::npos;
-            for (std::size_t k = 0; k < argument.size(); ++k) {
-                const char d = argument[k];
-                if (env_quote) {
-                    if (d == '\\' && k + 1 < argument.size()) ++k;
-                    else if (d == env_quote) env_quote = '\0';
-                    continue;
-                }
-                if (d == '\'' || d == '"') { env_quote = d; continue; }
-                if (d == '/' && k + 1 < argument.size() && argument[k + 1] == '*') {
-                    const std::size_t end = argument.find("*/", k + 2);
-                    k = end == std::string_view::npos ? argument.size() : end + 1;
-                    continue;
-                }
-                if (d == '(' || d == '[' || d == '{') { ++env_depth; continue; }
-                if (d == ')' || d == ']' || d == '}') { if (env_depth > 0) --env_depth; continue; }
-                if (d == ',' && env_depth == 0) { env_comma = k; break; }
-            }
-            const std::string_view env_name = env_comma == std::string_view::npos ? argument
-                                                                                  : argument.substr(0, env_comma);
-            if (scan_functions(env_name, true) != CssVarScan::None) return CssVarScan::Broken;
-            if (env_comma != std::string_view::npos) {
-                const CssVarScan in_fallback = scan_functions(argument.substr(env_comma + 1), inside_url);
-                if (in_fallback == CssVarScan::Broken) return CssVarScan::Broken;
-                if (in_fallback == CssVarScan::Present) present = true;
-            }
-            i = at;
-            continue;
-        }
-        if (name == "var") {
-            // `<custom-property-name> [, <declaration-value>?]?`. A comment is
-            // no part of it: `var(--x/**/)` is `var(--x)`.
-            const auto skip_space = [&argument](std::size_t k) {
-                while (k < argument.size()) {
-                    const char d = argument[k];
-                    if (d == ' ' || d == '\t' || d == '\n' || d == '\r' || d == '\f') { ++k; continue; }
-                    if (d == '/' && k + 1 < argument.size() && argument[k + 1] == '*') {
-                        const std::size_t end = argument.find("*/", k + 2);
-                        k = end == std::string_view::npos ? argument.size() : end + 2;
-                        continue;
-                    }
-                    break;
-                }
-                return k;
-            };
-            std::size_t k = skip_space(0);
-            if (k + 1 >= argument.size() || argument[k] != '-' || argument[k + 1] != '-') return CssVarScan::Broken;
-            k += 2;
-            std::size_t named = 0;
-            while (k < argument.size()) {
-                if (name_char(argument[k])) { ++k; ++named; continue; }
-                if (argument[k] == '\\') {
-                    if (k + 1 >= argument.size()) return CssVarScan::Broken;
-                    k += css_escape_length(argument, k);
-                    ++named;
-                    continue;
-                }
-                break;
-            }
-            if (named == 0) return CssVarScan::Broken;
-            k = skip_space(k);
-            if (k == argument.size()) {
-                // `var(--x)`: the name and nothing else, which is the whole
-                // grammar. `var(--x` left open by the end of the input is the
-                // same declaration here: nothing follows the name, so it is
-                // what the browser keeps through `setProperty` -- and what a
-                // rule refuses, because a rule's value has its `}` after it,
-                // which the branch below reads as something after the name.
-                present = true;
-                i = at;
-                continue;
-            }
-            if (argument[k] != ',' && !(closed && argument[k] == ')' )) {
-                return CssVarScan::Broken;
-            }
-            if (argument[k] == ',') {
-                // A fallback runs to the close; a `}` that nothing opens, or a
-                // `;`, in it ends the declaration (Chromium's declaration
-                // parser), while a `{...}` block of its own is a token of the
-                // fallback and no closer -- `var(--x, {red})` is kept.
-                // A `[`, a `(` and a `{` each open a block of their own in the
-                // fallback: `var(--x, [red ! blue])` is a declaration and
-                // `var(--x, 3px !important` is not (Chromium 158, both).
-                // A function inside the fallback is read by the same scan:
-                // `var(--x, url(a b))` holds a bad-url token and is refused,
-                // `var(--x, url(a))` is kept.
-                {
-                    const CssVarScan in_fallback = scan_functions(argument.substr(k + 1), inside_url);
-                    if (in_fallback == CssVarScan::Broken) return CssVarScan::Broken;
-                    if (in_fallback == CssVarScan::Present) present = true;
-                }
-                std::vector<char> fallback_open;
-                for (std::size_t m = k + 1; m < argument.size(); ++m) {
-                    const char d = argument[m];
-                    if (d == '/' && m + 1 < argument.size() && argument[m + 1] == '*') {
-                        const std::size_t end = argument.find("*/", m + 2);
-                        m = end == std::string_view::npos ? argument.size() : end + 1;
-                        continue;
-                    }
-                    if (d == '"' || d == '\'') {
-                        const char quote = d;
-                        ++m;
-                        while (m < argument.size()) {
-                            const char e = argument[m++];
-                            if (e == '\\') { if (m < argument.size()) ++m; continue; }
-                            if (e == quote) break;
-                        }
-                        continue;
-                    }
-                    if (d == '\\') { ++m; continue; }
-                    if (d == '{' || d == '[' || d == '(') { fallback_open.push_back(d); continue; }
-                    if (d == '}' || d == ']' || d == ')') {
-                        // A block closes with its own kind: a `}` with a `[`
-                        // open is a `}` nothing opens, which ends the
-                        // declaration (`var(--missing, [red` in a sheet).
-                        const char want = d == '}' ? '{' : d == ']' ? '[' : '(';
-                        if (!fallback_open.empty() && fallback_open.back() == want) { fallback_open.pop_back(); continue; }
-                        return CssVarScan::Broken;
-                    }
-                    // A `<declaration-value>` holds no top-level `!` or `;`
-                    // (CSS Syntax 3 §5.4.6): `var(--u, 3px !important` is no
-                    // declaration, the `!` being part of the value there.
-                    if ((d == ';' || d == '!') && fallback_open.empty()) return CssVarScan::Broken;
-                }
-                // A fallback left open is closed by the end of the input (CSS
-                // Syntax 3 §4.3.9): `setProperty('color', 'var(--x, var(--y)')`
-                // is kept by Chromium 158 and `main`, and a rule's version of
-                // it carries the sheet's `}` after the name, which the scan
-                // above refuses.
-            }
-            present = true;
-            i = at;
-            continue;
-        }
-        // Any other function may hold a `var()`: `calc(var(--x) + 1px)`.
-        const CssVarScan inner = scan_functions(argument, inside_url);
-        if (inner == CssVarScan::Broken) return CssVarScan::Broken;
-        if (inner == CssVarScan::Present) present = true;
-        i = at;
-    }
-    // `var(--x))`: a close with nothing open is an error token, and a value
-    // that asks to be kept as a var-substitution is no declaration with one
-    // (Chromium 158 refuses it). A value with no `var()` at all leaves the
-    // question to its grammar, which is why `font-family: a)b` is kept.
-    if (present && stray_close) return CssVarScan::Broken;
-    return present ? CssVarScan::Present : CssVarScan::None;
-}
-
-} // namespace
-
-CssVarScan css_scan_var_functions(std::string_view value) {
-    return scan_functions(value, false);
-}
 
 bool is_grid_property(const std::string& property) {
     static const std::unordered_set<std::string> kNames = {
@@ -636,7 +217,8 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         add("hyphens", {"none", "manual", "auto"});
         add("vertical-align", {"baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom"});
         add("pointer-events", {"auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted",
-                                "fill", "stroke", "all", "bounding-box"});
+                               "fill", "stroke", "all", "bounding-box"});
+        add("mask-repeat", {"repeat", "no-repeat", "repeat-x", "repeat-y", "space", "round"});
         add("user-select", {"auto", "text", "none", "contain", "all"});
         // CSS Flexbox §3.1.1 keeps the legacy `-webkit-box-orient` as a
         // property of its own (Phase 962): the two axis keywords name the
@@ -698,12 +280,6 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
             return true;
         }
         if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
-        // A value that *contains* a `var()` is a declaration of the property
-        // whatever stands beside it (CSS Variables 1 §3): the substitution is
-        // what decides it, at computed-value time. `align-content: var(--x)
-        // inherit` was dropped by this table here -- a rule kept nothing while
-        // `setProperty` and the query kept it -- and Chromium 158 keeps it.
-        if (css_scan_var_functions(value) == CssVarScan::Present) return true;
         if (lower == "normal" || lower == "none") return true;
         bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
         std::size_t i = 0, count = 0;
@@ -743,12 +319,6 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         return true;
     }
     if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
-    // A value that *contains* a `var()` is a declaration of the property
-    // whatever stands beside it (CSS Variables 1 §3), and a rule keeps it as
-    // it stands: `align-content: var(--x) inherit` was dropped by this table
-    // here while `setProperty` and the query kept it (the sup4 rows of 11
-    // December), and Chromium 158 keeps it through every door.
-    if (css_scan_var_functions(value) == CssVarScan::Present) return true;
     // `cursor` (CSS UI 4 §5.7): every entry but the last is an image, a
     // `url()` and an optional hot spot of two numbers, and the last is a
     // keyword of the table. The image's own text is not checked here.
@@ -758,7 +328,37 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         for (std::size_t k = 0; k + 1 < items.size(); ++k) {
             const std::string_view item = css_trim_view(items[k]);
             if (item.size() < 4 || item.substr(0, 4) != "url(") return false;
-            const std::size_t close = item.find(')');
+            // The address runs to the `)` that closes the function: a `\)`
+            // inside it quotes the paren and does not close it, so
+            // `url(x\).png)` is one image and not a broken token (task 847).
+            std::size_t close = std::string_view::npos;
+            {
+                std::size_t scan = 4;
+                if (scan < item.size() && (item[scan] == '"' || item[scan] == '\'')) {
+                    const char quote = item[scan++];
+                    while (scan < item.size()) {
+                        const char c = item[scan++];
+                        if (c == '\\' && scan < item.size()) {
+                            ++scan;
+                            continue;
+                        }
+                        if (c == quote) break;
+                    }
+                    if (scan < item.size() && item[scan] == ')') close = scan;
+                } else {
+                    while (scan < item.size()) {
+                        const char c = item[scan++];
+                        if (c == '\\' && scan < item.size()) {
+                            ++scan;
+                            continue;
+                        }
+                        if (c == ')') {
+                            close = scan - 1;
+                            break;
+                        }
+                    }
+                }
+            }
             if (close == std::string_view::npos) return false;
             std::size_t p = close + 1;
             std::size_t numbers = 0;
@@ -832,6 +432,329 @@ void CssParser::consume_whitespace_and_comments() {
 StyleSheet CssParser::parse(std::string_view css) {
     CssParser parser(css);
     return parser.parse_stylesheet();
+}
+
+bool CssParser::supports_condition_holds(std::string_view cond) {
+    if (!supports_condition_valid(cond)) return false;
+    // The condition is read against the engine's own feature knowledge, not
+    // against any sheet, so an empty sheet is the parser this asks.
+    const std::string_view no_sheet;
+    CssParser parser(no_sheet);
+    return parser.evaluate_supports_condition(cond, 0);
+}
+
+namespace {
+
+/// The top-level split of a `@supports` condition on the operator word:
+/// `and` or `or` between two units, with parens and quotes keeping their
+/// own insides to themselves. The same split
+/// `CssParser::evaluate_supports_condition` does when it asks whether the
+/// condition holds, kept here so the grammar check and the answer read the
+/// text the same way.
+std::vector<std::string_view> supports_split_op(std::string_view text, std::string_view op_word) {
+    std::vector<std::string_view> parts;
+    int paren_depth = 0;
+    char quote = '\0';
+    std::size_t start = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(') { ++paren_depth; continue; }
+        if (c == ')' && paren_depth > 0) { --paren_depth; continue; }
+        if (paren_depth == 0 && i > start && i + op_word.size() < text.size()) {
+            // The operator word needs whitespace after it — Chromium
+            // refuses `(a)and(b)` from `insertRule` while it reads `(a)and
+            // (b)` — and no identifier character before it, so `Aand` is
+            // one identifier and not the keyword. Case is not spelling:
+            // `AND` is `and`.
+            if (!css_is_space(text[i + op_word.size()])) continue;
+            const auto ident = [](char c) {
+                return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+            };
+            if (ident(text[i - 1])) continue;
+            bool eq = true;
+            for (std::size_t k = 0; k < op_word.size(); ++k) {
+                if ((text[i + k] | 0x20) != op_word[k]) { eq = false; break; }
+            }
+            if (eq) {
+                parts.push_back(text.substr(start, i - start));
+                start = i + op_word.size();
+                i = start - 1;
+            }
+        }
+    }
+    parts.push_back(text.substr(start));
+    return parts;
+}
+
+/// Whether one parenthesis wraps the whole string: it opens first, closes
+/// last, and every parenthesis between pairs up. An unclosed condition —
+/// `@supports (display: grid { … }` — fails here.
+bool supports_wraps_all(std::string_view s) {
+    if (s.size() < 2 || s.front() != '(' || s.back() != ')') return false;
+    int depth = 0;
+    char quote = '\0';
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < s.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')') {
+            if (--depth == 0) return i == s.size() - 1;
+        }
+    }
+    return false;
+}
+
+/// Whether a `:` at no paren depth divides the string — the shape of a
+/// declaration, `( <property>: <value> )`. The value's grammar is not asked
+/// here: a declaration the value parser refuses is still a supported
+/// *syntax*, and both references keep such a block and answer it false.
+bool supports_has_declaration_colon(std::string_view s) {
+    int depth = 0;
+    char quote = '\0';
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < s.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')' && depth > 0) --depth;
+        else if (c == ':' && depth == 0) return true;
+    }
+    return false;
+}
+
+/// One `<supports-in-parens>`: a parenthesised condition or declaration,
+/// `selector( … )`, or any other function — the general-enclosed form a
+/// feature test like `font-tech( … )` takes. A bare identifier (`garbage`,
+/// `screen`) is not one, and neither is anything unclosed.
+bool supports_unit_valid(std::string_view s, int depth) {
+    if (depth > 64) return false;
+    s = css_trim_view(s);
+    if (s.empty()) return false;
+    // Every bracket kind pairs, and none closes before it opens: the
+    // tokenizer's own case — `(--v: [)` and `selector(div))` are not
+    // conditions, and `insertRule` throws on them as both references do.
+    {
+        int paren = 0, square = 0, curly = 0;
+        char quote = '\0';
+        for (std::size_t i = 0; i < s.size(); ++i) {
+            const char c = s[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < s.size()) ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; continue; }
+            if (c == '(') ++paren;
+            else if (c == ')') { if (--paren < 0) return false; }
+            else if (c == '[') ++square;
+            else if (c == ']') { if (--square < 0) return false; }
+            else if (c == '{') ++curly;
+            else if (c == '}') { if (--curly < 0) return false; }
+        }
+        if (paren != 0 || square != 0 || curly != 0) return false;
+    }
+    // A `not` in an operand's place is not one: `not ( … )` is a condition
+    // of its own at the front of a condition — `supports_condition_valid`
+    // reads it there — but `(a) and not (b)` and `not not ( … )` are not
+    // conditions at all, and both references throw on them from
+    // `insertRule`.
+    if (s.front() == '(') {
+        if (!supports_wraps_all(s)) return false;
+        // Any balanced parentheses is a `<supports-in-parens>`: what the
+        // inner text means is the evaluator's question. Both references
+        // keep `(foo)`, `()`, `(1px)` and `(display)` in the sheet with
+        // their text and answer the condition false, and `not` of them
+        // true.
+        return true;
+    }
+    if (s.front() == '@') return false;
+    // `selector( … )`: the function's shape is the grammar's ask — the
+    // selector inside is parsed when the condition is answered, not when
+    // the block is admitted, so an unknown pseudo-class keeps the block as
+    // both references keep it, and `selector()` with nothing in it is a
+    // shape both keep too. The function must wrap the whole string:
+    // `selector(div) and (display: grid)` begins with `selector(` and
+    // ends with `)` and is not one function.
+    if (s.size() >= 10 && ascii_lower(s.substr(0, 9)) == "selector(" && s.back() == ')') {
+        int wrap = 0;
+        for (std::size_t i = 8; i < s.size(); ++i) {
+            if (s[i] == '(') ++wrap;
+            else if (s[i] == ')' && --wrap == 0) return i == s.size() - 1;
+        }
+        return false;
+    }
+    // Any other function, wrapping the whole string: general-enclosed —
+    // `not(display: nonsense)` and `font-tech( … )` take this form, and
+    // both references keep the block and answer the condition false.
+    const std::size_t open = s.find('(');
+    if (open == std::string_view::npos || open == 0) return false;
+    for (std::size_t i = 0; i < open; ++i) {
+        const char c = s[i];
+        // An identifier's characters — and an identifier may hold what an
+        // escape spelled: `an\d (foo)` is the function `an<CR>(foo)`,
+        // which both references keep, where a raw space before the
+        // parenthesis makes it not a function and both drop it.
+        const bool ident_char = std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+        const bool escaped_in = c < 0x20 || static_cast<unsigned char>(c) >= 0x80;
+        if (i == 0) {
+            if (!(std::isalpha(static_cast<unsigned char>(c)) || c == '-' || c == '_' || escaped_in)) return false;
+        } else if (!(ident_char || escaped_in)) {
+            return false;
+        }
+    }
+    // `url( … )` with no space is a URL token, not a function token, and
+    // a URL token is not a `<supports-in-parens>`: `insertRule` throws on
+    // `url(x)` as both references do.
+    if (open == 3 && ascii_lower(s.substr(0, 3)) == "url") return false;
+    int paren_depth = 0;
+    char quote = '\0';
+    for (std::size_t i = open; i < s.size(); ++i) {
+        const char c = s[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < s.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(') ++paren_depth;
+        else if (c == ')') {
+            if (--paren_depth == 0) return i == s.size() - 1 &&
+                                            !css_trim_view(s.substr(open + 1, i - open)).empty();
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+namespace {
+
+/// A condition read the way the tokenizer reads it, not as bare text: a
+/// comment is no token and separates two — `(a)/**/and/**/(b)` is
+/// `(a) and (b)`, `not/**/(foo)` is `not (foo)` — and an identifier is
+/// its value however it is spelled: `a\6e d` is `and`, `o\r` is `or`,
+/// `n\6f t` and `\not` are `not`, `d\69 splay` is `display`.
+std::string supports_clean_condition(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            out += c;
+            if (c == '\\' && i + 1 < text.size()) out += text[++i];
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+            out += c;
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            ++i;
+            out += ' ';
+            continue;
+        }
+        if (c == '\\') {
+            if (i + 1 >= text.size()) break;
+            const char next = text[i + 1];
+            const auto hex = [](char h) -> unsigned {
+                if (h >= '0' && h <= '9') return static_cast<unsigned>(h - '0');
+                if (h >= 'a' && h <= 'f') return static_cast<unsigned>(h - 'a' + 10);
+                return static_cast<unsigned>(h - 'A' + 10);
+            };
+            const auto is_hex = [](char h) {
+                return (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F');
+            };
+            if (is_hex(next)) {
+                unsigned val = 0;
+                int digits = 0;
+                std::size_t k = i + 1;
+                while (k < text.size() && digits < 6 && is_hex(text[k])) {
+                    val = val * 16 + hex(text[k]);
+                    ++k;
+                    ++digits;
+                }
+                // One whitespace after the digits is the escape's
+                // terminator and is swallowed: `a\6e d` spells `and`.
+                if (k < text.size() && css_is_space(text[k])) ++k;
+                if (val == 0 || val > 0x10FFFF || (val >= 0xD800 && val <= 0xDFFF)) {
+                    out += "\xEF\xBF\xBD";
+                } else if (val <= 0x7F) {
+                    out += static_cast<char>(val);
+                } else if (val <= 0x7FF) {
+                    out += static_cast<char>(0xC0 | (val >> 6));
+                    out += static_cast<char>(0x80 | (val & 0x3F));
+                } else if (val <= 0xFFFF) {
+                    out += static_cast<char>(0xE0 | (val >> 12));
+                    out += static_cast<char>(0x80 | ((val >> 6) & 0x3F));
+                    out += static_cast<char>(0x80 | (val & 0x3F));
+                } else {
+                    out += static_cast<char>(0xF0 | (val >> 18));
+                    out += static_cast<char>(0x80 | ((val >> 12) & 0x3F));
+                    out += static_cast<char>(0x80 | ((val >> 6) & 0x3F));
+                    out += static_cast<char>(0x80 | (val & 0x3F));
+                }
+                i = k - 1;
+            } else if (next == '\n' || next == '\r') {
+                ++i;
+            } else {
+                out += next;
+                ++i;
+            }
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
+}  // namespace
+
+bool CssParser::supports_condition_valid(std::string_view cond) {
+    const std::string cleaned = supports_clean_condition(cond);
+    std::string_view s = css_trim_view(cleaned);
+    if (s.empty()) return false;
+    // `not` is a keyword only before whitespace: `not (…)` is the negation,
+    // `not(…)` is a function token, and a function of that name is
+    // general-enclosed — kept, and false, as both references keep and
+    // answer it.
+    if (s.size() >= 4 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') && ((s[2] | 0x20) == 't') &&
+        css_is_space(s[3])) {
+        return supports_unit_valid(s.substr(4), 1);
+    }
+    // A chain is one operator throughout: `(a) and (b) or (c)` mixes the
+    // two without parentheses and is not a condition at all — the split
+    // leaves an `and` chain where a single unit is required, and the check
+    // below fails it.
+    for (const char* op : {"or", "and"}) {
+        const auto parts = supports_split_op(s, op);
+        if (parts.size() > 1) {
+            for (const auto& part : parts) {
+                if (!supports_unit_valid(part, 1)) return false;
+            }
+            return true;
+        }
+    }
+    return supports_unit_valid(s, 1);
 }
 
 void CssParser::skip_at_rule_remainder() {
@@ -917,154 +840,86 @@ std::string CssParser::read_prelude_before_brace_or_semicolon() {
     return out;
 }
 
-bool css_property_is_known(std::string_view property) {
-    // The names the declaration API keeps in a style (`element.style`, a
-    // `style` attribute, `setProperty`), which is the set CSS Conditional
-    // Rules 3's "Definition of support" asks about: "A CSS processor is
-    // considered to support a declaration ... if it accepts that declaration
-    // ... within a style rule." (The heading, not a paragraph number: the
-    // number an earlier head carried came from the landing session's note and
-    // was wrong; the sentence was read in the specification's source on 10
-    // December 2026.) `dom::is_css_property` asks this, and so
-    // does `CssParser::supports_declaration` -- one table, two readers.
-    static const std::unordered_set<std::string> s_names = {
-        "accent-color", "content-visibility",
-        "align-content", "align-items", "align-self", "all", "animation", "animation-delay", "animation-direction",
-        "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
-        "animation-play-state", "animation-timing-function", "appearance", "aspect-ratio", "backdrop-filter",
-        "backface-visibility", "background", "background-attachment", "background-blend-mode", "background-clip",
-        "background-color", "background-image", "background-origin", "background-position", "background-position-x",
-        "background-position-y", "background-repeat", "background-repeat-x", "background-repeat-y",
-        "background-size", "block-size", "border", "border-bottom", "border-bottom-color",
-        "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style", "border-bottom-width",
-        "border-collapse", "border-color", "border-image", "border-image-outset", "border-image-repeat",
-        "border-image-slice", "border-image-source", "border-image-width", "border-left", "border-left-color",
-        "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color",
-        "border-right-style", "border-right-width", "border-spacing", "border-style", "border-top",
-        "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style",
-        "border-top-width", "border-width",
-        "bottom", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side",
-        "caret-color", "clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill",
-        "column-gap", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
-        "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "counter-set", "cursor", "direction",
-        "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
-        "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
-        "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
-        "font-variant-caps", "font-variant-numeric",
-        // The eight names `main` added to the style object's table with the
-        // font shorthand's nineteen longhands (Phase 1032), carried into this
-        // copy when `main` was merged on 11 December.
-        "font-language-override", "font-optical-sizing", "font-variant-alternates",
-        "font-variant-east-asian", "font-variant-emoji", "font-variant-ligatures",
-        "font-variant-position", "font-variation-settings",
-        "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
-        "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
-        "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
-        "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",
-        "image-rendering", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",
-        "inset-inline", "inset-inline-end", "inset-inline-start", "isolation", "justify-content", "justify-items",
-        "justify-self",
-        "left", "letter-spacing", "line-break", "line-height", "list-style", "list-style-image",
-        "list-style-position", "list-style-type", "margin", "margin-block", "margin-block-end",
-        "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end", "margin-inline-start",
-        "margin-left", "margin-right", "margin-top", "mask", "mask-image", "mask-repeat", "max-block-size", "max-height",
-        "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
-        "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "orphans", "outline",
-        "outline-color", "outline-offset", "outline-style", "outline-width", "overflow", "overflow-anchor",
-        "overflow-wrap", "overflow-x", "overflow-y", "overscroll-behavior", "padding", "padding-block",
-        "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline", "padding-inline-end",
-        "padding-inline-start", "padding-left", "padding-right", "padding-top", "page-break-after",
-        "page-break-before", "page-break-inside", "perspective", "perspective-origin", "place-content",
-        "place-items", "place-self", "pointer-events", "position", "quotes", "resize", "right", "rotate", "row-gap",
-        "scale", "scroll-behavior", "scroll-margin", "scroll-margin-bottom", "scroll-margin-left",
-        "scroll-margin-right", "scroll-margin-top", "scroll-padding", "scroll-padding-bottom",
-        "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align", "scroll-snap-type",
-        "scrollbar-width", "shape-outside", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap",
-        "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
-        "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
-        "text-decoration-style", "text-decoration-thickness", "text-indent", "text-overflow", "text-rendering",
-        "text-shadow", "text-size-adjust", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
-        "transform-box", "transform-origin", "transform-style", "transition", "transition-behavior", "transition-delay",
-        "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
-        "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",
-        "word-break", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
-        // The vendor-prefixed names the two references accept. A name that is
-        // not here is refused like any unknown property, however much it
-        // looks like a property: `-moz-appearance`, `-moz-user-select` and
-        // `-webkit-overflow-scrolling` were listed so `el.style.MozAppearance`
-        // and its like had a property to write, but jsdom 31.0.0 and Chromium
-        // 158.0 both refuse every value of them, and a camel accessor that
-        // stands for no property is an expando in both (`d.style.MozAppearance
-        // = 'none'` reads `none` back and serialises nothing). Four of these
-        // are properties of their own and keep their prefix —
-        // `-webkit-text-fill-color`, `-webkit-box-orient`, `-webkit-line-clamp`
-        // and `-webkit-tap-highlight-color` — and the rest are aliases routed
-        // to the base name below (Phase 962, finding 962).
-        "-webkit-appearance", "-webkit-box-shadow", "-webkit-line-clamp", "-webkit-box-orient",
-        "-webkit-border-top-left-radius", "-webkit-border-top-right-radius",
-        "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius",
-        "-webkit-tap-highlight-color", "-webkit-text-fill-color",
-        "-webkit-text-size-adjust", "-webkit-transform", "-webkit-transition", "-webkit-user-select",
-    };
-    return s_names.count(std::string(property)) != 0;
+namespace {
+
+// What `width` takes: the resolver's length units (StyleResolver's
+// `parse_length`), a unitless number only as zero, a percentage, the
+// width keywords, or a math/substitution function by shape — a condition
+// cannot substitute either, and both references answer `nonsense` false
+// and `1px` true (measured on the landing session's generated page, 10
+// December 2026).
+bool supports_length_value(std::string_view v) {
+    v = css_trim_view(v);
+    if (v.empty()) return false;
+    const std::string lower = ascii_lower(v);
+    static const std::unordered_set<std::string> keywords = {
+        "auto", "inherit", "initial", "unset", "revert", "revert-layer",
+        "min-content", "max-content", "fit-content"};
+    if (keywords.count(lower)) return true;
+    if (lower.rfind("fit-content(", 0) == 0 || lower.rfind("calc(", 0) == 0 ||
+        lower.rfind("var(", 0) == 0 || lower.rfind("env(", 0) == 0 ||
+        lower.rfind("min(", 0) == 0 || lower.rfind("max(", 0) == 0 ||
+        lower.rfind("clamp(", 0) == 0 ||
+        // `attr()` substitutes a length wherever one is written, and both
+        // references hold `(width: attr(x))` — measured 11 December 2026
+        // against the landing page's six lost rows.
+        lower.rfind("attr(", 0) == 0) {
+        int depth = 0;
+        std::size_t close = std::string_view::npos;
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            if (v[i] == '(') ++depth;
+            else if (v[i] == ')' && --depth == 0) { close = i; break; }
+        }
+        if (close != std::string_view::npos && close == v.size() - 1) {
+            // Wraps whole. The inside must not end on an operator —
+            // `(width: calc(1px + ))` is a calculation neither reference
+            // takes, and `not (width: calc(1px + ))` is true because of
+            // that.
+            const std::size_t openp = lower.find('(');
+            const std::string_view inner = css_trim_view(v.substr(openp + 1, close - openp - 1));
+            if (inner.empty()) return false;
+            const char last = inner.back();
+            return !(last == '+' || last == '-' || last == '*' || last == '/' || last == '(' ||
+                     last == ',');
+        }
+        return false;
+    }
+    std::size_t i = 0;
+    if (v[i] == '+' || v[i] == '-') ++i;
+    std::size_t digits = 0;
+    while (i < v.size() && (std::isdigit(static_cast<unsigned char>(v[i])) || v[i] == '.')) { ++i; ++digits; }
+    if (digits == 0) return false;
+    const std::string_view unit = v.substr(i);
+    if (unit.empty()) {
+        // A unitless number is a length only as zero.
+        return css_trim_view(v) == "0" || css_trim_view(v) == "-0" ||
+               css_trim_view(v) == "+0" || css_trim_view(v) == "0.0";
+    }
+    if (unit == "%") return true;
+    static const std::unordered_set<std::string> units = {
+        "px", "em", "rem", "ex", "ch", "pt", "pc", "in", "cm", "mm", "q",
+        "vw", "dvw", "svw", "lvw", "vh", "dvh", "svh", "lvh",
+        "vmin", "dvmin", "svmin", "lvmin", "vmax", "dvmax", "svmax", "lvmax"};
+    return units.count(ascii_lower(unit)) > 0;
 }
 
+}  // namespace
+
 bool CssParser::supports_declaration(std::string_view decl) const {
-    if (!declaration_is_well_formed(decl)) return false;
     auto colon = decl.find(':');
     if (colon == std::string_view::npos) return false;
     std::string prop = ascii_lower(css_trim_view(decl.substr(0, colon)));
     std::string val = ascii_lower(css_trim_view(decl.substr(colon + 1)));
-    // `!important` is part of a declaration and not of its value: `@supports
-    // (display: grid !important)` asks about `display: grid`. One strip, before
-    // the grammar sees it, so that the property's own parser answers -- and so
-    // that `display` has one grammar here, the one `css_keyword_value_is_valid`
-    // already holds, not a second in this function.
-    // A `!` inside a block still open is part of the value and no important
-    // flag: `(--x: var(--u!important)` is false in Chromium 158 while
-    // `(--x: var(--u) !important)` is true, and stripping the first `!` it
-    // meets answered true to the first.
-    const auto top_level_bang = [](std::string_view text) -> std::size_t {
-        int depth = 0;
-        char quote = '\0';
-        for (std::size_t i = 0; i < text.size(); ++i) {
-            const char c = text[i];
-            if (quote) {
-                if (c == '\\' && i + 1 < text.size()) ++i;
-                else if (c == quote) quote = '\0';
-                continue;
-            }
-            if (c == '\'' || c == '"') { quote = c; continue; }
-            if (c == '(' || c == '[' || c == '{') { ++depth; continue; }
-            if (c == ')' || c == ']' || c == '}') { if (depth > 0) --depth; continue; }
-            if (c == '!' && depth == 0) return i;
-        }
-        return std::string_view::npos;
-    };
-    if (const auto bang = top_level_bang(val); bang != std::string::npos) {
-        val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
-    }
     if (prop.empty()) return false;
-    // A custom property's value is any token sequence, empty included: `(--v:)`
-    // is a declaration and Chromium says true to it, which is why `not (--v:)`
-    // is false. Its name is a `<dashed-ident>` all the same.
-    if (prop.starts_with("--")) {
-        if (!is_custom_property_name(prop)) return false;
-        // Any token sequence is a custom property's value, but not every one:
-        // a `var()` the syntax does not allow is no declaration, and Chromium
-        // 158 refuses `(--x: var())`, `var(x)`, `var(--x --y)`,
-        // `var(--u;` and `url(var(--x))` here while this said true.
-        if (css_scan_var_functions(val) == CssVarScan::Broken) return false;
-        return true;
-    }
+    // A custom property accepts any token stream, an empty one included:
+    // `(--x:)` is a supported declaration, as both references answer.
+    if (prop.starts_with("--")) return true;
+    // `!important` rides along in a condition's declaration — `(display:
+    // grid !important)` holds in both references — and it is not part of
+    // the value any table knows.
+    auto bang = val.find('!');
+    if (bang != std::string::npos) val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
     if (val.empty()) return false;
-
-    // The style layer's parser answers when it is installed: the name as the
-    // style object knows it -- `-webkit-flex` is `flex` -- and the value by the
-    // same grammars that decide whether a rule keeps the declaration. A value
-    // check of this function's own would be a second answer to the question the
-    // page asks when it writes the rule.
-    if (g_declaration_validator) return g_declaration_validator(prop, val);
 
     static const std::unordered_set<std::string> supported_props = {
         "display", "position", "float", "clear", "overflow", "overflow-x", "overflow-y",
@@ -1078,70 +933,107 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "border-radius", "border-top-left-radius", "border-top-right-radius",
         "border-bottom-right-radius", "border-bottom-left-radius",
         "border-collapse", "border-spacing", "box-shadow", "outline", "outline-width", "outline-style", "outline-color",
-        "outline-offset", "caption-side", "empty-cells", "table-layout", "color-scheme",
-        "direction", "unicode-bidi",
         "top", "right", "bottom", "left", "inset", "z-index", "visibility", "opacity",
         "color", "background", "background-color", "background-image", "background-repeat",
         "background-position", "background-size",
-        "background-attachment", "background-clip", "background-origin",
         "font", "font-size", "font-weight", "font-style", "font-variant",
-        "font-variant-ligatures", "font-feature-settings", "font-family",
+        "font-variant-ligatures", "font-kerning", "font-feature-settings", "font-family",
         "line-height", "letter-spacing", "text-align", "text-decoration", "text-decoration-line",
         "text-decoration-style", "text-decoration-color", "text-decoration-thickness", "text-underline-position",
-        "text-underline-offset", "text-transform", "white-space", "text-indent", "font-kerning",
+        "text-underline-offset", "text-transform", "white-space", "writing-mode",
         "list-style", "list-style-type", "list-style-position", "list-style-image",
         "flex", "flex-flow", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis",
         "justify-content", "align-items", "align-content", "align-self", "order",
-        // The legacy flex names are aliases the cascade reads as the standard
-        // properties (css-flexbox §3.1.1), and `-webkit-background-clip` as
-        // `background-clip` since Phase 904: a declaration the cascade applies
-        // is one this answer says yes to, under whichever of its two names.
-        "-webkit-align-content", "-webkit-align-items", "-webkit-align-self", "-webkit-justify-content",
-        "-webkit-background-clip",
         "gap", "row-gap", "column-gap", "grid-gap", "grid-row-gap", "grid-column-gap",
         "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-area",
         "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
-        "grid", "grid-template", "grid-auto-flow", "grid-auto-columns", "grid-auto-rows",
-        "justify-items", "justify-self", "place-content", "place-items", "place-self",
         "transform", "transform-origin", "filter", "backdrop-filter", "-webkit-backdrop-filter",
+        "-webkit-appearance",
+        // Registered properties both references answer a condition on:
+        // `size` is a `@page` property and `-webkit-box-flex` a
+        // registered alias, and Chromium holds `(size: a4)` and
+        // `(-webkit-box-flex: 1)` where an unregistered name —
+        // `(bogus: 1)`, `(-webkit-unknown-thing: 1)` — is false in both.
+        "size", "-webkit-box-flex",
         "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-iteration-count",
         "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
-        "contain", "container", "container-type", "counter-increment", "counter-reset", "counter-set",
-        "cursor", "content", "pointer-events", "user-select", "vertical-align", "all"
+        "contain", "cursor", "content", "pointer-events", "user-select", "vertical-align", "all",
+        "mask-repeat"
     };
-    // The cascade's list, and the style object's: `CSS.supports(p, v)` must not
-    // say false of a declaration `style.setProperty(p, v)` keeps, nor of one
-    // this engine's layout applies.
-    if (!supported_props.count(prop) && !css_property_is_known(prop)) return false;
+    if (!supported_props.count(prop)) return false;
     if (!css_keyword_value_is_valid(prop, val)) return false;
 
+    if (prop == "display") {
+        // Strip !important if present
+        auto bang = val.find('!');
+        if (bang != std::string::npos) val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
+        static const std::unordered_set<std::string> disp = {
+            "block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid",
+            "table", "table-row", "table-cell", "table-row-group", "table-header-group",
+            "table-footer-group", "none", "list-item", "contents", "inherit", "initial", "unset"
+        };
+        return disp.count(val) > 0;
+    }
+    // Two properties whose values have grammars the keyword table cannot
+    // hold: a colour and a length. Both references answer `(color:
+    // nonsense)` and `(width: nonsense)` false — and, under `not` and
+    // `and`, the leniency the open row #922 leaves here inverts an answer
+    // the references agree on, which is how the landing session's
+    // generated page lost ten of them.
+    if (prop == "color" || prop == "width") {
+        auto bang = val.find('!');
+        if (bang != std::string::npos) val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
+        static const std::unordered_set<std::string> wide = {
+            "inherit", "initial", "unset", "revert", "revert-layer"};
+        if (wide.count(ascii_lower(val))) return true;
+        if (prop == "width") {
+            // A width takes no negative length: both references answer
+            // `(width: -1px)` false, so `not (width: -1px)` holds —
+            // measured on the landing session's pages, 11 December 2026.
+            if (!val.empty() && val[0] == '-') return false;
+            return supports_length_value(val);
+        }
+        CssColor parsed;
+        return CssColor::parse(val, parsed);
+    }
+    // The margin shorthand takes a length, a percentage, `auto` or a
+    // substitution in each of its up-to-four pieces, and nothing else:
+    // both references answer `(margin: red)` false, so `not (margin: red)`
+    // holds, while `(margin: -1px)` and `(margin: 1px 2px)` hold.
+    if (prop == "margin") {
+        for (const auto piece : split_top_level(val, ' ')) {
+            const std::string_view one = css_trim_view(piece);
+            if (one.empty()) continue;
+            if (!supports_length_value(one)) return false;
+        }
+        return !val.empty();
+    }
+    // A z-index is an integer, `auto` or a substitution: both references
+    // answer `(z-index: 1.5)` false, so `not (z-index: 1.5)` holds.
+    if (prop == "z-index") {
+        static const std::unordered_set<std::string> zauto = {
+            "auto", "inherit", "initial", "unset", "revert", "revert-layer"};
+        if (zauto.count(val)) return true;
+        const std::size_t open = val.find('(');
+        if (open != std::string::npos && open > 0 && val.back() == ')') {
+            const std::string fn = ascii_lower(css_trim_view(std::string_view(val).substr(0, open)));
+            if (fn == "calc" || fn == "var" || fn == "env" || fn == "min" || fn == "max" ||
+                fn == "clamp" || fn == "attr")
+                return true;
+        }
+        std::size_t i = (!val.empty() && (val[0] == '-' || val[0] == '+')) ? 1 : 0;
+        if (i >= val.size()) return false;
+        for (; i < val.size(); ++i) {
+            if (!std::isdigit(static_cast<unsigned char>(val[i]))) return false;
+        }
+        return true;
+    }
     return true;
-}
-
-bool CssParser::supports_declaration_text(std::string_view decl) {
-    // The text is read as the parser reads a rule's declaration: escapes
-    // decoded (`CSS.supports('color', 'v\\61r(--x)')` is true in Chromium
-    // 158, and false here while the setter kept the same value) and comments
-    // gone (`var(--x, /* ) */ red)` holds no close, and `/*var(--x)*/ red` is
-    // `red`).
-    const std::string raw(decl);
-    const bool holds_url = ascii_lower(raw).find("url(") != std::string::npos;
-    const std::string text = strip_css_comments(holds_url ? raw : css_decode_escapes(decl));
-    CssParser parser("");
-    return parser.supports_declaration(text);
-}
-
-bool CssParser::supports_condition(std::string_view condition) {
-    // The at-rule's evaluator reads the text alone: the parser's own state is
-    // the stylesheet cursor, and a condition from `CSS.supports` has none. The
-    // one construction cost is the remembered view.
-    CssParser parser("");
-    return parser.evaluate_supports_condition(condition);
 }
 
 bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) const {
     if (depth > 64) return false;
-    std::string cleaned = strip_css_comments(cond);
+    std::string cleaned = supports_clean_condition(cond);
     std::string_view s = css_trim_view(cleaned);
     if (s.empty()) return false;
 
@@ -1157,7 +1049,6 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
                 else if (c == quote) quote = '\0';
                 continue;
             }
-            if (c == '\\') { i += css_escape_length(s, i) - 1; continue; }
             if (c == '\'' || c == '"') { quote = c; continue; }
             if (c == '(') ++paren_depth;
             else if (c == ')') {
@@ -1190,9 +1081,7 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
             }
             return false;
         }();
-        if (has_top_colon) {
-            return declaration_condition_is_well_formed(inner) && supports_declaration(inner);
-        }
+        if (has_top_colon) return supports_declaration(inner);
         s = inner;
     }
 
@@ -1212,8 +1101,14 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
             if (c == '\'' || c == '"') { quote = c; continue; }
             if (c == '(') { ++paren_depth; continue; }
             if (c == ')' && paren_depth > 0) { --paren_depth; continue; }
-            if (paren_depth == 0 && i > start && i + op_word.size() < text.size() &&
-                css_is_space(text[i - 1]) && css_is_space(text[i + op_word.size()])) {
+            if (paren_depth == 0 && i > start && i + op_word.size() < text.size()) {
+                // The same reading the grammar check does: whitespace
+                // after the operator, no identifier character before it.
+                if (!css_is_space(text[i + op_word.size()])) continue;
+                const auto ident = [](char c) {
+                    return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+                };
+                if (ident(text[i - 1])) continue;
                 bool eq = true;
                 for (size_t k = 0; k < op_word.size(); ++k) {
                     if ((text[i + k] | 0x20) != op_word[k]) { eq = false; break; }
@@ -1229,27 +1124,7 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
         return parts;
     };
 
-    // `<supports-condition>` is `not <supports-in-parens>`, or a chain of one
-    // operator: `<supports-in-parens> [and ...]*` or `[... or ...]*`. The
-    // operators are not mixed without a layer of parentheses -- "the syntax
-    // does not allow and, or, and not operators to be mixed without a layer of
-    // parentheses" (CSS Conditional Rules 3, `@supports`; WPT at-supports-016,
-    // css-supports-013/014) -- and a bare `not` is not one operand of a chain
-    // (`not (a) and (b)` is `not` of `(a) and (b)`, which is not a
-    // `<supports-in-parens>`). Both read as one condition, and a condition that
-    // does not parse is false: `(display: grid) and (display: flex) or
-    // (display: block)` was true here and false in Chromium.
     auto or_parts = split_bool_op(s, "or");
-    auto and_parts = split_bool_op(s, "and");
-    const auto bare_not = [](std::string_view part) {
-        part = css_trim_view(part);
-        return part.size() > 3 && (part[0] | 0x20) == 'n' && (part[1] | 0x20) == 'o' &&
-               (part[2] | 0x20) == 't' && css_is_space(part[3]);
-    };
-    if (or_parts.size() > 1 && and_parts.size() > 1) return false;
-    if (or_parts.size() > 1) for (const auto& part : or_parts) if (bare_not(part)) return false;
-    if (and_parts.size() > 1) for (const auto& part : and_parts) if (bare_not(part)) return false;
-
     if (or_parts.size() > 1) {
         for (auto part : or_parts) {
             if (evaluate_supports_condition(part, depth + 1)) return true;
@@ -1257,6 +1132,7 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
         return false;
     }
 
+    auto and_parts = split_bool_op(s, "and");
     if (and_parts.size() > 1) {
         for (auto part : and_parts) {
             if (!evaluate_supports_condition(part, depth + 1)) return false;
@@ -1264,76 +1140,66 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
         return true;
     }
 
-    // Leading "not ". What follows is a `<supports-in-parens>` -- a
-    // parenthesised condition or `selector(...)` -- and `not` over bare text is
-    // not a condition at all (CSS Conditional Rules 3 §3.1). Negating "nothing
-    // here parses" made `not garbage` answer true, so a page -- or a `@supports`
-    // prelude -- that said `not` and then nothing it could read applied.
-    // `not(` is a single function token, not `not` and a parenthesis: "Not must
-    // be followed by space" (CSS Conditional Rules 3, WPT at-supports-014 and
-    // css-supports-038), and a function this engine does not know is a
-    // `<general-enclosed>`, whose result is false. `not(display: nonsense)` was
-    // true here and false in Chromium.
-    if (s.size() > 3 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') &&
-        ((s[2] | 0x20) == 't') && s[3] == '(') return false;
+    // Leading "not "
     if (s.size() >= 4 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') &&
         ((s[2] | 0x20) == 't') && css_is_space(s[3])) {
-        const std::string_view rest = css_trim_view(s.substr(3));
-        // What `not` negates is a `<supports-in-parens>`: a parenthesised
-        // condition, `selector(...)`, or a `<general-enclosed>` -- a function
-        // token with balanced brackets, or a parenthesised anything. A
-        // general-enclosed is false as a feature, so `not foo(bar)` and `not
-        // font-format(nonsense)` are true and their rules apply, as they do in
-        // Chromium; this answered false to both and a page's `@supports not
-        // font-format(...)` rule stopped applying. A bare ident is not a
-        // general-enclosed and still ends the condition.
-        const bool parenthesised = !rest.empty() && rest.front() == '(';
-        const bool function = [](std::string_view text) {
-            std::size_t i = 0;
-            if (i < text.size() && (text[i] == '-' || text[i] == '_' || std::isalpha(static_cast<unsigned char>(text[i])))) {
-                while (i < text.size() && (text[i] == '-' || text[i] == '_' ||
-                                           std::isalnum(static_cast<unsigned char>(text[i])))) ++i;
-            } else {
-                return false;
-            }
-            if (i >= text.size() || text[i] != '(') return false;
-            return declaration_is_well_formed(text) && text.back() == ')';
-        }(rest);
-        if (rest.empty() || (!parenthesised && !function && ascii_lower(rest.substr(0, 9)) != "selector(")) {
-            return false;
-        }
-        return !evaluate_supports_condition(rest, depth + 1);
+        return !evaluate_supports_condition(s.substr(3), depth + 1);
     }
 
     // selector(...)
     if (s.size() >= 10 && ascii_lower(s.substr(0, 9)) == "selector(" && s.back() == ')') {
         std::string_view inner = css_trim_view(s.substr(9, s.size() - 10));
-        // `selector()` takes one selector; a comma is a list and no selector at
-        // all ("selector() takes one selector and not a list" -- the landing
-        // session's reading, 10 December; `selector(a, b)` was true here and
-        // false in Chromium).
-        int depth = 0;
-        char quote = '\0';
-        for (size_t i = 0; i < inner.size(); ++i) {
+        if (inner == ":host" || inner.starts_with(":host(")) return true;
+        // `selector()` takes one complex selector: a top-level comma makes
+        // a list, and both references answer such a condition false —
+        // measured `selector(div, span)` and `selector(a, b)` false while
+        // `selector(:is(div, span))` (the comma is inside) is true.
+        int sel_depth = 0;
+        char sel_quote = '\0';
+        for (std::size_t i = 0; i < inner.size(); ++i) {
             const char c = inner[i];
-            if (quote) {
+            if (sel_quote) {
                 if (c == '\\' && i + 1 < inner.size()) ++i;
-                else if (c == quote) quote = '\0';
+                else if (c == sel_quote) sel_quote = '\0';
                 continue;
             }
-            if (c == '\'' || c == '"') { quote = c; continue; }
-            if (c == '(' || c == '[') ++depth;
-            else if (c == ')' || c == ']') --depth;
-            else if (c == ',' && depth == 0) return false;
+            if (c == '\'' || c == '"') { sel_quote = c; continue; }
+            if (c == '(' || c == '[') ++sel_depth;
+            else if (c == ')' || c == ']') --sel_depth;
+            else if (c == ',' && sel_depth == 0) return false;
         }
-        if (inner == ":host" || inner.starts_with(":host(")) return true;
         SelectorList tmp;
         return SelectorList::parse(inner, tmp);
     }
 
+    // `font-tech( … )` and `font-format( … )` are productions of the
+    // grammar itself, answered against the technologies and formats the
+    // engine knows: Chromium 158 answers `font-tech(color-COLRv1)` and
+    // `font-format(woff2)` true and `font-format(nonsense)` false, and
+    // this engine is asked the same lists.
+    {
+        const std::size_t open = s.find('(');
+        if (open != std::string_view::npos && open > 0 && s.back() == ')') {
+            const std::string name = ascii_lower(css_trim_view(s.substr(0, open)));
+            const std::string arg = ascii_lower(css_trim_view(s.substr(open + 1, s.size() - open - 2)));
+            if (name == "font-tech") {
+                static const std::unordered_set<std::string> techs = {
+                    "color-colrv0", "color-colrv1", "color-svg", "color-sbix", "color-ebdt",
+                    "features", "kern", "liga", "smcp", "variations"};
+                return techs.count(arg) > 0;
+            }
+            if (name == "font-format") {
+                static const std::unordered_set<std::string> formats = {
+                    "collection", "embedded-opentype", "opentype", "sfnt", "truetype",
+                    "woff", "woff2"};
+                return formats.count(arg) > 0;
+            }
+        }
+    }
+
     // Fallback: direct prop: val if parens were stripped externally
     if (s.find(':') != std::string_view::npos) {
-        return declaration_condition_is_well_formed(s) && supports_declaration(s);
+        return supports_declaration(s);
     }
     return false;
 }
@@ -1976,7 +1842,7 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
                 consume_whitespace_and_comments();
                 std::string cond_str = read_prelude_before_brace_or_semicolon();
                 if (match('{')) {
-                    const bool ok = emit_rules && evaluate_supports_condition(cond_str);
+                    const bool ok = emit_rules && supports_condition_holds(cond_str);
                     frames.push_back({current_layer, ok, false, true, active_media.size(), "", active_container.size(), ""});
                 } else if (peek() == ';') {
                     advance();
@@ -2091,6 +1957,7 @@ Selector CssParser::parse_selector() {
 
         if (peek() == '>' || peek() == '+' || peek() == '~') {
             char c = advance();
+            if (sel.parts.empty() || need_comb) sel.invalid = true;
             if (c == '>') pending_comb = Combinator::Child;
             else if (c == '+') pending_comb = Combinator::AdjacentSibling;
             else pending_comb = Combinator::GeneralSibling;
@@ -2137,6 +2004,7 @@ Selector CssParser::parse_selector() {
         if (backdrop_misplaced) sel.invalid = true;
     }
 
+    if (need_comb) sel.invalid = true;
     sel.finalize_metadata();
     return sel;
 }
@@ -2201,6 +2069,8 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 raw_out += '#';
                 raw_out += id;
                 s.id = std::move(id);
+            } else {
+                m_backdrop_invalid = true;
             }
         } else if (peek() == '.') {
             advance();
@@ -2222,11 +2092,14 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 raw_out += '.';
                 raw_out += cls_raw;
                 s.classes.push_back(std::move(cls));
+            } else {
+                m_backdrop_invalid = true;
             }
         } else if (peek() == '[') {
             advance();
             std::string attr_str;
             char quote = '\0';
+            bool closed_bracket = false;
             while (m_cursor < m_css.size()) {
                 char c = peek();
                 if (quote) {
@@ -2245,10 +2118,12 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 }
                 if (c == ']') {
                     advance();
+                    closed_bracket = true;
                     break;
                 }
                 attr_str += advance();
             }
+            if (!closed_bracket || quote != '\0') m_backdrop_invalid = true;
 
             std::string compact = collapse_unquoted_space(attr_str);
             raw_out += '[';
@@ -2285,6 +2160,7 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 std::string k(css_trim_view(cv.substr(0, op_pos)));
                 std::string op(cv.substr(op_pos, op_len));
                 std::string_view rhs = css_trim_view(cv.substr(op_pos + op_len));
+                if (k.empty() || rhs.empty()) m_backdrop_invalid = true;
                 bool ignore_case = false;
                 bool case_sensitive = false;
                 // Check trailing case flag i or s (separated by space or closing quote)
@@ -2313,6 +2189,7 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 s.attribute_matches.push_back({std::move(k), std::move(op), std::move(v), ignore_case, case_sensitive});
             } else {
                 std::string k(css_trim_view(cv));
+                if (k.empty()) m_backdrop_invalid = true;
                 s.attributes.emplace_back(k, "");
                 s.attribute_matches.push_back({std::move(k), "", "", false});
             }
@@ -2349,17 +2226,29 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
 
             std::string pseudo_arg;
             bool has_paren = false;
+            bool unclosed_paren = false;
             if (peek() == '(') {
                 has_paren = true;
                 advance(); // consume '('
-                int paren_depth = 1;
+                std::vector<char> open_stack(1, ')');
                 char quote = '\0';
-                while (m_cursor < m_css.size() && paren_depth > 0) {
+                while (m_cursor < m_css.size() && !open_stack.empty()) {
                     char c = peek();
                     if (quote) {
                         pseudo_arg += advance();
-                        if (c == '\\' && m_cursor < m_css.size()) pseudo_arg += advance();
-                        else if (c == quote) quote = '\0';
+                        if (c == '\\' && m_cursor < m_css.size()) {
+                            pseudo_arg += advance();
+                        } else if (c == '\n') {
+                            // An unescaped newline ends a string as a bad-string token.
+                            quote = '\0';
+                        } else if (c == quote) {
+                            quote = '\0';
+                        }
+                        continue;
+                    }
+                    if (c == '\\') {
+                        pseudo_arg += advance();
+                        if (m_cursor < m_css.size() && peek() != '\n') pseudo_arg += advance();
                         continue;
                     }
                     if (c == '\'' || c == '"') {
@@ -2371,24 +2260,32 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                         advance(); advance();
                         while (m_cursor < m_css.size() && !(peek() == '*' && peek(1) == '/')) advance();
                         if (m_cursor < m_css.size()) { advance(); advance(); }
-                        if (!pseudo_arg.empty() && !css_is_space(pseudo_arg.back())) pseudo_arg += ' ';
+                        const char next = peek();
+                        if (!pseudo_arg.empty() && is_ident_char(pseudo_arg.back()) &&
+                            (is_ident_char(next) || next == '\\')) {
+                            pseudo_arg += "/**/";
+                        }
                         continue;
                     }
-                    if (c == '(') paren_depth++;
-                    else if (c == ')') paren_depth--;
-                    if (paren_depth > 0) {
+                    if (c == '(') open_stack.push_back(')');
+                    else if (c == '[') open_stack.push_back(']');
+                    else if (c == '{') open_stack.push_back('}');
+                    else if (c == open_stack.back()) open_stack.pop_back();
+                    if (!open_stack.empty()) {
                         pseudo_arg += advance();
                     } else {
-                        advance(); // consume ')'
+                        advance(); // consume closing ')'
                         break;
                     }
                 }
+                if (!open_stack.empty() || quote != '\0') unclosed_paren = true;
             }
             const bool backdrop = double_colon && pseudo_name == "backdrop";
             // `::backdrop` takes no argument, and `:backdrop` is not the
             // one-colon form of anything: neither is a selector.
             if (pseudo_name == "backdrop" && (!double_colon || has_paren)) m_backdrop_invalid = true;
             if (backdrop) sealed = true;
+            if (pseudo_name.empty() || unclosed_paren) m_backdrop_invalid = true;
             if (!pseudo_name.empty()) {
                 std::string compact_arg = collapse_unquoted_space(pseudo_arg);
                 if (raw_out.size() <= 1024) {
@@ -2401,50 +2298,115 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                     }
                 }
                 std::shared_ptr<SelectorList> compiled_arg;
-                if (has_paren && pseudo_name == "has") {
+                if (double_colon) {
+                    SelectorList wrapped;
+                    const std::string text = has_paren ? "::" + pseudo_name + "(" + compact_arg + ")"
+                                                       : "::" + pseudo_name;
+                    if (unclosed_paren || !SelectorList::parse(text, wrapped)) {
+                        m_backdrop_invalid = true;
+                    }
+                } else if (pseudo_name == "has") {
                     // Keep the :has() wrapper: its relative list is anchored
                     // at the subject, and may begin with a combinator.
                     s.has_dynamic_specificity = true;
-                    if (compact_arg.size() <= 512) {
+                    if (!has_paren || unclosed_paren || compact_arg.empty()) {
+                        m_backdrop_invalid = true;
+                    } else {
                         auto parsed = std::make_shared<SelectorList>();
                         if (SelectorList::parse(":has(" + compact_arg + ")", *parsed)) {
                             compiled_arg = std::move(parsed);
                         } else {
-                            // As above: an argument that is a list by itself
-                            // and not inside `:has()` names a pseudo-element.
-                            SelectorList bare;
-                            if (SelectorList::parse(compact_arg, bare)) m_backdrop_invalid = true;
+                            m_backdrop_invalid = true;
                         }
                     }
-                } else if (has_paren && !compact_arg.empty() && compact_arg.size() <= 512 &&
-                    (pseudo_name == "is" || pseudo_name == "where" || pseudo_name == "matches" ||
-                     pseudo_name == "not" || pseudo_name == "host")) {
-                    if (pseudo_name != "where" && pseudo_name != "host") {
-                        s.has_dynamic_specificity = true;
-                    }
-                    size_t comb_count = 0;
-                    for (char c : compact_arg) {
-                        if (c == ' ' || c == '>' || c == '+' || c == '~') ++comb_count;
-                    }
-                    if (comb_count <= 16) {
-                        auto parsed = std::make_shared<SelectorList>();
-                        if (SelectorList::parse(compact_arg, *parsed)) {
-                            compiled_arg = std::move(parsed);
-                            // A pseudo-element is not a selector inside one
-                            // of these (Selectors 4 §3.2): the argument alone
-                            // is a list, the pseudo-class around it is not,
-                            // and the script matcher is what says so.
-                            // `::backdrop` there makes the whole selector
-                            // not one.
-                            SelectorList wrapped;
-                            if (!SelectorList::parse(":" + pseudo_name + "(" + compact_arg + ")", wrapped)) {
-                                m_backdrop_invalid = true;
+                } else if (pseudo_name == "not" || pseudo_name == "is" || pseudo_name == "where" ||
+                           pseudo_name == "matches" || pseudo_name == "host") {
+                    const bool forgiving = pseudo_name == "is" || pseudo_name == "where";
+                    if (pseudo_name == "host" && !has_paren) {
+                        // Bare `:host` is valid without parentheses.
+                    } else if (!has_paren || unclosed_paren || (compact_arg.empty() && !forgiving)) {
+                        m_backdrop_invalid = true;
+                    } else {
+                        if (pseudo_name != "where" && pseudo_name != "host") {
+                            s.has_dynamic_specificity = true;
+                        }
+                        SelectorList wrapped;
+                        if (!SelectorList::parse(":" + pseudo_name + "(" + compact_arg + ")", wrapped)) {
+                            m_backdrop_invalid = true;
+                        } else {
+                            auto parsed = std::make_shared<SelectorList>();
+                            const bool arg_ok = SelectorList::parse(compact_arg, *parsed);
+                            if (pseudo_name == "not" || pseudo_name == "host") {
+                                if (!arg_ok) {
+                                    m_backdrop_invalid = true;
+                                } else {
+                                    compiled_arg = std::move(parsed);
+                                }
+                            } else {
+                                // For `:is()`/`:where()`/`:matches()`, `wrapped`
+                                // already checked validity; keep `parsed` when
+                                // the bare list parses, and fall back to
+                                // `wrapped` when a branch names a pseudo-element
+                                // (e.g. `:is(p::before)`).
+                                if (arg_ok) {
+                                    compiled_arg = std::move(parsed);
+                                } else {
+                                    compiled_arg = std::make_shared<SelectorList>(std::move(wrapped));
+                                }
                             }
                         }
                     }
-                } else if (has_paren && (pseudo_name == "nth-child" || pseudo_name == "nth-last-child") &&
-                           compact_arg.find(" of ") != std::string::npos) {
-                    s.has_dynamic_specificity = true;
+                } else if (pseudo_name == "nth-child" || pseudo_name == "nth-last-child" ||
+                           pseudo_name == "nth-of-type" || pseudo_name == "nth-last-of-type") {
+                    if (!has_paren || unclosed_paren || compact_arg.empty()) {
+                        m_backdrop_invalid = true;
+                    } else {
+                        const std::string lower_arg = ascii_lower(compact_arg);
+                        const bool has_of =
+                            lower_arg.find(" of ") != std::string::npos ||
+                            (lower_arg.size() >= 3 && lower_arg.compare(lower_arg.size() - 3, 3, " of") == 0);
+                        if (pseudo_name == "nth-child" || pseudo_name == "nth-last-child") {
+                            if (has_of) {
+                                s.has_dynamic_specificity = true;
+                                auto parsed = std::make_shared<SelectorList>();
+                                if (SelectorList::parse(":" + pseudo_name + "(" + compact_arg + ")", *parsed)) {
+                                    compiled_arg = std::move(parsed);
+                                } else {
+                                    m_backdrop_invalid = true;
+                                }
+                            }
+                        } else if (has_of) {
+                            m_backdrop_invalid = true;
+                        }
+                    }
+                } else if (pseudo_name == "lang") {
+                    if (!has_paren || unclosed_paren || compact_arg.empty()) {
+                        m_backdrop_invalid = true;
+                    } else {
+                        SelectorList wrapped;
+                        if (!SelectorList::parse(":lang(" + compact_arg + ")", wrapped)) {
+                            m_backdrop_invalid = true;
+                        }
+                    }
+                } else if (pseudo_name == "first-child" || pseudo_name == "last-child" ||
+                           pseudo_name == "only-child" || pseudo_name == "first-of-type" ||
+                           pseudo_name == "last-of-type" || pseudo_name == "only-of-type" ||
+                           pseudo_name == "empty" || pseudo_name == "root" || pseudo_name == "hover" ||
+                           pseudo_name == "focus" || pseudo_name == "active" || pseudo_name == "disabled" ||
+                           pseudo_name == "enabled" || pseudo_name == "valid" || pseudo_name == "invalid" ||
+                           pseudo_name == "checked" || pseudo_name == "modal" || pseudo_name == "link" ||
+                           pseudo_name == "any-link" || pseudo_name == "visited" || pseudo_name == "scope" ||
+                           pseudo_name == "focus-visible" || pseudo_name == "focus-within" ||
+                           pseudo_name == "target" || pseudo_name == "defined" || pseudo_name == "before" ||
+                           pseudo_name == "after" || pseudo_name == "first-line" || pseudo_name == "first-letter") {
+                    if (has_paren) m_backdrop_invalid = true;
+                } else {
+                    SelectorList wrapped;
+                    const std::string text = has_paren ? ":" + pseudo_name + "(" + compact_arg + ")"
+                                                       : ":" + pseudo_name;
+                    if (unclosed_paren || !SelectorList::parse(text, wrapped)) {
+                        m_backdrop_invalid = true;
+                    }
                 }
                 // CSS Shadow 1 §3.1: `:host(arg)` is a pseudo-class plus the
                 // specificity of its argument; the static count takes it here.
@@ -2505,11 +2467,6 @@ Declaration CssParser::parse_declaration() {
     }
     consume_whitespace_and_comments();
 
-    // An unquoted `url(` is one token whose content is read verbatim: a comment
-    // inside it is content, not a comment (`url(a/*q*/b)` is the url `a/*q*/b`,
-    // as Chromium 158 reads it).
-    bool unquoted_url = false;
-    int url_depth = 0;
     int paren_depth = 0;
     int bracket_depth = 0;
     char quote = '\0';
@@ -2530,37 +2487,14 @@ Declaration CssParser::parse_declaration() {
             continue;
         }
         if (c == '/' && peek(1) == '*') {
-            if (unquoted_url) {
-                decl.value += advance();
-                continue;
-            }
             advance(); advance();
             while (m_cursor < m_css.size() && !(peek() == '*' && peek(1) == '/')) advance();
             if (m_cursor < m_css.size()) { advance(); advance(); }
             if (!decl.value.empty() && !css_is_space(decl.value.back())) decl.value += ' ';
             continue;
         }
-        if (c == '(') {
-            ++paren_depth;
-            decl.value += advance();
-            const std::string head = ascii_lower(decl.value);
-            if (!unquoted_url && head.size() >= 4 && head.compare(head.size() - 4, 4, "url(") == 0 &&
-                (head.size() == 4 || !css_is_ident_char(head[head.size() - 5]))) {
-                std::size_t n = m_cursor;
-                while (n < m_css.size() && css_is_space(m_css[n])) ++n;
-                if (n >= m_css.size() || (m_css[n] != '"' && m_css[n] != '\'')) {
-                    unquoted_url = true;
-                    url_depth = paren_depth;
-                }
-            }
-            continue;
-        }
-        if (c == ')' && paren_depth > 0) {
-            --paren_depth;
-            if (unquoted_url && paren_depth < url_depth) unquoted_url = false;
-            decl.value += advance();
-            continue;
-        }
+        if (c == '(') { ++paren_depth; decl.value += advance(); continue; }
+        if (c == ')' && paren_depth > 0) { --paren_depth; decl.value += advance(); continue; }
         if (c == '[') { ++bracket_depth; decl.value += advance(); continue; }
         if (c == ']' && bracket_depth > 0) { --bracket_depth; decl.value += advance(); continue; }
         if (paren_depth == 0 && bracket_depth == 0 && (c == ';' || c == '}')) break;
@@ -2585,12 +2519,8 @@ Declaration CssParser::parse_declaration() {
         decl.value = std::string(css_trim_view(std::string_view(decl.value).substr(0, escaped_bang)));
         decl.important = true;
     }
-    // Strip trailing "!important" (with optional whitespace between '!' and 'important'),
-    // but not one at the end of the input inside a block still open: there the
-    // `!` is part of the value, not a priority (Chromium 158's answer for the
-    // sheet `#t { width: var(--u !important`, whose var-function has the name
-    // `--u !important` and no declaration comes of it).
-    if (!decl.important && paren_depth == 0 && bracket_depth == 0) {
+    // Strip trailing "!important" (with optional whitespace between '!' and 'important')
+    if (!decl.important) {
         std::string_view v(decl.value);
         size_t end = v.size();
         while (end > 0 && css_is_space(v[end - 1])) --end;
@@ -2619,16 +2549,7 @@ Declaration CssParser::parse_declaration() {
     // which is the literal `!`'s to make; a quoted string keeps its source,
     // and so does a grid property's value, which GridGrammar reads from the
     // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
-    // A value that holds a `url()` keeps its escapes: an escaped space or
-    // parenthesis is content of the url token (`url(a\ b)` is `url("a b")`),
-    // and decoding it first would make a bad-url of it.
-    {
-        const std::string lower_value = ascii_lower(decl.value);
-        if (lower_value.find("url(") == std::string::npos &&
-            !is_grid_property(decl.property) && !css_is_custom_name(decl.property)) {
-            decl.value = css_decode_escapes(decl.value);
-        }
-    }
+    if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes_outside_urls(decl.value);
 
     if (peek() == ';') advance();
 
@@ -2811,6 +2732,9 @@ namespace {
 /// not start with that function at all.
 struct Function {
     std::string argument;     ///< the text between the parens, quotes removed
+    std::string raw;          ///< the same, untrimmed: what the quotes held
+    bool quoted{false};       ///< the argument was written inside quotes
+    bool malformed{false};    ///< an argument that never closed, or text after it: a parse error
     std::size_t consumed{0};
     bool ok{false};
 };
@@ -2826,27 +2750,116 @@ Function read_function(std::string_view text, std::string_view fn) {
     if (i >= text.size() || text[i] != '(') return f;
     ++i;
 
+    static const auto hex_value = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    static const auto append_utf8 = [](std::string& out, unsigned value) {
+        if (value >= 0xD800 && value <= 0xDFFF) value = 0xFFFD;
+        if (value <= 0x7F) {
+            out += static_cast<char>(value);
+        } else if (value <= 0x7FF) {
+            out += static_cast<char>(0xC0 | (value >> 6));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        } else if (value <= 0xFFFF) {
+            out += static_cast<char>(0xE0 | (value >> 12));
+            out += static_cast<char>(0x80 | ((value >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (value >> 18));
+            out += static_cast<char>(0x80 | ((value >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((value >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        }
+    };
+
     std::string out;
     char quote = '\0';
-    for (; i < text.size(); ++i) {
+    bool quoted = false;
+    // Whitespace and CSS comments separate the tokens between the parens;
+    // after the argument they run on to the closing `)` -- format('truetype'
+    // ) and format('truetype'/**/) claim truetype as surely as the bare
+    // keyword does (the re-trial's whitespace-outside-the-quote losses).
+    const auto skip_separators = [&]() {
+        for (;;) {
+            while (i < text.size() && css_is_space(text[i])) ++i;
+            if (i + 1 < text.size() && text[i] == '/' && text[i + 1] == '*') {
+                const std::size_t close = text.find("*/", i + 2);
+                i = (close == std::string_view::npos) ? text.size() : close + 2;
+                continue;
+            }
+            return;
+        }
+    };
+    // One CSS escape: a backslash, then 1-6 hex digits naming a code point --
+    // one whitespace after it is the terminator -- or the next character
+    // taken literally. format('true\74 ype') reads as truetype.
+    const auto read_escape = [&]() {
+        std::size_t j = i + 1;
+        unsigned value = 0;
+        int digits = 0;
+        while (j < text.size() && digits < 6 && hex_value(text[j]) >= 0) {
+            value = value * 16 + static_cast<unsigned>(hex_value(text[j]));
+            ++j;
+            ++digits;
+        }
+        if (digits > 0 && value > 0 && value <= 0x10FFFF) {
+            i = j;
+            if (i < text.size() && css_is_space(text[i])) ++i;
+            append_utf8(out, value);
+        } else if (i + 1 < text.size()) {
+            const char n = text[i + 1];
+            if (n == '\r') {                        // a quoted string's line
+                i += (i + 2 < text.size() && text[i + 2] == '\n') ? 3 : 2;
+            } else if (n == '\n' || n == '\f') {    // continuation: backslash and
+                i += 2;                             // the newline produce nothing
+            } else {
+                out += n;
+                i += 2;
+            }
+        } else {
+            ++i;                                    // a bare trailing backslash
+        }
+    };
+    while (i < text.size()) {
         const char c = text[i];
         if (quote) {
-            if (c == '\\' && i + 1 < text.size()) {
-                out += text[++i];
-            } else if (c == quote) {
+            if (c == '\\') { read_escape(); continue; }
+            if (c == quote) {
                 quote = '\0';
-            } else {
-                out += c;
+                ++i;
+                skip_separators();
+                if (i < text.size() && text[i] == ')') { ++i; break; }
+                // After the string only whitespace, comments and the closing
+                // paren may follow -- anything else ('true' 'type') is a
+                // second token, and CSS parses the function as an error.
+                f.malformed = true;
+                break;
             }
+            out += c;
+            ++i;
             continue;
         }
-        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\'' || c == '"') { quote = c; quoted = true; ++i; continue; }
         if (c == ')') { ++i; break; }
-        if (css_is_space(c) && out.empty()) continue;   // url( "x.ttf" )
+        if (css_is_space(c) && out.empty()) { ++i; continue; }   // url( "x.ttf" )
         out += c;
+        ++i;
     }
-    if (quote) return f;                                 // an argument that never closed
+    if (quote) {                                         // an argument that never closed
+        f.malformed = true;
+        f.argument = std::string(css_trim_view(out));
+        f.raw = out;
+        f.quoted = quoted;
+        f.consumed = i;
+        f.ok = true;
+        return f;
+    }
     f.argument = std::string(css_trim_view(out));
+    f.raw = out;
+    f.quoted = quoted;
     f.consumed = i;
     f.ok = true;
     return f;
@@ -2937,17 +2950,58 @@ std::vector<FontFaceSrc> parse_font_face_src(std::string_view value) {
         std::size_t at = 0;
         while (at < item.size()) {
             if (const Function f = read_function(item.substr(at), "url"); f.ok) {
+                if (f.malformed) src.valid_format = false;   // a parse error spoils the source
                 src.url = f.argument;
                 at += f.consumed;
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "local"); f.ok) {
+                if (f.malformed) src.valid_format = false;
                 src.local = f.argument;
                 at += f.consumed;
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "format"); f.ok) {
-                src.format = ascii_lower(f.argument);   // the file-scope helper at the top
+                if (f.malformed) {
+                    src.has_format = true;           // recorded, and the source spoiled:
+                    src.valid_format = false;        // a parse error is not a missing hint
+                } else if (src.has_format) {
+                    src.valid_format = false;        // a second format( function spoils the source
+                } else {
+                    src.has_format = true;
+                    src.format = ascii_lower(f.argument);   // the file-scope helper at the top
+                    // CSS Fonts 4: the format keyword matches exactly as written.
+                    // Quoted ' opentype ' has different text than opentype; unquoted
+                    // tokens are already normalized, and an empty () stays empty.
+                    if (f.quoted && f.raw != f.argument && f.raw != "opentype" &&
+                        f.raw != "woff" && f.raw != "woff2" && f.raw != "truetype") {
+                        src.valid_format = false;    // exact text kept, never matches
+                    }
+                }
+                at += f.consumed;
+                continue;
+            }
+            if (const Function f = read_function(item.substr(at), "tech"); f.ok) {
+                // CSS Fonts 4: tech( <font-tech># ) -- a comma list of the
+                // spec's technology names, matched case-insensitively, written
+                // as identifiers (a quoted name is a parse error). A name
+                // outside the grammar spoils the source the way an unknown
+                // format keyword does (tech(bogus)); the engine gates on the
+                // names the grammar has, and the bytes decide the rest.
+                bool tech_known = !f.raw.empty() && !f.quoted && !f.malformed;
+                for (const std::string_view name : split_top_level(f.raw, ',')) {
+                    const std::string tech = ascii_lower(css_trim_view(name));
+                    if (!(tech == "variations" || tech == "palettes" ||
+                          tech == "incremental" ||
+                          tech == "features-opentype" || tech == "features-aat" ||
+                          tech == "features-graphite" ||
+                          tech == "color-colrv0" || tech == "color-colrv1" ||
+                          tech == "color-svg" || tech == "color-sbix" ||
+                          tech == "color-cbdt")) {
+                        tech_known = false;
+                    }
+                }
+                if (!tech_known) src.valid_format = false;
                 at += f.consumed;
                 continue;
             }

@@ -23,6 +23,8 @@
 // §4.1.7). The WPT files under tests/wpt/css are the oracle for the details
 // (which values are accepted, and how they round-trip).
 
+#include "litebird/css/CssText.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cctype>
@@ -1768,7 +1770,11 @@ inline bool grid_parse_areas(const std::vector<std::string>& strings, std::vecto
     for (const std::string& token : strings) {
         std::string_view inner_sv;
         if (!grid_string_token(token, inner_sv)) return false;
-        const std::string inside = grid_collapse_ws(inner_sv);
+        // The cells are the names the string spells: an escape is decoded
+        // before a name is looked at, so `"a\31 b"` is the row `a1b` and
+        // `"\31 st"` the area `1st`, as both references read them
+        // (task 847).
+        const std::string inside = css_decode_escapes(grid_collapse_ws(inner_sv));
         GridAreaRow row;
         if (!grid_lex_area_row(inside, row.cells)) return false;
         if (row.cells.empty()) return false;

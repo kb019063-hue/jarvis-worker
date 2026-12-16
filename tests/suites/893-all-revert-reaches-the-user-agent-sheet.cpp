@@ -20,7 +20,8 @@
 // with `all: revert` read back as 28px while the plain `h1` beside it read
 // 32px -- two answers from one page (finding 893, the landing session's second
 // point). Every one of the 18 numbers here is checked against the plain
-// element of the same page in section 1b.
+// element of the same page in section 1b, except HTML cell padding since
+// Phase 1112: it is a presentational hint and `revert` removes it.
 //
 // The other half is one block: a declaration followed by `all` was undone for
 // `getComputedStyle` and not for layout and paint, so a script was told of a
@@ -84,7 +85,8 @@ TEST(all_revert_reaches_the_user_agent_sheet) {
     // `ul { margin: 1em 0; padding-left: 40px }`, `b, strong { font-weight:
     // bolder }`, `i { font-style: italic }`, `a:link { color: rgb(0, 0, 238);
     // text-decoration: underline }`, `pre { font-family: monospace }` and
-    // `td, th { padding: 1px }`.
+    // HTML cell padding was once treated as a UA rule; Phase 1112 corrects
+    // that exception to a presentational hint.
     assert(cs("h1", "font-size") == "32px");
     assert(cs("h1", "font-weight") == "700");
     assert(cs("h1", "margin-top") == "21.44px");
@@ -97,7 +99,10 @@ TEST(all_revert_reaches_the_user_agent_sheet) {
     assert(cs("a", "text-decoration-line") == "underline");
     assert(cs("pre", "font-family") == "monospace");
     assert(cs("pre", "white-space") == "pre");
-    assert(cs("td", "padding-top") == "1px");
+    // Phase 1112: Chromium's default cell padding is a presentational hint,
+    // not a UA declaration. `all: revert` rolls it back to zero.
+    assert(cs("td", "padding-top") == "0px");
+    assert(cs("tdp", "padding-top") == "1px");
 
     // ---- 1b. and each of them is what the plain element reads ------------
     // The landing session's check: the element with `all: revert` and the
@@ -108,6 +113,8 @@ TEST(all_revert_reaches_the_user_agent_sheet) {
         for (const char* property :
              {"font-size", "font-weight", "font-style", "margin-top", "padding-left", "padding-top", "color",
               "font-family", "white-space", "text-decoration-line"}) {
+            if (std::string(reverted) == "td" &&
+                (std::string(property) == "padding-top" || std::string(property) == "padding-left")) continue;
             assert(cs(reverted, property) == cs(plain, property));
         }
     }

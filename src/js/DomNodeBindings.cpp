@@ -481,20 +481,46 @@ void adopt_node(Realm& realm, Node& node, const std::shared_ptr<Document>& to) {
     const auto from = node.owner_document();
     remove_node(realm, node);
     if (!to || from == to) return;
-    // Its custom elements, found before they change hands.
-    std::vector<std::shared_ptr<Element>> custom;
-    auto consider = [&](Node& candidate) {
-        if (!candidate.is_element()) return;
-        auto& element = static_cast<Element&>(candidate);
-        if (element.custom_state() == CustomElementState::Custom) custom.push_back(shared(element));
+    // Its custom elements, found in shadow- and template-including tree order
+    // before they change hands (DOM §4.2.5 and HTML §4.12.3 adopting steps).
+    struct AdoptedCustom {
+        std::shared_ptr<Element> element;
+        std::shared_ptr<Document> old_doc;
+        std::shared_ptr<Document> new_doc;
     };
-    consider(node);
-    for_each_descendant(node, [&](Node& inner) {
-        consider(inner);
-        return true;
-    });
+    std::vector<AdoptedCustom> custom;
+    struct Frame {
+        Node* current;
+        std::shared_ptr<Document> target_doc;
+    };
+    std::vector<Frame> stack{{&node, to}};
+    while (!stack.empty()) {
+        auto [current, target_doc] = std::move(stack.back());
+        stack.pop_back();
+        const auto old_doc = current->owner_document();
+        if (old_doc == target_doc) continue;
+        if (current->is_element()) {
+            auto& element = static_cast<Element&>(*current);
+            if (element.custom_state() == CustomElementState::Custom) {
+                custom.push_back({shared(element), old_doc, target_doc});
+            }
+        }
+        const auto& children = current->children();
+        for (std::size_t i = children.size(); i-- > 0;) {
+            stack.push_back({children[i].get(), target_doc});
+        }
+        if (current->is_element()) {
+            auto& element = static_cast<Element&>(*current);
+            if (element.template_contents() && target_doc) {
+                stack.push_back({element.template_contents().get(), target_doc->template_document()});
+            }
+            if (element.shadow_root()) {
+                stack.push_back({element.shadow_root().get(), target_doc});
+            }
+        }
+    }
     node.set_owner_document(to);
-    for (const auto& element : custom) note_adopted(realm, *element, from, to);
+    for (const auto& item : custom) note_adopted(realm, *item.element, item.old_doc, item.new_doc);
 }
 
 Node& node_argument(Args args, std::size_t index, const char* what) {
@@ -555,7 +581,9 @@ std::shared_ptr<Node> nodes_from_arguments(Realm& realm, Node& context, Args arg
 
 std::shared_ptr<Node> clone_node(Realm& realm, const Node& node, bool deep, const std::shared_ptr<Document>& into) {
     std::vector<std::shared_ptr<Element>> custom;
-    auto copy_one = [&](const Node& source) -> std::shared_ptr<Node> {
+    // (source, copy) pairs whose children are still to be copied.
+    std::vector<std::pair<const Node*, std::shared_ptr<Node>>> pending;
+    auto copy_one = [&](const Node& source, const std::shared_ptr<Document>& target_doc) -> std::shared_ptr<Node> {
         std::shared_ptr<Node> copy;
         switch (source.type()) {
             case NodeType::Element: {
@@ -575,11 +603,13 @@ std::shared_ptr<Node> clone_node(Realm& realm, const Node& node, bool deep, cons
                     made.select_none = false;
                 }
                 if (from.template_contents()) {
-                    auto owner = into ? into->template_document() : nullptr;
-                    auto contents = deep ? clone_node(realm, *from.template_contents(), true, owner)
-                                         : std::make_shared<Node>(NodeType::DocumentFragment);
+                    auto owner = target_doc ? target_doc->template_document() : nullptr;
+                    auto contents = std::make_shared<Node>(NodeType::DocumentFragment);
                     if (owner) contents->set_owner_document(owner);
                     element->set_template_contents(contents);
+                    if (deep && !from.template_contents()->children().empty()) {
+                        pending.push_back({from.template_contents().get(), contents});
+                    }
                 }
                 if (!from.is_value().empty()) element->set_is_value(from.is_value());
                 // A copy is a new element: if its name is defined, it is
@@ -615,6 +645,7 @@ std::shared_ptr<Node> clone_node(Realm& realm, const Node& node, bool deep, cons
             case NodeType::Document: {
                 const auto& from = static_cast<const Document&>(source);
                 auto document = std::make_shared<Document>();
+                document->set_windowless(true);
                 // The doctype is a child: a copy that is not deep has none.
                 if (deep) document->set_doctype(from.doctype());
                 document->set_quirks_mode(from.quirks_mode());
@@ -625,19 +656,20 @@ std::shared_ptr<Node> clone_node(Realm& realm, const Node& node, bool deep, cons
                 break;
             }
         }
-        if (copy && !copy->is_document() && into) copy->set_owner_document(into);
+        if (copy && !copy->is_document() && target_doc) copy->set_owner_document(target_doc);
         return copy;
     };
 
-    std::shared_ptr<Node> result = copy_one(node);
+    std::shared_ptr<Node> result = copy_one(node, into);
     if (deep && result) {
-        // (source, copy) pairs whose children are still to be copied.
-        std::vector<std::pair<const Node*, std::shared_ptr<Node>>> pending{{&node, result}};
+        if (!node.children().empty()) pending.push_back({&node, result});
         while (!pending.empty()) {
             auto [source, copy] = pending.back();
             pending.pop_back();
+            auto child_doc = copy->is_document() ? std::static_pointer_cast<Document>(copy) : copy->owner_document();
+            if (!child_doc) child_doc = into;
             for (const auto& child : source->children()) {
-                auto child_copy = copy_one(*child);
+                auto child_copy = copy_one(*child, child_doc);
                 if (!child_copy) continue;
                 copy->append_child(child_copy);
                 if (!child->children().empty()) pending.push_back({child.get(), child_copy});

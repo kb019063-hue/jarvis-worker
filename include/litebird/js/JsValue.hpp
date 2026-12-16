@@ -5,6 +5,8 @@
 #include <vector>
 #include <list>
 #include <deque>
+#include <bit>
+#include <utility>
 #include <unordered_map>
 #include <memory>
 #include <functional>
@@ -56,6 +58,7 @@ class AstNode;
 class JsObject;
 class PropertyMap;
 class Heap;
+class ArrayElements;
 
 /// Base of every garbage-collected cell.
 class HeapObject {
@@ -423,8 +426,8 @@ public:
     JsObject* prototype_object() const;
     /// Human-oriented rendering used by console.log.
     std::string inspect() const;
-    std::deque<JsValue>& array_elements();
-    const std::deque<JsValue>& array_elements() const;
+    ArrayElements& array_elements();
+    const ArrayElements& array_elements() const;
 
     // --- Array holes ---------------------------------------------------------
     //
@@ -600,6 +603,7 @@ public:
         NotExtensible,  ///< 'x' is not an own property and the object is not extensible
         ReadOnlyLength, ///< an array's own `length` may not move
         Exotic,         ///< an exotic object refused (a string's characters, a typed array)
+        CreateOnPrimitive, ///< a new property on a primitive: V8's kCreateOnPrimitive
     };
     SetFailure set_failure() const { return m_set_failure; }
     void set_failure(SetFailure why) { m_set_failure = why; }
@@ -607,6 +611,13 @@ public:
     /// words it. `why` is `set_failure()`. `receiver_name` is how the object is
     /// named inside it (`#<Object>`, `#<C>`, `[object Array]`).
     static std::string set_failure_message(const JsValue& named, const std::string& name, SetFailure why);
+    /// How V8 names this value inside a thrown sentence — `#<Map>`, `[object
+    /// Array]`, `function f() {}` — the `NoSideEffectsToString` rule that
+    /// `set_failure_message` uses. Public because `[[Delete]]`'s refusal is
+    /// worded from the same rule and is not a `[[Set]]` failure: an array
+    /// method that deletes a non-configurable place throws, and the sentence
+    /// names the array it could not change, not "object".
+    std::string describe_for_refusal() const;
     /// What a strict assignment to `name` on this value throws when `[[Set]]`
     /// answered false, worded as Chrome and Node word it. The reason is read
     /// off this value's own property chain *after* the refusal, the way V8's
@@ -696,6 +707,83 @@ private:
     /// else is read back off the chain at the throw, which costs nothing on
     /// the writes that succeed.
     SetFailure m_set_failure = SetFailure::None;
+};
+
+// The deque is the array's backing store. Charge growth at powers of two:
+// at least half of every nonempty store is counted, while a long push loop
+// acquires the heap lock only logarithmically often. Shrinking never subtracts
+// allocation traffic. Requests are served only at safe points.
+class ArrayElements : public std::deque<JsValue> {
+    using Base = std::deque<JsValue>;
+    Heap* m_heap;
+    uint32_t m_agent;
+    void report_growth(size_t before);
+    void note_growth(size_t before) {
+        if (std::bit_floor(size()) > std::bit_floor(before)) report_growth(before);
+    }
+public:
+    explicit ArrayElements(Heap* heap = nullptr, uint32_t agent = 0) : m_heap(heap), m_agent(agent) {}
+    // A C++ copy is an independent temporary, not a heap-owned array. It may
+    // outlive the originating heap, so it must not retain that heap's pointer.
+    ArrayElements(const ArrayElements& other) : Base(other), m_heap(nullptr), m_agent(0) {}
+    ArrayElements(ArrayElements&& other) : Base(std::move(other)), m_heap(nullptr), m_agent(0) {}
+    ArrayElements& operator=(const ArrayElements& other) {
+        const size_t before = size();
+        Base::operator=(static_cast<const Base&>(other));
+        note_growth(before);
+        return *this;
+    }
+    void resize(size_t n) {
+        const size_t before = size(); Base::resize(n); note_growth(before);
+    }
+    void resize(size_t n, const JsValue& value) {
+        const size_t before = size(); Base::resize(n, value); note_growth(before);
+    }
+    template<class Input> void assign(Input first, Input last) {
+        const size_t before = size(); Base::assign(first, last); note_growth(before);
+    }
+    void assign(size_t n, const JsValue& value) {
+        const size_t before = size(); Base::assign(n, value); note_growth(before);
+    }
+    void push_back(const JsValue& value) {
+        const size_t before = size(); Base::push_back(value); note_growth(before);
+    }
+    void push_back(JsValue&& value) {
+        const size_t before = size(); Base::push_back(std::move(value)); note_growth(before);
+    }
+    void push_front(const JsValue& value) {
+        const size_t before = size(); Base::push_front(value); note_growth(before);
+    }
+    void push_front(JsValue&& value) {
+        const size_t before = size(); Base::push_front(std::move(value)); note_growth(before);
+    }
+    template<class... Args> reference emplace_back(Args&&... args) {
+        const size_t before = size();
+        auto& result = Base::emplace_back(std::forward<Args>(args)...);
+        note_growth(before); return result;
+    }
+    template<class... Args> reference emplace_front(Args&&... args) {
+        const size_t before = size();
+        auto& result = Base::emplace_front(std::forward<Args>(args)...);
+        note_growth(before); return result;
+    }
+    template<class... Args> iterator emplace(const_iterator pos, Args&&... args) {
+        const size_t before = size();
+        auto result = Base::emplace(pos, std::forward<Args>(args)...);
+        note_growth(before); return result;
+    }
+    iterator insert(const_iterator pos, const JsValue& value) {
+        const size_t before = size(); auto result = Base::insert(pos, value); note_growth(before); return result;
+    }
+    iterator insert(const_iterator pos, JsValue&& value) {
+        const size_t before = size(); auto result = Base::insert(pos, std::move(value)); note_growth(before); return result;
+    }
+    iterator insert(const_iterator pos, size_t count, const JsValue& value) {
+        const size_t before = size(); auto result = Base::insert(pos, count, value); note_growth(before); return result;
+    }
+    template<class Input> iterator insert(const_iterator pos, Input first, Input last) {
+        const size_t before = size(); auto result = Base::insert(pos, first, last); note_growth(before); return result;
+    }
 };
 
 /// An insertion-ordered property table.

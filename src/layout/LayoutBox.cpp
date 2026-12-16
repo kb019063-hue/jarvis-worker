@@ -3043,7 +3043,7 @@ static void collect_items(
             items.push_back(std::move(br));
             return;
         }
-        const bool has_bg = bs.is_visible() && !bs.background_color.is_transparent();
+        const bool has_bg = bs.is_visible() && (!bs.background_color.is_transparent() || bs.has_background_image);
         const bool has_rad = bs.border_radius > 0.0f;
         const bool has_dec = bs.is_visible() && bs.has_text_decoration();
         const bool has_bdr = bs.is_visible() && (bs.border_width.left > 0.0f || bs.border_width.top > 0.0f ||
@@ -3107,7 +3107,10 @@ static void collect_items(
                     }
                     const bool apply_bg = has_bg && !cur_has_bg;
                     const bool already_matches =
-                        (!apply_bg || cur.background_color == bs.background_color) &&
+                        (!apply_bg || (cur.background_color == bs.background_color &&
+                                       cur.background_layers == bs.background_layers &&
+                                       cur.background_image_layers == bs.background_image_layers &&
+                                       cur.has_background_image == bs.has_background_image)) &&
                         (!has_rad || cur.border_radius == bs.border_radius) &&
                         (!has_dec || cur.same_text_decoration(bs)) &&
                         (!has_bdr || (cur.border_width == bs.border_width && cur.border_color == bs.border_color));
@@ -3119,7 +3122,20 @@ static void collect_items(
                         items[idx].style = it->second;
                     } else {
                         ComputedStyle merged = cur;
-                        if (apply_bg) merged.background_color = bs.background_color;
+                        if (apply_bg) {
+                            merged.background_color = bs.background_color;
+                            // The layers ride with the colour: an inline box's
+                            // background-image layers have to reach the text
+                            // fragments they paint over, or a gradient (or a
+                            // `url()`) on a real `<span>` never reaches the
+                            // line painter at all — the fragment's style was
+                            // the text's, which carries no background of its
+                            // own (task row: the inline box's colour was its
+                            // line box, and its gradient painted nothing).
+                            merged.background_layers = bs.background_layers;
+                            merged.background_image_layers = bs.background_image_layers;
+                            merged.has_background_image = bs.has_background_image;
+                        }
                         if (has_rad) merged.border_radius = bs.border_radius;
                         if (has_dec) merged.copy_text_decoration_from(bs);
                         if (has_bdr) {

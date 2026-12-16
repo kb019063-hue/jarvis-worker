@@ -1,4 +1,4 @@
-# An inline box's background colour is painted over its line box, and a gradient on it is not painted
+# An inline box's background colour is painted over its line box, and a gradient on it is not painted — **done in Phase 1153**
 
 **Still open:** an inline box — a real `<span>` and an inline `::before` or
 `::after` alike — has its background colour painted over the whole of its
@@ -49,3 +49,28 @@ the gradient of the first host of `inline-extra.html` was not painted. A
 gradient layer in `paint_generated_pictures` was tried and taken out again,
 because it changed what `main` painted outside the gap; the branch paints
 what `main` paints for a gradient, pixel for pixel, on nine hosts.
+
+**Done in Phase 1153**
+([phase](../phases/1153-an-inline-boxs-background-is-its-content-area-and-its-gradient-paints.md),
+[finding](../findings/1153-the-ramp-is-measured-not-derived.md)): the painter
+paints the own colour over `inline_content_area` — the table's Chromium
+column, which the function already computed — at the space path and the word
+path, and the gradient layers, which layout never folded into a descendant
+fragment's style at all (`collect_items` merged only the colour, the radius,
+the decoration and the border), now travel and paint once per line over the
+box's band, merged out of its fragments' content areas. A box that wraps is
+one strip: each line samples the ramp of the whole stacked strip, clipped to
+its band — Chromium 158 puts the red|blue edge of a 50% hard stop on
+`ab cd ef / gh ij` at x62.5 of 77+48, six pixels before the first line ends,
+and paints the second line blue from edge to edge. A generated inline box's
+gradient paints the same way, carried across its lines like its pictures.
+The suite is
+`tests/suites/1153-an-inline-boxs-background-colour-is-its-content-area-and-its-gradient-paints.cpp`;
+the trial's four colour cells, a span's gradient, a `::before`'s gradient, a
+wrapped span and a multi-word span all match Chromium's flat pixels exactly,
+and the 78-page render diff loses none. Still open in this family: a real
+inline element's `url()` picture
+([task 1106](1106-a-real-inline-elements-url-picture-is-not-painted.md));
+`repeating-linear-gradient` rasterizes no gradient pixels anywhere, on plain
+blocks too; the height of a wrapped strip's ramp (vertical and angled
+gradients on a wrapped box) is untested.

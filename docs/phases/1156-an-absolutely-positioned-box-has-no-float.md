@@ -127,6 +127,32 @@ by a hundredth of a pixel:
 - two are a text width: 337.15 where the browser has 337.16, and 28.9 where
   it has 28.91.
 
+### The gates
+
+On the head this pull request ends on:
+
+- `make -j2 test`: all 1043 engine test suites pass, with the cross-origin
+  suite's 114 checks;
+- `make reference-diff`: 35 pages, 308 boxes graded, 0 disagree;
+- `make reftests`: 502 pairs, 364 agree and 138 disagree, and the ledger's
+  138 are exactly those of this run;
+- `make wpt`: 9570/9824 subtests in 190 files, 254 fail as listed, 0 fail and
+  are not listed;
+- `make diff-computed` 2646 graded answers, `make diff-declarations` 5937,
+  `make diff-style-api` 4340, `make diff-rules` 7706: 0 disagreements each,
+  and each ledger exact;
+- `make diff-selectors`: 5542 questions, 0 disagree;
+- `make render-conformance`: 77 of 78 render reftests and the one recorded
+  failure, a second set of 41 of 41, 45016 of 45016 canvas checks;
+- `make conformance` 1973/1973, `make js-conformance` 1154/1158,
+  `make dom-conformance` 678/678, `make url-conformance` 1188/1188,
+  `make xml-conformance` 1718/1718, `make diff-trees` 1500 of 1500 trees on
+  each of its four sets, `make diff-xml` 4000 documents with 0 differing and
+  3000 of 3000 round trips;
+- `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py --base
+  origin/main`, `make check-numbers` and `python3 tools/ci/check_rows.py`:
+  0 failures each.
+
 ## What is still open
 
 Nothing of this task's. What the probes found beside it is `main`'s own, and

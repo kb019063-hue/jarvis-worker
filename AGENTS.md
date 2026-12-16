@@ -1016,5 +1016,5 @@ was when the last watch ended.
 | | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
-| **White space alone that `white-space: pre` keeps is a flex or grid item** ([task](docs/tasks/1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item.md)) | | | |
+| ~~**White space alone that `white-space: pre` keeps is a flex or grid item**~~ **Done in Phase 1157** ([phase](docs/phases/1157-white-space-in-flex-and-grid-containers.md), [finding](docs/findings/1157-preserved-whitespace-became-a-flex-or-grid-item.md)) ([task](docs/tasks/1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item.md)) | | | |
 | | | | |

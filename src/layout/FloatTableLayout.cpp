@@ -1,5 +1,6 @@
 #include "litebird/layout/LayoutBox.hpp"
 #include "litebird/common/StackLimit.hpp"
+#include "litebird/dom/TableLegacyHints.hpp"
 #include "litebird/render/FontRenderer.hpp"
 
 #include <algorithm>
@@ -880,6 +881,7 @@ void LayoutBox::layout_table(float containing_width) {
     const ComputedStyle& s = *style;
     const bool rtl = s.direction == Direction::Rtl;
     const bool collapsed = (s.border_collapse == BorderCollapse::Collapse);
+    const bool legacy_rules = node && node->is_element() && table_rules_hint(*node->as_element()).has_value();
 
     // The outer-edge resolver writes a table-local border override. Clear the
     // previous pass first so relayout starts from the computed table border.
@@ -997,6 +999,14 @@ void LayoutBox::layout_table(float containing_width) {
     }
 
     if (grid.empty()) {
+        if (collapsed && legacy_rules) {
+            const EdgeSizes old_border = dimensions.border;
+            border_override = EdgeSizes(0.0f);
+            dimensions.border = *border_override;
+            shift_position(-old_border.left, -old_border.top);
+            h_pb = horizontal_spacing(*this);
+            v_pb = vertical_spacing(*this);
+        }
         const bool has_captions = !top_captions.empty() || !bottom_captions.empty();
         float empty_w = (s.width >= 0.0f)
                             ? ((s.box_sizing == BoxSizing::BorderBox)
@@ -1069,6 +1079,14 @@ void LayoutBox::layout_table(float containing_width) {
         column_count = std::max(column_count, occupied[r].size());
     }
     const std::size_t cell_column_count = column_count;
+    if (collapsed && legacy_rules && placed.empty()) {
+        const EdgeSizes old_border = dimensions.border;
+        border_override = EdgeSizes(0.0f);
+        dimensions.border = *border_override;
+        shift_position(-old_border.left, -old_border.top);
+        h_pb = horizontal_spacing(*this);
+        v_pb = vertical_spacing(*this);
+    }
     auto has_positive_width_attribute = [](const std::shared_ptr<LayoutBox>& box) {
         if (!box || !box->node || !box->node->is_element()) return false;
         const std::string raw = box->node->as_element()->get_attribute("width");
@@ -1126,7 +1144,19 @@ void LayoutBox::layout_table(float containing_width) {
         };
         bool has_resolved_outer_edge = false;
         for (int side = 0; side < 4; ++side) {
-            if (!resolved.outer_edges_resolved[side]) continue;
+            if (!resolved.outer_edges_resolved[side]) {
+                // A legacy rules grid may end in an empty row. Its exposed
+                // table border is still centred on the grid edge, even when
+                // no cell covers that edge and paints it on the table's behalf.
+                if (legacy_rules && !placed.empty()) {
+                    if (side == 0) table_border.top = collapsed_border_width(s.border_width.top) * 0.5f;
+                    else if (side == 1) table_border.right = collapsed_border_width(s.border_width.right) * 0.5f;
+                    else if (side == 2) table_border.bottom = collapsed_border_width(s.border_width.bottom) * 0.5f;
+                    else table_border.left = collapsed_border_width(s.border_width.left) * 0.5f;
+                    has_resolved_outer_edge = true;
+                }
+                continue;
+            }
             const float width = side == 0 ? resolved.outer_widths.top
                               : side == 1 ? resolved.outer_widths.right
                               : side == 2 ? resolved.outer_widths.bottom
@@ -1685,7 +1715,12 @@ void LayoutBox::layout_table(float containing_width) {
                             top_y - cap->dimensions.content.y);
         top_y += cap->dimensions.margin_box().height;
     }
-    float bottom_y = dimensions.content.y + content_height;
+    // Captions sit outside the table grid, beyond the outside half of a
+    // collapsed bottom border. The table's content box starts inside the
+    // corresponding top half; it must not overlap the caption with the
+    // lower half (which can be fractional for an odd-width border).
+    float bottom_y = dimensions.content.y + content_height +
+        (collapsed && resolved.outer_edges_resolved[2] ? dimensions.border.bottom : 0.0f);
     for (auto& cap : bottom_captions) {
         cap->shift_position(dimensions.content.x - cap->dimensions.content.x,
                             bottom_y - cap->dimensions.content.y);

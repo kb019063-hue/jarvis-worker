@@ -12,8 +12,12 @@ multi-cell probes respectively mend 1,742 of 9,361, 423 of 1,297 and 666 of
 961 readings, losing none. The first independent trial found 26 losses for
 unresolved padding variables and fractional collapsed borders; the follow-up
 fixes both and adds a 5,041-reading control page with no losses against the
-returned head. Other table sizing and logical-padding discrepancies remain;
-the phase gives examples and reproducible generator commands.
+returned head. The second trial found a collapsed-border caption and a table
+with legacy `border`/`cellspacing`; both now have controls. Against main
+`e259f78`, Lander's four pages lose no readings, and a 12,881-reading legacy
+attribute/cascade control mends 5,158 with none lost. Other table sizing,
+legacy-border and logical-padding discrepancies remain; the phase gives
+examples and reproducible generator commands.
 
 Phase: `docs/phases/1112-table-cell-padding.md`.
 Task: `docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md`.

@@ -22,6 +22,7 @@
 #include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/dom/TableCellPadding.hpp"
+#include "litebird/dom/TableLegacyHints.hpp"
 #include "litebird/common/Color.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/css/CssParser.hpp"
@@ -8587,6 +8588,14 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
 
+    std::vector<RawDeclaration> table_hints;
+    if (pseudo_element.empty()) {
+        for (const auto& [property, value] : table_legacy_hints(element)) {
+            table_hints.push_back({property, value, false});
+        }
+        for (const auto& hint : table_hints) matched.push_back({1, -1, &hint});
+    }
+
     // The tree the element is in decides which style elements apply.
     if (root->is_document() || root->is_document_fragment()) {
         style_elements_of(realm, *root);
@@ -8741,7 +8750,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         return a.specificity < b.specificity;
     });
 
-    const bool inline_may_revert_layer = cell_padding_hint &&
+    const bool inline_may_revert_layer = (cell_padding_hint || !table_hints.empty()) &&
         std::any_of(inline_declarations.begin(), inline_declarations.end(), [](const RawDeclaration& d) {
             const std::string value = ascii_lower(d.value);
             return value.find("revert-layer") != std::string::npos || value.find("var(") != std::string::npos;
@@ -8767,6 +8776,16 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         if (!is_css_property(declaration.name)) continue;
         // Inline `revert-layer` returns to stylesheet declarations; a
         // stylesheet's unlayered `revert-layer` returns to the HTML hint.
+        if (declaration.name == "border-spacing" && ascii_lower(trim(declaration.value)) == "revert-layer") {
+            const auto hint = std::find_if(table_hints.begin(), table_hints.end(), [](const RawDeclaration& d) {
+                return d.name == "border-spacing";
+            });
+            if (hint != table_hints.end()) {
+                const Entry* prior = inline_base ? inline_base->find("border-spacing") : nullptr;
+                block.set("border-spacing", prior ? prior->value : hint->value, declaration.important);
+                continue;
+            }
+        }
         if (cell_padding_hint && ascii_lower(trim(declaration.value)) == "revert-layer" &&
             (declaration.name == "padding" || declaration.name == "padding-top" ||
              declaration.name == "padding-right" || declaration.name == "padding-bottom" ||
@@ -8845,6 +8864,25 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             if (keyword == "revert-layer" && cell_padding_hint) {
                 for (const char* side : {"padding-top", "padding-right", "padding-bottom", "padding-left"}) {
                     block.set(side, inline_padding_value(side), declaration.important);
+                }
+            }
+            if (keyword == "revert-layer" && !table_hints.empty()) {
+                if (inline_base) {
+                    for (const char* name : {"border-spacing", "border-collapse", "border-top-width", "border-right-width",
+                                             "border-bottom-width", "border-left-width", "border-top-style", "border-right-style",
+                                             "border-bottom-style", "border-left-style", "border-top-color", "border-right-color",
+                                             "border-bottom-color", "border-left-color"}) {
+                        if (const Entry* prior = inline_base->find(name)) block.set(name, prior->value, declaration.important);
+                    }
+                } else {
+                    for (const auto& hint : table_hints) {
+                        Parts hint_parts;
+                        if (take_apart(hint.name, hint.value, hint_parts)) {
+                            for (const auto& [name, value] : hint_parts) block.set(name, value, declaration.important);
+                        } else {
+                            block.set(hint.name, hint.value, declaration.important);
+                        }
+                    }
                 }
             }
             continue;

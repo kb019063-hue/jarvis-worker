@@ -71,4 +71,33 @@ TEST(table_cell_padding_participates_in_layout_and_cascade) {
     js.eval("t.style.border='';t.setAttribute('cellpadding','0');c.style.border='0.5px solid black'");
     assert(js.eval("result()").to_string() == "0px|21|11|22|12");
     assert(js.eval("c.firstChild.getBoundingClientRect().left-c.getBoundingClientRect().left").to_string() == "0.5");
+
+    // Lander's second trial: a bottom caption lies beyond the outside half of
+    // a collapsed 3px border. A border=1/cellspacing=0 table also has both
+    // table and cell borders; applying the cell padding without those hints
+    // makes the following block accidentally 2px too low.
+    js.eval(R"JS(
+        document.head.innerHTML = '<style>html,body{margin:0;padding:0;font:16px/20px monospace}</style>';
+        document.body.innerHTML = '<div id="host"></div>';
+        var host = document.getElementById('host');
+        function tableCase(markup) {
+            host.innerHTML = markup + '<div id="after"></div>';
+            var table=host.querySelector('table'), cell=table.querySelector('td');
+            var caption=table.querySelector('caption');
+            return [table.getBoundingClientRect().height,
+                document.getElementById('after').getBoundingClientRect().top-host.getBoundingClientRect().top,
+                caption ? caption.getBoundingClientRect().top-table.getBoundingClientRect().top : '-',
+                cell ? getComputedStyle(cell).paddingTop : '-', getComputedStyle(table).borderSpacing,
+                cell ? getComputedStyle(cell).borderTopWidth : '-'].join('|');
+        }
+    )JS");
+    assert(js.eval(R"JS(tableCase('<table style="border-collapse:collapse;border:3px solid"><caption style="caption-side:bottom">c</caption><tr><td style="padding:0">x</td></tr></table>'))JS").to_string() == "46|46|26|0px|2px|0px");
+    assert(js.eval(R"JS(tableCase('<table border="1" cellspacing="0"><tr><td>x</td></tr><tr></tr></table>'))JS").to_string() == "26|26|-|1px|0px|1px");
+    // Author declarations override the hints; revert removes a cell border.
+    assert(js.eval(R"JS(tableCase('<table border="1" cellspacing="0" style="border-spacing:4px"><tr><td style="border:0">x</td></tr></table>'))JS").to_string() == "32|32|-|1px|4px|0px");
+    assert(js.eval(R"JS(tableCase('<table border="2" cellspacing="0"><tr><td style="border:revert">x</td></tr><tr></tr></table>'))JS").to_string() == "26|26|-|1px|0px|0px");
+    assert(js.eval(R"JS(tableCase('<table border="2" cellspacing="0" style="all:revert-layer"><tr><td style="border:0">x</td></tr><tr></tr></table>'))JS").to_string() == "26|26|-|1px|0px|0px");
+    assert(js.eval(R"JS(tableCase('<table border="2" cellspacing="0"><tr><td style="border-style:revert">x</td></tr><tr></tr></table>'))JS").to_string() == "26|26|-|1px|0px|0px");
+    assert(js.eval(R"JS(tableCase('<table rules="all" border="2"><tr></tr></table>'))JS").to_string() == "0|0|-|-|2px|-");
+    assert(js.eval(R"JS(tableCase('<table rules="all" border="2"><tr><td>x</td></tr><tr></tr></table>'))JS").to_string() == "25.5|25.5|-|1px|2px|1px");
 }

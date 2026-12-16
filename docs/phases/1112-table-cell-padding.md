@@ -61,6 +61,21 @@ padding variables, author rules, inline declarations, `cellpadding`, and
 fractional cell/table borders: 5,041 readings, 477 mended, none lost against
 that same head. The original three generator pages lose nothing on the follow-up.
 
+Lander's second trial also found seven bottom-caption readings (the outside
+half of a 3px collapsed border was omitted) and one following-block reading
+(the cell padding exposed missing `border`/`cellspacing` table hints). The
+caption is placed beyond that half-edge. The legacy attributes are applied
+as presentational hints in both cascades; author overrides, revert, an
+unresolved spacing variable, and the empty `rules` grid have controls in the
+suite. The broader `rules`/border model remains incomplete (for example,
+cell border color under `bordercolor` and some row-group borders).
+
+On main `e259f78` with Chromium 158, Lander's `cp`, `th`, `er`, and `colw`
+respectively mend 935/2,590, 415/8,283, 441/4,867, and 0/1,297 readings,
+all with zero lost. `tools/computed/1112-table-legacy-cascade.{html,js}` adds
+12,881 separate attribute, author override and height readings: 5,158 mended,
+zero lost. The suite includes both exact returned cases.
+
 ## Still open
 
 These comparisons are not a complete implementation of table layout or CSS

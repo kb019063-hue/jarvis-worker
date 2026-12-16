@@ -44,6 +44,16 @@ with `padding-inline-start: 0` kept the 40px of #1130's sheet.
 - `defers_its_percentage` carries the eight names, so a `calc()`
   percentage defers its share to layout as the physical twin's does.
 
+And the CSS-wide keywords, which the first trial sent back (note
+7762769115 in #1150): a keyword on a logical name answers for the side
+it names, the same answer the keyword gets on the physical longhand.
+In `resolve_style` the rollback (`apply_reverted`), the `all` loop's
+`value_for`, and the shorthand form `margin-block: revert` (which is
+the two longhands it expands to) ask the map for the physical name; in
+`DomStyleBindings.cpp` the computed readback's rollback and inherit
+walk do the same, the partner table answered in both directions so the
+sheet lookup keeps the physical spelling.
+
 No layout file needed a change: the boxes read the same fields they
 always did, and the fields now carry the mapped values.
 
@@ -94,4 +104,9 @@ Four of the 27 lines the note lists answer none the same yet:
   which is where an inline span's rect is measured: the browser
   reports the font's box, 9px above the 20px line at 32px, and the
   engine reports the line's (seen at this pull request). The line's
-  asked value — the `h1`'s top — answers 0 here.
+  asked value — the `h1`'s top — answers 0 here;
+- the `rtl` indent lines of `ls` and `rv`, where the user-agent sheet
+  writes `padding-left: 40px` and the browser writes
+  `padding-inline-start: 40px`, which is the right side in `rtl`.
+  That spelling is the list row's follow-up (#1130's, task 873), not
+  this one's.

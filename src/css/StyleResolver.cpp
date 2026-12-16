@@ -7483,9 +7483,28 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // `revert` (and `revert-layer`, which with one origin group lands in the
     // same place) answers with the user-agent sheet's declaration for the
     // property, or its initial value when that sheet has none.
+    //
+    // A logical margin or padding is a spelling of the physical side it
+    // names (CSS Logical 1 §4), and the sheet writes `margin-top` and never
+    // `margin-block-start`: a CSS-wide keyword asked of the logical name is
+    // answered for the side, the same answer the keyword gets asked of the
+    // physical longhand (the trial note 7762769115 in #1150: `all: revert`
+    // kept a list's margins and its indent on both references and rolled
+    // the logical name back to a property of its own here, whose 0 was
+    // then written over the side).
+    auto side_name = [&](const std::string& name) {
+        const bool logical = name.starts_with("margin-block") || name.starts_with("margin-inline") ||
+                             name.starts_with("padding-block") || name.starts_with("padding-inline");
+        if (!logical) return name;
+        const std::string side = logical_physical_side(name, style.writing_mode,
+                                                       style.direction == Direction::Rtl);
+        if (side.empty()) return name;
+        return (name.starts_with("margin-") ? std::string("margin-") : std::string("padding-")) + side;
+    };
     auto apply_reverted = [&](const char* name) {
-        const auto found = ua_values.find(name);
-        apply_longhand(style, name,
+        const std::string mapped = side_name(name);
+        const auto found = ua_values.find(mapped);
+        apply_longhand(style, mapped,
                        found == ua_values.end() ? std::string("initial") : found->second);
     };
     auto is_revert = [](const std::string& keyword) {
@@ -7671,7 +7690,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 // its colour read black instead of the parent's, and one under
                 // `body` read black instead of `body`'s (finding 893, the
                 // landing session's fourth point).
-                const auto found = ua_values.find(name);
+                const auto found = ua_values.find(side_name(name));
                 if (found != ua_values.end()) return found->second;
                 return inherited(name) ? "inherit" : "initial";
             };
@@ -7743,7 +7762,16 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 // the user-agent sheet's declaration, or its initial value when
                 // the sheet has none. On `display` that is the difference
                 // between a `div` that stays a block and one that becomes
-                // inline.
+                // inline. A logical shorthand is the two longhands it expands
+                // to (CSS Logical 1 §3): `margin-block: revert` reverts the
+                // block sides the way `margin-top: revert` reverts the top
+                // one, not a property of its own that no sheet declares.
+                if (prop == "margin-block" || prop == "margin-inline" ||
+                    prop == "padding-block" || prop == "padding-inline") {
+                    apply_reverted((prop + "-start").c_str());
+                    apply_reverted((prop + "-end").c_str());
+                    continue;
+                }
                 apply_reverted(declaration->property.c_str());
                 continue;
             }

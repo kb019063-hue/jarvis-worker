@@ -10881,18 +10881,19 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         "padding-top", "padding-right", "padding-bottom", "padding-left",
         "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
     });
+    std::string mp_mapped;
     if (margin_or_padding_longhand) {
         const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
         const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
-        const std::string mapped_name = margin_padding_partner(name, writing_mode, rtl);
-        if (!mapped_name.empty()) {
+        mp_mapped = margin_padding_partner(name, writing_mode, rtl);
+        if (!mp_mapped.empty()) {
             // Logical and physical spellings are aliases for one side. The
             // block was built in cascade order, so use the spelling whose
             // winning declaration was applied last, whichever one was queried.
             const Entry* own_entry = declared_entry_for(block, name);
-            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            const Entry* mapped_entry = declared_entry_for(block, mp_mapped);
             if (mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) {
-                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+                return computed_longhand(realm, element, block, mp_mapped, depth + 1);
             }
         }
     }
@@ -10915,10 +10916,21 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // makes the keyword `unset`, so the property goes to `kind` 1 or 2.
     std::string from_user_agent;
     if (kind == 3) {
-        const auto found_in_sheet = block.user_agent.find(name);
+        // A CSS-wide keyword asked of a logical margin or padding rolls the
+        // side back, not a property of its own that no sheet declares (the
+        // trial note 7762769115 in #1150): the sheet writes `margin-top`
+        // and never `margin-block-start`, so the lookup asks for the
+        // physical name the logical one spells. The partner table answers
+        // both directions; the sheet's spelling is the physical one.
+        std::string sheet_name = name;
+        if (!mp_mapped.empty() && one_of(mp_mapped, {"margin-top", "margin-right", "margin-bottom", "margin-left",
+                                                    "padding-top", "padding-right", "padding-bottom", "padding-left"})) {
+            sheet_name = mp_mapped;
+        }
+        const auto found_in_sheet = block.user_agent.find(sheet_name);
         if (found_in_sheet != block.user_agent.end()) from_user_agent = found_in_sheet->second;
         if (from_user_agent.empty()) {
-            from_user_agent = user_agent_value(element, name);
+            from_user_agent = user_agent_value(element, sheet_name);
             // The shortcut table is only consulted where the sheet itself is
             // silent -- it holds `display` (default_display) and the `bolder`
             // of `b`/`strong`, neither of which a sheet here spells out.
@@ -10953,6 +10965,21 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             }
             compute_block(realm, *at, above, walked_root, {}, walked_host, true);
             found = declared_in(above, name, value);
+            if (!mp_mapped.empty()) {
+                // The alias rule on the ancestor's block too: the side's
+                // answer is the spelling that ancestor declared last
+                // (`padding-inline-start: inherit` reads the parent's
+                // `padding-left`, whichever name the parent wrote).
+                std::string other;
+                const Found found_other = declared_in(above, mp_mapped, other);
+                if (found_other == Found::Unknown) return std::string();
+                const Entry* own_entry = declared_entry_for(above, name);
+                const Entry* mapped_entry = declared_entry_for(above, mp_mapped);
+                if (mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) {
+                    found = found_other;
+                    value = other;
+                }
+            }
             if (found == Found::Unknown) return std::string();
             if (found == Found::Yes) {
                 const int there = kind_of(value);

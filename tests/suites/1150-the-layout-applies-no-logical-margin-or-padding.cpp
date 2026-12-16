@@ -98,4 +98,32 @@ TEST(logical_margins_and_paddings_are_laid_out) {
     // The row's promise: a page that takes the indent off its lists with
     // `padding-inline-start: 0` has no indent.
     assert_near(left_in("w14", "document.getElementById('l14')"), 0, "li left: the indent is off");
+
+    // The trial note 7762769115 in #1150: a CSS-wide keyword on a logical
+    // margin or padding does to the side what the same keyword on the
+    // physical longhand does. `all: revert` on a list gives back the
+    // user-agent sheet's margins and indent (16px, 40px), and `margin-block:
+    // revert` over an author rule rolls the two block sides back past it.
+    TestPage rv(TestPage::Built([](litebird::Document& d) { d.set_url("https://example.test/"); }));
+    rv.load(R"HTML(<!doctype html>
+<style>html,body{margin:0;padding:0}.w{width:400px;position:relative;overflow:hidden;line-height:20px;font-size:16px}
+.l{margin-block-start:40px}</style>
+<div class="w" id="r1"><ul id="ur" style="all: revert"><li id="lr">x</li></ul></div>
+<div class="w" id="r2"><div class="l" id="dr" style="margin-block: revert">x</div></div>
+</body></html>)HTML");
+    JsInterpreter& rjs = rv.js;
+    auto rnum = [&rjs](const std::string& expr) { return rjs.eval(expr).to_number(); };
+    auto rtop = [&rnum](const char* wrapper, const std::string& node) {
+        return rnum("(function(){var w=document.getElementById('" + std::string(wrapper) + "');" +
+                    "return (" + node + ").getBoundingClientRect().top - w.getBoundingClientRect().top})()");
+    };
+    auto rleft = [&rnum](const char* wrapper, const std::string& node) {
+        return rnum("(function(){var w=document.getElementById('" + std::string(wrapper) + "');" +
+                    "return (" + node + ").getBoundingClientRect().left - w.getBoundingClientRect().left})()");
+    };
+    assert_near(rtop("r1", "document.getElementById('ur')"), 16, "ul top: all: revert keeps the margin");
+    assert_near(rleft("r1", "document.getElementById('lr')"), 40, "li left: all: revert keeps the indent");
+    assert_near(rnum("document.getElementById('r1').getBoundingClientRect().height"), 52, "ul whole");
+    assert_near(rtop("r2", "document.getElementById('dr')"), 0,
+                "div top: margin-block: revert rolls past the author rule");
 }

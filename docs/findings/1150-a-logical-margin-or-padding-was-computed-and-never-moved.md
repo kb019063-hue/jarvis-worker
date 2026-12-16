@@ -27,6 +27,18 @@ the same fields in order. The read path had the rule since Phase 809
 (`margin_padding_partner`, whichever declaration applied last); the
 write path applied neither spelling to the other.
 
+**A CSS-wide keyword rolled the logical name back as a property of its
+own.** `margin-block-start: revert` asked for `margin-block-start` in
+the user-agent sheet's map — which spells `margin-top` — found nothing,
+took `initial`, and wrote its 0 over the side: an `all: revert` lost a
+list's margins and its indent here where both references keep them
+(the trial note 7762769115 in #1150, 38 lines of its own against 175
+mended). `revert`, `revert-layer` and the keyword a shorthand carries
+(`margin-block: revert` over an author rule) answer for the side the
+name spells, asked of the physical longhand's entry — and in the read
+path too, where `kind == 3` rolled the raw name back and the inherit
+walk asked ancestors for one spelling only.
+
 **The side a logical name writes is a function of the box.**
 `direction: rtl; margin-inline: 3px 7px` computes `margin-right: 3px;
 margin-left: 7px`: `margin-inline-start` is the left side in

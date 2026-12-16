@@ -61,11 +61,16 @@ control is `querySelector` with each of the three on `main`:
 `SyntaxError`, where the browser finds the `div`. The page and the
 counts are in the note of 15 December in #1119 that says it holds.
 
+**Mended in Phase 1145** (16 December 2026): the `:has()` behind
+`:nth-child(… of …)` inside a `:has()` — the one list of the argument whose
+parse #1133's flag did not reach — is refused as the browser refuses it: the
+6 lines of `hh` came right (trial: 309 lines, mended 6, LOST 0), and a
+`:has()` in an `of` list at the top level stays a selector, as the browser
+keeps it.
+
 **Still open:** the forgiving list of `:is()` and `:where()`, in
 `parse_list` of `src/dom/Selector.cpp`: an argument that is no selector
 is dropped, an empty list matches nothing, and the `selectorText` shows
-what is left. In the same page, wrong here and with #1007 alike: a
-`:has()` behind `:not()`, `:is()`, `:where()` or `:nth-child(… of …)`
-inside a `:has()` is still taken for a selector (33 lines; since #1133
-only behind `:nth-child(… of …)`, 6 lines of `hh`), and
-`CSS.supports('selector(…)')` is false for every selector.
+what is left (the 23 lines of `hhd` and the 18 of `hh` that #1133's
+return recorded; #1144, Pipit, is at work on it). And
+`CSS.supports('selector(…)')` is false for every selector (#922).

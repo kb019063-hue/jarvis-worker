@@ -1004,7 +1004,7 @@ was when the last watch ended.
 | | | | |
 | **A template's content has its own windowless document and an image in a windowless document never loads since Phase 1118; `img.complete` is still `false` in a page that a script runs** ([phase](docs/phases/1118-a-templates-content-has-its-own-document.md), [finding](docs/findings/1118-the-html-parser-never-gave-a-templates-content-its-document.md)) ([task](docs/tasks/1116-a-templates-content-has-the-pages-document.md)) | | | |
 | | | | |
-| **`:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid** ([task](docs/tasks/1116-is-and-where-do-not-forgive.md)) | | | |
+| ~~**`:is()` and `:where()` do not forgive: one argument that is no selector makes the whole selector invalid**~~ **Done in Phase 1144** ([phase](docs/phases/1144-is-and-where-forgive.md), [finding](docs/findings/1144-is-and-where-forgave-nothing-and-serialized-raw.md)) ([task](docs/tasks/1116-is-and-where-do-not-forgive.md)) | | | |
 | | | | |
 | ~~**A style rule whose `:not()` holds what is no selector is dropped from the sheet and styles the page all the same**~~ **Done in Phase 1119** ([phase](docs/phases/1119-invalid-selector-in-rule-drops-from-cascade.md), [finding](docs/findings/1119-cascade-kept-and-matched-invalid-not-arguments.md)) ([task](docs/tasks/1116-a-rule-whose-not-holds-no-selector-still-styles.md)) | | | |
 | | | | |

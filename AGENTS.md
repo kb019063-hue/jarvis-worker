@@ -735,7 +735,7 @@ was when the last watch ended.
 | | | | |
 | **Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing** ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)) | | | |
 | | | | |
-| **A `calc()` in a declaration is echoed as written where the references write its canonical form** ([task](docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md)) | | | |
+| **A `calc()` in a declaration is echoed as written where the references write its canonical form** ([phase](docs/phases/1142-a-calc-sum-writes-its-products-as-parenthesized-terms.md), [finding](docs/findings/1142-a-product-term-was-not-parenthesized.md)) ([task](docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md)) | | | |
 | | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |

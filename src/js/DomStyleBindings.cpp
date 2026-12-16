@@ -471,20 +471,21 @@ bool normalize_length(const std::string& text, std::string& out) {
     if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
         is_function_value(lower, "clamp")) {
         // The echo is the folded, sorted form both references write (Phase 932,
-        // include/litebird/css/Calc.hpp). A form that form does not cover keeps
+        // include/litebird/css/Calc.hpp), with the products of a sum and the
+        // forms both refuse (Phase 1142). A form that form does not cover keeps
         // the text as it was written.
-        if (!litebird::canonicalize_calc_folded(lower, out)) {
-            // A form the folded form does not cover is kept as written, unless
-            // a sign has whitespace after it where a term must begin: then it
-            // is no value of a length (`margin-top: calc( + 1px)`), and the
-            // declaration is invalid, as Chromium 158 has it. (Depth is not
-            // asked here: a calc() nested past the parser's limit keeps its text.)
-            // A var() or env() not yet replaced is not a number: the `-` of a
-            // custom property's name (`calc(var(--a) * 2)`) is no sign, so the
-            // check waits for the substituted text, which the computed value
-            // is checked by.
+        if (!litebird::canonicalize_calc_folded(lower, out, /*require_length=*/true)) {
+            // A value both references drop is no declaration: `calc(1px + )`,
+            // `calc(1px * 2em)`, `calc(2)`, `calc(1s)` (Chromium 158 and jsdom
+            // 31.0.0 refuse each). For another reason the form is not covered —
+            // var() or env() not yet replaced (the `-` of a custom property's
+            // name is no sign, so the check waits for the substituted text, the
+            // computed value is checked by), a division by zero (Phase 1057), a
+            // number an exponent would write, abs() — the text is kept as it was
+            // written. (Depth is not asked here: a calc() nested past the
+            // parser's limit keeps its text.)
             const bool unresolved = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
-            if (!unresolved && !litebird::calc_detail::operator_spacing_ok(lower)) return false;
+            if (!unresolved && litebird::calc_refused(lower)) return false;
             out = text;
         }
         return true;
@@ -2876,6 +2877,29 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 if (number < 0) return false;
                 out = format_number(number);
                 return true;
+            }
+            // A calculation that is a number is kept, written `calc(<n>)`:
+            // `calc(2)` reads back as `calc(2)`, `calc(1 + 1)` as `calc(2)`,
+            // `min(1, 2)` as `calc(1)` (Chromium 158 and jsdom 31.0.0,
+            // measured). One that does not evaluate because a length is
+            // divided by a length is a number too, and its text is kept as it
+            // was written: `calc(10px / 2em)` — a width still refuses it, in
+            // normalize_length below. A time or an angle is not a line-height
+            // and is refused there, as a text that does not parse is.
+            if (!litebird::grid_calc_family(lower).empty()) {
+                litebird::CalcTriple triple;
+                if (litebird::calc_eval_text(value, litebird::CalcContext{}, triple)) {
+                    if (!triple.dimension) {
+                        out = "calc(" + litebird::calc_num_text(triple.number) + ")";
+                        return true;
+                    }
+                } else {
+                    litebird::CalcNode root;
+                    if (litebird::calc_parse(value, root) && litebird::length_over_length(root)) {
+                        out = litebird::canonicalize_calc(value);
+                        return true;
+                    }
+                }
             }
             return normalize_length(value, out) && !is_negative_length(out);
         }

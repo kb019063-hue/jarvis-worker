@@ -958,7 +958,7 @@ was when the last watch ended.
 | | | | |
 | **A generated box that has a transform paints no picture** ([task](docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md)) | | | |
 | | | | |
-| **A generated box with no text that is absolutely positioned or floated has no box unless it is `display: block`** ([task](docs/tasks/1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md)) | | | |
+| ~~**A generated box with no text that is absolutely positioned or floated has no box unless it is `display: block`**~~ **Done in Phase 1129** ([phase](docs/phases/1129-a-generated-box-with-no-text-that-is-floated-or-positioned-has-a-box.md), [finding](docs/findings/1129-a-generated-box-with-no-text-that-is-floated-or-positioned-had-no-box.md)) ([task](docs/tasks/1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md)) | | | |
 | | | | |
 | **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
 | | | | |

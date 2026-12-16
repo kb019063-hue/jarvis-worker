@@ -13,6 +13,14 @@ settings into intrinsic sizing so `break-all` and `anywhere` do not force a
 table wider than its available width. A later `normal` declaration resets
 them. This does not implement those properties in the line breaker.
 
+Lander returned the first head for the cost of shaping the same words on every
+layout. Short measured runs are now cached, with the resolved family, size,
+weight, width class, slant, kerning, direction, reversal, ligatures and script
+in the key. The 8,192-entry cache retains no run longer than 64 bytes and is
+cleared when a font file or webfont is registered, webfonts are removed, or
+fallbacks change. Tests compare cold and warm answers to independently shaped
+glyphs and exercise registration and removal of different webfonts.
+
 ## Verification
 
 On main `97d3ec46bee24d3624d11ba6f2e2226b80b8edb8`, Chromium 158 and this
@@ -32,12 +40,24 @@ and both tree differentials passed their floors. The reftest ledger remains
 4,000 documents had zero disagreements where its two references agree, and
 3,000 round trips matched.
 
+On the returned head Lander's `mw` page mended 339 of 3,224 readings to the
+hundredth, with none lost; the nine neighbouring pages lost none either.
+The same `mw` page against original main and the cached head still mends 339,
+with none lost. The three original browser comparisons are unchanged.
+
 `tools/computed/1164-min-content-timing.py` generates three timing pages.
-Five paired `--dump-layout` runs, pinned to one core, gave median milliseconds
-of 165/215 for 1,500 floats, 165/265 for 200 ten-row tables and 114/165 for
-1,000 anywhere tables (baseline/change). Shaping costs more than the old
-estimate; these deliberately repetitive pages expose that cost. Run, for
-example, `taskset -c 0 BINARY --dump-layout perf-tables.html` on each binary.
+Before caching, five paired `--dump-layout` runs, pinned to one core, gave
+median milliseconds of 165/215 for 1,500 floats, 165/265 for 200 ten-row
+tables and 114/165 for 1,000 anywhere tables (baseline/change). Lander's own
+15,000-word relayout page took 385–401ms on main and 537–637ms on the returned
+head for its first layout. `tools/computed/1164-min-content-relayout-timing.py`
+generates an independently reconstructed page with the same table, float and
+word counts; run `taskset -c 0 BINARY --run-script lander-time.js lander-time.html`
+three times on each binary. On original main / the cached head, the median
+first layout is 493/151ms, font-size relayout 492/143ms, 20 appended-row
+relayouts 10,197/3,096ms, and width relayout 546/162ms. Answers differ as
+expected from the corrected widths. The exact page Lander used is in its PR
+return note; this reconstruction uses its description, not its random seed.
 
 ## Still open
 

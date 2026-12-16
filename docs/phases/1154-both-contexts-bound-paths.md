@@ -134,8 +134,26 @@ and the same with `DIFF_RENDER_ARGS='--suite tests/render/body-origin.json'`
 passed: **78 + 41 pages, zero differences, zero errors, tolerance zero**,
 including the recorded browser disagreement rather than hiding it.
 
-Exclusive seven-lane fuzz results will be added when that check finishes;
-the PR remains draft/WIP meanwhile.
+### Exclusive fuzz
+
+With nothing else running beside the fuzz target, the seven parts passed
+against the sanitizer build:
+
+```
+ASAN_OPTIONS=detect_leaks=0 make -j2 BUILD_DIR=build-asan \
+  CXXFLAGS='-std=c++20 -O1 -g -fno-var-tracking -Wall -Wextra -Iinclude -MMD -MP -fsanitize=address,undefined -fno-omit-frame-pointer' fuzz
+```
+
+400 parser mutations; 400 pipeline runs; 1927 XML documents plus 600 mutations;
+2400 media cases; 5009 colour inputs; Brotli 53 valid, 49 cap, 6 invalid plus
+2000 mutations; network 57 curated plus 150 mutations, **4/4 planted faults
+caught**. Zero findings, crashes or sanitizer reports. The repository permits
+these parts, not a sandbox-wide sanitizer unit run.
+
+`check_suites.py`, `check_docs.py --base origin/main`, and `make check-numbers`
+also pass; the suite-count refresh is left to the landing session. All planned
+local acceptance is complete. The removed-frame classification/record condition
+above is still explicit; green checks alone do not grant that decision.
 
 ## Still open
 

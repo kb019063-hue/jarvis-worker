@@ -4697,6 +4697,17 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
+    for (const char* name : {"beginPath", "closePath"}) {
+        const bool begin = std::string_view(name) == "beginPath";
+        I.method(name, 0, [owner_slot, interface_name, begin](Realm&, Args) {
+            const JsValue receiver = JsValue::current_this();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+            if (begin) context->begin_path();
+            else context->close_path();
+            return undefined();
+        });
+    }
     I.method("getLineDash", 0, [owner_slot, interface_name](Realm&, Args) {
         const JsValue receiver = JsValue::current_this();
         auto context = receiver.canvas_context();
@@ -4738,7 +4749,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath"})
         context.property_cell()->properties.erase(name);
 }
 
@@ -4835,8 +4846,8 @@ void setup_media(Iface& I) {
         media_sync_source(r, el);
         return str(media_slot_string(wrap(r, el), "mediaCurrentSrc"));
     });
-    M.getter("paused", [](Realm& r, Element& el) {
-        return boolean(media_slot_bool(wrap(r, el), "mediaPaused", true));
+    M.getter("paused", [](Realm&, Element& el) {
+        return boolean(el.is_media_paused());
     });
     M.getter("ended", [](Realm& r, Element& el) {
         return boolean(media_slot_bool(wrap(r, el), "mediaEnded", false));
@@ -4893,9 +4904,9 @@ void setup_media(Iface& I) {
     // `muted` is the live state and does not touch the `muted` content
     // attribute (`defaultMuted` reflects that, per HTML §4.8.11.3).
     M.accessor("muted",
-        [](Realm& r, Element& el) { return boolean(media_slot_bool(wrap(r, el), "mediaMuted", false)); },
-        [](Realm& r, Element& el, const JsValue& value) {
-            media_slot_set_bool(wrap(r, el), "mediaMuted", to_bool(value));
+        [](Realm&, Element& el) { return boolean(el.is_media_muted()); },
+        [](Realm&, Element& el, const JsValue& value) {
+            el.set_media_muted(to_bool(value));
         });
     M.accessor("playbackRate",
         [](Realm& r, Element& el) { return num(media_slot_number(wrap(r, el), "mediaPlaybackRate", 1.0)); },
@@ -4903,13 +4914,13 @@ void setup_media(Iface& I) {
             const double asked = media_finite_double(r, value, "playbackRate");
             media_slot_set_number(wrap(r, el), "mediaPlaybackRate", asked);
         });
-    M.method("pause", 0, [](Realm& r, Element& el, Args) {
-        media_slot_set_bool(wrap(r, el), "mediaPaused", true);
+    M.method("pause", 0, [](Realm&, Element& el, Args) {
+        el.set_media_paused(true);
         return undefined();
     });
     M.method("load", 0, [](Realm& r, Element& el, Args) {
         JsValue w = wrap(r, el);
-        media_slot_set_bool(w, "mediaPaused", true);
+        el.set_media_paused(true);
         media_slot_set_bool(w, "mediaEnded", false);
         media_slot_set_number(w, "mediaCurrentTime", 0.0);
         media_sync_source(r, el, true);
@@ -4921,7 +4932,7 @@ void setup_media(Iface& I) {
         if (!promise.is_function()) return undefined();
         JsValue w = wrap(r, el);
         if (media_slot_number(w, "mediaReadyState", 0.0) >= 1.0) {
-            media_slot_set_bool(w, "mediaPaused", false);
+            el.set_media_paused(false);
             media_slot_set_bool(w, "mediaEnded", false);
             return js_call(promise.get_property("resolve"), promise, {undefined()});
         }

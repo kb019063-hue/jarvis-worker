@@ -653,26 +653,43 @@ bool inline_box_is_its_element_only_box(const std::shared_ptr<LayoutBox>& inline
     return true;
 }
 
-// CSS Flexbox 1 §4: each in-flow child of a flex container becomes a flex
-// item, and each contiguous sequence of child text runs is wrapped in an
-// anonymous block container flex item. Without the wrapper a text run was an
-// item of its own, laid out as a bare text box: its height was the font's
-// 1.25em whatever `line-height` said (Chromium 158 gives `display: flex;
-// line-height: 40px` with `content: 'x'` a 40px box in a 60px cell, where
-// the bare run made it 20px), and it had no line box for an ancestor
-// inline-block to take its baseline from (CSS 2.1 §10.8.1: 24.46px for a
-// line where the browser has 20px). The wrapper is a block container, so the
-// run is laid out as the line boxes it is. An inline element child is left
-// as the item it was; only text runs are wrapped here. A generated inline box
-// is not a text run of its element: it is an item, blockified by the function
+// CSS Flexbox 1 §4 and CSS Grid 1 §4: each in-flow child of a flex or grid
+// container becomes a flex or grid item, and each contiguous sequence of
+// child text runs is wrapped in an anonymous block container item. Without the
+// wrapper a text run was an item of its own, laid out as a bare text box: its
+// height was the font's 1.25em whatever `line-height` said (Chromium 158
+// gives `display: flex; line-height: 40px` with `content: 'x'` a 40px box in
+// a 60px cell, where the bare run made it 20px), and it had no line box for
+// an ancestor inline-block to take its baseline from (CSS 2.1 §10.8.1:
+// 24.46px for a line where the browser has 20px). The wrapper is a block
+// container, so the run is laid out as the line boxes it is, at the
+// container's used `line-height`. An inline element child is an item too,
+// and is blockified (`blockified_element_item`); only text runs are wrapped
+// here. A generated inline box is not a
+// text run of its element: it is an item, blockified by `blockified_generated_box`
+
 // above.
-void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
-    if (!box || box->box_type != BoxType::FlexNode || box->children.empty()) return;
+//
+// Phase 1157 (CSS Flexbox 1 §4, CSS Grid 1 §4): a contiguous run of a flex
+// or grid container's own text that holds only white space is not rendered
+// (as if `display: none`), whatever `white-space` says. `build_layout_tree`
+// keeps whitespace-only text nodes when `white-space` preserves spaces or
+// newlines (`pre`, `pre-wrap`, `pre-line`, `break-spaces`), so before this
+// check every preserved whitespace node became an anonymous item with a
+// line box of its own. A whitespace-only node that immediately follows a
+// kept text run (even with an out-of-flow box or collapsed DOM comment
+// between them) stays part of the text sequence, matching Chromium 158; every
+// other whitespace-only node — alone, leading, trailing after an in-flow
+// child, or between non-text items — is dropped.
+void normalize_flex_or_grid_children(const std::shared_ptr<LayoutBox>& box,
+                                     ComputedStylePool& pool) {
+    if (!box || box->children.empty()) return;
 
     std::vector<std::shared_ptr<LayoutBox>> normalized;
     normalized.reserve(box->children.size());
     std::shared_ptr<LayoutBox> current_anon = nullptr;
     SharedComputedStyle anon_style;
+    bool preceded_by_kept_text = false;
     bool changed = false;
 
     for (const auto& ch : box->children) {
@@ -690,11 +707,15 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
                 !element_stays_in_the_text_run(ch->node) &&
                 inline_box_is_its_element_only_box(ch, box->children)) {
                 current_anon = nullptr;
+                preceded_by_kept_text = false;
                 normalized.push_back(blockified_element_item(ch, pool));
                 changed = true;
                 continue;
             }
             current_anon = nullptr;
+            if (!ch || !ch->style || !ch->style->is_out_of_flow()) {
+                preceded_by_kept_text = false;
+            }
             normalized.push_back(ch);
             continue;
         }
@@ -702,7 +723,12 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
             // A generated inline box: an item of its own, not a run of its
             // element's text.
             current_anon = nullptr;
+            preceded_by_kept_text = false;
             normalized.push_back(blockified_generated_box(ch, pool));
+            changed = true;
+            continue;
+        }
+        if (!preceded_by_kept_text && is_all_whitespace(ch->text)) {
             changed = true;
             continue;
         }
@@ -712,6 +738,7 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
             normalized.push_back(current_anon);
         }
         current_anon->append_child(ch);
+        preceded_by_kept_text = true;
         changed = true;
     }
 
@@ -722,80 +749,18 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
     }
 }
 
-// CSS Grid 1 §4: each in-flow child of a grid container becomes a grid item,
-// and the display type of a grid item is blockified (CSS Display 3 §2.7), as
-// it is in a flex container. An inline generated box was laid out as the bare
-// text run it is in the tree, an item of its own that took none of the box's
-// own style: `display: inline; content: "X"; line-height: 40px` was a 20px
-// item in a grid host whose `line-height` is 20px, where Chromium 158 gives
-// the host 99px: a 40px item, a 20px one, a 13px one and a 20px one under
-// its padding and border. The engine already answers `block` for the
-// computed `display` of such a box; this lays it out as one.
-//
-// A run of the container's own text is wrapped in an anonymous block item, as
-// `normalize_flex_children` wraps a flex container's (CSS Grid 1 §4, the same
-// anonymous-item rule). A bare text box's height is `font-size * 1.25`
-// (`layout_text`), which is the font's normal line height and not the
-// container's `line-height`: `display: grid` with `line-height: 30px` and the
-// text `x` was a 12.5px item where Chromium 158 gives 30px, and beside a 12px
-// block child 24.5px against 24px. The wrapper is a block container, so the
-// run is laid out as the line boxes it is, at the container's used
-// `line-height`. An inline element child is left as the item it was, as in a
-// flex container; only text runs are wrapped here.
+void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
+    if (!box || box->box_type != BoxType::FlexNode) return;
+    normalize_flex_or_grid_children(box, pool);
+}
+
+// CSS Grid 1 §4: same anonymous-item wrapping and whitespace-item suppression
+// as flex containers (shared in `normalize_flex_or_grid_children`), plus
+// blockification of generated inline boxes (`blockified_generated_box`).
 void normalize_grid_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
-    if (!box || box->box_type != BoxType::GridNode || box->children.empty()) return;
+    if (!box || box->box_type != BoxType::GridNode) return;
+    normalize_flex_or_grid_children(box, pool);
 
-    std::vector<std::shared_ptr<LayoutBox>> normalized;
-    normalized.reserve(box->children.size());
-    std::shared_ptr<LayoutBox> current_anon = nullptr;
-    SharedComputedStyle anon_style;
-    bool changed = false;
-
-    for (const auto& ch : box->children) {
-        const bool is_text = ch && ch->style && ch->box_type == BoxType::TextNode &&
-                             !ch->style->is_out_of_flow();
-        if (!is_text) {
-            // An inline element child is an item, and an item is blockified
-            // (CSS Display 3 §2.7): Chromium 158 gives the `span` of
-            // `nav { display: flex }` a 24x12 rectangle and `display: block`.
-            // Out of flow or floated, it is not an item; its box stays what
-            // it was. A split element's pieces are not items of their own
-            // (`inline_box_is_its_element_only_box`).
-            if (ch && ch->node && ch->box_type == BoxType::InlineNode && ch->style &&
-                ch->style->is_inline() && !ch->style->is_out_of_flow() && !ch->style->is_floated() &&
-                !element_stays_in_the_text_run(ch->node) &&
-                inline_box_is_its_element_only_box(ch, box->children)) {
-                current_anon = nullptr;
-                normalized.push_back(blockified_element_item(ch, pool));
-                changed = true;
-                continue;
-            }
-            current_anon = nullptr;
-            normalized.push_back(ch);
-            continue;
-        }
-        if (!ch->node && ch->style->is_inline()) {
-            // A generated inline box: an item of its own, not a run of its
-            // element's text.
-            current_anon = nullptr;
-            normalized.push_back(blockified_generated_box(ch, pool));
-            changed = true;
-            continue;
-        }
-        if (!current_anon) {
-            if (!anon_style) anon_style = pool.inherited_only(box->style, Display::Block);
-            current_anon = LayoutBox::create_anonymous(anon_style);
-            normalized.push_back(current_anon);
-        }
-        current_anon->append_child(ch);
-        changed = true;
-    }
-
-    if (!changed) return;
-    box->children = std::move(normalized);
-    for (auto& ch : box->children) {
-        ch->parent = box;
-    }
 }
 
 // CSS 2.1 §17.2.1. Ordinary children of a CSS table still need to enter

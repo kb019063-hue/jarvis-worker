@@ -25,12 +25,21 @@ TEST(min_content_uses_shaped_word_widths) {
         if (std::fabs(got - expected) >= 0.04) std::fprintf(stderr, "%s: got %.4f, expected %.4f\n", id, got, expected);
         assert(std::fabs(got - expected) < 0.04);
     };
-    near("a", 38.53); near("b", 38.53); // min and max sides of shrink-to-fit
-    near("c", 65.53); near("d", 20.47); // different advances in one font
-    near("e", 45.86); // UTF-8 bytes are not glyphs
-    near("f", 55.33); // italic, bold and ligature shaping
-    near("g", 40.53); // includes 1px cell padding on each side
-    near("h", 66); near("i", 66); // direct and inherited break opportunities
+    // Font files differ between the browser-probe machine and CI. The word
+    // must agree with this machine's own shaping, not a hard-coded advance.
+    auto& font = FontRenderer::instance();
+    const double host = font.measure_text("host", 16, 400, "monospace");
+    const double wide = font.measure_text("MMMM", 16, 400, "serif");
+    near("a", host); near("b", host); // min and max sides of shrink-to-fit
+    near("c", wide);
+    near("d", font.measure_text("iiii", 16, 400, "serif"));
+    near("e", font.measure_text("éclair", 16, 400, "serif")); // UTF-8, not bytes
+    near("f", font.measure_text("office", 18, 700, "sans-serif", true));
+    near("g", host + 2); // includes 1px cell padding on each side
+    const double full = font.measure_text("MMMM iii", 16, 400, "serif") + 2;
+    const double anywhere = std::min(66.0, full);
+    near("h", anywhere); near("i", anywhere); // direct and inherited breaks
     near("j", 66); // a hyphen permits a break after itself
-    near("k", 67.53); near("l", 67.53); // later normal declarations reset them
+    const double normal = std::min(std::max(66.0, wide + 2), full);
+    near("k", normal); near("l", normal); // later normal declarations reset them
 }

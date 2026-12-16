@@ -25,7 +25,19 @@ These ask floats, tables, inline blocks and flex items, several fonts, style
 and cascade settings, widths, text, heights and following content. The
 focused `make -j2 suite SUITE=tests/suites/1164-min-content-word-width.cpp`
 checks the measured float and cell, proportional and UTF-8 words, font style,
-inheritance and reset cases.
+inheritance and reset cases. `make test` passed 1,043 suites and 114
+cross-origin checks; HTML, JS, DOM, URL and XML conformance, WPT, reftests,
+and both tree differentials passed their floors. The reftest ledger remains
+138 disagreements out of 502 pairs. XML differential was run with lxml;
+4,000 documents had zero disagreements where its two references agree, and
+3,000 round trips matched.
+
+`tools/computed/1164-min-content-timing.py` generates three timing pages.
+Five paired `--dump-layout` runs, pinned to one core, gave median milliseconds
+of 165/215 for 1,500 floats, 165/265 for 200 ten-row tables and 114/165 for
+1,000 anywhere tables (baseline/change). Shaping costs more than the old
+estimate; these deliberately repetitive pages expose that cost. Run, for
+example, `taskset -c 0 BINARY --dump-layout perf-tables.html` on each binary.
 
 ## Still open
 

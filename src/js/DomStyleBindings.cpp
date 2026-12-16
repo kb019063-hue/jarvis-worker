@@ -4795,14 +4795,6 @@ public:
     /// so an inherited property and `inherit` take that element's own computed
     /// value, and every other property starts at the initial value.
     bool generated{false};
-    /// A multi-layer inline background with omitted positions has expanded
-    /// initial slots for serialization/computation, but no declared
-    /// background-position value to expose through CSSOM.
-    bool background_position_hidden{false};
-    /// Computed background layer lists are aligned to the image count that
-    /// currently wins, including when a layered shorthand was later unfolded
-    /// after its image longhand was removed.
-    bool background_image_explicit{false};
 
     void clear() {
         entries.clear();
@@ -4810,8 +4802,6 @@ public:
         next_cascade_order = 0;
         orphan = false;
         generated = false;
-        background_position_hidden = false;
-        background_image_explicit = false;
     }
 
     const Entry* find(const std::string& name) const {
@@ -5114,21 +5104,7 @@ public:
             // layer count, as the layer lists align (CSS Backgrounds 3 §2.1).
             std::vector<std::string> imgs = split_top_level_commas(values[0]);
             if (imgs.empty()) imgs.push_back(values[0]);
-            std::size_t other_layer_count = 1;
-            std::size_t later_layer_count = 1;
-            const Entry* image_entry = block.find("background-image");
-            const std::size_t image_order = image_entry ? image_entry->cascade_order : 0;
-            for (int index = 1; index <= 6; ++index) {
-                const std::size_t layers = split_top_level_commas(values[index]).size();
-                other_layer_count = std::max(other_layer_count, layers);
-                const Entry* part = block.find(def.longhands[index]);
-                if (part && part->cascade_order > image_order) later_layer_count = std::max(later_layer_count, layers);
-            }
-            // A longhand written after background-image can itself extend the
-            // shorthand's layer list; older slots do not extend a newer,
-            // shorter image declaration. Computed longhands are separately
-            // clipped to the image list that currently wins.
-            const std::size_t count = std::max(imgs.size(), later_layer_count);
+            const std::size_t count = imgs.size();
             auto slot = [&](int index, std::size_t layer) -> std::string {
                 const std::vector<std::string> parts = split_top_level_commas(values[index]);
                 if (parts.empty()) return std::string();
@@ -5139,7 +5115,6 @@ public:
                 std::vector<std::string> parts;
                 const std::string img = slot(0, layer);
                 if (img != "none") parts.push_back(img);
-                else if (count > other_layer_count && layer >= other_layer_count) parts.push_back("none");
                 const std::string pos_v = slot(1, layer);
                 const std::string size_v = slot(2, layer);
                 if (pos_v != "0% 0%" || size_v != "auto") {
@@ -5159,7 +5134,6 @@ public:
                 }
                 if (layer + 1 == count && values[7] != "transparent") parts.push_back(values[7]);
                 if (parts.empty() && count == 1) return "none";
-                if (parts.empty()) parts.push_back("none");
                 if (!out.empty()) out += ", ";
                 for (std::size_t at = 0; at < parts.size(); ++at) {
                     if (at) out += ' ';
@@ -5241,21 +5215,15 @@ public:
     // The value of a property, a shorthand's put together from its parts.
     std::string get(const std::string& name, bool inline_mode = false) const {
         if (inline_mode) {
-            if (name == "background-position" && background_position_hidden) return std::string();
             if (const InlineShorthandDef* def = find_inline_shorthand(name)) {
                 if (const Entry* pending = find(name); pending && !pending->value.empty() &&
                     !is_system_font_keyword(ascii_lower(pending->value))) {
-                    bool has_expanded_parts = false;
-                    if (name == "background") {
-                        for (const auto& longhand : def->longhands) {
-                            if (find(longhand)) { has_expanded_parts = true; break; }
-                        }
-                    }
                     // A kept-whole value (a var() the grammar could not look
-                    // through) reads back as written. An expanded background
-                    // with a later longhand instead has to serialize from its
-                    // current parts, including a newly added image layer.
-                    if (!has_expanded_parts) return pending->value;
+                    // through) reads back as written. A system font is the
+                    // shorthand's own answer and takes the coverage check
+                    // `serialize_inline` gives it (`font: menu` beside
+                    // `font-family: monospace !important` reads `""`).
+                    return pending->value;
                 }
                 if (name == "mask") {
                     // Not written, or a longhand of it taken away: the answer
@@ -5509,23 +5477,6 @@ public:
                 // a later `mask-image` of the same declaration set replaces
                 // this one rather than being erased beside it.
                 for (const auto& [lh, val] : expanded) store(lh, val, important, !inline_mode);
-                // A layered background's omitted position is not a declared
-                // `background-position` value in CSSOM. Keep the expanded
-                // value for shorthand serialization and computed style, but
-                // do not expose the synthesized per-layer initials through
-                // the inline declaration API. A later explicit longhand
-                // write stores it as listed again.
-                if (inline_mode && name == "background") {
-                    background_position_hidden = false;
-                    if (Entry* position = find("background-position")) {
-                        const auto positions = split_top_level_commas(position->value);
-                        if (positions.size() > 1 &&
-                            std::all_of(positions.begin(), positions.end(),
-                                        [](const std::string& item) { return trim(item) == "0% 0%"; })) {
-                            background_position_hidden = true;
-                        }
-                    }
-                }
                 // Keep an implicit marker for an explicitly written
                 // border-image. The five values can also be reset by `border`,
                 // which must not make CSSOM invent a border-image shorthand.
@@ -5650,7 +5601,6 @@ public:
                        !(e.name == "border" && name.rfind("border-image-", 0) == 0);
             }), entries.end());
         }
-        if (inline_mode && name == "background-position") background_position_hidden = false;
         store(name, value, important, covered);
         return true;
     }
@@ -9131,7 +9081,6 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         // `unset` the initial or the inherited one, and `inherit` the
         // parent's.
         if (declaration.name == "all") {
-            block.background_image_explicit = false;
             const std::string keyword = ascii_lower(trim(declaration.value));
             // `revert` and `revert-layer` are here too: `kind_of` answers them
             // from the user-agent layer -- the element defaults -- and lands on
@@ -9151,7 +9100,6 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
         Parts parts;
         if (take_apart(declaration.name, declaration.value, parts)) {
-            if (declaration.name == "background") block.background_image_explicit = false;
             for (const auto& [name, value] : parts) {
                 // A system font's expansion answers `""` for all nineteen;
                 // `set()` would refuse those and leave the earlier
@@ -9168,42 +9116,9 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             continue;
         }
         if (!block.set(declaration.name, declaration.value, declaration.important)) continue;
-        if (declaration.name == "background-image") block.background_image_explicit = true;
         block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
                                            [&](const Entry& kept) { return !kept.implicit && covered_by(declaration.name, kept.name); }),
                             block.entries.end());
-    }
-    // Removing `background-image` from a layered inline shorthand unfolds its
-    // remaining values into a complete set of multi-layer longhands. The
-    // computed image then has its one initial layer, so align that full set
-    // even though no image declaration remains to mark the override. Do not
-    // apply this to one-off explicit multi-value longhands (which the browser
-    // preserves when no shorthand was involved).
-    if (!block.background_image_explicit) {
-        std::size_t complete_layer_count = 0;
-        bool complete_layer_set = true;
-        const Entry* position = block.find("background-position");
-        if (position) complete_layer_count = split_top_level_commas(position->value).size();
-        else {
-            const Entry* x = block.find("background-position-x");
-            const Entry* y = block.find("background-position-y");
-            if (!x || !y) complete_layer_set = false;
-            else {
-                complete_layer_count = split_top_level_commas(x->value).size();
-                if (complete_layer_count < 2 || split_top_level_commas(y->value).size() != complete_layer_count)
-                    complete_layer_set = false;
-            }
-        }
-        if (complete_layer_count < 2) complete_layer_set = false;
-        for (const char* name : {"background-size", "background-repeat", "background-attachment",
-                                 "background-origin", "background-clip"}) {
-            const Entry* entry = block.find(name);
-            if (!entry || split_top_level_commas(entry->value).size() != complete_layer_count) {
-                complete_layer_set = false;
-                break;
-            }
-        }
-        if (complete_layer_set) block.background_image_explicit = true;
     }
     if (read) read->blocks.emplace(key, block);
 }
@@ -11488,9 +11403,21 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         }
     }
     // CSS Backgrounds 3 §2.1: the non-image layer lists repeat or truncate
-    // to match background-image. In particular, a later one-item image
-    // longhand cannot leave two computed values from an earlier shorthand.
-    if (block.background_image_explicit &&
+    // to match background-image. An explicit image longhand can change the
+    // layer count independently of the background shorthand's other parts.
+    const Entry* image_declaration = block.find("background-image");
+    bool has_layered_background_parts = false;
+    for (const auto& layer_name : {"background-position", "background-position-x", "background-position-y",
+                                   "background-size", "background-attachment", "background-origin",
+                                   "background-clip", "background-blend-mode"}) {
+        if (const Entry* part = block.find(layer_name)) {
+            if (split_top_level_commas(part->value).size() > 1) {
+                has_layered_background_parts = true;
+                break;
+            }
+        }
+    }
+    if (image_declaration && has_layered_background_parts &&
         one_of(name, {"background-position", "background-position-x", "background-position-y",
                       "background-size", "background-attachment", "background-origin", "background-clip",
                       "background-blend-mode"})) {

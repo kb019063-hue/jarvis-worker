@@ -119,42 +119,13 @@ zero disagreements, unanswered values, and refusals; `make reference-diff` grade
   `background` where both references return the untouched value. That is a
   separate task: [task 1059](../tasks/1059-an-invalid-background-declaration-is-echoed.md).
 
-## Follow-up after the merge-conflict return
+## Ownership handoff
 
-Lander returned the resolved head `b8b68b3` with three additional background
-CSSOM cases, each now pinned in the Phase 1059 suite:
-
-1. A multi-layer `background` with omitted positions does not expose the
-   synthesized initial position list through declared `background-position`;
-   its computed position list remains available.
-2. A later, shorter `background-image` clips computed background layer
-   longhands to the image list that currently wins.
-3. A later, longer `background-image` is retained by the declared `background`
-   and `cssText`, including an explicit `none` layer before the final color.
-
-The serializer uses the winning declaration order to distinguish a later
-longhand list that extends `background` from older slots that a newer image
-list has superseded. The computed block likewise tracks the explicit image
-longhand, and handles the full set of expanded layer longhands left when that
-image is removed. Synthesized default positions are kept for computed values
-and shorthand round-tripping while the inline declaration accessor returns the
-browser's empty string.
-
-Fresh Chromium 158 comparisons on the merged-tree candidate covered `bg`,
-`nb`, and `bx`, plus the four 11 December pages `bgc`, `wide`, `fsh2`, and `bim`.
-The browser, `main`, and this branch all reached the end of each page. The
-remaining differences were read from the diff; every one of the 39,627 readings
-still different on the candidate was also wrong on `main`, and **no reading
-was lost**. `bim` remains a border-image check; URL differences in its `file:`
-page are existing browser/base-URL differences, not a new regression.
-
-| page | readings | wrong on `main` | wrong with this branch | mended | lost | elapsed (s) |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `bg` | 5,473 | 3,064 | 2,392 | 672 | 0 | 0.899 |
-| `nb` | 16,493 | 11,348 | 6,265 | 5,083 | 0 | 3.914 |
-| `bx` | 88 | 56 | 28 | 28 | 0 | 0.454 |
-| `bgc` | 10,369 | 7,413 | 5,775 | 1,638 | 0 | 2.500 |
-| `wide` | 7,800 | 2,083 | 1,499 | 584 | 0 | 2.050 |
-| `fsh2` | 57,873 | 6,988 | 6,824 | 164 | 0 | 29.897 |
-| `bim` | 42,083 | 28,356 | 16,844 | 11,512 | 0 | 28.141 |
-| **total** | **140,179** | **59,308** | **39,627** | **19,681** | **0** | **67.855** |
+The three background CSSOM read-back cases returned by Lander in comment
+7760632374 (hidden synthesized declared positions, clipping computed longhands
+to a shorter image list, and preserving a longer image list in declared
+`background`/`cssText`) are owned by #1000, as Grebe confirmed in comment
+7761768557. Their temporary implementation and regression cases were removed
+from this branch. The Chromium results above describe that temporary candidate,
+not the current head. This PR retains its separate relative-URL and
+`border-image` work.

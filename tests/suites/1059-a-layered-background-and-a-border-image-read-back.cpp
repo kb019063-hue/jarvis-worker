@@ -31,9 +31,6 @@ TEST(a_layered_background_and_a_border_image_read_back) {
               "<div id='trailing'></div>"
               "<style id='wipe-rule'>#wipe-rule { border-image: url(x.png) 30 / 2px / 3px round; }</style>"
               "<div id='sheet-wipe'></div>"
-              "<div id='positions' style='background: none, none'></div>"
-              "<div id='one-image' style='background: none, red; background-image: none'></div>"
-              "<div id='two-images' style='background: red; background-image: none, none'></div>"
               "</body></html>");
     auto read = [&](const char* id, const char* property) {
         return page.js.eval(std::string("getComputedStyle(document.getElementById('") + id +
@@ -148,33 +145,6 @@ TEST(a_layered_background_and_a_border_image_read_back) {
         assert(read("mix", "background-attachment") == "scroll");
         assert(read("mix", "background-origin") == "padding-box");
         assert(read("mix", "background-clip") == "border-box");
-    }
-    {
-        // CSSOM does not expose the synthesized initial position list from a
-        // multi-layer shorthand as a declared longhand. Computed style still
-        // has one position per image layer.
-        assert(declared("positions", "background-position").empty());
-        assert(read("positions", "background-position") == "0% 0%, 0% 0%");
-        assert(page.js.eval("document.getElementById('positions').style.cssText").to_string() ==
-               "background: none, none;");
-    }
-    {
-        // A subsequent one-item image list truncates the background's other
-        // layer lists for computed style (CSS Backgrounds 3 §2.1).
-        assert(read("one-image", "background-image") == "none");
-        assert(read("one-image", "background-position") == "0% 0%");
-        assert(read("one-image", "background-size") == "auto");
-        assert(read("one-image", "background-repeat") == "repeat");
-        assert(read("one-image", "background-attachment") == "scroll");
-        assert(read("one-image", "background-origin") == "padding-box");
-        assert(read("one-image", "background-clip") == "border-box");
-    }
-    {
-        // When the image longhand adds layers after a one-layer background,
-        // the read-back keeps both explicit none images and the final color.
-        assert(declared("two-images", "background") == "none, none red");
-        assert(page.js.eval("document.getElementById('two-images').style.cssText").to_string() ==
-               "background: none, none red;");
     }
     {
         // `all` erases the earlier border-image block in both an inline style

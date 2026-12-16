@@ -33,6 +33,21 @@ interfaces. The control has 18 lines; 3 are mended, 5 lost. Two pages of
 control and the counts are in the note of 16 December in #1139 that says
 it holds.
 
+**Landed with #1154 under the same rule** (written by the landing session
+on 16 December 2026, in #1155). #1154 makes `beginPath` and `closePath`
+operations of the two interfaces in the same way. Kept from a frame's
+context and called after the frame is removed, each does nothing at
+`447d812`, where `main`'s own function on the context went on working: 3
+lines of the pull request's removed-frame control are lost (a point is
+still in the path after the kept `beginPath`, in both interfaces; a point
+is not on the stroke after the kept `closePath` of the offscreen context).
+The control is `measureText` again, on `main` `97d3ec4`: `undefined` where
+the browser answers a `TextMetrics`, in both interfaces. The control has 19
+lines; 3 are mended, 3 lost. The page of 143 lines beside it has 92 mended
+and none lost. The pages are in the pull request
+(`tests/canvas/1154-path-boundaries.js`, `tests/canvas/1154-removed-frame.js`);
+the counts are in the note of 16 December in #1154 that says it holds.
+
 ## Files
 
 `src/js/DomBindings.cpp`, `src/js/DomWindowBindings.cpp`, realm lifetime and

@@ -34,6 +34,14 @@ other 6 stand under the row `1116-is-and-where-do-not-forgive`). The
 page, the control and the counts are in the note of 15 December in #1119
 that says it holds.
 
-**Still open:** each of the fifteen is a selector to the script matcher
-and matches what the browser matches; a rule under one of them styles
-again.
+**Done in Phase 1141:** all fifteen pseudo-classes (`:open`, `:playing`,
+`:paused`, `:muted`, `:seeking`, `:stalled`, `:buffering`, `:volume-locked`,
+`:picture-in-picture`, `:future`, `:past`, `:current`,
+`:active-view-transition`, `:-webkit-autofill` and `:-webkit-any-link`) parse
+in `SelectorList` with class specificity and evaluate identically in
+`SelectorList` and `StyleResolver` against live DOM and `HTMLMediaElement`
+state (`mended 96, LOST 0` on `cs` against Chromium 158, recovering all 30
+lost width lines and all 15 `querySelector` control lines). See
+[Phase 1141](../phases/1141-fifteen-pseudo-classes-in-selectors-and-cascade.md),
+[finding 1141](../findings/1141-fifteen-pseudo-classes-were-absent-from-the-script-matcher.md),
+and `tests/suites/1141-fifteen-pseudo-classes-in-selectors-and-cascade.cpp`.

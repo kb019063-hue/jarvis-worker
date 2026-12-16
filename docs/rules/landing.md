@@ -438,6 +438,7 @@ rule is too wide, and the person is told so in those words.
 | 16 December | #1135 `5b2ae4b`: a grid container lays its own text out at its `line-height` | a line is only as high as the `inline-flex` or `inline-grid` box on it, not as the block's `line-height` at least | `display: inline-grid; line-height: 1` with `<div>text</div>`, and `inline-flex` both ways, in a block with `line-height: 20px` on `main`: the next block at 16 where the browser has 20; 10 lines | `1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it` |
 | 16 December | the same | a run of white space alone that `white-space: pre` keeps is an item of a flex or grid container | `display: grid; white-space: pre` with one space on `main`: 20px high where the browser has 0, and a flex container with `line-height: 30px` 30px; 9 lines, 3 of them under the row before too | `1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item` |
 | 16 December | #1139 `7746f79`: `getLineDash` is one operation of the interface on both 2D contexts | an operation kept from a frame answers `undefined` after the frame is removed (the row of phase 1111, no new one) | `measureText` kept from a frame's context and called after the frame is removed, on `main`: `undefined` where the browser answers a `TextMetrics`, in both interfaces; 5 lines | `1111-a-removed-frames-document-loses-its-accessors` |
+| 16 December | #1154 `447d812`: `beginPath` and `closePath` are operations of the interface on both 2D contexts | an operation kept from a frame does nothing after the frame is removed (the row of phase 1111, no new one) | `measureText` kept from a frame's context and called after the frame is removed, on `main`: `undefined` where the browser answers a `TextMetrics`, in both interfaces; 3 lines | `1111-a-removed-frames-document-loses-its-accessors` |
 
 ## A loss of its own, written down
 
@@ -494,6 +495,7 @@ measure.
 | since | the pull request | what it loses | the lines | the row |
 | :--- | :--- | :--- | :--- | :--- |
 | 15 December | #1100 `ab25721`: the `mask` shorthand sets `mask-image` and `mask-repeat` | a `mask` of more layers than its `mask-image` has is written to the attribute as the two longhands, and a copy made from that text reads `mask` as empty | 2 lost beside 5,583 mended, of 16,487 | `1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written` |
+| 16 December | #1000 `253661e`: a computed `background` composes all of its longhands | the computed `background-position` of several layers is out of order where a layer names no position, so the one entry left after `background-image: none` is a later layer's; and a `background` of one layer with a later list in `background-position` or `background-repeat` is written as longhands and reads back empty | 20 lost beside 6,522 mended, of 22,054 | `1155-a-layered-backgrounds-computed-position-is-out-of-order` |
 
 ## The gate
 

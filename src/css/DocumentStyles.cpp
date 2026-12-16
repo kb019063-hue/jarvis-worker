@@ -830,7 +830,7 @@ StyleResolver DocumentStyles::build_resolver(
             std::unordered_set<std::string> visited;
             const SheetOrigin origin{base_ctx.base_url, base_ctx.document_url, doc_policy, /*is_external=*/false};
             std::vector<SheetChunk> chunks;
-            if (cssom) css_text = cssom->text;
+            if (cssom && cssom->serialize) css_text = cssom->serialize();
             collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
                                origin, doc.character_set(), cache, visited, 0, chunks);
             add_chunks(chunks, wrapped_media);

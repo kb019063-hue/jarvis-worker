@@ -309,7 +309,9 @@ public:
         std::string source;
         std::string media_attribute;
         std::string media;
-        std::string text;
+        // Lazily serializes the current rules on the next layout; repeated
+        // script writes before a geometry read need not serialize each time.
+        std::function<std::string()> serialize;
         bool disabled{false};
     };
     void set_cssom_sheet(const std::shared_ptr<Element>& owner, CssomSheet sheet);

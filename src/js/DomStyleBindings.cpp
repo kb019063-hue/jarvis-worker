@@ -7130,7 +7130,7 @@ struct RuleObjectsPart : RealmPart {
 
 std::string serialize_selector_list(const SelectorList& list);
 std::string serialize_declarations(const std::vector<RawDeclaration>& declarations);
-std::string rule_block_text(Realm& realm, RuleState& state);
+std::string rule_block_text(RuleState& state);
 std::vector<std::string> media_alternatives(const std::string& query);
 std::string serialise_media_query(const std::string& raw);
 bool media_text_matches(const std::string& text);
@@ -7143,7 +7143,7 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
 /// leaves the ones that already have one alone.
 void number_inserted_rules(ParsedSheet& sheet, std::vector<SheetRulePtr>& list);
 
-std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption = false);
+std::string rule_css_text(RuleState& state, bool for_adoption = false);
 
 /// The declarations a rule currently has, or null for a rule that has none.
 std::vector<RawDeclaration>* rule_declarations(RuleState& state) {
@@ -12981,15 +12981,14 @@ std::string serialize_selector_list(const SelectorList& list) {
 // The block of a rule, as a browser writes it: through the CSSStyleDeclaration
 // that `rule.style` is, so that a shorthand is one declaration and a length is
 // a computed one — `margin: 0 auto` comes back as `margin: 0px auto;`.
-std::string rule_block_text(Realm& realm, RuleState& state) {
-    JsValue style = make_rule_style(realm, std::make_shared<RuleState>(state));
-    StyleState* style_state = state_of<StyleState>(style);
-    if (!style_state || !rule_declarations(state)) {
-        const std::vector<RawDeclaration>* declarations = rule_declarations(state);
-        return declarations ? serialize_declarations(*declarations) : std::string();
-    }
-    style_state->load();
-    return style_state->block_text();
+std::string rule_block_text(RuleState& state) {
+    if (!rule_declarations(state)) return std::string();
+    // Rule-backed declarations need no JS object or live realm to serialize.
+    // This also allows layout to read a retained document after its realm ends.
+    StyleState style_state;
+    style_state.rule = std::make_shared<RuleState>(state);
+    style_state.load();
+    return style_state.block_text();
 }
 
 // The CSSOM's serializer can emit a decoded escaped '(' without re-escaping
@@ -13031,13 +13030,13 @@ std::string close_adopted_block_components(std::string block) {
 
 /// A rule as `cssText` writes it: a style rule with its block, and a `@media`
 /// rule with its query and the rules inside it.
-std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
+std::string rule_css_text(RuleState& state, bool for_adoption) {
     if (!state.rule) return std::string();
     const auto* declarations = rule_declarations(static_cast<const RuleState&>(state));
     const bool escaped_opening = declarations && std::any_of(declarations->begin(), declarations->end(),
         [](const RawDeclaration& declaration) { return declaration.escaped_opening; });
     if (state.rule->is_font_face()) {
-        std::string block = rule_block_text(realm, state);
+        std::string block = rule_block_text(state);
         if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         return block.empty() ? "@font-face { }" : "@font-face { " + block + " }";
     }
@@ -13059,7 +13058,7 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
             frame_state.sheet = state.sheet;
             frame_state.rule = frame;
             frame_state.parent = state.rule;
-            inner += "  " + rule_css_text(realm, frame_state, for_adoption) + "\n";
+            inner += "  " + rule_css_text(frame_state, for_adoption) + "\n";
         }
         return state.rule->keyframes_keyword + " " +
                (state.rule->keyframes_name_quoted ? escape_css_identifier(state.rule->keyframes_name)
@@ -13068,7 +13067,7 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
     }
     if (state.rule->is_keyframe()) {
         std::string block;
-        if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
+        if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(state);
         if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         // An empty frame is `@keyframes k { \n  0% { }\n}`: one space in the
         // braces, as every empty block here is written.
@@ -13092,7 +13091,7 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
     }
     if (!state.rule->is_group()) {
         std::string block;
-        if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
+        if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(state);
         if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         return rule_selector_text(state) + (block.empty() ? " { }" : " { " + block + " }");
     }
@@ -13105,7 +13104,7 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
         child_state.parent = state.rule;
         // Each child receives a prefix, not a recursive indentation of its
         // subsequent lines: nested groups serialize identically on their own.
-        inner += "  " + rule_css_text(realm, child_state, for_adoption) + "\n";
+        inner += "  " + rule_css_text(child_state, for_adoption) + "\n";
     }
     std::string prelude;
     if (state.rule->is_media()) prelude = "@media " + state.rule->media_text;
@@ -13561,7 +13560,7 @@ std::unordered_map<const ParsedSheet*, std::shared_ptr<Document::AdoptedStyleShe
 /// A whole sheet written back to CSS, which is what the layout's cascade is
 /// given. Each rule is serialized by the same writer `rule.cssText` uses, so
 /// `cssRules` and the layout cannot disagree about what a rule says.
-std::string sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+std::string sheet_css_text(const std::shared_ptr<ParsedSheet>& sheet) {
     if (!sheet) return std::string();
     std::string out;
     for (const auto& rule : sheet->rules) {
@@ -13569,7 +13568,7 @@ std::string sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& she
         RuleState state;
         state.sheet = sheet;
         state.rule = rule;
-        std::string text = rule_css_text(realm, state, true);
+        std::string text = rule_css_text(state, true);
         if (text.empty()) continue;
         out += text;
         out += '\n';
@@ -13579,16 +13578,16 @@ std::string sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& she
 
 // Adopted records are consumed by both cascades. The sheet-level enabled
 // flag and media list apply to the record, without changing its CSSOM rules.
-std::string adopted_sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+std::string adopted_sheet_css_text(const std::shared_ptr<ParsedSheet>& sheet) {
     if (!sheet || sheet->disabled) return {};
-    std::string text = sheet_css_text(realm, sheet);
+    std::string text = sheet_css_text(sheet);
     if (!sheet->media_text.empty()) text = "@media " + sheet->media_text + " {\n" + text + "\n}";
     return text;
 }
 
 // Keep the layout model in sync without changing the element's DOM text.
 // A realm can hold many sheets, but only element-owned sheets have an entry.
-void refresh_element_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+void refresh_element_record(Realm&, const std::shared_ptr<ParsedSheet>& sheet) {
     Realm* owner = find_realm(sheet->owner_realm_id);
     if (!owner) return;
     StylePart* part = owner->find_part<StylePart>();
@@ -13602,7 +13601,15 @@ void refresh_element_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sh
         record.source = entry.source;
         record.media_attribute = entry.media_attr_seen;
         record.media = sheet->media_text;
-        record.text = sheet_css_text(realm, sheet);
+        // Many writes can precede a reflow. Keep the parsed sheet alive and
+        // write it once when layout needs it, not once per CSSOM mutation.
+        record.serialize = [sheet, generation = uint64_t(-1), text = std::string()]() mutable {
+            if (generation != sheet->generation) {
+                text = sheet_css_text(sheet);
+                generation = sheet->generation;
+            }
+            return text;
+        };
         record.disabled = part->is_disabled(sheet.get());
         document->set_cssom_sheet(entry.owner, std::move(record));
     }
@@ -13612,11 +13619,11 @@ void refresh_element_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sh
 /// record is brought up to date, so the next layout pass reads the rules the
 /// script just wrote. A sheet no document adopted has no record and costs
 /// nothing.
-void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+void refresh_adopted_record(Realm&, const std::shared_ptr<ParsedSheet>& sheet) {
     if (!sheet) return;
     auto found = s_adopted_records.find(sheet.get());
     if (found == s_adopted_records.end() || !found->second) return;
-    found->second->text = adopted_sheet_css_text(realm, sheet);
+    found->second->text = adopted_sheet_css_text(sheet);
     ++found->second->generation;
 }
 
@@ -13699,7 +13706,7 @@ void setup_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
     I.getter("parentRule", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSRule");
@@ -13753,7 +13760,7 @@ void setup_style_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSStyleRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -13927,7 +13934,7 @@ void setup_supports_rule(Iface& I) {
     setup_group_rule_object(I, "CSSSupportsRule");
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSSupportsRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -13967,7 +13974,7 @@ void setup_container_rule(Iface& I) {
     setup_group_rule_object(I, "CSSContainerRule");
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSContainerRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -13987,7 +13994,7 @@ void setup_layer_block_rule(Iface& I) {
     setup_group_rule_object(I, "CSSLayerBlockRule");
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSLayerBlockRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -14010,7 +14017,7 @@ void setup_layer_statement_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSLayerStatementRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -14085,7 +14092,7 @@ void setup_media_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSMediaRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -14167,7 +14174,7 @@ void setup_keyframes_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSKeyframesRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -14196,7 +14203,7 @@ void setup_keyframe_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSKeyframeRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -14595,7 +14602,7 @@ void set_document_adopted_style_sheets(Realm& realm, Document& document, const J
                 record = std::make_shared<Document::AdoptedStyleSheet>();
                 // Written now, so a list adopted without the text having ever
                 // been read still carries the rules it has.
-                record->text = adopted_sheet_css_text(realm, state->sheet);
+                record->text = adopted_sheet_css_text(state->sheet);
             }
             s_adopted_sheets[record.get()] = state->sheet;
             next.push_back(record);

@@ -18,6 +18,10 @@ TEST(a_line_is_only_as_high_as_the_inline_flex_or_grid_on_it) {
         {R"HTML(<span id=x style="line-height:1;display:inline-grid"><div>text</div></span>)HTML", 16, 20},
         {R"HTML(<span id=x style="line-height:1;display:inline-grid">text</span>)HTML", 16, 20},
         {R"HTML(<span id=x style="line-height:1;display:inline-block">text</span>)HTML", 16, 20},
+        // A flex or grid container keeps its baseline whatever its overflow; an
+        // inline-block with overflow other than visible is aligned by its bottom.
+        {R"HTML(<span id=x style="line-height:1;display:inline-flex;overflow:hidden">text</span>)HTML", 16, 20},
+        {R"HTML(<span id=x style="line-height:1;display:inline-grid;overflow:hidden">text</span>)HTML", 16, 20},
     };
 
     for (const Case& c : cases) {

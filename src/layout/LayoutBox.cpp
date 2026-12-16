@@ -3424,7 +3424,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     };
     auto inline_block_baseline = [&](const LayoutBox& box) {
         const auto& d = box.dimensions;
-        if (box.style->overflow == Overflow::Visible) {
+        // The bottom edge is the baseline of an `inline-block` whose overflow is
+        // not visible. A flex or grid container (an `inline-flex` or
+        // `inline-grid`, Phase 1158) keeps its baseline whatever its overflow.
+        if (box.style->overflow == Overflow::Visible || box.style->display != Display::InlineBlock) {
             if (const auto found = last_line_in_flow(box, last_line_in_flow)) {
                 return d.margin.top + d.border.top + d.padding.top +
                        (found->line->rect.y - d.content.y - found->shift_y) +

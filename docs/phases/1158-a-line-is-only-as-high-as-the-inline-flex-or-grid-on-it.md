@@ -25,6 +25,11 @@ next block started 16px down, not 20px. `inline-block` was right.
 
 The style sheet and the scripted style reads are unchanged.
 
+A flex or grid box keeps its first-item baseline whatever its `overflow`. The
+rule that an `inline-block` with `overflow` other than `visible` sits on its bottom
+edge (CSS 2.1 §10.8.1) now applies to `Display::InlineBlock` only; the Lander's
+trial found `inline-flex; overflow: hidden` at 24.46 where Chromium has 20.
+
 ## Measurement
 
 `line-height: 20px` block, the box with `line-height: 1` and a 16px font.
@@ -37,6 +42,8 @@ Chromium 158 and the engine after the change agree on every case:
 | `inline-grid`, `<div>` | 16 | top 20 | yes | 16 | 20 |
 | `inline-grid`, text | 16 | top 20 | yes | 16 | 20 |
 | `inline-block` | 16 | top 20 | yes | 20 | 20 |
+| `inline-flex`, `overflow: hidden` | 16 | top 20 | yes | 24.46 | 20 |
+| `inline-grid`, `overflow: hidden` | 16 | top 20 | yes | 24.46 | 20 |
 
 ## Not in this phase
 

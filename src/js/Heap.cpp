@@ -209,10 +209,12 @@ void Heap::account_spill(uint32_t agent, size_t bytes) {
 namespace {
 /// Spill bytes not yet handed to the heap. A property enters a map millions of
 /// times in a run of a page, and each one is smaller than a cache line: taking
-/// the heap's mutex for every entry cost 12 % of a loop of small objects, so
-/// the count is kept here and flushed once a kilobyte of it has piled up.
+/// the heap's mutex for every entry cost 12 % of a loop of small objects, and
+/// one for every kilobyte still cost 8 %, so the count is kept here and handed
+/// over eight kilobytes at a time — a thousandth of the budget, which is far
+/// finer than the moment a collection can be served at anyway.
 thread_local size_t t_spill_pending = 0;
-constexpr size_t kSpillBatchBytes = 1024;
+constexpr size_t kSpillBatchBytes = 8192;
 }
 
 void heap_account_spill(size_t bytes) {

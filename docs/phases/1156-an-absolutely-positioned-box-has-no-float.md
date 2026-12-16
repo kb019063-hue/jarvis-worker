@@ -151,7 +151,13 @@ On the head this pull request ends on:
   3000 of 3000 round trips;
 - `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py --base
   origin/main`, `make check-numbers` and `python3 tools/ci/check_rows.py`:
-  0 failures each.
+  0 failures each;
+- `make -j2 asan-suite SUITE=tests/suites/1156-an-absolutely-positioned-box-has-no-float.cpp`:
+  the suite passes in the sanitizer build;
+- `make fuzz`: its seven parts, 0 findings each: 400 parser mutations, 400
+  pipeline runs, 600 mutations of 3,074 XML documents, 2,400 media cases,
+  5,009 colour inputs, 2,000 Brotli mutations, and 57 curated and 150 mutated
+  network cases.
 
 ## What is still open
 

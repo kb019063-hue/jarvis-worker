@@ -1018,3 +1018,5 @@ was when the last watch ended.
 | | | | |
 | **White space alone that `white-space: pre` keeps is a flex or grid item** ([task](docs/tasks/1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item.md)) | | | |
 | | | | |
+| ~~**`[...element.style]` throws: a `CSSStyleDeclaration` has no `@@iterator`**~~ **Done in Phase 1159** ([phase](docs/phases/1159-a-cssstyledeclaration-is-iterable.md), [finding](docs/findings/1159-a-cssstyledeclaration-is-not-iterable.md)) ([task](docs/tasks/1159-a-cssstyledeclaration-is-not-iterable.md)) | | | |
+| | | | |

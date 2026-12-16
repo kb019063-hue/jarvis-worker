@@ -12810,6 +12810,16 @@ std::string property_argument(const JsValue& value) {
 }
 
 void setup_style_declaration(Iface& I) {
+    // Web IDL's "define the iteration methods": an interface with an indexed property
+    // getter and a length takes %Array.prototype.values% as its @@iterator, the same
+    // function object the lists take, so `[...element.style]` and `for…of` list the
+    // declared properties as Chromium and jsdom do (Phase 1159).
+    {
+        Realm& realm = I.realm;
+        JsIntrinsics& intrinsics = realm.intrinsics ? *realm.intrinsics : JsIntrinsics::get();
+        JsValue array_proto = JsValue::make_object(intrinsics.array_proto);
+        define_method_value(I.proto, kIteratorKey, array_proto.get_property("values"), PropertyMap::Hidden);
+    }
     I.accessor("cssText",
         [](Realm&) {
             StyleState& state = this_style();

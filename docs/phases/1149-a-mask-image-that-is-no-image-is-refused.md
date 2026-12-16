@@ -74,7 +74,8 @@ refused. What the row asked of it — the same look — is in the suite.
 - `make -j2 test` passes **1,032 engine suites** and the cross-origin suite's
   114 checks; `tests/suites/1149-a-mask-image-that-is-no-image-is-refused.cpp`
   is one of them and passes alone too
-  (`python3 tools/ci/one_suite.py ./build/test_suite tests/suites/1149-….cpp`).
+  (`python3 tools/ci/one_suite.py ./build/test_suite tests/suites/1149-….cpp`),
+  and in the sanitizer build alone (`make -j2 asan-suite SUITE=tests/suites/1149-….cpp`).
 - The page written for this phase, `big` (257 lines, 40 cases: 29 values × 7
   doors, `mask-repeat`'s 10, three sheets' own texts, `CSS.supports`), against
   Chromium 158, `main` at `e259f78` and this branch:

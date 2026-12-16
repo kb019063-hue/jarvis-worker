@@ -1028,3 +1028,5 @@ was when the last watch ended.
 | | | | |
 | **A paragraph's default margin is 8px in the layout** ([task](docs/tasks/1166-a-paragraphs-default-margin-is-8px-in-the-layout.md)) | | | |
 | | | | |
+| **A logical margin or padding on an element with `dir="rtl"` is on the left-to-right side in the layout** ([task](docs/tasks/1166-a-logical-margin-on-an-element-with-dir-rtl-is-on-the-ltr-side.md)) | | | |
+| | | | |

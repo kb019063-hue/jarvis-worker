@@ -3657,6 +3657,25 @@ bool inline_covers(const InlineShorthandDef& def, const std::string& prop) {
     return std::find(def.longhands.begin(), def.longhands.end(), prop) != def.longhands.end();
 }
 
+// The inline shorthands that set a property, in the table's order -- the same
+// answer `inline_covers` gives, but once for the whole table rather than once
+// per entry of every `cssText` read. The text of a style attribute is written
+// on every write to the style, so a scan of the table there is paid for by
+// every `style.x = y` a page makes (Lander's return of 16 December 2026: a
+// `color` set at 1.7 times main).
+const std::vector<const InlineShorthandDef*>& inline_shorthands_covering(const std::string& prop) {
+    static const std::unordered_map<std::string, std::vector<const InlineShorthandDef*>> index = [] {
+        std::unordered_map<std::string, std::vector<const InlineShorthandDef*>> built;
+        for (const auto& def : inline_shorthands()) {
+            for (const auto& longhand : def.longhands) built[longhand].push_back(&def);
+        }
+        return built;
+    }();
+    static const std::vector<const InlineShorthandDef*> none;
+    const auto found = index.find(prop);
+    return found == index.end() ? none : found->second;
+}
+
 // CSS Text Decoration serializes the line keywords in grammar order.
 std::string canonical_decoration_lines(const std::string& lines) {
     if (lines.empty() || lines == "none") return "none";
@@ -5607,7 +5626,8 @@ public:
             const auto shorthand_standing_for = [&](const Entry& entry)
                 -> const InlineShorthandDef* {
                 if (emitted.count(entry.name)) return nullptr;
-                for (const auto& def : inline_shorthands()) {
+                for (const InlineShorthandDef* def_p : inline_shorthands_covering(entry.name)) {
+                    const InlineShorthandDef& def = *def_p;
                     // A shorthand that still has an entry of its own is written
                     // by the entry loop below, from that entry, in its place.
                     // A system font's marker is such an entry: composing it
@@ -5693,9 +5713,9 @@ public:
                 // longhand may stand for the shorthand" let a single
                 // `background-image` be serialised as a whole `background`,
                 // which is Phase 1000's browser-verified `LOST` case.
-                for (const auto& def : inline_shorthands()) {
+                for (const InlineShorthandDef* def_p : inline_shorthands_covering(entry.name)) {
+                    const InlineShorthandDef& def = *def_p;
                     // A def stands only for a property it actually sets.
-                    if (!inline_covers(def, entry.name)) continue;
                     // One lookup for the three questions below, which asked it
                     // three times on every entry of every `cssText` read.
                     const Entry* own = find(def.name);

@@ -201,9 +201,22 @@ struct SelectorParser {
         return true;
     }
 
-    bool parse_list(SelectorList& out, bool relative, char closing,
-                    bool allows_pseudo_element = false, bool in_has = false) {
-        if (++depth > 64) return false;
+    struct DepthGuard {
+        int& depth_ref;
+        explicit DepthGuard(int& d) : depth_ref(d) { ++depth_ref; }
+        ~DepthGuard() { --depth_ref; }
+    };
+
+    static bool any_pseudo_element(const Complex& complex) {
+        for (const auto& comp : complex.compounds) {
+            if (comp.has_pseudo_element) return true;
+        }
+        return false;
+    }
+
+    bool parse_list(SelectorList& out, bool relative, char closing, bool in_has = false) {
+        if (depth >= 64) return false;
+        DepthGuard guard(depth);
         out.m_relative = relative;
         // Every list of the selector — the rule's own and the argument of
         // an `:is()`, `:where()`, `:not()` or `:host()` — is marked when the
@@ -214,28 +227,116 @@ struct SelectorParser {
         for (;;) {
             Complex complex;
             if (!parse_complex(complex, relative, in_has)) return false;
-            // A pseudo-element is featureless, and so cannot be matched by
-            // any other selector (Selectors 4 §3.6.1): `:not(::before)` and
-            // `:has(::before)` are not selectors (§4.3, §4.5). Selectors 4
-            // §4.2 says one is not valid within `:is()` either; Chromium 158
-            // and jsdom 31 both take `::before` and `::after` there and match
-            // nothing, and so does this. `::backdrop` is not one inside them:
-            // that is what Phase 776 decided and its suite holds, and this
-            // matcher leaves it alone.
-            const std::string& subject = complex.compounds.back().pseudo_element;
-            if (closing && !subject.empty() && (!allows_pseudo_element || subject == "backdrop")) return false;
+            // A pseudo-element is featureless, and so cannot be matched inside
+            // any functional pseudo-class (Selectors 4 §3.6.1, §4.2, §4.3, §4.5).
+            if (closing && any_pseudo_element(complex)) return false;
             out.m_selectors.push_back(std::move(complex));
             skip_space();
             if (peek() == ',') { ++pos; continue; }
             break;
         }
-        --depth;
         if (closing) {
             if (peek() != closing) return false;
             ++pos;
             return true;
         }
         return at_end();
+    }
+
+    // Reads one top-level comma-separated item of `:is(...)` / `:where(...)`
+    // up to `,` or the closing `)`, preserving balanced `()`, `[]`, `{}`
+    // blocks, strings, escapes, and comments. Returns false only on unclosed
+    // strings or unclosed brackets/parentheses (EOF before closing `)`).
+    bool split_forgiving_item(std::string& item_out, bool& has_comma) {
+        item_out.clear();
+        has_comma = false;
+        std::vector<char> stack;
+        while (!at_end()) {
+            const char c = peek();
+            if (c == '/' && peek(1) == '*') {
+                pos += 2;
+                while (!at_end() && !(peek() == '*' && peek(1) == '/')) ++pos;
+                if (!at_end()) pos += 2;
+                if (!item_out.empty() && is_name_char(item_out.back()) &&
+                    !at_end() && is_name_char(peek())) {
+                    item_out += "/**/";
+                }
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                const char quote = c;
+                item_out += text[pos++];
+                bool closed_str = false;
+                while (!at_end()) {
+                    const char sc = text[pos++];
+                    item_out += sc;
+                    if (sc == '\n') {
+                        closed_str = true;
+                        break;
+                    }
+                    if (sc == '\\') {
+                        if (at_end()) return false;
+                        item_out += text[pos++];
+                        continue;
+                    }
+                    if (sc == quote) {
+                        closed_str = true;
+                        break;
+                    }
+                }
+                if (!closed_str) return false;
+                continue;
+            }
+            if (c == '\\') {
+                if (pos + 1 >= text.size() || text[pos + 1] == '\n') {
+                    item_out += text[pos++];
+                    continue;
+                }
+                item_out += text[pos++];
+                item_out += text[pos++];
+                continue;
+            }
+            if (stack.empty() && c == ',') {
+                ++pos;
+                has_comma = true;
+                return true;
+            }
+            if (stack.empty() && c == ')') {
+                ++pos;
+                has_comma = false;
+                return true;
+            }
+            if (c == '(') stack.push_back(')');
+            else if (c == '[') stack.push_back(']');
+            else if (c == '{') stack.push_back('}');
+            else if (!stack.empty() && c == stack.back()) stack.pop_back();
+            item_out += text[pos++];
+        }
+        return false;
+    }
+
+    // Selectors 4 §4.2: `:is()` and `:where()` take a `<forgiving-selector-list>`,
+    // dropping any branch that is empty, invalid, or contains a pseudo-element
+    // while keeping the list itself valid (possibly empty, matching nothing).
+    bool parse_forgiving_list(SelectorList& out, bool in_has) {
+        if (depth >= 64) return false;
+        DepthGuard guard(depth);
+        out.m_relative = false;
+        if (namespaces && namespaces->has_default) out.m_parsed_under_default_namespace = true;
+        std::string item;
+        for (;;) {
+            bool has_comma = false;
+            if (!split_forgiving_item(item, has_comma)) return false;
+            SelectorParser sub{item};
+            sub.depth = depth;
+            sub.namespaces = namespaces;
+            Complex complex;
+            if (sub.parse_complex(complex, false, in_has) && sub.at_end() && !any_pseudo_element(complex)) {
+                out.m_selectors.push_back(std::move(complex));
+            }
+            if (!has_comma) break;
+        }
+        return true;
     }
 
     bool parse_complex(Complex& out, bool relative, bool in_has = false) {
@@ -378,7 +479,9 @@ struct SelectorParser {
                 ++pos;
                 PseudoPart part;
                 std::string pseudo_element;
-                if (!parse_pseudo(part, &pseudo_element, in_has)) return false;
+                bool any_pseudo_el = false;
+                if (!parse_pseudo(part, &pseudo_element, &any_pseudo_el, in_has)) return false;
+                if (any_pseudo_el) out.has_pseudo_element = true;
                 if (!pseudo_element.empty()) {
                     // One per compound, and the last thing in it: what
                     // follows would be a part of an element the
@@ -448,7 +551,7 @@ struct SelectorParser {
     /// gives a cascade of their own. The others stay what they were -- valid
     /// to write, and nothing an element is.
     bool parse_pseudo(PseudoPart& out, std::string* pseudo_element,
-                      bool in_has = false) {
+                      bool* has_any_pseudo_element, bool in_has = false) {
         bool element = false;
         if (peek() == ':') { ++pos; element = true; }
         std::string name;
@@ -462,6 +565,7 @@ struct SelectorParser {
                                                  "placeholder", "marker", "backdrop", "file-selector-button",
                                                  "slotted", "part", "cue"};
             if (std::find(std::begin(known), std::end(known), name) == std::end(known)) return false;
+            if (has_any_pseudo_element) *has_any_pseudo_element = true;
             // CSS Positioned Layout 4 §3.2: `::backdrop`, the pseudo-element
             // of an element in the top layer. It has no argument, and neither
             // has `::before` or `::after` (CSS Pseudo-Elements 4 §4.1).
@@ -507,8 +611,12 @@ struct SelectorParser {
                 out.kind = entry.kind;
                 // `:before` and `:after` are the legacy spellings of the two
                 // generated pseudo-elements (Selectors 4 §3.6.1), as this
-                // engine's own style parser reads them.
-                if (pseudo_element && (name == "before" || name == "after")) *pseudo_element = name;
+                // engine's own style parser reads them; `:first-line` and
+                // `:first-letter` are also pseudo-elements.
+                if (name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
+                    if (has_any_pseudo_element) *has_any_pseudo_element = true;
+                    if (pseudo_element && (name == "before" || name == "after")) *pseudo_element = name;
+                }
                 return true;
             }
             return false;
@@ -524,43 +632,25 @@ struct SelectorParser {
                 (peek() | 0x20) == 'o' && (peek(1) | 0x20) == 'f' && is_space(peek(2))) {
                 pos += 2;
                 out.list = std::make_shared<SelectorList>();
-                return parse_list(*out.list, false, ')');
+                return parse_list(*out.list, false, ')', in_has);
             }
             if (peek() != ')') return false;
             ++pos;
             return true;
         }
         if (name == "not" || name == "is" || name == "where" || name == "matches" || name == "has") {
-            // A `:has()` inside the argument of a `:has()` is no selector
-            // (Selectors 4), and the browser refuses the selector where the
-            // inner `:has()` stands: through a `:not()`, which forgives
-            // nothing, the whole selector drops; inside an `:is()` or a
-            // `:where()` the browser would drop only that branch and keep
-            // the rest — a forgiveness this engine's `:is()`/`:where()` do
-            // not have (task 1116), so the whole selector fails here, as it
-            // fails on `main` (the landing watch's third return: the refusal
-            // is the parse's, so whoever mends that row finds the nested
-            // `:has()` failing at its own pseudo and nothing left to move).
+            // A `:has()` inside the argument of a `:has()` is not a valid
+            // selector (Selectors 4): `:not()` fails the whole selector, while
+            // `:is()` and `:where()` drop only that branch.
             if (name == "has" && in_has) return false;
             out.kind = name == "not" ? Pseudo::Not : name == "has" ? Pseudo::Has : Pseudo::Is;
             out.no_specificity = name == "where";
             out.list = std::make_shared<SelectorList>();
-            // Phase 930: `::before` and `::after` are pseudo-elements here
-            // as `::backdrop` has been since Phase 776, so `:not(::before)`
-            // and `:has(::before)` are not selectors; `:is()` and `:where()`
-            // take them, as both references do, and match nothing with them.
-            // The argument is parsed with `in_has`: the `:has()` of its own
-            // compounds fails there, and so does one inside an
-            // `:is()`/`:where()`/`:not()` of the argument, whose list keeps
-            // the flag it came in with. The sheet keeps no rule of
-            // the selector and the script API throws SyntaxError (the
-            // landing watch's second send-back: `:host:has(:has(.inner))`,
-            // `:host:has(.wrap:has(.inner))` and
-            // `:host:has(:not(:has(.inner)))` drop, where a parser that took
-            // the nesting kept the rule and, with a `:host:has()` that asks
-            // the shadow tree, styled the host with it).
-            return parse_list(*out.list, out.kind == Pseudo::Has, ')', out.kind == Pseudo::Is,
-                              out.kind == Pseudo::Has || in_has);
+            const bool nested_in_has = out.kind == Pseudo::Has || in_has;
+            if (name == "is" || name == "where") {
+                return parse_forgiving_list(*out.list, nested_in_has);
+            }
+            return parse_list(*out.list, out.kind == Pseudo::Has, ')', nested_in_has);
         }
         if (name == "lang") {
             // Selectors 4: `:lang( <language-range> )`. Phase 735: this used
@@ -581,7 +671,7 @@ struct SelectorParser {
             out.kind = Pseudo::Host;
             skip_space();
             Compound arg;
-            if (!parse_compound(arg)) return false;
+            if (!parse_compound(arg) || arg.has_pseudo_element) return false;
             skip_space();
             if (peek() != ')') return false;
             ++pos;
@@ -610,7 +700,7 @@ struct SelectorParser {
             out.kind = Pseudo::HostContext;
             skip_space();
             Compound arg;
-            if (!parse_compound(arg)) return false;
+            if (!parse_compound(arg) || arg.has_pseudo_element) return false;
             skip_space();
             if (peek() != ')') return false;
             ++pos;
@@ -685,9 +775,259 @@ bool SelectorList::parse(std::string_view text, SelectorList& out, const Selecto
     return parser.parse_list(out, false, '\0') && !out.m_selectors.empty();
 }
 
-// Serialize just attribute value tokens. The original selector remains the
-// matcher input: other selector serialization is deliberately not attempted.
-std::string serialize_selector_attribute_values(std::string_view text) {
+namespace {
+
+std::size_t find_matching_paren(std::string_view text, std::size_t open_pos) {
+    if (open_pos >= text.size() || text[open_pos] != '(') return std::string_view::npos;
+    std::vector<char> stack;
+    stack.push_back(')');
+    for (std::size_t i = open_pos + 1; i < text.size();) {
+        const char c = text[i];
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            i = end == std::string_view::npos ? text.size() : end + 2;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            ++i;
+            while (i < text.size()) {
+                const char sc = text[i++];
+                if (sc == '\n') break;
+                if (sc == '\\') {
+                    if (i >= text.size()) return std::string_view::npos;
+                    ++i;
+                    continue;
+                }
+                if (sc == quote) break;
+            }
+            continue;
+        }
+        if (c == '\\') {
+            i = (i + 1 < text.size()) ? i + 2 : i + 1;
+            continue;
+        }
+        if (c == '(') stack.push_back(')');
+        else if (c == '[') stack.push_back(']');
+        else if (c == '{') stack.push_back('}');
+        else if (!stack.empty() && c == stack.back()) {
+            stack.pop_back();
+            if (stack.empty()) return i;
+        }
+        ++i;
+    }
+    return std::string_view::npos;
+}
+
+std::string canonicalize_complex_selector(std::string_view s) {
+    struct Frame {
+        bool selector_args{false};
+        bool is_has{false};
+        bool nth_before_of{false};
+        bool copy_verbatim{false};
+        bool at_item_start{true};
+        bool pending_space{false};
+    };
+    std::vector<Frame> frames;
+    frames.push_back(Frame{/*selector_args=*/true, /*is_has=*/false, /*nth_before_of=*/false,
+                           /*copy_verbatim=*/false, /*at_item_start=*/true, /*pending_space=*/false});
+    std::string out;
+    out.reserve(s.size());
+
+    auto flush_space = [&](Frame& f) {
+        if (f.pending_space && !f.at_item_start) out += ' ';
+        f.pending_space = false;
+    };
+
+    for (std::size_t i = 0; i < s.size();) {
+        Frame& cur = frames.back();
+        const char c = s[i];
+
+        if (c == '"' || c == '\'') {
+            if (!cur.copy_verbatim && !cur.nth_before_of) flush_space(cur);
+            cur.at_item_start = false;
+            const char quote = c;
+            out += s[i++];
+            while (i < s.size()) {
+                const char sc = s[i++];
+                out += sc;
+                if (sc == '\n') break;
+                if (sc == '\\') {
+                    if (i < s.size()) out += s[i++];
+                    continue;
+                }
+                if (sc == quote) break;
+            }
+            continue;
+        }
+        if (c == '\\') {
+            if (!cur.copy_verbatim && !cur.nth_before_of) flush_space(cur);
+            cur.at_item_start = false;
+            out += s[i++];
+            if (i < s.size()) out += s[i++];
+            continue;
+        }
+        if (c == '[') {
+            if (!cur.copy_verbatim && !cur.nth_before_of) flush_space(cur);
+            cur.at_item_start = false;
+            int br = 0;
+            while (i < s.size()) {
+                const char bc = s[i++];
+                out += bc;
+                if (bc == '"' || bc == '\'') {
+                    const char q = bc;
+                    while (i < s.size()) {
+                        const char sc = s[i++];
+                        out += sc;
+                        if (sc == '\n') break;
+                        if (sc == '\\') { if (i < s.size()) out += s[i++]; continue; }
+                        if (sc == q) break;
+                    }
+                    continue;
+                }
+                if (bc == '\\') { if (i < s.size()) out += s[i++]; continue; }
+                if (bc == '[') ++br;
+                else if (bc == ']' && --br == 0) break;
+            }
+            continue;
+        }
+
+        if (cur.copy_verbatim) {
+            if (c == '(') {
+                frames.push_back(Frame{false, false, false, true, true, false});
+            } else if (c == ')') {
+                frames.pop_back();
+            }
+            out += s[i++];
+            continue;
+        }
+
+        if (cur.nth_before_of) {
+            if (is_space(c)) {
+                while (i < s.size() && is_space(s[i])) ++i;
+                if (!cur.at_item_start && i + 2 < s.size() &&
+                    (s[i] | 0x20) == 'o' && (s[i + 1] | 0x20) == 'f' && is_space(s[i + 2])) {
+                    out += " of ";
+                    i += 2;
+                    while (i < s.size() && is_space(s[i])) ++i;
+                    cur.nth_before_of = false;
+                    cur.selector_args = true;
+                    cur.at_item_start = true;
+                    cur.pending_space = false;
+                }
+                continue;
+            }
+            if (c == ')') {
+                frames.pop_back();
+                out += s[i++];
+                continue;
+            }
+            if (c == '(') {
+                frames.push_back(Frame{false, false, false, true, true, false});
+            }
+            cur.at_item_start = false;
+            out += s[i++];
+            continue;
+        }
+
+        if (!cur.selector_args) {
+            if (is_space(c)) {
+                cur.pending_space = true;
+                while (i < s.size() && is_space(s[i])) ++i;
+                continue;
+            }
+            if (c == ')') {
+                frames.pop_back();
+                out += s[i++];
+                continue;
+            }
+            if (c == '(') {
+                frames.push_back(Frame{false, false, false, true, true, false});
+                out += s[i++];
+                continue;
+            }
+            flush_space(cur);
+            cur.at_item_start = false;
+            out += s[i++];
+            continue;
+        }
+
+        // cur.selector_args == true
+        if (is_space(c)) {
+            cur.pending_space = true;
+            while (i < s.size() && is_space(s[i])) ++i;
+            continue;
+        }
+        if (c == ',' && frames.size() > 1) {
+            cur.pending_space = false;
+            out += ", ";
+            cur.at_item_start = true;
+            ++i;
+            continue;
+        }
+        if (c == '>' || c == '+' || c == '~') {
+            if (!(cur.is_has && cur.at_item_start) && !cur.at_item_start) {
+                out += ' ';
+            }
+            out += c;
+            cur.pending_space = true;
+            cur.at_item_start = false;
+            ++i;
+            continue;
+        }
+        if (c == ')') {
+            if (frames.size() > 1) frames.pop_back();
+            out += s[i++];
+            continue;
+        }
+        if (c == ':') {
+            flush_space(cur);
+            cur.at_item_start = false;
+            if (i + 1 < s.size() && s[i + 1] == ':') {
+                out += "::";
+                i += 2;
+                continue;
+            }
+            SelectorParser p{s, i + 1};
+            std::string ident;
+            if (p.read_identifier(ident) && p.peek() == '(') {
+                const std::string lower = ascii_lower(ident);
+                out.append(s.substr(i, p.pos - i + 1));
+                i = p.pos + 1;
+                if (lower == "is" || lower == "where") {
+                    frames.push_back(Frame{false, false, false, true, true, false});
+                } else if (lower == "has") {
+                    frames.push_back(Frame{true, true, false, false, true, false});
+                } else if (lower == "not" || lower == "host" || lower == "host-context" || lower == "matches") {
+                    frames.push_back(Frame{true, false, false, false, true, false});
+                } else if (lower == "nth-child" || lower == "nth-last-child" ||
+                           lower == "nth-of-type" || lower == "nth-last-of-type") {
+                    frames.push_back(Frame{false, false, true, false, true, false});
+                } else {
+                    frames.push_back(Frame{false, false, false, false, true, false});
+                }
+                continue;
+            }
+            out += s[i++];
+            continue;
+        }
+        if (c == '(') {
+            flush_space(cur);
+            cur.at_item_start = false;
+            frames.push_back(Frame{false, false, false, true, true, false});
+            out += s[i++];
+            continue;
+        }
+        flush_space(cur);
+        cur.at_item_start = false;
+        out += s[i++];
+    }
+    return out;
+}
+
+std::string serialize_selector_text_impl(std::string_view text, const SelectorNamespaces* namespaces,
+                                         bool in_has, int ser_depth = 0) {
+    if (ser_depth >= 64) return std::string(text);
     std::string out;
     std::size_t copied = 0;
     for (std::size_t i = 0; i < text.size();) {
@@ -709,6 +1049,66 @@ std::string serialize_selector_attribute_values(std::string_view text) {
             if (!p.read_escape(ignored)) break;
             i = p.pos;
             continue;
+        }
+        if (text[i] == ':' && (i == 0 || text[i - 1] != ':') && i + 1 < text.size() && text[i + 1] != ':') {
+            SelectorParser p{text, i + 1};
+            p.namespaces = namespaces;
+            std::string ident;
+            if (p.read_identifier(ident) && p.peek() == '(') {
+                const std::string lower = ascii_lower(ident);
+                if (lower == "is" || lower == "where") {
+                    out.append(text.substr(copied, i - copied));
+                    out += ':';
+                    out += lower;
+                    out += '(';
+                    ++p.pos; // consume '('
+                    std::string item;
+                    std::string kept;
+                    bool ok = true;
+                    for (;;) {
+                        bool has_comma = false;
+                        if (!p.split_forgiving_item(item, has_comma)) {
+                            ok = false;
+                            break;
+                        }
+                        SelectorParser sub{item};
+                        sub.depth = ser_depth + 1;
+                        sub.namespaces = namespaces;
+                        Complex complex;
+                        if (sub.parse_complex(complex, false, in_has) && sub.at_end() &&
+                            !SelectorParser::any_pseudo_element(complex)) {
+                            std::string serialized =
+                                serialize_selector_text_impl(item, namespaces, in_has, ser_depth + 1);
+                            std::string canonical = canonicalize_complex_selector(serialized);
+                            if (!canonical.empty()) {
+                                if (!kept.empty()) kept += ", ";
+                                kept += canonical;
+                            }
+                        }
+                        if (!has_comma) break;
+                    }
+                    if (!ok) {
+                        return std::string(text);
+                    }
+                    out += kept;
+                    out += ')';
+                    copied = p.pos;
+                    i = copied;
+                    continue;
+                }
+                if (lower == "has") {
+                    const std::size_t close_pos = find_matching_paren(text, p.pos);
+                    if (close_pos != std::string_view::npos) {
+                        out.append(text.substr(copied, p.pos + 1 - copied));
+                        out += serialize_selector_text_impl(text.substr(p.pos + 1, close_pos - (p.pos + 1)),
+                                                            namespaces, true, ser_depth + 1);
+                        out += ')';
+                        copied = close_pos + 1;
+                        i = copied;
+                        continue;
+                    }
+                }
+            }
         }
         if (text[i] != '[') { ++i; continue; }
 
@@ -790,6 +1190,14 @@ std::string serialize_selector_attribute_values(std::string_view text) {
     }
     out.append(text.substr(copied));
     return out;
+}
+
+} // namespace
+
+// Serialize attribute values and forgiving `:is()` / `:where()` selector lists.
+std::string serialize_selector_attribute_values(std::string_view text,
+                                              const SelectorNamespaces* namespaces) {
+    return serialize_selector_text_impl(text, namespaces, false);
 }
 
 // ---------------------------------------------------------------------------

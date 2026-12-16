@@ -735,3 +735,43 @@ it are unchanged: `near` 3,745 answers, **1,293 mended, 0 LOST**; `tokens`,
   comment**: `url(a/*q*/b)` is kept in a rule, through the setter, in a query
   and inside a `var()` fallback, and `content: url(/*x*/a)` reads
   `url("/*x*/a")`.
+
+## 15. The port onto `main`'s parser (16 December)
+
+`main` rewrote the same two files this phase lives in — `src/css/CssParser.cpp`
+and `src/js/DomStyleBindings.cpp` — into a different implementation (a value
+grammar per property, and no declaration validator hook, no `var()` scan, no
+declaration-text reader), so from 14 December this head conflicted with `main`
+and no watch could build it. The port takes `main`'s files and puts this
+phase's question back on them:
+
+- **`CSS.supports(p, v)` is the style layer's answer again.** The CSS layer
+  takes a declaration validator when the style layer hands one over
+  (`install_css_declaration_validator`), and `declaration_is_accepted` is
+  `Block::set`: a feature query answers as a rule answers, which is what
+  CSS Conditional Rules 3's "Definition of support" asks. `main`'s table is
+  still the answer in a program that links the CSS layer alone.
+- **A declaration's text is read before it is asked.** Escapes decode and
+  comments go (`CSS.supports('color', 'v\61r(--x)')` is true;
+  `var(--x, /* ) */ red)` is the fallback `red`), while a value that holds a
+  `url()` keeps both.
+- **A custom property's value is any token sequence but not every one**:
+  `var()`, `var(x)`, `var(--x --y)` and `url(var(--x))` are refused, as the
+  earlier parser refused them.
+- **A `not` negates a `<supports-in-parens>`**, not a bare word:
+  `(not garbage)` is false and keeps no block, and `not foo(bar)` is true.
+- **A condition's declaration is a declaration**: `(width: calc(1px + ))` is
+  false (an operator ends its arguments), and `(width: attr(x))`,
+  `(size: a4)` and `(-webkit-box-flex: 1)` are true.
+
+What this head reads, on `main` `97d3ec4`, Chromium 158: Junco's
+escaped-token page, 3,457 answers, **2,305 graded, `main` 774 wrong, this head
+629, 145 mended, 0 lost**. `make -j2 test`: 1,043 suites.
+
+What is not yet carried over, and is the next work on this branch: the sheet's
+value reader (a `url()`'s escapes and the comment inside an unquoted one,
+fallback blocks closing by kind) and the setter's url read-back, which the
+earlier head mended and `main` does not. Suite 922 now pins the wiring and the
+reading of a condition's text, and no longer pins those value grammars: the
+parts that pinned them went with the parser they were measured on, and they
+come back with the mends, one part per mend.

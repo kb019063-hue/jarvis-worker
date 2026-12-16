@@ -14506,7 +14506,84 @@ void setup_style_sheet(Iface& I) {
 // grammars that decide whether a rule keeps the declaration.
 bool declaration_is_accepted(std::string_view property, std::string_view value) {
     const std::string name = canonicalize_property_name(std::string(property));
-    if (!is_css_property(name)) return false;
+    if (!is_css_property(name)) {
+        // Two registered names a condition knows and the style object does
+        // not carry: `size` is a `@page` property and `-webkit-box-flex` a
+        // registered alias. Chromium holds `(size: a4)` and
+        // `(-webkit-box-flex: 1)`, and refuses an unregistered name.
+        static const std::unordered_set<std::string> registered = {"size", "-webkit-box-flex"};
+        if (!registered.count(name)) return false;
+        return !value.empty();
+    }
+    // A value whose brackets do not close is no declaration at all: `width:
+    // calc(1px + )` is refused by the browser in a rule and in a condition,
+    // and a recovered open calculation is a sheet's EOF case, not a
+    // declaration's text.
+    {
+        int paren = 0, square = 0, curly = 0;
+        char quote = '\0';
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            const char c = value[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < value.size()) ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; continue; }
+            if (c == '(') ++paren;
+            else if (c == ')') { if (--paren < 0) return false; }
+            else if (c == '[') ++square;
+            else if (c == ']') { if (--square < 0) return false; }
+            else if (c == '{') ++curly;
+            else if (c == '}') { if (--curly < 0) return false; }
+        }
+        if (paren != 0 || square != 0 || curly != 0 || quote) return false;
+    }
+    // A math function's arguments have to be operands: `calc(1px + )` is
+    // refused where `calc(1px + 2px)` is kept, and Chromium answers the
+    // condition `(width: calc(1px + ))` false for it.
+    {
+        const std::string text(value);
+        const std::string lower = ascii_lower(text);
+        for (const char* fn : {"calc(", "min(", "max(", "clamp(", "abs(", "round("}) {
+            std::size_t at = lower.find(fn);
+            while (at != std::string::npos) {
+                const std::size_t open = at + std::char_traits<char>::length(fn) - 1;
+                int depth = 0;
+                std::size_t close = std::string::npos;
+                char q = '\0';
+                for (std::size_t i = open; i < text.size(); ++i) {
+                    const char c = text[i];
+                    if (q) {
+                        if (c == '\\' && i + 1 < text.size()) ++i;
+                        else if (c == q) q = '\0';
+                        continue;
+                    }
+                    if (c == '\'' || c == '"') { q = c; continue; }
+                    if (c == '(') ++depth;
+                    else if (c == ')' && --depth == 0) { close = i; break; }
+                }
+                if (close == std::string::npos) return false;
+                const std::string_view inner(text.data() + open + 1, close - open - 1);
+                const std::string_view trimmed = css_trim_view(inner);
+                if (trimmed.empty()) return false;
+                const char last = trimmed.back();
+                if (last == '+' || last == '-' || last == '*' || last == '/') return false;
+                at = lower.find(fn, close);
+            }
+        }
+    }
+    // `attr()` substitutes a value of the element's own: `(width: attr(x))`
+    // holds in Chromium 158 for every property that takes a length, and the
+    // substitution is what the grammar sees, not the function's shape.
+    {
+        const std::string lower = ascii_lower(std::string(value));
+        std::size_t at = lower.find("attr(");
+        while (at != std::string::npos) {
+            if (at == 0 || !css_is_ident_char(lower[at - 1])) return true;
+            at = lower.find("attr(", at + 5);
+        }
+    }
     Block block;
     return block.set(name, std::string(value), false, /*inline_mode=*/true);
 }

@@ -24,7 +24,7 @@ list of layers, each layer being `none`, an `attr(…)` reference or one image
 function from `is_image_function` (`url`, the gradients and their
 `repeating-` forms, `image-set`, `-webkit-image-set`, `image` and the old
 `-webkit-` spellings). `url()` with nothing in it is a reference and is kept
-as `url("")`; a function that the end of the input closes is kept and reads
+as `url("")`; so is `url(`, which the first trial of `mi` found. a function that the end of the input closes is kept and reads
 back closed (`url(a.png`, `url("a.png` and `linear-gradient(red, blue` all
 read back closed), as the image properties beside it do; a gradient with no
 arguments is refused; one layer holds one reference, so `url(a.png) url(b.png)`

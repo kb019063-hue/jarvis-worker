@@ -69,7 +69,8 @@ The same rule covers every other image function: `linear-gradient(red,
 blue`, `radial-gradient(red, blue` and `image-set(url(a.png) 1x` read back
 closed, because the token ends with the value. The inside must hold no
 unclosed function of its own — `linear-gradient(red, rgb(0, 0, 255` is
-refused — and `url(` alone is still refused.
+refused. `url(` with nothing in it is the exception: the end of the input
+closes it, and it reads back `url("")`, exactly as `url()` does.
 
 A value that cannot be judged before substitution is kept as written:
 `var(--m)`, `var(--m, none)`, `env(x)`, `if(media(print): none; else:
@@ -208,7 +209,8 @@ blue` and `image-set(url(a.png) 1x`; `linear-gradient(red, rgb(0, 0, 255` is
 refused, because the inner `rgb(` never closes. A value that waits for
 substitution is kept: `var(--m) , none`, `url(a.png), var(--m)`, `env(x)`,
 `if(media(print): none; else: url(a.png))` and `light-dark(url(a.png),
-url(b.png))`, the last also in a sheet's rule. A comment beside the value is
+url(b.png))`, the last also in a sheet's rule. A `url(` with nothing in it
+is kept as `url("")`, which the first trial of `mi` had already shown. A comment beside the value is
 kept: `url(a.png) /* c */` and `/* c */ url(a.png)`. `image-set(url(a.png) 1x,
 url(b.png) 2x)` keeps its two addresses, which are one image set, while
 `url(a.png) url(b.png)` is still refused.

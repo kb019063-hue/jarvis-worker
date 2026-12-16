@@ -76,7 +76,8 @@ value is `none`. A `url(` that the end of the input closes is not refused:
 `url(a.png` and `url("a.png` both read back `url("a.png")`, the same answer
 `background-image` gives. `none`, `none, none`, `url("x.png")` and
 `linear-gradient(red, blue)` are kept and read back as written; `url()`
-is kept as `url("")`; `linear-gradient()` is refused. In a sheet,
+is kept as `url("")`, and so is `url(`: the end of the input closes it and it
+reads back the same; `linear-gradient()` is refused. In a sheet,
 `mask-image: bogus` is dropped and `mask-image: url(y.png)` computes to
 `url("y.png")`. Also kept: `-webkit-linear-gradient(red, blue)`,
 `-webkit-gradient(linear, left top, left bottom, from(red), to(blue))`,

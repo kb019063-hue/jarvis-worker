@@ -18,7 +18,8 @@
 // mask that way), a function closed by the end of the input
 // (`linear-gradient(red, blue`), a value that cannot be judged before
 // substitution (`var(--m)`, `env(x)`, `if()` and `light-dark()`), and a
-// comment beside the value (`url(a.png) /* c */`). A value whose arguments
+// comment beside the value (`url(a.png) /* c */`). A `url(` with nothing in
+// it reads back `url("")` too, as `url()` does. A value whose arguments
 // carry an unclosed function (`linear-gradient(red, rgb(0, 0, 255)`) is not
 // one, and neither are two references in one layer (`url(a.png) url(b.png)`).
 //
@@ -74,6 +75,8 @@ TEST(a_mask_image_that_is_no_image_is_refused) {
         sheet.remove();
         d.style.maskImage = 'url()';
         var emptyReference = d.style.maskImage === 'url("")';
+        d.style.maskImage = 'url(';
+        var openEmptyReference = d.style.maskImage === 'url("")';
         d.style.maskImage = 'url(a.png) url(b.png)';
         var twoReferences = d.style.maskImage === 'url("")';
         d.style.maskImage = 'linear-gradient()';
@@ -130,9 +133,9 @@ TEST(a_mask_image_that_is_no_image_is_refused) {
         var sheetRefused = s2.style.maskImage === '' && getComputedStyle(s2).maskImage === 'none';
         var t = document.getElementById('t');
         var sheetKept = t.style.maskImage === '' && getComputedStyle(t).maskImage === 'url("y.png")';
-        window.__mask = [refused, none, stillNone, url, gradient, list, emptyReference, twoReferences, emptyGradient, attr, attrOver, openUrl, openQuotedUrl, attrInRule, webkitGradient, webkitGradientOld, webkitCrossFade, openGradient, openNested, openImageSet, varFallback, varLayer, envToken, conditional, lightDark, commentAfter, commentBefore, webkitName, varInRule, webkitInRule, imageSetTwo, cleared, setPropertyRefused, sheetRefused, sheetKept];
+        window.__mask = [refused, none, stillNone, url, gradient, list, emptyReference, openEmptyReference, twoReferences, emptyGradient, attr, attrOver, openUrl, openQuotedUrl, attrInRule, webkitGradient, webkitGradientOld, webkitCrossFade, openGradient, openNested, openImageSet, varFallback, varLayer, envToken, conditional, lightDark, commentAfter, commentBefore, webkitName, varInRule, webkitInRule, imageSetTwo, cleared, setPropertyRefused, sheetRefused, sheetKept];
     )JS");
 
     const std::string answers = js.eval("window.__mask.join(',')").to_string();
-    assert(answers == "true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true");
+    assert(answers == "true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true");
 }

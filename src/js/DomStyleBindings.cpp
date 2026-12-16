@@ -1789,12 +1789,15 @@ bool normalize_mask_image(const std::string& value, std::string& out) {
             const std::string head = ascii_lower(bare.substr(0, open));
             if (has_unquoted_char(head, ')')) return false;
             std::string inner = bare.substr(open + 1);
-            if (inner.empty()) return false;
+            // `url(` with nothing in it is a reference all the same: the
+            // end of the input closes it, and it reads back `url("")` as
+            // `url()` does.
+            if (inner.empty() && head != "url") return false;
             if (head == "url" && has_unquoted_char(inner, ')')) return false;
             // An unclosed function inside this one (`linear-gradient(red,
             // rgb(0, 0, 255`) leaves its arguments unfinished too.
             if (!balanced_parens(inner)) return false;
-            if (head == "url") {
+            if (head == "url" && !inner.empty()) {
                 const char quote = inner.front();
                 if (quote == '"' || quote == '\'') {
                     bool closed_quote = false;

@@ -7992,7 +7992,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // A style rule's own declarations, then those after its first nested rule,
     // then the rules nested in it. A nested rule matches on its own selector, so
     // it is considered whether or not the rule that holds it matches.
-    std::function<void(const SheetRule&, int)> consider_style = [&](const SheetRule& rule, int layer) {
+    // A generic lambda that calls itself, not a std::function: this runs once
+    // per rule of every sheet for every element, and the indirection of a
+    // std::function was most of what the cascade cost over a flat sheet.
+    auto consider_style = [&](auto& self, const SheetRule& rule, int layer) -> void {
         // A pseudo-element's cascade takes only the selectors whose subject
         // names it, and matches the originating element by the rest.
         const long specificity = pseudo_element.empty()
@@ -8008,7 +8011,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             }
         }
         for (const auto& nested : rule.nested) {
-            if (nested) consider_style(*nested, layer);
+            if (nested) self(self, *nested, layer);
         }
     };
     std::function<void(const std::vector<SheetRulePtr>&, int)> walk =
@@ -8041,7 +8044,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // are the animation engine's and the CSSOM's, and matching an
                 // element against them would be matching it against nothing.
                 if (!rule->is_style_or_media()) continue;
-                consider_style(*rule, layer);
+                consider_style(consider_style, *rule, layer);
             }
         };
     auto collect = [&](const ParsedSheet& sheet, int layer) { walk(sheet.rules, layer); };
@@ -8136,7 +8139,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     if (pseudo_element.empty() && !element.is_foreign()) {
         if (const auto& shadow = element.shadow_root()) {
             // The host-selector variant of `consider_style` above.
-            std::function<void(const SheetRule&)> consider_host = [&](const SheetRule& rule) {
+            auto consider_host = [&](auto& self, const SheetRule& rule) -> void {
                 const long specificity = rule.selector.matching_specificity_for_host(element);
                 if (specificity >= 0) {
                     for (const auto& declaration : rule.declarations) {
@@ -8147,7 +8150,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     }
                 }
                 for (const auto& nested : rule.nested) {
-                    if (nested) consider_host(*nested);
+                    if (nested) self(self, *nested);
                 }
             };
             std::function<void(const std::vector<SheetRulePtr>&, int)> walk_host =
@@ -8167,7 +8170,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                             continue;
                         }
                         if (!rule->is_style_or_media()) continue;
-                        consider_host(*rule);
+                        consider_host(consider_host, *rule);
                     }
                 };
             for_each_descendant(*shadow, [&](Node& node) {

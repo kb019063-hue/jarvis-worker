@@ -1948,7 +1948,15 @@ std::size_t matching_close_brace(std::string_view text, std::size_t open) {
 
 std::string resolve_nested_selector_list(std::string_view parent, std::string_view prelude) {
     if (css_trim_view(parent).empty()) return {};
-    const std::string wrapped = ":is(" + std::string(css_trim_view(parent)) + ")";
+    // `:is(X)` matches what X matches and has X's specificity (Selectors 4 §17),
+    // so a parent that is one plain compound is written as itself. The nested
+    // rule matches the same elements, and each `:is()` check it would cost on
+    // every candidate element is saved.
+    std::string wrapped(css_trim_view(parent));
+    const bool plain = std::all_of(wrapped.begin(), wrapped.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == '#' || c == '*';
+    });
+    if (!plain) wrapped = ":is(" + wrapped + ")";
     std::string out;
     for (std::string_view part : split_top_level(prelude, ',')) {
         const std::string child(css_trim_view(part));

@@ -4697,6 +4697,17 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
+    for (const char* name : {"beginPath", "closePath"}) {
+        const bool begin = std::string_view(name) == "beginPath";
+        I.method(name, 0, [owner_slot, interface_name, begin](Realm&, Args) {
+            const JsValue receiver = JsValue::current_this();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+            if (begin) context->begin_path();
+            else context->close_path();
+            return undefined();
+        });
+    }
     I.method("getLineDash", 0, [owner_slot, interface_name](Realm&, Args) {
         const JsValue receiver = JsValue::current_this();
         auto context = receiver.canvas_context();
@@ -4738,7 +4749,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath"})
         context.property_cell()->properties.erase(name);
 }
 

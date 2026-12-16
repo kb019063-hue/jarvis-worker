@@ -4697,6 +4697,22 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
+    for (const char* name : {"moveTo", "lineTo"}) {
+        const bool move = std::string_view(name) == "moveTo";
+        I.method(name, 2, [owner_slot, interface_name, name, move](Realm&, Args args) {
+            const JsValue receiver = JsValue::current_this();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+            require_args(args, 2, name);
+            // CanvasPath uses unrestricted doubles: convert both coordinates in
+            // order, then let the existing native operation ignore non-finites.
+            const double x = to_double(args[0]);
+            const double y = to_double(args[1]);
+            if (move) context->move_to(static_cast<float>(x), static_cast<float>(y));
+            else context->line_to(static_cast<float>(x), static_cast<float>(y));
+            return undefined();
+        });
+    }
     for (const char* name : {"beginPath", "closePath"}) {
         const bool begin = std::string_view(name) == "beginPath";
         I.method(name, 0, [owner_slot, interface_name, begin](Realm&, Args) {
@@ -4749,7 +4765,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo"})
         context.property_cell()->properties.erase(name);
 }
 

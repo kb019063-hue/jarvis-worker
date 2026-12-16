@@ -94,8 +94,27 @@ After push `1352675`, the canonical command
 passed, no ASan/UBSan report. The target disables leak detection. No
 sandbox-wide sanitizer suite, `make asan`, `asan-unit` or `make deep` was run.
 
-Strict whole-render comparisons and exclusive fuzz are pending; the PR
-remains draft/WIP during that work.
+### Strict render and exclusive fuzz
+
+```
+make diff-render BEFORE=build/1169/pm/litebird AFTER=build/litebird
+make diff-render BEFORE=build/1169/pm/litebird AFTER=build/litebird \
+  DIFF_RENDER_ARGS='--suite tests/render/body-origin.json'
+ASAN_OPTIONS=detect_leaks=0 make -j2 BUILD_DIR=build-asan \
+  CXXFLAGS='-std=c++20 -O1 -g -fno-var-tracking -Wall -Wextra -Iinclude -MMD -MP -fsanitize=address,undefined -fno-omit-frame-pointer' fuzz
+```
+
+Strict rendering:78+41pages,zero differences,zero errors,tolerance0, including
+the recorded browser disagreement rather than excluding it.
+
+With nothing else running beside the fuzz target, all seven sanitizer lanes
+passed:400 parser mutations;400 pipeline runs;1927 XML documents+600mutations;
+2400 media;5009colour;Brotli53valid49cap6invalid+2000mutations;network57curated+
+150mutations, **4/4 planted faults caught**. Zero findings/crashes/sanitizer
+reports. `check_suites.py`, `check_docs.py --base origin/main` and
+`make check-numbers` pass; README's suite count is left to the landing session.
+All planned local acceptance is complete. The lifecycle classification/record
+condition below remains explicit: green gates alone do not grant that decision.
 
 ### Normal regression gates
 

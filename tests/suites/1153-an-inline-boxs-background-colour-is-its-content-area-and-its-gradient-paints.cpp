@@ -15,8 +15,12 @@
 //
 // A box that wraps is one background over a strip: its lines stood one after
 // another with no space between, and each line samples the ramp of the whole
-// strip, clipped to the band that line's fragments merge into. On the metrics
-// this sandbox's monospace face resolves (advance 9.625px, content 19 rows),
+// strip, clipped to the band that line's fragments merge into. The strip's
+// width is the lines' widths as the browser snaps them — whole pixels, as a
+// generated box's picture edges are — and a sample that lands exactly on a
+// stop takes the later stop's colour: the hard edge is the later stop's, so
+// the strip's half at x62.5 paints pixel 62 blue. On the metrics this
+// sandbox's monospace face resolves (advance 9.625px, content 19 rows),
 // Chromium 158 puts the red|blue edge of `linear-gradient(to right,
 // rgb(255,0,0) 50%, rgb(0,0,255) 50%)` on `ab cd ef / gh ij` in an 80px host
 // (lines 77px and 48px) at x62.5 — half of 125, six pixels before the first

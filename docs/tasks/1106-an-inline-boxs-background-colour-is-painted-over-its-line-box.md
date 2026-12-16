@@ -59,10 +59,13 @@ path, and the gradient layers, which layout never folded into a descendant
 fragment's style at all (`collect_items` merged only the colour, the radius,
 the decoration and the border), now travel and paint once per line over the
 box's band, merged out of its fragments' content areas. A box that wraps is
-one strip: each line samples the ramp of the whole stacked strip, clipped to
-its band — Chromium 158 puts the red|blue edge of a 50% hard stop on
-`ab cd ef / gh ij` at x62.5 of 77+48, six pixels before the first line ends,
-and paints the second line blue from edge to edge. A generated inline box's
+one strip: each line samples the ramp of the whole stacked strip — the
+lines' widths as the browser snaps them, whole pixels — clipped to its band,
+and a sample that lands exactly on a stop takes the later stop's colour, as
+the hard edge belongs to the later stop. Chromium 158 puts the red|blue edge
+of a 50% hard stop on `ab cd ef / gh ij` at x62.5 of 77+48, six pixels
+before the first line ends, paints the boundary pixel blue, and paints the
+second line blue from edge to edge. A generated inline box's
 gradient paints the same way, carried across its lines like its pictures.
 The suite is
 `tests/suites/1153-an-inline-boxs-background-colour-is-its-content-area-and-its-gradient-paints.cpp`;

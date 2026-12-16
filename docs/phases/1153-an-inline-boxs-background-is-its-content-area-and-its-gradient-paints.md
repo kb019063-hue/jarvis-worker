@@ -61,7 +61,17 @@ which is why no declaration route reached the painter.
   reach along the strip (`carry`), and the command's rectangle is the strip
   positioned so the band lands on the right pixels, clipped by
   `PushClipCommand` to the band. A one-line box's strip is its band, and the
-  ramp is where it always was;
+  ramp is where it always was. The strip's width is the lines' widths as the
+  browser snaps them — whole pixels, as a generated box's picture edges are
+  (77 + 48 = 125, not 125.125): the float sum stands the boundary sample one
+  column off;
+- **the boundary sample belongs to the later stop.** A pixel samples the ramp
+  at its centre (`x + 0.5`), and a stop that lands exactly on a centre — the
+  strip's half at 62.5 does — took the *earlier* stop's colour here, where
+  Chromium 158 paints the later stop's: the hard edge is the later stop's,
+  pixel for pixel. `color_at_stops` now clamps only strictly before the
+  first stop (`src/render/BitmapRenderer.cpp`), and a sample at a shared
+  position falls to the stop pair, whose zero span answers the later one;
 - a generated inline box's gradient layers paint through the same
   machinery: the gate that admitted a generated box to the picture walk now
   takes a gradient-only `background` (no `url()`), and
@@ -78,15 +88,22 @@ which is why no declaration route reached the painter.
 - the span's gradient: 183 differing before, 0 after; the `::before`'s
   gradient: 120 before, 0 after; a `div::before` with no background paints
   nothing on both engines;
-- the wrapped span: 947 differing before, 0 after — line 1 red to x62 and
-  blue from x63, line 2 blue across its 48, as Chromium's;
+- the wrapped span: 947 differing before, 0 after — line 1 red to x61 and
+  blue from x62 (the boundary sample at the strip's half), line 2 blue
+  across its 48, as Chromium's; a column-exact trial puts every solid
+  column of both lines on the browser's colour, the boundary pixel
+  included. The watch's return found the boundary before the mend: 19
+  pixels a line painted red where the browser paints blue (38 across the
+  two lines of its page), which was the boundary sample, not the strip;
 - the multi-word span (`ab cd`, 20% stop): word 2's interior is blue, where
   a per-fragment ramp painted red there;
 - `tools/conformance/diff_render.py` before `fd7bcd5a` (the claim commit's
   main tree) and after: **78 pages, 0 differ, 0 errors, tolerance 0** — the
-  whole `inline-*` family among them, and nothing lost;
-- all 1035 engine suites pass, the new one first run; the new suite under
-  the sanitizer, alone, clean.
+  whole `inline-*` family among them, and nothing lost; the boundary mend
+  itself, against the head the watch held: the same 78 pages, 0 differ;
+- all 1043 engine suites pass on the tree merged with `main` (`ad47f922`'s
+  line), the new one among them, first run; the new suite under the
+  sanitizer, alone, clean.
 
 ## Still open
 

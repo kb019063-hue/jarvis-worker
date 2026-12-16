@@ -46,3 +46,20 @@ block, on `main` as on this head — which bounds every claim this phase makes
 about gradients and stands outside the task it was found in. It is written
 down here so the next gradient work knows a `0 gradient pixels` reading may
 be that fault, not its own.
+
+**The hard edge is the later stop's, and a tolerance hides a boundary.**
+The strip model was verified by a flat-cell pixel trial that answered zero —
+and the watch's column-exact read found one column on each line red where
+the browser paints blue. Two faults hid inside that zero. The strip's width
+was the float sum of the lines' widths (125.125) where the browser snaps
+each line to whole pixels (125) — which put the 50% stop at 62.5625, past
+pixel 62's sample — and the stop rule answered the *earlier* stop when a
+sample landed exactly on it, where the browser hands that pixel to the
+later stop. Both are the same lesson as the strip itself: the geometry is
+the browser's, not the sum, and the tie-break at the edge is the browser's
+too. The trial missed the first because a flat-cell scan excludes any pixel
+whose neighbourhood straddles the edge — the boundary column is exactly
+that — and the suite missed it because its stop asserts carry a pixel of
+tolerance. When the answer is an edge, measure the edge: a column that
+changes colour across a hard stop needs a read of that column, not a scan
+that skips it.

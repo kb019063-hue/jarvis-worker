@@ -1271,7 +1271,7 @@ if (!box->line_boxes.empty()) {
     // so a line paints the ramp of the whole strip, clipped to the band the
     // box's fragments merge into on that line. Chromium 158 puts the
     // red|blue edge of `linear-gradient(to right, rgb(255,0,0) 50%,
-    // rgb(0,0,255) 50%)` on `ab cd ef / gh ij` at half of 76.8+48 — inside
+    // rgb(0,0,255) 50%)` on `ab cd ef / gh ij` at half of 77+48 — inside
     // the first line, six pixels before its end — and paints the second line
     // blue from edge to edge. Keyed by the merged fragment style: the
     // fragments of one inline box share the style the box's own background
@@ -1305,7 +1305,15 @@ if (!box->line_boxes.empty()) {
             const float right = std::max(known->band.right(), area.right());
             known->band = Rect(left, known->band.y, right - left, known->band.height);
         }
-        for (const auto& entry : bands) gradient_strip[entry.style] += entry.band.width;
+        // The strip's length is the sum of the lines' widths as the browser
+        // snaps them — whole pixels, as a generated box's picture edges are —
+        // not the float sum: Chromium 158's strip of 77px and 48.125px lines
+        // is 125, whose half stands the 50% hard stop's boundary sample at
+        // x62.5, on pixel 62. The float sum 125.125 would stand it at 62.5625
+        // and put the boundary pixel one column off, on the wrong side of the
+        // edge. The bands themselves keep their float rectangles: the paint
+        // snaps its own edges.
+        for (const auto& entry : bands) gradient_strip[entry.style] += std::round(entry.band.width);
         line_gradient_bands.push_back(std::move(bands));
     }
     std::size_t line_index = 0;

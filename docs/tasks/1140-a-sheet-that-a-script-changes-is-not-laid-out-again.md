@@ -41,6 +41,13 @@ are in the note 7750609565 in #1120. The watch that lands it puts these
 4 lines under the rule of 14 December (`docs/rules/landing.md`, "What a
 pull request shows and did not make") with this row.
 
-**Still open:** what a script changes in a sheet (a rule deleted or
-inserted, a rule's style or selector set, the sheet disabled) is laid
-out.
+**In progress, Phase 1143** ([phase](../phases/1143-cssom-layout-invalidation.md),
+[finding](../findings/1143-cssom-layout-invalidation.md)): the draft makes
+CSSOM edits invalidate layout and supplies the updated rules to its cascade.
+Seven Chromium trials show 66 readings mended and none lost. **Still open:**
+source replacement now creates a new CSSStyleSheet as Chromium does, but the
+existing realm-wide CSSOM object cache retains every old sheet. In a 50,000
+replacement test the candidate uses about 140 MiB peak RSS versus 14 MiB on
+main. Fix that regression while retaining old-sheet and old-rule object
+identity before declaring this task done. The linked-sheet CSSOM remains a
+separate task (row 853); nested style rules remain #1120's task.

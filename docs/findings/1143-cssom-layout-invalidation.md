@@ -1,21 +1,33 @@
-# Finding 1143: two stylesheet models (investigation)
+# Finding 1143: CSSOM and layout used different sheets (draft)
 
-The script-facing CSSOM and the layout resolver read separate models. CSSOM
+The script-facing CSSOM and layout resolver read different models. CSSOM
 writes call `touch_sheet` in `src/js/DomStyleBindings.cpp`, advancing a style
-generation used by computed style. For an element-owned sheet this neither
-updates the original style element text nor gives the changed rules to
-`DocumentStyles::build_resolver`. That resolver reads the element's original
-text (or the linked resource). `Document::ensure_layout` also only checks the
-DOM tree version, which a CSSOM edit does not change.
+generation used by computed style. An element-owned sheet did not give its
+changed rules to `DocumentStyles::build_resolver`, which reads the element's
+original text. `Document::ensure_layout` checked the DOM tree version, which a
+CSSOM edit does not change. A geometry read could consequently describe the
+old sheet while `color` and `display` described the new one.
 
-An adopted sheet has a serialized `Document::AdoptedStyleSheet` record and
-`touch_sheet` refreshes it; this alone does not invalidate a layout that has
-already run, and the same constructed sheet may be adopted by multiple
-documents. An implementation must account for document lifetimes and avoid
-assuming the currently running realm is the only affected owner. For linked
-sheets, preserving resource origin and `@import` resolution matters. Replacing
-`<style>` text to force a reflow is not equivalent to changing its CSSOM.
+Element-owned CSSOM writes now update a document-owned record and invalidate
+layout. The record serializes the rules lazily on the next reflow, once for a
+batch of writes, using no live JS realm. Layout reparses them in their original
+cascade position without rewriting DOM text. The record is discarded when a style owner disconnects or
+its source changes. A retained detached sheet does not affect a replacement.
+An explicit source-generation marker distinguishes a change and restoration
+of the original source from an unchanged sheet. The rule's owning realm is
+used when an iframe's declaration setter is called from a different realm.
 
-Independent baseline: 94 Chromium 158 readings, 22 wrong on the base, all
-width/offset readings. Command and reproducible probe: Phase 1143. No fix is
-claimed here yet.
+A constructed sheet already had a shared adoption record, but the layout did
+not compare its generation, and the record did not reflect disabled or media.
+The document records adopted generations on layout and reflows on a change;
+the serialized record includes enabled and media state.
+
+Verification and seven independent Chromium comparisons are in Phase 1143:
+189 readings, 66 mended, 0 lost on main `97d3ec46`. Unit, conformance, WPT
+and differential results are recorded there as well. Linked-sheet CSSOM and
+imported-sheet object loading remain outside this finding's scope.
+
+**Blocking regression:** Correctly replacing the sheet object exposes the
+realm-wide CSSOM object caches, which keep the old sheets rooted after their
+source is replaced. Phase 1143 gives a reproducible 50,000-replacement memory
+measurement. This draft is not ready to land.

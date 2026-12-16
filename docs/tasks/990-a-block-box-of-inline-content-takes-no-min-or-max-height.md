@@ -1,5 +1,13 @@
 # A block box that holds inline content takes no `min-height`, `max-height` or `box-sizing: border-box` height
 
+**Done in Phase 1171** ([phase](../phases/1171-a-block-box-of-inline-content-takes-no-min-or-max-height.md),
+[finding](../findings/1171-a-block-box-of-inline-content-takes-no-min-or-max-height.md)):
+all three cases answer Chromium 158.0.8127.0 — `32px` (the `<i>` at `20px`),
+`16px` (the `<i>` at `4px`) and `30px` — and the pair the original measurement
+did not name, `min-height: 40px; max-height: 20px`, answers the minimum on
+every path (`40px`, CSS 2.1 §10.4) where it answered `20`. Re-measured and
+claimed 16 December 2026; the cause below was still in the engine that morning.
+
 **Still open:** in a block 300px wide with `font: 10px/12px monospace`,
 `<div><i style="display:block;min-height:20px">x</i>one</div>` is `24px`
 high in the engine and `32px` in Chromium 158.0.8127.0; with

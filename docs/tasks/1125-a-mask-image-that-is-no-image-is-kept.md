@@ -25,15 +25,29 @@ function from `is_image_function` (`url`, the gradients and their
 `repeating-` forms, `image-set`, `-webkit-image-set`, `image`). `url()` with
 nothing in it is a reference and is kept as `url("")`; a `url(` that the end of
 the input closes is kept and reads back closed (`url(a.png` and
-`url("a.png` both give `url("a.png")`), as the image properties beside it do; a gradient with no
-arguments is refused; one layer holds one reference, so `url(a.png) url(b.png)`
-is refused while `url(a.png), url(b.png)` is kept. A value that fails the check makes
-`normalize_value` answer false, and the declaration is dropped whole — the
-property keeps what it held, which is the browser's behaviour. The dispatch
-sits before the `mask` one, and `mask`'s layer parser already ends by asking
-`normalize_value("mask-image", …)` for its list, so the shorthand's image
-list is checked by the same call; `mask: none`, `mask: none, none` and
-`mask: url()` are unchanged.
+`url("a.png` both give `url("a.png")`), as the image properties beside it do; a
+gradient with no arguments is refused; one layer holds one reference, so
+`url(a.png) url(b.png)` is refused while `url(a.png), url(b.png)` is kept. A
+value that fails the check makes `normalize_value` answer false, and the
+declaration is dropped whole — the property keeps what it held, which is the
+browser's behaviour. The dispatch sits before the `mask` one, and `mask`'s
+layer parser already ends by asking `normalize_value("mask-image", …)` for its
+list, so the shorthand's image list is checked by the same call; `mask: none`,
+`mask: none, none` and `mask: url()` are unchanged.
+
+**Landed with #1134 under the same rule, 15 December 2026** (Snipe:
+`-webkit-mask`, `-webkit-mask-image` and `-webkit-mask-repeat` are the
+other names of `mask`, `mask-image` and `mask-repeat`). Until #1134 the
+name `-webkit-mask-image` was unknown, so `-webkit-mask-image: bogus`
+set nothing, which is the browser's answer, by accident. #1134 makes it
+`mask-image`, and `bogus` is kept as this row says: 2 lines of the page
+`wm` are lost at `84b691d`. After `setProperty('-webkit-mask-image',
+'bogus', 'important')` the priority reads `important` and the text
+`mask-image: bogus !important;`, and in `-webkit-mask-image: bogus;
+color: red` the first item is `mask-image` of 2, where the browser has
+nothing set and `color` of 1. The control is the same two by the plain
+name on `main`. The page has 260 lines; 138 are mended. The page, the
+control and the counts are in the note 7750815346 in #1134.
 
 ## Files
 

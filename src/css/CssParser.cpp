@@ -328,7 +328,37 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         for (std::size_t k = 0; k + 1 < items.size(); ++k) {
             const std::string_view item = css_trim_view(items[k]);
             if (item.size() < 4 || item.substr(0, 4) != "url(") return false;
-            const std::size_t close = item.find(')');
+            // The address runs to the `)` that closes the function: a `\)`
+            // inside it quotes the paren and does not close it, so
+            // `url(x\).png)` is one image and not a broken token (task 847).
+            std::size_t close = std::string_view::npos;
+            {
+                std::size_t scan = 4;
+                if (scan < item.size() && (item[scan] == '"' || item[scan] == '\'')) {
+                    const char quote = item[scan++];
+                    while (scan < item.size()) {
+                        const char c = item[scan++];
+                        if (c == '\\' && scan < item.size()) {
+                            ++scan;
+                            continue;
+                        }
+                        if (c == quote) break;
+                    }
+                    if (scan < item.size() && item[scan] == ')') close = scan;
+                } else {
+                    while (scan < item.size()) {
+                        const char c = item[scan++];
+                        if (c == '\\' && scan < item.size()) {
+                            ++scan;
+                            continue;
+                        }
+                        if (c == ')') {
+                            close = scan - 1;
+                            break;
+                        }
+                    }
+                }
+            }
             if (close == std::string_view::npos) return false;
             std::size_t p = close + 1;
             std::size_t numbers = 0;
@@ -1927,6 +1957,7 @@ Selector CssParser::parse_selector() {
 
         if (peek() == '>' || peek() == '+' || peek() == '~') {
             char c = advance();
+            if (sel.parts.empty() || need_comb) sel.invalid = true;
             if (c == '>') pending_comb = Combinator::Child;
             else if (c == '+') pending_comb = Combinator::AdjacentSibling;
             else pending_comb = Combinator::GeneralSibling;
@@ -1973,6 +2004,7 @@ Selector CssParser::parse_selector() {
         if (backdrop_misplaced) sel.invalid = true;
     }
 
+    if (need_comb) sel.invalid = true;
     sel.finalize_metadata();
     return sel;
 }
@@ -2037,6 +2069,8 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 raw_out += '#';
                 raw_out += id;
                 s.id = std::move(id);
+            } else {
+                m_backdrop_invalid = true;
             }
         } else if (peek() == '.') {
             advance();
@@ -2058,11 +2092,14 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 raw_out += '.';
                 raw_out += cls_raw;
                 s.classes.push_back(std::move(cls));
+            } else {
+                m_backdrop_invalid = true;
             }
         } else if (peek() == '[') {
             advance();
             std::string attr_str;
             char quote = '\0';
+            bool closed_bracket = false;
             while (m_cursor < m_css.size()) {
                 char c = peek();
                 if (quote) {
@@ -2081,10 +2118,12 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 }
                 if (c == ']') {
                     advance();
+                    closed_bracket = true;
                     break;
                 }
                 attr_str += advance();
             }
+            if (!closed_bracket || quote != '\0') m_backdrop_invalid = true;
 
             std::string compact = collapse_unquoted_space(attr_str);
             raw_out += '[';
@@ -2121,6 +2160,7 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 std::string k(css_trim_view(cv.substr(0, op_pos)));
                 std::string op(cv.substr(op_pos, op_len));
                 std::string_view rhs = css_trim_view(cv.substr(op_pos + op_len));
+                if (k.empty() || rhs.empty()) m_backdrop_invalid = true;
                 bool ignore_case = false;
                 bool case_sensitive = false;
                 // Check trailing case flag i or s (separated by space or closing quote)
@@ -2149,6 +2189,7 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 s.attribute_matches.push_back({std::move(k), std::move(op), std::move(v), ignore_case, case_sensitive});
             } else {
                 std::string k(css_trim_view(cv));
+                if (k.empty()) m_backdrop_invalid = true;
                 s.attributes.emplace_back(k, "");
                 s.attribute_matches.push_back({std::move(k), "", "", false});
             }
@@ -2185,6 +2226,7 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
 
             std::string pseudo_arg;
             bool has_paren = false;
+            bool unclosed_paren = false;
             if (peek() == '(') {
                 has_paren = true;
                 advance(); // consume '('
@@ -2219,12 +2261,14 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                         break;
                     }
                 }
+                if (paren_depth > 0 || quote != '\0') unclosed_paren = true;
             }
             const bool backdrop = double_colon && pseudo_name == "backdrop";
             // `::backdrop` takes no argument, and `:backdrop` is not the
             // one-colon form of anything: neither is a selector.
             if (pseudo_name == "backdrop" && (!double_colon || has_paren)) m_backdrop_invalid = true;
             if (backdrop) sealed = true;
+            if (pseudo_name.empty() || unclosed_paren) m_backdrop_invalid = true;
             if (!pseudo_name.empty()) {
                 std::string compact_arg = collapse_unquoted_space(pseudo_arg);
                 if (raw_out.size() <= 1024) {
@@ -2237,50 +2281,114 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                     }
                 }
                 std::shared_ptr<SelectorList> compiled_arg;
-                if (has_paren && pseudo_name == "has") {
+                if (double_colon) {
+                    SelectorList wrapped;
+                    const std::string text = has_paren ? "::" + pseudo_name + "(" + compact_arg + ")"
+                                                       : "::" + pseudo_name;
+                    if (unclosed_paren || !SelectorList::parse(text, wrapped)) {
+                        m_backdrop_invalid = true;
+                    }
+                } else if (pseudo_name == "has") {
                     // Keep the :has() wrapper: its relative list is anchored
                     // at the subject, and may begin with a combinator.
                     s.has_dynamic_specificity = true;
-                    if (compact_arg.size() <= 512) {
+                    if (!has_paren || unclosed_paren || compact_arg.empty()) {
+                        m_backdrop_invalid = true;
+                    } else {
                         auto parsed = std::make_shared<SelectorList>();
                         if (SelectorList::parse(":has(" + compact_arg + ")", *parsed)) {
                             compiled_arg = std::move(parsed);
                         } else {
-                            // As above: an argument that is a list by itself
-                            // and not inside `:has()` names a pseudo-element.
-                            SelectorList bare;
-                            if (SelectorList::parse(compact_arg, bare)) m_backdrop_invalid = true;
+                            m_backdrop_invalid = true;
                         }
                     }
-                } else if (has_paren && !compact_arg.empty() && compact_arg.size() <= 512 &&
-                    (pseudo_name == "is" || pseudo_name == "where" || pseudo_name == "matches" ||
-                     pseudo_name == "not" || pseudo_name == "host")) {
-                    if (pseudo_name != "where" && pseudo_name != "host") {
-                        s.has_dynamic_specificity = true;
-                    }
-                    size_t comb_count = 0;
-                    for (char c : compact_arg) {
-                        if (c == ' ' || c == '>' || c == '+' || c == '~') ++comb_count;
-                    }
-                    if (comb_count <= 16) {
-                        auto parsed = std::make_shared<SelectorList>();
-                        if (SelectorList::parse(compact_arg, *parsed)) {
-                            compiled_arg = std::move(parsed);
-                            // A pseudo-element is not a selector inside one
-                            // of these (Selectors 4 §3.2): the argument alone
-                            // is a list, the pseudo-class around it is not,
-                            // and the script matcher is what says so.
-                            // `::backdrop` there makes the whole selector
-                            // not one.
-                            SelectorList wrapped;
-                            if (!SelectorList::parse(":" + pseudo_name + "(" + compact_arg + ")", wrapped)) {
-                                m_backdrop_invalid = true;
+                } else if (pseudo_name == "not" || pseudo_name == "is" || pseudo_name == "where" ||
+                           pseudo_name == "matches" || pseudo_name == "host") {
+                    if (pseudo_name == "host" && !has_paren) {
+                        // Bare `:host` is valid without parentheses.
+                    } else if (!has_paren || unclosed_paren || compact_arg.empty()) {
+                        m_backdrop_invalid = true;
+                    } else {
+                        if (pseudo_name != "where" && pseudo_name != "host") {
+                            s.has_dynamic_specificity = true;
+                        }
+                        SelectorList wrapped;
+                        if (!SelectorList::parse(":" + pseudo_name + "(" + compact_arg + ")", wrapped)) {
+                            m_backdrop_invalid = true;
+                        } else {
+                            auto parsed = std::make_shared<SelectorList>();
+                            const bool arg_ok = SelectorList::parse(compact_arg, *parsed);
+                            if (pseudo_name == "not" || pseudo_name == "host") {
+                                if (!arg_ok) {
+                                    m_backdrop_invalid = true;
+                                } else {
+                                    compiled_arg = std::move(parsed);
+                                }
+                            } else {
+                                // For `:is()`/`:where()`/`:matches()`, `wrapped`
+                                // already checked validity; keep `parsed` when
+                                // the bare list parses, and fall back to
+                                // `wrapped` when a branch names a pseudo-element
+                                // (e.g. `:is(p::before)`).
+                                if (arg_ok) {
+                                    compiled_arg = std::move(parsed);
+                                } else {
+                                    compiled_arg = std::make_shared<SelectorList>(std::move(wrapped));
+                                }
                             }
                         }
                     }
-                } else if (has_paren && (pseudo_name == "nth-child" || pseudo_name == "nth-last-child") &&
-                           compact_arg.find(" of ") != std::string::npos) {
-                    s.has_dynamic_specificity = true;
+                } else if (pseudo_name == "nth-child" || pseudo_name == "nth-last-child" ||
+                           pseudo_name == "nth-of-type" || pseudo_name == "nth-last-of-type") {
+                    if (!has_paren || unclosed_paren || compact_arg.empty()) {
+                        m_backdrop_invalid = true;
+                    } else {
+                        const std::string lower_arg = ascii_lower(compact_arg);
+                        const bool has_of =
+                            lower_arg.find(" of ") != std::string::npos ||
+                            (lower_arg.size() >= 3 && lower_arg.compare(lower_arg.size() - 3, 3, " of") == 0);
+                        if (pseudo_name == "nth-child" || pseudo_name == "nth-last-child") {
+                            if (has_of) {
+                                s.has_dynamic_specificity = true;
+                                auto parsed = std::make_shared<SelectorList>();
+                                if (SelectorList::parse(":" + pseudo_name + "(" + compact_arg + ")", *parsed)) {
+                                    compiled_arg = std::move(parsed);
+                                } else {
+                                    m_backdrop_invalid = true;
+                                }
+                            }
+                        } else if (has_of) {
+                            m_backdrop_invalid = true;
+                        }
+                    }
+                } else if (pseudo_name == "lang") {
+                    if (!has_paren || unclosed_paren || compact_arg.empty()) {
+                        m_backdrop_invalid = true;
+                    } else {
+                        SelectorList wrapped;
+                        if (!SelectorList::parse(":lang(" + compact_arg + ")", wrapped)) {
+                            m_backdrop_invalid = true;
+                        }
+                    }
+                } else if (pseudo_name == "first-child" || pseudo_name == "last-child" ||
+                           pseudo_name == "only-child" || pseudo_name == "first-of-type" ||
+                           pseudo_name == "last-of-type" || pseudo_name == "only-of-type" ||
+                           pseudo_name == "empty" || pseudo_name == "root" || pseudo_name == "hover" ||
+                           pseudo_name == "focus" || pseudo_name == "active" || pseudo_name == "disabled" ||
+                           pseudo_name == "enabled" || pseudo_name == "valid" || pseudo_name == "invalid" ||
+                           pseudo_name == "checked" || pseudo_name == "modal" || pseudo_name == "link" ||
+                           pseudo_name == "any-link" || pseudo_name == "visited" || pseudo_name == "scope" ||
+                           pseudo_name == "focus-visible" || pseudo_name == "focus-within" ||
+                           pseudo_name == "target" || pseudo_name == "defined" || pseudo_name == "before" ||
+                           pseudo_name == "after" || pseudo_name == "first-line" || pseudo_name == "first-letter") {
+                    if (has_paren) m_backdrop_invalid = true;
+                } else {
+                    SelectorList wrapped;
+                    const std::string text = has_paren ? ":" + pseudo_name + "(" + compact_arg + ")"
+                                                       : ":" + pseudo_name;
+                    if (unclosed_paren || !SelectorList::parse(text, wrapped)) {
+                        m_backdrop_invalid = true;
+                    }
                 }
                 // CSS Shadow 1 §3.1: `:host(arg)` is a pseudo-class plus the
                 // specificity of its argument; the static count takes it here.
@@ -2423,7 +2531,7 @@ Declaration CssParser::parse_declaration() {
     // which is the literal `!`'s to make; a quoted string keeps its source,
     // and so does a grid property's value, which GridGrammar reads from the
     // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
-    if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes(decl.value);
+    if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes_outside_urls(decl.value);
 
     if (peek() == ';') advance();
 
@@ -2606,6 +2714,9 @@ namespace {
 /// not start with that function at all.
 struct Function {
     std::string argument;     ///< the text between the parens, quotes removed
+    std::string raw;          ///< the same, untrimmed: what the quotes held
+    bool quoted{false};       ///< the argument was written inside quotes
+    bool malformed{false};    ///< an argument that never closed, or text after it: a parse error
     std::size_t consumed{0};
     bool ok{false};
 };
@@ -2621,27 +2732,116 @@ Function read_function(std::string_view text, std::string_view fn) {
     if (i >= text.size() || text[i] != '(') return f;
     ++i;
 
+    static const auto hex_value = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    static const auto append_utf8 = [](std::string& out, unsigned value) {
+        if (value >= 0xD800 && value <= 0xDFFF) value = 0xFFFD;
+        if (value <= 0x7F) {
+            out += static_cast<char>(value);
+        } else if (value <= 0x7FF) {
+            out += static_cast<char>(0xC0 | (value >> 6));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        } else if (value <= 0xFFFF) {
+            out += static_cast<char>(0xE0 | (value >> 12));
+            out += static_cast<char>(0x80 | ((value >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (value >> 18));
+            out += static_cast<char>(0x80 | ((value >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((value >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (value & 0x3F));
+        }
+    };
+
     std::string out;
     char quote = '\0';
-    for (; i < text.size(); ++i) {
+    bool quoted = false;
+    // Whitespace and CSS comments separate the tokens between the parens;
+    // after the argument they run on to the closing `)` -- format('truetype'
+    // ) and format('truetype'/**/) claim truetype as surely as the bare
+    // keyword does (the re-trial's whitespace-outside-the-quote losses).
+    const auto skip_separators = [&]() {
+        for (;;) {
+            while (i < text.size() && css_is_space(text[i])) ++i;
+            if (i + 1 < text.size() && text[i] == '/' && text[i + 1] == '*') {
+                const std::size_t close = text.find("*/", i + 2);
+                i = (close == std::string_view::npos) ? text.size() : close + 2;
+                continue;
+            }
+            return;
+        }
+    };
+    // One CSS escape: a backslash, then 1-6 hex digits naming a code point --
+    // one whitespace after it is the terminator -- or the next character
+    // taken literally. format('true\74 ype') reads as truetype.
+    const auto read_escape = [&]() {
+        std::size_t j = i + 1;
+        unsigned value = 0;
+        int digits = 0;
+        while (j < text.size() && digits < 6 && hex_value(text[j]) >= 0) {
+            value = value * 16 + static_cast<unsigned>(hex_value(text[j]));
+            ++j;
+            ++digits;
+        }
+        if (digits > 0 && value > 0 && value <= 0x10FFFF) {
+            i = j;
+            if (i < text.size() && css_is_space(text[i])) ++i;
+            append_utf8(out, value);
+        } else if (i + 1 < text.size()) {
+            const char n = text[i + 1];
+            if (n == '\r') {                        // a quoted string's line
+                i += (i + 2 < text.size() && text[i + 2] == '\n') ? 3 : 2;
+            } else if (n == '\n' || n == '\f') {    // continuation: backslash and
+                i += 2;                             // the newline produce nothing
+            } else {
+                out += n;
+                i += 2;
+            }
+        } else {
+            ++i;                                    // a bare trailing backslash
+        }
+    };
+    while (i < text.size()) {
         const char c = text[i];
         if (quote) {
-            if (c == '\\' && i + 1 < text.size()) {
-                out += text[++i];
-            } else if (c == quote) {
+            if (c == '\\') { read_escape(); continue; }
+            if (c == quote) {
                 quote = '\0';
-            } else {
-                out += c;
+                ++i;
+                skip_separators();
+                if (i < text.size() && text[i] == ')') { ++i; break; }
+                // After the string only whitespace, comments and the closing
+                // paren may follow -- anything else ('true' 'type') is a
+                // second token, and CSS parses the function as an error.
+                f.malformed = true;
+                break;
             }
+            out += c;
+            ++i;
             continue;
         }
-        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\'' || c == '"') { quote = c; quoted = true; ++i; continue; }
         if (c == ')') { ++i; break; }
-        if (css_is_space(c) && out.empty()) continue;   // url( "x.ttf" )
+        if (css_is_space(c) && out.empty()) { ++i; continue; }   // url( "x.ttf" )
         out += c;
+        ++i;
     }
-    if (quote) return f;                                 // an argument that never closed
+    if (quote) {                                         // an argument that never closed
+        f.malformed = true;
+        f.argument = std::string(css_trim_view(out));
+        f.raw = out;
+        f.quoted = quoted;
+        f.consumed = i;
+        f.ok = true;
+        return f;
+    }
     f.argument = std::string(css_trim_view(out));
+    f.raw = out;
+    f.quoted = quoted;
     f.consumed = i;
     f.ok = true;
     return f;
@@ -2732,17 +2932,58 @@ std::vector<FontFaceSrc> parse_font_face_src(std::string_view value) {
         std::size_t at = 0;
         while (at < item.size()) {
             if (const Function f = read_function(item.substr(at), "url"); f.ok) {
+                if (f.malformed) src.valid_format = false;   // a parse error spoils the source
                 src.url = f.argument;
                 at += f.consumed;
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "local"); f.ok) {
+                if (f.malformed) src.valid_format = false;
                 src.local = f.argument;
                 at += f.consumed;
                 continue;
             }
             if (const Function f = read_function(item.substr(at), "format"); f.ok) {
-                src.format = ascii_lower(f.argument);   // the file-scope helper at the top
+                if (f.malformed) {
+                    src.has_format = true;           // recorded, and the source spoiled:
+                    src.valid_format = false;        // a parse error is not a missing hint
+                } else if (src.has_format) {
+                    src.valid_format = false;        // a second format( function spoils the source
+                } else {
+                    src.has_format = true;
+                    src.format = ascii_lower(f.argument);   // the file-scope helper at the top
+                    // CSS Fonts 4: the format keyword matches exactly as written.
+                    // Quoted ' opentype ' has different text than opentype; unquoted
+                    // tokens are already normalized, and an empty () stays empty.
+                    if (f.quoted && f.raw != f.argument && f.raw != "opentype" &&
+                        f.raw != "woff" && f.raw != "woff2" && f.raw != "truetype") {
+                        src.valid_format = false;    // exact text kept, never matches
+                    }
+                }
+                at += f.consumed;
+                continue;
+            }
+            if (const Function f = read_function(item.substr(at), "tech"); f.ok) {
+                // CSS Fonts 4: tech( <font-tech># ) -- a comma list of the
+                // spec's technology names, matched case-insensitively, written
+                // as identifiers (a quoted name is a parse error). A name
+                // outside the grammar spoils the source the way an unknown
+                // format keyword does (tech(bogus)); the engine gates on the
+                // names the grammar has, and the bytes decide the rest.
+                bool tech_known = !f.raw.empty() && !f.quoted && !f.malformed;
+                for (const std::string_view name : split_top_level(f.raw, ',')) {
+                    const std::string tech = ascii_lower(css_trim_view(name));
+                    if (!(tech == "variations" || tech == "palettes" ||
+                          tech == "incremental" ||
+                          tech == "features-opentype" || tech == "features-aat" ||
+                          tech == "features-graphite" ||
+                          tech == "color-colrv0" || tech == "color-colrv1" ||
+                          tech == "color-svg" || tech == "color-sbix" ||
+                          tech == "color-cbdt")) {
+                        tech_known = false;
+                    }
+                }
+                if (!tech_known) src.valid_format = false;
                 at += f.consumed;
                 continue;
             }

@@ -30,5 +30,18 @@ keeping the `mask`. The page has 2,861 lines; 958 are mended. The page,
 its script and the counts are in the note of 15 December in #1100 that
 says it holds.
 
-**Still open:** `-webkit-mask` and its longhands are read, written and
-removed as `mask` and its longhands are.
+**Done in Phase 1134** ([phase](../phases/1134-webkit-mask-is-the-other-name-of-mask.md),
+[finding](../findings/1134-an-alias-is-the-property-it-names.md)):
+`-webkit-mask`, `-webkit-mask-image` and `-webkit-mask-repeat` are entries in
+`webkit_aliases()`, so every door — the style object's accessors in both
+spellings, `getPropertyValue`, `setProperty`, `removeProperty`, a declaration
+text, a style attribute, a rule and its computed value — reads, writes and
+removes the plain property, and the plain name is what is kept and written.
+The eight lines of `mm` above are mended, none lost: `mm` is 2,861 lines, main
+546 wrong, with it 460, mended 86, LOST 0.
+
+**Still open:** nothing of the three names. `CSS.supports` is row
+[922](922-the-supports-property-list-is-kept-by-hand.md)'s list, and the six
+longhands of `mask` this engine has no property for are row
+[1100](1100-the-rest-of-masks-longhands.md)'s, whose prefixed names
+(`-webkit-mask-position`, `-webkit-mask-mode`) arrive with them.

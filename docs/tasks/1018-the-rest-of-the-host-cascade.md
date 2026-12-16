@@ -26,11 +26,30 @@ names the host) and lost none; the rest stand on `main` as they stand with
   the element's tree, and the host is then the ceiling — `body :host .inner`
   styles nothing, `:host(.a) .inner` asks its argument again when the host's
   features change (rows `n6`–`n11`);
-- `:host-context(…)` does not match the host (it needs the nearest shadow-host
+- ~~`:host-context(…)` does not match the host (it needs the nearest shadow-host
   ancestor); `:host:has(.inner)` and `:host:has(*)` style the host in the browser
   and not here — a `:has()` beside a `:host` is a question about the tree this
   engine's host judgment does not ask, uncounted by the watch (as on `main`) and
-  left with the rest of the † set;
+  left with the rest of the † set~~ — **done in Phase 1133**
+  ([phase](../phases/1133-host-context-and-host-has-follow-the-browser.md),
+  [finding](../findings/1133-a-host-question-names-the-host-through-its-wrappers.md)):
+  the parser takes `:host-context( <compound-selector> )` — one compound, no
+  list, no combinator, no `:has()`, as the browser takes it — and the matcher
+  asks it over the flat chain (the host itself, a light ancestor, a nested host
+  through the outer host's light chain, a tree element on its own chain);
+  the `:has()` beside a `:host` asks the shadow tree's elements and the
+  compound crosses to the tree's descendants; a `:not()` answered through a
+  host question names the host (`:not(:host(.x))` styles and crosses), and a
+  universal beside a *wrapper* of the host parts falls through
+  (`*:is(:host)` styles, `*:host` refuses); a `:has()` of a host-naming
+  compound asks the shadow tree only where it stands bare beside a top-level
+  `:host`, and of the host's light context everywhere else; the argument of a
+  `:has()` holds no `:has()`, refused where the inner one stands (the 18 and
+  23 rows of the watch's `hh`/`hhd` that still differ are the forgiving-
+  `:is()` rows of task 1116, not this mend's). 2,695 answers mended over the
+  watch's pages, the landing watch's send-back pages `hq`, `hq2`, `hh`/`hhd`
+  and the neighbours, LOST 0 (suite
+  `1133-host-context-and-host-has-follow-the-browser.cpp`);
 - ~~`matches()` and `querySelector` throw `SyntaxError` where the browser
   answers: `el.matches(':host')` on the host is `false` from the document and
   `:not(:host)` matches the elements that are not hosts, inside a tree and

@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><title>Shared measureText painted checks</title>
+<style>html,body{margin:0;background:white}canvas{display:block}</style>
+<canvas id="screen" width="320" height="80"></canvas>
+<script>
+(function(){
+ var output=document.getElementById('screen').getContext('2d');
+ for(var kind=0;kind<2;kind++){
+  var ctx=kind===0?document.createElement('canvas').getContext('2d'):new OffscreenCanvas(8,8).getContext('2d');
+  var other=kind===0?document.createElement('canvas').getContext('2d'):new OffscreenCanvas(8,8).getContext('2d');
+  var p=kind===0?CanvasRenderingContext2D.prototype:OffscreenCanvasRenderingContext2D.prototype;
+  ctx.font='10px sans-serif';other.font='40px sans-serif';
+  for(var i=0;i<8;i++){
+   var ok=false;
+   try{
+    var fn=ctx.measureText,m=ctx.measureText('AV');
+    switch(i){
+     case 0:ok=m instanceof TextMetrics;break;
+     case 1:ok=Object.keys(m).length===0;break;
+     case 2:var width=m.width;ctx.font='30px sans-serif';ok=m.width===width;break;
+     case 3:ok=ctx.measureText('').width===0;break;
+     case 4:ok=p.measureText.call(ctx,'AV') instanceof TextMetrics;break;
+     case 5:ok=fn.call(other,'AV').width===other.measureText('AV').width&&fn.call(other,'AV').width!==ctx.measureText('AV').width;break;
+     case 6:var n=0;try{fn.call({},{toString:function(){n++;return 'x';}});}catch(e){ok=e.name==='TypeError'&&n===0;}break;
+     case 7:var d=Object.getOwnPropertyDescriptor(p,'measureText');try{p.measureText=function(){return 123;};ok=ctx.measureText()===123;}finally{if(d)Object.defineProperty(p,'measureText',d);else delete p.measureText;}break;
+    }
+   }catch(e){}
+   output.fillStyle=ok?'#00cc66':'#ff0000';output.fillRect(i*40,kind*40,40,40);
+  }
+ }
+})();
+</script>

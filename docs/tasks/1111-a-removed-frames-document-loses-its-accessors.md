@@ -1,0 +1,43 @@
+# A removed frame's retained document and elements lose their accessors
+
+**Still open:** after removal of an iframe, a page that kept references to its
+document and an element in that document sees the old objects' accessors
+answer `undefined`. Chromium 158 keeps the objects usable: the document's
+`defaultView` becomes `null`, `body` remains an element, and the child's
+`ownerDocument` remains the old document. The retained wrappers here still
+exist, but their realm has been shut down and the getter functions no longer
+run. Do not assume repairing `getComputedStyle` alone repairs the old objects.
+
+The independent probe `tests/dom/1111-windowless.html` and
+`tests/dom/1111-windowless.js` prints the three `frame removed` questions:
+Chromium answers `true` for each and both main `d6b9722` and #1111 answer
+`false` for each. It holds a reference to both `contentDocument` and
+`contentWindow` before removing the iframe. Other methods, listeners, nested
+frames, navigation and retained references need their own measurement.
+
+**Landed with #1139 under the rule of 14 December 2026**
+(`docs/rules/landing.md`, "What a pull request shows and did not make";
+written by the landing session on 16 December 2026). The same shut-down
+realm stops every operation of an interface, not only the accessors.
+#1139 makes `getLineDash` one operation of `CanvasRenderingContext2D` and
+of `OffscreenCanvasRenderingContext2D`, as the browser has it, where
+`main` gave each context a function of its own, which went on answering.
+`getLineDash` kept from a frame's context and called after the frame is
+removed answers `undefined` at `7746f79`: 5 lines of the control are lost
+(is it an array and what `typeof` says, in both interfaces; the values of
+the offscreen context). The control is `measureText`, an operation of the
+interface on `main` already, kept and called the same way on `main`
+`e259f78`: `undefined` where the browser answers a `TextMetrics`, in both
+interfaces. The control has 18 lines; 3 are mended, 5 lost. Two pages of
+143 and 222 lines beside it have 61 mended and none lost. The pages, the
+control and the counts are in the note of 16 December in #1139 that says
+it holds.
+
+## Files
+
+`src/js/DomBindings.cpp`, `src/js/DomWindowBindings.cpp`, realm lifetime and
+node wrapper code.
+
+## Described in
+
+Phase 1111 ([phase](../phases/1111-windowless-computed-style.md)).

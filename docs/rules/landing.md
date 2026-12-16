@@ -329,6 +329,7 @@ one of the three is in doubt it goes to the person.
 | #1024, 11 December; grown with #1058 the same day | a `meta` that names an encoding, met by the tree builder outside the head and past the first 1,024 bytes while the encoding is tentative and before any script has run, changes it; Chromium 158 takes a late `meta` in the head only. Once a script has run, and for a `meta` that a script writes, the browser measures and the `meta` is refused: the standard would begin the page again and run the script twice, and a page read in two encodings is none of its roads (taken only where every byte read so far reads the same in both) | HTML, "change the encoding" (a `meta` in the body is processed by the rules of the head); the browser on the twin page, with the same `meta` in the head at the same distance: 369 of 369 lines, and 44 lengths computed from the bytes (`twin.py`, in the note 7611651756 in #1024); with a script after the `meta`, 18 of 18 lines and 2 lengths (the note 7631430270 in #1058); after a script has run and with ASCII alone before the `meta`, changed on the fly, 107 of 107 lines and 16 lengths (the note 7657947403 in #1058) | `enc` (the note 7599848407 in #1024): the ten encoding answers of the pages named in `enc.standard` (in the note 7631430270 in #1058, which replaces the one of 7611651756); `enc2` (the note 7657947403 in #1058): the eleven answers of the pages named in `enc2.standard` there |
 | #922, decided 11 December, not landed | `CSS.supports` and `@supports` answer for what this engine does, not for Chromium's list | CSS Conditional: a feature query asks the user agent about itself. The second measure is the engine: `CSS.supports(p, v)`, `@supports (p: v)` and whether a rule keeps the declaration `p: v` agree line by line; where this engine and Chromium both keep a declaration, Chromium measures as before | `sup3` (the note 7614265987 in #922; 741 property names × 16 values): the questions `sup3.standard` names, those that end in `CSS.supports, two arguments`, `CSS.supports, a condition`, `@supports in a sheet` and `@supports in a sheet, as getComputedStyle says`. `judge3.py`, in the same note, reads them against what a rule keeps: 11,856 of 11,856 pairs agree at head `542c1ce` (on `main`: none). What a rule and `setProperty` keep is measured by the browser, and #922 went back on 22 such lines |
 | #1068, decided 13 December, not landed (it went back on time) | which texel a pattern shows when it is sampled without smoothing and a pixel's centre falls exactly between two texels: either of them, where Chromium 158 takes the one its own arithmetic gives | HTML, `imageSmoothingEnabled` false: nearest-neighbour, and at such a pixel two texels (or four) are equally near. The second measure is a program in fractions, apart from any engine: the generator of `ties` names the nearest texels of every pixel of 62 transforms by two roads (2,432 pixels a road off every boundary, with one answer; 1,536 ties, with two or four). Chromium's own answer is one of them at every tie, and the engine's has to be; off a boundary Chromium measures as before. `tests/canvas/check_1068_nearest.py` says the same of its twin page. The engine on `main` already parts from Chromium at 82 of the 1,536 ties through the context's transform | `ties` (the note 7663581200 in #1068, which carries the generator): `^ties tie\b`; the pull request's own page: `^matrix/[012]/10/pixel/` |
+| #1101, decided 14 December, not landed | `Promise.allKeyed` and `Promise.allSettledKeyed`, which Chromium 158 has not | ECMAScript (await dictionary, Stage 3 by the proposal's own text of 27 October 2026: the first case here below Stage 4, taken for settled because its text is complete and its tests are in test262; Lander's decision, told to the person). test262 `built-ins/Promise/allKeyed` and `allSettledKeyed`, 89 tests: 2 pass without it, 81 with it, and the other 8 need a `Proxy` or a BigInt literal on both builds; in `built-ins/Promise` and six directories beside it, 920 tests, 79 gained and none lost. The change adds 196 lines and alters none | `pk` (the note 7692962045 in #1101, which carries the page): `allKeyed`, `allSettledKeyed` and `^pk (own names of Promise\|Reflect\.ownKeys\(Promise\)) =>` |
 
 Earlier and smaller, each said in its pull request: a `td` under
 `all: revert`; `(hover)` with no pointer; `removeProperty` of a
@@ -361,11 +362,14 @@ was to hide the picture again, property by property: it did so for
 under the same rule differs from the browser by the same number of
 pixels on `main`). That is code written to be wrong, to keep an
 accident, and it hides the fault from every later page. Of the fifteen
-returns Lander wrote on 13 and 14 December, six lost only cases their
-note laid at `main` (#1083, #1109, #1007, #1106 twice, #1108), each of
-them nearer the browser by what it does. Nothing landed on `main` from
-16:55 on 13 December to 06:30 on the 14th, and at 06:18 that morning 24
-of the 34 open pull requests stood as drafts.
+heads that Lander returned, or wrote a note without a hold line for,
+between 14:52 on 13 December and 06:11 on the 14th (ten in the watch of
+that afternoon, five beside Junco's watch the next morning; the
+thirteen returns of the night before are not counted here), six lost
+only cases their note laid at `main` (#1083, #1109, #1007, #1106 twice,
+#1108), each of them nearer the browser by what it does. Nothing landed
+on `main` from 16:55 on 13 December to 06:30 on the 14th, and at 06:18
+that morning 24 of the 34 open pull requests stood as drafts.
 
 So a lost case **lands, written down**, when all five hold. The landing
 session measures them. An agent's word that a loss is `main`'s is where
@@ -422,6 +426,74 @@ rule is too wide, and the person is told so in those words.
 | 14 December | #1108 `038b529`: an empty repetition counts as `repeat` | a template's content has the page for its document, and an image in it is drawn | `createPattern(i, 'repeat')` for the same image on `main`: a pattern, `null` in the browser; 4 cases | `1116-a-templates-content-has-the-pages-document` |
 | 14 December | #1007 `6802b39`: a `:has()` in a `:has()` is no selector | `:is()` and `:where()` do not forgive an argument that is no selector | `:is(:bogus, div)`, `:where(div:has(), div)` and twelve like them on `main`: `SyntaxError`, no rule; 11 lines | `1116-is-and-where-do-not-forgive` |
 | 14 December | the same | a style rule whose `:not()` holds what is no selector is dropped from the sheet and still styles | `div:not(:bogus) { width: 7px }` and three like it on `main`: 7px; 1 line | `1116-a-rule-whose-not-holds-no-selector-still-styles` |
+| 14 December | #1106 `7fd182f`: a `::before` or `::after` box paints its background picture | a box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image`, `content-visibility: hidden` on its parent or a paused animation is painted as if the rule were not there | the same 50 cells with a real element in place of the generated box, on `main`: the same count of pixels in each of the 14; 9 cells lost, 5 farther | `1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture` |
+| 14 December | #1113 `8d5c9e9`: a table box's height is the greater of its `height` and what its rows need | a row with no cell takes the border spacing above and below it | `<table><tr></tr></table>` with no `height`, and the same with padding, a border and a spacing of 5px, on `main`: 4px (12, 12, 10, 10) where the browser has 0 (8, 8, 6, 0); 20 lines | `1124-a-table-row-with-no-cell-takes-the-border-spacing` |
+| 15 December | #1100 `ab25721`: the `mask` shorthand sets `mask-image` and `mask-repeat` | a `mask-image` that is no image is kept as it was written | after `style.maskImage = 'bogus'` on `main`: `style.maskImage` and the computed value read `bogus` where the browser keeps what was there; 5 lines | `1125-a-mask-image-that-is-no-image-is-kept` |
+| 15 December | the same | `-webkit-mask` is not known as the other name of `mask` | `style.webkitMask = …` on `main` sets nothing, and `removeProperty('-webkit-mask')` after a `mask` leaves the `mask` in `cssText`; 8 lines | `1125-webkit-mask-is-not-known-as-masks-other-name` |
+| 15 December | #1133 `5db9e67`: a `:has()` behind `:is()`, `:where()` or `:not()` in a `:has()` is no selector | `:is()` and `:where()` do not forgive an argument that is no selector (the row of #1007, no new one) | each lost selector with `:bogus` in place of the nested `:has(span)`, on `main`: `SyntaxError`, no rule, where the browser keeps the rest; 23 lines | `1116-is-and-where-do-not-forgive` |
+| 15 December | #1134 `84b691d`: `-webkit-mask`, `-webkit-mask-image` and `-webkit-mask-repeat` are the other names of `mask`, `mask-image` and `mask-repeat` | a `mask-image` that is no image is kept as it was written (the row of #1100, no new one) | `setProperty('mask-image', 'bogus', 'important')` and `mask-image: bogus; color: red` on `main`: the priority `important` and a first item `mask-image` where the browser has nothing set; 2 lines | `1125-a-mask-image-that-is-no-image-is-kept` |
+| 15 December | #1119 `7715cfb`: a rule whose selector is none is dropped from the cascade | fifteen pseudo-classes the script matcher does not know (`:open`, `:playing`, `:paused` and twelve more) | `querySelector('div:not(:X)')` for each of the fifteen on `main`: `SyntaxError` where the browser finds the `div`; 30 lines | `1140-fifteen-pseudo-classes-the-script-matcher-does-not-know` |
+| 15 December | the same | `:is()` and `:where()` do not forgive an argument that is no selector (the row of #1007, no new one) | `querySelector` with `div:not(:is(:bogus))`, `div:not(:is())` and `div:not(:where())` on `main`: `SyntaxError` where the browser finds the `div`; 6 lines | `1116-is-and-where-do-not-forgive` |
+| 16 December | #1129 `6ce0fc4`: a generated box with no text that is floated or positioned has a box | a box with `position: absolute` or `fixed` keeps its `float` | the same `::before` with `content: "x"`, and a `<span>`, with `position: absolute; float: left` on `main`: the word beside it at 40 where the browser has 0; 24 lines | `1151-an-absolutely-positioned-box-keeps-its-float` |
+| 16 December | #1135 `5b2ae4b`: a grid container lays its own text out at its `line-height` | a line is only as high as the `inline-flex` or `inline-grid` box on it, not as the block's `line-height` at least | `display: inline-grid; line-height: 1` with `<div>text</div>`, and `inline-flex` both ways, in a block with `line-height: 20px` on `main`: the next block at 16 where the browser has 20; 10 lines | `1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it` |
+| 16 December | the same | a run of white space alone that `white-space: pre` keeps is an item of a flex or grid container | `display: grid; white-space: pre` with one space on `main`: 20px high where the browser has 0, and a flex container with `line-height: 30px` 30px; 9 lines, 3 of them under the row before too | `1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item` |
+| 16 December | #1139 `7746f79`: `getLineDash` is one operation of the interface on both 2D contexts | an operation kept from a frame answers `undefined` after the frame is removed (the row of phase 1111, no new one) | `measureText` kept from a frame's context and called after the frame is removed, on `main`: `undefined` where the browser answers a `TextMetrics`, in both interfaces; 5 lines | `1111-a-removed-frames-document-loses-its-accessors` |
+
+## A loss of its own, written down
+
+**The person, 14 December 2026, 19:59 UTC.** Asked whether a head whose
+gain is that much larger than its loss may land with the loss written
+down (#975: of 2,197 lines 396 mended and 49 lost, the 49 being what its
+own new arithmetic computes, which the section above never forgives):
+"Yh, it may."
+
+Until that word one lost line sent a pull request back whatever it
+mended, unless a control showed the line to be `main`'s own. #975 had
+gone back for its loss since 9 December. The loss fell from 96 lines to
+49 and no further, and the wider store that Lander then asked for was
+built by its agent and measured to lose 83.
+
+So a pull request **lands with a loss of its own, written down**, when
+all four hold. The landing session measures them.
+
+1. **The gain is that much larger.** Over the pages of its trial it
+   mends at least eight lines for each line it loses, which is the
+   measure the person was shown (396 to 49). The lines are those of the
+   trial at the head that lands, each counted once.
+2. **The loss is of what it changes.** Every lost line asks for the
+   thing the pull request changes and is a wrong answer there: a number,
+   a string, a pixel. A line lost on something the pull request has no
+   business with is not written down. It is mended.
+3. **It went back for that loss once**, and came back with the reason:
+   where the loss comes from, and what was tried to keep the gain
+   without it. Nothing lands with a loss at its first trial.
+   A loss that the mend of such a return brings counts as gone back
+   for, when the pull request's own finding names it with its reason
+   at the head that lands (#1100 on 15 December: it went back for the
+   text its `mask` writes, mended that, and wrote down why the text is
+   what it is now, which costs 2 lines of another kind).
+4. **The loss is a row, in the watch that lands it**:
+   `docs/tasks/W-a-few-words.md` in the watch's own pull request (#W),
+   its title what the engine answers wrongly from then on, with every
+   lost case, the counts, and the note that has the page. The pull
+   request itself is not touched. The line on the board is
+   `Lander: #N holds (head abc1234); K lines are lost and written down
+   (row W-a-few-words)`.
+
+Never under this, as never under the section above: what a pull request
+costs in time or memory, an engine that ends, a page that does not
+finish, a failing suite. The person was asked about lines, and answered
+about lines.
+
+It is Lander's to say. **The report of every watch counts these rows
+too, open and closed, apart from the rows of `main`'s own faults.** The
+eight to one, and the three conditions beside it, are how the landing
+session took the person's three words; the person may set another
+measure.
+
+| since | the pull request | what it loses | the lines | the row |
+| :--- | :--- | :--- | :--- | :--- |
+| 15 December | #1100 `ab25721`: the `mask` shorthand sets `mask-image` and `mask-repeat` | a `mask` of more layers than its `mask-image` has is written to the attribute as the two longhands, and a copy made from that text reads `mask` as empty | 2 lost beside 5,583 mended, of 16,487 | `1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written` |
 
 ## The gate
 

@@ -1362,6 +1362,18 @@ bool JsValue::has_property(const std::string& name) const {
 bool JsValue::delete_property(const std::string& name) {
     // A constructor's `prototype` cannot be deleted, whether it has been made yet or not.
     if (name == "prototype" && function_has_implicit_property(*this, name)) return false;
+    // A *primitive* string has characters that are not configurable, and no
+    // cell to hold them: `delete 'ab'[0]` under `'use strict'` is V8's
+    // "Cannot delete property '0' of [object String]" (Node v22.22.3). This
+    // engine answered `true` — the characters were refused for a *write* by
+    // `is_wrapped_string_index` below, but a primitive never reaches it,
+    // because there is no cell. `length` is not configurable either.
+    if (type == JsType::String) {
+        if (name == "length") return false;
+        size_t index = 0;
+        if (parse_array_index(name, index) && index < string_val.length()) return false;
+        return true;
+    }
     if (JsObject* cell = property_cell()) {
         if (cell->exotic) {
             bool result = true;
@@ -2129,42 +2141,110 @@ std::string set_refusal_object_name(const JsValue& value) {
         return source;
     }
     const JsObject* o = value.object_val.get();
-    if (o == nullptr) return "[object Object]";
-    // An error is described by its own toString, side-effect free: `Error: e`.
-    if (o->klass == ObjectClass::Error || o->klass == ObjectClass::DOMException) {
-        std::string message;
-        const auto it = o->properties.find("message");
-        if (it != o->properties.end() && !(it->flags & PropertyMap::Accessor) &&
-            !it->second.is_object_like() && it->second.type != JsType::Undefined) {
-            message = it->second.to_string();
+    if (o == nullptr) {
+        // A primitive has no cell, and V8 still names it by its wrapper's tag:
+        // `delete 'ab'[0]` says "[object String]" (Node v22.22.3, finding
+        // 1094). A number and a boolean are the same rule; `null` and
+        // `undefined` have no cell and no tag, and a sentence about one of
+        // them is not written by this engine.
+        // A primitive names itself by a tag in a `delete` sentence —
+        // `delete 'ab'[0]` is "of [object String]" — and the [[Set]] sentences
+        // that quote a primitive's text are worded separately, because V8's
+        // `kStrictReadOnlyProperty` writes "of string 'ab'" where this writes a
+        // tag. Both are measured (Node v22.22.3, finding 1094).
+        switch (value.type) {
+            case JsType::String: return "[object String]";
+            case JsType::Number: return "[object Number]";
+            case JsType::Boolean: return "[object Boolean]";
+            case JsType::Symbol: return "[object Symbol]";
+            default: return "[object Object]";
         }
-        // An error's name is not an own property: `new TypeError('x')` has
-        // none, and the name is the one its prototype carries. The seven
-        // builtin prototypes are indexed by kind, so the common case is a
-        // pointer comparison rather than a lookup — and no getter runs, which
-        // a sentence about a refusal must not do.
-        std::string name;
-        for (int kind = 0; kind < 7; ++kind) {
-            if (JsIntrinsics::get().error_protos[kind] == o->prototype) {
-                static const char* const kNames[7] = {"Error", "TypeError", "RangeError", "SyntaxError",
-                                                     "ReferenceError", "EvalError", "URIError"};
-                name = kNames[kind];
+    }
+    // An error is described by its own toString, side-effect free: `Error: e`.
+    // V8's `ErrorUtils::ToString` reads `name` and `message` with GetDataProperty
+    // and *up the prototype chain*, invoking no getter: a sentence written
+    // while a throw is in flight may not run page code. The chain matters more
+    // than it looks — `new TypeError('t')` has no own `name` at all, and
+    // `class E extends Error {}` has none either, so an own-property-only read
+    // answers "Error" for every kind but the plain one (finding 1094).
+    // V8's `ErrorUtils::ToString`, measured rather than guessed (Node
+    // v22.22.3, finding 1094). Five rules, and every one of them is a case
+    // Junco's `errors` page found wrong here:
+    //
+    //   1. `name` and `message` are read with `GetDataProperty`, up the
+    //      prototype chain, and **no getter runs** — a refusal is worded while
+    //      a throw is in flight, so page code may not be called.
+    //   2. An accessor is a *barrier*: V8 stops there rather than reading an
+    //      inherited data property behind it. `get name(){...}` alone leaves
+    //      the name empty, so the sentence is the message alone: "of m".
+    //   3. Only a string counts. `e.name = 7`, `= undefined`, `= null` and an
+    //      object contribute nothing — no value in this whole sentence is
+    //      converted.
+    //   4. An **empty** name contributes nothing, and then the message stands
+    //      alone; an empty message likewise. Both empty and the sentence ends
+    //      with "of " and nothing after it, which is V8's answer and not a
+    //      bug: `new Error("m")` with `name = ""` and `message = ""`.
+    //   5. "Error" is the name only when the chain has no `name` at all.
+    const bool is_error = o->klass == ObjectClass::Error || o->klass == ObjectClass::DOMException;
+    const JsObject* error_cell = is_error ? o : nullptr;
+    if (!is_error) {
+        // `Object.create(new Error('m'))` and `Object.create(Error.prototype)`
+        // are errors to `toString` because the chain reaches one.
+        // A chain reaches an error either through an error *object* or through
+        // one of the seven error prototypes, which this engine keeps as plain
+        // objects — so the intrinsic comparison is what finds them, and it also
+        // finds a subclass prototype such as a `class MyErr extends Error`'s.
+        int guard = 0;
+        for (const JsObject* p = o->prototype; p != nullptr && guard < 1000; p = p->prototype, ++guard) {
+            bool intrinsic = false;
+            for (int kind = 0; kind < 7 && !intrinsic; ++kind) {
+                intrinsic = JsIntrinsics::get().error_protos[kind] == p;
+            }
+            if (intrinsic || p->klass == ObjectClass::Error || p->klass == ObjectClass::DOMException) {
+                error_cell = p;
                 break;
             }
         }
-        // A `class E extends Error {}` keeps its own name on its class
-        // prototype; that one is a plain data property there.
-        if (name.empty()) {
-            const auto own_name = o->properties.find("name");
-            if (own_name != o->properties.end() && !(own_name->flags & PropertyMap::Accessor) &&
-                own_name->second.type == JsType::String) {
-                name = own_name->second.string_val.str();
+    }
+    if (error_cell != nullptr) {   // an error, or an object whose chain reaches one
+        struct Found {
+            bool seen = false;      ///< a property of this name is on the chain
+            bool barrier = false;   ///< an accessor is, and nothing after it counts
+            std::string text;       ///< the string a data property holds
+        };
+        const auto read = [](const JsObject* cell, const char* which) {
+            Found out;
+            int guard = 0;
+            for (const JsObject* p = cell; p != nullptr && guard < 1000; p = p->prototype, ++guard) {
+                const auto it = p->properties.find(which);
+                if (it == p->properties.end()) continue;
+                out.seen = true;
+                if (it->flags & PropertyMap::Accessor) {
+                    out.barrier = true;   // rule 2: a getter is not called, and not passed over
+                    return out;
+                }
+                if (it->second.type == JsType::String) out.text = it->second.string_val.str();
+                return out;
             }
+            return out;
+        };
+        // Read from the object the sentence is about, not from the error on its
+        // chain: `Object.create(new Error('parent'))` with `e.name = 'Mine'`
+        // says "Mine: parent", so the child's own properties win and the
+        // ancestor supplies only what the child does not have.
+        const Found name = read(o, "name");
+        const Found message = read(o, "message");
+        // Rules 3 and 5: an unknown `name` is "Error"; a `name` that is known
+        // but not a string is empty, and contributes nothing.
+        const std::string shown_name = !name.seen ? std::string("Error") : name.text;
+        const std::string shown_message = message.text;
+        if (shown_name.empty() && shown_message.empty()) {
+            // Rule 4's hard case: the sentence ends after "of ".
+            return name.seen || message.seen ? std::string() : std::string("Error");
         }
-        if (name.empty()) name = "Error";
-        if (name.empty()) return message;
-        if (message.empty()) return name;
-        return name + ": " + message;
+        if (shown_message.empty()) return shown_name;
+        if (shown_name.empty()) return shown_message;
+        return shown_name + ": " + shown_message;
     }
     // The `#<Ctor>` route: an own "toString" that still is
     // Object.prototype.toString, and a named function for `constructor`.
@@ -2253,6 +2333,28 @@ SetRefusal refusal_of(const JsValue& receiver, const std::string& name) {
         // A primitive or `null`: there is no chain, and V8 words the refusal
         // as `#<Object>` (a strict `undefined = 1`).
         out.named = JsValue();
+        if (receiver.type == JsType::String || receiver.type == JsType::Number ||
+            receiver.type == JsType::Boolean || receiver.type == JsType::Symbol) {
+            // V8's kCreateOnPrimitive, and the two halves of it are different
+            // sentences. A character or a `length` a primitive string already
+            // has stays "Cannot assign to read only property '0' of string
+            // 'ab'"; a name it does *not* have cannot be created on it at all,
+            // and is "Cannot create property 'x' on string 'ab'". Neither is
+            // `[object String]`: a primitive is named by its own text (Node
+            // v22.22.3, finding 1094 — Lander's `dl` had both wrong).
+            bool already_there = false;
+            if (receiver.type == JsType::String) {
+                if (name == "length") {
+                    already_there = true;
+                } else {
+                    size_t index = 0;
+                    already_there = parse_array_index(name, index) && index < receiver.string_val.length();
+                }
+            }
+            out.why = already_there ? JsValue::SetFailure::NotWritable
+                                    : JsValue::SetFailure::CreateOnPrimitive;
+            return out;
+        }
         out.why = JsValue::SetFailure::NotWritable;
         return out;
     }
@@ -2372,6 +2474,10 @@ std::string JsValue::set_refusal_text(const std::string& name, const std::string
     return set_failure_message(named, shown, refusal.why);
 }
 
+std::string JsValue::describe_for_refusal() const {
+    return set_refusal_object_name(*this);
+}
+
 std::string JsValue::set_failure_message(const JsValue& named, const std::string& name, SetFailure why) {
     switch (why) {
         case SetFailure::GetterOnly:
@@ -2382,6 +2488,13 @@ std::string JsValue::set_failure_message(const JsValue& named, const std::string
         case SetFailure::ReadOnlyLength:
             return "Cannot assign to read only property 'length' of " + set_refusal_type_name(named) + " '" +
                    set_refusal_object_name(named) + "'";
+        case SetFailure::CreateOnPrimitive:
+            // kCreateOnPrimitive: a primitive is named by its own text, not by
+            // a tag, and the value is quoted — `on string 'ab'`, `on number
+            // '5'`, `on symbol 'Symbol(s)'`. The name is quoted once, around
+            // the property, and once around the value.
+            return "Cannot create property '" + name + "' on " + set_refusal_type_name(named) + " '" +
+                   named.to_string() + "'";
         case SetFailure::NotExtensible:
             // kObjectNotExtensible. (V8 words it "Cannot define property" when
             // defining rather than setting — that is Object.defineProperty's
@@ -2395,6 +2508,14 @@ std::string JsValue::set_failure_message(const JsValue& named, const std::string
     // kStrictReadOnlyProperty: "of object '[object Array]'" for an array and
     // "of object '#<Map>'" for a Map are one sentence with the object named
     // differently, so the word after "of " is the type and the quoting is V8's.
+    // A *primitive* receiver is the exception: V8 writes "of string 'ab'",
+    // quoting the primitive's own text rather than a tag, because there is no
+    // wrapper in the sentence (Node v22.22.3, finding 1094).
+    if (named.type == JsType::String || named.type == JsType::Number ||
+        named.type == JsType::Boolean || named.type == JsType::Symbol) {
+        return "Cannot assign to read only property '" + name + "' of " + set_refusal_type_name(named) + " '" +
+               named.to_string() + "'";
+    }
     return "Cannot assign to read only property '" + name + "' of " + set_refusal_type_name(named) + " '" +
            set_refusal_object_name(named) + "'";
 }

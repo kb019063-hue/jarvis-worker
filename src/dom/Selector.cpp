@@ -201,8 +201,22 @@ struct SelectorParser {
         return true;
     }
 
-    bool parse_list(SelectorList& out, bool relative, char closing, bool allows_pseudo_element = false) {
-        if (++depth > 64) return false;
+    struct DepthGuard {
+        int& depth_ref;
+        explicit DepthGuard(int& d) : depth_ref(d) { ++depth_ref; }
+        ~DepthGuard() { --depth_ref; }
+    };
+
+    static bool any_pseudo_element(const Complex& complex) {
+        for (const auto& comp : complex.compounds) {
+            if (comp.has_pseudo_element) return true;
+        }
+        return false;
+    }
+
+    bool parse_list(SelectorList& out, bool relative, char closing, bool in_has = false) {
+        if (depth >= 64) return false;
+        DepthGuard guard(depth);
         out.m_relative = relative;
         // Every list of the selector — the rule's own and the argument of
         // an `:is()`, `:where()`, `:not()` or `:host()` — is marked when the
@@ -212,23 +226,15 @@ struct SelectorParser {
         if (namespaces && namespaces->has_default) out.m_parsed_under_default_namespace = true;
         for (;;) {
             Complex complex;
-            if (!parse_complex(complex, relative)) return false;
-            // A pseudo-element is featureless, and so cannot be matched by
-            // any other selector (Selectors 4 §3.6.1): `:not(::before)` and
-            // `:has(::before)` are not selectors (§4.3, §4.5). Selectors 4
-            // §4.2 says one is not valid within `:is()` either; Chromium 158
-            // and jsdom 31 both take `::before` and `::after` there and match
-            // nothing, and so does this. `::backdrop` is not one inside them:
-            // that is what Phase 776 decided and its suite holds, and this
-            // matcher leaves it alone.
-            const std::string& subject = complex.compounds.back().pseudo_element;
-            if (closing && !subject.empty() && (!allows_pseudo_element || subject == "backdrop")) return false;
+            if (!parse_complex(complex, relative, in_has)) return false;
+            // A pseudo-element is featureless, and so cannot be matched inside
+            // any functional pseudo-class (Selectors 4 §3.6.1, §4.2, §4.3, §4.5).
+            if (closing && any_pseudo_element(complex)) return false;
             out.m_selectors.push_back(std::move(complex));
             skip_space();
             if (peek() == ',') { ++pos; continue; }
             break;
         }
-        --depth;
         if (closing) {
             if (peek() != closing) return false;
             ++pos;
@@ -237,7 +243,103 @@ struct SelectorParser {
         return at_end();
     }
 
-    bool parse_complex(Complex& out, bool relative) {
+    // Reads one top-level comma-separated item of `:is(...)` / `:where(...)`
+    // up to `,` or the closing `)`, preserving balanced `()`, `[]`, `{}`
+    // blocks, strings, escapes, and comments. Returns false only on unclosed
+    // strings or unclosed brackets/parentheses (EOF before closing `)`).
+    bool split_forgiving_item(std::string& item_out, bool& has_comma) {
+        item_out.clear();
+        has_comma = false;
+        std::vector<char> stack;
+        while (!at_end()) {
+            const char c = peek();
+            if (c == '/' && peek(1) == '*') {
+                pos += 2;
+                while (!at_end() && !(peek() == '*' && peek(1) == '/')) ++pos;
+                if (!at_end()) pos += 2;
+                if (!item_out.empty() && is_name_char(item_out.back()) &&
+                    !at_end() && is_name_char(peek())) {
+                    item_out += "/**/";
+                }
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                const char quote = c;
+                item_out += text[pos++];
+                bool closed_str = false;
+                while (!at_end()) {
+                    const char sc = text[pos++];
+                    item_out += sc;
+                    if (sc == '\n') {
+                        closed_str = true;
+                        break;
+                    }
+                    if (sc == '\\') {
+                        if (at_end()) return false;
+                        item_out += text[pos++];
+                        continue;
+                    }
+                    if (sc == quote) {
+                        closed_str = true;
+                        break;
+                    }
+                }
+                if (!closed_str) return false;
+                continue;
+            }
+            if (c == '\\') {
+                if (pos + 1 >= text.size() || text[pos + 1] == '\n') {
+                    item_out += text[pos++];
+                    continue;
+                }
+                item_out += text[pos++];
+                item_out += text[pos++];
+                continue;
+            }
+            if (stack.empty() && c == ',') {
+                ++pos;
+                has_comma = true;
+                return true;
+            }
+            if (stack.empty() && c == ')') {
+                ++pos;
+                has_comma = false;
+                return true;
+            }
+            if (c == '(') stack.push_back(')');
+            else if (c == '[') stack.push_back(']');
+            else if (c == '{') stack.push_back('}');
+            else if (!stack.empty() && c == stack.back()) stack.pop_back();
+            item_out += text[pos++];
+        }
+        return false;
+    }
+
+    // Selectors 4 §4.2: `:is()` and `:where()` take a `<forgiving-selector-list>`,
+    // dropping any branch that is empty, invalid, or contains a pseudo-element
+    // while keeping the list itself valid (possibly empty, matching nothing).
+    bool parse_forgiving_list(SelectorList& out, bool in_has) {
+        if (depth >= 64) return false;
+        DepthGuard guard(depth);
+        out.m_relative = false;
+        if (namespaces && namespaces->has_default) out.m_parsed_under_default_namespace = true;
+        std::string item;
+        for (;;) {
+            bool has_comma = false;
+            if (!split_forgiving_item(item, has_comma)) return false;
+            SelectorParser sub{item};
+            sub.depth = depth;
+            sub.namespaces = namespaces;
+            Complex complex;
+            if (sub.parse_complex(complex, false, in_has) && sub.at_end() && !any_pseudo_element(complex)) {
+                out.m_selectors.push_back(std::move(complex));
+            }
+            if (!has_comma) break;
+        }
+        return true;
+    }
+
+    bool parse_complex(Complex& out, bool relative, bool in_has = false) {
         skip_space();
         if (relative && (peek() == '>' || peek() == '+' || peek() == '~')) {
             out.leading = text[pos++];
@@ -245,7 +347,7 @@ struct SelectorParser {
         }
         for (;;) {
             Compound compound;
-            if (!parse_compound(compound, relative)) return false;
+            if (!parse_compound(compound, in_has)) return false;
             const bool names_pseudo_element = !compound.pseudo_element.empty();
             out.compounds.push_back(std::move(compound));
             const bool space = skip_space();
@@ -306,7 +408,7 @@ struct SelectorParser {
         return true;
     }
 
-    bool parse_compound_parts(Compound& out, bool in_has) {
+    bool parse_compound_parts(Compound& out, bool in_has = false) {
         bool any = false;
         // A namespace before the type: `*|` for any and `|` for none. A
         // named prefix has to be declared by the sheet (`@namespace p
@@ -377,7 +479,9 @@ struct SelectorParser {
                 ++pos;
                 PseudoPart part;
                 std::string pseudo_element;
-                if (!parse_pseudo(part, &pseudo_element, in_has)) return false;
+                bool any_pseudo_el = false;
+                if (!parse_pseudo(part, &pseudo_element, &any_pseudo_el, in_has)) return false;
+                if (any_pseudo_el) out.has_pseudo_element = true;
                 if (!pseudo_element.empty()) {
                     // One per compound, and the last thing in it: what
                     // follows would be a part of an element the
@@ -446,7 +550,8 @@ struct SelectorParser {
     /// `::backdrop` (CSS Positioned Layout 4 §3.2) -- the three this matcher
     /// gives a cascade of their own. The others stay what they were -- valid
     /// to write, and nothing an element is.
-    bool parse_pseudo(PseudoPart& out, std::string* pseudo_element, bool in_has) {
+    bool parse_pseudo(PseudoPart& out, std::string* pseudo_element,
+                      bool* has_any_pseudo_element, bool in_has = false) {
         bool element = false;
         if (peek() == ':') { ++pos; element = true; }
         std::string name;
@@ -460,6 +565,7 @@ struct SelectorParser {
                                                  "placeholder", "marker", "backdrop", "file-selector-button",
                                                  "slotted", "part", "cue"};
             if (std::find(std::begin(known), std::end(known), name) == std::end(known)) return false;
+            if (has_any_pseudo_element) *has_any_pseudo_element = true;
             // CSS Positioned Layout 4 §3.2: `::backdrop`, the pseudo-element
             // of an element in the top layer. It has no argument, and neither
             // has `::before` or `::after` (CSS Pseudo-Elements 4 §4.1).
@@ -505,8 +611,12 @@ struct SelectorParser {
                 out.kind = entry.kind;
                 // `:before` and `:after` are the legacy spellings of the two
                 // generated pseudo-elements (Selectors 4 §3.6.1), as this
-                // engine's own style parser reads them.
-                if (pseudo_element && (name == "before" || name == "after")) *pseudo_element = name;
+                // engine's own style parser reads them; `:first-line` and
+                // `:first-letter` are also pseudo-elements.
+                if (name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
+                    if (has_any_pseudo_element) *has_any_pseudo_element = true;
+                    if (pseudo_element && (name == "before" || name == "after")) *pseudo_element = name;
+                }
                 return true;
             }
             return false;
@@ -522,27 +632,25 @@ struct SelectorParser {
                 (peek() | 0x20) == 'o' && (peek(1) | 0x20) == 'f' && is_space(peek(2))) {
                 pos += 2;
                 out.list = std::make_shared<SelectorList>();
-                return parse_list(*out.list, false, ')');
+                return parse_list(*out.list, false, ')', in_has);
             }
             if (peek() != ')') return false;
             ++pos;
             return true;
         }
         if (name == "not" || name == "is" || name == "where" || name == "matches" || name == "has") {
-            // A `:has()` inside a `:has()`'s argument is not a selector
-            // (Selectors 4): Chromium 158 answers `selector(:has(:has(a)))`
-            // false, and both references drop a style rule that names one.
-            // `in_has` is set only while a `:has()` argument is read, so
-            // `:has(a)` itself and `:not(:has(a))` stay selectors.
+            // A `:has()` inside the argument of a `:has()` is not a valid
+            // selector (Selectors 4): `:not()` fails the whole selector, while
+            // `:is()` and `:where()` drop only that branch.
             if (name == "has" && in_has) return false;
             out.kind = name == "not" ? Pseudo::Not : name == "has" ? Pseudo::Has : Pseudo::Is;
             out.no_specificity = name == "where";
             out.list = std::make_shared<SelectorList>();
-            // Phase 930: `::before` and `::after` are pseudo-elements here
-            // as `::backdrop` has been since Phase 776, so `:not(::before)`
-            // and `:has(::before)` are not selectors; `:is()` and `:where()`
-            // take them, as both references do, and match nothing with them.
-            return parse_list(*out.list, out.kind == Pseudo::Has, ')', out.kind == Pseudo::Is);
+            const bool nested_in_has = out.kind == Pseudo::Has || in_has;
+            if (name == "is" || name == "where") {
+                return parse_forgiving_list(*out.list, nested_in_has);
+            }
+            return parse_list(*out.list, out.kind == Pseudo::Has, ')', nested_in_has);
         }
         if (name == "lang") {
             // Selectors 4: `:lang( <language-range> )`. Phase 735: this used
@@ -563,7 +671,7 @@ struct SelectorParser {
             out.kind = Pseudo::Host;
             skip_space();
             Compound arg;
-            if (!parse_compound(arg)) return false;
+            if (!parse_compound(arg) || arg.has_pseudo_element) return false;
             skip_space();
             if (peek() != ')') return false;
             ++pos;
@@ -576,11 +684,39 @@ struct SelectorParser {
             out.list->m_selectors.push_back(std::move(held));
             return true;
         }
-        if (name == "dir" || name == "host-context" || name == "state") {
-            // `:host-context` needs a shadow tree this DOM does not
-            // build for matching, `:state` needs custom states, and `:dir()`
-            // is a direction question no oracle of this repository asks yet.
-            // They stay "never matches", honestly.
+        if (name == "host-context") {
+            // CSS Scoping 1 §3.2: `:host-context( <compound-selector> )` —
+            // the host question about the flat tree. The host itself and
+            // every flat ancestor answer it, crossing a shadow boundary
+            // upward (the watch's probe of 12 December: the nested host
+            // answers through the outer host's light chain, and the host
+            // itself answers its own class — Chromium 158 does not stop at
+            // the nearest shadow host, nor at the host's parent). The
+            // browser takes one compound here, as it does for `:host`: a
+            // list (`:host-context(.c,.d)`), a combinator
+            // (`:host-context(.outer .nomatch)`) and a `:has()`
+            // (`:host-context(:has(i))`) are no selectors, and the sheet
+            // keeps no rule of them (the watch's probes of 12 December).
+            out.kind = Pseudo::HostContext;
+            skip_space();
+            Compound arg;
+            if (!parse_compound(arg) || arg.has_pseudo_element) return false;
+            skip_space();
+            if (peek() != ')') return false;
+            ++pos;
+            for (const auto& part : arg.pseudos) {
+                if (part.kind == Pseudo::Has) return false;
+            }
+            out.list = std::make_shared<SelectorList>();
+            Complex held;
+            held.compounds.push_back(std::move(arg));
+            out.list->m_selectors.push_back(std::move(held));
+            return true;
+        }
+        if (name == "dir" || name == "state") {
+            // `:state` needs custom states, and `:dir()` is a direction
+            // question no oracle of this repository asks yet. They stay
+            // "never matches", honestly.
             out.kind = Pseudo::Never;
             --pos;
             return skip_balanced();
@@ -639,9 +775,259 @@ bool SelectorList::parse(std::string_view text, SelectorList& out, const Selecto
     return parser.parse_list(out, false, '\0') && !out.m_selectors.empty();
 }
 
-// Serialize just attribute value tokens. The original selector remains the
-// matcher input: other selector serialization is deliberately not attempted.
-std::string serialize_selector_attribute_values(std::string_view text) {
+namespace {
+
+std::size_t find_matching_paren(std::string_view text, std::size_t open_pos) {
+    if (open_pos >= text.size() || text[open_pos] != '(') return std::string_view::npos;
+    std::vector<char> stack;
+    stack.push_back(')');
+    for (std::size_t i = open_pos + 1; i < text.size();) {
+        const char c = text[i];
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            i = end == std::string_view::npos ? text.size() : end + 2;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            ++i;
+            while (i < text.size()) {
+                const char sc = text[i++];
+                if (sc == '\n') break;
+                if (sc == '\\') {
+                    if (i >= text.size()) return std::string_view::npos;
+                    ++i;
+                    continue;
+                }
+                if (sc == quote) break;
+            }
+            continue;
+        }
+        if (c == '\\') {
+            i = (i + 1 < text.size()) ? i + 2 : i + 1;
+            continue;
+        }
+        if (c == '(') stack.push_back(')');
+        else if (c == '[') stack.push_back(']');
+        else if (c == '{') stack.push_back('}');
+        else if (!stack.empty() && c == stack.back()) {
+            stack.pop_back();
+            if (stack.empty()) return i;
+        }
+        ++i;
+    }
+    return std::string_view::npos;
+}
+
+std::string canonicalize_complex_selector(std::string_view s) {
+    struct Frame {
+        bool selector_args{false};
+        bool is_has{false};
+        bool nth_before_of{false};
+        bool copy_verbatim{false};
+        bool at_item_start{true};
+        bool pending_space{false};
+    };
+    std::vector<Frame> frames;
+    frames.push_back(Frame{/*selector_args=*/true, /*is_has=*/false, /*nth_before_of=*/false,
+                           /*copy_verbatim=*/false, /*at_item_start=*/true, /*pending_space=*/false});
+    std::string out;
+    out.reserve(s.size());
+
+    auto flush_space = [&](Frame& f) {
+        if (f.pending_space && !f.at_item_start) out += ' ';
+        f.pending_space = false;
+    };
+
+    for (std::size_t i = 0; i < s.size();) {
+        Frame& cur = frames.back();
+        const char c = s[i];
+
+        if (c == '"' || c == '\'') {
+            if (!cur.copy_verbatim && !cur.nth_before_of) flush_space(cur);
+            cur.at_item_start = false;
+            const char quote = c;
+            out += s[i++];
+            while (i < s.size()) {
+                const char sc = s[i++];
+                out += sc;
+                if (sc == '\n') break;
+                if (sc == '\\') {
+                    if (i < s.size()) out += s[i++];
+                    continue;
+                }
+                if (sc == quote) break;
+            }
+            continue;
+        }
+        if (c == '\\') {
+            if (!cur.copy_verbatim && !cur.nth_before_of) flush_space(cur);
+            cur.at_item_start = false;
+            out += s[i++];
+            if (i < s.size()) out += s[i++];
+            continue;
+        }
+        if (c == '[') {
+            if (!cur.copy_verbatim && !cur.nth_before_of) flush_space(cur);
+            cur.at_item_start = false;
+            int br = 0;
+            while (i < s.size()) {
+                const char bc = s[i++];
+                out += bc;
+                if (bc == '"' || bc == '\'') {
+                    const char q = bc;
+                    while (i < s.size()) {
+                        const char sc = s[i++];
+                        out += sc;
+                        if (sc == '\n') break;
+                        if (sc == '\\') { if (i < s.size()) out += s[i++]; continue; }
+                        if (sc == q) break;
+                    }
+                    continue;
+                }
+                if (bc == '\\') { if (i < s.size()) out += s[i++]; continue; }
+                if (bc == '[') ++br;
+                else if (bc == ']' && --br == 0) break;
+            }
+            continue;
+        }
+
+        if (cur.copy_verbatim) {
+            if (c == '(') {
+                frames.push_back(Frame{false, false, false, true, true, false});
+            } else if (c == ')') {
+                frames.pop_back();
+            }
+            out += s[i++];
+            continue;
+        }
+
+        if (cur.nth_before_of) {
+            if (is_space(c)) {
+                while (i < s.size() && is_space(s[i])) ++i;
+                if (!cur.at_item_start && i + 2 < s.size() &&
+                    (s[i] | 0x20) == 'o' && (s[i + 1] | 0x20) == 'f' && is_space(s[i + 2])) {
+                    out += " of ";
+                    i += 2;
+                    while (i < s.size() && is_space(s[i])) ++i;
+                    cur.nth_before_of = false;
+                    cur.selector_args = true;
+                    cur.at_item_start = true;
+                    cur.pending_space = false;
+                }
+                continue;
+            }
+            if (c == ')') {
+                frames.pop_back();
+                out += s[i++];
+                continue;
+            }
+            if (c == '(') {
+                frames.push_back(Frame{false, false, false, true, true, false});
+            }
+            cur.at_item_start = false;
+            out += s[i++];
+            continue;
+        }
+
+        if (!cur.selector_args) {
+            if (is_space(c)) {
+                cur.pending_space = true;
+                while (i < s.size() && is_space(s[i])) ++i;
+                continue;
+            }
+            if (c == ')') {
+                frames.pop_back();
+                out += s[i++];
+                continue;
+            }
+            if (c == '(') {
+                frames.push_back(Frame{false, false, false, true, true, false});
+                out += s[i++];
+                continue;
+            }
+            flush_space(cur);
+            cur.at_item_start = false;
+            out += s[i++];
+            continue;
+        }
+
+        // cur.selector_args == true
+        if (is_space(c)) {
+            cur.pending_space = true;
+            while (i < s.size() && is_space(s[i])) ++i;
+            continue;
+        }
+        if (c == ',' && frames.size() > 1) {
+            cur.pending_space = false;
+            out += ", ";
+            cur.at_item_start = true;
+            ++i;
+            continue;
+        }
+        if (c == '>' || c == '+' || c == '~') {
+            if (!(cur.is_has && cur.at_item_start) && !cur.at_item_start) {
+                out += ' ';
+            }
+            out += c;
+            cur.pending_space = true;
+            cur.at_item_start = false;
+            ++i;
+            continue;
+        }
+        if (c == ')') {
+            if (frames.size() > 1) frames.pop_back();
+            out += s[i++];
+            continue;
+        }
+        if (c == ':') {
+            flush_space(cur);
+            cur.at_item_start = false;
+            if (i + 1 < s.size() && s[i + 1] == ':') {
+                out += "::";
+                i += 2;
+                continue;
+            }
+            SelectorParser p{s, i + 1};
+            std::string ident;
+            if (p.read_identifier(ident) && p.peek() == '(') {
+                const std::string lower = ascii_lower(ident);
+                out.append(s.substr(i, p.pos - i + 1));
+                i = p.pos + 1;
+                if (lower == "is" || lower == "where") {
+                    frames.push_back(Frame{false, false, false, true, true, false});
+                } else if (lower == "has") {
+                    frames.push_back(Frame{true, true, false, false, true, false});
+                } else if (lower == "not" || lower == "host" || lower == "host-context" || lower == "matches") {
+                    frames.push_back(Frame{true, false, false, false, true, false});
+                } else if (lower == "nth-child" || lower == "nth-last-child" ||
+                           lower == "nth-of-type" || lower == "nth-last-of-type") {
+                    frames.push_back(Frame{false, false, true, false, true, false});
+                } else {
+                    frames.push_back(Frame{false, false, false, false, true, false});
+                }
+                continue;
+            }
+            out += s[i++];
+            continue;
+        }
+        if (c == '(') {
+            flush_space(cur);
+            cur.at_item_start = false;
+            frames.push_back(Frame{false, false, false, true, true, false});
+            out += s[i++];
+            continue;
+        }
+        flush_space(cur);
+        cur.at_item_start = false;
+        out += s[i++];
+    }
+    return out;
+}
+
+std::string serialize_selector_text_impl(std::string_view text, const SelectorNamespaces* namespaces,
+                                         bool in_has, int ser_depth = 0) {
+    if (ser_depth >= 64) return std::string(text);
     std::string out;
     std::size_t copied = 0;
     for (std::size_t i = 0; i < text.size();) {
@@ -663,6 +1049,66 @@ std::string serialize_selector_attribute_values(std::string_view text) {
             if (!p.read_escape(ignored)) break;
             i = p.pos;
             continue;
+        }
+        if (text[i] == ':' && (i == 0 || text[i - 1] != ':') && i + 1 < text.size() && text[i + 1] != ':') {
+            SelectorParser p{text, i + 1};
+            p.namespaces = namespaces;
+            std::string ident;
+            if (p.read_identifier(ident) && p.peek() == '(') {
+                const std::string lower = ascii_lower(ident);
+                if (lower == "is" || lower == "where") {
+                    out.append(text.substr(copied, i - copied));
+                    out += ':';
+                    out += lower;
+                    out += '(';
+                    ++p.pos; // consume '('
+                    std::string item;
+                    std::string kept;
+                    bool ok = true;
+                    for (;;) {
+                        bool has_comma = false;
+                        if (!p.split_forgiving_item(item, has_comma)) {
+                            ok = false;
+                            break;
+                        }
+                        SelectorParser sub{item};
+                        sub.depth = ser_depth + 1;
+                        sub.namespaces = namespaces;
+                        Complex complex;
+                        if (sub.parse_complex(complex, false, in_has) && sub.at_end() &&
+                            !SelectorParser::any_pseudo_element(complex)) {
+                            std::string serialized =
+                                serialize_selector_text_impl(item, namespaces, in_has, ser_depth + 1);
+                            std::string canonical = canonicalize_complex_selector(serialized);
+                            if (!canonical.empty()) {
+                                if (!kept.empty()) kept += ", ";
+                                kept += canonical;
+                            }
+                        }
+                        if (!has_comma) break;
+                    }
+                    if (!ok) {
+                        return std::string(text);
+                    }
+                    out += kept;
+                    out += ')';
+                    copied = p.pos;
+                    i = copied;
+                    continue;
+                }
+                if (lower == "has") {
+                    const std::size_t close_pos = find_matching_paren(text, p.pos);
+                    if (close_pos != std::string_view::npos) {
+                        out.append(text.substr(copied, p.pos + 1 - copied));
+                        out += serialize_selector_text_impl(text.substr(p.pos + 1, close_pos - (p.pos + 1)),
+                                                            namespaces, true, ser_depth + 1);
+                        out += ')';
+                        copied = close_pos + 1;
+                        i = copied;
+                        continue;
+                    }
+                }
+            }
         }
         if (text[i] != '[') { ++i; continue; }
 
@@ -746,6 +1192,14 @@ std::string serialize_selector_attribute_values(std::string_view text) {
     return out;
 }
 
+} // namespace
+
+// Serialize attribute values and forgiving `:is()` / `:where()` selector lists.
+std::string serialize_selector_attribute_values(std::string_view text,
+                                              const SelectorNamespaces* namespaces) {
+    return serialize_selector_text_impl(text, namespaces, false);
+}
+
 // ---------------------------------------------------------------------------
 // Matching
 // ---------------------------------------------------------------------------
@@ -755,6 +1209,32 @@ namespace {
 const Element* parent_element(const Node& node) {
     auto parent = node.parent();
     return parent && parent->is_element() ? static_cast<const Element*>(parent.get()) : nullptr;
+}
+
+// The parent in the flat tree: over a shadow boundary upward, where the
+// parent node is a shadow root, to its host (CSS Scoping 1 §3.2's
+// `:host-context` walks the flat chain — the nested host of the watch's
+// probe answers through the outer host's light ancestors).
+const Element* flat_parent_element(const Node& node, std::shared_ptr<Node>& keep) {
+    keep = node.parent();
+    if (!keep) return nullptr;
+    if (const auto* shadow = dynamic_cast<const ShadowRoot*>(keep.get())) {
+        auto host = shadow->host();
+        if (!host) return nullptr;
+        keep = host;
+    }
+    return keep->is_element() ? static_cast<const Element*>(keep.get()) : nullptr;
+}
+
+// The `:host-context(S)` answer for the host `element`: S asked of the host
+// itself and of every flat ancestor, stopping at the document.
+bool host_context_list_matches(const SelectorList& list, const Element& element) {
+    if (list.matches(element)) return true;
+    std::shared_ptr<Node> keep;
+    for (const Element* at = flat_parent_element(element, keep); at; at = flat_parent_element(*at, keep)) {
+        if (list.matches(*at)) return true;
+    }
+    return false;
 }
 
 // The shadow host of the tree `element` belongs to: the host of the shadow
@@ -979,15 +1459,15 @@ struct SelectorMatcher {
         return SelectorList::host_question_compound(compound, element, names) == 2 && names;
     }
 
-    // Whether a `:host`-family part stands anywhere in the list or in an
-    // argument of any of its pseudo-classes. Only such a part asks the matcher
+    // Whether a `:host`-family part (`:host`, `:host-context`) stands anywhere in
+    // the list or in an argument of any of its pseudo-classes. Only such a part asks the matcher
     // about the host (`compound_answers_host`), so a list without one answers
     // the same with no host, and need not walk the element's tree for one.
     static bool list_may_name_host(const SelectorList& list) {
         for (const auto& complex : list.m_selectors) {
             for (const auto& compound : complex.compounds) {
                 for (const auto& pseudo : compound.pseudos) {
-                    if (pseudo.kind == Pseudo::Host) return true;
+                    if (pseudo.kind == Pseudo::Host || pseudo.kind == Pseudo::HostContext) return true;
                     if (pseudo.list && list_may_name_host(*pseudo.list)) return true;
                 }
             }
@@ -1024,8 +1504,12 @@ struct SelectorMatcher {
         if (crossed && &element == tree_host && index > 0) return false;
         if (index == 0) {
             if (!anchor) return true;
+            std::shared_ptr<Node> hold_anchor;
             switch (complex.leading) {
-                case '>': return parent_element(element) == anchor;
+                case '>': {
+                    std::shared_ptr<Node> hold;
+                    return flat_parent_element(element, hold) == anchor;
+                }
                 case '+': return previous_element(element) == anchor;
                 case '~':
                     for (const Element* e = previous_element(element); e; e = previous_element(*e)) {
@@ -1033,7 +1517,8 @@ struct SelectorMatcher {
                     }
                     return false;
                 default:
-                    for (const Element* e = parent_element(element); e; e = parent_element(*e)) {
+                    for (const Element* e = flat_parent_element(element, hold_anchor); e;
+                         e = flat_parent_element(*e, hold_anchor)) {
                         if (e == anchor) return true;
                     }
                     return false;
@@ -1117,7 +1602,12 @@ struct SelectorMatcher {
         }
         for (std::size_t i = 0; i < compound.pseudos.size(); ++i) {
             if (skip_pseudo_element && static_cast<int>(i) == compound.pseudo_element_index) continue;
-            if (!match_pseudo(compound.pseudos[i], element)) return false;
+            const bool beside_host_part = std::any_of(
+                compound.pseudos.begin(), compound.pseudos.end(),
+                [](const PseudoPart& p) {
+                    return p.kind == Pseudo::Host || p.kind == Pseudo::HostContext;
+                });
+            if (!match_pseudo(compound.pseudos[i], element, beside_host_part)) return false;
         }
         return true;
     }
@@ -1144,7 +1634,8 @@ struct SelectorMatcher {
         return from_end ? total - before + 1 : before;
     }
 
-    bool match_pseudo(const PseudoPart& part, const Element& element) const {
+    bool match_pseudo(const PseudoPart& part, const Element& element,
+                      bool beside_host_part = false) const {
         switch (part.kind) {
             case Pseudo::FirstChild: return position(element, false, false, nullptr) == 1;
             case Pseudo::LastChild: return position(element, true, false, nullptr) == 1;
@@ -1177,7 +1668,24 @@ struct SelectorMatcher {
                 }
                 return match_list(list, element);
             }
-            case Pseudo::Has: return match_has(*part.list, element);
+            case Pseudo::Has:
+                // A `:has()` on the tree host asks the shadow tree only
+                // where it stands bare beside a top-level `:host` or
+                // `:host-context` part of its compound (the watch's probe:
+                // the host's light children name nothing there). A `:has()`
+                // inside an `:is()`/`:where()`/`:not()`, or beside a host
+                // named through an `:is()` — any compound without a
+                // top-level host part of its own — is asked of the host's
+                // own light context like any other element's, where the
+                // tree's `.inner` is not (the landing watch's send-back:
+                // `:host:is(:has(.inner))` styles nothing and
+                // `:host:not(:has(.inner))` styles the host).
+                if (tree_host && &element == tree_host && beside_host_part) {
+                    const auto shadow = element.shadow_root();
+                    if (shadow && match_has(*part.list, element, shadow.get())) return true;
+                    return false;
+                }
+                return match_has(*part.list, element);
             case Pseudo::Empty:
                 for (const auto& child : element.children()) {
                     if (child->is_element()) return false;
@@ -1258,12 +1766,19 @@ struct SelectorMatcher {
                 // goes (CSS Scoping 1 §3.2).
                 if (!tree_host || &element != tree_host) return false;
                 return !part.list || part.list->matches(element);
+            case Pseudo::HostContext:
+                // The host question about the flat tree: only the tree host
+                // answers it, and the argument is asked of the host itself
+                // and of its flat ancestors (see the parser's note).
+                if (!tree_host || &element != tree_host) return false;
+                return part.list && host_context_list_matches(*part.list, element);
             case Pseudo::Never: return false;
         }
         return false;
     }
 
-    bool match_has(const SelectorList& list, const Element& element) const {
+    bool match_has(const SelectorList& list, const Element& element,
+                   const Node* subtree = nullptr) const {
         for (const auto& complex : list.m_selectors) {
             const std::size_t last = complex.compounds.size() - 1;
             bool found = false;
@@ -1282,6 +1797,14 @@ struct SelectorMatcher {
                 });
             };
             if (complex.leading == '+' || complex.leading == '~') {
+                if (subtree) {
+                    // The relative selector is asked of the shadow tree
+                    // only, and the host it anchors has no sibling inside
+                    // it: a sibling step names no candidate there (the
+                    // landing watch's send-back: `:host:has(+ .next)`
+                    // styles nothing where `.next` is a light sibling).
+                    continue;
+                }
                 std::shared_ptr<Node> keep;
                 bool after = false;
                 for (const auto& sibling : siblings_of(element, keep)) {
@@ -1289,6 +1812,13 @@ struct SelectorMatcher {
                     if (after) try_subtree(*sibling, true);
                     if (found) break;
                 }
+            } else if (subtree) {
+                // The candidates are another tree's elements — a host
+                // question's `:has()` is asked of the shadow tree whose
+                // host the compound names, never of the host's light
+                // children (the watch's probe: `:host:has(.inner)` styles,
+                // `:host:has(i)` with a light `i` styles nothing).
+                try_subtree(*subtree, false);
             } else {
                 try_subtree(element, false);
             }
@@ -1387,9 +1917,23 @@ bool list_names_host(const SelectorList& list) {
 int SelectorList::host_question_compound(const selector_detail::Compound& compound,
                                          const Element& element, bool& names) {
     if (!compound.pseudo_element.empty()) return 0;
-    if (!compound.any_type || compound.universal || !compound.ids.empty() ||
+    if (!compound.any_type || !compound.ids.empty() ||
         !compound.classes.empty() || !compound.attributes.empty()) {
         return 0;
+    }
+    // A universal type beside the host parts: the browser refuses it beside
+    // a bare `:host` family (`*:host`, `*:host(.c)`, `*:host:not(.z)` — the
+    // watch's seventh take) but lets it through beside a wrapper of one —
+    // `*:is(:host)`, `*:where(:host)` and `*:not(:not(:host))` style the
+    // host and cross, Chromium 158, where the wrapper's branches are judged
+    // as usual and a feature branch still refuses the compound
+    // (`*:host:not(.z)` through its `.z`). A real type refuses either way.
+    if (compound.universal) {
+        const bool has_wrapper = std::any_of(compound.pseudos.begin(), compound.pseudos.end(),
+                                             [](const PseudoPart& part) {
+                                                 return part.kind == Pseudo::Is || part.kind == Pseudo::Not;
+                                             });
+        if (!has_wrapper) return 0;
     }
     // The sheet's default namespace gates the compound (CSS Namespaces 1
     // §4, as the browser answers it): one written bare — type or no type —
@@ -1416,6 +1960,49 @@ int SelectorList::host_question_compound(const selector_detail::Compound& compou
             } else {
                 names = true;
             }
+        } else if (pseudo.kind == selector_detail::Pseudo::HostContext) {
+            // The argument is asked of the host itself and of its flat
+            // ancestors (the parser's note — Chromium 158 answers the host
+            // its own class and the nested host through the outer chain).
+            // The part is a question about the host either way, so a
+            // compound that names it crosses with it, and a `:not` of a
+            // host-context question answers through it as `:not(:host)`
+            // does.
+            if (!pseudo.list || !host_context_list_matches(*pseudo.list, element)) {
+                answer = 1;
+            }
+            names = true;
+        } else if (pseudo.kind == selector_detail::Pseudo::Has) {
+            // A `:has()` beside the host is a question about the tree whose
+            // host the compound names: the relative selector is asked with
+            // the host as its subject and the shadow tree's elements as the
+            // candidates it can name — `:host:has(.inner)` styles the host
+            // where `.inner` is of the tree, and `:host:has(i)` with a
+            // light child `i` styles nothing (the watch's probe). The part
+            // names no host by itself: a bare `:has()` is a tree rule's
+            // compound, and the host-rule path and the crossing still want
+            // a part that names the host.
+            // The shadow tree is asked only where the `:has()` stands bare
+            // beside a top-level `:host`/`:host-context` part of this
+            // compound; inside a wrapper — or beside a host named through
+            // one — the browser asks the host's own light context:
+            // `:host:not(:has(.inner))` styles the host while `.inner` is
+            // of the tree, and `:host:is(:has(.inner))` styles nothing (the
+            // landing watch's send-back).
+            const bool beside_host_part = std::any_of(
+                compound.pseudos.begin(), compound.pseudos.end(),
+                [](const PseudoPart& p) {
+                    return p.kind == Pseudo::Host || p.kind == Pseudo::HostContext;
+                });
+            bool yes = false;
+            if (pseudo.list) {
+                const auto shadow = element.shadow_root();
+                SelectorMatcher matcher{nullptr, &element};
+                yes = beside_host_part
+                          ? shadow && matcher.match_has(*pseudo.list, element, shadow.get())
+                          : matcher.match_has(*pseudo.list, element);
+            }
+            if (!yes) answer = 1;
         } else if (pseudo.kind == selector_detail::Pseudo::Is ||
                    pseudo.kind == selector_detail::Pseudo::Not) {
             if (!pseudo.list) return 0;
@@ -1431,6 +2018,15 @@ int SelectorList::host_question_compound(const selector_detail::Compound& compou
             if (branch == 0) return 0;
             const bool yes = pseudo.kind == selector_detail::Pseudo::Not ? branch == 1 : branch == 2;
             if (!yes) answer = 1;
+            else if (pseudo.kind == selector_detail::Pseudo::Not) {
+                // A `:not` that answers yes through a host question names the
+                // host by the question's own answer: `:not(:host(.x))` on
+                // the host is the host not being of `.x`, and the browser
+                // styles the host with it and crosses for it, where
+                // `:not(:host)` — the host IS a host, the not unsatisfied —
+                // styles nothing (the watch's probe, Chromium 158).
+                names = true;
+            }
         } else {
             return 0;
         }

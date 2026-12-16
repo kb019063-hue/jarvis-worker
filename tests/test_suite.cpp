@@ -14324,7 +14324,7 @@ TEST(percentage_lengths_resolve_against_containing_block) {
     // Table cells take percentage widths against the table's own width.
     auto table_root = build_doc(
         "<table style='width: 300px'><tr>"
-        "  <td id='quarter' style='width: 25%'>a</td><td>b</td><td>c</td><td>d</td>"
+        "  <td id='quarter' style='width: 25%; padding: 0'>a</td><td>b</td><td>c</td><td>d</td>"
         "</tr></table>");
     auto quarter = find_box_by_id(table_root, "quarter");
     assert(quarter);
@@ -16160,7 +16160,7 @@ TEST(table_border_collapse_and_spacing) {
 
     // border-spacing pushes the cells in from the table edge and apart.
     auto spaced_root = build_doc(
-        "<table id='pt' style='width: 220px; border-spacing: 10px 6px'>"
+        "<table id='pt' cellpadding='0' style='width: 220px; border-spacing: 10px 6px'>"
         "  <tr><td id='p'>P</td><td id='q'>Q</td></tr>"
         "  <tr><td id='r'>R</td><td id='s'>S</td></tr>"
         "</table>");
@@ -16178,7 +16178,7 @@ TEST(table_border_collapse_and_spacing) {
 
     // A collapsed table has no spacing at all.
     auto collapsed_spaced_root = build_doc(
-        "<table id='cst' style='width: 220px; border-collapse: collapse; border-spacing: 10px'>"
+        "<table id='cst' cellpadding='0' style='width: 220px; border-collapse: collapse; border-spacing: 10px'>"
         "  <tr><td id='cp'>P</td><td id='cq'>Q</td></tr>"
         "</table>");
     auto cst = find_box_by_id(collapsed_spaced_root, "cst");
@@ -30621,10 +30621,14 @@ TEST(arraybuffer_and_typed_arrays) {
     assert(text("class L extends Uint8Array {} var l = new L(2); "
                 "(l instanceof L) + '|' + (l instanceof Uint8Array) + '|' + l.length") == "true|true|2");
     // ---- the errors a browser throws ------------------------------------
-    assert(text("errName(function () { new Uint8Array(-1); })") == "TypeError");
-    assert(text("errName(function () { new Uint16Array(new ArrayBuffer(8), 1); })") == "TypeError");
-    assert(text("errName(function () { new Uint32Array(new ArrayBuffer(8), 0, 3); })") == "TypeError");
-    assert(text("errName(function () { new Uint16Array(new ArrayBuffer(7)); })") == "TypeError");
+    // §23.2.5.1 makes all four of these a RangeError — the length and the
+    // byteOffset are ? ToIndex, and the three bounds steps say "throw a
+    // RangeError" — and Node v22.22.3 answers RangeError to each (finding
+    // 1114). This suite asked for a TypeError until that phase.
+    assert(text("errName(function () { new Uint8Array(-1); })") == "RangeError");
+    assert(text("errName(function () { new Uint16Array(new ArrayBuffer(8), 1); })") == "RangeError");
+    assert(text("errName(function () { new Uint32Array(new ArrayBuffer(8), 0, 3); })") == "RangeError");
+    assert(text("errName(function () { new Uint16Array(new ArrayBuffer(7)); })") == "RangeError");
 }
 
 // ECMA-262 §25.3 (`DataView`) and §23.2.3 (the iterating half of

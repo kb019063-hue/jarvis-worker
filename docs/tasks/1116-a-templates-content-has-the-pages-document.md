@@ -33,8 +33,31 @@ no window (`createHTMLDocument`, `DOMParser`, `createDocument`): there
 the engine has the picture too (`draw_source_from` decodes a `data:` URL
 whatever the document), and `drawImage` with such an image was not asked.
 
-**Still open:** a template's content in a document of its own, without a
-window; an image of a document without a window that does not load, so
-that `drawImage` and `createPattern` need no guard of their own; and
-`complete`, which is never `true` here in a page that a script runs
-(the same page: 16 lines).
+**Done in Phase 1118** ([phase](../phases/1118-a-templates-content-has-its-own-document.md),
+[finding](../findings/1118-the-html-parser-never-gave-a-templates-content-its-document.md),
+suite `tests/suites/1118-a-templates-content-has-its-own-document.cpp`):
+every `<template>`'s `content` belongs to its owner's associated inert
+`template_document()` across HTML/XML/quirks/fragment parsing, nested
+`<template>`s (`template_document()` is idempotent and `"application/xml"`
+on non-HTML documents), `cloneNode`, `importNode`, and `adoptNode` (firing
+`adoptedCallback` in shadow+template-including tree order with each
+template subtree's `(old_tdoc, new_tdoc)`), and
+`load_image_and_animation_for_element` returns `nullptr` for any
+windowless document (`is_windowless()`) so `drawImage`, `OffscreenCanvas`,
+`createPattern` (#1108's `owner->has_window()` guard removed),
+`createImageBitmap`, and `LayoutTree` never treat a windowless `<img>` as
+loaded (`pld`: `main 41` -> `23`, `mended 18, LOST 0`).
+
+**Still open:** `complete`, which is never `true` here in a page that a
+script runs (`pld`: 16 lines; setting `src` synchronously leaves
+`complete === false` on that turn, as `tests/canvas/1108-lander-pla.js`
+`ATONCE` checks, and transitions to `true` asynchronously once loaded).
+
+Also still open, found by the landing session on the page that tried
+#1118 (`tp`, note 7712811321 in #1118; wrong on `main` before it and
+with it alike): `host.appendChild(template.content)` leaves the content
+itself belonging to the page (`template.content.ownerDocument`: the
+page here, the template document in Chromium 158). Inserting a fragment
+adopts its children and not the fragment (DOM, "insert"), so what is put
+into that template afterwards belongs to the page here and is no longer
+inert.

@@ -34,6 +34,40 @@ mended, zero LOST, and a 721-answer namespace neighbour with all answers equal.
 Unloaded SVG image sources now retain null, and foreign img/canvas names are
 rejected before authored conversion. Other members/raster sampling are unchanged.
 
+**Gradient factories in Phase 1117**
+([phase](../phases/1117-both-contexts-make-gradients.md),
+[finding](../findings/1117-gradient-factories-were-captured-instance-methods.md))
+moves createLinearGradient/createRadialGradient/createConicGradient to both
+branded context prototypes, with required finite-double conversion, radial
+range checks, relevant-realm return identity and bounded large-angle narrowing.
+The independent 929-answer page mends 502 with zero LOST; the original wider
+752-answer gradient page mends 248 with zero LOST. Actual PNGs mend 4800 pixels
+with zero LOST and unchanged instance-door controls. Renderer sampling and
+other interface members are not changed; full acceptance is in the phase.
+
+**Shared measurement in Phase 1127**
+([phase](../phases/1127-both-contexts-measure-text.md),
+[finding](../findings/1127-measure-text-kept-a-captured-context.md))
+moves `measureText` to both branded context prototypes, validates the actual
+receiver before required DOMString conversion, and returns snapshots in the
+receiver's relevant realm without retaining its context. The 151-reading
+browser trial mends 38 with zero LOST; all 634 historical metric answers
+(including 360 renderer numbers) are unchanged. Actual PNGs mend 12800 pixels
+with zero LOST. TextMetrics numbers/getters, text styles and renderer code are
+unchanged; other interface members remain open.
+
+**Shared dash snapshots in Phase 1139**
+([phase](../phases/1139-both-contexts-return-line-dashes.md),
+[finding](../findings/1139-the-dash-reader-kept-a-captured-context.md))
+moves `getLineDash` to both branded context prototypes, reads the actual native
+receiver and returns fresh independent ordinary arrays in its relevant realm.
+The 143-reading browser trial mends 46 with zero LOST; all 30 dash state
+readings and four historical neighbour pages are unchanged. Actual PNGs mend
+12800 pixels with zero LOST, retaining native dashed-stroke controls. Setter
+sequence conversion, finite-overflow admission (the native setter ignores
+`[1e40,2]`, unlike Chromium's clamp), offsets and other members including
+missing offscreen `reset` remain open; no renderer/state/setter code changes.
+
 **Still open:** all other context/canvas/Path2D/worker/broadcast/shared-worker
 interface members, unsupported pattern source kinds (including video/loaded SVG image),
 general pattern-taint handling, singular/noninvertible and non-repeating sampling

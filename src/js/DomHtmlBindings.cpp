@@ -2907,28 +2907,23 @@ void install_draw_image(Realm& r, JsValue context_object,
 
     context_object.set_property("drawImage", make_function(r, "drawImage", 3, [get_ctx](Realm& realm, Args args) {
         require_args(args, 3, "CanvasRenderingContext2D.drawImage");
+        const std::size_t n = args.size();
+        if (n != 3 && n != 5 && n < 9) {
+            js_throw_type_error(
+                "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': Overload resolution failed.");
+        }
         DrawSource source;
-        switch (draw_source_from(args[0], source)) {
-        case DrawSourceKind::NotASource:
+        const DrawSourceKind kind = draw_source_from(args[0], source);
+        if (kind == DrawSourceKind::NotASource) {
             js_throw_type_error(
                 "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': the provided value is not "
                 "an image source this engine can read.");
-        case DrawSourceKind::Unusable:
-            // §4.12.5.1: a fetch that failed, bytes that do not decode, an
-            // element with no `src`, a closed bitmap — the call returns
-            // without drawing anything, and without the origin-clean step,
-            // because the step is about pixels that were drawn and none were.
-            return undefined();
-        case DrawSourceKind::Ready:
-            break;
         }
-        // §4.12.5.1 step: a source that is not origin-clean clears the flag.
-        if (!source.origin_clean) get_ctx()->set_origin_clean(false);
 
-        // 3, 5 and 9 argument forms. The 9-argument form takes a source
-        // rectangle first; only the forms this engine draws are accepted.
+        // 3, 5 and 9 argument forms. Numeric arguments convert in Web IDL
+        // order before the §4.12.5.1 usability return.
+        double sx = 0, sy = 0, sw = 0, sh = 0;
         double dx = 0, dy = 0, dw = 0, dh = 0;
-        const std::size_t n = args.size();
         if (n == 3) {
             dx = to_double(args[1]);
             dy = to_double(args[2]);
@@ -2937,16 +2932,28 @@ void install_draw_image(Realm& r, JsValue context_object,
             dy = to_double(args[2]);
             dw = to_double(args[3]);
             dh = to_double(args[4]);
-        } else if (n == 9) {
-            // Source rectangle, cropped out of the pixels before drawing.
-            const double sx = to_double(args[1]);
-            const double sy = to_double(args[2]);
-            const double sw = to_double(args[3]);
-            const double sh = to_double(args[4]);
+        } else {
+            sx = to_double(args[1]);
+            sy = to_double(args[2]);
+            sw = to_double(args[3]);
+            sh = to_double(args[4]);
             dx = to_double(args[5]);
             dy = to_double(args[6]);
             dw = to_double(args[7]);
             dh = to_double(args[8]);
+        }
+        if (kind == DrawSourceKind::Unusable) {
+            // §4.12.5.1: a fetch that failed, bytes that do not decode, an
+            // element with no `src` or in a windowless document, a closed
+            // bitmap — the call returns without drawing anything, and without
+            // the origin-clean step, because no pixels were drawn.
+            return undefined();
+        }
+        // §4.12.5.1 step: a source that is not origin-clean clears the flag.
+        if (!source.origin_clean) get_ctx()->set_origin_clean(false);
+
+        if (n >= 9) {
+            // Source rectangle, cropped out of the pixels before drawing.
             const int ix = static_cast<int>(std::lround(sx));
             const int iy = static_cast<int>(std::lround(sy));
             const int iw = static_cast<int>(std::lround(sw));
@@ -2963,9 +2970,6 @@ void install_draw_image(Realm& r, JsValue context_object,
                 }
             }
             source.pixels = std::move(cropped);
-        } else {
-            js_throw_type_error(
-                "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': 3, 5 or 9 arguments required.");
         }
         get_ctx()->draw_image(source.pixels, static_cast<float>(dx), static_cast<float>(dy),
                               static_cast<float>(dw), static_cast<float>(dh));
@@ -4579,26 +4583,48 @@ void setup_canvas_gradient(Iface& I) {
     });
 }
 
-void install_canvas_gradient_factories(Realm& realm, JsValue object) {
-    static constexpr std::pair<const char*, int> factories[] = {
-        {"createLinearGradient", 4}, {"createRadialGradient", 6}, {"createConicGradient", 3}
-    };
-    for (const auto& [name, length] : factories) {
-        JsValue original = object.get_property(name);
-        JsValue factory = make_function(realm, name, length, [](Realm& r, Args args) {
-            // Keep factory argument conversion, native geometry and sampling
-            // exactly as before. Upgrade the returned object in place, retaining
-            // the payload recognised by fillStyle/strokeStyle and save/restore.
-            JsValue gradient = litebird::js_call(JsValue::current_captured()[0],
-                                                JsValue::current_this(), args);
-            gradient.property_cell()->properties.erase("addColorStop");
-            gradient.property_cell()->prototype = r.proto("CanvasGradient");
-            gradient.property_cell()->exotic = std::make_shared<CanvasGradientState>();
-            return gradient;
-        });
-        factory.set_payload_captured({original});
-        object.set_property(name, factory);
+// The context owns no factory closure. These operations use the actual
+// branded receiver, including borrowed methods.
+JsValue canvas_create_gradient(Realm& realm, Args args, const char* owner_slot,
+                               const char* interface_name, const char* name,
+                               int count) {
+    const JsValue receiver = JsValue::current_this();
+    auto context = receiver.canvas_context();
+    if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+    require_args(args, count, name);
+    std::array<double, 6> values{};
+    // WebIDL double conversion is left-to-right and rejects non-finites at
+    // each argument, before any later conversion or radial range check.
+    for (int i = 0; i < count; ++i) values[i] = to_finite_double(args[i], name);
+    if (count == 6 && (values[2] < 0 || values[5] < 0))
+        throw_dom(realm, "IndexSizeError", "The radius provided is negative.");
+    std::shared_ptr<CanvasGradient> gradient;
+    if (count == 4) {
+        gradient = context->create_linear_gradient(static_cast<float>(values[0]),
+            static_cast<float>(values[1]), static_cast<float>(values[2]), static_cast<float>(values[3]));
+    } else if (count == 6) {
+        gradient = context->create_radial_gradient(static_cast<float>(values[0]),
+            static_cast<float>(values[1]), static_cast<float>(values[2]),
+            static_cast<float>(values[3]), static_cast<float>(values[4]), static_cast<float>(values[5]));
+    } else {
+        // A finite IDL double may overflow float storage. Reduce large angles
+        // before narrowing: handing infinity (or a float whose ULP exceeds a
+        // turn) to the existing turn-subtraction sampler would never finish.
+        // Ordinary angles retain their previous native representation.
+        constexpr double tau = 6.28318530717958647692;
+        const double angle = std::abs(values[0]) > 1e6 ? std::fmod(values[0], tau) : values[0];
+        gradient = context->create_conic_gradient(static_cast<float>(angle),
+            static_cast<float>(values[1]), static_cast<float>(values[2]));
     }
+    JsValue object = realm.make("CanvasGradient", std::make_shared<CanvasGradientState>());
+    // HTML creates the paint in the context's relevant realm, not the realm
+    // of a borrowed operation. This traced intrinsic prototype survives an
+    // authored prototype change or a removed/navigated frame without retaining
+    // the native Realm or its Window.
+    if (const JsValue* prototype = slot(receiver, "canvasGradientPrototype"))
+        object.property_cell()->prototype = prototype->property_cell();
+    object.set_canvas_gradient_value(gradient);
+    return object;
 }
 
 // TextMetrics is an independent numeric snapshot, not an owner/context edge.
@@ -4634,17 +4660,22 @@ void setup_text_metrics(Iface& I) {
     }
 }
 
-void install_canvas_text_metrics(Realm& realm, JsValue object,
-                                 const std::shared_ptr<CanvasRenderingContext2D>& context) {
-    object.set_property("measureText", make_function(realm, "measureText", 1,
-        [context](Realm& r, Args args) {
-            require_args(args, 1, "CanvasRenderingContext2D.measureText");
-            auto state = std::make_shared<TextMetricsState>();
-            // DOMString uses ECMAScript ToString: in particular, a Symbol is
-            // not converted to its descriptive spelling and instead throws.
-            state->values = context->measure_text(to_str(args[0]));
-            return r.make("TextMetrics", state);
-        }));
+JsValue canvas_measure_text(Realm& realm, Args args, const char* owner_slot,
+                            const char* interface_name) {
+    const JsValue receiver = JsValue::current_this();
+    auto context = receiver.canvas_context();
+    if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+    require_args(args, 1, "CanvasRenderingContext2D.measureText");
+    auto state = std::make_shared<TextMetricsState>();
+    // DOMString conversion runs only after the receiver and arity checks,
+    // and before measurement, so authored conversion may change text state.
+    state->values = context->measure_text(to_str(args[0]));
+    JsValue object = realm.make("TextMetrics", state);
+    // Like gradients, the snapshot belongs to the receiver's relevant realm,
+    // even when the operation was borrowed or the context's prototype changed.
+    if (const JsValue* prototype = slot(receiver, "textMetricsPrototype"))
+        object.property_cell()->prototype = prototype->property_cell();
+    return object;
 }
 
 // Defined after the offscreen state, so source recognition can use its native
@@ -4666,15 +4697,49 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
+    I.method("getLineDash", 0, [owner_slot, interface_name](Realm&, Args) {
+        const JsValue receiver = JsValue::current_this();
+        auto context = receiver.canvas_context();
+        if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+        const auto& dashes = context->get_line_dash();
+        std::vector<JsValue> values;
+        values.reserve(dashes.size());
+        for (float dash : dashes) values.push_back(num(dash));
+        JsValue result = JsValue::make_array(values);
+        // Canvas returns the ordinary array in the context's relevant realm,
+        // including when the operation is borrowed from another realm.
+        if (const JsValue* prototype = slot(receiver, "lineDashArrayPrototype"))
+            result.property_cell()->prototype = prototype->property_cell();
+        return result;
+    });
+    I.method("measureText", 1, [owner_slot, interface_name](Realm& r, Args args) {
+        return canvas_measure_text(r, args, owner_slot, interface_name);
+    });
     I.method("createPattern", 2, [owner_slot, interface_name](Realm& r, Args args) {
         return canvas_create_pattern(r, args, owner_slot, interface_name);
     });
+    for (const auto& [name, length] : {std::pair{"createLinearGradient", 4},
+                                     std::pair{"createRadialGradient", 6},
+                                     std::pair{"createConicGradient", 3}}) {
+        I.method(name, length, [owner_slot, interface_name, name, length](Realm& r, Args args) {
+            return canvas_create_gradient(r, args, owner_slot, interface_name, name, length);
+        });
+    }
 }
 
 void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& canvas, bool offscreen) {
     js_set_prototype(context.property_cell(), realm.proto(offscreen ?
         "OffscreenCanvasRenderingContext2D" : "CanvasRenderingContext2D"));
     set_slot(context, offscreen ? "offscreen2dCanvas" : "html2dCanvas", canvas);
+    set_slot(context, "canvasGradientPrototype", realm.ctor("CanvasGradient").get_property("prototype"));
+    set_slot(context, "textMetricsPrototype", realm.ctor("TextMetrics").get_property("prototype"));
+    JsIntrinsics& intrinsics = realm.intrinsics ? *realm.intrinsics : JsIntrinsics::get();
+    set_slot(context, "lineDashArrayPrototype", JsValue::make_object(intrinsics.array_proto));
+    // The renderer's standalone JS bridge still supplies its legacy methods;
+    // DOM contexts expose only the realm's shared operations, never those
+    // captured-owner closures. Do not disturb other legacy context members.
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash"})
+        context.property_cell()->properties.erase(name);
 }
 
 void setup_canvas(Iface& I) {
@@ -4721,8 +4786,6 @@ void setup_canvas(Iface& I) {
                 backing->set_owner_element(el.shared_from_this());
                 JsValue object = backing->to_js_value(backing);
                 associate_canvas_2d(r, object, wrapper, false);
-                install_canvas_text_metrics(r, object, backing);
-                install_canvas_gradient_factories(r, object);
                 // ImageData needs a realm, so the three methods that speak it are
                 // added here rather than in Canvas2D.cpp.
                 install_image_data_methods(r, object, backing);
@@ -4935,13 +4998,7 @@ JsValue canvas_create_pattern(Realm& r, Args args, const char* owner_slot,
         }
         if (bitmap && bitmap->closed)
             throw_dom(r, "InvalidStateError", "createPattern: the source bitmap is detached.");
-        // Images in documents without a browsing context cannot load. The
-        // shared draw helper may decode their data URL anyway; do not turn
-        // those bytes into a usable pattern. Check after authored conversion
-        // (which can adopt the image), and still validate repetition below.
-        auto owner = image ? element->owner_document() : nullptr;
-        if (!image || !owner || owner->has_window())
-            kind = draw_source_from(source_value, source);
+        kind = draw_source_from(source_value, source);
         if (canvas && kind != DrawSourceKind::Ready)
             throw_dom(r, "InvalidStateError", "createPattern: the source canvas has no bitmap.");
     }
@@ -5015,8 +5072,6 @@ void setup_offscreen_canvas(Iface& I) {
             if (type == "2d") {
                 JsValue object = st.context->to_js_value(st.context);
                 associate_canvas_2d(r, object, JsValue::current_this(), true);
-                install_canvas_text_metrics(r, object, st.context);
-                install_canvas_gradient_factories(r, object);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
                 install_offscreen_canvas_save_restore(r, object);

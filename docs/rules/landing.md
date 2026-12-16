@@ -494,6 +494,7 @@ measure.
 | since | the pull request | what it loses | the lines | the row |
 | :--- | :--- | :--- | :--- | :--- |
 | 15 December | #1100 `ab25721`: the `mask` shorthand sets `mask-image` and `mask-repeat` | a `mask` of more layers than its `mask-image` has is written to the attribute as the two longhands, and a copy made from that text reads `mask` as empty | 2 lost beside 5,583 mended, of 16,487 | `1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written` |
+| 16 December | #1000 `253661e`: a computed `background` composes all of its longhands | the computed `background-position` of several layers is out of order where a layer names no position, so the one entry left after `background-image: none` is a later layer's; and a `background` of one layer with a later list in `background-position` or `background-repeat` is written as longhands and reads back empty | 20 lost beside 6,522 mended, of 22,054 | `1155-a-layered-backgrounds-computed-position-is-out-of-order` |
 
 ## The gate
 

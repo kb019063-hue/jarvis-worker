@@ -1018,3 +1018,5 @@ was when the last watch ended.
 | | | | |
 | **White space alone that `white-space: pre` keeps is a flex or grid item** ([task](docs/tasks/1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item.md)) | | | |
 | | | | |
+| **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
+| | | | |

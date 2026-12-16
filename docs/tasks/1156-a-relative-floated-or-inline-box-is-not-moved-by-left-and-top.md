@@ -1,0 +1,43 @@
+# A `position: relative` floated box or inline box is not moved by `left` and `top`
+
+Found by Whimbrel on 16 December 2026 while measuring Phase 1156 (an
+absolutely positioned box keeps its float; pull request 1156), on a page of
+its own making. `main` at `97d3ec4` and that pull request's head answer
+alike, so it is older than both.
+
+CSS 2.1 §9.4.3: a relatively positioned box is laid out where the flow puts
+it and is then moved by `left`/`right` and `top`/`bottom`. The engine moves
+a block-level box that way, and does not move a floated box or an inline
+box. In Chromium 158, each case in a 400×80 box at the origin of its own
+coordinates, `font: 16px/20px monospace`:
+
+| the box | Chromium 158: its left, top | here |
+| :--- | :--- | :--- |
+| `<div style="position:relative;left:300px;top:40px;width:40px;height:30px">` | 300, 40 | 300, 40 |
+| `<span style="position:relative;float:left;left:300px;top:40px;width:40px;height:30px">` | 300, 40 | 0, 0 |
+| `<span style="position:relative;left:300px;top:40px">rel</span>` | 300, 40 | 0, 0 |
+
+`--dump-layout` has the floated box at `x=0 y=80` in a host that is at y=80,
+and the inline box at `x=0 y=240` in a host that is at y=240: the layout
+does not move either. The word beside the float stays at 40 in both, as the
+browser has it.
+
+**Still open:** both: the floated box and the inline box.
+
+## Files
+
+`src/layout/LayoutBox.cpp`: the places that add the relative offset (the
+block child's, the flex item's, the grid item's and one more, lines 1410,
+2078, 2258 and 2842 on `main` at `97d3ec4`) and `layout_float`, which has
+none.
+
+## Described in
+
+`docs/phases/1156-an-absolutely-positioned-box-has-no-float.md`, "What is
+still open".
+
+## Note
+
+Found on the probe page of Phase 1156. That phase's suite asserts the
+computed `float` of a `position: relative` box (`left`), and nothing of its
+place.

@@ -1,4 +1,4 @@
-# Finding 1143: CSSOM and layout used different sheets (draft)
+# Finding 1143: CSSOM and layout used different sheets
 
 The script-facing CSSOM and layout resolver read different models. CSSOM
 writes call `touch_sheet` in `src/js/DomStyleBindings.cpp`, advancing a style
@@ -22,12 +22,12 @@ not compare its generation, and the record did not reflect disabled or media.
 The document records adopted generations on layout and reflows on a change;
 the serialized record includes enabled and media state.
 
-Verification and seven independent Chromium comparisons are in Phase 1143:
-189 readings, 66 mended, 0 lost on main `97d3ec46`. Unit, conformance, WPT
+Verification and eight independent Chromium comparisons are in Phase 1143:
+202 readings, 71 mended, 0 lost on main `97d3ec46`. Unit, conformance, WPT
 and differential results are recorded there as well. Linked-sheet CSSOM and
 imported-sheet object loading remain outside this finding's scope.
 
-**Blocking regression:** Correctly replacing the sheet object exposes the
-realm-wide CSSOM object caches, which keep the old sheets rooted after their
-source is replaced. Phase 1143 gives a reproducible 50,000-replacement memory
-measurement. This draft is not ready to land.
+Source replacement must make a new sheet, without keeping every old sheet
+forever. Element-owned CSSOM wrappers now form a collectible graph that keeps
+identities and expandos alive while any of its members remain reachable.
+Phase 1143 records the forced-GC tests and memory measurements.

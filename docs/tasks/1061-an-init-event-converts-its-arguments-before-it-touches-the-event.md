@@ -26,8 +26,10 @@ leave the event exactly as it was in every one of those cases.
   function in `src/js/DomBindings.cpp` used by every method in the file;
   changing it moves every suite that quotes one, so it is a task of its own.
 - `KeyboardEvent.prototype.initKeyboardEvent` and `layerX`/`layerY` on
-  `MouseEvent.prototype`: open as Phase 1050 left them, and the same page
-  measures them.
+  `MouseEvent.prototype`: taken up by [Phase 1074](../phases/1074-an-init-event-keeps-its-event-on-a-refused-argument.md)
+  and [finding 1074](../findings/1074-an-init-event-keeps-its-event-on-a-refused-argument.md),
+  which lists what remains open of them (sticky boxes, scrolled views,
+  rotate and scale transforms, `DragEvent`, the BigInt literal).
 
 ## Files
 
@@ -38,5 +40,8 @@ leave the event exactly as it was in every one of those cases.
 
 [Phase 1061](../phases/1061-every-argument-is-converted-before-the-event-is-touched.md),
 [finding 1061](../findings/1061-the-throw-came-after-the-set.md).
+Phase 1074 ([phase](../phases/1074-an-init-event-keeps-its-event-on-a-refused-argument.md),
+[finding](../findings/1074-an-init-event-keeps-its-event-on-a-refused-argument.md)) took up
+`initKeyboardEvent` and `layerX`/`layerY`.
 Web IDL §3.2 (the conversions that run before an operation's body), HTML
 §10.2.8 (`initMessageEvent`), UI Events §3.5 (`initUIEvent`, `initMouseEvent`).

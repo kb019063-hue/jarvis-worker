@@ -998,12 +998,6 @@ was when the last watch ended.
 | | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |
-| ~~**A table row with no cell takes the border spacing above and below it**~~ **Done in Phase 1126** ([phase](docs/phases/1126-a-table-row-with-no-cell-takes-no-border-spacing.md), [finding](docs/findings/1126-a-row-with-no-cell-still-stepped-y-cursor-by-border-spacing.md)) ([task](docs/tasks/1124-a-table-row-with-no-cell-takes-the-border-spacing.md)) | | | |
-| | | | |
-| ~~**A `mask-image` that is no image is kept as it was written**~~ **Done in Phase 1136** ([phase](docs/phases/1136-a-mask-image-that-is-no-image-is-refused.md), [finding](docs/findings/1136-a-mask-image-that-is-no-image-is-refused.md)) ([task](docs/tasks/1125-a-mask-image-that-is-no-image-is-kept.md)) | | | |
-| | | | |
-| ~~**`-webkit-mask` is not known as the other name of `mask`**~~ **Done in Phase 1134** ([phase](docs/phases/1134-webkit-mask-is-the-other-name-of-mask.md), [finding](docs/findings/1134-an-alias-is-the-property-it-names.md)) ([task](docs/tasks/1125-webkit-mask-is-not-known-as-masks-other-name.md)) | | | |
-| | | | |
 | **A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty** ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
 | | | | |
 | **A sheet that a script changes is not laid out again** ([task](docs/tasks/1140-a-sheet-that-a-script-changes-is-not-laid-out-again.md)) | | | |

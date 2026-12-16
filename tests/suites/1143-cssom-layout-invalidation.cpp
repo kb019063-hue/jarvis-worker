@@ -40,6 +40,14 @@ TEST(stylesheet_cssom_writes_reflow_the_document) {
         eq('fresh sheet insertion',a.offsetWidth,83); style.firstChild.data=style.firstChild.data;
         eq('same character data resets sheet',a.offsetWidth,81);
         eq('character data creates new sheet',fresh===style.sheet,false);
+        var round=style.sheet; round.insertRule('.a{width:84px}',round.cssRules.length);
+        var original=style.textContent; style.textContent=original;
+        eq('same text keeps sheet',style.sheet===round,true); eq('same text keeps CSSOM edits',a.offsetWidth,84);
+        style.textContent='.a{width:85px}'; style.textContent=original;
+        eq('source round trip resets',a.offsetWidth,81); eq('source round trip new sheet',style.sheet===round,false);
+        var again=style.sheet; again.insertRule('.a{width:86px}',again.cssRules.length);
+        var extra=document.createTextNode(' '); style.appendChild(extra); style.removeChild(extra);
+        eq('child round trip resets',a.offsetWidth,81); eq('child round trip new sheet',style.sheet===again,false);
         var adopted=new CSSStyleSheet(); adopted.replaceSync('.a{width:91px}');
         document.adoptedStyleSheets=[adopted]; eq('adopted',a.offsetWidth,91);
         adopted.disabled=true; eq('adopted disabled',a.offsetWidth,81);

@@ -75,6 +75,8 @@ public:
     uint64_t sheet_connection_epoch() const { return m_rare ? m_rare->sheet_connection_epoch : 0; }
     void watch_sheet_connection() { (void)rare(); }
     void invalidate_sheet_identity() { if (m_rare) ++m_rare->sheet_connection_epoch; }
+    bool sheet_children_suppressed() const { return m_rare && m_rare->suppress_sheet_children; }
+    void suppress_sheet_children(bool value) { if (m_rare) m_rare->suppress_sheet_children = value; }
     /// Replaces the name as given. The constructors lower-case an HTML name,
     /// which is what markup means; `createElementNS` keeps the case, and an
     /// HTML element named "DIV" is not a div.
@@ -478,6 +480,7 @@ public:
     /// 800,000 elements should not pay for three empty strings each.
     struct Rare {
         uint64_t sheet_connection_epoch{0};
+        bool suppress_sheet_children{false};
         std::string is_value;
         std::string prefix;
         std::string other_namespace;

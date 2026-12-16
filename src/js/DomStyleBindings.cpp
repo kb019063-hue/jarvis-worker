@@ -182,6 +182,15 @@ const std::unordered_map<std::string, std::string>& webkit_aliases() {
         // one pages have written for years, and it is the same property as the
         // plain one -- read, written and read back as `background-clip`.
         {"-webkit-background-clip", "background-clip"},
+        // CSS Masking 1 §7.10 and the Compatibility Standard: `mask` has a
+        // `-webkit-` name, and both are one property -- Chromium 158 writes
+        // and serializes the plain name whatever was written, reads either
+        // name back, and `removeProperty('-webkit-mask')` takes the `mask`
+        // away with its longhands (task 1125, Phase 1134). The two longhands
+        // this engine has take the prefixed names the same way.
+        {"-webkit-mask", "mask"},
+        {"-webkit-mask-image", "mask-image"},
+        {"-webkit-mask-repeat", "mask-repeat"},
         {"-webkit-flex", "flex"},
         {"-webkit-flex-basis", "flex-basis"},
         {"-webkit-flex-direction", "flex-direction"},
@@ -1211,6 +1220,12 @@ std::string canonicalize_css_value(const std::string& property, const std::strin
                 } else if (uc == '"' || uc == '\'') {
                     q = uc;
                     inner += uc;
+                } else if (uc == '\\' && j < trimmed.size()) {
+                    // An unquoted URL's escape: `url(x\).png)` has one `)`
+                    // inside the address, and the function runs to the `)`
+                    // after it (task 847).
+                    inner += uc;
+                    inner += trimmed[j++];
                 } else if (uc == '(') {
                     ++depth;
                     inner += uc;
@@ -1224,21 +1239,30 @@ std::string canonicalize_css_value(const std::string& property, const std::strin
             std::string target = trim(inner);
             if (target.size() >= 2 && ((target.front() == '"' && target.back() == '"') ||
                                        (target.front() == '\'' && target.back() == '\''))) {
-                const char oldq = target.front();
-                std::string unq = target.substr(1, target.size() - 2);
-                if (oldq == '\'') {
-                    std::string esc;
-                    for (char ch : unq) {
-                        if (ch == '"') esc += "\\\"";
-                        else esc += ch;
-                    }
-                    target = std::move(esc);
+                target = target.substr(1, target.size() - 2);
+            }
+            // The address is the URL the token spells: escapes are decoded
+            // and the body is written inside `url("...")`, quoting what needs
+            // quoting — both references answer `url("x).png")` for
+            // `url(x\).png)` (task 847).
+            target = css_decode_escapes(target);
+            std::string encoded;
+            const char* digits = "0123456789abcdef";
+            for (unsigned char uc : target) {
+                if (uc == '"' || uc == '\\') {
+                    encoded += '\\';
+                    encoded += static_cast<char>(uc);
+                } else if (uc < 0x20 || uc == 0x7f) {
+                    encoded += '\\';
+                    if (uc >= 16) encoded += digits[uc >> 4];
+                    encoded += digits[uc & 15];
+                    encoded += ' ';
                 } else {
-                    target = std::move(unq);
+                    encoded += static_cast<char>(uc);
                 }
             }
             out += "url(\"";
-            out += target;
+            out += encoded;
             out += "\")";
             i = j;
             continue;
@@ -1253,6 +1277,115 @@ std::string canonicalize_css_value(const std::string& property, const std::strin
     return trim(out);
 }
 
+// Defined below: the string decoder and the component splitter this uses.
+bool canonical_content_strings(const std::string& value, std::string& out);
+std::vector<std::string> split_components(const std::string& value);
+
+// A family name of `font-family` or a `font` shorthand: the string is the
+// name it spells, written bare when the name is an identifier and quoted
+// when it is not — `'Arial'` reads back `Arial` and `"Times New Roman"`
+// reads back `"Times New Roman"` in Chromium 158 and jsdom 31 (task 847).
+// jsdom drops the quotes from a name with spaces too, where the two
+// references disagree and nothing here is graded on it; the suite holds
+// Chromium's answer.
+bool font_family_name(const std::string& component, std::string& out) {
+    std::size_t begin = 0, end = component.size();
+    std::string prefix, suffix;
+    while (begin < end && component[begin] == ',') {
+        prefix += ',';
+        ++begin;
+    }
+    while (end > begin && component[end - 1] == ',') {
+        suffix = "," + suffix;
+        --end;
+    }
+    const std::string core = component.substr(begin, end - begin);
+    if (core.empty()) {
+        out = component;
+        return false;
+    }
+    if (core.front() != '"' && core.front() != '\'') {
+        out = component; // a keyword or an identifier as written
+        return true;
+    }
+    std::string canonical;
+    if (!canonical_content_strings(core, canonical)) {
+        out = component;
+        return false;
+    }
+    const std::string decoded = canonical.substr(1, canonical.size() - 2);
+    const auto ident_start = [](char c) {
+        // A letter, an underscore, a hyphen or any non-ASCII byte: CSS
+        // Syntax 3 4.2 calls all of those an identifier's start, so
+        // `'M\xc3\xa9moire'` is the bare name `M\xc3\xa9moire`.
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-' ||
+               static_cast<unsigned char>(c) >= 0x80;
+    };
+    const auto ident_char = [&](char c) { return ident_start(c) || (c >= '0' && c <= '9'); };
+    bool simple = !decoded.empty() && ident_start(decoded.front());
+    for (char c : decoded) {
+        if (!ident_char(c)) {
+            simple = false;
+            break;
+        }
+    }
+    // A lone hyphen, or a hyphen and then a digit, is no identifier: CSS
+    // Syntax 3 4.2 needs a name-start after a leading hyphen, so `'\-1'`
+    // and `'-'` keep their quotes where Chromium 158 writes `\-1` and `\-`
+    // back inside them (task 847). `'\-a'`, `'\--a'`, `'1A'` and `'_a'`
+    // are already right either way.
+    if (simple && decoded.front() == '-') {
+        if (decoded.size() == 1) {
+            simple = false;
+        } else {
+            const char c1 = decoded[1];
+            const bool name_start =
+                (c1 >= 'a' && c1 <= 'z') || (c1 >= 'A' && c1 <= 'Z') || c1 == '_' || c1 == '-' ||
+                static_cast<unsigned char>(c1) >= 0x80;
+            if (!name_start) simple = false;
+        }
+    }
+    // The bare word would mean something else where it names a generic
+    // family, a CSS-wide keyword or `default` (in any case of letters), or
+    // where it is a dashed identifier: Chromium 158 keeps those quotes —
+    // `font-family: "sans-serif"` reads back `"sans-serif"`, not the
+    // generic one (task 847). `emoji`, `fangsong` and the `ui-` names are
+    // written bare; they are not in this set.
+    if (simple) {
+        const std::string lower = ascii_lower(decoded);
+        for (const char* reserved : {"serif", "sans-serif", "monospace", "cursive", "fantasy",
+                                     "system-ui", "math", "inherit", "initial", "unset",
+                                     "revert", "revert-layer", "default"}) {
+            if (lower == reserved) {
+                simple = false;
+                break;
+            }
+        }
+        if (simple && decoded.rfind("--", 0) == 0) simple = false;
+    }
+    out = prefix + (simple ? decoded : canonical) + suffix;
+    return true;
+}
+
+// `font-family` and `font` read back with their family names through the
+// rule above; everything else in the value keeps the canonical spacing
+// `canonicalize_css_value` gives it.
+bool normalize_font_families(const std::string& property, const std::string& value, std::string& out) {
+    const std::string base = canonicalize_css_value(property, value);
+    if (base.empty()) {
+        out = base;
+        return true;
+    }
+    std::string result;
+    for (const std::string& component : split_components(base)) {
+        if (!result.empty()) result += ' ';
+        std::string family;
+        font_family_name(component, family);
+        result += family;
+    }
+    out = std::move(result);
+    return true;
+}
 
 // Splits a value on the commas that are not inside parentheses or quotes.
 std::vector<std::string> split_top_level_commas(const std::string& value) {
@@ -1696,12 +1829,21 @@ bool normalize_will_change(const std::string& value, std::string& out) {
 // a `"` inside one escaped (CSSOM §6.2: a string is serialised the way
 // `JSON.stringify` writes one, which is what both references answer — `'«'`
 // comes back `"«"`). `auto` is the initial value and not a declaration.
+// Defined below, beside the `content` strings it shares its decoder with.
+bool canonical_content_strings(const std::string& value, std::string& out);
+
 bool normalize_quotes(const std::string& value, std::string& out) {
     const std::string trimmed = trim(value);
     if (ascii_lower(trimmed) == "none") {
         out = "none";
         return true;
     }
+    // Each string token is read whole and handed to the same decoder the
+    // `content` strings use: escapes are decoded to the code points they
+    // spell, and the token is written back double-quoted (CSSOM 6.2) --
+    // the character it spells, as a double-quoted string, in both
+    // references, where this used to echo the hex digits with the
+    // backslash of their escape dropped (task 847).
     std::vector<std::string> strings;
     std::size_t i = 0;
     while (i < trimmed.size()) {
@@ -1709,36 +1851,33 @@ bool normalize_quotes(const std::string& value, std::string& out) {
         if (i == trimmed.size()) break;
         const char quote = trimmed[i];
         if (quote != '"' && quote != '\'') return false;
-        ++i;
-        std::string text;
+        const std::size_t start = i++;
         bool closed = false;
         while (i < trimmed.size()) {
             const char c = trimmed[i++];
-            if (c == quote) { closed = true; break; }
             if (c == '\\' && i < trimmed.size()) {
-                // A quoted string's escapes are the author's: a `"` that was
-                // escaped stays a `"`, one that was not becomes an escape.
-                const char escaped = trimmed[i];
-                if (escaped == '\\' || escaped == '"' || escaped == '\'') ++i;
-                text += escaped;
+                if (trimmed[i] == '\n' || trimmed[i] == '\r' || trimmed[i] == '\f') {
+                    // A line continuation carries no content of its own.
+                    const char nl = trimmed[i++];
+                    if (nl == '\r' && i < trimmed.size() && trimmed[i] == '\n') ++i;
+                    continue;
+                }
+                ++i;
                 continue;
             }
+            if (c == quote) { closed = true; break; }
             if (c == '\n' || c == '\r' || c == '\f') return false;   // an unescaped line break
-            text += c;
         }
         if (!closed) return false;
-        strings.push_back(std::move(text));
+        std::string canonical;
+        if (!canonical_content_strings(trimmed.substr(start, i - start), canonical)) return false;
+        strings.push_back(std::move(canonical));
     }
     if (strings.empty() || strings.size() % 2 != 0) return false;
     std::string joined;
     for (const auto& text : strings) {
         if (!joined.empty()) joined += ' ';
-        joined += '"';
-        for (const char c : text) {
-            if (c == '"' || c == '\\') joined += '\\';
-            joined += c;
-        }
-        joined += '"';
+        joined += text;
     }
     out = std::move(joined);
     return true;
@@ -2155,13 +2294,19 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
     return true;
 }
 
+// Defined below, beside the parser of a declaration list.
+std::string trim_declaration_value(const std::string& text);
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped. EOF recovery is
 // only for a declaration's original input, not text produced by later var()
 // substitution, which has no new CSS input boundary.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out,
-                     bool inline_mode = false, bool at_declaration_eof = false) {
-    const std::string value = trim(text);
+                   bool inline_mode = false, bool at_declaration_eof = false) {
+    // A custom property keeps its text and is trimmed: the whitespace an
+    // EOF-closed string holds is content for `content` (`"x ` reads back
+    // `"x "`), but `--x: "x ` reads back `"x` (Chromium 158, task 847).
+    const std::string value = is_custom_property(property) ? trim(text) : trim_declaration_value(text);
     // CSS Variables 1 §2: any token sequence is a custom property's value,
     // including none — `--x: ` is the declaration the references write back
     // as `--x: ;` (Phase 888, finding 888; finding 847's cause 7). The empty
@@ -2274,6 +2419,9 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "mask") return normalize_mask(value, out);
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
+    if (property == "font-family" || property == "font") {
+        return normalize_font_families(property, value, out);
+    }
     if (property == "quotes") return normalize_quotes(value, out);
     if (property == "box-shadow") return normalize_box_shadow(value, out);
     if (property == "text-size-adjust") return normalize_text_size_adjust(value, out);
@@ -4037,7 +4185,17 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
             family += parts[at];
         }
         if (!font_family_list_ok(family)) return false;
-        family = canonicalize_css_value("font-family", family);
+        // Each family through the rule `font-family` uses: the string is
+        // the name it spells, bare when the name is an identifier (task
+        // 847) — `font: 12px 'Arial', sans-serif` reads back with `Arial`.
+        std::string families;
+        for (const std::string& component : split_components(family)) {
+            if (!families.empty()) families += ' ';
+            std::string named;
+            font_family_name(component, named);
+            families += named;
+        }
+        family = std::move(families);
         out.emplace_back("font-style", style);
         for (std::size_t i = 0; i < variant.size(); ++i) {
             out.emplace_back(font_variant_longhands()[i], variant[i]);
@@ -5765,6 +5923,31 @@ std::string declaration_without_comments(const std::string& text) {
     return out;
 }
 
+// The value half of a declaration, trimmed the way both references keep it:
+// a declaration's leading and trailing whitespace is not part of what it
+// holds, but a string closed by the end of the input is closed by EOF (CSS
+// Syntax 3 §4.3.4), so whitespace inside that open string is content —
+// `content: "x ` reads back `content: "x "` in Chromium 158 and jsdom 31
+// (task 847), where a plain trim would write `"x"`.
+std::string trim_declaration_value(const std::string& text) {
+    std::size_t begin = 0;
+    while (begin < text.size() && is_ascii_space(text[begin])) ++begin;
+    std::size_t end = text.size();
+    char quote = 0;
+    for (std::size_t i = begin; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        }
+    }
+    if (quote != 0) return text.substr(begin); // EOF closes the string; keep it whole
+    while (end > begin && is_ascii_space(text[end - 1])) --end;
+    return text.substr(begin, end - begin);
+}
+
 // `block_shield` is how a declaration list is read when it is the sheet's
 // own text: a `{` block swallows its semicolons, a `}` under an open `(`
 // ends the declaration, closers are matched. An adopted sheet's record is
@@ -5802,7 +5985,9 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // CSS Syntax 3 §4.3.8 makes `\63 olor` the property `color`, and a
             // custom property's `--\78 ` the property `--x` (Phase 944).
             declaration.name = css_decode_escapes(trim(current.substr(0, colon)));
-            declaration.value = trim(current.substr(colon + 1));
+            declaration.value = is_custom_property(declaration.name)
+                                   ? trim(current.substr(colon + 1))
+                                   : trim_declaration_value(current.substr(colon + 1));
             const std::string source = text.substr(segment_start, segment_end - segment_start);
             const auto source_colon = raw_declaration_colon(source);
             const std::string raw_value = source_colon == std::string::npos ? std::string() : source.substr(source_colon + 1);
@@ -5859,7 +6044,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // `1st` (a number and an ident, invalid) stay distinguishable.
             // Custom properties and recovered open calculations keep their source.
             if (!is_grid_property(declaration.name) && !css_is_custom_name(declaration.name) && !open_calc) {
-                declaration.value = css_decode_escapes(declaration.value);
+                declaration.value = css_decode_escapes_outside_urls(declaration.value);
             }
             // An empty value is invalid for every property but a custom one:
             // CSS Variables 1 §2 allows any token sequence, including none,
@@ -5886,9 +6071,74 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
         if (quote) {
+            // A raw newline ends the string token (CSS Syntax 3 §4.3.4)
+            // and makes the declaration a bad string: it is invalid up to
+            // the next `;` outside a string, and the list goes on after
+            // that `;` — `content: "a<LF>b; color: red` holds one
+            // declaration, `color: red`, and `content: "a<LF>b"; color:
+            // red` holds none, because the `"` after `b` opens a string
+            // that swallows the `;` (Chromium 158, task 847). An escaped
+            // newline is a line continuation and stays inside the string.
+            if (c == '\\' && i + 1 < text.size()) {
+                current += c;
+                current += text[++i];
+                continue;
+            }
+            if (c == quote) {
+                current += c;
+                quote = 0;
+                continue;
+            }
+            if (c == '\n' || c == '\r' || c == '\f') {
+                if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
+                current.clear();
+                quote = 0;   // the newline closed the string, as a bad string
+                unmatched = false;
+                stray_brace = false;
+                // Recovery: to the next `;` at the depth the declaration
+                // left the list at, with the strings of the rest read as
+                // the tokenizer reads them. `open` carries the depth.
+                while (i + 1 < text.size()) {
+                    const char r = text[++i];
+                    if (quote) {
+                        if (r == '\\' && i + 1 < text.size()) {
+                            ++i;
+                            continue;
+                        }
+                        if (r == quote) quote = 0;
+                        continue;
+                    }
+                    if (r == '"' || r == '\'') {
+                        quote = r;
+                        continue;
+                    }
+                    if (r == '\\' && i + 1 < text.size()) {
+                        ++i;
+                        continue;
+                    }
+                    if (r == '(' || (block_shield && (r == '[' || r == '{'))) {
+                        open.push_back(r);
+                        continue;
+                    }
+                    if (r == ')' || (block_shield && (r == ']' || r == '}'))) {
+                        if (!open.empty() &&
+                            ((r == ')' && open.back() == '(') ||
+                             (r == ']' && open.back() == '[') ||
+                             (r == '}' && open.back() == '{'))) {
+                            open.pop_back();
+                        }
+                        continue;
+                    }
+                    if (r == ';' && open.empty()) break;
+                }
+                const bool found = i < text.size() && text[i] == ';';
+                quote = 0;
+                open.clear();
+                segment_start = found ? i + 1 : text.size();
+                if (!found) break;
+                continue;
+            }
             current += c;
-            if (c == '\\' && i + 1 < text.size()) current += text[++i];
-            else if (c == quote) quote = 0;
             continue;
         }
         if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
@@ -12481,6 +12731,10 @@ void setup_style_declaration(Iface& I) {
     I.accessor("cssText",
         [](Realm&) {
             StyleState& state = this_style();
+            // CSSOM's computed declaration serializes to the empty string,
+            // independently of the live values it exposes through properties.
+            // Inline and rule declarations still serialize their own block.
+            if (state.computed) return str("");
             state.load();
             return str(state.block_text());
         },

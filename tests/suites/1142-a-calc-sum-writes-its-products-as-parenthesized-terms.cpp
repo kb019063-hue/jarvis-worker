@@ -178,4 +178,44 @@ TEST(a_calc_sum_writes_its_products_as_parenthesized_terms) {
         "d.style.getPropertyValue('width')";
     assert(js.eval(script).to_string() == "calc(var(--a) * 2 + 1px)");
     }
+
+    // The send-back's two kinds (Lander's cx, 16 December): a calculation
+    // that is a number in a property that takes a number — kept, written
+    // `calc(<n>)` — and the constants of CSS Values 4 section 12 in a
+    // length: pi and e fold to the number both references write, infinity
+    // and NaN keep their text. Chromium 158 and jsdom 31.0.0 agree on every
+    // line (measured, three ways).
+    {
+    TestPage page(TestPage::WithUrl{});
+    JsInterpreter& js = page.js;
+    js.load_page(
+        "<!DOCTYPE html><html><head><title>1142</title></head><body>"
+        "<div id=a style='line-height: calc(2)'></div>"
+        "<div id=b style='line-height: calc(1 + 1)'></div>"
+        "<div id=c style='line-height: min(1, 2)'></div>"
+        "<div id=d style='line-height: clamp(0, 0.5, 1)'></div>"
+        "<div id=e style='line-height: calc(10px / 2em)'></div>"
+        "<div id=f style='line-height: calc(1s)'></div>"
+        "<div id=g style='width: calc(1px * pi)'></div>"
+        "<div id=h style='width: calc(e * 1px)'></div>"
+        "<div id=i style='width: calc(infinity * 1px)'></div>"
+        "<div id=j style='width: calc(-infinity * 1px)'></div>"
+        "<div id=k style='width: calc(NaN * 1px)'></div>"
+        "<div id=l style='letter-spacing: calc(1px * pi)'></div>"
+        "</body></html>");
+    js.notify_document_loaded();
+
+    assert(decl(js, "a", "line-height") == "calc(2)");
+    assert(decl(js, "b", "line-height") == "calc(2)");
+    assert(decl(js, "c", "line-height") == "calc(1)");
+    assert(decl(js, "d", "line-height") == "calc(0.5)");
+    assert(decl(js, "e", "line-height") == "calc(10px / 2em)");
+    assert(decl(js, "f", "line-height") == "");
+    assert(decl(js, "g", "width") == "calc(3.14159px)");
+    assert(decl(js, "h", "width") == "calc(2.71828px)");
+    assert(decl(js, "i", "width") == "calc(infinity * 1px)");
+    assert(decl(js, "j", "width") == "calc(-infinity * 1px)");
+    assert(decl(js, "k", "width") == "calc(NaN * 1px)");
+    assert(decl(js, "l", "letter-spacing") == "calc(3.14159px)");
+    }
 }

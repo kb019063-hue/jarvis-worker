@@ -2607,6 +2607,29 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 out = format_number(number);
                 return true;
             }
+            // A calculation that is a number is kept, written `calc(<n>)`:
+            // `calc(2)` reads back as `calc(2)`, `calc(1 + 1)` as `calc(2)`,
+            // `min(1, 2)` as `calc(1)` (Chromium 158 and jsdom 31.0.0,
+            // measured). One that does not evaluate because a length is
+            // divided by a length is a number too, and its text is kept as it
+            // was written: `calc(10px / 2em)` — a width still refuses it, in
+            // normalize_length below. A time or an angle is not a line-height
+            // and is refused there, as a text that does not parse is.
+            if (!litebird::grid_calc_family(lower).empty()) {
+                litebird::CalcTriple triple;
+                if (litebird::calc_eval_text(value, litebird::CalcContext{}, triple)) {
+                    if (!triple.dimension) {
+                        out = "calc(" + litebird::calc_num_text(triple.number) + ")";
+                        return true;
+                    }
+                } else {
+                    litebird::CalcNode root;
+                    if (litebird::calc_parse(value, root) && litebird::length_over_length(root)) {
+                        out = litebird::canonicalize_calc(value);
+                        return true;
+                    }
+                }
+            }
             return normalize_length(value, out) && !is_negative_length(out);
         }
         case ValueKind::Color:

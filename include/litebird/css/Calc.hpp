@@ -231,17 +231,30 @@ private:
         } else {
             std::string ident;
             if (!identifier(ident)) return false;
-            if (!eat('(')) return false; // a bare identifier is not a value here
-            value.kind = CalcNode::Function;
-            value.function = ident;
-            if (!eat(')')) {
-                for (;;) {
-                    CalcNode arg;
-                    if (!sum(arg, depth + 1)) return false;
-                    value.children.push_back(std::move(arg));
-                    if (eat(',')) continue;
-                    if (!eat(')')) return false;
-                    break;
+            if (ident == "pi" || ident == "e" || ident == "infinity" || ident == "nan") {
+                // The constants of CSS Values 4 section 12 (identifier() has
+                // lowercased the text): pi and e are numbers the folded form
+                // writes (`calc(1px * pi)` is `calc(3.14159px)`), infinity and
+                // NaN are not numbers it writes, and their text is kept as it
+                // was written (both references: `calc(infinity * 1px)`).
+                value.kind = CalcNode::Number;
+                value.number = ident == "pi"           ? 3.14159265358979323846
+                             : ident == "e"            ? 2.71828182845904523536
+                             : ident == "infinity"     ? INFINITY
+                                                       : NAN;
+            } else {
+                if (!eat('(')) return false; // a bare identifier is not a value here
+                value.kind = CalcNode::Function;
+                value.function = ident;
+                if (!eat(')')) {
+                    for (;;) {
+                        CalcNode arg;
+                        if (!sum(arg, depth + 1)) return false;
+                        value.children.push_back(std::move(arg));
+                        if (eat(',')) continue;
+                        if (!eat(')')) return false;
+                        break;
+                    }
                 }
             }
         }
@@ -804,10 +817,22 @@ inline std::string serialize_root(const CalcNode& node) {
 // products with the number first, whitespace normalized. A value that does
 // not parse, or uses a function the engine does not know, comes back
 // unchanged.
+// Every number in a tree is one serialize_root can write. Infinity and NaN
+// are not: their text is kept as it was written (`calc(infinity * 1px)`),
+// which is what the references read back.
+inline bool all_numbers_finite(const CalcNode& node) {
+    if (node.kind == CalcNode::Number && !std::isfinite(node.number)) return false;
+    for (const auto& child : node.children) {
+        if (!all_numbers_finite(child)) return false;
+    }
+    return true;
+}
+
 inline std::string canonicalize_calc(const std::string& text) {
     CalcNode root;
     if (!calc_parse(text, root)) return text;
     if (!calc_functions_known(root)) return text;
+    if (!all_numbers_finite(root)) return text;
     return calc_detail::serialize_root(root);
 }
 
@@ -1042,6 +1067,16 @@ inline bool over_parser_depth(const std::string& text) {
 // is not one the folded form covers (a number an exponent would write).
 inline bool folded_body(const Folded& value, std::string& out) {
     if (value.plain.empty() && value.rest.empty()) return false;
+    // A coefficient that is not a number this form writes: infinity and NaN
+    // (the constants of CSS Values 4 section 12) keep their text as it was
+    // written — `calc(infinity * 1px)` reads back as itself in both
+    // references, and a folded `inf` would not.
+    for (const auto& term : value.plain) {
+        if (!std::isfinite(term.second)) return false;
+    }
+    for (const auto& term : value.rest) {
+        if (!std::isfinite(term.coeff)) return false;
+    }
     std::string body;
     bool first = true;
     for (const auto& term : value.plain) {
@@ -1281,9 +1316,15 @@ inline bool operator_spacing_ok(const std::string& text) {
         if (unary) {
             // A sign is part of the number that follows it, with no space
             // between: `+1px` is a number, and `+ 1px` or `- 2` is no term.
+            // An identifier may follow it too — the constants of CSS Values 4
+            // section 12 (`calc(-infinity * 1px)`); what is not a constant is
+            // refused by the parser, which is where the verdict comes from.
             if (i + 1 >= text.size()) return false;
             const char next = text[i + 1];
-            if (!std::isdigit(static_cast<unsigned char>(next)) && next != '.') return false;
+            if (!std::isdigit(static_cast<unsigned char>(next)) && next != '.' &&
+                !std::isalpha(static_cast<unsigned char>(next)) && next != '_') {
+                return false;
+            }
             continue;
         }
         if (!(before < i && after > i + 1)) return false;   // binary: a space each side
@@ -1326,6 +1367,39 @@ inline bool canonicalize_calc_folded(const std::string& text, std::string& out,
         out = "calc(" + body + ")";
     }
     return true;
+}
+
+// A calculation that divides one length by another: a number in both
+// references. They refuse it where a length is wanted (`width: calc(10px /
+// 2em)`) and keep it where a number is taken (`line-height: calc(10px /
+// 2em)` reads back as written, measured in Chromium 158 and jsdom 31.0.0).
+inline bool length_over_length(const CalcNode& node) {
+    const auto is_length = [](const std::string& unit) {
+        std::string key;
+        double scale = 0.0;
+        if (!calc_detail::folded_unit(unit, key, scale)) return false;
+        return key != "%" && key != "s" && key != "deg";   // not a percentage, time or angle
+    };
+    if (node.kind == CalcNode::Function && node.function == "calc" && node.children.size() == 1) {
+        return length_over_length(node.children.front());
+    }
+    if (node.kind != CalcNode::Product) return false;
+    bool length = false;                                 // a length alongside
+    bool divided = false;                                // 1 / a length
+    for (const auto& factor : node.children) {
+        if (factor.kind == CalcNode::Number) continue;    // a scalar alongside
+        if (factor.kind == CalcNode::Dimension) {
+            if (!is_length(factor.unit)) return false;
+            length = true;
+        } else if (factor.kind == CalcNode::Invert && factor.children.size() == 1 &&
+                   factor.children.front().kind == CalcNode::Dimension &&
+                   is_length(factor.children.front().unit)) {
+            divided = true;
+        } else {
+            return false;
+        }
+    }
+    return length && divided;
 }
 
 // A calc() both references refuse as a value of a length: closed but not

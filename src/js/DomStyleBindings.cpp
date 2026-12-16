@@ -1684,7 +1684,7 @@ bool normalize_mask_image(const std::string& value, std::string& out) {
         // `url()` with nothing in it is a reference all the same — Chromium
         // reads it `url("")` — while a gradient or an `image-set()` with no
         // arguments is no image and refuses the declaration.
-        if (ascii_lower(name) != "url" && trim(args).empty()) return false;
+        if (function != "url" && trim(args).empty()) return false;
         references.push_back(canonicalize_css_value("mask-image", reference));
     }
     out = join_strings(references, ", ");

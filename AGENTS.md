@@ -990,7 +990,7 @@ was when the last watch ended.
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
-| **A generator's value is a hand-over between two threads: seven times slower on an idle machine than pinned to one core** ([task](docs/tasks/a-generators-value-is-a-hand-over-between-two-threads.md)) | | | |
+| ~~**A generator's value is a hand-over between two threads: seven times slower on an idle machine than pinned to one core**~~ **Done in Phase 1138** ([task](docs/tasks/a-generators-value-is-a-hand-over-between-two-threads.md)) | | | |
 | | | | |
 | **A frame's window does not follow its box: sized by CSS, hidden or resized it is 300 by 150, and its `device-width` is its own width** ([task](docs/tasks/a-frames-window-does-not-follow-its-box.md)) | | | |
 | | | | |

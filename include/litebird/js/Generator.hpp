@@ -9,7 +9,11 @@
 #include <exception>
 #include <functional>
 #include <system_error>
+#include <atomic>
 #include <deque>
+#if defined(__linux__)
+#include <sched.h>
+#endif
 
 namespace litebird {
 
@@ -76,6 +80,39 @@ public:
     }
 };
 
+/// The core this thread last ran on, for a hand-over's decision to spin.
+/// `sched_getcpu` reads the kernel's own record through the vDSO, so it costs
+/// a few cycles and no system call; anywhere else the answer is "unknown",
+/// and an unknown peer never spins (see `kHandoverSpins`).
+inline int handover_cpu() {
+#if defined(__linux__)
+    const int cpu = sched_getcpu();
+    return cpu < 0 ? -1 : cpu;
+#else
+    return -1;
+#endif
+}
+
+/// One turn of a spin: `pause` on x86 tells the core to give the other thread
+/// the execution units, and `yield` says the same on arm. Without either, a
+/// plain `sched_yield` is the same thing said louder.
+inline void handover_relax() {
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+    asm volatile("yield" ::: "memory");
+#else
+    std::this_thread::yield();
+#endif
+}
+
+/// How long a hand-over spins before it parks: about 40 µs of `pause` at a
+/// desktop's clock, which is the order of the cost the kernel charges for
+/// waking a core that has gone to sleep — the cost the spin is there to
+/// avoid. A consumer that goes away between two steps pays it once, and a
+/// machine that puts both threads on one core never enters the loop at all.
+inline constexpr int kHandoverSpins = 4000;
+
 /// How deep in a chain of frames the code on this thread is running: 0 on an
 /// agent's own thread, and one more than its resumer's inside a frame.
 ///
@@ -102,9 +139,28 @@ struct GeneratorData {
     std::condition_variable cv_gen;
 
     bool started{false};
-    bool waiting{false};
-    bool finished{false};
     bool running{false};
+
+    /// The two states a hand-over turns on, read by the peer without the
+    /// mutex while it spins (both sides write them under the mutex).
+    std::atomic<bool> waiting{false};
+    std::atomic<bool> finished{false};
+
+    /// True while that side is spinning rather than parked, so the side
+    /// handing the value over can skip the wake of a thread that is already
+    /// looking for it. Each is set under `mtx` before it is released and
+    /// cleared before it is taken again: a waker that reads it set knows the
+    /// spinner will look at the state once more after the mutex is free, so
+    /// no wake is lost by skipping the notify.
+    std::atomic<bool> gen_spinning{false};
+    std::atomic<bool> main_spinning{false};
+
+    /// The core each side last ran on. A hand-over spins only when the two
+    /// are different cores: on one core the spinner would be spending the
+    /// other thread's time, and the condvar's own park is the cheaper answer.
+    std::atomic<int> gen_cpu{-1};
+    std::atomic<int> main_cpu{-1};
+
     bool should_terminate{false};
     bool abort_runs_finalizers{false};
 
@@ -232,7 +288,27 @@ struct GeneratorData {
         pause_kind = kind;
         waiting = true;
         running = false;
-        cv_main.notify_one();
+        if (!main_spinning.load(std::memory_order_acquire)) cv_main.notify_one();
+
+        // Spin before parking, when the resumer is on another core: it is
+        // almost always already inside resume(), waiting for exactly this
+        // hand-over, and a wake of a thread that never went to sleep is what
+        // the whole ninety microseconds were spent on. `gen_cpu` is written
+        // before the mutex is released, so the resumer reads this side's
+        // core, not the one before it.
+        gen_cpu.store(handover_cpu(), std::memory_order_relaxed);
+        const int peer = main_cpu.load(std::memory_order_relaxed);
+        const bool spin = peer >= 0 && peer != gen_cpu.load(std::memory_order_relaxed);
+        if (spin) {
+            gen_spinning.store(true, std::memory_order_release);
+            lock.unlock();
+            for (int i = 0; i < kHandoverSpins; i++) {
+                if (!waiting.load(std::memory_order_relaxed) || should_terminate) break;
+                handover_relax();
+            }
+            gen_spinning.store(false, std::memory_order_release);
+            lock.lock();
+        }
 
         cv_gen.wait(lock, [this] {
             return !waiting || should_terminate;
@@ -313,7 +389,22 @@ struct GeneratorData {
         } else {
             waiting = false;
         }
-        cv_gen.notify_one();
+        if (!gen_spinning.load(std::memory_order_acquire)) cv_gen.notify_one();
+
+        main_cpu.store(handover_cpu(), std::memory_order_relaxed);
+        const int peer = gen_cpu.load(std::memory_order_relaxed);
+        const bool spin = peer >= 0 && peer != main_cpu.load(std::memory_order_relaxed);
+        if (spin) {
+            main_spinning.store(true, std::memory_order_release);
+            lock.unlock();
+            for (int i = 0; i < kHandoverSpins; i++) {
+                if (waiting.load(std::memory_order_relaxed) || finished.load(std::memory_order_relaxed)) break;
+                handover_relax();
+            }
+            main_spinning.store(false, std::memory_order_release);
+            lock.lock();
+        }
+
         cv_main.wait(lock, [this] {
             return waiting || finished;
         });

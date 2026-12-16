@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style><canvas id="c" width="320" height="120"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,320,120);
+function paint(x,begin,close){x.lineWidth=2;x.strokeStyle='#008000';x.moveTo(2,2);x.lineTo(2,18);x.lineTo(38,18);x.lineTo(38,2);close.call(x);x.stroke();begin.call(x);x.strokeStyle='#ff0000';x.stroke();return x;}
+var a=document.createElement('canvas');a.width=160;a.height=20;var x=a.getContext('2d');paint(x,x.beginPath,x.closePath);out.drawImage(a,0,0);
+var b=new OffscreenCanvas(160,20),y=b.getContext('2d');paint(y,y.beginPath,y.closePath);out.putImageData(y.getImageData(0,0,160,20),160,0);
+// Shared-method checks and borrowing are visible pixels, not printed assertions.
+['CanvasRenderingContext2D','OffscreenCanvasRenderingContext2D'].forEach(function(name,i){var make=function(){return i?new OffscreenCanvas(40,20).getContext('2d'):document.createElement('canvas').getContext('2d');},p=globalThis[name].prototype,x=make(),other=make(),ok=true;
+try{ok=typeof p.beginPath==='function'&&typeof p.closePath==='function'&&!x.hasOwnProperty('beginPath')&&!x.hasOwnProperty('closePath');x.moveTo(2,2);x.lineTo(14,2);x.lineTo(14,14);other.moveTo(2,2);other.lineTo(14,2);other.lineTo(14,14);p.closePath.call(other);ok=ok&&!x.isPointInStroke(8,8)&&other.isPointInStroke(8,8);p.beginPath.call(other);ok=ok&&x.isPointInPath(12,4)&&!other.isPointInPath(12,4);}catch(e){ok=false;}
+out.fillStyle=ok?'#008000':'#ff0000';out.fillRect(i*160,20,160,100);});
+</script>

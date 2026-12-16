@@ -109,6 +109,21 @@ public:
     /// §10.3.1 leaves its width to its content), which is what browsers do.
     bool layout_box_from_fragments() const { return m_layout_from_fragments; }
 
+    /// Whether this element's layout box is a layer a MouseEvent's `layerX` and
+    /// `layerY` are measured from (Phase 1074): a box that is positioned (its
+    /// `position` is not `static`) or has a transform. The layer's origin is
+    /// the box's top-left, moved by the translation of its transform. The
+    /// other parts of a transform are not applied (the phase doc says so).
+    /// Set by the layout pass with the box.
+    bool layout_is_layer() const { return m_layout_is_layer; }
+    float layout_layer_translate_x() const { return m_layout_layer_translate_x; }
+    float layout_layer_translate_y() const { return m_layout_layer_translate_y; }
+    void set_layout_layer(bool is_layer, float translate_x, float translate_y) {
+        m_layout_is_layer = is_layer;
+        m_layout_layer_translate_x = translate_x;
+        m_layout_layer_translate_y = translate_y;
+    }
+
     /// The used `left`, `top`, `right` and `bottom` the layout solved for an
     /// out-of-flow box, or `false` when this element has no such box.
     bool used_insets(std::array<float, 4>& out) const {
@@ -124,6 +139,9 @@ public:
         m_bounding_box = Rect();
         m_has_layout_box = false;
         m_layout_from_fragments = false;
+        m_layout_is_layer = false;
+        m_layout_layer_translate_x = 0.0f;
+        m_layout_layer_translate_y = 0.0f;
         if (m_rare) {
             m_rare->layout_border = EdgeSizes();
             m_rare->layout_padding = EdgeSizes();
@@ -373,6 +391,34 @@ public:
         m_dialog_previous_focus = std::move(element);
     }
 
+    /// Playback and mute flags for `<video>` and `<audio>` (HTML §4.8.11),
+    /// kept on the element so `:playing`, `:paused` and `:muted` read the
+    /// same live state as `element.paused` and `element.muted`.
+    bool is_media_paused() const { return m_media_paused; }
+    void set_media_paused(bool value) {
+        if (m_media_paused == value) return;
+        m_media_paused = value;
+        mark_needs_layout();
+        bump_tree_version();
+    }
+
+    bool is_media_muted() const { return m_media_muted; }
+    void set_media_muted(bool value) {
+        if (m_media_muted == value) return;
+        m_media_muted = value;
+        mark_needs_layout();
+        bump_tree_version();
+    }
+
+    /// HTML §4.8.11.4: a media element created with a `muted` attribute
+    /// starts with its live `muted` state true.
+    void init_media_attributes() {
+        if (!is_foreign() && (m_tag_name == "video" || m_tag_name == "audio") &&
+            find_attribute_ns("", "muted") != nullptr) {
+            m_media_muted = true;
+        }
+    }
+
     /// With script bindings attached this is `element.click()`: the listeners
     /// run and then what the click does (a checkbox toggles, a submit button
     /// submits). Without them: one click event.
@@ -498,6 +544,11 @@ public:
     std::shared_ptr<Element> m_dialog_previous_focus;
     bool m_has_layout_box{false};
     bool m_layout_from_fragments{false};
+    bool m_layout_is_layer{false};
+    bool m_media_paused{true};
+    bool m_media_muted{false};
+    float m_layout_layer_translate_x{0.0f};
+    float m_layout_layer_translate_y{0.0f};
 };
 
 } // namespace litebird

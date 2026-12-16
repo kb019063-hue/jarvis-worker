@@ -1125,7 +1125,7 @@ public:
     static void interpolate_styles(ComputedStyle& target, const ComputedStyle& from, const ComputedStyle& to, float t);
 
     // CSS Variables and Calc Resolvers
-    std::string resolve_var_functions(const std::string& value, const std::unordered_map<std::string, std::string>& custom_props, int depth = 0) const;
+    std::string resolve_var_functions(const std::string& value, const std::unordered_map<std::string, std::string>& custom_props, int depth = 0, bool* invalid = nullptr) const;
     /// `valid`, when given, is set to false for an expression that cannot be
     /// evaluated (it nests more deeply than the parser follows).
     float evaluate_calc_expression(std::string_view expr, float reference_size = 0.0f, bool* valid = nullptr) const;

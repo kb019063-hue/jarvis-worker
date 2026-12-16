@@ -18,9 +18,20 @@ key, and `Object.assign`, which asks for the enumerable ones —
 `Promise[Symbol('x')] = 1` is not listed, not described and not copied by
 `Object.assign({}, Promise)`, where Node does all three.
 
-**Still open:** all of it. Phase 1101 found it while writing the key list that
-`Promise.allKeyed` and `Promise.allSettledKeyed` walk: `js_own_property_keys`
-takes the symbol keys from `own_table` and lists `Symbol.species` on all six.
+**Still open:** ~~all of it.~~ **Done in
+[Phase 1131](../phases/1131-reflect-ownkeys-lists-the-symbol-keys-of-a-native-function.md)**
+([finding](../findings/1131-assign-keys-asked-the-property-cell-for-the-symbols.md)):
+Phase 1101 found it while writing the key list that `Promise.allKeyed` and
+`Promise.allSettledKeyed` walk — `js_own_property_keys` takes the symbol keys
+from `own_table` and lists `Symbol.species` on all six — and Phase 1131 gave
+`assign_keys` the same read. The symbols of a native function were missing
+from the three built-ins that take `assign_keys` because it walked
+`object.property_cell()` alone, where a native function keeps its properties
+loose until a cell is made; the walk is `own_table(object, false)` now, the
+read `Object.getOwnPropertySymbols` and `js_own_property_keys` were already
+taking. Node v22.22.3 is the reference for every answer the suite pins; the
+string-key orders the engine answers are its own and did not move, and
+test262 (whole `built-ins`, `language`, `annexB`) gained and lost nothing.
 
 ## Files
 

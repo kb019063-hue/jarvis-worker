@@ -65,9 +65,11 @@
 // bare text and the host is `62.5px` high, where Chromium has `83px` and
 // `53px`. `x13` is a grid host whose inline `::before` has an empty `content`
 // and a `height`: the box is generated with no text in it, and `main` has no
-// box at all (`44px` against `53px`). `x5`, `x7`, `x11`, `x12` and `x13` are
-// `>` on the height for the grid's raw text, as `u7` is, and `x8` and `x9`
-// for the span's text box.
+// box at all (`44px` against `53px`). `x5`, `x7`, `x11`, `x12` and `x13`
+// were `>` on the height for the grid's raw text, as `u7` still is; since
+// the raw text of a grid container is laid out at the container's own
+// `line-height` they are exact (54, 60, 83, 53 and 53), and `x8` and `x9`
+// stay `>` for the span's text box.
 TEST(a_block_level_generated_box_is_in_the_elements_flow) {
     using namespace litebird;
 
@@ -391,15 +393,15 @@ body { margin: 0; font: 10px/12px monospace; }
         "x2:t=0,l=0,w=*,h=24,wh=24,cs=18px,bd=block,bw=auto,bh=auto,ad=block,aw=*,ah=12px,text=ab,kids=3",
         "x3:t=0,l=0,w=*,h=19,wh=19,cs=13px,bd=block,bw=*,bh=10px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
         "x4:t=0,l=0,w=*,h=46,wh=46,cs=40px,bd=block,bw=*,bh=40px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
-        "x5:t=0,l=0,w=46,h=>54,wh=>54,cs=*,bd=block,bw=40px,bh=11px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x5:t=0,l=0,w=46,h=54,wh=54,cs=*,bd=block,bw=40px,bh=11px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
         "x6:t=0,l=0,w=46,h=54,wh=54,cs=48px,bd=block,bw=40px,bh=11px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
-        "x7:t=0,l=0,w=30,h=>60,wh=>60,cs=*,bd=block,bw=18px,bh=11px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x7:t=0,l=0,w=30,h=60,wh=60,cs=*,bd=block,bw=18px,bh=11px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
         "x8:t=0,l=0,w=*,h=>24,wh=>24,cs=*,bd=block,bw=auto,bh=auto,ad=block,aw=auto,ah=auto,text=abX,kids=4",
         "x9:t=0,l=0,w=42,h=>61,wh=>61,cs=*,bd=block,bw=auto,bh=auto,ad=block,aw=auto,ah=auto,text=abX,kids=4",
         "x10:t=0,l=0,w=*,h=19,wh=19,cs=13px,bd=block,bw=40px,bh=11px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
-        "x11:t=0,l=0,w=300,h=>83,wh=>83,cs=*,bd=block,bw=294px,bh=40px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
-        "x12:t=0,l=0,w=300,h=>53,wh=>53,cs=*,bd=block,bw=294px,bh=10px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
-        "x13:t=0,l=0,w=300,h=>53,wh=>53,cs=*,bd=block,bw=294px,bh=10px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x11:t=0,l=0,w=300,h=83,wh=83,cs=*,bd=block,bw=294px,bh=40px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x12:t=0,l=0,w=300,h=53,wh=53,cs=*,bd=block,bw=294px,bh=10px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
+        "x13:t=0,l=0,w=300,h=53,wh=53,cs=*,bd=block,bw=294px,bh=10px,ad=block,aw=auto,ah=auto,text=ab,kids=3",
     };
 
     // A document that holds this page and nothing else: the page `TestPage`

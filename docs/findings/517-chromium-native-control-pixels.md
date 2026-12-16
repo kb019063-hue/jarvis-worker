@@ -477,3 +477,52 @@ matching glyph IDs, compares against the same unhinted grayscale FreeType
 oracle and reports exact wins and losses as well as aggregate deltas. Check
 the font hash and FreeType version when comparing runs. Strict full-RGBA H3
 equality remains the final acceptance criterion.
+
+## Quantizing TrueType outline points before rasterization
+
+On `97d3ec46bee24d3624d11ba6f2a2226b80b8edb8`, with the same font hash,
+15 glyphs and unhinted FreeType 2.13.2 oracle as above, a temporary TrueType
+variant rounds each scaled explicit outline point in x and y to the nearest
+1/64px, ties away from zero, before forming implied midpoints and flattening.
+The comparison does not claim that the engine's implied midpoint arithmetic,
+curves, composite handling or scan conversion otherwise matches FreeType.
+Before testing the rasterizer, the script compares FreeType's own unscaled
+outline points with its scaled outline points: the same rounding predicts
+**686/686 coordinate values at each of 13 and 16px** for this font and set.
+That finite control does not establish a general FreeType rounding rule.
+
+| Size | variant | compared to | union ink | differing | delta ≥4 | max | mended | lost |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| 13 | baseline 4 | baseline 4 | 616 | 481 | 150 | 31 | 0 | 0 |
+| 13 | quantized 4 | baseline 4 | 617 | 417 | 153 | 31 | 103 | 39 |
+| 13 | baseline 64 | baseline 4 | 622 | 408 | 18 | 12 | 104 | 31 |
+| 13 | quantized 64 | baseline 64 | 620 | 319 | 21 | 12 | 152 | 63 |
+| 13 | finer curves 64 | baseline 4 | 624 | 539 | 251 | 15 | 34 | 92 |
+| 13 | quantized finer curves 64 | finer curves 64 | 625 | 488 | 249 | 15 | 66 | 15 |
+| 16 | baseline 4 | baseline 4 | 798 | 578 | 157 | 28 | 0 | 0 |
+| 16 | quantized 4 | baseline 4 | 797 | 537 | 156 | 28 | 116 | 75 |
+| 16 | baseline 64 | baseline 4 | 798 | 551 | 26 | 16 | 78 | 51 |
+| 16 | quantized 64 | baseline 64 | 799 | 441 | 23 | 16 | 188 | 78 |
+| 16 | finer curves 64 | baseline 4 | 799 | 663 | 246 | 16 | 36 | 121 |
+| 16 | quantized finer curves 64 | finer curves 64 | 798 | 606 | 265 | 16 | 71 | 14 |
+
+The numbers are individual glyph pixels, not H3 page pixels. The comparison
+column is essential: mended/lost count exact-byte changes against that row's
+named comparator. Point rounding reduces differing-byte counts in these
+controls but loses previously exact bytes in every pairing; quantized 64 still
+misses 319 and 441 bytes. No variant passes strict equality or is proposed for
+production. Nor were performance, other fonts, fractional origins, or H3
+frames measured. The point control and mask evidence identify a useful layer to
+investigate, not a proven complete explanation of the mismatch.
+
+```sh
+make -j2 all
+python3 -m pip install --target build/python-deps freetype-py
+PYTHONPATH=build/python-deps python3 tools/real_pages/holdout-01/glyph_quantization_experiment.py \
+  /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+```
+
+The script builds temporary sources and executables under `build/`, checks
+source anchors and glyph IDs, prints the FreeType version, point control, and
+strict mask wins and losses. Production source and references are unchanged;
+full-RGBA H3 equality remains unmet.

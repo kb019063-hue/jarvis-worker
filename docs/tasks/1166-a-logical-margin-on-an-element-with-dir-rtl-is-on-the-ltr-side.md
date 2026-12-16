@@ -21,7 +21,7 @@ value takes the right one: the two disagree.
 
 No line is lost by it: every one of these was wrong before #1150 too. The
 pages are `rt` and `pi` in the note of 16 December in #1150 that says it
-holds (`rt` 325 lines, 3 of them these; `pi` 71 lines, 12 of them these),
+holds (`rt` 325 lines, 3 of them these; `pi` 71 lines, 14 of them these),
 and 5 lines of `rv` on a `ul` with `dir="rtl"`.
 
 **Open:** an element's own `dir` attribute decides the side of its logical

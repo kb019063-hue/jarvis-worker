@@ -816,6 +816,7 @@ std::shared_ptr<Element> HtmlTreeBuilder::create_element_for_token(const HtmlTok
         m_template_of_contents[contents.get()] = element;
         element->set_template_contents(std::move(contents));
     }
+    element->init_media_attributes();
     return element;
 }
 
@@ -1444,6 +1445,7 @@ std::shared_ptr<Node> clone_node_tree(const Node& source, const std::shared_ptr<
                 // The attributes carry their own namespaces (Phase 51), so
                 // copying the list is the whole of it.
                 element->m_attributes = from.m_attributes;
+                element->init_media_attributes();
                 if (!from.is_value().empty()) element->set_is_value(from.is_value());
                 if (const FormControlState* state = from.form_state()) {
                     FormControlState& made = element->ensure_form_state();

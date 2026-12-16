@@ -83,6 +83,12 @@ enum class Pseudo {
     /// property of the tree, so it is answered from the document at match time
     /// the way `:target` and `:focus` are.
     Modal,
+    /// `:open`: an HTML `<details>` or `<dialog>` element carrying its `open`
+    /// attribute (HTML §4.14.2 / Selectors 4 §9.4).
+    Open,
+    /// `:playing`, `:paused`, `:muted`: live playback and mute states of an
+    /// HTML `<video>` or `<audio>` element (HTML §4.14.2 / Selectors 4 §10).
+    Playing, Paused, Muted,
     /// `:lang()`: the element is in one of the language ranges in the
     /// argument. Selectors 4; the language is the nearest `lang` or
     /// `xml:lang` attribute on the element or an ancestor (Phase 735).

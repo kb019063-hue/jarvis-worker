@@ -2275,6 +2275,46 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 // to "matches", which made `dialog:modal` true for every dialog.
                 auto document = element->owner_document();
                 if (!document || document->modal_dialog().get() != element.get()) return false;
+            } else if (name == "open") {
+                if (element->is_foreign() ||
+                    (element->tag_name() != "details" && element->tag_name() != "dialog") ||
+                    element->find_attribute_ns("", "open") == nullptr) {
+                    return false;
+                }
+            } else if (name == "playing") {
+                if (element->is_foreign() ||
+                    (element->tag_name() != "video" && element->tag_name() != "audio") ||
+                    element->is_media_paused()) {
+                    return false;
+                }
+            } else if (name == "paused") {
+                if (element->is_foreign() ||
+                    (element->tag_name() != "video" && element->tag_name() != "audio") ||
+                    !element->is_media_paused()) {
+                    return false;
+                }
+            } else if (name == "muted") {
+                if (element->is_foreign() ||
+                    (element->tag_name() != "video" && element->tag_name() != "audio") ||
+                    !element->is_media_muted()) {
+                    return false;
+                }
+            } else if (name == "link" || name == "any-link" || name == "-webkit-any-link") {
+                bool is_link = false;
+                if (element->element_namespace() == ElementNamespace::HTML) {
+                    is_link = (element->tag_name() == "a" || element->tag_name() == "area") &&
+                              element->find_attribute_ns("", "href") != nullptr;
+                } else if (element->element_namespace() == ElementNamespace::SVG) {
+                    is_link = element->tag_name() == "a" &&
+                              (element->find_attribute_ns("", "href") != nullptr ||
+                               element->find_attribute_ns("http://www.w3.org/1999/xlink", "href") != nullptr);
+                }
+                if (!is_link) return false;
+            } else if (name == "seeking" || name == "stalled" || name == "buffering" ||
+                       name == "volume-locked" || name == "picture-in-picture" ||
+                       name == "future" || name == "past" || name == "current" ||
+                       name == "active-view-transition" || name == "-webkit-autofill") {
+                return false;
             } else if (name == "not") {
                 if (arg.empty()) return false;
                 if (pc.compiled_arg) {

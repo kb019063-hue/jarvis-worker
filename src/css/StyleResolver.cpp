@@ -1803,6 +1803,14 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             margin-top: 0;
             margin-bottom: 0;
         }
+        /* HTML §Rendering: a blockquote is indented on both sides and a pre has
+           a block's vertical margin; both were drawn with none (Phase 1146). */
+        blockquote {
+            margin: 16px 40px;
+        }
+        pre {
+            margin: 16px 0;
+        }
         dialog p {
             margin: 16px 0;
         }

@@ -57,4 +57,43 @@ TEST(the_quirks_paragraph_margin_needs_the_whole_chain_to_lead) {
                        ".getBoundingClientRect().top * 100) / 100")
                    .to_string() == "8");
     }
+    // The four neighbours the return of fd7220e9 loses its block-after lines
+    // on: a `ul`, `ol`, `pre` or `blockquote` first in the quirks body drops
+    // its default one-em top margin the same way, so the list stands at the
+    // body's 8 and what follows at the browser's 80 (Chromium 158, dq and
+    // pm).
+    {
+        TestPage page(TestPage::WithUrl{});
+        page.load(R"HTML(
+            <style>body { font: 16px/20px monospace; width: 400px }</style>
+            <ul id="pin"><li>x</li></ul>
+            <p>y</p>
+            <div id="after">after</div>
+        )HTML");
+        JsInterpreter& js = page.js;
+        auto top = [&js](const char* id) {
+            return js.eval("Math.round(document.getElementById('" + std::string(id) +
+                           "').getBoundingClientRect().top * 100) / 100")
+                .to_string();
+        };
+        assert(top("pin") == "8");
+        assert(top("after") == "80");
+    }
+    {
+        TestPage page(TestPage::WithUrl{});
+        page.load(R"HTML(
+            <style>body { font: 16px/20px monospace; width: 400px }</style>
+            <blockquote id="pin">q</blockquote>
+            <p>y</p>
+            <div id="after">after</div>
+        )HTML");
+        JsInterpreter& js = page.js;
+        auto top = [&js](const char* id) {
+            return js.eval("Math.round(document.getElementById('" + std::string(id) +
+                           "').getBoundingClientRect().top * 100) / 100")
+                .to_string();
+        };
+        assert(top("pin") == "8");
+        assert(top("after") == "80");
+    }
 }

@@ -1069,10 +1069,20 @@ bool quirks_chain_to_body_is_open(const LayoutBox* child) {
     return false;
 }
 
-bool quirks_paragraph_drops_its_margin(const LayoutBox* child) {
+bool quirks_box_drops_its_margin(const LayoutBox* child) {
     if (!child || !child->node || !child->node->is_element()) return false;
     const Element* el = child->node->as_element();
-    if (el->tag_name() != "p") return false;
+    // The tags whose default top margin the browser ignores in a quirks
+    // document where the chain reaches the body: the paragraph, and the four
+    // neighbours the landing session's fourteen pages lose their block-after
+    // lines on -- a `ul`, `ol`, `pre` or `blockquote` first in the body stands
+    // at the body's own 8, not at its 16 (Phase 1070; the return of
+    // fd7220e9). Each of them has the user-agent default of one em, so the
+    // value check below holds for all five.
+    const std::string& tag = el->tag_name();
+    if (tag != "p" && tag != "ul" && tag != "ol" && tag != "pre" &&
+        tag != "blockquote")
+        return false;
     auto doc = child->node->owner_document();
     if (!doc || doc->quirks_mode() != QuirksMode::Quirks) return false;
     // Only a margin that collapses all the way to the body's top is ignored.
@@ -1484,9 +1494,9 @@ void LayoutBox::layout_block(float containing_width) {
         // bordered two-column container is exactly that case: the browser puts
         // its paragraph at 26 (8 + 2 + 16), and dropping the margin read 10
         // (Phase 1070, the landing session's `cols 2 border`).
-        const bool leading_quirks_paragraph =
-            !has_non_empty_child && quirks_paragraph_drops_its_margin(child.get());
-        if (!leading_quirks_paragraph)
+        const bool leading_quirks_box =
+            !has_non_empty_child && quirks_box_drops_its_margin(child.get());
+        if (!leading_quirks_box)
             combined.append(child->collapsed_margin_top);
         const float hypothetical_border_top = at_parent_top ? 0.0f : (y_cursor + combined.value());
         const bool has_clearance =
@@ -1503,9 +1513,9 @@ void LayoutBox::layout_block(float containing_width) {
                 // bottom border (using `collapsed_margin_top`, before merging its
                 // own bottom margin into `pending_margin`).
                 child_border_top = at_parent_top ? 0.0f : (y_cursor + combined.value());
-                // A quirks-mode body also ignores an empty leading paragraph's
-                // margin: the paragraph stands at the body's margin, at 0 here.
-                pending_margin.append(leading_quirks_paragraph
+                // A quirks-mode body also ignores an empty leading box's margin:
+                // it stands at the body's margin, at 0 here.
+                pending_margin.append(leading_quirks_box
                                           ? MarginStrut{}
                                           : child->collapsed_margin_bottom);
             }

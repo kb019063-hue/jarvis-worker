@@ -6639,6 +6639,9 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
         (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock)) {
         pseudo.display = Display::Block;
     }
+    // CSS 2.1 §9.7, as in `resolve_style`: a generated box that is out of flow
+    // has no float either.
+    if (pseudo.is_out_of_flow()) pseudo.float_type = FloatType::None;
     return pseudo;
 }
 
@@ -7921,6 +7924,15 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         (style.display == Display::Inline || style.display == Display::InlineBlock)) {
         style.display = Display::Block;
     }
+
+    // CSS 2.1 §9.7: a box that is out of flow has the computed `float` of
+    // `none`, so nothing is floated and the read path has one answer to give.
+    // It runs after the blockification above, which asks `is_floated` for a
+    // box that is *not* out of flow; every out-of-flow box is blockified by
+    // its position alone. The cascade holds the declaration as written --
+    // `style.float` still reads `left` -- and this is the computed value
+    // (row 166, `docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md`).
+    if (style.is_out_of_flow()) style.float_type = FloatType::None;
 
     if (style.border_radius_percent >= 0.0f && style.width > 0.0f) {
         float ref = style.height > 0.0f ? std::min(style.width, style.height) : style.width;

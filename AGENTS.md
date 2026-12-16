@@ -1012,7 +1012,7 @@ was when the last watch ended.
 | | | | |
 | **The layout applies no logical margin or padding** ([task](docs/tasks/1140-the-layout-applies-no-logical-margin-or-padding.md)) | | | |
 | | | | |
-| **An absolutely positioned box keeps its float** ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
+| ~~**An absolutely positioned box keeps its float**~~ **Done in Phase 1161** ([phase](docs/phases/1161-an-absolutely-positioned-box-does-not-keep-its-float.md), [finding](docs/findings/1161-out-of-flow-a-float-is-no-float.md)) ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
 | | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |

@@ -524,7 +524,14 @@ struct SelectorParser {
                 (peek() | 0x20) == 'o' && (peek(1) | 0x20) == 'f' && is_space(peek(2))) {
                 pos += 2;
                 out.list = std::make_shared<SelectorList>();
-                return parse_list(*out.list, false, ')');
+                // The `of` list is under the argument it stands in, so a
+                // `:has()` in it is refused wherever a nested `:has()` is:
+                // `div:has(p:nth-child(2 of :has(span)))` is no selector in
+                // the browser, as `div:has(:not(:has(span)))` is (Selectors
+                // 4: a `:has()` never stands inside a `:has()`). #1133 gave
+                // the flag to the argument's own lists and missed this one —
+                // 6 lines of the page `hh` kept a rule of it (task 1116).
+                return parse_list(*out.list, false, ')', false, in_has);
             }
             if (peek() != ')') return false;
             ++pos;

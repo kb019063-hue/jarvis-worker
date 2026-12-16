@@ -6357,7 +6357,11 @@ struct SheetRule {
     }
 };
 
+struct ElementSheetHub;
 struct ParsedSheet {
+    // Weak: the GC-owned hub may outlive its realm, but a parsed sheet alone
+    // must not root the hub or its wrappers.
+    std::weak_ptr<ElementSheetHub> element_hub;
     std::vector<SheetRulePtr> rules;
     /// The sheet's `@namespace` declarations (CSS Namespaces 1 §3): the
     /// default namespace and the prefix map its selectors are qualified
@@ -7115,6 +7119,17 @@ struct RuleObjectEntry {
     JsValue object;
 };
 
+// Element-owned CSSOM objects form a collectable graph rather than roots in
+// the realm. The hub is an ordinary GC cell: its internal slots hold the
+// materialized wrappers, and each wrapper points back to the hub. A retained
+// rule, declaration, list or media object therefore keeps the same sheet and
+// wrappers (including expandos) alive, but an unreachable old sheet cycle can
+// be collected. ParsedSheet holds only a weak reference to the hub, which also
+// lets borrowed cross-realm getters find the original objects.
+struct ElementSheetHub : JsExotic {
+    JsObject* cell{nullptr}; // valid until this exotic is released by its cell
+};
+
 struct RuleObjectsPart : RealmPart {
     std::map<std::pair<const ParsedSheet*, const SheetRule*>, RuleObjectEntry> objects;
     std::map<const ParsedSheet*, RuleObjectEntry> sheets;
@@ -7127,6 +7142,27 @@ struct RuleObjectsPart : RealmPart {
         for (auto& entry : media_lists) heap.mark_value(entry.second.object);
     }
 };
+
+// Returns an existing hub without creating one for constructed sheets, whose
+// adoption lifetime is managed separately by the existing realm cache.
+JsValue element_sheet_hub(Realm&, const std::shared_ptr<ParsedSheet>& sheet, bool create = false) {
+    if (auto state = sheet->element_hub.lock()) return JsValue::make_object(state->cell);
+    if (!create) return undefined();
+    JsValue hub = JsValue::make_object(Heap::default_heap().allocate_object());
+    auto state = std::make_shared<ElementSheetHub>();
+    state->cell = hub.object_val;
+    hub.object_val->exotic = state;
+    sheet->element_hub = state;
+    return hub;
+}
+
+void attach_element_sheet_hub(const JsValue& object, const JsValue& hub) {
+    if (hub.is_object()) set_slot(object, "%cssom-hub", hub);
+}
+
+std::string hub_rule_key(const SheetRule* rule) {
+    return "%rule:" + std::to_string(reinterpret_cast<uintptr_t>(rule));
+}
 
 std::string serialize_selector_list(const SelectorList& list);
 std::string serialize_declarations(const std::vector<RawDeclaration>& declarations);
@@ -7192,24 +7228,13 @@ struct StylePart : RealmPart {
     std::unordered_map<std::string, std::shared_ptr<ParsedSheet>> sheets;
     /// The sheet object of each <style> element, so that `sheet` is stable.
     std::map<const Element*, SheetEntry> sheet_objects;
-    /// A sheet a script has set `disabled` on, by the sheet it is: a sheet's
-    /// text can be replaced by another (an entry made again), and `disabled`
-    /// is what was written on the object, not on the element.
-    std::map<const ParsedSheet*, bool> disabled_sheets;
     /// An adopted sheet's record parsed into this cascade's own model, by the
     /// record. Kept and rebuilt only when the record's generation moves, so a
     /// `getComputedStyle` on a thousand elements does not parse the same sheet
     /// a thousand times.
     std::map<const Document::AdoptedStyleSheet*, std::shared_ptr<ParsedSheet>> adopted_parsed;
 
-    bool is_disabled(const ParsedSheet* sheet) const {
-        auto found = disabled_sheets.find(sheet);
-        return found != disabled_sheets.end() && found->second;
-    }
-    void set_disabled(const ParsedSheet* sheet, bool disabled) {
-        if (disabled) disabled_sheets[sheet] = true;
-        else disabled_sheets.erase(sheet);
-    }
+    bool is_disabled(const ParsedSheet* sheet) const { return sheet && sheet->disabled; }
     /// The <style> elements of the tree `root`, and their rules, at `version`.
     std::vector<std::shared_ptr<Element>> style_elements;
     std::vector<std::shared_ptr<ParsedSheet>> style_sheets;
@@ -12970,7 +12995,9 @@ JsValue make_rule_style(Realm& realm, std::shared_ptr<RuleState> rule) {
     auto state = std::make_shared<StyleState>();
     state->realm = &realm;
     state->rule = std::move(rule);
-    return realm.make("CSSStyleDeclaration", state);
+    JsValue object = realm.make("CSSStyleDeclaration", state);
+    if (state->rule) attach_element_sheet_hub(object, element_sheet_hub(realm, state->rule->sheet));
+    return object;
 }
 
 std::string serialize_selector_list(const SelectorList& list) {
@@ -13415,7 +13442,6 @@ void number_inserted_rules(ParsedSheet& sheet, std::vector<SheetRulePtr>& list) 
 void SheetState::set_applied(bool value) {
     applied = value;
     if (sheet) sheet->disabled = !value;
-    if (realm) realm->part<StylePart>().set_disabled(sheet.get(), !value);
 }
 
 JsValue make_sheet(Realm& realm, std::shared_ptr<ParsedSheet> sheet, std::shared_ptr<Element> owner,
@@ -13423,6 +13449,21 @@ JsValue make_sheet(Realm& realm, std::shared_ptr<ParsedSheet> sheet, std::shared
     // `rule.parentStyleSheet`: the sheet object of that sheet — the one a
     // <style> element owns when there is one, and otherwise the one made for
     // it here, which is the same object every time it is asked for.
+    JsValue hub = element_sheet_hub(realm, sheet, owner != nullptr);
+    if (hub.is_object()) {
+        if (const JsValue* cached = slot(hub, "%sheet")) return *cached;
+        auto state = std::make_shared<SheetState>();
+        state->realm = &realm;
+        state->sheet = std::move(sheet);
+        state->owner = std::move(owner);
+        state->own_sheet = own_sheet;
+        state->applied = applied;
+        state->href = std::move(href);
+        JsValue object = realm.make("CSSStyleSheet", state);
+        attach_element_sheet_hub(object, hub);
+        set_slot(hub, "%sheet", object);
+        return object;
+    }
     auto& by_sheet = realm.part<RuleObjectsPart>().sheets;
     auto found = by_sheet.find(sheet.get());
     if (found != by_sheet.end() && found->second.sheet.lock() == sheet) return found->second.object;
@@ -13442,7 +13483,9 @@ JsValue make_rule_list(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRu
     auto state = std::make_shared<RuleListState>();
     state->sheet = std::move(sheet);
     state->parent = std::move(parent);
-    return realm.make("CSSRuleList", state);
+    JsValue object = realm.make("CSSRuleList", state);
+    attach_element_sheet_hub(object, element_sheet_hub(realm, state->sheet));
+    return object;
 }
 
 JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr parent, const SheetRulePtr& rule) {
@@ -13454,10 +13497,15 @@ JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr
     // keyed by the sheet and rule object, not the sheet-local numeric id:
     // different sheets (and replaceSync) can reuse an id while an old rule
     // and its style remain reachable.
+    JsValue hub = element_sheet_hub(realm, sheet);
+    const std::string hub_key = hub_rule_key(rule.get());
+    if (hub.is_object()) {
+        if (const JsValue* cached = slot(hub, hub_key)) return *cached;
+    }
     auto& objects = realm.part<RuleObjectsPart>().objects;
     const auto key = std::make_pair(sheet.get(), rule.get());
     auto found = objects.find(key);
-    if (found != objects.end() && found->second.sheet.lock() == sheet) {
+    if (!hub.is_object() && found != objects.end() && found->second.sheet.lock() == sheet) {
         const JsValue& cached = found->second.object;
         RuleState* cached_state = state_of<RuleState>(cached);
         if (cached_state && cached_state->rule == rule) return cached;
@@ -13475,7 +13523,12 @@ JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr
                                  : rule->is_font_face()      ? "CSSFontFaceRule"
                                                              : "CSSStyleRule";
     JsValue object = realm.make(interface_name, shared_state);
-    objects[key] = RuleObjectEntry{sheet, object};
+    if (hub.is_object()) {
+        attach_element_sheet_hub(object, hub);
+        set_slot(hub, hub_key, object);
+    } else {
+        objects[key] = RuleObjectEntry{sheet, object};
+    }
     return object;
 }
 
@@ -13483,12 +13536,24 @@ JsValue make_media_list(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetR
     auto state = std::make_shared<MediaListState>();
     state->sheet = std::move(sheet);
     state->rule = std::move(rule);
-    return realm.make("MediaList", state);
+    JsValue object = realm.make("MediaList", state);
+    attach_element_sheet_hub(object, element_sheet_hub(realm, state->sheet));
+    return object;
 }
 
 /// A sheet's own `media` list (Phase 857): the list the cascade reads, held
 /// once per sheet so `sheet.media === sheet.media`.
 JsValue make_sheet_media_list(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+    JsValue hub = element_sheet_hub(realm, sheet);
+    if (hub.is_object()) {
+        if (const JsValue* cached = slot(hub, "%media")) return *cached;
+        auto state = std::make_shared<MediaListState>();
+        state->sheet = sheet;
+        JsValue object = realm.make("MediaList", state);
+        attach_element_sheet_hub(object, hub);
+        set_slot(hub, "%media", object);
+        return object;
+    }
     auto& lists = realm.part<RuleObjectsPart>().media_lists;
     auto found = lists.find(sheet.get());
     if (found != lists.end() && found->second.sheet.lock() == sheet) return found->second.object;

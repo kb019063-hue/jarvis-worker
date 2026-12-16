@@ -5503,44 +5503,6 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (tokens[2] == "auto") style.margin_bottom_auto = true;
             if (tokens[3] == "auto") style.margin_left_auto = true;
         }
-    } else if (prop == "margin-block-start" || prop == "margin-block-end") {
-        // CSS Logical 1 §4: the block axis is the physical side the writing
-        // mode names. `margin-block-start` was accepted by the grammar and then
-        // dropped here, so a page could not replace the user-agent margin:
-        // `<p style="margin-block-start:3px">` computed 3px and laid out at the
-        // default (Phase 1070).
-        const std::string mode = style.writing_mode;
-        const bool horizontal = mode.empty() || mode == "horizontal-tb" || mode == "lr" ||
-                                mode == "lr-tb" || mode == "rl" || mode == "rl-tb";
-        // Only the horizontal writing mode is mapped. A vertical mode turns the
-        // block axis on its side and the physical side then depends on the box's
-        // own writing mode and its parent's; such a mode keeps the old
-        // behaviour until that is mended (docs/tasks/a-paragraph-s-margin-in-a-vertical-writing-mode.md).
-        if (!horizontal) return;
-        bool* is_auto = nullptr; float* pixels = nullptr; float* percent = nullptr;
-        float* calc_static = nullptr;
-        if (prop == "margin-block-start") {
-            is_auto = &style.margin_top_auto; pixels = &style.margin.top;
-            percent = &style.margin_percent.top; calc_static = &style.calc_parts.margin.top;
-        } else {
-            is_auto = &style.margin_bottom_auto; pixels = &style.margin.bottom;
-            percent = &style.margin_percent.bottom; calc_static = &style.calc_parts.margin.bottom;
-        }
-        if (val == "auto") {
-            *is_auto = true;
-        } else if (deferred) {
-            *percent = deferred_percent; *pixels = 0.0f; *calc_static = deferred_pixels;
-        } else if (is_percentage_value(val)) {
-            *percent = parse_length(val, 0.0f); *pixels = 0.0f;
-        } else {
-            // `parse_length` answers a word it cannot read with its default,
-            // which must not be the font size: `all: revert-layer` brings
-            // `margin-block-start` the keyword `initial`, and a default of
-            // `style.font_size` there laid the box out at 16 (Phase 1070; the
-            // landing session's 1112).
-            *pixels = parse_length(val, 0.0f);
-            *percent = kNoPercent;
-        }
     } else if (prop == "margin-top" || prop == "margin-right" ||
                prop == "margin-bottom" || prop == "margin-left" ||
                prop == "margin-block-start" || prop == "margin-block-end" ||

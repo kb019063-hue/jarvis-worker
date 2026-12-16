@@ -77,7 +77,24 @@ TEST(a_sheets_import_rule) {
     assert(read("att(function () { var s = fresh('p{color:red}');"
                 "  return s.insertRule('@import url(x.css);', 1); })") == "threw HierarchyRequestError");
     assert(read("att(function () { var s = fresh('@layer one, two; p{}');"
-                "  return s.insertRule('@import url(x.css);', 1); })") == "threw HierarchyRequestError");
+                "  return s.insertRule('@import url(x.css);', 1); })") ==
+           "1");
+    // A layer statement must stay before imports: the default index (0) is
+    // refused when a statement stands first, while index 1 after it is taken.
+    assert(read("att(function () { var s = fresh('@layer a; @namespace url(http://x/); .a{}');"
+                "  return s.insertRule('@import url(n.css);'); })") ==
+           "threw HierarchyRequestError");
+    assert(read("att(function () { var s = fresh('@layer a; @namespace url(http://x/); .a{}');"
+                "  return s.insertRule('@import url(n.css);', 1) + ' ' + kinds(s); })") ==
+           "1 CSSLayerStatementRule,CSSImportRule,CSSNamespaceRule,CSSStyleRule");
+    assert(read("att(function () { var s = fresh('@layer a, b; @import url(old.css); .a{}');"
+                "  return s.insertRule('@import url(new.css);', 1) + ' ' + kinds(s); })") ==
+           "1 CSSLayerStatementRule,CSSImportRule,CSSImportRule,CSSStyleRule");
+    // A later layer statement does not block a new import before existing
+    // imports, where the browser takes it at the default index 0.
+    assert(read("att(function () { var s = fresh('@import url(old.css); @layer z; .a{}');"
+                "  return s.insertRule('@import url(new.css);') + ' ' + kinds(s); })") ==
+           "0 CSSImportRule,CSSImportRule,CSSLayerStatementRule,CSSStyleRule");
     // The index and the syntax keep their precedence over the position.
     assert(read("att(function () { var s = fresh('p{color:red}');"
                 "  return s.insertRule('@import url(x.css);', 9); })") == "threw IndexSizeError");
@@ -87,6 +104,9 @@ TEST(a_sheets_import_rule) {
     // and the browser answers SyntaxError.
     assert(read("att(function () { return new CSSStyleSheet().insertRule('@import url(x.css);', 0); })") ==
            "threw SyntaxError");
+    assert(read("att(function () { var c = new CSSStyleSheet();"
+                "  c.replaceSync('@import url(x.css); .a { width: 10px }'); return kinds(c); })") ==
+           "CSSStyleRule");
     // Inside a group it cannot stand.
     assert(read("att(function () { var s = fresh('@media all { }');"
                 "  return s.cssRules[0].insertRule('@import url(x.css);', 0); })") ==

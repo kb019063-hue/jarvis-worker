@@ -8,8 +8,8 @@ row's list a piece at a time: an `insertRule` with no index goes first, a
 recognised `@import` stands in the list. What was left was what an `@import`
 *is*: `sheet.cssRules[0]` of `@import url("x.css") screen;` was a
 `CSSStyleRule` with the text as its `key_text`, its `href` `undefined`, its
-`media` a `TypeError`, and its `type` 1 — and the three orders an import obeys
-against a `@namespace` and a style rule were not kept at all.
+`media` a `TypeError`, and its `type` 1 — and the order an import obeys against
+`@layer` statements, `@namespace`, and style rules was not kept.
 
 ## What this changes
 
@@ -26,17 +26,19 @@ import that failed to load.
 `@import` or a `@layer` statement. One after a style rule is dropped — the
 sheet then holds one rule fewer, which is the browser's answer.
 
-**Where `insertRule` puts one.** With no index, at 0, like every other rule:
-Chromium 158 answers 0 and puts it in front of the style rules it could not
-have followed. The bridge that sent an import to the end of the sheet
-(Phase 1075) existed only because the engine could not store one, and it is
-gone. With an index, it may follow only another `@import`, and only counting
-what stands *before* the index: a `@layer a, b;` at 0 does not let an import
-at 1 stand, even though CSSOM says a statement may precede one. Behind
-anything else it is a `HierarchyRequestError`. A constructed sheet takes none
-at all — `SyntaxError`, because CSSOM §6.4.3 has no loader for one — and a
-group rule refuses one with `HierarchyRequestError`. The index and the syntax
-keep their precedence over the position (Phase 928).
+**Where `insertRule` puts one.** With no index, at 0, like every other rule.
+The bridge that sent an import to the end of the sheet (Phase 1075) existed
+only because the engine could not store one, and it is gone. A leading run of
+`@layer` statements must remain before a newly inserted import: with
+`@layer a; @namespace url(http://x/); .a {}`, the default index 0 throws
+`HierarchyRequestError`, while index 1 after the layer statement is taken.
+Before the insertion point, only imports and layer statements may stand; a
+namespace or style rule there refuses it. A layer statement later in a sheet
+that already starts with imports does not block insertion before those
+imports. A constructed sheet takes no imports: `insertRule` throws
+`SyntaxError`, and `replaceSync` drops an import while keeping the other
+rules. A group rule refuses an import with `HierarchyRequestError`. The index
+and syntax keep their precedence over the position (Phase 928).
 
 **A `@namespace` is a rule of the sheet too, and its order is stricter.** It
 follows an `@import` or another `@namespace`; a `@layer` statement may precede
@@ -88,10 +90,37 @@ The lanes that could regress:
 * `make diff-rules-mutation`: 177 cases perturbed, 163 moved, ok.
 * 1,011 engine suites, 0 failures.
 
-Two suites asserted this engine's old answers and are updated to the
-browser's: `1075-insert-rule-without-an-index-goes-first.cpp` (an `@import`
-with no index sent to the end) and `928-misplaced-import-errors.cpp` (a legal
-import at the top of a sheet was a `SyntaxError`).
+Two suites asserted old answers and were updated to the browser's:
+`1075-insert-rule-without-an-index-goes-first.cpp` (an `@import` with no index
+sent to the end) and `928-misplaced-import-errors.cpp` (a legal import at the
+top of a sheet was a `SyntaxError`). The new suite
+`1121-a-sheets-import-rule.cpp` now also covers the leading-layer positions
+and `replaceSync` behavior below.
+
+## Landing-session review and correction
+
+The landing session's first review of head `1e871c2` ran its `imp` page in
+Chromium 158: 2,874 questions, 2,237 differing on `main` `808034d`, 562 with
+the PR, 1,680 mended and 5 lost. The five losses were two mistakes in the
+initial position model:
+
+* Four no-index `insertRule('@import …')` calls on
+  `@layer a; @namespace url(http://x/); .a { … }` put the import before the
+  layer statement. The browser throws `HierarchyRequestError` at the default
+  index 0 and accepts the import at index 1 after the layer statement.
+* `replaceSync` on a constructed sheet kept an import, where Chromium drops
+  it and retains the following style rule.
+
+Both behaviors are now covered in the phase suite and fixed in the CSSOM
+implementation. I reran the review's exact 2,874-question page in Chromium
+158 and the current build: all five reviewed lost answers now match; the full
+page still has 541 differing answers, mostly the pre-existing differences
+listed by the review. Of the 80 `@import` insertion questions on sheets with
+`@layer`, rule order and thrown errors match; three line differences remain
+in the width suffix (`10px` here versus `400px` in Chromium), an existing
+namespace/cascade mismatch. The engine answered the page in 0.58 seconds. The
+review's full main-relative diff and timing remain for the landing watch to
+recheck on the pushed head.
 
 ## Still open
 

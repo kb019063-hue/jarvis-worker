@@ -13658,14 +13658,26 @@ void setup_style_sheet(Iface& I) {
                 throw_dom(realm, "SyntaxError",
                           "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule is not valid in a constructed sheet.");
             }
-            // An `@import` looks only at what stands before the index, and
-            // only another `@import` will do: the browser refuses one at 1
-            // with a `@layer a, b;` at 0 (measured, task 947), even though
-            // CSSOM lets a statement precede it.
+            // A leading run of `@layer` statements stays before inserted
+            // imports: Chromium refuses index 0 when a layer statement is at
+            // 0, and takes the import at index 1 after it. Layer statements
+            // later in the list do not prevent an import before them (for
+            // example, after existing imports); only the rules before the
+            // insertion point constrain it.
             if (rule->is_import()) {
+                std::size_t leading_layers = 0;
+                while (leading_layers < state.sheet->rules.size() &&
+                       state.sheet->rules[leading_layers] &&
+                       state.sheet->rules[leading_layers]->is_layer_statement()) {
+                    ++leading_layers;
+                }
+                if (index < leading_layers) {
+                    throw_dom(realm, "HierarchyRequestError",
+                              "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must follow leading @layer statements.");
+                }
                 for (std::size_t i = 0; i < index && i < state.sheet->rules.size(); ++i) {
                     const auto& earlier = state.sheet->rules[i];
-                    if (earlier && !earlier->is_import()) {
+                    if (earlier && !earlier->is_import() && !earlier->is_layer_statement()) {
                         throw_dom(realm, "HierarchyRequestError",
                                   "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must precede other rules.");
                     }
@@ -13730,6 +13742,17 @@ void setup_style_sheet(Iface& I) {
         std::size_t at = 0;
         state.sheet->namespaces = scan_namespaces(to_str(args[0]));
         parse_rules(to_str(args[0]), at, parsed->rules, false, &state.sheet->namespaces);
+        // A constructed sheet has no import loader. Unlike a regular sheet's
+        // text, replaceSync on one drops @import rules while keeping the
+        // remaining rules, as Chromium does (measured by the landing session,
+        // task 947).
+        if (state.own_sheet) {
+            parsed->rules.erase(std::remove_if(parsed->rules.begin(), parsed->rules.end(),
+                                               [](const SheetRulePtr& rule) {
+                                                   return rule && rule->is_import();
+                                               }),
+                                parsed->rules.end());
+        }
         parsed->number_rules();
         state.sheet->rules = std::move(parsed->rules);
         state.sheet->next_rule_id = parsed->next_rule_id;

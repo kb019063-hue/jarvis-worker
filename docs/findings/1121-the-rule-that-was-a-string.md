@@ -50,21 +50,29 @@ The general point: **a helper's off-by-one is invisible while its callers'
 inputs happen to be well-formed.** The fix was one lookahead, and the two
 other callers were already wrong.
 
-## Where the browser's order is not the standard's
+## The order a browser gives `@import` and `@layer`
 
 CSSOM §6.4.3 says an `@import` "must precede all rules other than `@charset`
-and `@layer` statements". Chromium 158 refuses one at index 1 of a sheet that
-begins `@layer one, two;` — because it decides the position from the rules
-*before the index*, and a `@layer` statement is not an `@import`. The same
-sheet accepts an import at 0.
+and `@layer` statements". The first probe for this phase misread that
+exception: it treated a leading `@layer` statement like any other rule and
+implemented an import as allowed only after imports. The landing session's
+`imp` page measured both sides in Chromium 158. With
+`@layer a; @namespace url(http://x/); .a { ... }`, `insertRule` of an import
+with no index defaults to index 0 and throws `HierarchyRequestError`; at index
+1, after the layer statement and before the namespace, Chromium accepts it.
+The same order holds with a layer statement followed by an existing import.
+By contrast, when a sheet starts with imports and has a later layer statement,
+a new import at index 0 is accepted before the existing imports. The rule
+therefore preserves a *leading run* of layer statements before inserted
+imports, while checking other rules only before the insertion point.
 
-`@namespace` is stricter again, and in a way no reading of the text would
-guess: it may not be *inserted* at all where a style rule stands anywhere in
-the list, including after the index — `InvalidStateError` — while the same
-call in front of an `@import` is a `HierarchyRequestError`. Two different
-errors for two different reasons, and the browser gives each for one index of
-one sheet (`@import url(i.css);` with an insert at 0 and at 1).
+`@namespace` is stricter in a different way: it may not be *inserted* where a
+style rule stands anywhere in the list, including after the index
+(`InvalidStateError`), while insertion before an `@import` is refused with
+`InvalidStateError` for the measured position. These details come from
+questions that read the actual rule list after insertion, not just the rule's
+text.
 
-Both were found by writing the probe first and reading the browser's answers
-before writing any code, which is the only order that works when the answer
-is not what the document says.
+Both the initial assumption and its correction were driven by browser
+measurements: the measured page, including cases and outputs, is recorded in
+Phase 1121.

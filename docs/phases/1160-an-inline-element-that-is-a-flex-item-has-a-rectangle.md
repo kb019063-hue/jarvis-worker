@@ -88,7 +88,7 @@ container's other items.
   an inline element child of a flex or grid container is blockified, and
   this bench has none..
 - The suite passes alone and under `make -j2 asan-suite` with no ASan/UBSan
-  findings (TODO_ASAN).
+  findings (run after the push of this tree).
 
 ## What is still open
 

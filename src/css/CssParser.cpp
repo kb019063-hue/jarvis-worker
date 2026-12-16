@@ -1540,7 +1540,20 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
     // Leading "not "
     if (s.size() >= 4 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') &&
         ((s[2] | 0x20) == 't') && css_is_space(s[3])) {
-        return !evaluate_supports_condition(s.substr(3), depth + 1);
+        // What `not` negates is a `<supports-in-parens>`: a parenthesised
+        // condition or feature, or a function token. `not garbage` is none of
+        // them, and Chromium answers false to it rather than true by negating
+        // an unknown word (`CSS.supports('(not garbage)')` is false).
+        const std::string_view rest = css_trim_view(s.substr(3));
+        if (rest.empty()) return false;
+        if (rest.front() != '(') {
+            std::size_t k = 0;
+            while (k < rest.size() && (css_is_ident_char(rest[k]) || rest[k] == '-' || rest[k] == '_')) ++k;
+            if (k == 0 || k >= rest.size() || rest[k] != '(') return false;
+            // `not not ( … )` negates no operand either.
+            if (ascii_lower(rest.substr(0, k)) == "not") return false;
+        }
+        return !evaluate_supports_condition(rest, depth + 1);
     }
 
     // selector(...)

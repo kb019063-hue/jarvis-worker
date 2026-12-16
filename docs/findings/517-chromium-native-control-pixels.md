@@ -428,3 +428,52 @@ The comparator reports all 180 cases and exits 1 for **any** different byte,
 not merely an aggregate regression. Its synthetic Ahem controls verify an
 exact match, a one-level mismatch, colour/alpha rejection and wrong dimensions.
 No renderer or frozen reference changed. The full-RGBA H3 target remains unmet.
+
+## Isolating the rasterizer's sampling and curve flattening
+
+On baseline `e259f78ae140e46bd2bfbe4fe41fa85a5be08a27`, temporary
+copies of `FontRenderer.cpp` changed only the number of vertical subscanlines
+(4 to 16 or 64), or the quadratic flattening squared threshold (`0.03` to
+`0.0001`, keeping the depth cap of 6), or both. Production source remained
+unchanged. The same 15 label glyphs, font bytes and FreeType oracle from the
+preceding matrix were used, at integer origins and sizes. Numbers sum
+baseline-coordinate **individual glyph pixels**, not page pixels. "Mended"
+means a byte unequal to FreeType on baseline became exactly equal; "lost"
+means an exactly equal byte became unequal, including newly inked positions.
+
+| Size | Variant | union ink | differing | delta ≥4 | max delta | mended | lost |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 13 | baseline | 616 | 481 | 150 | 31 | 0 | 0 |
+| 13 | 16 subscanlines | 621 | 428 | 39 | 12 | 81 | 28 |
+| 13 | 64 subscanlines | 622 | 408 | 18 | 12 | 104 | 31 |
+| 13 | finer curves only | 618 | 554 | 320 | 31 | 9 | 82 |
+| 13 | 64 and finer curves | 624 | 539 | 251 | 15 | 34 | 92 |
+| 16 | baseline | 798 | 578 | 157 | 28 | 0 | 0 |
+| 16 | 16 subscanlines | 798 | 570 | 62 | 16 | 55 | 47 |
+| 16 | 64 subscanlines | 798 | 551 | 26 | 16 | 78 | 51 |
+| 16 | finer curves only | 797 | 680 | 331 | 30 | 11 | 113 |
+| 16 | 64 and finer curves | 799 | 663 | 246 | 16 | 36 | 121 |
+
+Increasing vertical sampling reduces large errors on this set, but introduces
+strict byte losses. Finer flattening alone makes the exact-byte comparison
+worse, as does combining it with 64 samples relative to either baseline or
+64 samples alone. This does not establish why: FreeType's own coordinate
+quantization and rasterization, curve approximation, or other differences
+could matter. None of these variants meets strict equality or is proposed for
+production; no timing, broader-font, fractional-position or H3 comparison was
+made. In particular these results cannot be interpreted as an H3 improvement.
+
+Reproduce (temporary sources, objects, executables and JSON stay in `build/`):
+
+```sh
+make -j2 all
+python3 -m pip install --target build/python-deps freetype-py
+PYTHONPATH=build/python-deps python3 tools/real_pages/holdout-01/glyph_raster_experiment.py \
+  /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+```
+
+The experiment refuses source whose two expected anchors changed, verifies
+matching glyph IDs, compares against the same unhinted grayscale FreeType
+oracle and reports exact wins and losses as well as aggregate deltas. Check
+the font hash and FreeType version when comparing runs. Strict full-RGBA H3
+equality remains the final acceptance criterion.

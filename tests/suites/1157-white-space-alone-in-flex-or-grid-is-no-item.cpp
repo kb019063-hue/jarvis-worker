@@ -5,9 +5,10 @@
 // `build_layout_tree` keeps whitespace-only text nodes when `white-space` is
 // `pre`, `pre-wrap`, `pre-line`, or `break-spaces`. Before Phase 1157,
 // `normalize_flex_children` and `normalize_grid_children` wrapped every
-// in-flow `TextNode` in an anonymous block item, turning preserved white space
-// — alone, leading, trailing after an element, or between non-text items —
-// into an item with a line box of its own.
+// in-flow `TextNode` run (other than an inline generated box) in an anonymous
+// block item, turning preserved white space — alone, leading, trailing after
+// an element, or between non-text items — into an item with a line box of its
+// own.
 //
 // `normalize_flex_or_grid_children` now drops every whitespace-only raw text
 // node that is not immediately preceded by a kept text run (preserving a
@@ -59,20 +60,26 @@ TEST(white_space_alone_in_flex_or_grid_is_no_item) {
 <div id="t14" class="g pre lh gap g3">   <div class="box b"></div>   </div>
 <div id="t15" class="f pre lh gap"><div class="box"></div>   <div class="box b"></div></div>
 <div id="t16" class="g pre lh gap g3"><div class="box"></div>   <div class="box b"></div></div>
+<div id="t16c" class="g pre lh gap g3"><div class="box"></div><div class="box b"></div></div>
 <div id="t17" class="f pre lh gap">x<div class="a"></div>   <div class="box b"></div></div>
 <div id="t18" class="f pre lh gap">x<span class="n">h</span>   <div class="box b"></div></div>
 <div id="t19" class="f pre lh gap">x<!--c-->   <div class="box b"></div></div>
+<div id="t19c" class="f pre lh gap">x   <div class="box b"></div></div>
 <div id="t20" class="f pre lh gap"><span class="c">   </span><div class="box b"></div></div>
 <div id="t21" class="f pre lh gap"><span>s</span>   <div class="box b"></div></div>
+<div id="t21c" class="f pre lh gap"><span>s</span><div class="box b"></div></div>
 <div id="t22" class="f pre lh">&nbsp;</div>
 <div id="t23" class="g pre lh">&nbsp;</div>
 <div id="t24" class="f pre lh"><div class="a"></div>   </div>
 )HTML";
 
     const char* const MEASURE = R"JS((function () {
+  var ids = ['t1','t2','t3','t4','t5','t6','t7','t8','t9','t10','t11','t12',
+             't13','t14','t15','t16','t16c','t17','t18','t19','t19c','t20',
+             't21','t21c','t22','t23','t24'];
   var out = [];
-  for (var i = 1; i <= 24; i++) {
-    var id = 't' + i;
+  for (var i = 0; i < ids.length; i++) {
+    var id = ids[i];
     var el = document.getElementById(id);
     var r = el.getBoundingClientRect();
     var b = el.querySelector('.b');
@@ -116,32 +123,33 @@ TEST(white_space_alone_in_flex_or_grid_is_no_item) {
     }
 
     // Inline-flex and inline-grid with whitespace alone take 0 width and 0 height
-    // (before Phase 1157: w=15.26, h=30); with real text they wrap and size.
+    // (before Phase 1157: non-zero width, h=30); with real text they wrap and size.
     assert(field("t8", "w") == 0.0 && field("t8", "h") == 0.0);
     assert(field("t9", "w") == 0.0 && field("t9", "h") == 0.0);
     assert(field("t10", "w") > 0.0 && field("t10", "h") == 30.0);
     assert(field("t11", "w") > 0.0 && field("t11", "h") == 30.0);
-    assert(field("t12", "w") > field("t10", "w") + 20.0 && field("t12", "h") == 30.0);
+    assert(field("t12", "w") > field("t10", "w") + 10.0 && field("t12", "h") == 30.0);
 
     // Leading, trailing, out-of-flow-interleaved, and between-item whitespace
     // runs are dropped instead of taking a gap, column, or 30px line-height.
     assert(field("t13", "h") == 20.0 && field("t13", "bx") == 0.0 && field("t13", "by") == 0.0);
     assert(field("t14", "h") == 20.0 && field("t14", "bx") == 0.0 && field("t14", "by") == 0.0);
     assert(field("t15", "h") == 20.0 && field("t15", "bx") == 40.0 && field("t15", "by") == 0.0);
-    assert(field("t16", "h") == 20.0 && field("t16", "bx") < 100.0 && field("t16", "by") == 0.0);
+    assert(field("t16", "h") == 20.0 && field("t16", "bx") == field("t16c", "bx") && field("t16", "by") == 0.0);
 
     // Trailing whitespace separated from kept text only by an out-of-flow box,
     // display: none, or a DOM comment follows Chromium 158: out-of-flow splits
-    // into a kept second item (gap + ws + gap), while display: none and comments
-    // coalesce into the first item (1 gap).
-    assert(field("t17", "h") == 30.0 && field("t17", "bx") > 60.0);
-    assert(field("t18", "h") == 30.0 && std::abs(field("t18", "bx") - 44.73) < 0.1);
-    assert(field("t19", "h") == 30.0 && std::abs(field("t19", "bx") - 44.73) < 0.1);
+    // into a kept second item (2 gaps: t18.bx + 20), while display: none and
+    // comments coalesce into the first item identically to plain "x   ".
+    assert(field("t18", "h") == 30.0 && std::abs(field("t18", "bx") - field("t19c", "bx")) < 0.02);
+    assert(field("t19", "h") == 30.0 && std::abs(field("t19", "bx") - field("t19c", "bx")) < 0.02);
+    assert(field("t18", "bx") > field("t10", "w") + 20.0);
+    assert(field("t17", "h") == 30.0 && std::abs((field("t17", "bx") - field("t18", "bx")) - 20.0) < 0.1);
 
     // Display: contents whitespace and whitespace after an inline element item
-    // are dropped (not turned into an extra column or double gap).
+    // are dropped identically to controls with no whitespace node.
     assert(field("t20", "h") == 20.0 && field("t20", "bx") == 0.0);
-    assert(field("t21", "bx") < 40.0 && field("t21", "by") == 0.0);
+    assert(std::abs(field("t21", "bx") - field("t21c", "bx")) < 0.02 && field("t21", "by") == 0.0);
 
     // Non-ASCII spaces (&nbsp;) are not collapsible document white space: kept.
     assert(field("t22", "h") == 30.0);

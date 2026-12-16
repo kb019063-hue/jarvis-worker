@@ -20,12 +20,14 @@ as it was. Measured on 15 December 2026 against Chromium 158.0.8127.0:
 to it is `none`, an image or a list of them.
 
 `normalize_mask_image` now reads the value as `none` or as a comma-separated
-list of layers, each layer being `none` or one image function from
-`is_image_function` (`url`, the gradients and their `repeating-` forms,
-`image-set`, `-webkit-image-set`, `image`). `url()` with nothing in it is a
-reference and is kept as `url("")`; a gradient with no arguments is refused;
-one layer holds one reference, so `url(a.png) url(b.png)` is refused while
-`url(a.png), url(b.png)` is kept. A value that fails the check makes
+list of layers, each layer being `none`, an `attr(…)` reference or one image
+function from `is_image_function` (`url`, the gradients and their
+`repeating-` forms, `image-set`, `-webkit-image-set`, `image`). `url()` with
+nothing in it is a reference and is kept as `url("")`; a `url(` that the end of
+the input closes is kept and reads back closed (`url(a.png` and
+`url("a.png` both give `url("a.png")`), as the image properties beside it do; a gradient with no
+arguments is refused; one layer holds one reference, so `url(a.png) url(b.png)`
+is refused while `url(a.png), url(b.png)` is kept. A value that fails the check makes
 `normalize_value` answer false, and the declaration is dropped whole — the
 property keeps what it held, which is the browser's behaviour. The dispatch
 sits before the `mask` one, and `mask`'s layer parser already ends by asking

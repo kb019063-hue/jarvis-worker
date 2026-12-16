@@ -1517,16 +1517,44 @@ bool normalize_mask_image(const std::string& value, std::string& out) {
     if (layers.empty()) return false;
     std::vector<std::string> normalized;
     for (const auto& layer : layers) {
-        const std::string item = trim(layer);
+        std::string item = trim(layer);
         if (ascii_lower(item) == "none") {
             normalized.push_back("none");
             continue;
         }
         std::string name, args;
-        if (!split_function_token(item, name, args)) return false;
+        bool closed = split_function_token(item, name, args);
+        if (!closed) {
+            // A `url(` that the end of the input closes is a reference all
+            // the same: the token ends with the value, and reads back closed
+            // (`url(a.png` -> `url("a.png")`), as the image properties
+            // beside it do.
+            if (ascii_lower(item).rfind("url(", 0) != 0) return false;
+            std::string inner = item.substr(4);
+            if (inner.empty() || has_unquoted_char(inner, ')')) return false;
+            const char quote = inner.front();
+            if (quote == '"' || quote == '\'') {
+                bool closed_quote = false;
+                for (std::size_t i = 1; i < inner.size(); ++i) {
+                    if (inner[i] == '\\') { ++i; continue; }
+                    if (inner[i] == quote) { closed_quote = true; break; }
+                }
+                if (!closed_quote) inner += quote;
+            }
+            item = "url(" + inner + ")";
+            name = "url";
+            args = inner;
+        }
         // One reference per layer: `url(a.png) url(b.png)` is two of them in
         // one layer, which no image property takes.
         if (has_unquoted_char(args, ')')) return false;
+        // `attr()` is a reference whose value is the element's attribute, and
+        // the browser keeps it as written; so do the image properties beside
+        // this one.
+        if (ascii_lower(name) == "attr") {
+            normalized.push_back(canonicalize_css_value("mask-image", item));
+            continue;
+        }
         if (!is_image_function(ascii_lower(name))) return false;
         // `url()` with nothing in it is a reference all the same; a gradient
         // with no arguments is none.

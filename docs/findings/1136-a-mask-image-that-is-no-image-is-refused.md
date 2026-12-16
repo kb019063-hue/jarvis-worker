@@ -25,10 +25,12 @@ token into its name and balanced arguments. Nothing put the two together
 for `mask-image`; `mask` had its own layer parser, and `mask-image` had
 none.
 
-Two edges are worth recording because they are not what a first reading
+Three edges are worth recording because they are not what a first reading
 suggests. `url()` with nothing in it is a reference, not an empty value:
 Chromium 158 keeps it as `url("")`, and the `mask` shorthand's own parser
-already said so. And one layer holds one reference: `url(a.png) url(b.png)`
+already said so. `attr(x)` is a reference whose value comes from the
+element, and the browser keeps it as written — as do the image properties
+beside this one. And one layer holds one reference: `url(a.png) url(b.png)`
 is refused, while `url(a.png), url(b.png)` is two layers and is kept.
 
 ## The fix
@@ -48,7 +50,9 @@ and `mask: none`, `mask: none, none` and `mask: url()` are unchanged.
 Before: `style.maskImage = 'bogus'` → `mask-image: bogus;` in the
 attribute, `bogus` from the read-back, `bogus` from `getComputedStyle`.
 After: the attribute is unchanged, the read-back is `''` and the computed
-value is `none`. `none`, `none, none`, `url("x.png")` and
+value is `none`. A `url(` that the end of the input closes is not refused:
+`url(a.png` and `url("a.png` both read back `url("a.png")`, the same answer
+`background-image` gives. `none`, `none, none`, `url("x.png")` and
 `linear-gradient(red, blue)` are kept and read back as written; `url()`
 is kept as `url("")`; `linear-gradient()` is refused. In a sheet,
 `mask-image: bogus` is dropped and `mask-image: url(y.png)` computes to

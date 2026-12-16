@@ -39,7 +39,7 @@ functions are `url()`, `linear-gradient()`, `radial-gradient()`,
 `-webkit-image-set()` and `image()`. A layer may write `none` instead of
 an image, which is how a list gets more layers than it has references.
 
-Two details decide the edges of the grammar:
+Three details decide the edges of the grammar.
 
 - `url()` with nothing in it is a reference all the same; Chromium 158
   keeps it as `url("")`, and the `mask` shorthand already did
@@ -49,6 +49,21 @@ Two details decide the edges of the grammar:
   one layer, which no image property takes; `url(a.png) none` and
   `url(a.png), url(b.png)` are the same shape of mistake and are refused
   for the same reason.
+- `attr(x)` is a reference whose value comes from the element, and the
+  browser keeps it as written — as do `background-image`,
+  `list-style-image` and `border-image-source`. `is_image_function` does
+  not name it, so `mask-image` takes it separately and canonicalizes it
+  the way the fallback for an unregistered property does.
+
+A fourth edge is the shape of the token rather than its grammar: a
+`url(` that the end of the input closes is a reference. `split_function_token`
+requires a closing `)`, so `url(a.png` was refused; the browser and `main`
+read `url("a.png")`, and so does the engine for `background-image: url(a.png`.
+The function now recognises the unclosed form before refusing it, checks
+that the inside holds no unquoted `)`, closes a quoted argument that never
+closed, and rebuilds the token so that `canonicalize_css_value` writes it
+closed. `url(a.png) url(b.png` is still refused, because the inside then
+holds a `)`.
 
 ## 3. What changed
 
@@ -61,23 +76,43 @@ One new function in `src/js/DomStyleBindings.cpp`, placed just before
         if (layers.empty()) return false;
         std::vector<std::string> normalized;
         for (const auto& layer : layers) {
-            const std::string item = trim(layer);
+            std::string item = trim(layer);
             if (ascii_lower(item) == "none") { normalized.push_back("none"); continue; }
             std::string name, args;
-            if (!split_function_token(item, name, args)) return false;
-            // One reference per layer: `url(a.png) url(b.png)` is two of them.
-            if (args.find(')') != std::string::npos) return false;
+            bool closed = split_function_token(item, name, args);
+            if (!closed) {
+                // A `url(` closed by the end of the input: the token ends
+                // there and reads back closed.
+                if (ascii_lower(item).rfind("url(", 0) != 0) return false;
+                std::string inner = item.substr(4);
+                if (inner.empty() || has_unquoted_char(inner, ')')) return false;
+                const char quote = inner.front();
+                if (quote == '"' || quote == '\'') {
+                    bool closed_quote = false;
+                    for (std::size_t i = 1; i < inner.size(); ++i) {
+                        if (inner[i] == '\\') { ++i; continue; }
+                        if (inner[i] == quote) { closed_quote = true; break; }
+                    }
+                    if (!closed_quote) inner += quote;
+                }
+                item = "url(" + inner + ")";
+                name = "url";
+                args = inner;
+            }
+            if (has_unquoted_char(args, ')')) return false;
+            // `attr()` is a reference whose value comes from the element;
+            // the browser keeps it as written, as do the image properties.
+            if (ascii_lower(name) == "attr") {
+                normalized.push_back(canonicalize_css_value("mask-image", item));
+                continue;
+            }
             if (!is_image_function(ascii_lower(name))) return false;
-            // `url()` with nothing in it is a reference; a gradient with no
-            // arguments is none.
             if (ascii_lower(name) != "url" && trim(args).empty()) return false;
             normalized.push_back(canonicalize_css_value("mask-image", item));
         }
         out = join_strings(normalized, ", ");
         return true;
     }
-
-and one line in `normalize_value`, before the `mask` dispatch:
 
     if (property == "mask-image") return normalize_mask_image(value, out);
 
@@ -111,6 +146,13 @@ Before the edit the same page answered `bogus` for all three of the first
 assertions (measured with a scratch suite that printed
 `mask-image: bogus; | bogus | bogus` after the assignment), so the suite
 guards the behaviour rather than the mechanism.
+
+The suite also covers the two edges a landing trial found afterwards
+(`#1136` at `ec84fa6`, page `mi`, 11 lines of 646): `attr(x)` is kept as
+written — in the attribute, over a good value and in a sheet's rule — and
+a `url(` closed by the end of the input reads back `url("a.png")`, both
+quoted and unquoted. `url(a.png) url(b.png)` is still refused, and
+`linear-gradient()` still is.
 
 The two neighbouring mask suites still pass against the same binary:
 `tests/suites/1005-mask-repeat.cpp` (`mask_repeat_cssom_declarations_and_computed_layers`)

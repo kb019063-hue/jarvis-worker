@@ -47,6 +47,22 @@ TEST(a_mask_image_that_is_no_image_is_refused) {
         var gradient = d.style.maskImage === 'linear-gradient(red, blue)';
         d.style.maskImage = 'none, none';
         var list = d.style.maskImage === 'none, none';
+        d.style.maskImage = 'attr(x)';
+        var attr = d.style.maskImage === 'attr(x)' && d.getAttribute('style').indexOf('mask-image: attr(x);') >= 0;
+        d.style.maskImage = 'url(z.png)';
+        d.style.maskImage = 'attr(x)';
+        var attrOver = d.style.maskImage === 'attr(x)';
+        d.style.maskImage = 'url(a.png';
+        var openUrl = d.style.maskImage === 'url("a.png")' &&
+                      d.getAttribute('style').indexOf('mask-image: url("a.png");') >= 0;
+        d.style.maskImage = 'url("a.png';
+        var openQuotedUrl = d.style.maskImage === 'url("a.png")';
+        var sheet = document.createElement('style');
+        sheet.textContent = '.q { mask-image: attr(x) }';
+        document.head.appendChild(sheet);
+        var rule = sheet.sheet.cssRules[0];
+        var attrInRule = rule !== undefined && rule.cssText.indexOf('mask-image: attr(x)') >= 0;
+        sheet.remove();
         d.style.maskImage = 'url()';
         var emptyReference = d.style.maskImage === 'url("")';
         d.style.maskImage = 'url(a.png) url(b.png)';
@@ -62,9 +78,10 @@ TEST(a_mask_image_that_is_no_image_is_refused) {
         var t = document.getElementById('t');
         var sheetKept = t.style.maskImage === '' && getComputedStyle(t).maskImage === 'url("y.png")';
         window.__mask = [refused, none, stillNone, url, gradient, list, emptyReference, twoReferences,
-                         emptyGradient, cleared, setPropertyRefused, sheetRefused, sheetKept];
+                         emptyGradient, attr, attrOver, openUrl, openQuotedUrl, attrInRule,
+                         cleared, setPropertyRefused, sheetRefused, sheetKept];
     )JS");
 
     const std::string answers = js.eval("window.__mask.join(',')").to_string();
-    assert(answers == "true,true,true,true,true,true,true,true,true,true,true,true,true");
+    assert(answers == "true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true");
 }

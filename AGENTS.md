@@ -1024,3 +1024,5 @@ was when the last watch ended.
 | | | | |
 | **The layout applies no logical margin or padding** ([task](docs/tasks/1140-the-layout-applies-no-logical-margin-or-padding.md)) | | | |
 | | | | |
+| **An absolutely positioned box keeps its float** ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
+| | | | |

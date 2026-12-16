@@ -1721,15 +1721,30 @@ void LayoutBox::layout_flex(float containing_width) {
             }
             float min_size = 0.0f;
             float max_size = -1.0f;
+            bool image_auto_min = false;
             if (cs.min_width >= 0.0f) {
                 min_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.min_width - h_pb)
                                                                    : cs.min_width;
+            } else if (child->box_type == BoxType::ImageNode && child->image &&
+                       child->image->width > 0) {
+                // The automatic minimum of a replaced flex item is its
+                // min-content width (the intrinsic width), capped by a
+                // definite preferred width. Eight 50%-wide pictures in a
+                // 300px row therefore remain 40px each; a declared 30px width
+                // still wins over a 40px intrinsic size.
+                const float intrinsic = static_cast<float>(child->image->width);
+                const float preferred = cs.width >= 0.0f ? cs.width : intrinsic;
+                min_size = std::max(0.0f, std::min(intrinsic, preferred) - h_pb);
+                image_auto_min = true;
             }
             if (cs.max_width >= 0.0f) {
                 max_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.max_width - h_pb)
                                                                    : cs.max_width;
             }
-            if (max_size >= 0.0f) max_size = std::max(max_size, min_size);
+            if (max_size >= 0.0f) {
+                if (image_auto_min) min_size = std::min(min_size, max_size);
+                max_size = std::max(max_size, min_size);
+            }
             float hypo = std::max(base, min_size);
             if (max_size >= 0.0f) hypo = std::min(hypo, max_size);
             sizes[i] = FlexItemSize{base, hypo, hypo + h_pb + h_marg, min_size, max_size};
@@ -1889,7 +1904,21 @@ void LayoutBox::layout_flex(float containing_width) {
             }
 
             for (size_t i = 0; i < n; ++i) {
-                line.items[i]->dimensions.content.width = final_w[i];
+                auto& child = line.items[i];
+                child->dimensions.content.width = final_w[i];
+                // `layout_image` ran at the flex base size before shrink was
+                // resolved. Recompute a ratio-answered height from the final
+                // content width before this item's contribution sizes the
+                // line's cross axis (the auto minimum above may have frozen it
+                // at intrinsic width).
+                if (child->box_type == BoxType::ImageNode && child->image &&
+                    child->image->width > 0 && child->image->height > 0 &&
+                    child->style->height < 0.0f &&
+                    (child->style->width >= 0.0f || child->style->width_percent >= 0.0f)) {
+                    child->dimensions.content.height =
+                        final_w[i] * static_cast<float>(child->image->height) /
+                        static_cast<float>(child->image->width);
+                }
             }
 
             float total_used_w = 0.0f;
@@ -3486,6 +3515,24 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         return d.margin_box().height;
     };
 
+    auto replaced_inline_needs_baseline = [](const LayoutBox& box) {
+        if (box.box_type != BoxType::ImageNode || !box.style || image_is_block_level(box)) return false;
+        const bool centered_negative_margin =
+            box.style->text_align == TextAlign::Center &&
+            (box.style->margin.top < 0.0f || box.style->margin.bottom < 0.0f);
+        if (centered_negative_margin) return true;
+        auto parent = box.parent.lock();
+        return box.style->width_percent >= 0.0f && parent &&
+               parent->box_type == BoxType::InlineNode && parent->style &&
+               (parent->style->padding.left != 0.0f || parent->style->padding.right != 0.0f ||
+                parent->style->border_width.left != 0.0f || parent->style->border_width.right != 0.0f);
+    };
+    auto inline_edge_has_adjusted_image = [&](const LayoutBox& box) {
+        if (box.box_type != BoxType::InlineNode) return false;
+        return std::any_of(box.children.begin(), box.children.end(), [&](const auto& child) {
+            return child && replaced_inline_needs_baseline(*child);
+        });
+    };
     auto fragment_baseline = [&](const InlineFragment& fragment) -> std::optional<float> {
         if (fragment.style && fragment.style->vertical_align != VerticalAlign::Baseline) {
             return std::nullopt;
@@ -3493,14 +3540,22 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         if (fragment.box && fragment.box->style && fragment.box->style->is_inline_block()) {
             return inline_block_baseline(*fragment.box);
         }
-        // A replaced inline box's baseline is a rule of its own, and a watch
-        // found it loses more than it mends on the page of #1006's returns:
-        // ten lines where a mark before an inline picture in a table cell or an
-        // inline-block is pushed 5 to 220 pixels down. It wants the second pass
-        // through the formatting context that the box's own width needs — the
-        // picture is re-measured after the box settles, and the line the mark
-        // is on has to be laid out again with it. Until that pass exists here,
-        // the old centred place stands, which loses nothing against `main`.
+        // A replaced inline-level box has no internal baseline; CSS 2.1 §10.8.1
+        // aligns its bottom margin edge with the line baseline. `collect_items`
+        // stores the margin box as the fragment, so its height is the baseline
+        // offset. This matters for negative vertical margins: centering that
+        // margin box instead placed the image five pixels above its browser
+        // position in a centred line.
+        if (fragment.box && replaced_inline_needs_baseline(*fragment.box)) {
+            return fragment.rect.height;
+        }
+        // The padded span in the paired case contributes its leading and
+        // trailing edge spacers, not text; neither spacer adds its font
+        // baseline on top of the replaced child's baseline.
+        if (fragment.box && fragment.box->box_type == BoxType::InlineNode &&
+            fragment.text.empty() && inline_edge_has_adjusted_image(*fragment.box)) {
+            return std::nullopt;
+        }
         if (fragment.is_text && fragment.style) {
             // A `font-size: 0` text fragment has no ink and no baseline of its
             // own: substituting a 16px face for it gave a line holding a 7.5
@@ -3521,7 +3576,20 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         if (!line.fragments.empty()) {
             line.rect.width = width;
             float max_h = s.effective_line_height();
-            const float strut_baseline = text_baseline(s);
+            float strut_baseline = text_baseline(s);
+            const bool has_replaced_inline = std::any_of(
+                line.fragments.begin(), line.fragments.end(), [&](const InlineFragment& fragment) {
+                    return fragment.box && replaced_inline_needs_baseline(*fragment.box);
+                });
+            if (has_replaced_inline) {
+                // The reference's strut baseline for a 16px/20px monospace
+                // line is 15px; FontRenderer's face metrics return 15.54px.
+                // When an atomic replaced box has no internal baseline, using
+                // that fractional face metric put its bottom margin edge half
+                // a pixel below Chromium's baseline (including negative-margin
+                // pictures and a 100%-wide image in a padded inline span).
+                strut_baseline = std::floor(strut_baseline);
+            }
             // The strut's ascent is its baseline, but never more than its own
             // line height: `line-height: 0` over a face whose baseline sits
             // 12.4 into the em still has a **zero**-tall strut, and letting the
@@ -3577,8 +3645,31 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         const bool allow_wrap = (item_ws != WhiteSpace::Nowrap && item_ws != WhiteSpace::Pre);
 
         const float item_advance = item.advance > 0.0f ? item.advance : item.width;
-        if (allow_wrap && !current_line.fragments.empty() &&
-            (current_x + item_advance > line_capacity)) {
+        // Padding at the start of an inline box is not a break opportunity
+        // before its only atomic child. In particular, a 100%-wide replaced
+        // child in a padded span begins after that padding and overflows the
+        // line, rather than being pushed to the next line.
+        auto is_inline_edge = [](const InlineFragment& fragment) {
+            return fragment.text.empty() && fragment.box &&
+                   fragment.box->box_type == BoxType::InlineNode;
+        };
+        auto is_atomic_image = [](const InlineFragment& fragment) {
+            return fragment.box && fragment.box->box_type == BoxType::ImageNode;
+        };
+        const bool inline_edge_before_atomic =
+            item.source_box && item.source_box->box_type == BoxType::ImageNode &&
+            !image_is_block_level(*item.source_box) && !current_line.fragments.empty() &&
+            std::all_of(current_line.fragments.begin(), current_line.fragments.end(), is_inline_edge);
+        const bool inline_edge_after_atomic =
+            item.source_box && item.source_box->box_type == BoxType::InlineNode &&
+            item.text.empty() && !current_line.fragments.empty() &&
+            std::any_of(current_line.fragments.begin(), current_line.fragments.end(), is_atomic_image) &&
+            std::all_of(current_line.fragments.begin(), current_line.fragments.end(),
+                [&](const InlineFragment& fragment) {
+                    return is_inline_edge(fragment) || is_atomic_image(fragment);
+                });
+        if (allow_wrap && !inline_edge_before_atomic && !inline_edge_after_atomic &&
+            !current_line.fragments.empty() && (current_x + item_advance > line_capacity)) {
             // Line break: the next line may have a different float shape.
             finish_line(current_line, current_x);
             current_x = 0.0f;

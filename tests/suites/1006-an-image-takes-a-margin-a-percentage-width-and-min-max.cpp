@@ -460,6 +460,111 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         }
     }
 
+    // The image is a block among inline siblings inside both a float and an
+    // absolutely positioned box. Its blockification must split the inline
+    // runs without losing the line above or below it.
+    {
+        const std::string marker = "<b style=\"display:inline-block;width:10px;height:10px\"></b>";
+        for (const char* container : {"float", "absolute"}) {
+            const std::string inner = marker + "<img id=t src=\"" + wide_image +
+                "\" style=\"display:block;margin:0 auto\">" + marker;
+            const std::string html = std::string("<!doctype html><body style=\"margin:0\">") +
+                (std::string(container) == "float"
+                    ? "<div id=row style=\"width:300px\"><div style=\"float:left\">" + inner +
+                      "</div><div style=\"clear:both\"></div></div>"
+                    : "<div id=row style=\"position:relative;width:300px;height:60px\"><div style=\"position:absolute;left:0;top:0\">" +
+                      inner + "</div></div>");
+            auto doc = HtmlParser::parse(html);
+            StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+            auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+            const Rect row = box_of(root, "row");
+            const Rect t = box_of(root, "t");
+            const float expected_row_h = 60.0f;
+            if (std::abs(row.height - expected_row_h) > 0.02f ||
+                std::abs(t.x - row.x) > 0.02f || std::abs(t.y - row.y - 20.0f) > 0.02f ||
+                std::abs(t.width - 40.0f) > 0.02f || std::abs(t.height - 20.0f) > 0.02f) {
+                failures += std::string("block image between marks in ") + container +
+                    ": row " + std::to_string(row.width) + "x" + std::to_string(row.height) +
+                    ", image " + std::to_string(t.x - row.x) + "," +
+                    std::to_string(t.y - row.y) + " " + std::to_string(t.width) + "x" +
+                    std::to_string(t.height) + " != 300x60, 0,20 40x20\n";
+            }
+        }
+    }
+
+    // Flexbox's automatic minimum for a replaced item is its min-content size.
+    // Eight 50% widths in a 300px row shrink no smaller than the intrinsic
+    // 40px width; their aspect-ratio heights then keep the row 20px tall.
+    {
+        std::string items;
+        for (int i = 0; i < 8; ++i) {
+            items += "<img id=f" + std::to_string(i) + " src=\"" + wide_image +
+                     "\" style=\"width:50%\">";
+        }
+        const std::string html = "<!doctype html><body style=\"margin:0\"><div id=row style=\"display:flex;width:300px\">" +
+                                 items + "</div>";
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        const Rect row = box_of(root, "row");
+        if (std::abs(row.height - 20.0f) > 0.02f) {
+            failures += "eight 50%-wide images in flex: row height " +
+                        std::to_string(row.height) + " != 20\n";
+        }
+        for (int i = 0; i < 8; ++i) {
+            const Rect t = box_of(root, "f" + std::to_string(i));
+            if (std::abs(t.x - row.x - 40.0f * i) > 0.02f ||
+                std::abs(t.y - row.y) > 0.02f || std::abs(t.width - 40.0f) > 0.02f ||
+                std::abs(t.height - 20.0f) > 0.02f) {
+                failures += "flex image " + std::to_string(i) + ": " +
+                    std::to_string(t.x - row.x) + "," + std::to_string(t.y - row.y) + " " +
+                    std::to_string(t.width) + "x" + std::to_string(t.height) +
+                    " != " + std::to_string(40.0f * i) + ",0 40x20\n";
+            }
+        }
+    }
+
+    // A replaced inline's baseline is its bottom margin edge. A centred image
+    // with -5px vertical margins and a 100%-wide image in a padded inline span
+    // must both sit at the line top, not be centred half a pixel below it.
+    {
+        const std::string negative_html =
+            "<!doctype html><body style=\"margin:0\"><div id=row style=\"width:300px;text-align:center\">"
+            "<img id=t src=\"" + wide_image + "\" style=\"margin:-5px\"></div>";
+        auto doc = HtmlParser::parse(negative_html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        const Rect row = box_of(root, "row"), t = box_of(root, "t");
+        if (std::abs(t.x - row.x - 130.0f) > 0.02f || std::abs(t.y - row.y) > 0.02f ||
+            std::abs(t.width - 40.0f) > 0.02f || std::abs(t.height - 20.0f) > 0.02f) {
+            failures += "centred image with margin:-5px: " + std::to_string(t.x-row.x) + "," +
+                std::to_string(t.y-row.y) + " " + std::to_string(t.width) + "x" +
+                std::to_string(t.height) + " != 130,0 40x20\n";
+        }
+
+        const std::string very_wide_image =
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAZAAAAAUCAYAAACj6Wu2AAAAU0lEQVR42u3VIQEAAAjAsPcvDR2wTKzAzasGAA5EAMBAADAQAAwEAAMBAAMBwEAAMBAADAQAAwEAAwHAQAAwEAAMBAADAQADAcBAADAQAAwEgB8WCBoikm4m1wwAAAAASUVORK5CYII=";
+        const std::string padded_html =
+            "<!doctype html><body style=\"margin:0\"><div id=row style=\"width:300px\">"
+            "<span style=\"padding:3px;border:1px solid\"><img id=t src=\"" + very_wide_image +
+            "\" style=\"width:100%\"></span></div>";
+        auto padded_doc = HtmlParser::parse(padded_html);
+        StyleResolver padded_resolver = DocumentStyles::build_resolver(*padded_doc, nullptr, 800.0f, 600.0f);
+        auto padded_root = LayoutTree::build(padded_doc, padded_resolver, 800.0f, 600.0f);
+        const Rect padded_row = box_of(padded_root, "row"), padded_img = box_of(padded_root, "t");
+        if (std::abs(padded_row.height - 20.0f) > 0.02f ||
+            std::abs(padded_img.x - padded_row.x - 4.0f) > 0.02f ||
+            std::abs(padded_img.y - padded_row.y) > 0.02f ||
+            std::abs(padded_img.width - 300.0f) > 0.02f ||
+            std::abs(padded_img.height - 15.0f) > 0.02f) {
+            failures += "wide image in padded inline span: row " + std::to_string(padded_row.height) +
+                ", image " + std::to_string(padded_img.x-padded_row.x) + "," +
+                std::to_string(padded_img.y-padded_row.y) + " " + std::to_string(padded_img.width) +
+                "x" + std::to_string(padded_img.height) + " != row 20, image 4,0 300x15\n";
+        }
+    }
+
     if (!failures.empty()) {
         std::cerr << "Phase 1006 failures:\n" << failures;
     }

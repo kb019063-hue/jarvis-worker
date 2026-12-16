@@ -253,6 +253,10 @@ bool starts_with_data_scheme(std::string_view s) {
 // line, which is not this phase's subject.
 bool is_block_level_box(const LayoutBox& box) {
     if (box.style && box.style->is_inline_block()) return false;
+    // Replaced elements keep their specialized box type, but `display:block`
+    // still makes them block-level for mixed inline/block child normalization.
+    if (box.box_type == BoxType::ImageNode)
+        return box.style && box.style->is_block_level();
     return box.box_type == BoxType::BlockNode || box.box_type == BoxType::FlexNode ||
            box.box_type == BoxType::GridNode || box.box_type == BoxType::AnonymousBlock ||
            box.box_type == BoxType::TableNode || box.box_type == BoxType::TableRowNode ||

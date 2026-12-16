@@ -1026,3 +1026,5 @@ was when the last watch ended.
 | | | | |
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
 | | | | |
+| **A paragraph's default margin is 8px in the layout** ([task](docs/tasks/1166-a-paragraphs-default-margin-is-8px-in-the-layout.md)) | | | |
+| | | | |

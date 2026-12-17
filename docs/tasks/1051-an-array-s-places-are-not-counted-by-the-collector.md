@@ -28,8 +28,19 @@ safe points. The bounded reproduction is collected without an explicit `gc()`;
 see [phase 1091](../phases/1091-array-storage-gc.md) and
 [finding 1091](../findings/1091-array-storage-gc.md).
 
-**Still open:** property maps, strings, hole bitmaps, deque overhead and other
-variable-sized storage do not contribute. Array places are estimated, not a
+**Phase 1165:** a property map's entries and keys contribute to the same
+budget, eight kilobytes at a time (`heap_account_spill`, called from
+`PropertyMap::entry`); a loop whose garbage is property maps peaks at 44 MB
+where it peaked at 93.5 MB, and a loop that allocates nothing still provokes no
+collection where one adding a property each time provokes two more; see
+[phase 1165](../phases/1165-a-property-maps-storage-counts-toward-the-budget.md)
+and [finding 1165](../findings/1165-the-collector-could-not-see-a-property.md).
+
+**Still open:** strings, hole bitmaps, deque overhead and other variable-sized
+storage do not contribute. Strings were measured beside Phase 1165 and do not
+starve a program that throws them away (20,000 strings of 100,000 characters
+peak at 13.1 MB on both builds, freed as the next is made); what a page that
+*retains* them does is not measured. Array places are estimated, not a
 strict byte or resident-memory cap; a collection also waits for a safe point.
 `gc()` is unchanged.
 

@@ -70,6 +70,13 @@ public:
     }
 
     const std::string& tag_name() const { return m_tag_name; }
+    // A stylesheet owner gets a fresh sheet after leaving a document. Only
+    // owners whose sheet was exposed need this rare-data counter.
+    uint64_t sheet_connection_epoch() const { return m_rare ? m_rare->sheet_connection_epoch : 0; }
+    void watch_sheet_connection() { (void)rare(); }
+    void invalidate_sheet_identity() { if (m_rare) ++m_rare->sheet_connection_epoch; }
+    bool sheet_children_suppressed() const { return m_rare && m_rare->suppress_sheet_children; }
+    void suppress_sheet_children(bool value) { if (m_rare) m_rare->suppress_sheet_children = value; }
     /// Replaces the name as given. The constructors lower-case an HTML name,
     /// which is what markup means; `createElementNS` keeps the case, and an
     /// HTML element named "DIV" is not a div.
@@ -391,6 +398,34 @@ public:
         m_dialog_previous_focus = std::move(element);
     }
 
+    /// Playback and mute flags for `<video>` and `<audio>` (HTML §4.8.11),
+    /// kept on the element so `:playing`, `:paused` and `:muted` read the
+    /// same live state as `element.paused` and `element.muted`.
+    bool is_media_paused() const { return m_media_paused; }
+    void set_media_paused(bool value) {
+        if (m_media_paused == value) return;
+        m_media_paused = value;
+        mark_needs_layout();
+        bump_tree_version();
+    }
+
+    bool is_media_muted() const { return m_media_muted; }
+    void set_media_muted(bool value) {
+        if (m_media_muted == value) return;
+        m_media_muted = value;
+        mark_needs_layout();
+        bump_tree_version();
+    }
+
+    /// HTML §4.8.11.4: a media element created with a `muted` attribute
+    /// starts with its live `muted` state true.
+    void init_media_attributes() {
+        if (!is_foreign() && (m_tag_name == "video" || m_tag_name == "audio") &&
+            find_attribute_ns("", "muted") != nullptr) {
+            m_media_muted = true;
+        }
+    }
+
     /// With script bindings attached this is `element.click()`: the listeners
     /// run and then what the click does (a checkbox toggles, a submit button
     /// submits). Without them: one click event.
@@ -472,6 +507,8 @@ public:
     /// What almost no element has, kept out of the element itself: a page of
     /// 800,000 elements should not pay for three empty strings each.
     struct Rare {
+        uint64_t sheet_connection_epoch{0};
+        bool suppress_sheet_children{false};
         std::string is_value;
         std::string prefix;
         std::string other_namespace;
@@ -517,6 +554,8 @@ public:
     bool m_has_layout_box{false};
     bool m_layout_from_fragments{false};
     bool m_layout_is_layer{false};
+    bool m_media_paused{true};
+    bool m_media_muted{false};
     float m_layout_layer_translate_x{0.0f};
     float m_layout_layer_translate_y{0.0f};
 };

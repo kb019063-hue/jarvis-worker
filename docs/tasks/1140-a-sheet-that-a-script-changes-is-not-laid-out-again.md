@@ -41,6 +41,11 @@ are in the note 7750609565 in #1120. The watch that lands it puts these
 4 lines under the rule of 14 December (`docs/rules/landing.md`, "What a
 pull request shows and did not make") with this row.
 
-**Still open:** what a script changes in a sheet (a rule deleted or
-inserted, a rule's style or selector set, the sheet disabled) is laid
-out.
+**Done in Phase 1143** ([phase](../phases/1143-cssom-layout-invalidation.md),
+[finding](../findings/1143-cssom-layout-invalidation.md)): CSSOM edits and
+sheet state changes invalidate layout and its cascade reads the edited rules.
+Eight Chromium trials cover these operations, nested media, imports, source
+replacement, retained CSSOM identities, frame ownership and adopted sheets:
+71 readings mended and none lost. Source replacements create a new sheet and
+the old wrappers are collectable when unreachable. Linked-sheet CSSOM remains
+a separate task (row 853); nested style rules remain #1120's task.

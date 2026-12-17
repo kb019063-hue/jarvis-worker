@@ -68,6 +68,19 @@ sequence conversion, finite-overflow admission (the native setter ignores
 `[1e40,2]`, unlike Chromium's clamp), offsets and other members including
 missing offscreen `reset` remain open; no renderer/state/setter code changes.
 
+**Path boundaries in Phase 1154**
+([phase](../phases/1154-both-contexts-bound-paths.md),
+[finding](../findings/1154-path-boundaries-kept-a-captured-context.md))
+moves `beginPath` and `closePath` to both branded context prototypes and acts
+on the actual receiver without argument conversion. Native path geometry,
+state and rendering are unchanged. The own143-reading browser page mends92
+with zero LOST, preserving30 native path/state/raster readings; actual PNGs
+mend32000 pixels with zero LOST. A separate removed-frame19-reading control
+mends3 and loses3 through the existing realm-shutdown guard (task1111), with
+unchanged-main shared `measureText` as control in both interfaces: these cases
+require landing-session classification/record before landing. Other members
+and native path gaps remain open.
+
 **Still open:** all other context/canvas/Path2D/worker/broadcast/shared-worker
 interface members, unsupported pattern source kinds (including video/loaded SVG image),
 general pattern-taint handling, singular/noninvertible and non-repeating sampling

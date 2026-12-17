@@ -1790,8 +1790,15 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             font-weight: 700;
             margin: 10px 0;
         }
+        /* HTML's Rendering section gives `p` `margin-block: 1em`, resolved
+           against the element's own font size: 16px at the default text size,
+           and 10px inside a `font-size:10px` block, which is what Chromium
+           answers. The old fixed `8px` was half the default, and because a
+           paragraph's top margin collapses up through `body` and `html` it put
+           every box on a page that begins with a paragraph 8px too high
+           (Phase 1070). */
         p {
-            margin: 8px 0;
+            margin: 1em 0;
         }
         /* HTML §Rendering: a list has the margins of a block and its indent is
            its padding, so `<ul><li>` is indented as a browser draws it, not two
@@ -2275,6 +2282,46 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 // to "matches", which made `dialog:modal` true for every dialog.
                 auto document = element->owner_document();
                 if (!document || document->modal_dialog().get() != element.get()) return false;
+            } else if (name == "open") {
+                if (element->is_foreign() ||
+                    (element->tag_name() != "details" && element->tag_name() != "dialog") ||
+                    element->find_attribute_ns("", "open") == nullptr) {
+                    return false;
+                }
+            } else if (name == "playing") {
+                if (element->is_foreign() ||
+                    (element->tag_name() != "video" && element->tag_name() != "audio") ||
+                    element->is_media_paused()) {
+                    return false;
+                }
+            } else if (name == "paused") {
+                if (element->is_foreign() ||
+                    (element->tag_name() != "video" && element->tag_name() != "audio") ||
+                    !element->is_media_paused()) {
+                    return false;
+                }
+            } else if (name == "muted") {
+                if (element->is_foreign() ||
+                    (element->tag_name() != "video" && element->tag_name() != "audio") ||
+                    !element->is_media_muted()) {
+                    return false;
+                }
+            } else if (name == "link" || name == "any-link" || name == "-webkit-any-link") {
+                bool is_link = false;
+                if (element->element_namespace() == ElementNamespace::HTML) {
+                    is_link = (element->tag_name() == "a" || element->tag_name() == "area") &&
+                              element->find_attribute_ns("", "href") != nullptr;
+                } else if (element->element_namespace() == ElementNamespace::SVG) {
+                    is_link = element->tag_name() == "a" &&
+                              (element->find_attribute_ns("", "href") != nullptr ||
+                               element->find_attribute_ns("http://www.w3.org/1999/xlink", "href") != nullptr);
+                }
+                if (!is_link) return false;
+            } else if (name == "seeking" || name == "stalled" || name == "buffering" ||
+                       name == "volume-locked" || name == "picture-in-picture" ||
+                       name == "future" || name == "past" || name == "current" ||
+                       name == "active-view-transition" || name == "-webkit-autofill") {
+                return false;
             } else if (name == "not") {
                 if (arg.empty()) return false;
                 if (pc.compiled_arg) {
@@ -2827,6 +2874,9 @@ static bool defers_its_percentage(std::string_view prop) {
         "bottom",      "left",        "text-indent",
         "inset-block-start", "inset-block-end", "inset-inline-start",
         "inset-inline-end",
+        "margin-block-start", "margin-block-end", "margin-inline-start",
+        "margin-inline-end", "padding-block-start", "padding-block-end",
+        "padding-inline-start", "padding-inline-end",
     };
     for (const std::string_view name : kBoxLengths) {
         if (prop == name) return true;
@@ -3421,6 +3471,20 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
     // Logical 1 §3). They expand to the *logical* longhands, which map to
     // their physical sides where the cascade applies them.
     if (prop == "inset-block" || prop == "inset-inline") {
+        auto tokens = split_tokens(trim(val));
+        if (tokens.empty() || tokens.size() > 2) return false;
+        out.emplace_back(prop + "-start", tokens[0]);
+        out.emplace_back(prop + "-end", tokens.size() == 1 ? tokens[0] : tokens[1]);
+        return true;
+    }
+
+    // The logical margin and padding shorthands, the same two shapes (CSS
+    // Logical 1 §3): `margin-block` is block-start block-end,
+    // `margin-inline` inline-start inline-end. They expand to the *logical*
+    // longhands, which map to their physical sides where the cascade
+    // applies them.
+    if (prop == "margin-block" || prop == "margin-inline" ||
+        prop == "padding-block" || prop == "padding-inline") {
         auto tokens = split_tokens(trim(val));
         if (tokens.empty() || tokens.size() > 2) return false;
         out.emplace_back(prop + "-start", tokens[0]);
@@ -4616,13 +4680,13 @@ bool StyleResolver::apply_text_decoration_shorthand(ComputedStyle& style, std::s
 }
 
 // CSS Logical 1 §4 and CSS Writing Modes 3: the physical side a logical
-// inset names, in the writing mode and direction on the style. The same
-// side table as `margin_padding_partner` in the read path
+// inset, margin or padding names, in the writing mode and direction on the
+// style. The same side table as `margin_padding_partner` in the read path
 // (DomStyleBindings.cpp), without the property prefix: `inset-block-start`
 // answers `top` in a horizontal block and `right` in `vertical-rl`.
-static std::string inset_physical_side(const std::string& logical,
-                                       const std::string& writing_mode,
-                                       bool rtl) {
+static std::string logical_physical_side(const std::string& logical,
+                                         const std::string& writing_mode,
+                                         bool rtl) {
     std::string mode = writing_mode;
     for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     // The legacy SVG keywords are the modern modes they were renamed to
@@ -4641,10 +4705,10 @@ static std::string inset_physical_side(const std::string& logical,
                                                 : (inline_start_is_bottom ? "bottom" : "top");
     const std::string inline_end = horizontal ? (rtl ? "left" : "right")
                                               : (inline_start_is_bottom ? "top" : "bottom");
-    if (logical == "inset-block-start") return block_start;
-    if (logical == "inset-block-end") return block_end;
-    if (logical == "inset-inline-start") return inline_start;
-    if (logical == "inset-inline-end") return inline_end;
+    if (logical.ends_with("-block-start")) return block_start;
+    if (logical.ends_with("-block-end")) return block_end;
+    if (logical.ends_with("-inline-start")) return inline_start;
+    if (logical.ends_with("-inline-end")) return inline_end;
     return std::string();
 }
 
@@ -4922,6 +4986,80 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 } else if (!parse_jc(first, style.justify_content)) {
                     style.justify_content = JustifyContent::FlexStart;
                 }
+            }
+        }
+    } else if (prop == "column-count") {
+        // CSS Multi-column 1 §6. `auto` leaves the count to the width, which the
+        // engine does not do.
+        if (val == "auto") {
+            style.column_count = 0;
+        } else {
+            char* end = nullptr;
+            const long n = std::strtol(val.c_str(), &end, 10);
+            if (end && *end == '\0' && n > 0) style.column_count = static_cast<int>(n);
+        }
+    } else if (prop == "columns") {
+        // CSS Multi-column 1 §7: `<count> || <width>`, in either order, either
+        // omissible. It is a shorthand, so what it does not name is reset to
+        // `auto` -- `column-count:2; columns:20px` is one column wide, not two
+        // (Phase 1070; the landing session's `cols reset auto` and
+        // `cols width only`). A value that is neither is a dropped
+        // declaration and changes nothing.
+        std::string token;
+        int count = 0;
+        float width = 0.0f;
+        bool counted = false, measured = false, bad = false, all_auto = false;
+        auto take = [&]() {
+            if (token.empty()) return;
+            if (token == "auto") {
+                // `columns: auto` is both halves at once, and the shorthand
+                // resets what it does not name: `column-count:2; columns:auto`
+                // is an ordinary block again (the landing session's
+                // `cols reset auto`).
+                if (!counted && !measured && !all_auto) all_auto = true;
+                else bad = true;
+                token.clear();
+                return;
+            }
+            char* end = nullptr;
+            const long n = std::strtol(token.c_str(), &end, 10);
+            if (end && *end == '\0') {
+                if (n > 0 && !counted) { count = static_cast<int>(n); counted = true; }
+                else bad = true;
+            } else if (!measured && token.size() > 2 &&
+                       (token.compare(token.size() - 2, 2, "px") == 0)) {
+                // Only px: a length the engine can resolve without a font or a
+                // containing block. `strtof` stops at the unit, so the number
+                // is the prefix before it.
+                std::string number = token.substr(0, token.size() - 2);
+                char* num_end = nullptr;
+                width = std::strtof(number.c_str(), &num_end);
+                if (num_end && *num_end == '\0' && width > 0.0f) measured = true;
+                else width = 0.0f;
+            }
+            token.clear();
+        };
+        for (char c : val) {
+            if (c == ' ' || c == '\t') take(); else token.push_back(c);
+        }
+        take();
+        if (!bad && (counted || measured || all_auto)) {
+            style.column_count = counted ? count : 0;
+            style.column_width = measured ? width : 0.0f;
+        }
+    } else if (prop == "column-width") {
+        // A width alone makes a multicol container just as a count does: the
+        // browser uses it to choose the count, and the container is one either
+        // way (`cols width only`).
+        if (val == "auto") {
+            style.column_width = 0.0f;
+        } else {
+            std::string number = val;
+            if (number.size() > 2 && number.compare(number.size() - 2, 2, "px") == 0) {
+                number.resize(number.size() - 2);
+                char* end = nullptr;
+                const float w = std::strtof(number.c_str(), &end);
+                if (end && *end == '\0' && w > 0.0f) style.column_width = w;
             }
         }
     } else if (prop == "grid-template-columns") {
@@ -5312,8 +5450,8 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // both before the block is applied (finding 917).
         std::string side = prop;
         if (prop.starts_with("inset-")) {
-            side = inset_physical_side(prop, style.writing_mode,
-                                       style.direction == Direction::Rtl);
+            side = logical_physical_side(prop, style.writing_mode,
+                                         style.direction == Direction::Rtl);
             if (side.empty()) return;
         }
         auto inset = [&](float& px, float& percent, bool& set, float& calc_static) {
@@ -5347,6 +5485,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         std::string tok;
         while (mss >> tok) tokens.push_back(tok);
         style.margin = parse_box_edges(val, &style.margin_percent);
+        // The shorthand resets every side it names, and it names all four. The
+        // `auto` flags are the margin's `auto` state, not a separate property,
+        // so a later `margin:0` has to clear them: without this the user-agent
+        // dialog's `margin:auto` outlived `style="margin:0"` and kept the box
+        // centred (Phase 1070, the open dialog at Chromium's x=0).
+        style.margin_top_auto = style.margin_right_auto = false;
+        style.margin_bottom_auto = style.margin_left_auto = false;
         if (tokens.size() == 1 && tokens[0] == "auto") {
             style.margin_top_auto = style.margin_right_auto = style.margin_bottom_auto = style.margin_left_auto = true;
         } else if (tokens.size() == 2) {
@@ -5359,28 +5504,51 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (tokens[3] == "auto") style.margin_left_auto = true;
         }
     } else if (prop == "margin-top" || prop == "margin-right" ||
-               prop == "margin-bottom" || prop == "margin-left") {
+               prop == "margin-bottom" || prop == "margin-left" ||
+               prop == "margin-block-start" || prop == "margin-block-end" ||
+               prop == "margin-inline-start" || prop == "margin-inline-end") {
+        // A logical margin is a spelling of the physical side it names (CSS
+        // Logical 1 §4), as the logical inset above: both spellings write the
+        // same fields here, in cascade order, so whichever was written later
+        // wins and layout reads one value either way. The side depends on
+        // the writing mode and direction the element ends up with —
+        // `resolve_style` settles both before the block is applied
+        // (finding 917).
+        std::string side = prop;
+        if (prop.starts_with("margin-block") || prop.starts_with("margin-inline")) {
+            side = "margin-" + logical_physical_side(prop, style.writing_mode,
+                                                     style.direction == Direction::Rtl);
+            if (side == "margin-") return;
+        }
         bool* is_auto = nullptr;
         float* pixels = nullptr;
         float* percent = nullptr;
         float* calc_static = nullptr;
-        if (prop == "margin-top") { is_auto = &style.margin_top_auto; pixels = &style.margin.top; percent = &style.margin_percent.top; calc_static = &style.calc_parts.margin.top; }
-        else if (prop == "margin-right") { is_auto = &style.margin_right_auto; pixels = &style.margin.right; percent = &style.margin_percent.right; calc_static = &style.calc_parts.margin.right; }
-        else if (prop == "margin-bottom") { is_auto = &style.margin_bottom_auto; pixels = &style.margin.bottom; percent = &style.margin_percent.bottom; calc_static = &style.calc_parts.margin.bottom; }
+        if (side == "margin-top") { is_auto = &style.margin_top_auto; pixels = &style.margin.top; percent = &style.margin_percent.top; calc_static = &style.calc_parts.margin.top; }
+        else if (side == "margin-right") { is_auto = &style.margin_right_auto; pixels = &style.margin.right; percent = &style.margin_percent.right; calc_static = &style.calc_parts.margin.right; }
+        else if (side == "margin-bottom") { is_auto = &style.margin_bottom_auto; pixels = &style.margin.bottom; percent = &style.margin_percent.bottom; calc_static = &style.calc_parts.margin.bottom; }
         else { is_auto = &style.margin_left_auto; pixels = &style.margin.left; percent = &style.margin_percent.left; calc_static = &style.calc_parts.margin.left; }
 
+        // A longhand is the whole answer for its side: a stated value clears an
+        // `auto` the user-agent sheet left there, and `auto` clears a stated
+        // one. Without the first half, `style="margin-left:0"` on the dialog
+        // kept the sheet's `margin:auto` and the box stayed centred (Phase
+        // 1070).
         if (val == "auto") {
             *is_auto = true;
-        } else if (deferred) {
-            *percent = deferred_percent;   // the share is layout's
-            *pixels = 0.0f;
-            *calc_static = deferred_pixels;
-        } else if (is_percentage_value(val)) {
-            *percent = parse_length(val, 0.0f);   // resolved by layout
-            *pixels = 0.0f;
         } else {
-            *pixels = parse_length(val, 0.0f);
-            *percent = kNoPercent;
+            *is_auto = false;
+            if (deferred) {
+                *percent = deferred_percent;   // the share is layout's
+                *pixels = 0.0f;
+                *calc_static = deferred_pixels;
+            } else if (is_percentage_value(val)) {
+                *percent = parse_length(val, 0.0f);   // resolved by layout
+                *pixels = 0.0f;
+            } else {
+                *pixels = parse_length(val, 0.0f);
+                *percent = kNoPercent;
+            }
         }
     } else if (prop == "padding") {
         style.padding = parse_box_edges(val, &style.padding_percent);
@@ -5389,13 +5557,23 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                                           non_negative_share(style.padding_percent.bottom),
                                           non_negative_share(style.padding_percent.left));
     } else if (prop == "padding-top" || prop == "padding-right" ||
-               prop == "padding-bottom" || prop == "padding-left") {
+               prop == "padding-bottom" || prop == "padding-left" ||
+               prop == "padding-block-start" || prop == "padding-block-end" ||
+               prop == "padding-inline-start" || prop == "padding-inline-end") {
+        // A logical padding is a spelling of the physical side it names,
+        // exactly as the logical margin above.
+        std::string side = prop;
+        if (prop.starts_with("padding-block") || prop.starts_with("padding-inline")) {
+            side = "padding-" + logical_physical_side(prop, style.writing_mode,
+                                                      style.direction == Direction::Rtl);
+            if (side == "padding-") return;
+        }
         float* pixels = nullptr;
         float* percent = nullptr;
         float* calc_static = nullptr;
-        if (prop == "padding-top") { pixels = &style.padding.top; percent = &style.padding_percent.top; calc_static = &style.calc_parts.padding.top; }
-        else if (prop == "padding-right") { pixels = &style.padding.right; percent = &style.padding_percent.right; calc_static = &style.calc_parts.padding.right; }
-        else if (prop == "padding-bottom") { pixels = &style.padding.bottom; percent = &style.padding_percent.bottom; calc_static = &style.calc_parts.padding.bottom; }
+        if (side == "padding-top") { pixels = &style.padding.top; percent = &style.padding_percent.top; calc_static = &style.calc_parts.padding.top; }
+        else if (side == "padding-right") { pixels = &style.padding.right; percent = &style.padding_percent.right; calc_static = &style.calc_parts.padding.right; }
+        else if (side == "padding-bottom") { pixels = &style.padding.bottom; percent = &style.padding_percent.bottom; calc_static = &style.calc_parts.padding.bottom; }
         else { pixels = &style.padding.left; percent = &style.padding_percent.left; calc_static = &style.calc_parts.padding.left; }
 
         if (deferred) {
@@ -6671,6 +6849,15 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
         (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock)) {
         pseudo.display = Display::Block;
     }
+    // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
+    // box is absolutely positioned, the computed value of 'float' is 'none'".
+    // `resolve_style` does that for an element once its cascade is over; a
+    // generated box's cascade ends here, so it is done here. Without it a
+    // `::before` or `::after` with `position: absolute; float: left` kept its
+    // float: the layout made a band of it and the word beside it moved over,
+    // where Chromium 158 leaves the word where it was
+    // (docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md).
+    if (pseudo.is_out_of_flow()) pseudo.float_type = FloatType::None;
     return pseudo;
 }
 
@@ -7371,8 +7558,19 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
 
     std::vector<const Declaration*> normal_author;
     std::vector<const Declaration*> important_author;
+    // Parallel to the two above: whether that declaration came from the
+    // user-agent sheet. `matched` is already in origination order, and it is
+    // the UA tier (0) that carries the sheet's defaults (Phase 1070).
+    std::vector<bool> normal_author_from_ua;
+    std::vector<bool> important_author_from_ua;
     for (const auto& m : matched) {
-        (m.decl->important ? important_author : normal_author).push_back(m.decl);
+        if (m.decl->important) {
+            important_author.push_back(m.decl);
+            important_author_from_ua.push_back(m.tier == 0);
+        } else {
+            normal_author.push_back(m.decl);
+            normal_author_from_ua.push_back(m.tier == 0);
+        }
     }
 
     // 3. Inline style attribute
@@ -7433,6 +7631,30 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     cascade_order.insert(cascade_order.end(), normal_inline.begin(), normal_inline.end());
     cascade_order.insert(cascade_order.end(), important_author.begin(), important_author.end());
     cascade_order.insert(cascade_order.end(), important_inline.begin(), important_inline.end());
+
+    // Whether the top margin the cascade will leave on the element is the
+    // user-agent sheet's own default or a page's declaration. The last
+    // declaration standing for the top margin wins, exactly as it does when
+    // the block is replayed below; a shorthand that names the top edge counts
+    // as naming it, and `revert` puts the sheet's value back, so it reads as
+    // the sheet's again. The quirks-mode paragraph rule asks this instead of
+    // scanning the `style` attribute, which missed a stylesheet, a space
+    // before the colon, uppercase, and a nested child (Phase 1070).
+    style.margin_top_from_user_agent = [&]() {
+        bool from_ua = false;
+        auto note = [&](const Declaration* declaration, bool user_agent) {
+            const std::string& property = declaration->property;
+            if (property == "margin-top" || property == "margin-block-start" ||
+                property == "margin-block" || property == "margin") {
+                from_ua = user_agent;
+            }
+        };
+        for (size_t i = 0; i < normal_author.size(); ++i) note(normal_author[i], normal_author_from_ua[i]);
+        for (const auto* declaration : normal_inline) note(declaration, false);
+        for (size_t i = 0; i < important_author.size(); ++i) note(important_author[i], important_author_from_ua[i]);
+        for (const auto* declaration : important_inline) note(declaration, false);
+        return from_ua;
+    }();
 
     // Whether an author ever mentioned `direction` or `unicode-bidi`. The `dir`
     // attribute hint below applies only when none did, so `direction: inherit`
@@ -7525,15 +7747,42 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // `revert` (and `revert-layer`, which with one origin group lands in the
     // same place) answers with the user-agent sheet's declaration for the
     // property, or its initial value when that sheet has none.
+    //
+    // A logical margin or padding is a spelling of the physical side it
+    // names (CSS Logical 1 §4), and the sheet writes `margin-top` and never
+    // `margin-block-start`: a CSS-wide keyword asked of the logical name is
+    // answered for the side, the same answer the keyword gets asked of the
+    // physical longhand (the trial note 7762769115 in #1150: `all: revert`
+    // kept a list's margins and its indent on both references and rolled
+    // the logical name back to a property of its own here, whose 0 was
+    // then written over the side).
+    auto side_name = [&](const std::string& name) {
+        const bool logical = name.starts_with("margin-block") || name.starts_with("margin-inline") ||
+                             name.starts_with("padding-block") || name.starts_with("padding-inline");
+        if (!logical) return name;
+        const std::string side = logical_physical_side(name, style.writing_mode,
+                                                       style.direction == Direction::Rtl);
+        if (side.empty()) return name;
+        return (name.starts_with("margin-") ? std::string("margin-") : std::string("padding-")) + side;
+    };
     auto apply_reverted = [&](const char* name) {
-        const auto found = ua_values.find(name);
-        const std::string_view property(name);
+        const std::string mapped = side_name(name);
+        const auto found = ua_values.find(mapped);
+        const std::string_view property(mapped);
         // A border width's initial computed value is `medium` (3px), even
         // when its eventual used width is zero because its style is none.
         const bool hint_border_width = !table_hints.empty() && property.starts_with("border-") &&
                                        property.ends_with("-width");
-        apply_longhand(style, name, found == ua_values.end()
+        apply_longhand(style, mapped, found == ua_values.end()
             ? std::string(hint_border_width ? "3px" : "initial") : found->second);
+        // `revert` answer a property with the user-agent sheet's value, so the
+        // top margin it puts back *is* the sheet's own default again, and the
+        // quirks-mode paragraph rule must ignore it (Phase 1070; the landing
+        // session's `inline revert` and `sheet ignored override`).
+        if (property == "margin-top" || property == "margin" || property == "margin-block" ||
+            property == "margin-block-start") {
+            style.margin_top_from_user_agent = found != ua_values.end();
+        }
     };
     auto is_revert = [](const std::string& keyword) {
         return keyword == "revert" || keyword == "revert-layer";
@@ -7765,7 +8014,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 // its colour read black instead of the parent's, and one under
                 // `body` read black instead of `body`'s (finding 893, the
                 // landing session's fourth point).
-                const auto found = ua_values.find(name);
+                const auto found = ua_values.find(side_name(name));
                 if (found != ua_values.end()) return found->second;
                 return inherited(name) ? "inherit" : "initial";
             };
@@ -7898,7 +8147,16 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 // the user-agent sheet's declaration, or its initial value when
                 // the sheet has none. On `display` that is the difference
                 // between a `div` that stays a block and one that becomes
-                // inline.
+                // inline. A logical shorthand is the two longhands it expands
+                // to (CSS Logical 1 §3): `margin-block: revert` reverts the
+                // block sides the way `margin-top: revert` reverts the top
+                // one, not a property of its own that no sheet declares.
+                if (prop == "margin-block" || prop == "margin-inline" ||
+                    prop == "padding-block" || prop == "padding-inline") {
+                    apply_reverted((prop + "-start").c_str());
+                    apply_reverted((prop + "-end").c_str());
+                    continue;
+                }
                 apply_reverted(declaration->property.c_str());
                 continue;
             }
@@ -7953,6 +8211,15 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         (style.display == Display::Inline || style.display == Display::InlineBlock)) {
         style.display = Display::Block;
     }
+    // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
+    // box is absolutely positioned, the computed value of 'float' is 'none'".
+    // It runs here, after the whole cascade, for the same reason as the
+    // blockification above: `position` and `float` may come in any order.
+    // Without it an absolutely positioned box that declares a float was laid
+    // out as a float as well: the inline pass made a band of it and the text
+    // beside it moved over, where Chromium 158 leaves the text where it was
+    // (docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md).
+    if (style.is_out_of_flow()) style.float_type = FloatType::None;
 
     if (style.border_radius_percent >= 0.0f && style.width > 0.0f) {
         float ref = style.height > 0.0f ? std::min(style.width, style.height) : style.width;

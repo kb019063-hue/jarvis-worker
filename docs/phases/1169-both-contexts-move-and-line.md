@@ -161,6 +161,40 @@ row(s), or return this PR, before landing.** Previous Phase 1139/1154
 classifications are evidence, not permission for this head. No guard bypass,
 renderer/state workaround or change to frame teardown is added.
 
+### First return: explicit lifecycle task destinations
+
+At 03:04 UTC on 17 December 2026 Lander independently reran the removed-frame
+page against current main `ad47f922` with exact head `f8cc3362`. All 17 lines
+finished: main differs on 9, candidate on 5, **7 mended and 3 LOST**. His
+[return](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793541177)
+and [full comparison](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793544702)
+require a fix or explicit lifecycle rows/findings, followed by a fresh trial.
+This is a return, not an approval or a statement that the losses are waived.
+
+The PR was taken back as draft with `WIP:` before edits. This follow-up takes
+the explicit-record alternative and **changes only documentation**:
+
+- Two saved offscreen operation losses map to the already-open
+  [task 1111](../tasks/1111-a-removed-frames-document-loses-its-accessors.md),
+  whose unchanged-main saved-`measureText` control demonstrates the common
+  dead-realm guard. Finding 1169 now lists each lost question and the control;
+  this does not create a duplicate guard task or claim that its row is closed.
+- The retained HTML native-path discrepancy is recorded as a **separate new
+  task and Open tasks row**,
+  [1169: a removed frame's retained HTML canvas keeps recording paths](../tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md).
+  It lists the lost live-local question, both saved-own HTML main controls,
+  exact browser/main/candidate answers, files, generator and closing criteria.
+
+Production and all trial/suite fixtures remain byte-identical to `f8cc3362`
+(source `68fd1d6`). The prior ordinary-page, numeric/pixel, performance and
+sanitizer results remain evidence for those unchanged bytes; no new local
+runtime result is claimed for this documentation follow-up. Lander's fresh
+17-line result above is independent current-main evidence. Request a fresh
+ordinary-coordinate and removed-frame trial on the new head. **Final control
+classification and the watch-owned landing ledger row(s) are still Lander's,
+not supplied by this task record.** No symptom workaround, geometry change or
+unmeasured lifecycle repair is included.
+
 ## Still open
 
 The canvas-interface parent remains open, including all other context/Path2D/

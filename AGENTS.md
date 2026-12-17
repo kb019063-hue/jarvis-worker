@@ -864,6 +864,8 @@ was when the last watch ended.
 | | | | |
 | **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |
+| **A removed frame's retained HTML canvas context keeps recording paths** ([task](docs/tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md)) | | | |
+| | | | |
 | **A block canvas is placed beside its predecessor** ([task](docs/tasks/1117-a-block-canvas-is-placed-beside-its-predecessor.md)) | | | |
 | | | | |
 | **An `init…Event` that throws has already changed the event: `initMessageEvent` sets six fields before it converts `ports`, so a page that catches the browser's `TypeError` keeps a different event; the same order is unchecked in `initUIEvent` and `initMouseEvent`, which also take no arguments at all** ([task](docs/tasks/1061-an-init-event-converts-its-arguments-before-it-touches-the-event.md)) | | | |

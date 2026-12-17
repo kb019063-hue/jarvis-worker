@@ -44,10 +44,27 @@ frame removal: the new prototype door acts on a retained native context where
 Chromium no longer records geometry. Main already shows that fault through
 saved own move/line calls (its probes true where Chromium's are false).
 
-These are **two mechanisms**, not three instances of the same guard. Lander
-must classify and record the newly exposed cases, or return the PR, before
-landing. Previous Phase 1139/1154 decisions are evidence, not permission for
-this head. No guard workaround or native-state change hides the cases.
+These are **two mechanisms**, not three instances of the same guard.
+They now have explicit task destinations, not just a generic lifecycle caveat:
+
+| Mechanism / lost readings | Main control in the same committed generator | Open task |
+|---|---|---|
+| Saved offscreen `moveTo` and `lineTo` stop at the unchanged dead-realm operation guard: `off saved move path` and `off saved line path`, browser/main true, candidate false | `off removed measure control` on unchanged main: undefined, browser object; `html removed measure control` is the second interface control. Both are pre-existing, not losses. | [1111: a removed frame's retained objects lose their operations](../tasks/1111-a-removed-frames-document-loses-its-accessors.md), existing row/root, two newly exposed cases; no duplicate guard row |
+| A live-local operation changes retained native HTML path state: `html local path`, browser/main false, candidate true | `html saved move path` and `html saved line path` on unchanged main: true, browser false; native `isPointInStroke` measures recording through saved own closures | [1169: a removed frame's retained HTML canvas keeps recording paths](../tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md), distinct new task/row, one newly exposed case |
+
+On 17 December at 03:04 UTC Lander independently reproduced **all 17 lines**
+on current main `ad47f922` with exact head `f8cc3362`, confirmed **7 mended,
+3 LOST**, and returned it for a fix or explicit lifecycle rows/findings.
+The full comparison and return are comments
+[7793544702](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793544702)
+and [7793541177](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793541177).
+The follow-up is documentation only: no production or test bytes changed.
+
+Lander must still classify these controls independently and write any required
+landing ledger entries in the watch's own PR before accepting the new head.
+The new task row is a record of open work, not an exemption; neither the
+return nor previous Phase 1139/1154 decisions grant permission for this head.
+No guard workaround or native-state change hides the cases.
 Native precision/geometry/raster, other coordinate operations and Path2D's
 separate bindings, save/restore/reset and the broader interface task remain
 open and unchanged.

@@ -33,11 +33,12 @@
 // own: the host paints its children inside it.
 //
 // Still open, and not asserted here: a real inline element's `url()` picture
-// is not painted; a gradient on an inline box is not painted; an inline box's
-// background colour is painted over its line box, where the browser paints
-// the content area
-// (docs/tasks/1106-a-real-inline-elements-url-picture-is-not-painted.md,
-// docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md).
+// is not painted
+// (docs/tasks/1106-a-real-inline-elements-url-picture-is-not-painted.md).
+// The other gaps this suite named when it landed — an inline box's background
+// colour painted over its line box, and a gradient on an inline box not
+// painted at all — are mended, and asserted by Phase 1153
+// (docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md).
 TEST(a_generated_box_paints_its_background_picture) {
     using namespace litebird;
 

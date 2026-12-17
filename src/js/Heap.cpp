@@ -179,6 +179,15 @@ JsObject* Heap::allocate_object() {
 }
 
 void Heap::account_array_growth(uint32_t agent, size_t bytes) {
+    account_spill(agent, bytes);
+}
+
+/// Storage that is not a cell: a property map's entries, a string's buffer.
+/// It joins the same per-agent byte budget an array's places use (Phase 1091),
+/// so a program whose garbage is all of that size is collected before the
+/// process holds gigabytes of it.
+void Heap::account_spill(uint32_t agent, size_t bytes) {
+    if (bytes == 0) return;
     if (m_stress_enabled.load(std::memory_order_relaxed) ||
         !m_auto_gc_enabled.load(std::memory_order_relaxed)) return;
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -195,6 +204,28 @@ void Heap::account_array_growth(uint32_t agent, size_t bytes) {
     st.pending = true;
     if (agent == 0) m_main_auto_pending.store(true, std::memory_order_release);
     else m_worker_pending_mask.fetch_or(uint64_t(1) << (agent & 63), std::memory_order_release);
+}
+
+namespace {
+/// Spill bytes not yet handed to the heap. A property enters a map millions of
+/// times in a run of a page, and each one is smaller than a cache line: taking
+/// the heap's mutex for every entry cost 12 % of a loop of small objects, and
+/// one for every kilobyte still cost 8 %, so the count is kept here and handed
+/// over eight kilobytes at a time — a thousandth of the budget, which is far
+/// finer than the moment a collection can be served at anyway.
+thread_local size_t t_spill_pending = 0;
+constexpr size_t kSpillBatchBytes = 8192;
+}
+
+void heap_account_spill(size_t bytes) {
+    if (bytes == 0) return;
+    t_spill_pending += bytes;
+    if (t_spill_pending < kSpillBatchBytes) return;
+    const size_t flush = t_spill_pending;
+    t_spill_pending = 0;
+    Heap& heap = Heap::default_heap();
+    if (!heap.auto_gc_enabled()) return;
+    heap.account_spill(t_agent, flush);
 }
 
 Heap::AgentAutoState& Heap::agent_auto_state_locked(uint32_t agent) {

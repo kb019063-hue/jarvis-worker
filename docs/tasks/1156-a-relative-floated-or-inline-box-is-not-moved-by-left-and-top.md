@@ -30,10 +30,22 @@ after the line's alignment and bidi rewriting and before an inline-block takes
 its place from its fragment. The row's block case, the flow's place of either
 box, and every word beside them are as they were.
 
-**Still open:** nothing of this task's. The phase found two gaps beside it and
-did not touch them — a relatively positioned inline-block is not moved by its
-own insets, and an inline box's vertical padding and border do not reach its
-rectangle — with no row: the table is 79,894 bytes of its 80,000.
+**Still open:** the row's two boxes — the float and the inline box — are the
+browser's now. Two gaps of the same rule are not, and this phase did not touch
+them:
+
+- a relatively positioned **inline-block** is not moved by its own insets:
+  `<span style="position:relative;display:inline-block;left:50px">` reads 0
+  where §9.4.3 says 50, because its place is set by the block path, which
+  never sees the fragment the offset is applied to here;
+- an inline box's **vertical** padding and border do not reach its rectangle:
+  a span with `padding: 3px; border: 2px solid` in a 20px line reads 38.90 by
+  20, the horizontal edges counting and the vertical ones not.
+
+Neither has a row of its own: `AGENTS.md` is 80,447 bytes of its 80,000 on
+`main` (`311889e`), so nothing adds to it, and this row stays open rather than
+struck through — the strike is 161 bytes that would put the lot over. It waits
+for room, or for the person to raise the budget.
 
 ## Files
 

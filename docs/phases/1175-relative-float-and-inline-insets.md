@@ -128,9 +128,13 @@ page of 2,000 nested relative spans lays out in 89 ms (main 129 ms).
 
 Nothing of the task's: both rows of its table are the browser's now.
 
-Two gaps this phase found beside it, and did not touch. They have no row: the
-table "Open tasks" of `AGENTS.md` is 79,894 bytes of its 80,000, so a row does
-not fit, and a row is where an open piece of work is written.
+Two gaps this phase found beside it, and did not touch. They have no row, and
+the task's own row is left open rather than struck through: `AGENTS.md` is
+80,447 bytes of its 80,000 on `main` (`311889e`), so a pull request that grows
+it fails `check_docs.py` on the merged lot, and a strike is 161 bytes. What is
+written here and in the task's file is what is left; the strike comes when the
+file has room (the landing session's next merge measures 78,100 of 80,000) or
+the person raises the budget.
 
 - **A relatively positioned inline-block is not moved by its own insets.** A
   `<span style="position:relative;display:inline-block;left:50px">` reads

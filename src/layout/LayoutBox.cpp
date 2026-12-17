@@ -1214,8 +1214,21 @@ void LayoutBox::layout_block(float containing_width) {
                 // line's content, and beside the floats already on it.
                 const LineBox& line = inline_run->line_boxes.back();
                 const float line_top = line.rect.y - dimensions.content.y;
+                // A float can be placed at the start of this line even when
+                // preceding inline content occupies its width: relayout moves
+                // that content beside the float. Subtracting line.rect.width
+                // here counted the text as unavailable before the relayout,
+                // sending a 40px image below a 10px marker in a 50px
+                // inline-block (Chromium instead floats it at y=0 and moves
+                // the marker to x=40).
+                // A float taller than this block must not displace its line;
+                // retain the old available-width test for that case. It is the
+                // ordinary float that can reflow the line around itself.
+                const bool taller_than_block =
+                    definite_height > 0.0f && margin_box_h > definite_height;
                 const float room = dimensions.content.width - line.left_intrusion -
-                                   line.right_intrusion - line.rect.width;
+                                   line.right_intrusion -
+                                   (taller_than_block ? line.rect.width : 0.0f);
                 placement = placement_index->place(line_top, margin_box_w);
                 // The widths are sums of measured pieces, so a line that is
                 // filled to the last hundredth of a pixel by what it holds

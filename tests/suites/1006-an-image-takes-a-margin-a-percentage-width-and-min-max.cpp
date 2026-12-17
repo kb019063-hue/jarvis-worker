@@ -167,6 +167,48 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         }
     }
 
+    // A float after inline content still starts at the line's top when it fits
+    // the inline-block; relaying the line moves the earlier marker beside it.
+    // Subtracting the inline run's width from the float's available width made
+    // these three 40px/percentage-padding cases miss the line by 10px.
+    {
+        struct FloatPaddingCase { const char* sizing; const char* attribute; };
+        const FloatPaddingCase sizes[] = {
+            {"width=30", "width=30"},
+            {"width:50%", "style=\"width:50%;padding:10%;float:left\""},
+            {"max-width:20px", "style=\"max-width:20px;padding:10%;float:left\""}
+        };
+        for (const auto& sizing : sizes) {
+            std::string image_tag = "<img id=t src=\"" + wide_image + "\" " +
+                sizing.attribute;
+            if (std::string(sizing.sizing) == "width=30") {
+                image_tag += " style=\"padding:10%;float:left\"";
+            }
+            image_tag += ">";
+            const std::string html =
+                "<!doctype html><html><head><style>html,body{margin:0}"
+                "body{font-size:0;line-height:0}.hold{width:400px;overflow:hidden}"
+                ".mark{display:inline-block;width:10px;height:10px}</style></head><body>"
+                "<div class=hold><div id=row style=\"display:inline-block\">"
+                "<span id=before class=mark></span>" + image_tag +
+                "<span id=after class=mark></span></div></div></body></html>";
+            auto doc = HtmlParser::parse(html);
+            StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+            auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+            const Rect row = box_of(root, "row");
+            const Rect before = box_of(root, "before");
+            const Rect image_box = box_of(root, "t");
+            if (std::abs(image_box.x - row.x) > 0.02f ||
+                std::abs(image_box.y - row.y) > 0.02f ||
+                std::abs(before.x - row.x - image_box.width) > 0.02f) {
+                failures += std::string("float with percentage padding ( ") + sizing.sizing +
+                    ") is at " + std::to_string(image_box.x - row.x) + "," +
+                    std::to_string(image_box.y - row.y) + " and its leading marker at " +
+                    std::to_string(before.x - row.x) + ", expected float at 0,0 and marker after it\n";
+            }
+        }
+    }
+
     // CSS 2.1 §10.4: one declared dimension takes the other from the picture's
     // ratio. Chromium 158's answers for a 40 by 20 picture, with the edges the
     // declaration's `box-sizing` holds inside it, are the shapes below; the

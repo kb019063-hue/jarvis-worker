@@ -126,6 +126,11 @@ struct Realm {
     /// made for the realm still exist then; they do nothing.
     bool alive{true};
     JsIntrinsics* intrinsics{nullptr};
+    /// A weak handle on this realm, for the records a DOM object keeps that
+    /// must not keep a page's script world alive (a `<style>`'s CSSOM sheet
+    /// record: Document::ScriptSheetState::realm). `dom_realm_from_token`
+    /// turns it back into a `Realm*`, or null once the realm is gone.
+    std::shared_ptr<Realm*> token{std::make_shared<Realm*>(this)};
 
     /// The global object when the realm has a window; undefined otherwise.
     JsValue window;
@@ -172,6 +177,71 @@ Realm& realm_of(JsIntrinsics& intrinsics);
 Realm& current_realm();
 /// The live realm with this id, or null.
 Realm* find_realm(uint64_t id);
+
+/// Every realm the engine still holds, in the order they were made, for the
+/// questions a *value* asks rather than a realm: "is this object the global
+/// object of some realm?" is the first of them, because a frame's window is a
+/// window and `source` takes any of them (finding 1076).
+std::vector<Realm*> live_realms();
+
+/// A whole CSSOM sheet written back to CSS, by the same writer `rule.cssText`
+/// answers with. What the layout's cascade reads of a sheet a script has
+/// written to, made at the layout's next read and not at every write (Phase
+/// 1107); defined in DomStyleBindings.cpp, where the writer is.
+std::string (*sheet_text_writer())(Realm&, const std::shared_ptr<void>&);
+
+/// The script cascade's half of a record ending (Phase 1107): the sheet a
+/// script wrote to is re-made from the element's text at its next read,
+/// without the rules kept from the sheet that ended, and the setter's
+/// `disabled` word for it is dropped with them. Called when the element's
+/// children change or the element leaves a document or enters one; defined in
+/// DomStyleBindings.cpp, where the cascade's sheets are.
+void end_script_sheet_state(Realm& realm, Element& element);
+
+/// The element is put back into a document: the browser makes the sheet from
+/// the element's text again -- the same object, its rules the text's -- so the
+/// rules a script wrote before the removal are gone. The record was ended when
+/// the element left. Defined in DomStyleBindings.cpp.
+void reconnect_style_sheet(Realm& realm, Element& element);
+
+/// The element's own `disabled` is written: the browser reflects the content
+/// attribute into the sheet's `disabled`, so the record's word for the sheet
+/// follows the element's from now on. The sheet object may not exist yet (no
+/// script has asked for it); the cascade then reads the element's attribute
+/// directly. Defined in DomStyleBindings.cpp.
+void set_script_sheet_disabled_state(Realm& realm, Element& element, bool disabled);
+
+/// `set_inner_markup` writes a style element's children with the browser making
+/// a new sheet from them, so the record the document keeps of the written sheet
+/// ends for that write. The CSSOM sheet object itself is kept -- the browser
+/// keeps the rules a script wrote to it (the landing session's `tx` page, 16
+/// December) -- so the record-end the tree hooks would make (which also ends
+/// the CSSOM entry) is suppressed for the length of the write, and the
+/// document's record is ended explicitly by `end_script_sheet_record`.
+void suppress_style_record_end();
+void release_style_record_end();
+
+/// Ends the document's record of a written sheet without ending the CSSOM sheet
+/// object itself: the browser keeps the rules a script wrote to the object while
+/// the layout reads the element's text again. Called by `set_inner_markup` and
+/// by the `type` attribute's hook. Defined in DomBindings.cpp.
+void end_script_sheet_record(Element& element);
+
+/// The scoped form of the two, for a write that can throw before it is done.
+struct StyleRecordEndSuppressor {
+    StyleRecordEndSuppressor() { suppress_style_record_end(); }
+    ~StyleRecordEndSuppressor() { if (active) release_style_record_end(); }
+    void release() { if (active) { active = false; release_style_record_end(); } }
+    bool active = true;
+};
+
+/// The realm a `Realm::token` refers to, or null once that realm has gone.
+inline Realm* dom_realm_from_token(const std::weak_ptr<void>& token) {
+    auto locked = std::static_pointer_cast<Realm*>(token.lock());
+    if (!locked) return nullptr;
+    Realm* realm = *locked;
+    return realm && realm->alive ? realm : nullptr;
+}
 /// The realm whose objects `node` and its tree belong to: the one that made
 /// its script object, else its document's, else the current one.
 Realm& realm_for_node(const Node& node);
@@ -924,6 +994,15 @@ void navigate_form(Realm& realm, const Url& target, const std::string& method, c
 /// DOMContentLoaded, readystatechange and load, in that order.
 void fire_load_events(Realm& realm);
 JsValue window_of(Realm& realm);
+
+/// Whether this object is a window — the global object of some realm, whether
+/// that realm still runs or has ended. A window wears a `WindowExotic`
+/// (DomWindowBindings.cpp) and nothing else does; the identity of a global
+/// object is the only test that takes a frame's window, keeps taking it after
+/// the frame has been removed and a page still holds it, and refuses
+/// `Object.create(window)` and a document (finding 1076).
+bool is_window_object(const JsValue& value);
+
 /// Runs a <script> element a script has just inserted.
 void run_inserted_script(Realm& realm, Element& script);
 /// Set by the interpreter: evaluates source text in the global scope.

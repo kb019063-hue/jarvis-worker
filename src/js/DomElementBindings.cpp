@@ -69,7 +69,9 @@ std::string namespace_uri(const Element& element) {
 Node& markup_target(Element& element) {
     if (!element.is_foreign() && element.tag_name() == "template") {
         if (!element.template_contents()) {
-            element.set_template_contents(std::make_shared<Node>(NodeType::DocumentFragment));
+            auto contents = std::make_shared<Node>(NodeType::DocumentFragment);
+            if (auto doc = element.owner_document()) contents->set_owner_document(doc->template_document());
+            element.set_template_contents(std::move(contents));
         }
         return *element.template_contents();
     }
@@ -736,6 +738,17 @@ void set_inner_markup(Realm& realm, Node& node, const std::string& markup) {
     if (!node.is_element()) return;
     auto& element = static_cast<Element&>(node);
     Node& target = markup_target(element);
+    // A style element's innerHTML is written with the browser making a new
+    // sheet from the new children: the record the document keeps of the written
+    // sheet ends here, so the layout reads the element's text again. The CSSOM
+    // sheet object itself is kept -- the browser keeps the rules a script
+    // wrote to it (the landing session's `tx` page, 16 December) -- so the
+    // record-end the tree hooks would make (which also ends the CSSOM entry)
+    // is suppressed for the length of the write, and the document's record is
+    // ended explicitly below.
+    const bool style_target = is_html_element(element, "style");
+    StyleRecordEndSuppressor suppress_record_end;
+    if (!style_target) suppress_record_end.release();
     if (!in_html_document(element)) {
         auto fragment = parse_fragment(realm, element, markup);
         const NodeVector children = fragment->children();
@@ -745,6 +758,7 @@ void set_inner_markup(Realm& realm, Node& node, const std::string& markup) {
         }
         replace_all_children(realm, target, children);
         element.mark_needs_layout();
+        if (style_target) end_script_sheet_record(element);
         return;
     }
     auto parsed = HtmlParser::parse_inner_html(element, markup);
@@ -757,6 +771,7 @@ void set_inner_markup(Realm& realm, Node& node, const std::string& markup) {
     replace_all_children(realm, target, parsed);
     upgrade_subtree(realm, target);
     element.mark_needs_layout();
+    if (style_target) end_script_sheet_record(element);
 }
 
 void register_element_interfaces() {

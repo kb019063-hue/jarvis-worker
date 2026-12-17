@@ -69,16 +69,24 @@ TEST(a_function_or_list_value_outside_the_grammar_is_not_a_declaration) {
     assert(refuses("filter", "totallybogusvalue"));
 
     // --- mask ------------------------------------------------------------
+    // `mask` is a shorthand of eight longhands and two of them are properties
+    // of this engine (`mask-image`, `mask-repeat`, Phase 1100), so what it
+    // stores is the shortest form of those two: a layer's position, size,
+    // boxes and mode are taken by the grammar and not kept. Chromium 158,
+    // asked the same, keeps them (`mask: luminance url(a.png)` reads
+    // `url("a.png") luminance`) and reads `mask: luminance` as `luminance`
+    // where the two longhands here are the initial `none` and `repeat`.
     assert(accepts_self("mask", "none"));
     assert(accepts("mask", "url(a.png)", "url(\"a.png\")"));
-    assert(accepts("mask", "url(a.png) center / contain no-repeat", "url(\"a.png\") center / contain no-repeat"));
-    assert(accepts("mask", "luminance url(a.png)", "luminance url(\"a.png\")"));
+    assert(accepts("mask", "url(a.png) center / contain no-repeat", "url(\"a.png\") no-repeat"));
+    assert(accepts("mask", "luminance url(a.png)", "url(\"a.png\")"));
     assert(accepts("mask", "url(a.png), url(b.png)", "url(\"a.png\"), url(\"b.png\")"));
     assert(accepts("mask", "linear-gradient(to top, red, blue)", "linear-gradient(to top, red, blue)"));
-    assert(refuses("mask", "cover"));              // a layer needs a <mask-reference>
+    assert(accepts("mask", "border-box", "none"));  // a layer with no reference is still a layer
+    assert(accepts("mask", "luminance", "none"));
+    assert(accepts("mask", "url()", "url(\"\")")); // Chromium keeps an empty reference
+    assert(refuses("mask", "cover"));              // a size is written after a position and a `/`
     assert(refuses("mask", "blur(2px)"));          // not an image
-    assert(refuses("mask", "url()"));              // an empty reference
-    assert(refuses("mask", "luminance"));          // a component is not a reference
     assert(refuses("mask", "totallybogusvalue"));
 
     // --- clip-path -------------------------------------------------------

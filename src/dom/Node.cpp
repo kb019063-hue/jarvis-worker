@@ -57,21 +57,30 @@ DomHooks& Node::hooks() {
     return s_hooks;
 }
 
-void Node::set_owner_document(const std::shared_ptr<Document>& owner) {
-    auto same = [&](const Node& node) {
+void Node::set_owner_document(const std::shared_ptr<Document>& root_owner) {
+    auto same = [](const Node& node, const std::shared_ptr<Document>& owner) {
         return !node.m_owner.owner_before(owner) && !owner.owner_before(node.m_owner);
     };
-    if (same(*this)) return;
-    // No recursion: a detached subtree can be as deep as memory allows.
-    std::vector<Node*> pending{this};
+    if (same(*this, root_owner)) return;
+    // No recursion: a detached subtree (including nested <template> contents)
+    // can be as deep as memory allows.
+    struct Work {
+        Node* node;
+        std::shared_ptr<Document> owner;
+    };
+    std::vector<Work> pending{{this, root_owner}};
     while (!pending.empty()) {
-        Node* node = pending.back();
+        auto [node, owner] = std::move(pending.back());
         pending.pop_back();
-        if (same(*node)) continue;
+        if (same(*node, owner)) continue;
         node->m_owner = owner;
-        for (const auto& child : node->m_children) pending.push_back(child.get());
+        for (const auto& child : node->m_children) pending.push_back({child.get(), owner});
         if (node->is_element()) {
-            if (const auto& shadow = static_cast<Element*>(node)->m_shadow_root) pending.push_back(shadow.get());
+            auto* el = static_cast<Element*>(node);
+            if (const auto& shadow = el->m_shadow_root) pending.push_back({shadow.get(), owner});
+            if (const auto& contents = el->m_template_contents) {
+                pending.push_back({contents.get(), owner ? owner->template_document() : nullptr});
+            }
         }
     }
 }

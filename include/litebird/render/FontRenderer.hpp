@@ -128,7 +128,8 @@ public:
     std::vector<PositionedGlyph> shape_glyphs(const std::vector<uint32_t>& codepoints,
                                               bool kerning = true,
                                               bool visual_rtl = false,
-                                              uint8_t ligature_flags = kLigNormal) const;
+                                              uint8_t ligature_flags = kLigNormal,
+                                              std::span<const uint32_t> pre_itemized_scripts = {}) const;
 
     GlyphBitmap rasterize_glyph(uint32_t codepoint, int pixel_size) const;
 
@@ -234,7 +235,20 @@ private:
         uint32_t end(uint32_t i) const { return offsets[i + 1]; }
     };
     bool read_cff_index(uint32_t pos, uint32_t limit, CffIndex& out) const;
+    /// The CFF2 INDEX (TN 5177): the count is a 32-bit field, so large
+    /// variable fonts can carry their CharStrings without the 16-bit cap.
+    bool read_cff_index2(uint32_t pos, uint32_t limit, CffIndex& out) const;
     bool parse_cff(uint32_t offset, uint32_t length);
+    /// A CFF2 table (Phase 1097): 5-byte header, one Top DICT of whitelisted
+    /// operators, the Global Subr INDEX right after it, FDSelect/FDArray
+    /// per-glyph state, and an ItemVariationStore whose region counts give
+    /// the blend operators their arity. The default master renders through
+    /// the same charstring interpreter as CFF 1.
+    bool parse_cff2(uint32_t offset, uint32_t length);
+    /// The CFF2 ItemVariationStore: format 1, its region list bounds-checked,
+    /// and one region-index count pushed per ItemVariationData -- the arity
+    /// table the charstrings' blend operators index by vsindex.
+    bool cff2_parse_variation_store(uint32_t pos, uint32_t limit);
     struct CffState;
     bool cff_exec(uint32_t start, uint32_t end, CffState& state, int depth) const;
     /// Load-time validation: every glyph's charstring must run to its end
@@ -272,12 +286,22 @@ private:
         int lsubr_bias{107};
         bool have_matrix{false};
         float matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+        /// The Private DICT's vsindex: the item of the ItemVariationStore
+        /// this FD's charstring blends start from (CFF2 only).
+        int vsindex{0};
     };
     /// CID-keyed face (Phase 1042): a Top DICT with ROS has no Private DICT
     /// of its own; FDSelect maps each glyph to its FD of the FDArray.
     bool m_cff_cid{false};
     std::vector<CffFd> m_cff_fds;
     std::vector<uint8_t> m_cff_fdselect;
+
+    /// CFF2 face (Phase 1097): the FDSelect/FDArray machinery is shared with
+    /// the CID-keyed CFF 1, the region-index counts are CFF2's own -- one
+    /// per ItemVariationData of the ItemVariationStore, indexed by the
+    /// charstrings' vsindex to give each blend its delta count.
+    bool m_cff2{false};
+    std::vector<uint16_t> m_cff_region_counts;
 
 
     std::vector<uint16_t> m_advance_widths;
@@ -864,11 +888,32 @@ public:
     /// glyphs are drawn at another (finding 84, finding 97).
     /// `width_class` asks for `OS/2.usWidthClass` 1..9 (5 is normal); matching
     /// chooses a face and does not scale one geometrically.
+    static constexpr uint32_t kDfltScriptTag =
+        (static_cast<uint32_t>('D') << 24) | (static_cast<uint32_t>('F') << 16) |
+        (static_cast<uint32_t>('L') << 8) | static_cast<uint32_t>('T');
+    static constexpr uint32_t kZzzzScriptTag =
+        (static_cast<uint32_t>('Z') << 24) | (static_cast<uint32_t>('z') << 16) |
+        (static_cast<uint32_t>('z') << 8) | static_cast<uint32_t>('z');
+
+    static constexpr bool is_strong_script_tag(uint32_t script_tag) {
+        return script_tag != 0u && script_tag != 1u &&
+               script_tag != kZzzzScriptTag && script_tag != kDfltScriptTag;
+    }
+
+    /// OpenType script tag classification for a single Unicode scalar
+    /// (`kTagCommon`/`0` for Common, `kTagInherited`/`1` for Inherited).
+    static uint32_t classify_codepoint_script(uint32_t codepoint);
+
+    /// First and last strong (non-Common, non-Inherited, non-Zzzz) OpenType
+    /// script tags present in `utf8_text`, or `{0, 0}` when none exist.
+    static std::pair<uint32_t, uint32_t> strong_script_endpoints(std::string_view utf8_text);
+
     float measure_text(std::string_view utf8_text, float font_size, int font_weight = 400,
                        std::string_view css_family = {}, bool italic = false,
                        bool kerning = true, int width_class = 5,
                        bool visual_rtl = true, bool pre_reversed = false,
-                       uint8_t ligature_flags = TrueTypeFont::kLigNormal);
+                       uint8_t ligature_flags = TrueTypeFont::kLigNormal,
+                       uint32_t script_context = 0u);
 
     /// Scaled em metrics for `font_size` px: the ascent above the baseline and
     /// the descent below it (positive). Uses the bold font when one is loaded
@@ -947,7 +992,8 @@ public:
                                         int family_id, bool italic, bool kerning = true,
                                         bool visual_rtl = true,
                                         bool pre_reversed = false, int width_class = 5,
-                                        uint8_t ligature_flags = TrueTypeFont::kLigNormal) const;
+                                        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
+                                        uint32_t script_context = 0u) const;
 
     /// `shape_text` for a caller that has a `font-family` list rather than an
     /// id -- the canvas does, because it parses its own `ctx.font`.
@@ -955,7 +1001,8 @@ public:
                                         std::string_view css_family, bool italic,
                                         bool kerning = true, bool visual_rtl = true,
                                         bool pre_reversed = false, int width_class = 5,
-                                        uint8_t ligature_flags = TrueTypeFont::kLigNormal) const;
+                                        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
+                                        uint32_t script_context = 0u) const;
 
     /// The `kern` adjustment between two shaped glyphs, in px. Zero across a
     /// face boundary: a pair split between two fonts is not a pair.
@@ -988,7 +1035,8 @@ public:
         bool pre_reversed = false,
         int width_class = 5,
         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-        float baseline_offset = -1.0f
+        float baseline_offset = -1.0f,
+        uint32_t script_context = 0u
     );
 
     /// The rasterized glyph, cached by (family, size, weight, width class,

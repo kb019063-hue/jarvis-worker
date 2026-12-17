@@ -2254,6 +2254,12 @@ void setup_window(Iface& I) {
 
 } // namespace
 
+bool is_window_object(const JsValue& value) {
+    if (!value.is_object_like() || !value.object_val || !value.object_val->exotic) return false;
+    return static_cast<bool>(std::dynamic_pointer_cast<WindowExotic>(value.object_val->exotic));
+}
+
+
 bool cross_origin_own_keys(const JsValue& object, bool include_non_enumerable,
                            std::vector<std::string>& out) {
     if (object.type != JsType::Object || !object.object_val) return false;

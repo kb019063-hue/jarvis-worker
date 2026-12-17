@@ -4,6 +4,7 @@
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/ProcessingInstruction.hpp"
 #include "litebird/dom/TreeWalk.hpp"
+#include "litebird/js/DomBindings.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/UrlParser.hpp"
 #include "litebird/render/FontRenderer.hpp"
@@ -101,19 +102,47 @@ std::string sniff_css_at_charset(std::string_view bytes) {
 /// page uses (a handful of weights of one or two families).
 constexpr std::size_t kMaxFontFacesPerDocument = 64;
 
+/// How many stylesheets of a document the layout's cascade reads.
+///
+/// This used to be 256, and it cut a page whose CSS is one small `<style>` per
+/// case at the 256th case -- a page with the same rules in one sheet read in
+/// full, and the script's own cascade (`src/js/DomStyleBindings.cpp`) has
+/// never had a count at all (Phase 1107). What is actually worth bounding is
+/// *fetching*: an inline `<style>`'s text is already in memory in the document
+/// before any CSS is parsed, so reading it in the cascade costs the parse and
+/// nothing else, while a `<link>` or an `@import` is a network round trip. So
+/// the count is now high enough to be no bound a real page meets, and built
+/// documents -- which have no network at all -- are not bounded by it either.
+///
+/// The real bound on a document's CSS is `kMaxExternalFetches` in
+/// `StyleSheetCache` (128 fetches of a bounded size each), which is what a
+/// page that sends megabytes of CSS actually spends.
+constexpr std::size_t kMaxCascadeSheets = 1u << 20;
+
 /// Whether the engine can read the format a source claims. The known hints
 /// are CSS Fonts 4's own keywords -- `woff2`, `woff`, `truetype`,
 /// `opentype`, `collection` -- the set a browser accepts; a hint outside it
 /// (`otf`, `ttf` and the rest are not keywords any browser knows) skips the
-/// source without fetching it, as CSS Fonts 4 asks. A source that claims
-/// nothing is fetched and judged by its bytes, as before. WOFF 1 is unpacked
+/// source without fetching it, as CSS Fonts 4 asks. A hint that is present
+/// but empty -- `format('')`, a whitespace-only argument, bare `format()` --
+/// names no format either and skips the source the same way (the CFF2
+/// slice's trial: an empty hint let the first source through where the
+/// browser fell through to the next). Invalid-as-syntax sources are skipped
+/// whole: the hint text must match a keyword exactly as written (quoted
+/// `' opentype '` is different text than `opentype`), a second `format(`
+/// in one source spoils it, and a `tech(` the engine has none of
+/// (`tech(bogus)`) spoils it -- all three the trial's hints3 losses. A
+/// source that names no `format()` at
+/// all is fetched and judged by its bytes, as before. WOFF 1 is unpacked
 /// to SFNT before the outline layer; WOFF 2 is reconstructed to SFNT the same
 /// way; since Phase 995 an OTTO flavor reaches the CFF interpreter instead of
 /// being refused.
-bool font_format_is_readable(const std::string& format) {
-    return format.empty() || format == "woff" || format == "woff2" ||
-           format == "truetype" || format == "opentype" ||
-           format == "collection";
+bool font_format_is_readable(const FontFaceSrc& src) {
+    if (!src.valid_format) return false;
+    if (src.has_format && src.format.empty()) return false;
+    return src.format.empty() || src.format == "woff" || src.format == "woff2" ||
+           src.format == "truetype" || src.format == "opentype" ||
+           src.format == "collection";
 }
 
 /// Registers a document's `@font-face` rules with the rasterizer.
@@ -132,7 +161,7 @@ void register_font_faces(const StyleSheet& sheet, const std::string& base_url,
 
         std::vector<FontRenderer::WebfontFetcher> sources;
         for (const FontFaceSrc& src : rule.sources) {
-            if (!font_format_is_readable(src.format)) continue;
+            if (!font_format_is_readable(src)) continue;
 
             if (!src.local.empty()) {
                 // A font already on the host: `local()` is answered out of the
@@ -732,6 +761,45 @@ void DocumentStyles::untag_sheet_url(
     origin_out = found;
 }
 
+namespace {
+
+/// A `<style>`'s sheet as the CSSOM has left it, in CSS, for the layout's
+/// cascade. `Document::ScriptSheetState` records the sheet and the realm that
+/// holds it, and nothing more; this is what turns that into text, once, at the
+/// layout's next read of it. A write therefore costs what it writes, not the
+/// whole sheet it was made in, and 2,000 `insertRule`s into one sheet followed
+/// by a read cost one sheet's writing out (Phase 1107, the landing session's
+/// return of 14 December).
+///
+/// The text is made by `sheet_css_text` (src/js/DomStyleBindings.cpp), the same
+/// writer `rule.cssText` answers with, so the layout and `cssRules` cannot
+/// disagree about what a rule says. A realm that has ended writes nothing --
+/// its rules' text is its own -- and the record is left as the write before it
+/// left it, which is the last word that realm had.
+class ScriptSheetText {
+public:
+    /// `state`'s text, written out if a write has reached it since the last
+    /// time. The owner is read only when the realm that wrote has ended: what
+    /// it wrote cannot be written out then, and the element's own text is
+    /// nearer than nothing (the landing session's frame case, 14 December).
+    std::string text(Document::ScriptSheetState& state, uint64_t writes) {
+        if (!state.sheet) return std::string();
+        if (state.written_at == writes && !state.stale) return state.text;
+        if (state.stale) {
+            if (litebird::dom::Realm* realm = litebird::dom::dom_realm_from_token(state.realm)) {
+                state.text = litebird::dom::sheet_text_writer()(*realm, state.sheet);
+            } else if (auto owner = state.owner.lock()) {
+                state.text = owner->text_content();
+            }
+            state.stale = false;
+        }
+        state.written_at = writes;
+        return state.text;
+    }
+};
+
+} // namespace
+
 StyleResolver DocumentStyles::build_resolver(
     const Document& doc,
     StyleSheetCache* cache,
@@ -743,9 +811,10 @@ StyleResolver DocumentStyles::build_resolver(
 
     const ResourceRequestContext base_ctx = request_context(doc, RequestMode::NoCors, false);
     const std::string doc_policy = base_ctx.referrer_policy;
+    ScriptSheetText script_text;
+    const uint64_t writes = doc.style_write_count();
     std::size_t sheet_count = 0;
     std::size_t font_face_count = 0;
-    static constexpr std::size_t kMaxTotalSheets = 256;
 
     auto add_chunks = [&](std::vector<SheetChunk>& chunks, const std::string& wrapped_media) {
         for (SheetChunk& chunk : chunks) {
@@ -765,7 +834,7 @@ StyleResolver DocumentStyles::build_resolver(
     };
 
     for_each_descendant(doc, [&](const Node& node) {
-        if (sheet_count >= kMaxTotalSheets) return false;
+        if (sheet_count >= kMaxCascadeSheets) return false;
 
         if (node.is_processing_instruction()) {
             const auto& pi = static_cast<const ProcessingInstruction&>(node);
@@ -807,12 +876,27 @@ StyleResolver DocumentStyles::build_resolver(
         const std::string& tag = el.tag_name();
 
         if (tag == "style") {
+            // The sheet as the CSSOM has left it, when a script has written to
+            // it: `disabled`, an `insertRule`/`deleteRule`, a `replaceSync`, a
+            // declaration written through `rule.style`. The text is the
+            // element's own until then, and reading only the text is what made
+            // the painted box disagree with `getComputedStyle` about every
+            // CSSOM write (Phase 1107, finding 1107).
+            Document::ScriptSheetState* script_state =
+                const_cast<Document&>(doc).script_sheet_state_of(&el);
+            if (script_state && script_state->disabled) return true;
             if (el.has_attribute("disabled")) return true;
-            if (!is_css_type_attr(el.get_attribute("type"))) return true;
+            // A `type` that is not CSS takes the element's *text* out of the
+            // cascade, as it does in the browser -- but a record the CSSOM made
+            // is the sheet the browser keeps applying whatever the element's
+            // `type` has since become (the landing session's `tx` page, 14
+            // December): the type test is for the text only.
+            if (!script_state && !is_css_type_attr(el.get_attribute("type"))) return true;
             std::string wrapped_media;
             if (!media_matches_or_needs_wrapper(el.get_attribute("media"), wrapped_media)) return true;
 
-            std::string css_text = el.text_content();
+            std::string css_text = script_state ? script_text.text(*script_state, writes)
+                                                : el.text_content();
             std::unordered_set<std::string> visited;
             const SheetOrigin origin{base_ctx.base_url, base_ctx.document_url, doc_policy, /*is_external=*/false};
             std::vector<SheetChunk> chunks;
@@ -883,7 +967,7 @@ StyleResolver DocumentStyles::build_resolver(
     // `@media` rule inside it needs no wrapper: `add_stylesheet` reads the
     // media rules the parser found.
     for (const auto& adopted : doc.adopted_sheets()) {
-        if (sheet_count >= kMaxTotalSheets) break;
+        if (sheet_count >= kMaxCascadeSheets) break;
         if (!adopted || adopted->text.empty()) continue;
         const StyleSheet parsed = CssParser::parse(adopted->text);
         resolver.add_stylesheet(parsed);
@@ -903,6 +987,10 @@ StyleResolver DocumentStyles::build_resolver(
 // a `<link>` has no text content, so the sheet a page actually links came out
 // empty and every rule in it was missing from what script was told. The two
 // cascades must agree, so this is the same fetch under the same rules.
+
+bool DocumentStyles::is_css_type_attr(std::string_view raw_type) {
+    return litebird::is_css_type_attr(raw_type);
+}
 
 bool DocumentStyles::is_stylesheet_rel(std::string_view rel) {
     bool has_stylesheet = false;

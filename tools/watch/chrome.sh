@@ -40,6 +40,13 @@
 # The browser had been in the sandbox the whole time.
 set -u
 SB="${WATCH_SANDBOX:-/tmp/sandbox}"
+# /tmp/sandbox is the landing session's (tools/watch/setup.sh makes it). An
+# agent has none, and on 14 December 2026 the agent of #975 said that it
+# had no browser for that reason, and that every browser answer in its
+# pull request had been handed to it by a landing session. Without that
+# directory the checkout this script stands in serves, and the browser goes
+# into its build/reference.
+[ -d "$SB" ] || SB="$(cd "$(dirname "$0")/../.." && pwd)"
 STATE="${WATCH_STATE:-/tmp/watch}"
 REF="$SB/build/reference"
 mkdir -p "$STATE"

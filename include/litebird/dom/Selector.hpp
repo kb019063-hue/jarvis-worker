@@ -93,6 +93,12 @@ enum class Pseudo {
     /// computed cascade asks it of the host directly, with the argument
     /// kept for the specificity §3.1 gives `:host()`.
     Host,
+    /// `:host-context(...)`: the host question about the flat ancestors —
+    /// the host itself and its parent chain, crossing a shadow boundary
+    /// upward (CSS Scoping 1 §3.2, as Chromium 158 answers it: the nested
+    /// host of the watch's page answers through the outer host's light
+    /// chain, and the host itself answers its own class).
+    HostContext,
     Never                       // a pseudo-element, or a state nothing here is ever in
 };
 

@@ -1640,6 +1640,20 @@ SharedComputedStyle ComputedStylePool::intern(const ComputedStyle& style) {
     return created;
 }
 
+SharedComputedStyle ComputedStylePool::intern_generated(ComputedStyle&& style,
+                                                        std::vector<std::shared_ptr<ImageData>> images) {
+    // Not a bucket: two generated boxes with the same declarations have the same style and
+    // neither shares it, because the images are the deleter's and a shared style would carry
+    // one box's images to the other. Each is kept here for the pool's lifetime, so that no
+    // address `inherited_only` has remembered is freed while the pool can still be asked.
+    SharedComputedStyle created(
+        new ComputedStyle(std::move(style)),
+        GeneratedBackgroundDeleter{
+            std::make_shared<const std::vector<std::shared_ptr<ImageData>>>(std::move(images))});
+    m_generated.push_back(created);
+    return created;
+}
+
 SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle& parent, Display display) {
     const ComputedStyle* key = parent ? parent.get() : default_computed_style().get();
     if (display == Display::Inline) {
@@ -1776,6 +1790,18 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         }
         p {
             margin: 8px 0;
+        }
+        /* HTML §Rendering: a list has the margins of a block and its indent is
+           its padding, so `<ul><li>` is indented as a browser draws it, not two
+           bare lines at the page's edge (Phase 1130). */
+        ul, ol {
+            margin: 16px 0;
+            padding-left: 40px;
+        }
+        /* HTML §Rendering: a list inside a list has no vertical margin. */
+        ul ul, ul ol, ol ul, ol ol {
+            margin-top: 0;
+            margin-bottom: 0;
         }
         dialog p {
             margin: 16px 0;
@@ -2153,6 +2179,10 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
             } else if (name == "only-child") {
                 if (sibling_elements.size() != 1 || sibling_elements.front() != element) return false;
             } else if (name == "nth-child" || name == "nth-last-child") {
+                if (pc.compiled_arg) {
+                    if (!pc.compiled_arg->matches(*element)) return false;
+                    continue;
+                }
                 int idx = 1;
                 bool found = false;
                 for (size_t i = 0; i < sibling_elements.size(); ++i) {
@@ -2213,7 +2243,7 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (!parent || !parent->is_document()) return false;
             } else if (name == "hover") {
                 if (!element->is_hovered()) return false;
-            } else if (name == "focus") {
+            } else if (name == "focus" || name == "focus-visible") {
                 if (!element->is_focused()) return false;
             } else if (name == "active") {
                 if (!element->is_active()) return false;
@@ -2236,29 +2266,16 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 auto document = element->owner_document();
                 if (!document || document->modal_dialog().get() != element.get()) return false;
             } else if (name == "not") {
-                if (!arg.empty()) {
-                    if (pc.compiled_arg) {
-                        if (pc.compiled_arg->matches(*element)) return false;
-                    } else {
-                        bool matched_sub = false;
-                        size_t comb_count = 0;
-                        for (char c : arg) {
-                            if (c == ' ' || c == '>' || c == '+' || c == '~') ++comb_count;
-                        }
-                        if (arg.size() <= 512 && comb_count <= 16) {
-                            SelectorList list;
-                            if (SelectorList::parse(arg, list)) {
-                                if (list.matches(*element)) return false;
-                                matched_sub = true;
-                            }
-                        }
-                        if (!matched_sub) {
-                            SimpleSelector sub_sel;
-                            if (arg[0] == '.') sub_sel.classes.push_back(arg.substr(1));
-                            else if (arg[0] == '#') sub_sel.id = arg.substr(1);
-                            else sub_sel.tag_name = arg;
-                            if (matches_simple_selector(element, sub_sel)) return false;
-                        }
+                if (arg.empty()) return false;
+                if (pc.compiled_arg) {
+                    if (pc.compiled_arg->matches(*element)) return false;
+                } else {
+                    SelectorList wrapped;
+                    SelectorList list;
+                    if (!SelectorList::parse(":not(" + arg + ")", wrapped) ||
+                        !SelectorList::parse(arg, list) ||
+                        list.matches(*element)) {
+                        return false;
                     }
                 }
             } else if (name == "has") {
@@ -2267,12 +2284,8 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (pc.compiled_arg) {
                     if (!pc.compiled_arg->matches(*element)) return false;
                 } else {
-                    size_t comb_count = 0;
-                    for (char c : arg) {
-                        if (c == ' ' || c == '>' || c == '+' || c == '~') ++comb_count;
-                    }
                     SelectorList list;
-                    if (arg.size() > 512 || comb_count > 16 || !SelectorList::parse(arg, list) || !list.matches(*element)) {
+                    if (!SelectorList::parse(":" + name + "(" + arg + ")", list) || !list.matches(*element)) {
                         return false;
                     }
                 }
@@ -2283,15 +2296,12 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                     if (pc.compiled_arg) {
                         if (!pc.compiled_arg->matches(*element)) return false;
                     } else {
+                        SelectorList wrapped;
                         SelectorList list;
-                        if (arg.size() <= 512 && SelectorList::parse(arg, list)) {
-                            if (!list.matches(*element)) return false;
-                        } else {
-                            SimpleSelector sub_sel;
-                            if (arg[0] == '.') sub_sel.classes.push_back(arg.substr(1));
-                            else if (arg[0] == '#') sub_sel.id = arg.substr(1);
-                            else sub_sel.tag_name = arg;
-                            if (!matches_simple_selector(element, sub_sel)) return false;
+                        if (!SelectorList::parse(":host(" + arg + ")", wrapped) ||
+                            !SelectorList::parse(arg, list) ||
+                            !list.matches(*element)) {
+                            return false;
                         }
                     }
                 }
@@ -2322,8 +2332,46 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                     matched = ok && language_range_matches(range, lang);
                 }
                 if (!matched) return false;
+            } else if (name == "dir") {
+                // Selectors 4 `:dir(ltr)` / `:dir(rtl)`: walk the element and
+                // its HTML ancestors (crossing a shadow boundary to its host)
+                // for the nearest `ltr` or `rtl` `dir` attribute, defaulting to
+                // `ltr` when none is set. Any other argument (`""`, `sideways`,
+                // etc.) never matches.
+                const std::string_view wanted_view = css_trim_view(arg);
+                const bool want_ltr = ascii_iequals(wanted_view, "ltr");
+                const bool want_rtl = !want_ltr && ascii_iequals(wanted_view, "rtl");
+                if (!want_ltr && !want_rtl) return false;
+                bool is_rtl = false;
+                std::shared_ptr<Node> hold;
+                for (const Element* e = element.get(); e;) {
+                    if (!e->is_foreign()) {
+                        if (const std::string* d = e->attribute("dir")) {
+                            if (ascii_iequals(*d, "ltr")) {
+                                is_rtl = false;
+                                break;
+                            }
+                            if (ascii_iequals(*d, "rtl")) {
+                                is_rtl = true;
+                                break;
+                            }
+                        }
+                    }
+                    hold = e->parent();
+                    if (!hold) break;
+                    if (hold->is_element()) {
+                        e = static_cast<const Element*>(hold.get());
+                    } else if (const auto* sr = dynamic_cast<const ShadowRoot*>(hold.get())) {
+                        auto host = sr->host();
+                        e = host.get();
+                        hold = std::move(host);
+                    } else {
+                        e = nullptr;
+                    }
+                }
+                if (want_rtl != is_rtl) return false;
             } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter" ||
-                       name == "backdrop") {
+                       name == "backdrop" || name == "state") {
                 return false;
             }
         }
@@ -7302,14 +7350,17 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     cascade_order.insert(cascade_order.end(), important_author.begin(), important_author.end());
     cascade_order.insert(cascade_order.end(), important_inline.begin(), important_inline.end());
 
-    // Whether an author ever mentioned `direction`. The `dir` attribute hint
-    // below applies only when none did, so `direction: inherit` — which
-    // `apply_longhand` answers by keeping the value already copied from the
-    // parent, with no parent of its own to look up — still wins over the
+    // Whether an author ever mentioned `direction` or `unicode-bidi`. The `dir`
+    // attribute hint below applies only when none did, so `direction: inherit`
+    // — which `apply_longhand` answers by keeping the value already copied from
+    // the parent, with no parent of its own to look up — still wins over the
     // element's own attribute, as an author declaration should.
     bool direction_declared = false;
+    bool unicode_bidi_declared = false;
     for (const auto* declaration : cascade_order) {
-        if (declaration->property == "direction") { direction_declared = true; break; }
+        if (declaration->property == "direction") direction_declared = true;
+        else if (declaration->property == "unicode-bidi") unicode_bidi_declared = true;
+        if (direction_declared && unicode_bidi_declared) break;
     }
 
     // Custom properties first so font-size: var(--...) works, then font-size
@@ -7688,22 +7739,34 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     }
 
     // The `dir` attribute is a presentational hint: below every author
-    // declaration (the `direction_declared` guard — a declared `direction`,
-    // `inherit` included, wins over the element's own attribute), above plain
-    // inheritance (it beats the value copied from the parent). It is applied
-    // here, after the cascade, because `apply_longhand` has no parent to
-    // answer `inherit` with; the inheritance copy above already ran.
-    // `dir` is an HTML enumerated attribute: ASCII case-insensitive, and a
-    // value that is none of the three means no hint at all. `auto` resolves
-    // once, over the element's whole text (HTML §3.2.5's element-level first
-    // strong character), not per paragraph.
-    if (element && !element->is_foreign() && !direction_declared) {
+    // declaration (the `direction_declared` / `unicode_bidi_declared` guards
+    // — a declared `direction`, `inherit` included, wins over the element's
+    // own attribute), above plain inheritance (it beats the value copied from
+    // the parent). It is applied here, after the cascade, because
+    // `apply_longhand` has no parent to answer `inherit` with; the inheritance
+    // copy above already ran. `dir` is an HTML enumerated attribute: ASCII
+    // case-insensitive, and a value that is none of the three means no hint at
+    // all. `auto` resolves once, over the element's whole text (HTML §3.2.5's
+    // element-level first strong character), not per paragraph. Per HTML
+    // §15.3.5, any element with a valid `dir` attribute (other than `<bdo>`,
+    // whose UA rule keeps `bidi-override`) also isolates its content.
+    if (element && !element->is_foreign() && (!direction_declared || !unicode_bidi_declared)) {
         const std::string dir = element->get_attribute("dir");
-        if (ascii_iequals(dir, "ltr")) style.direction = Direction::Ltr;
-        else if (ascii_iequals(dir, "rtl")) style.direction = Direction::Rtl;
-        else if (ascii_iequals(dir, "auto")) {
-            const int level = bidi_paragraph_utf8(element->text_content(), -1).base_level;
-            style.direction = level == 1 ? Direction::Rtl : Direction::Ltr;
+        const bool is_ltr = ascii_iequals(dir, "ltr");
+        const bool is_rtl = !is_ltr && ascii_iequals(dir, "rtl");
+        const bool is_auto = !is_ltr && !is_rtl && ascii_iequals(dir, "auto");
+        if (is_ltr || is_rtl || is_auto) {
+            if (!direction_declared) {
+                if (is_ltr) style.direction = Direction::Ltr;
+                else if (is_rtl) style.direction = Direction::Rtl;
+                else {
+                    const int level = bidi_paragraph_utf8(element->text_content(), -1).base_level;
+                    style.direction = level == 1 ? Direction::Rtl : Direction::Ltr;
+                }
+            }
+            if (!unicode_bidi_declared && element->tag_name() != "bdo") {
+                style.unicode_bidi = UnicodeBidi::Isolate;
+            }
         }
     }
 

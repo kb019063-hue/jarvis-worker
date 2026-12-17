@@ -58,6 +58,12 @@ public:
     /// the same test `build_resolver` makes before it loads a `<link>`.
     static bool is_stylesheet_rel(std::string_view rel);
 
+    /// True when a `<style>`'s or `<link>`'s `type` attribute is one the
+    /// cascade reads: empty or `text/css`. The same test `build_resolver`
+    /// makes, and the script cascade's too, so the two agree on a sheet whose
+    /// type is not CSS.
+    static bool is_css_type_attr(std::string_view raw_type);
+
     /// Extracts the plain URL and optional external stylesheet origin from a
     /// `BackgroundImageLayer::url` value produced by `build_resolver`. Untagged
     /// values (inline `<style>`, `style=""` attributes, adopted sheets, or

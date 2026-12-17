@@ -2,6 +2,7 @@
 // navigator, screen and storage; the load events; scripts a script inserts;
 // and the handful of interfaces that hang off the window and nothing else.
 
+#include "litebird/css/CssParser.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/ImageBitmap.hpp"
 #include "litebird/render/Canvas2D.hpp"
@@ -188,7 +189,23 @@ JsValue css_namespace(Realm& realm) {
     }), kMemberFlags);
     css.define_property("supports", make_function(realm, "supports", 1, [](Realm&, Args args) {
         require_args(args, 1, "CSS.supports");
-        return boolean(args.size() >= 2 && !to_str(args[1]).empty());
+        // CSSOM §3.2: the two-argument form asks whether one declaration is
+        // understood, and the one-argument form takes a whole
+        // `<supports-condition>`. Both are read by the evaluator `@supports`
+        // itself uses -- until Phase 922 this was `args.size() >= 2 &&
+        // !value.empty()`, which said yes to every property and value and no
+        // to every condition, so a page that features a rule and then writes it
+        // took the branch the engine would not apply.
+        if (args.size() >= 2) {
+            // CSSOM's two-argument form asks about a declaration, and an empty
+            // value declares nothing: `CSS.supports('--x', '')` is false in
+            // Chromium 158, while `(--x:)` -- the condition form -- is true.
+            // The empty string alone declares nothing; a space is a value
+            // (`CSS.supports('--x', ' ')` is true in Chromium 158).
+            if (to_str(args[1]).empty()) return boolean(false);
+            return boolean(CssParser::supports_declaration_text(to_str(args[0]) + ": " + to_str(args[1])));
+        }
+        return boolean(CssParser::supports_condition(to_str(args[0])));
     }), kMemberFlags);
     css.define_property("@@toStringTag", str("CSS"), PropertyMap::Configurable);
     return css;

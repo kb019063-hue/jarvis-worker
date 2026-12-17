@@ -26,10 +26,18 @@ background-layer geometry and transform declaration retained; this preserves
 the existing generated-inline image behavior while moving box edges to the
 wrapper.
 
-The focused suite checks the three measured generated cases and the real-span
-control. Its baseline failed at 48.1641px versus the 58.17px browser width; it
-passes after this change. The existing generated-box flow, image-painting and
-empty positioned/floated generated-box suites also pass.
+The min-content walk now carries the edges of empty inline boxes into the
+adjacent unbreakable word (or into the pending edge run when no word is
+present). This matters for shrink-to-fit inline blocks: before the change, a
+zero-width containing block measured a host with `::before { margin: 0 5px }`
+at the word's width alone (40px), omitting both margins. The focused suite
+checks empty `::before` and `::after` margins against a same-word control,
+along with the three Chromium-measured generated widths and a real-span
+control.
+
+The focused suite passes after both the inline-item and min-content changes.
+The existing generated-box flow, image-painting and empty positioned/floated
+generated-box suites also pass.
 
 Validation on this head: `make -j2 test` (1,043 engine suites and 114
 cross-origin checks); `make render-conformance` (77/78 reftests, one recorded
@@ -56,6 +64,8 @@ blockification path.
 
 - `src/layout/LayoutTree.cpp`: represent an ordinary inline generated box as
   an `InlineNode` with an optional text child.
+- `src/layout/FloatTableLayout.cpp`: include inline box edges adjacent to
+  unbreakable words in min-content sizing.
 - `tests/suites/1172-an-inline-generated-box-takes-its-edges.cpp`: browser-sized
   widths for text and empty inline pseudo-elements, plus the real-inline control.
 

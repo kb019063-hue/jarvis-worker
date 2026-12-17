@@ -34,6 +34,44 @@ float longest_word_width(const std::string& text, const ComputedStyle& style) {
     return widest;
 }
 
+struct WordWidthSummary {
+    float first{0.0f};
+    float last{0.0f};
+    float widest{0.0f};
+    bool starts_with_space{false};
+    bool ends_with_space{false};
+    bool one_word{false};
+};
+
+WordWidthSummary summarize_words(const std::string& text, const ComputedStyle& style) {
+    WordWidthSummary summary;
+    summary.starts_with_space = !text.empty() && std::isspace(static_cast<unsigned char>(text.front()));
+    summary.ends_with_space = !text.empty() && std::isspace(static_cast<unsigned char>(text.back()));
+    bool have_first = false;
+    std::size_t word_length = 0;
+    auto finish_word = [&] {
+        if (word_length == 0) return;
+        const float width = static_cast<float>(word_length) * char_width(style);
+        if (!have_first) {
+            summary.first = width;
+            have_first = true;
+        }
+        summary.last = width;
+        summary.widest = std::max(summary.widest, width);
+        word_length = 0;
+    };
+    for (unsigned char c : text) {
+        if (std::isspace(c)) finish_word();
+        else ++word_length;
+    }
+    finish_word();
+    const bool has_space = std::any_of(text.begin(), text.end(), [](unsigned char c) {
+        return std::isspace(c);
+    });
+    summary.one_word = have_first && !has_space;
+    return summary;
+}
+
 float scaled_border(float value, float scale) {
     return value * scale;
 }
@@ -503,6 +541,8 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     }
 
     float widest = 0.0f;
+    float pending_inline_edges = 0.0f;
+    float last_word_width = 0.0f;
     bool has_inline_text = false;
 
     // A float of a set width is read from its style, for `min_content_width`
@@ -524,22 +564,55 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     // Out-of-flow children contribute nothing to intrinsic sizes; an atomic
     // inline (inline-block or image) can wrap beside the next atomic inline,
     // so it raises the floor by `max`, not by `+` the way an unspaced inline
-    // run does.
+    // run does. An empty inline box has no text word of its own, but its
+    // horizontal edges join the adjacent word: a generated `::before` with
+    // `margin: 0 5px` before `host` adds 10px to that line's min-content width.
     for (const auto& child : box.children) {
         if (!child || child->style->is_out_of_flow()) continue;
         if (child->box_type == BoxType::TextNode) {
             has_inline_text = true;
-            widest = std::max(widest, longest_word_width(child->text, *child->style));
+            const WordWidthSummary words = summarize_words(child->text, *child->style);
+            if (words.first > 0.0f) {
+                if (words.starts_with_space) {
+                    widest = std::max(widest, pending_inline_edges);
+                    widest = std::max(widest, words.widest);
+                    last_word_width = words.ends_with_space ? 0.0f : words.last;
+                } else {
+                    widest = std::max(widest, pending_inline_edges + words.first);
+                    widest = std::max(widest, words.widest);
+                    last_word_width = words.one_word ? words.last + pending_inline_edges
+                                                     : (words.ends_with_space ? 0.0f : words.last);
+                }
+                pending_inline_edges = 0.0f;
+            }
         } else if (child->style->is_inline_block() || child->box_type == BoxType::ImageNode) {
             has_inline_text = true;
             const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
                                                              : min_content_width(*child, 0.0f);
             widest = std::max(widest, base + child->style->margin.left + child->style->margin.right);
+            pending_inline_edges = 0.0f;
+            last_word_width = 0.0f;
+        } else if (child->box_type == BoxType::InlineNode && child->children.empty() &&
+                   !(child->node && child->node->is_element() &&
+                     child->node->as_element()->tag_name() == "br")) {
+            has_inline_text = true;
+            const float margin = child->style->margin.left + child->style->margin.right;
+            const float inline_edges = min_content_width(*child, 0.0f) + margin;
+            if (last_word_width > 0.0f) {
+                last_word_width += inline_edges;
+                widest = std::max(widest, last_word_width);
+            } else {
+                pending_inline_edges += inline_edges;
+            }
         } else if (!child->style->is_block_level()) {
             has_inline_text = true;
             widest += min_content_width(*child, 0.0f);
+            pending_inline_edges = 0.0f;
+            last_word_width = 0.0f;
         }
     }
+
+    widest = std::max(widest, pending_inline_edges);
 
     if (!has_inline_text) {
         // A float is on the line box that is current when it comes (CSS 2.1

@@ -151,6 +151,15 @@ void Node::set_connected_state_subtree(bool connected) {
         pending.pop_back();
         if (node->m_is_connected == connected) continue;
         node->m_is_connected = connected;
+        // A style element that leaves the document loses its old sheet.
+        // A later insertion must not apply a CSSOM snapshot of that sheet.
+        if (!connected && node->is_element()) {
+            auto& element = static_cast<Element&>(*node);
+            if (element.tag_name() == "style") {
+                element.invalidate_sheet_identity();
+                if (auto doc = element.owner_document()) doc->forget_cssom_sheet(element);
+            }
+        }
 
         for (const auto& child : node->m_children) pending.push_back(child.get());
 
@@ -271,6 +280,17 @@ static void notify_subtree_connected(const std::shared_ptr<Node>& node, bool con
     for (const auto& element : subtree_elements(node)) notify(element);
 }
 
+// CSSOM edits belong to the sheet, not to its source text. A child-list
+// mutation creates a fresh sheet even if a later mutation restores the old
+// characters, so an old CSSOM snapshot must not survive that round trip.
+static void note_style_children_changed(Node& node) {
+    if (!node.is_element()) return;
+    auto& element = static_cast<Element&>(node);
+    if (element.tag_name() != "style" || element.sheet_children_suppressed()) return;
+    element.invalidate_sheet_identity();
+    if (auto doc = element.owner_document()) doc->forget_cssom_sheet(element);
+}
+
 void Node::append_child(std::shared_ptr<Node> child) {
     if (!child) return;
 
@@ -289,6 +309,7 @@ void Node::append_child(std::shared_ptr<Node> child) {
     adopt_child(*this, *child);
     child->set_parent(shared_from_this());
     m_children.push_back(child);
+    note_style_children_changed(*this);
     mark_needs_layout();
     bump_tree_version();
     keep_wrapper_rule(*this, *child);
@@ -331,6 +352,7 @@ void Node::insert_before(std::shared_ptr<Node> new_child, std::shared_ptr<Node> 
         static_cast<Document*>(this)->note_child_inserted(static_cast<std::size_t>(it - m_children.begin()));
     }
     m_children.insert(it, new_child);
+    note_style_children_changed(*this);
     mark_needs_layout();
     bump_tree_version();
     keep_wrapper_rule(*this, *new_child);
@@ -353,6 +375,7 @@ void Node::remove_child(std::shared_ptr<Node> child) {
             static_cast<Document*>(this)->note_child_removed(static_cast<std::size_t>(it - m_children.begin()));
         }
         m_children.erase(it);
+        note_style_children_changed(*this);
         mark_needs_layout();
         bump_tree_version();
 
@@ -370,6 +393,7 @@ std::vector<std::shared_ptr<Node>> Node::take_children() {
     if (m_type == NodeType::Document) static_cast<Document*>(this)->note_children_taken();
     if (removed.empty()) return removed;
     for (const auto& child : removed) child->set_parent(nullptr);
+    note_style_children_changed(*this);
     mark_needs_layout();
     bump_tree_version();
 
@@ -413,6 +437,19 @@ void Node::remove_event_listener(const std::string& type, const void* key, bool 
 }
 
 void Node::mark_needs_layout() {
+    // A character-data write inside <style> makes a fresh sheet, even when
+    // the new characters happen to equal the old ones. Source-string checks
+    // alone cannot distinguish that from an untouched CSSOM sheet.
+    if (is_text()) {
+        auto p = parent();
+        if (p && p->is_element()) {
+            auto& element = static_cast<Element&>(*p);
+            if (element.tag_name() == "style") {
+                element.invalidate_sheet_identity();
+                if (auto doc = element.owner_document()) doc->forget_cssom_sheet(element);
+            }
+        }
+    }
     m_needs_layout = true;
     auto curr = parent();
     while (curr) {

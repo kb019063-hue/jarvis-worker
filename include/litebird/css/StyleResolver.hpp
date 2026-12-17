@@ -729,6 +729,10 @@ struct ComputedStyle {
     std::string writing_mode{"horizontal-tb"};
     UnicodeBidi unicode_bidi{UnicodeBidi::Normal};
     WhiteSpace white_space{WhiteSpace::Normal};
+    // Break opportunities used by intrinsic sizing. The line breaker does
+    // not yet implement these properties (see finding 1164).
+    bool word_break_all{false};
+    bool overflow_wrap_anywhere{false};
     VerticalAlign vertical_align{VerticalAlign::Baseline};
     Visibility visibility{Visibility::Visible};
 

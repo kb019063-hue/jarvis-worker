@@ -2219,6 +2219,7 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 if (pseudo_name == "before") last_pseudo_element = 1;
                 else if (pseudo_name == "after") last_pseudo_element = 2;
                 else if (pseudo_name == "backdrop" && double_colon) last_pseudo_element = 3;
+                else if (pseudo_name == "first-letter") last_pseudo_element = 4;
             }
             if (pseudo_name == "host" || pseudo_name == "host-context") {
                 has_host = true;

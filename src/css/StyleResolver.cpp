@@ -2459,7 +2459,7 @@ bool StyleResolver::matches_selector_for_pseudo(const std::shared_ptr<Element>& 
     // `::before` in a non-subject position is not a selector for this element.
     if (!plain.parts.empty()) {
         auto& pcs = plain.parts.back().pseudo_classes;
-        const char* name = which == 1 ? "before" : which == 2 ? "after" : "backdrop";
+        const char* name = which == 1 ? "before" : which == 2 ? "after" : which == 4 ? "first-letter" : "backdrop";
         for (std::size_t i = pcs.size(); i > 0; --i) {
             if (pcs[i - 1].name == name) { pcs.erase(pcs.begin() + static_cast<long>(i - 1)); break; }
         }

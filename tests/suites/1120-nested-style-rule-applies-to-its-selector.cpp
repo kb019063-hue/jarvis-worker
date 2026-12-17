@@ -54,6 +54,21 @@ TEST(nested_style_rule_applies_to_its_selector) {
     // A declaration after a nested rule still applies to the parent.
     assert(computed(".p { width: 40px; .c { width: 10px } height: 40px }", "p", "height") == "40px");
 
+    // `&` is the parent's meaning wherever it stands. A type selector or `*`
+    // parent is not pasted in as text after another simple selector.
+    // `div { .p& }` is `div.p`: #p has the class, #c does not.
+    assert(computed("div { .p& { display: inline-block } }", "p", "display") == "inline-block");
+    assert(computed("div { .p& { display: inline-block } }", "c", "display") == "block");
+    // `div { && }` is `div` twice: every div, #c included, and no `divdiv`.
+    assert(computed("div { && { display: inline-block } }", "c", "display") == "inline-block");
+    assert(computed("div { && { display: inline-block } }", "p", "display") == "inline-block");
+    // `* { .p& }` is the element with class p, and no other element.
+    assert(computed("* { .p& { display: inline-block } }", "p", "display") == "inline-block");
+    assert(computed("* { .p& { display: inline-block } }", "c", "display") == "block");
+    // A class or id parent is pasted as itself, and `&` first is unchanged.
+    assert(computed(".p { div& { width: 23px } }", "p", "width") == "23px");
+    assert(computed("div { & .c { width: 24px } }", "c", "width") == "24px");
+
     // Whitespace and comments before a custom property are not a nested block:
     // `--x: { a: b }` is a declaration of the rule, not a nested rule. The
     // layout parser's brace bug is a separate task and is not checked here.

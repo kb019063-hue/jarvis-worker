@@ -1982,23 +1982,38 @@ std::string resolve_nested_selector_list(std::string_view parent, std::string_vi
     // so a parent that is one plain compound is written as itself. The nested
     // rule matches the same elements, and each `:is()` check it would cost on
     // every candidate element is saved.
-    std::string wrapped(css_trim_view(parent));
-    const bool plain = std::all_of(wrapped.begin(), wrapped.end(), [](char c) {
+    const std::string parent_text(css_trim_view(parent));
+    const bool plain = std::all_of(parent_text.begin(), parent_text.end(), [](char c) {
         return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == '#' || c == '*';
     });
-    if (!plain) wrapped = ":is(" + wrapped + ")";
+    // The parent is pasted as itself only where that is the same selector. A
+    // raw type name or `*` pasted after another simple selector runs into it
+    // (`.x&` with `div` is `.xdiv`), so there `&` is `:is(parent)`, which keeps
+    // the parent's meaning and specificity.
+    const std::string as_is = plain ? parent_text : ":is(" + parent_text + ")";
+    const std::string wrapped = ":is(" + parent_text + ")";
+    const bool class_or_id_first = plain && !parent_text.empty() && (parent_text[0] == '.' || parent_text[0] == '#');
     std::string out;
     for (std::string_view part : split_top_level(prelude, ',')) {
         const std::string child(css_trim_view(part));
         if (child.empty()) return {};
         std::string one;
         if (child.find('&') != std::string::npos) {
-            for (char c : child) {
-                if (c == '&') one += wrapped;
-                else one += c;
+            for (std::size_t i = 0; i < child.size(); ++i) {
+                const char c = child[i];
+                if (c != '&') {
+                    one += c;
+                    continue;
+                }
+                const char prev = i > 0 ? child[i - 1] : ' ';
+                const char next = i + 1 < child.size() ? child[i + 1] : ' ';
+                const bool at_compound_start = std::isspace(static_cast<unsigned char>(prev)) || prev == '>' || prev == '+' || prev == '~' || prev == ',' || prev == '(';
+                const bool name_follows = std::isalnum(static_cast<unsigned char>(next)) || next == '-' || next == '_';
+                const bool raw_ok = plain && !name_follows && (at_compound_start || class_or_id_first);
+                one += raw_ok ? as_is : wrapped;
             }
         } else {
-            one = wrapped + " " + child;
+            one = as_is + " " + child;
         }
         if (!out.empty()) out += ", ";
         out += one;

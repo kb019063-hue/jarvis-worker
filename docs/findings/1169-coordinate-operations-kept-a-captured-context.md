@@ -56,12 +56,26 @@ carried by a task row. The follow-up does so:
   make_function guard or general retained-realm behavior is changed. The weak
   registry keeps neither native contexts nor JS objects/documents alive.
 
-The unchanged original 17-question generator is now required to have zero
-LOST; a new 113-question generator checks saved/live-local methods, attached,
-windowless and removed HTML/offscreen contexts, removal during conversion,
-adoption ordering, error realms and authored exception identity. The broad
-retained-path task remains open for the unchanged `rect` control, measured
-separately without exempting any coordinate loss.
+Freshly rebuilt current main **`311889eed`** versus the merged follow-up
+**`c3c53528c`** gives ordinary 269 questions **156 mended, 0 LOST, 0 wrong**,
+the unchanged original 17 questions **7 mended, 0 LOST** (only two unchanged
+`measureText` faults), and the new 113 questions **89 mended, 0 LOST, 0 wrong**.
+These check saved/live-local methods, attached/windowless/removed HTML and
+offscreen contexts, removal during conversion, adoption ordering, error realms
+and authored exception identity. The broad retained-path task remains open for
+the unchanged three-question `rect` control (one baseline HTML difference),
+measured separately without exempting any coordinate loss. All six historical
+maps and seven actual PNG controls pass, including the unchanged native numeric
+band; 1066 engine suites + 114 cross-origin checks and all normal gates pass.
+The canonical post-push own ASan/UBSan suite passes (after the first compiler
+OOM was recovered by precompiling one object alone with identical flags).
+Exclusive seven-lane sanitizer fuzz has zero findings and 4/4 planted controls
+caught; strict 78 + 41 pages have zero pixel differences/errors. Isolated
+17-rotation main/copy/candidate costs are 0.158004747 / 0.168850385 /
+0.184086355 s for 160000 pairs (+16.507%, copy +6.864%) and 0.364179200 /
+0.370556167 / 0.375545287 s for 16000 strokes (+3.121%, copy +1.751%); 35140 KiB
+median RSS in all cells, checksums agree. The phase records commands, build
+recovery and control variation; this is no optimization or zero-overhead claim.
 
 ## Historical lifecycle losses in the first two heads
 

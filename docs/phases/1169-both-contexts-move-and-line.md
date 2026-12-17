@@ -244,12 +244,111 @@ and live-local functions, native path state, originating error prototypes,
 exception identity, adoption, removal in conversion and document navigation,
 beside its completed classic/module worker and earlier IDL/native controls.
 
-Current-main acceptance results are recorded below once the fresh build and
-checks finish; the earlier source's results are not silently reused.
+#### Fresh current-main acceptance
+
+Main is **`311889eed`**, source follow-up `41a593504`, merged/pushed as
+`c3c53528c`. Main was separately archived and rebuilt from scratch, saved as
+`build/1169/pm/litebird`; the candidate was then rebuilt against the merged
+current main. Commands:
+
+```
+make -j2 all
+make -j2 suite SUITE=tests/suites/1169-both-contexts-move-and-line.cpp
+PYTHONPATH=build/python python3 tests/canvas/check_1169.py \
+  --main build/1169/pm/litebird --candidate build/litebird
+```
+
+Both builds and the own suite pass. Fresh Chromium 158 comparisons:
+
+- Ordinary coordinates: **269 questions, 156 mended, zero LOST, zero wrong**;
+  all **92** native primitive numeric/state controls unchanged.
+- Original removed-frame control: **17 questions, 7 mended, zero LOST**.
+  All three questions from both returns now agree with Chromium/main. Only
+  the two saved-`measureText` baseline faults remain; they are not losses.
+- New lifetime page: **113 questions, 89 mended, zero LOST, zero wrong**.
+- Separate retained-`rect` control: **3 questions, unchanged, zero LOST**;
+  the one HTML baseline disagreement keeps the broader task open, not any
+  coordinate question exempt. Offscreen and the end sentinel agree.
+- Six historical maps (143/143/151/634/929/110 questions) unchanged with their
+  same 0/3/2/184/0/0 baseline disagreements. Seven actual PNGs each exactly
+  match Chromium in **480000/480000 pixels**. Own PNG **32000 mended, zero
+  LOST**, native 320×20 band unchanged; six historical PNGs unchanged.
+
+Fresh normal gates, sequential and successful:
+
+- **1066 engine suites + 114 cross-origin checks**, zero failures.
+- HTML 1973/1973; JavaScript 1154/1158 + 90/90; DOM 678/678 + 68/68;
+  URL 1188/1188; XML 1718/1718; zero crashes/timeouts.
+- WPT 9570/9824, 254 listed failures, zero unlisted.
+- Four 1500-tree lanes, zero corrected differences; 4000 XML differentials,
+  zero DIFFER, plus 3000 unchanged round trips.
+- Render 77/78 + 41/41, one recorded baseline failure; 45016/45016 canvas checks.
+
+No floor, expected baseline result, corpus exclusion or timeout was relaxed.
+`check_suites.py`, `check_docs.py --base origin/main`, `make check-numbers`,
+`check_pr.py claim 1169` and `git diff --check` pass. Main's AGENTS file was
+already over its byte budget after the merge. Only this task's long parent
+row title was shortened (all original facts remain in its task file), so the
+new row is offset and the PR does not grow the over-budget file. No other row
+or rule was shortened/deleted; the rules remain 39986/40000 bytes.
+
+#### Fresh sanitizer, exclusive fuzz and strict rendering
+
+After pushing `c3c53528c`, the canonical
+`make -j2 asan-suite SUITE=tests/suites/1169-both-contexts-move-and-line.cpp`
+passed, with no ASan/UBSan report (LSan disabled by the target). The first cold
+build attempt did not reach the test: the compiler was killed for memory while
+DomStyleBindings and DomHtmlBindings were compiled together. After that build
+exited, the one missing DomStyleBindings object was precompiled **alone** with
+unchanged Makefile ASAN_FLAGS; the exact canonical `-j2 asan-suite` command was
+rerun successfully. No sanitizer/optimization flag was lowered. No all-suite
+sanitizer run or `make deep` was attempted.
+
+With nothing else running, sequential seven-lane sanitizer fuzz passed:
+400 parser mutations; 400 pipeline runs; 1927 original XML + 600 mutations;
+2400 media; 5009 colour; Brotli 53 valid, 49 cap, 6 invalid + 2000 mutations;
+network 57 curated + 150 mutations, **4/4 planted faults caught**. Zero findings,
+crashes or sanitizer reports. Command (same ASAN_FLAGS as the canonical build):
+
+```
+ASAN_OPTIONS=detect_leaks=0 make -j1 BUILD_DIR=build-asan \
+  CXXFLAGS='-std=c++20 -O1 -g -fno-var-tracking -Wall -Wextra -Iinclude -MMD -MP -fsanitize=address,undefined -fno-omit-frame-pointer' fuzz
+make diff-render BEFORE=build/1169/pm/litebird AFTER=build/litebird
+make diff-render BEFORE=build/1169/pm/litebird AFTER=build/litebird \
+  DIFF_RENDER_ARGS='--suite tests/render/body-origin.json'
+```
+
+Strict current-main/candidate rendering: **78 + 41 pages, zero differences,
+zero errors, tolerance 0**, including the recorded browser disagreement.
+
+#### Fresh isolated costs
+
+After fuzz and rendering finished, with nothing else running, one warmup and
+17 measured rotations of current main, its byte-identical main-copy and the
+candidate, pinned to one core with `cost_1169.py`:
+
+| Work | Main median | Main-copy median | Candidate median | Candidate vs main |
+|---|---:|---:|---:|---:|
+| 160000 numeric move/line pairs, both interfaces | 0.158004747 s | 0.168850385 s | 0.184086355 s | +16.507% |
+| 16000 native closed-rectangle strokes, both interfaces | 0.364179200 s | 0.370556167 s | 0.375545287 s | +3.121% |
+
+Main-copy differs **+6.864% / +1.751%**, showing measurable control variation;
+this is not a zero-cost or optimization claim. Candidate-main absolute deltas
+are about 0.163 us/pair and 0.710 us/stroke. Median RSS **35140 KiB in all six
+cells**; checksums 160000 / 16000 agree. These fresh numbers supersede the
+original source's historical costs, rather than mixing the two builds.
+
+All planned local acceptance for the source follow-up is complete. The final
+head still needs its own green CI and the landing session's independent
+zero-loss trial/integration; none of the historical ledger requests is used
+to excuse a loss.
 
 ## Still open
 
 The canvas-interface parent remains open, including all other context/Path2D/
 worker members and supported-source gaps. Native path geometry, coordinate
-precision, other operations, state mirrors, save/restore/reset, and frame
-lifetime/retained-context faults remain unchanged. This is no wider path fix.
+precision, other operations, state mirrors and save/restore/reset remain
+unchanged. Only coordinate dispatch and its HTML drawing lifetime are repaired;
+generic retained-realm behavior (task 1111), other operations on disposed HTML
+contexts and context-lost events/restoration remain open. This is no wider
+path or general realm-lifetime fix.

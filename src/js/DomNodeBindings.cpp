@@ -448,6 +448,17 @@ void set_text_content(Node& node, const std::string& text) {
     Realm& realm = realm_for_node(node);
     NodeVector nodes;
     if (!text.empty()) nodes.push_back(text_node_for(realm, node, text));
+    // Replacing a <style>'s textContent with the same characters keeps its
+    // sheet in Chromium. Still perform the child replacement and notifications;
+    // suppress only the intermediate empty/filled sheet invalidations.
+    Element* style = node.is_element() ? &static_cast<Element&>(node) : nullptr;
+    const bool unchanged_style = style && style->tag_name() == "style" && node.text_content() == text;
+    struct SheetMutationGuard {
+        Element* element;
+        bool previous;
+        ~SheetMutationGuard() { if (element) element->suppress_sheet_children(previous); }
+    } guard{unchanged_style ? style : nullptr, unchanged_style && style->sheet_children_suppressed()};
+    if (guard.element) guard.element->suppress_sheet_children(true);
     replace_all_children(realm, node, nodes);
 }
 

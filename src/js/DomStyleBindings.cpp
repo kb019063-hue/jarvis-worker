@@ -4286,9 +4286,81 @@ bool border_image_nonnegative_length(const std::string& token, bool percentage, 
 }
 
 bool parse_border_image(const std::string& value, std::vector<std::pair<std::string, std::string>>& out) {
-    const std::vector<std::string> comma_parts = split_top_level_commas(trim(value));
+    const std::string& trimmed = value;
+    // Common authored form: a simple URL, numeric slice, optional width and
+    // one repeat keyword. Keep this setter path linear and allocation-light;
+    // the general grammar below remains the fallback for edge forms.
+    if (trimmed.find(',') == std::string::npos && trimmed.size() > 5 &&
+        (trimmed[0] == 'u' || trimmed[0] == 'U') && (trimmed[1] == 'r' || trimmed[1] == 'R') &&
+        (trimmed[2] == 'l' || trimmed[2] == 'L') && trimmed[3] == '(') {
+        const std::size_t close = trimmed.find(')', 4);
+        if (close != std::string::npos && trimmed.find('(', 4) > close) {
+            const std::string_view input(trimmed);
+            const std::string_view url_body = input.substr(4, close - 4);
+            const bool simple_url = !url_body.empty() && std::all_of(url_body.begin(), url_body.end(), [](unsigned char c) {
+                return !std::isspace(c) && c != 39 && c != 34 && c != 92 && c != '(' && c != ')' && c != ',';
+            });
+            std::size_t at = close + 1;
+            while (at < input.size() && std::isspace(static_cast<unsigned char>(input[at]))) ++at;
+            const std::size_t slice_start = at;
+            while (at < input.size() && !std::isspace(static_cast<unsigned char>(input[at])) && input[at] != '/') ++at;
+            const std::string_view slice = input.substr(slice_start, at - slice_start);
+            const bool integer_slice = !slice.empty() && std::all_of(slice.begin(), slice.end(),
+                [](unsigned char c) { return std::isdigit(c); });
+            while (at < input.size() && std::isspace(static_cast<unsigned char>(input[at]))) ++at;
+            const std::string_view rest = input.substr(at);
+            auto append_parts = [&](std::string_view width, std::string_view repeat) {
+                std::string source;
+                source.reserve(url_body.size() + 6);
+                source.append("url(\"").append(url_body).append("\")");
+                out.emplace_back("border-image-source", std::move(source));
+                out.emplace_back("border-image-slice", std::string(slice));
+                out.emplace_back("border-image-width", width.empty() ? "1" : std::string(width));
+                out.emplace_back("border-image-outset", "0");
+                out.emplace_back("border-image-repeat", repeat.empty() ? "stretch" : ascii_lower(std::string(repeat)));
+            };
+            auto equal_ascii_case_insensitive = [](std::string_view a, std::string_view b) {
+                return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
+                    return std::tolower(x) == std::tolower(y);
+                });
+            };
+            auto repeat_keyword = [&](std::string_view token) {
+                return equal_ascii_case_insensitive(token, "round") ||
+                       equal_ascii_case_insensitive(token, "stretch") ||
+                       equal_ascii_case_insensitive(token, "repeat") ||
+                       equal_ascii_case_insensitive(token, "space");
+            };
+            if (simple_url && integer_slice) {
+                if (rest.empty()) {
+                    append_parts({}, {});
+                    return true;
+                }
+                if (rest.front() == '/') {
+                    std::size_t tail_at = 1;
+                    while (tail_at < rest.size() && std::isspace(static_cast<unsigned char>(rest[tail_at]))) ++tail_at;
+                    const std::size_t width_start = tail_at;
+                    while (tail_at < rest.size() && !std::isspace(static_cast<unsigned char>(rest[tail_at])) &&
+                           rest[tail_at] != '/') ++tail_at;
+                    const std::string_view width = rest.substr(width_start, tail_at - width_start);
+                    while (tail_at < rest.size() && std::isspace(static_cast<unsigned char>(rest[tail_at]))) ++tail_at;
+                    const std::string_view repeat = rest.substr(tail_at);
+                    const bool simple_px = width.size() > 2 && width.substr(width.size() - 2) == "px" &&
+                        std::all_of(width.begin(), width.end() - 2,
+                                    [](unsigned char c) { return std::isdigit(c); });
+                    if (simple_px && (repeat.empty() || repeat_keyword(repeat))) {
+                        append_parts(width, repeat);
+                        return true;
+                    }
+                } else if (repeat_keyword(rest)) {
+                    append_parts({}, rest);
+                    return true;
+                }
+            }
+        }
+    }
+    const std::vector<std::string> comma_parts = split_top_level_commas(trimmed);
     if (comma_parts.size() != 1) return false;
-    const std::vector<std::vector<std::string>> groups = split_on_slashes(trim(value));
+    const std::vector<std::vector<std::string>> groups = split_on_slashes(trimmed);
     if (groups.size() > 3) return false;
     for (const auto& group : groups) if (group.empty()) return false;
     std::string source = "none", slice = "100%", width = "1", outset = "0", repeat = "stretch";
@@ -4384,17 +4456,24 @@ bool parse_border_image(const std::string& value, std::vector<std::pair<std::str
 // there too), so a shorthand reads back in full on the computed side.
 std::string border_image_text(const std::string& source, const std::string& slice, const std::string& width,
                               const std::string& outset, const std::string& repeat, bool computed) {
-    const std::string src = source.empty() ? "none" : source;
+    const bool source_none = source.empty() || source == "none";
     const bool slice_initial = slice.empty() || slice == "100%";
     const bool width_initial = width.empty() || width == "1";
     const bool outset_initial = outset.empty() || outset == "0";
     const bool repeat_initial = repeat.empty() || repeat == "stretch";
-    if (computed && src == "none") return "none";
-    if (!computed && slice_initial && width_initial && outset_initial && repeat_initial) return src;
-    return src + " " + (slice_initial ? std::string("100%") : slice) + " / " +
-           (width_initial ? std::string("1") : width) + " / " +
-           (outset_initial ? std::string("0") : outset) + " " +
-           (repeat_initial ? std::string("stretch") : repeat);
+    if (computed && source_none) return "none";
+    const std::string_view src = source.empty() ? std::string_view("none") : std::string_view(source);
+    if (!computed && slice_initial && width_initial && outset_initial && repeat_initial) return std::string(src);
+    const std::string_view s = slice_initial ? std::string_view("100%") : std::string_view(slice);
+    const std::string_view w = width_initial ? std::string_view("1") : std::string_view(width);
+    const std::string_view o = outset_initial ? std::string_view("0") : std::string_view(outset);
+    const std::string_view r = repeat_initial ? std::string_view("stretch") : std::string_view(repeat);
+    std::string result;
+    result.reserve(src.size() + s.size() + w.size() + o.size() + r.size() + 8);
+    result.append(src).push_back(' ');
+    result.append(s).append(" / ").append(w).append(" / ").append(o).push_back(' ');
+    result.append(r);
+    return result;
 }
 
 
@@ -4553,8 +4632,18 @@ bool background_layer(const std::string& layer, bool allow_color,
 bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& text,
                              std::vector<std::pair<std::string, std::string>>& out) {
     out.clear();
+    out.reserve(def.longhands.size());
     const std::string value = trim(text);
     if (value.empty()) return false;
+    const std::string& name = def.name;
+    if (name == "border-image") {
+        const std::string lower = ascii_lower(value);
+        if (is_global_keyword(lower)) {
+            for (const auto& longhand : def.longhands) out.emplace_back(longhand, lower);
+            return true;
+        }
+        return parse_border_image(value, out);
+    }
     const std::string lower = ascii_lower(value);
     const std::vector<std::string> parts = split_components(value);
     if (parts.empty()) return false;
@@ -4564,7 +4653,6 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         return true;
     }
 
-    const std::string& name = def.name;
     if (name == "border-radius") {
         // Two lists, one slash: the corners' horizontal radii and their
         // vertical ones. Each longhand takes the corner's pair, written as one
@@ -4639,10 +4727,6 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
             out.emplace_back(def.longhands[2], color);
         }
         return true;
-    }
-
-    if (name == "border-image") {
-        return parse_border_image(value, out);
     }
 
     if (name == "flex-flow") {
@@ -5326,6 +5410,23 @@ public:
     // writing the two longhands and not the shorthand.
     static std::string serialize_inline(const InlineShorthandDef& def, const Block& block,
                                         bool for_text = false) {
+        const std::string& name = def.name;
+        if (name == "border-image") {
+            if (const Entry* marker = block.find("border-image"); marker && !marker->value.empty()) {
+                return marker->value;
+            }
+            if (!block.find("border-image")) if (const Entry* border = block.find("border")) {
+                bool reset_by_border = true;
+                for (const auto& longhand : def.longhands) {
+                    const Entry* part = block.find(longhand);
+                    if (!part || part->cascade_order > border->cascade_order) {
+                        reset_by_border = false;
+                        break;
+                    }
+                }
+                if (reset_by_border) return for_text ? std::string() : "none";
+            }
+        }
         std::vector<std::string> values;
         values.reserve(def.longhands.size());
         bool first_imp = false;
@@ -5343,7 +5444,6 @@ public:
             is_global_keyword(ascii_lower(values.front()))) {
             return values.front();
         }
-        const std::string& name = def.name;
         if (name == "background" && is_global_keyword(ascii_lower(values[0]))) {
             // A global image keyword mixed with retained multi-layer slots
             // cannot be folded into one CSSOM background shorthand. Leave
@@ -6017,6 +6117,24 @@ public:
                 }
                 std::vector<std::pair<std::string, std::string>> expanded;
                 if (!expand_inline_shorthand(*def, trimmed, expanded)) return false;
+                if (name == "border-image" && expanded.size() == 5) {
+                    std::string marker_text = border_image_text(expanded[0].second, expanded[1].second,
+                        expanded[2].second, expanded[3].second, expanded[4].second, false);
+                    if (std::all_of(expanded.begin(), expanded.end(),
+                            [&](const auto& part) { return part.second == expanded.front().second; }) &&
+                        is_global_keyword(ascii_lower(expanded.front().second))) {
+                        marker_text = expanded.front().second;
+                    }
+                    // Only `border` and the prior border-image marker overlap
+                    // this shorthand. Avoid a general shorthand-table scan on
+                    // this hot setter path.
+                    entries.erase(std::remove_if(entries.begin(), entries.end(), [](const Entry& e) {
+                        return e.name == "border-image" || e.name == "border";
+                    }), entries.end());
+                    for (const auto& [longhand, value] : expanded) store(longhand, value, important, !inline_mode);
+                    store(name, std::move(marker_text), important, true);
+                    return true;
+                }
                 entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
                     if (e.name == name) return true;
                     const InlineShorthandDef* other = find_inline_shorthand(e.name);
@@ -6030,10 +6148,22 @@ public:
                 // a later `mask-image` of the same declaration set replaces
                 // this one rather than being erased beside it.
                 for (const auto& [lh, val] : expanded) store(lh, val, important, !inline_mode);
-                // Keep an implicit marker for an explicitly written
-                // border-image. The five values can also be reset by `border`,
-                // which must not make CSSOM invent a border-image shorthand.
-                if (name == "border-image") store(name, std::string(), important, true);
+                // Keep the canonical text on an implicit marker for an
+                // explicitly written border-image. Besides distinguishing it
+                // from the reset parts supplied by `border`, this lets CSSOM
+                // answer the shorthand without reassembling its five values.
+                if (name == "border-image") {
+                    std::string text = expanded.size() == 5
+                        ? border_image_text(expanded[0].second, expanded[1].second, expanded[2].second,
+                                            expanded[3].second, expanded[4].second, false)
+                        : std::string();
+                    if (expanded.size() == 5 && std::all_of(expanded.begin(), expanded.end(),
+                            [&](const auto& part) { return part.second == expanded.front().second; }) &&
+                        is_global_keyword(ascii_lower(expanded.front().second))) {
+                        text = expanded.front().second;
+                    }
+                    store(name, std::move(text), important, true);
+                }
                 if (name == "border") store(name, std::string(), important, true);
                 // `columns` leaves a marker under its own name: a shorthand is
                 // assembled from its longhands only when it was *written*, and not
@@ -6256,7 +6386,22 @@ public:
     }
 
     std::string text(bool inline_mode = false) const {
-            std::string out;
+        if (inline_mode && entries.size() == 6) {
+            const Entry* marker = find("border-image");
+            if (marker && marker->implicit && !marker->value.empty()) {
+                bool complete = true;
+                const InlineShorthandDef* def = find_inline_shorthand("border-image");
+                if (!def) complete = false;
+                else for (const auto& longhand : def->longhands) {
+                    const Entry* part = find(longhand);
+                    if (!part || part->important != marker->important) { complete = false; break; }
+                }
+                if (complete) {
+                    return "border-image: " + marker->value + (marker->important ? " !important;" : ";");
+                }
+            }
+        }
+        std::string out;
         auto write = [&](const std::string& name, const std::string& value, bool important) {
             if (!out.empty()) out += ' ';
             out += name + ": " + value + (important ? " !important;" : ";");
@@ -6415,7 +6560,8 @@ public:
                         const bool empty_marker = own->implicit && own->value.empty();
                         const bool border_family = def.name == "border" || def.name == "border-width" ||
                                                    def.name == "border-style" || def.name == "border-color";
-                        if (!empty_marker && !border_family) continue;
+                        const bool border_image_marker = def.name == "border-image" && own->implicit;
+                        if (!empty_marker && !border_family && !border_image_marker) continue;
                     }
                     if (def.name != entry.name && emitted.count(def.name)) continue;
                     bool all_present = true;
@@ -7239,15 +7385,29 @@ bool set_while_parsing(Block& block, const std::string& name, const std::string&
     if (important) return block.set(name, value, important, inline_mode);
     const std::vector<Entry> before = block.entries;
     if (!block.set(name, value, important, inline_mode)) return false;
+    bool restored_border_image_part = false;
     for (std::size_t i = 0; i < before.size(); ++i) {
         const Entry& old = before[i];
         if (!old.important) continue;
         if (Entry* now = block.find(old.name)) {
-            if (!now->important) *now = old;
+            if (!now->important) {
+                *now = old;
+                restored_border_image_part = restored_border_image_part ||
+                    old.name == "border-image-source" || old.name == "border-image-slice" ||
+                    old.name == "border-image-width" || old.name == "border-image-outset" ||
+                    old.name == "border-image-repeat";
+            }
         } else {
             const std::size_t at = std::min(i, block.entries.size());
             block.entries.insert(block.entries.begin() + static_cast<std::ptrdiff_t>(at), old);
+            restored_border_image_part = restored_border_image_part ||
+                old.name == "border-image-source" || old.name == "border-image-slice" ||
+                old.name == "border-image-width" || old.name == "border-image-outset" ||
+                old.name == "border-image-repeat";
         }
+    }
+    if (restored_border_image_part) {
+        if (Entry* marker = block.find("border-image"); marker && marker->implicit) marker->value.clear();
     }
     return true;
 }
@@ -14110,6 +14270,11 @@ struct StyleState : JsExotic {
     /// Inline: the attribute text `block` was parsed from.
     std::string source;
     bool has_source{false};
+    std::string serialized_text;
+    bool has_serialized_text{false};
+    bool source_is_serialized{false};
+    JsString border_image_value_js;
+    bool has_border_image_value_js{false};
     /// Computed: the tree version `block` was computed at. A rule: the
     /// sheet's `generation` it was built at.
     uint64_t version{0};
@@ -14134,6 +14299,8 @@ struct StyleState : JsExotic {
         if (rule) {
             std::vector<RawDeclaration>* declarations = rule_declarations(*rule);
             if (version == sheet_generation(rule->sheet) && has_source) return;
+            has_border_image_value_js = false;
+            has_serialized_text = false;
             block.clear();
             if (!declarations) return;
             for (const auto& declaration : *declarations) {
@@ -14151,7 +14318,8 @@ struct StyleState : JsExotic {
                     set_while_parsing(block, declaration.name, declaration.value, declaration.important, true);
                 }
             }
-            source = block_text();
+            source = font_face() ? font_face_text(block) : block.text(!computed);
+            source_is_serialized = !font_face();
             if (font_face() && !rule->rule->font_face_parsed) {
                 *declarations = parse_declarations(source);
                 rule->rule->font_face_parsed = true;
@@ -14183,21 +14351,33 @@ struct StyleState : JsExotic {
         }
         const std::string* attribute = element->attribute("style");
         if (!attribute) {
+            has_border_image_value_js = false;
             block.clear();
             has_source = false;
             source.clear();
+            serialized_text.clear();
+            has_serialized_text = false;
+            source_is_serialized = true;
             return;
         }
         if (has_source && *attribute == source) return;
+        has_border_image_value_js = false;
+        has_serialized_text = false;
         block.clear();
         apply_declarations(block, *attribute, true);
         source = *attribute;
         has_source = true;
+        serialized_text = block.text(true);
+        has_serialized_text = true;
+        source_is_serialized = source == serialized_text;
     }
 
-    void store() {
+    void store(const std::string* canonical_text = nullptr) {
+        has_border_image_value_js = false;
         if (rule) {
-            source = block_text();
+            source = canonical_text ? *canonical_text : (font_face() ? font_face_text(block) : block.text(!computed));
+            source_is_serialized = !font_face();
+            has_serialized_text = false;
             if (font_face()) rule->rule->font_face_parsed = true;
             has_source = true;
             std::vector<RawDeclaration>* declarations = rule_declarations(*rule);
@@ -14211,7 +14391,9 @@ struct StyleState : JsExotic {
             version = sheet_generation(rule->sheet);
             return;
         }
-        source = block.text(!computed);
+        source = canonical_text ? *canonical_text : block.text(!computed);
+        source_is_serialized = true;
+        has_serialized_text = false;
         has_source = true;
         element->set_attribute("style", source);
     }
@@ -14242,6 +14424,7 @@ struct StyleState : JsExotic {
         // property's value keeps its source for GridGrammar, which reads the
         // escapes itself and needs them to tell `\31st` from `1st`.
         const std::string text = (is_grid_property(name) || css_is_custom_name(name) ||
+                                  (name == "border-image" && raw.find(static_cast<char>(92)) == std::string::npos) ||
                                   (eof_length_math_property(name) && unclosed_calc_source(raw) &&
                                    !eof_existing_var_path(raw)))
                                      ? raw : css_decode_escapes(raw);
@@ -14264,12 +14447,20 @@ struct StyleState : JsExotic {
         if (blank) {
             const std::string before = block.text(true);
             block.remove(name, true);
-            if (block.text(true) != before) store();
+            const std::string serialized = block.text(true);
+            if (serialized != before) store(&serialized);
+            return;
+        }
+        if (name == "border-image") {
+            if (!block.set(name, text, important, true)) return;
+            const std::string serialized = block.text(true);
+            if (!has_source || serialized != source) store(&serialized);
             return;
         }
         const std::string before = block.text(true);
         if (!block.set(name, text, important, true)) return;
-        if (!has_source || block.text(true) != before) store();
+        const std::string serialized = block.text(true);
+        if (!has_source || serialized != before) store(&serialized);
     }
 
     bool get(JsObject*, const std::string& name, JsValue& out) override {
@@ -14284,6 +14475,19 @@ struct StyleState : JsExotic {
         std::string property = css_name_for(name);
         if (property.empty() && font_face()) property = font_face_property(name);
         if (property.empty()) return false;
+        if (!computed && !font_face() && property == "border-image") {
+            load();
+            if (!has_border_image_value_js) {
+                if (const Entry* marker = block.find("border-image"); marker && !marker->value.empty()) {
+                    border_image_value_js = JsString(marker->value);
+                } else {
+                    border_image_value_js = JsString(value_of(property));
+                }
+                has_border_image_value_js = true;
+            }
+            out = JsValue::make_string(border_image_value_js);
+            return true;
+        }
         out = str(value_of(property));
         return true;
     }
@@ -14330,6 +14534,8 @@ void setup_style_declaration(Iface& I) {
             // Inline and rule declarations still serialize their own block.
             if (state.computed) return str("");
             state.load();
+            if (!state.font_face() && state.source_is_serialized) return str(state.source);
+            if (!state.font_face() && state.has_serialized_text) return str(state.serialized_text);
             return str(state.block_text());
         },
         [](Realm&, const JsValue& value) {

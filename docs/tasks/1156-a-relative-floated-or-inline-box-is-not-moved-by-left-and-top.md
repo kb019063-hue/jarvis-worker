@@ -22,7 +22,18 @@ and the inline box at `x=0 y=240` in a host that is at y=240: the layout
 does not move either. The word beside the float stays at 40 in both, as the
 browser has it.
 
-**Still open:** both: the floated box and the inline box.
+**Done in Phase 1175** ([phase](../phases/1175-relative-float-and-inline-insets.md),
+[finding](../findings/1175-a-relative-box-keeps-its-flow-place.md)): the
+relative insets now move a floated box after it is placed and its band made
+(both of the engine's float branches), and the fragments of an inline box,
+after the line's alignment and bidi rewriting and before an inline-block takes
+its place from its fragment. The row's block case, the flow's place of either
+box, and every word beside them are as they were.
+
+**Still open:** nothing of this task's. The phase found two gaps beside it and
+did not touch them — a relatively positioned inline-block is not moved by its
+own insets, and an inline box's vertical padding and border do not reach its
+rectangle — with no row: the table is 79,894 bytes of its 80,000.
 
 ## Files
 
@@ -34,7 +45,7 @@ none.
 ## Described in
 
 `docs/phases/1156-an-absolutely-positioned-box-has-no-float.md`, "What is
-still open".
+still open", and `docs/phases/1175-relative-float-and-inline-insets.md`.
 
 ## Note
 

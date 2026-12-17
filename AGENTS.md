@@ -1014,7 +1014,7 @@ was when the last watch ended.
 | | | | |
 | ~~**An absolutely positioned box keeps its float**~~ **Done in Phase 1156** ([phase](docs/phases/1156-an-absolutely-positioned-box-has-no-float.md), [finding](docs/findings/1156-an-absolutely-positioned-box-kept-its-float.md)) ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
 | | | | |
-| **A `position: relative` floated or inline box is not moved by `left` and `top`** ([task](docs/tasks/1156-a-relative-floated-or-inline-box-is-not-moved-by-left-and-top.md)) | | | |
+| ~~**A `position: relative` floated or inline box is not moved by `left` and `top`**~~ **Done in Phase 1175** ([phase](docs/phases/1175-relative-float-and-inline-insets.md), [finding](docs/findings/1175-a-relative-box-keeps-its-flow-place.md)) ([task](docs/tasks/1156-a-relative-floated-or-inline-box-is-not-moved-by-left-and-top.md)) | | | |
 | | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |

@@ -14976,7 +14976,7 @@ void setup_group_rule_object(Iface& I, const char* interface_name) {
     });
     I.alias("rules", "cssRules");
     I.method("insertRule", 1, [](Realm& realm, Args args) {
-        require_args(args, 1, "insertRule");
+        require_args(args, 1, "CSSStyleSheet.insertRule");
         RuleState& state = this_state<RuleState>("CSSRule");
         if (!state.rule) return num(0);
         const std::string text = trim(to_str(args[0]));
@@ -15008,7 +15008,7 @@ void setup_group_rule_object(Iface& I, const char* interface_name) {
         return num(static_cast<double>(index));
     });
     I.method("deleteRule", 1, [](Realm& realm, Args args) {
-        require_args(args, 1, "deleteRule");
+        require_args(args, 1, "CSSStyleSheet.deleteRule");
         RuleState& state = this_state<RuleState>("CSSRule");
         if (!state.rule) return undefined();
         std::vector<SheetRulePtr>& rules = state.rule->children;

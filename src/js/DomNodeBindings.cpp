@@ -821,11 +821,18 @@ void define_parent_node(Iface& I, bool (*accepts)(const Node&)) {
         return undefined();
     });
     I.node_method(accepts, "querySelector", 1, [](Realm& r, Node& self, Args args) {
-        require_args(args, 1, "querySelector");
+        // The sentence names the interface the receiver actually is
+        // (`on 'Document'`, `on 'Element'`, `on 'DocumentFragment'` — a
+        // shadow root answers the fragment's, Chromium 158, #1178).
+        const char* iface = self.is_document() ? "Document"
+                            : self.is_document_fragment() ? "DocumentFragment" : "Element";
+        require_args(args, 1, (std::string(iface) + ".querySelector").c_str());
         return wrap(r, query_first(r, self, to_str(args[0])));
     });
     I.node_method(accepts, "querySelectorAll", 1, [](Realm& r, Node& self, Args args) {
-        require_args(args, 1, "querySelectorAll");
+        const char* iface = self.is_document() ? "Document"
+                            : self.is_document_fragment() ? "DocumentFragment" : "Element";
+        require_args(args, 1, (std::string(iface) + ".querySelectorAll").c_str());
         return make_static_list(r, query_all(r, self, to_str(args[0])));
     });
 }

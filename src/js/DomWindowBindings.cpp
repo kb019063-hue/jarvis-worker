@@ -1827,7 +1827,7 @@ void setup_window(Iface& I) {
 
     I.method("getComputedStyle", 1, [](Realm& r, Args args) {
         require_window(r);
-        require_args(args, 1, "getComputedStyle");
+        require_args(args, 1, "Window.getComputedStyle");
         Node* node = node_ptr(args[0]);
         if (!node || !node->is_element()) {
             js_throw_type_error("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
@@ -1850,7 +1850,7 @@ void setup_window(Iface& I) {
     });
     I.method("matchMedia", 1, [](Realm& r, Args args) {
         require_window(r);
-        require_args(args, 1, "matchMedia");
+        require_args(args, 1, "Window.matchMedia");
         auto state = std::make_shared<MediaQueryState>();
         state->media = to_str(args[0]);
         state->matches = evaluate_media_query(state->media);
@@ -1871,7 +1871,7 @@ void setup_window(Iface& I) {
     I.method("postMessage", 1, [](Realm& r, Args args) {
         Realm& target_wr = resolve_window_realm(r);
         Realm& sender_wr = caller_realm_or(r);
-        require_args(args, 1, "postMessage");
+        require_args(args, 1, "Window.postMessage");
         std::string target_origin_arg = "*";
         JsValue transfer = undefined();
         if (args.size() >= 2 && !args[1].is_undefined()) {
@@ -1937,7 +1937,7 @@ void setup_window(Iface& I) {
     });
     I.method("requestIdleCallback", 1, [](Realm& r, Args args) {
         require_window(r);
-        require_args(args, 1, "requestIdleCallback");
+        require_args(args, 1, "Window.requestIdleCallback");
         const JsValue callback = args[0];
         if (!callback.is_function()) js_throw_type_error("requestIdleCallback: the callback is not a function");
         Realm* realm = &r;
@@ -2204,7 +2204,7 @@ void setup_window(Iface& I) {
         return undefined();
     });
     I.method("btoa", 1, [](Realm& r, Args args) {
-        require_args(args, 1, "btoa");
+        require_args(args, 1, "Window.btoa");
         const std::u16string text = js_utf8_to_utf16(to_str(args[0]));
         std::string bytes;
         for (char16_t unit : text) {
@@ -2224,7 +2224,7 @@ void setup_window(Iface& I) {
         return str(out);
     });
     I.method("atob", 1, [](Realm& r, Args args) {
-        require_args(args, 1, "atob");
+        require_args(args, 1, "Window.atob");
         std::string text;
         for (char c : to_str(args[0])) {
             if (!is_ascii_space(c)) text += c;

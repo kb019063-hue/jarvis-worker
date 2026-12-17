@@ -392,23 +392,15 @@ the same time will both have changed them. So:
 
 ### The numbers are generated, not copied
 
-A pull request that moved a score or a corpus refreshes the published
-figures with `make metrics`: every live figure in `README.md` and
-`ROADMAP.md` carries a marker that names it, and is rewritten from
-`docs/metrics.json` and from the tree. `make check-numbers` fails when a
-marked figure disagrees. It never lowers a floor: a floor that would go down
-is a regression, and is reported instead. A number without a marker is
-history, and is left alone. The suite count is the landing session's
-(`make metrics-suites`). `XML_FLOOR` and the two ASan floors are a person's
-to correct, and `docs/metrics.json` says why.
+Score/corpus: `make metrics` rewrites marked `README.md`/`ROADMAP.md` figures
+from `docs/metrics.json` and the tree; `make check-numbers` verifies them and
+never lowers floors. Unmarked figures are history. Landing refreshes suite
+counts (`make metrics-suites`). People maintain `XML_FLOOR` and both ASan
+floors; see `docs/metrics.json`.
 
-A figure that is derived stays derived. `unit_suites` is in the ledger with a
-`"derived"` marker, not a number, because `tools/ci/check_numbers.py` counts it
-from the tree and lists it in `LANDING_SESSIONS`. It is tempting to replace
-that marker with the count you just measured -- it reads like a gap being
-filled -- but the number is stale the moment another pull request adds a suite,
-and the ledger is then claiming a measurement nobody made. Phase 884 did this
-and the tree had already moved from 855 to 874 by the time it landed.
+`unit_suites` stays marked `"derived"` in the ledger: `tools/ci/check_numbers.py`
+counts it from the tree and lists it in `LANDING_SESSIONS`. Never copy a count;
+suite additions make it stale.
 
 ## What "done" means
 

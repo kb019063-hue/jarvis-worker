@@ -85,11 +85,19 @@ def main():
     shutil.copy2(ROOT / 'tests/canvas/1169-coordinate-lifetime.js', page.with_suffix('.js'))
     run(['bash', 'tools/watch/try.sh', page], env=env)
     ref, before, after = (answers(page.with_suffix('.' + s).read_text()) for s in ['chrome', 'main', 'lot'])
-    assert len(ref) >= 83 and set(ref) == set(before) == set(after)
+    assert len(ref) == 113 and set(ref) == set(before) == set(after)
     lost = [k for k in ref if before[k] == ref[k] and after[k] != ref[k]]
     wrong = [k for k in ref if after[k] != ref[k]]
     assert not lost and not wrong, (lost, wrong)
     print(f'lifetime: {len(ref)} readings, {sum(before[k] != v and after[k] == v for k, v in ref.items())} mended, 0 LOST, 0 wrong', flush=True)
+    page = directory / 'retained-rect'
+    shutil.copy2(ROOT / 'tests/canvas/1169-path-coordinates.html', page.with_suffix('.html'))
+    shutil.copy2(ROOT / 'tests/canvas/1169-retained-rect-control.js', page.with_suffix('.js'))
+    run(['bash', 'tools/watch/try.sh', page], env=env)
+    ref, before, after = (answers(page.with_suffix('.' + s).read_text()) for s in ['chrome', 'main', 'lot'])
+    assert len(ref) == 3 and before == after
+    assert {k for k in ref if after[k] != ref[k]} == {'html saved rect path'}
+    print('retained rect control: 3 readings, unchanged, 0 LOST, 1 baseline wrong (broader task stays open)', flush=True)
     env['NODE_PATH'] = str(ROOT / 'build/reference/node_modules')
     env['LD_LIBRARY_PATH'] = str(ROOT / 'build/reference/lib/lib') + ':' + env.get('LD_LIBRARY_PATH', '')
     for source in ['1169-path-pixels', '1154-path-pixels', '1139-line-dash-pixels', '1127-measure-pixels', '1019-textmetrics', '1117-gradient-pixels', '1108-pattern-pixels']:

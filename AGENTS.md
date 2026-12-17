@@ -864,9 +864,9 @@ was when the last watch ended.
 | | | | |
 | **The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset** ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
 | | | | |
-| **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
+| **The canvas interfaces keep their members on the object** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |
-| **A removed frame's retained HTML canvas context keeps recording paths** ([task](docs/tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md)) | | | |
+| **A removed frame's HTML canvas still records paths** ([task](docs/tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md)) | | | |
 | | | | |
 | **A block canvas is placed beside its predecessor** ([task](docs/tasks/1117-a-block-canvas-is-placed-beside-its-predecessor.md)) | | | |
 | | | | |

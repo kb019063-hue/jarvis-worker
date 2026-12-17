@@ -1,5 +1,12 @@
 # Phase 1169: both contexts move and line
 
+**Revision history:** the verification through `f8cc3362` and first return
+below describes the original source `68fd1d6`. Junco rejected the docs-only
+head `e166a74b`. The current source follow-up is described under **Second
+return: repair the three lifecycle losses**; it requires zero losses, not a
+ledger waiver. Original timings/acceptance below are historical, not fresh
+measurements for that changed source.
+
 ## What was wrong
 
 HTML and offscreen 2D contexts had captured own `moveTo` and `lineTo`
@@ -194,6 +201,51 @@ ordinary-coordinate and removed-frame trial on the new head. **Final control
 classification and the watch-owned landing ledger row(s) are still Lander's,
 not supplied by this task record.** No symptom workaround, geometry change or
 unmeasured lifecycle repair is included.
+
+### Second return: repair the three lifecycle losses
+
+Junco's [return7795474377](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7795474377)
+rejects documentation as a substitute for a fix. Draft and `WIP:` were restored
+before source edits. Source commit `41a593504` repairs both mechanisms; current
+main `311889eed` was merged cleanly while the PR was returned.
+
+The two numeric operations have no need for a Realm or an interpreter. They
+are now shared native methods that remain callable after their originating
+frame ends. Their originating TypeError prototype is a **traced JS capture**,
+not an invisible lambda capture or a raw interpreter pointer. ToNumber's
+existing algorithm gains an overload selecting the prototype for only its own
+TypeErrors (symbol conversion, malformed/non-primitive conversion hooks).
+Authored getter/callback exceptions propagate unchanged. No global intrinsic
+or generic dead-realm guard is modified.
+
+HTML coordinate drawing has separate receiver-owned loss state: weak registry
+entries observe document disposal or navigation and mark contexts whose canvas
+belongs to that document **at disposal time**. This handles adoption before
+and after disposal without retaining a context, canvas or document. Offscreen
+contexts are not registered. A context created for an already-discarded HTML
+document starts lost; windowless documents do not. Both unrestricted-double
+arguments are converted before loss is checked, so conversion may itself
+remove/navigate the receiver's frame without drawing afterwards. Native path
+algorithms, float storage, other operations and the renderer are unchanged.
+
+The original 17-question generator stays unchanged; `check_1169.py` now
+requires **7 mended, zero LOST**, leaving only the two pre-existing saved
+`measureText` differences. The separate new
+`tests/canvas/1169-coordinate-lifetime.js` has **113 questions** for saved and
+live-local calls, attached/windowless/removed HTML and offscreen, removal in
+conversion, adoption order, originating error realms and authored exception
+identity. No missing end sentinel or lost line is accepted. A three-question
+`1169-retained-rect-control.js` records unchanged broader lifetime work:
+saved HTML `rect` still records a path where Chromium does not; offscreen
+agrees. That baseline fault is not an exemption for any coordinate question.
+
+The own suite additionally exercises GC after document disposal, both saved
+and live-local functions, native path state, originating error prototypes,
+exception identity, adoption, removal in conversion and document navigation,
+beside its completed classic/module worker and earlier IDL/native controls.
+
+Current-main acceptance results are recorded below once the fresh build and
+checks finish; the earlier source's results are not silently reused.
 
 ## Still open
 

@@ -1,9 +1,34 @@
-# A removed frame's retained HTML canvas context keeps recording paths
+# A removed frame's HTML canvas still records paths
 
-**Still open:** an HTML canvas context retained after its iframe is removed
-still changes its native path when reached by a live operation. Chromium 158
-stops recording the tested path; main already records it through saved own
-`moveTo` and `lineTo` closures. This is not the shut-down-realm operation guard
+**Still open beyond the coordinate slice:** an HTML canvas context retained
+after its iframe is removed still changes its native path through the
+unchanged saved `rect` operation. `tests/canvas/1169-retained-rect-control.js`
+measures `html saved rect path`: Chromium 158 false, main true; offscreen true
+on both, with an end sentinel. Phase 1169 does not alter `rect` or other legacy
+path operations. The original move/line lifecycle losses below are historical:
+the source follow-up repairs them rather than asking this row to carry them.
+
+## Coordinate repair after the second return
+
+Junco rejected the docs-only alternative in comment
+[7795474377](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7795474377).
+The follow-up separates numeric-operation lifetime from HTML drawing lifetime:
+saved coordinate methods continue validating and converting after their
+function's interpreter ends, while weak HTML-context state is marked lost at
+its current document's disposal/navigation. Adoption before disposal preserves
+that state; adoption afterwards does not revive it. Offscreen contexts do not
+participate in document loss. Both coordinates are converted before loss is
+consulted, including removal inside `valueOf`.
+
+The original 17 questions are retained and must have **zero LOST**, with no
+landing-rule exception; all 113 expanded lifetime questions must match the
+browser. Other retained-object/operation faults, including task 1111, are not
+claimed fixed. The remaining `rect` control above keeps this broader task open.
+
+## Historical fault
+
+Chromium 158 stopped recording the tested path; main recorded it through saved
+own `moveTo` and `lineTo` closures. This is not the shut-down-realm operation guard
 of [task 1111](1111-a-removed-frames-document-loses-its-accessors.md): that guard
 prevents a saved shared operation from running at all. Here a live operation
 runs against retained native drawing state.
@@ -29,7 +54,8 @@ with operations main already has and show its wrong retained-path recording.
 They are controls, not additional losses. The new live-local coordinate
 operations act on the real receiver and expose that retained native state;
 the saved shared HTML operations now stop at the dead-realm guard instead.
-No coordinate-specific liveness test or guard bypass was added.
+The first two heads added no receiver drawing-lifetime handling; the source
+follow-up above now repairs that defect for move/line rather than waiving it.
 
 Lander independently reproduced all 17 lines on main `ad47f922` and exact
 head `f8cc3362` on 17 December 2026 at 03:04 UTC: **7 mended, 3 LOST**.
@@ -66,6 +92,6 @@ HTML contexts before/after iframe removal and navigation, without changing
 OffscreenCanvas's independent lifetime. Preserve attached-frame drawing,
 conversion order, cross-realm receivers and GC safety. Run all 17 control
 questions, the ordinary 269-question coordinate page, and native pixel controls.
-Only Lander can classify the exact head under the rule of 14 December and
-write its landing-rule ledger row in the watch's own PR; this task does not
-claim that decision has been made.
+The coordinate repair asks for a new zero-loss trial, not classification
+under the rule of 14 December. This task is neither permission to preserve a
+coordinate loss nor a claim that the whole retained-context problem is fixed.

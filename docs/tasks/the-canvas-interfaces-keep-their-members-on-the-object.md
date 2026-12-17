@@ -89,15 +89,18 @@ actual receiver, and converts two required unrestricted-double coordinates in
 order. Native precision/geometry/rendering and the standalone bridge are
 unchanged. The own269-reading page mends156 with zero LOST and zero remaining
 wrong;92 primitive numeric/state controls are unchanged. A separate17-reading
-removed-frame control mends7 and loses3: two saved offscreen dead-operation
-cases and one live-local retained-HTML-drawing case. Main controls demonstrate
-both mechanisms. After Lander's first exact-head return (17 December 03:04),
-Finding1169 explicitly maps the two guard losses to existing task1111; the
-separate [retained-HTML-path task](1169-a-removed-frames-html-canvas-keeps-recording-paths.md)
-and its Open tasks row record the third loss with both saved-own main controls.
-These are open-task records, not landing exemptions: Lander must still
-classify/record the cases in his landing ledger and try the new head before
-landing. The broader task and other operations remain open.
+removed-frame control originally mended7 and lost3. Lander returned it, and
+Junco rejected the docs-only response. The source follow-up instead requires
+zero losses: numeric operations remain callable after their function realm
+ends, while receiver-owned HTML coordinate drawing state is lost at its current
+document's disposal/navigation. Conversions still run before the loss check;
+OffscreenCanvas is independent, and a traced error prototype preserves the
+originating TypeError realm. A new113-question lifetime page and unchanged
+17-question control measure the repair without any row waiver. The separate
+[retained-HTML-path task](1169-a-removed-frames-html-canvas-keeps-recording-paths.md)
+remains open for other operations (`rect` control unchanged); task1111's
+generic retained-object faults are not claimed fixed. The broader task and
+other operations remain open.
 
 **Still open:** all other context/canvas/Path2D/worker/broadcast/shared-worker
 interface members, unsupported pattern source kinds (including video/loaded SVG image),

@@ -34,7 +34,36 @@ main at its first shared-operation assertion and green with this source. The
 phase records full normal, pixel, cost and focused sanitizer acceptance as it
 completes, with exact commands and measured trees.
 
-## Still open — explicit lifecycle losses
+## Source follow-up after the second return
+
+Junco's [return7795474377](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7795474377)
+rejects the documentation-only head: the three losses must be repaired, not
+carried by a task row. The follow-up does so:
+
+- Shared numeric operations are realm-independent native methods: they retain
+  no raw Realm/interpreter pointer and remain callable after frame disposal.
+  A traced captured TypeError prototype preserves their originating error realm
+  even after GC. A ToNumber overload selects that prototype for engine-created
+  conversion errors, without catching/replacing an authored exception or
+  changing the conversion algorithm. Existing callers keep the original API.
+- HTML coordinate drawing uses weak receiver-owned loss state notified at
+  document disposal/navigation. The current canvas owner document is checked
+  then, so adoption before disposal preserves drawing and adoption afterwards
+  cannot revive it. OffscreenCanvas is independent. Loss is consulted **after**
+  both IDL conversions, so even a removed HTML context still checks branding,
+  arity and conversions and propagates authored exceptions correctly.
+- No native geometry/float/raster routine, other path operation, broad
+  make_function guard or general retained-realm behavior is changed. The weak
+  registry keeps neither native contexts nor JS objects/documents alive.
+
+The unchanged original 17-question generator is now required to have zero
+LOST; a new 113-question generator checks saved/live-local methods, attached,
+windowless and removed HTML/offscreen contexts, removal during conversion,
+adoption ordering, error realms and authored exception identity. The broad
+retained-path task remains open for the unchanged `rect` control, measured
+separately without exempting any coordinate loss.
+
+## Historical lifecycle losses in the first two heads
 
 The separate removed-frame page has **17 readings, 7 mended, 3 LOST**. Two
 are saved offscreen coordinate operations stopping at the existing shared
@@ -60,11 +89,10 @@ The full comparison and return are comments
 and [7793541177](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793541177).
 The follow-up is documentation only: no production or test bytes changed.
 
-Lander must still classify these controls independently and write any required
-landing ledger entries in the watch's own PR before accepting the new head.
-The new task row is a record of open work, not an exemption; neither the
-return nor previous Phase 1139/1154 decisions grant permission for this head.
-No guard workaround or native-state change hides the cases.
+That docs-only request was rejected by the second return. These historical
+task destinations do not waive any of the three losses: the source follow-up
+above must instead pass a fresh zero-loss trial. Previous Phase 1139/1154
+decisions grant no permission for a loss in this head.
 Native precision/geometry/raster, other coordinate operations and Path2D's
 separate bindings, save/restore/reset and the broader interface task remain
 open and unchanged.

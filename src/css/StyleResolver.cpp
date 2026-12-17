@@ -6442,13 +6442,44 @@ std::string StyleResolver::resolve_var_functions(
         }
         result.append(value, pos, var_pos - pos);
         const std::size_t content_start = var_pos + 4;
-        const std::size_t content_end = closes_at[var_pos + 3];
+        std::size_t content_end = closes_at[var_pos + 3];
+        // A `<declaration-value>` holds no top-level `!` (CSS Syntax 3 §5.4.6),
+        // so a var-function whose name or fallback carries one is invalid:
+        // `#t { width: var(--u, 3px !important` declares nothing, and the
+        // layout must not read `--u` out of it.
+        {
+            char quote_in_var = '\0';
+            for (std::size_t i = content_start; i < (content_end == kNotClosed ? value.size() : content_end); ++i) {
+                const char d = value[i];
+                if (quote_in_var) {
+                    if (d == '\\' && i + 1 < value.size()) ++i;
+                    else if (d == quote_in_var) quote_in_var = '\0';
+                    continue;
+                }
+                if (d == '\'' || d == '"') { quote_in_var = d; continue; }
+                if (d == '!') return std::string();
+            }
+        }
         if (content_end == kNotClosed) {
-            // Never closed: the text stays, and a var( inside it may still
-            // be a complete one.
-            result.append("var(");
-            pos = content_start;
-            continue;
+            // The end of the input closes it (CSS Syntax 3 §4.3.9): the name
+            // and the fallback after a comma are read as written, so
+            // `margin-left: var(--n` with no `--n` is invalid at computed-value
+            // time (0px, Chromium 158's answer) and `var(--n, 5px` is 5px.
+            // What a sheet leaves in it is no part of the value, though: a `}`
+            // that nothing opens, or a `;`, ends the declaration, and a
+            // var-function holding one is invalid (`#t { width: var(--u, 3px }`
+            // declares nothing, as Chromium 158 has it).
+            int braces = 0;
+            for (std::size_t i = content_start; i < value.size(); ++i) {
+                if (value[i] == '{') ++braces;
+                else if (value[i] == '}') {
+                    if (braces == 0) return std::string();
+                    --braces;
+                } else if (value[i] == ';') {
+                    return std::string();
+                }
+            }
+            content_end = value.size();
         }
 
         // The name ends at the first comma that is not inside parentheses;
@@ -6482,7 +6513,8 @@ std::string StyleResolver::resolve_var_functions(
         } else if (invalid) {
             *invalid = true;
         }
-        pos = content_end + 1;
+        // One past the close -- or the end, when the input closed it.
+        pos = content_end + 1 <= value.size() ? content_end + 1 : value.size();
     }
     return result;
 }

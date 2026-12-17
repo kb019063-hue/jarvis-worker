@@ -3034,7 +3034,7 @@ void setup_selection(Iface& I) {
 } // namespace
 
 JsValue selection_object(Realm& realm) {
-    if (!realm.window.is_object()) return null();
+    if (!realm.window.is_object() || !realm.document || !browsing_realm_of(*realm.document)) return null();
     return cached(realm.window, "selection", [&]() { return realm.make("Selection", std::make_shared<SelectionState>()); });
 }
 

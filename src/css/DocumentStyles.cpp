@@ -820,13 +820,17 @@ StyleResolver DocumentStyles::build_resolver(
         if (tag == "style") {
             if (el.has_attribute("disabled")) return true;
             if (!is_css_type_attr(el.get_attribute("type"))) return true;
-            std::string wrapped_media;
-            if (!media_matches_or_needs_wrapper(el.get_attribute("media"), wrapped_media)) return true;
-
             std::string css_text = el.text_content();
+            const auto* cssom = doc.cssom_sheet(el, css_text);
+            if (cssom && cssom->disabled) return true;
+            const std::string media = cssom && cssom->media_attribute == el.get_attribute("media")
+                ? cssom->media : el.get_attribute("media");
+            std::string wrapped_media;
+            if (!media_matches_or_needs_wrapper(media, wrapped_media)) return true;
             std::unordered_set<std::string> visited;
             const SheetOrigin origin{base_ctx.base_url, base_ctx.document_url, doc_policy, /*is_external=*/false};
             std::vector<SheetChunk> chunks;
+            if (cssom && cssom->serialize) css_text = cssom->serialize();
             collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
                                origin, doc.character_set(), cache, visited, 0, chunks);
             add_chunks(chunks, wrapped_media);

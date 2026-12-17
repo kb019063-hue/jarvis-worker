@@ -686,11 +686,13 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
+| **An open `dialog` is one pixel taller than the browser** ([task](docs/tasks/1070-an-open-dialog-is-one-pixel-taller-than-the-browser.md)) | | | |
+| | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
 | | | | |
-| **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | [phase 1179](docs/phases/1179-an-import-is-a-stylesheet-the-page-can-read.md) | an `@import` is a sheet since Phase 1179 and reaches `getComputedStyle`; mended 35, LOST 0 |
+| **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | [phase 1179](docs/phases/1179-an-import-is-a-stylesheet-the-page-can-read.md) | mended 35, LOST 0 |
 | | | | |
 | **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | | |
 | | | | |
@@ -721,7 +723,7 @@ was when the last watch ended.
 | | | | |
 | **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | Phase 1065: a `transition` of many layers, the five longhands recomposed into the shorthand, computed times in seconds and easings canonical, the grammar per CSS Transitions 1 §2; 1,549 graded browser answers, nothing lost | | |
 | | | | |
-| **The `font` shorthand sets six longhands where both references set nineteen** — it sets all nineteen, and resets the longhands it does not spell, since Phase 1032 ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
+| ~~**The `font` shorthand sets six longhands where both references set nineteen**~~ **Done in Phase 1173** — all nineteen, handed out in the browser's order, the twelve it does not spell reset since Phase 1032 ([phase](docs/phases/1173-the-font-shorthand-hands-its-nineteen-out-in-the-browsers-order.md), [finding](docs/findings/1173-the-order-was-the-engine-s-own.md)) ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
@@ -944,7 +946,7 @@ was when the last watch ended.
 | | | | |
 | **A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text** ([task](docs/tasks/990-a-generated-boxs-used-size-is-not-answered-for-counter-content.md)) | | | |
 | | | | |
-| **A block box that holds inline content takes no `min-height`, `max-height` or `box-sizing: border-box` height** ([task](docs/tasks/990-a-block-box-of-inline-content-takes-no-min-or-max-height.md)) | | | |
+| ~~**A block box that holds inline content takes no `min-height`, `max-height` or `box-sizing: border-box` height**~~ **Done in Phase 1171** ([phase](docs/phases/1171-a-block-box-of-inline-content-takes-no-min-or-max-height.md), [finding](docs/findings/1171-a-block-box-of-inline-content-takes-no-min-or-max-height.md)) ([task](docs/tasks/990-a-block-box-of-inline-content-takes-no-min-or-max-height.md)) | | | |
 | | | | |
 | **A grid container lays its raw text out at `line-height: normal`** ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
 | | | | |
@@ -980,7 +982,7 @@ was when the last watch ended.
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
-| **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) **CFF/OTTO outlines reach the glyph pipeline (Phase 995)** ([phase](docs/phases/995-cff-otto-webfonts.md), [finding](docs/findings/995-cff-sources-were-never-loaded.md)); **CID-keyed CFF outlines reach the glyph pipeline (Phase 1042)** ([phase](docs/phases/1042-cid-cff-webfonts.md), [finding](docs/findings/1042-cid-sources-were-never-loaded.md)); **CFF2-variable outlines reach the glyph pipeline (Phase 1097)** ([phase](docs/phases/1097-cff2-webfonts.md), [finding](docs/findings/1097-cff2-sources-were-never-loaded.md)); CFF2 instancing and metadata presentation remain open | | | |
+| **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
@@ -1006,7 +1008,7 @@ was when the last watch ended.
 | | | | |
 | **A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty** ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
 | | | | |
-| **A sheet that a script changes is not laid out again** ([task](docs/tasks/1140-a-sheet-that-a-script-changes-is-not-laid-out-again.md)) | | | |
+| ~~**A sheet that a script changes is not laid out again**~~ **Done in Phase 1143** ([phase](docs/phases/1143-cssom-layout-invalidation.md), [finding](docs/findings/1143-cssom-layout-invalidation.md)) ([task](docs/tasks/1140-a-sheet-that-a-script-changes-is-not-laid-out-again.md)) | | | |
 | | | | |
 | ~~**Fifteen pseudo-classes the script matcher does not know**~~ **Done in Phase 1141** ([phase](docs/phases/1141-fifteen-pseudo-classes-in-selectors-and-cascade.md), [finding](docs/findings/1141-fifteen-pseudo-classes-were-absent-from-the-script-matcher.md)) ([task](docs/tasks/1140-fifteen-pseudo-classes-the-script-matcher-does-not-know.md)) | | | |
 | | | | |

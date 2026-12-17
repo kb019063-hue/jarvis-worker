@@ -1790,8 +1790,15 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             font-weight: 700;
             margin: 10px 0;
         }
+        /* HTML's Rendering section gives `p` `margin-block: 1em`, resolved
+           against the element's own font size: 16px at the default text size,
+           and 10px inside a `font-size:10px` block, which is what Chromium
+           answers. The old fixed `8px` was half the default, and because a
+           paragraph's top margin collapses up through `body` and `html` it put
+           every box on a page that begins with a paragraph 8px too high
+           (Phase 1070). */
         p {
-            margin: 8px 0;
+            margin: 1em 0;
         }
         /* HTML §Rendering: a list has the margins of a block and its indent is
            its padding, so `<ul><li>` is indented as a browser draws it, not two
@@ -4981,6 +4988,80 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 }
             }
         }
+    } else if (prop == "column-count") {
+        // CSS Multi-column 1 §6. `auto` leaves the count to the width, which the
+        // engine does not do.
+        if (val == "auto") {
+            style.column_count = 0;
+        } else {
+            char* end = nullptr;
+            const long n = std::strtol(val.c_str(), &end, 10);
+            if (end && *end == '\0' && n > 0) style.column_count = static_cast<int>(n);
+        }
+    } else if (prop == "columns") {
+        // CSS Multi-column 1 §7: `<count> || <width>`, in either order, either
+        // omissible. It is a shorthand, so what it does not name is reset to
+        // `auto` -- `column-count:2; columns:20px` is one column wide, not two
+        // (Phase 1070; the landing session's `cols reset auto` and
+        // `cols width only`). A value that is neither is a dropped
+        // declaration and changes nothing.
+        std::string token;
+        int count = 0;
+        float width = 0.0f;
+        bool counted = false, measured = false, bad = false, all_auto = false;
+        auto take = [&]() {
+            if (token.empty()) return;
+            if (token == "auto") {
+                // `columns: auto` is both halves at once, and the shorthand
+                // resets what it does not name: `column-count:2; columns:auto`
+                // is an ordinary block again (the landing session's
+                // `cols reset auto`).
+                if (!counted && !measured && !all_auto) all_auto = true;
+                else bad = true;
+                token.clear();
+                return;
+            }
+            char* end = nullptr;
+            const long n = std::strtol(token.c_str(), &end, 10);
+            if (end && *end == '\0') {
+                if (n > 0 && !counted) { count = static_cast<int>(n); counted = true; }
+                else bad = true;
+            } else if (!measured && token.size() > 2 &&
+                       (token.compare(token.size() - 2, 2, "px") == 0)) {
+                // Only px: a length the engine can resolve without a font or a
+                // containing block. `strtof` stops at the unit, so the number
+                // is the prefix before it.
+                std::string number = token.substr(0, token.size() - 2);
+                char* num_end = nullptr;
+                width = std::strtof(number.c_str(), &num_end);
+                if (num_end && *num_end == '\0' && width > 0.0f) measured = true;
+                else width = 0.0f;
+            }
+            token.clear();
+        };
+        for (char c : val) {
+            if (c == ' ' || c == '\t') take(); else token.push_back(c);
+        }
+        take();
+        if (!bad && (counted || measured || all_auto)) {
+            style.column_count = counted ? count : 0;
+            style.column_width = measured ? width : 0.0f;
+        }
+    } else if (prop == "column-width") {
+        // A width alone makes a multicol container just as a count does: the
+        // browser uses it to choose the count, and the container is one either
+        // way (`cols width only`).
+        if (val == "auto") {
+            style.column_width = 0.0f;
+        } else {
+            std::string number = val;
+            if (number.size() > 2 && number.compare(number.size() - 2, 2, "px") == 0) {
+                number.resize(number.size() - 2);
+                char* end = nullptr;
+                const float w = std::strtof(number.c_str(), &end);
+                if (end && *end == '\0' && w > 0.0f) style.column_width = w;
+            }
+        }
     } else if (prop == "grid-template-columns") {
         parse_grid_template(val, style.grid_template_columns, style.grid_col_track_defs,
                             style.grid_auto_fit_columns, style.grid_auto_fit_def);
@@ -5404,6 +5485,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         std::string tok;
         while (mss >> tok) tokens.push_back(tok);
         style.margin = parse_box_edges(val, &style.margin_percent);
+        // The shorthand resets every side it names, and it names all four. The
+        // `auto` flags are the margin's `auto` state, not a separate property,
+        // so a later `margin:0` has to clear them: without this the user-agent
+        // dialog's `margin:auto` outlived `style="margin:0"` and kept the box
+        // centred (Phase 1070, the open dialog at Chromium's x=0).
+        style.margin_top_auto = style.margin_right_auto = false;
+        style.margin_bottom_auto = style.margin_left_auto = false;
         if (tokens.size() == 1 && tokens[0] == "auto") {
             style.margin_top_auto = style.margin_right_auto = style.margin_bottom_auto = style.margin_left_auto = true;
         } else if (tokens.size() == 2) {
@@ -5441,18 +5529,26 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (side == "margin-bottom") { is_auto = &style.margin_bottom_auto; pixels = &style.margin.bottom; percent = &style.margin_percent.bottom; calc_static = &style.calc_parts.margin.bottom; }
         else { is_auto = &style.margin_left_auto; pixels = &style.margin.left; percent = &style.margin_percent.left; calc_static = &style.calc_parts.margin.left; }
 
+        // A longhand is the whole answer for its side: a stated value clears an
+        // `auto` the user-agent sheet left there, and `auto` clears a stated
+        // one. Without the first half, `style="margin-left:0"` on the dialog
+        // kept the sheet's `margin:auto` and the box stayed centred (Phase
+        // 1070).
         if (val == "auto") {
             *is_auto = true;
-        } else if (deferred) {
-            *percent = deferred_percent;   // the share is layout's
-            *pixels = 0.0f;
-            *calc_static = deferred_pixels;
-        } else if (is_percentage_value(val)) {
-            *percent = parse_length(val, 0.0f);   // resolved by layout
-            *pixels = 0.0f;
         } else {
-            *pixels = parse_length(val, 0.0f);
-            *percent = kNoPercent;
+            *is_auto = false;
+            if (deferred) {
+                *percent = deferred_percent;   // the share is layout's
+                *pixels = 0.0f;
+                *calc_static = deferred_pixels;
+            } else if (is_percentage_value(val)) {
+                *percent = parse_length(val, 0.0f);   // resolved by layout
+                *pixels = 0.0f;
+            } else {
+                *pixels = parse_length(val, 0.0f);
+                *percent = kNoPercent;
+            }
         }
     } else if (prop == "padding") {
         style.padding = parse_box_edges(val, &style.padding_percent);
@@ -7430,8 +7526,19 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
 
     std::vector<const Declaration*> normal_author;
     std::vector<const Declaration*> important_author;
+    // Parallel to the two above: whether that declaration came from the
+    // user-agent sheet. `matched` is already in origination order, and it is
+    // the UA tier (0) that carries the sheet's defaults (Phase 1070).
+    std::vector<bool> normal_author_from_ua;
+    std::vector<bool> important_author_from_ua;
     for (const auto& m : matched) {
-        (m.decl->important ? important_author : normal_author).push_back(m.decl);
+        if (m.decl->important) {
+            important_author.push_back(m.decl);
+            important_author_from_ua.push_back(m.tier == 0);
+        } else {
+            normal_author.push_back(m.decl);
+            normal_author_from_ua.push_back(m.tier == 0);
+        }
     }
 
     // 3. Inline style attribute
@@ -7492,6 +7599,30 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     cascade_order.insert(cascade_order.end(), normal_inline.begin(), normal_inline.end());
     cascade_order.insert(cascade_order.end(), important_author.begin(), important_author.end());
     cascade_order.insert(cascade_order.end(), important_inline.begin(), important_inline.end());
+
+    // Whether the top margin the cascade will leave on the element is the
+    // user-agent sheet's own default or a page's declaration. The last
+    // declaration standing for the top margin wins, exactly as it does when
+    // the block is replayed below; a shorthand that names the top edge counts
+    // as naming it, and `revert` puts the sheet's value back, so it reads as
+    // the sheet's again. The quirks-mode paragraph rule asks this instead of
+    // scanning the `style` attribute, which missed a stylesheet, a space
+    // before the colon, uppercase, and a nested child (Phase 1070).
+    style.margin_top_from_user_agent = [&]() {
+        bool from_ua = false;
+        auto note = [&](const Declaration* declaration, bool user_agent) {
+            const std::string& property = declaration->property;
+            if (property == "margin-top" || property == "margin-block-start" ||
+                property == "margin-block" || property == "margin") {
+                from_ua = user_agent;
+            }
+        };
+        for (size_t i = 0; i < normal_author.size(); ++i) note(normal_author[i], normal_author_from_ua[i]);
+        for (const auto* declaration : normal_inline) note(declaration, false);
+        for (size_t i = 0; i < important_author.size(); ++i) note(important_author[i], important_author_from_ua[i]);
+        for (const auto* declaration : important_inline) note(declaration, false);
+        return from_ua;
+    }();
 
     // Whether an author ever mentioned `direction` or `unicode-bidi`. The `dir`
     // attribute hint below applies only when none did, so `direction: inherit`
@@ -7612,6 +7743,14 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                                        property.ends_with("-width");
         apply_longhand(style, mapped, found == ua_values.end()
             ? std::string(hint_border_width ? "3px" : "initial") : found->second);
+        // `revert` answer a property with the user-agent sheet's value, so the
+        // top margin it puts back *is* the sheet's own default again, and the
+        // quirks-mode paragraph rule must ignore it (Phase 1070; the landing
+        // session's `inline revert` and `sheet ignored override`).
+        if (property == "margin-top" || property == "margin" || property == "margin-block" ||
+            property == "margin-block-start") {
+            style.margin_top_from_user_agent = found != ua_values.end();
+        }
     };
     auto is_revert = [](const std::string& keyword) {
         return keyword == "revert" || keyword == "revert-layer";

@@ -721,7 +721,7 @@ was when the last watch ended.
 | | | | |
 | **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | Phase 1065: a `transition` of many layers, the five longhands recomposed into the shorthand, computed times in seconds and easings canonical, the grammar per CSS Transitions 1 §2; 1,549 graded browser answers, nothing lost | | |
 | | | | |
-| **The `font` shorthand sets six longhands where both references set nineteen** — it sets all nineteen, and resets the longhands it does not spell, since Phase 1032 ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
+| ~~**The `font` shorthand sets six longhands where both references set nineteen**~~ **Done in Phase 1173** — all nineteen, handed out in the browser's order, the twelve it does not spell reset since Phase 1032 ([phase](docs/phases/1173-the-font-shorthand-hands-its-nineteen-out-in-the-browsers-order.md), [finding](docs/findings/1173-the-order-was-the-engine-s-own.md)) ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |

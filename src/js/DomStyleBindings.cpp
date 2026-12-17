@@ -656,8 +656,10 @@ struct PropertyRule {
 // longhand the shorthand covers but does not write takes its reset value
 // (Phase 1032, finding 1032). The seven are kept in the order the two
 // references serialize `font-variant` in — ligatures, alternates, caps,
-// numeric, east-asian, position, emoji — which is also the order the
-// expanded cssText lists them in when both references list them.
+// numeric, east-asian, position, emoji — which is `font-variant`'s own
+// order; `font` hands the same nineteen out in another order (Phase 1173,
+// `font_longhands()` below), so the array `take_apart` builds for `font` is
+// picked apart by name rather than sliced.
 // -----------------------------------------------------------------------
 
 const std::vector<std::string>& font_variant_longhands() {
@@ -668,19 +670,36 @@ const std::vector<std::string>& font_variant_longhands() {
     return s_list;
 }
 
+// The nineteen, in the order the two references hand them out (Phase 1173):
+// `style[i]` after a `font` shorthand, and the order an expanded cssText
+// lists them in. It is not `font_variant_longhands()`' order with the six
+// reset longhands after it: the browser puts `font-size-adjust`,
+// `font-language-override`, `font-kerning`, `font-optical-sizing`,
+// `font-feature-settings` and `font-variation-settings` between
+// `font-variant-alternates` and `font-variant-position`, so the list is
+// written out whole. take_apart, and the two serializers that index it by
+// position, keep to this order.
 const std::vector<std::string>& font_longhands() {
-    static const std::vector<std::string> s_list = [] {
-        std::vector<std::string> list = {"font-style"};
-        const auto& variant = font_variant_longhands();
-        list.insert(list.end(), variant.begin(), variant.end());
-        for (const char* name : {"font-weight", "font-stretch", "font-size", "line-height",
-                                 "font-family", "font-feature-settings", "font-kerning",
-                                 "font-language-override", "font-optical-sizing",
-                                 "font-size-adjust", "font-variation-settings"}) {
-            list.push_back(name);
-        }
-        return list;
-    }();
+    static const std::vector<std::string> s_list = {
+        "font-style",
+        "font-variant-caps",
+        "font-variant-ligatures",
+        "font-variant-numeric",
+        "font-variant-east-asian",
+        "font-variant-alternates",
+        "font-size-adjust",
+        "font-language-override",
+        "font-kerning",
+        "font-optical-sizing",
+        "font-feature-settings",
+        "font-variation-settings",
+        "font-variant-position",
+        "font-variant-emoji",
+        "font-weight",
+        "font-stretch",
+        "font-size",
+        "line-height",
+        "font-family"};
     return s_list;
 }
 
@@ -4683,19 +4702,26 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
             families += named;
         }
         family = std::move(families);
+        // The nineteen in `font_longhands()`' order (Phase 1173): `variant` is
+        // in `font_variant_longhands()`' order, so it is picked apart by name.
         out.emplace_back("font-style", style);
-        for (std::size_t i = 0; i < variant.size(); ++i) {
-            out.emplace_back(font_variant_longhands()[i], variant[i]);
+        out.emplace_back("font-variant-caps", variant[2]);
+        out.emplace_back("font-variant-ligatures", variant[0]);
+        out.emplace_back("font-variant-numeric", variant[3]);
+        out.emplace_back("font-variant-east-asian", variant[4]);
+        out.emplace_back("font-variant-alternates", variant[1]);
+        for (const char* hidden : {"font-size-adjust", "font-language-override", "font-kerning",
+                                   "font-optical-sizing", "font-feature-settings",
+                                   "font-variation-settings"}) {
+            out.emplace_back(hidden, font_reset_of(hidden));
         }
+        out.emplace_back("font-variant-position", variant[5]);
+        out.emplace_back("font-variant-emoji", variant[6]);
         out.emplace_back("font-weight", weight);
         out.emplace_back("font-stretch", stretch);
         out.emplace_back("font-size", norm_size);
         out.emplace_back("line-height", norm_line);
         out.emplace_back("font-family", family);
-        for (const char* hidden : {"font-feature-settings", "font-kerning", "font-language-override",
-                                   "font-optical-sizing", "font-size-adjust", "font-variation-settings"}) {
-            out.emplace_back(hidden, font_reset_of(hidden));
-        }
         return true;
     }
 
@@ -5234,7 +5260,12 @@ public:
                     return marker->value;
                 }
             }
-            const std::vector<std::string> variant(values.begin() + 1, values.begin() + 8);
+            // The nineteen are in `font_longhands()`' order (Phase 1173), and
+            // `font_variant_text` takes the seven in `font_variant_longhands()`
+            // order: ligatures, alternates, caps, numeric, east-asian,
+            // position, emoji.
+            const std::vector<std::string> variant = {values[2], values[5], values[1],
+                                                      values[3], values[4], values[12], values[13]};
             const std::string variant_text = font_variant_text(variant);
             if (variant_text.empty()) return std::string();
             // The variant slot of the shorthand takes `normal` or `small-caps`
@@ -5245,15 +5276,15 @@ public:
             // The six longhands the shorthand cannot spell out are written
             // back only at their reset values; at any other value the block
             // cannot be one `font` and is left expanded.
-            for (std::size_t i = 13; i <= 18; ++i) {
+            for (std::size_t i = 6; i <= 11; ++i) {
                 if (values[i] != font_reset_of(font_longhands()[i])) return std::string();
             }
-            for (std::size_t i : {std::size_t(0), std::size_t(8), std::size_t(9), std::size_t(10),
-                                  std::size_t(11), std::size_t(12)}) {
+            for (std::size_t i : {std::size_t(0), std::size_t(14), std::size_t(15), std::size_t(16),
+                                  std::size_t(17), std::size_t(18)}) {
                 if (values[i].empty()) return std::string();
             }
-            return font_text(values[0], variant_text, values[8], values[9], values[10],
-                             values[11], values[12]);
+            return font_text(values[0], variant_text, values[14], values[15], values[16],
+                             values[17], values[18]);
         }
         if (name == "list-style") {
             if (values[0] == "outside" && values[1] == "none" && values[2] == "disc") return "disc";
@@ -8738,21 +8769,23 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         return font_variant_text(v);
     }
     if (name == "font") {
-        const std::vector<std::string> variant(v.begin() + 1, v.begin() + 8);
+        // `font_longhands()`' order (Phase 1173); `font_variant_text` takes
+        // the seven in `font_variant_longhands()` order.
+        const std::vector<std::string> variant = {v[2], v[5], v[1], v[3], v[4], v[12], v[13]};
         const std::string variant_text = font_variant_text(variant);
         if (variant_text.empty()) return std::string();
         if (variant_text != "normal" && variant_text != "small-caps") return std::string();
-        for (std::size_t i = 13; i < v.size() && i <= 18; ++i) {
+        for (std::size_t i = 6; i < v.size() && i <= 11; ++i) {
             if (v[i] != font_reset_of(font_longhands()[i])) return std::string();
         }
         std::string out;
         if (v[0] != "normal") out += v[0] + " ";
         if (variant_text != "normal") out += variant_text + " ";
-        if (v[8] != "400" && v[8] != "normal") out += v[8] + " ";
-        if (v[9] != "normal" && v[9] != "100%") out += v[9] + " ";
-        out += v[10];
-        if (v[11] != "normal") out += " / " + v[11];
-        return out + " " + v[12];
+        if (v[14] != "400" && v[14] != "normal") out += v[14] + " ";
+        if (v[15] != "normal" && v[15] != "100%") out += v[15] + " ";
+        out += v[16];
+        if (v[17] != "normal") out += " / " + v[17];
+        return out + " " + v[18];
     }
     std::string out;
     for (const auto& part : v) {

@@ -977,7 +977,7 @@ was when the last watch ended.
 | | | | |
 | **The rest of the host cascade: `:host-context(…)` matches no host and `:host:has(…)` styles the host where this engine matches nothing, and `&:host` in the tree's sheet drops the rule** (the inheritance and the `:host`-compound reach are Phase 1053: [phase](docs/phases/1053-the-rest-of-the-host-cascade.md), [finding](docs/findings/1053-the-walk-crossed-past-the-host-and-never-asked-the-argument.md)) ([task](docs/tasks/1018-the-rest-of-the-host-cascade.md)) | | | |
 | | | | |
-| ~~**An image takes no margin, and a percentage in its width is dropped**~~ **Done in Phase 1006** ([phase](docs/phases/1006-an-image-takes-a-margin-a-share-and-its-intrinsic-size.md), [finding](docs/findings/1006-a-replaced-element-was-sized-once-and-never-again.md)) ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
+| **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |

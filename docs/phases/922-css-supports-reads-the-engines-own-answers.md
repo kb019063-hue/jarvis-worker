@@ -775,3 +775,16 @@ earlier head mended and `main` does not. Suite 922 now pins the wiring and the
 reading of a condition's text, and no longer pins those value grammars: the
 parts that pinned them went with the parser they were measured on, and they
 come back with the mends, one part per mend.
+
+## 16. Merged with `main` `311889ee`, 17 December
+
+`main` moved from `97d3ec4` to `311889ee` (1,066 suites, 23 more than this
+branch had measured) and the merge is clean: this head is `main`'s parser,
+this phase's wiring, and `main`'s new work, with no conflicting line.
+
+The table's row for the task this phase found (`The @supports property list is
+kept by hand`) is not in "Open tasks" on this head: `AGENTS.md` is 80,447 bytes
+on `311889ee`, over the 80,000 it may weigh, and `check_docs.py` fails a pull
+request that grows it — the landing session's trimming is what makes room for
+a row, and the task's file stays in `docs/tasks/` either way. It goes back in
+the table when there is room for it.

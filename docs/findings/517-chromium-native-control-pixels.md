@@ -526,3 +526,74 @@ The script builds temporary sources and executables under `build/`, checks
 source anchors and glyph IDs, prints the FreeType version, point control, and
 strict mask wins and losses. Production source and references are unchanged;
 full-RGBA H3 equality remains unmet.
+
+## Synthetic straight and curved outlines; a sidebearing control
+
+A generated TrueType font separates five axis-aligned rectangles, five
+parallelograms and five shapes with one quadratic edge. Each uses the 15
+label codepoints from the existing matrix, but these are synthetic shapes,
+not the H3 font's glyphs. The fixtures use 1024 units/em and varied x offsets;
+all hmtx left sidebearings initially equal the glyph xMin so that loading an
+outline does not add an unrelated horizontal translation. Baseline is
+`ad47f9223765881270d841791dc9f93623071af3`, with FreeType 2.13.2.
+
+For each group the table sums exact **individual mask** byte differences
+against FreeType. Parentheses are differences of at least four levels; none
+of the numbers are page pixels. The 64-sample and quantized controls are
+experiments from #1148/#1162, not proposed renderer changes.
+
+| Size | Variant | Axis | Diagonal | Quadratic |
+|---|---|---:|---:|---:|
+| 13 | baseline | 97 (39) | 92 (39) | 97 (33) |
+| 13 | 64 samples | 90 (0) | 86 (0) | 93 (0) |
+| 13 | 64 + point quantization | 64 (0) | 72 (0) | 82 (0) |
+| 13 | 64 + finer curves | 90 (0) | 86 (0) | 106 (33) |
+| 16 | baseline | 95 (50) | 94 (46) | 103 (41) |
+| 16 | 64 samples | 78 (0) | 89 (0) | 84 (0) |
+| 16 | 64 + point quantization | 78 (0) | 89 (0) | 84 (0) |
+| 16 | 64 + finer curves | 78 (0) | 89 (0) | 123 (59) |
+
+This shows exact residuals even for axis-aligned geometry: changing quadratic
+flattening cannot by itself explain this synthetic residual. At 13px the
+quantized 64-sample variant also **loses** 17 axis, 15 diagonal and 16 curved
+bytes that its unquantized 64-sample comparator got exactly right (while
+mending 43, 29 and 27 respectively). At 16px these outline points already
+fall on the 1/64px grid, so quantization changes no mask. Neither aggregate
+improvement nor an error below four levels is accepted as equality.
+
+The fixture exposed a distinct confounder. A second font changes **only** the
+horizontal left-sidebearing of the `U` rectangle by +128 font units, leaving
+its outline and advance untouched. At 16px FreeType translates all explicit
+outline points by exactly +128/64 = **2px**; the actual engine's glyph dump is
+byte-for-byte unchanged including bearing. With the same embedded font bytes,
+HeadlessChrome 131.0.6778.0 and FreeType 2.13.2 match **180/180** isolated
+masks for *each* of the aligned and altered fonts, across the previous
+15 × 3 × 4 size/phase matrix. The `U` altered case matches at all 12
+size/phase combinations. A CDP companion span reports the custom fixture font
+and one fallback glyph for text not in the fixture; the tested matrix glyphs
+are present in the embedded font. The control is evidence of a real
+FreeType/Chromium-versus-engine difference on this synthetic hmtx input,
+not evidence that this accounts for the H3 font's mismatch. No production fix
+or broader font validity claim is made. An initial fixture with zero hmtx
+bearings inadvertently introduced the same translation; those confounded
+numbers were discarded before the table above was recorded.
+
+Reproduce the masks and the hmtx perturbation:
+
+```sh
+make -j2 all
+python3 -m pip install --target build/python-deps fonttools freetype-py Pillow
+PYTHONPATH=build/python-deps python3 tools/real_pages/holdout-01/glyph_geometry_analysis.py
+# After installing pinned Chromium 131 as in the earlier matrix recipe:
+H=tools/real_pages/holdout-01; R=build/holdout
+for font in glyph-geometry-fixture glyph-geometry-lsb; do
+  NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+    node "$H/glyph_matrix_reference.cjs" "build/$font.ttf" "build/$font.png"
+  PYTHONPATH=build/python-deps python3 "$H/glyph_matrix_compare.py" "build/$font.ttf" "build/$font.png"
+done
+```
+
+Fonttools 4.69.1 produced SHA-256 `eed6b358b33793e905155ab85f737b87b0be334bb95c38e6a9b01bbe62aa8f2b`
+for the aligned font and `d20cdadf5820e716f4877aba38bfd25c5484a2e523a10acce40e79df82a0c060`
+for the altered one. The script prints the full per-group rows and mended/lost
+counts. Strict H3 full-RGBA equality remains the final target and is unmet.

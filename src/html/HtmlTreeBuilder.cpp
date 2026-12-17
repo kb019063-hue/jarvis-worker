@@ -342,6 +342,7 @@ std::shared_ptr<Node> HtmlTreeBuilder::parse_fragment_in(std::string_view html,
                                                          bool inside_form) {
     m_fragment_case = true;
     m_fragment_document = std::make_shared<Document>();
+    m_fragment_document->set_windowless(true);
     m_document = m_fragment_document;
 
     m_context_element = std::move(context_element);
@@ -811,9 +812,11 @@ std::shared_ptr<Element> HtmlTreeBuilder::create_element_for_token(const HtmlTok
     }
     if (ns == ElementNamespace::HTML && token.name == "template") {
         auto contents = std::make_shared<Node>(NodeType::DocumentFragment);
+        if (m_document) contents->set_owner_document(m_document->template_document());
         m_template_of_contents[contents.get()] = element;
         element->set_template_contents(std::move(contents));
     }
+    element->init_media_attributes();
     return element;
 }
 
@@ -1430,7 +1433,7 @@ std::shared_ptr<Element> find_first_selectedcontent(const Element& select) {
 std::shared_ptr<Node> clone_node_tree(const Node& source, const std::shared_ptr<Document>& into) {
     std::vector<std::pair<const Node*, std::shared_ptr<Node>>> pending;
 
-    auto copy_one = [&](const Node& src) -> std::shared_ptr<Node> {
+    auto copy_one = [&](const Node& src, const std::shared_ptr<Document>& target_doc) -> std::shared_ptr<Node> {
         std::shared_ptr<Node> copy;
         switch (src.type()) {
             case NodeType::Element: {
@@ -1442,6 +1445,7 @@ std::shared_ptr<Node> clone_node_tree(const Node& source, const std::shared_ptr<
                 // The attributes carry their own namespaces (Phase 51), so
                 // copying the list is the whole of it.
                 element->m_attributes = from.m_attributes;
+                element->init_media_attributes();
                 if (!from.is_value().empty()) element->set_is_value(from.is_value());
                 if (const FormControlState* state = from.form_state()) {
                     FormControlState& made = element->ensure_form_state();
@@ -1451,7 +1455,7 @@ std::shared_ptr<Node> clone_node_tree(const Node& source, const std::shared_ptr<
                 }
                 if (from.template_contents()) {
                     auto contents = std::make_shared<Node>(NodeType::DocumentFragment);
-                    if (into) contents->set_owner_document(into);
+                    if (target_doc) contents->set_owner_document(target_doc->template_document());
                     element->set_template_contents(contents);
                     pending.push_back({from.template_contents().get(), contents});
                 }
@@ -1483,19 +1487,21 @@ std::shared_ptr<Node> clone_node_tree(const Node& source, const std::shared_ptr<
             case NodeType::Document:
                 return nullptr;
         }
-        if (copy && into) copy->set_owner_document(into);
+        if (copy && target_doc) copy->set_owner_document(target_doc);
         return copy;
     };
 
-    std::shared_ptr<Node> root = copy_one(source);
+    std::shared_ptr<Node> root = copy_one(source, into);
     if (!root) return nullptr;
     if (!source.children().empty()) pending.push_back({&source, root});
 
     while (!pending.empty()) {
         auto [src, dst] = pending.back();
         pending.pop_back();
+        auto child_doc = dst->owner_document();
+        if (!child_doc) child_doc = into;
         for (const auto& child : src->children()) {
-            auto child_copy = copy_one(*child);
+            auto child_copy = copy_one(*child, child_doc);
             if (!child_copy) continue;
             dst->append_child(child_copy);
             if (!child->children().empty()) pending.push_back({child.get(), child_copy});

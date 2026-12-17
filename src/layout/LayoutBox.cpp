@@ -1,5 +1,6 @@
 #include "litebird/layout/LayoutBox.hpp"
 #include "litebird/common/StackLimit.hpp"
+#include "litebird/dom/Document.hpp"
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/render/FontRenderer.hpp"
 #include "litebird/text/Bidi.hpp"
@@ -189,11 +190,14 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     struct WrapKey {
         UnicodeBidi bidi;
         Direction dir;
-        bool operator==(const WrapKey& o) const { return bidi == o.bidi && dir == o.dir; }
+        const LayoutBox* owner{nullptr};
+        bool operator==(const WrapKey& o) const {
+            return bidi == o.bidi && dir == o.dir && owner == o.owner;
+        }
     };
     std::vector<WrapKey> open_wraps;
-    const bool para_wraps = para_style.unicode_bidi != UnicodeBidi::Normal &&
-                            para_style.unicode_bidi != UnicodeBidi::Plaintext;
+    const bool para_wraps = para_style.unicode_bidi == UnicodeBidi::BidiOverride ||
+                            para_style.unicode_bidi == UnicodeBidi::IsolateOverride;
     int page_isolate_depth = 0;
     int page_embed_depth = 0;
     std::vector<int> saved_isolate_depths;
@@ -272,9 +276,11 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     };
 
     if (para_wraps) {
-        open_wrap(WrapKey{para_style.unicode_bidi, para_style.direction}, 0);
+        open_wrap(WrapKey{para_style.unicode_bidi, para_style.direction, nullptr}, 0);
     }
 
+    std::vector<const LayoutBox*> inline_ancestors;
+    std::vector<WrapKey> target_wraps;
     for (std::size_t f = 0; f < line.fragments.size(); ++f) {
         const InlineFragment& fragment = line.fragments[f];
         if (fragment.is_text) {
@@ -290,22 +296,56 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         // nothing because the group key is the fragments' own style.
         if (decoded[f].codepoints.empty()) continue;
         const ComputedStyle& fs = fragment.style ? *fragment.style : para_style;
-        // A `Normal` fragment, and a `plaintext` fragment of a `plaintext`
-        // block, ride whatever is open: the first belongs to the element
-        // whose wrap that is, the second is answered by the paragraph level.
-        const bool rides =
-            fs.unicode_bidi == UnicodeBidi::Normal ||
-            (fs.unicode_bidi == UnicodeBidi::Plaintext &&
-             para_style.unicode_bidi == UnicodeBidi::Plaintext);
-        if (rides) {
-            while (open_wraps.size() > (para_wraps ? 1u : 0u)) close_wrap(f);
-        } else {
-            const WrapKey key{fs.unicode_bidi, fs.direction};
-            const std::size_t para_depth = para_wraps ? 1u : 0u;
-            while (open_wraps.size() > para_depth && !(open_wraps.back() == key)) {
-                close_wrap(f);
+        target_wraps.clear();
+        if (fragment.box) {
+            inline_ancestors.clear();
+            const LayoutBox* cur = (fragment.box->box_type == BoxType::InlineNode)
+                                       ? fragment.box.get()
+                                       : fragment.box->parent.lock().get();
+            while (cur && cur->box_type == BoxType::InlineNode) {
+                inline_ancestors.push_back(cur);
+                cur = cur->parent.lock().get();
             }
-            if (open_wraps.empty() || !(open_wraps.back() == key)) open_wrap(key, f);
+            for (std::size_t i = inline_ancestors.size(); i-- > 0;) {
+                const LayoutBox* owner = inline_ancestors[i];
+                const ComputedStyle& is = *owner->style;
+                if (is.unicode_bidi == UnicodeBidi::Normal) continue;
+                // An ancestor override seeds `unicode-bidi: bidi-override` onto
+                // descendants without creating a second override control.
+                if (is.unicode_bidi == UnicodeBidi::BidiOverride) {
+                    const bool prev_is_same_override =
+                        !target_wraps.empty()
+                            ? ((target_wraps.back().bidi == UnicodeBidi::BidiOverride ||
+                                target_wraps.back().bidi == UnicodeBidi::IsolateOverride) &&
+                               target_wraps.back().dir == is.direction)
+                            : (para_wraps && para_style.direction == is.direction);
+                    if (prev_is_same_override) continue;
+                }
+                target_wraps.push_back(WrapKey{is.unicode_bidi, is.direction, owner});
+            }
+        } else {
+            const bool same_as_para_override =
+                para_wraps && fs.unicode_bidi == para_style.unicode_bidi &&
+                fs.direction == para_style.direction;
+            const bool rides_plaintext =
+                fs.unicode_bidi == UnicodeBidi::Plaintext &&
+                para_style.unicode_bidi == UnicodeBidi::Plaintext;
+            if (fs.unicode_bidi != UnicodeBidi::Normal && !same_as_para_override &&
+                !rides_plaintext) {
+                target_wraps.push_back(WrapKey{fs.unicode_bidi, fs.direction, nullptr});
+            }
+        }
+        const std::size_t para_depth = para_wraps ? 1u : 0u;
+        std::size_t common = 0;
+        while (para_depth + common < open_wraps.size() && common < target_wraps.size() &&
+               open_wraps[para_depth + common] == target_wraps[common]) {
+            ++common;
+        }
+        while (open_wraps.size() > para_depth + common) {
+            close_wrap(f);
+        }
+        for (std::size_t w = common; w < target_wraps.size(); ++w) {
+            open_wrap(target_wraps[w], f);
         }
         for (std::size_t k = 0; k < decoded[f].codepoints.size(); ++k) {
             uint32_t cp = decoded[f].codepoints[k];
@@ -361,6 +401,9 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     // Non-synthetic X9-removed characters from the page (`U+200B`, `ZWNJ`,
     // `ZWJ`, `U+202C` PDF, etc.) remain attached to their fragment's run so
     // they neither flip `right_to_left` nor split a shaping/ligature run.
+    // Synthetic isolate initiators/PDIs (`!paragraph.removed[idx]`) stay as
+    // zero-width sentinels during L2 reordering so isolated spans cannot merge
+    // or reverse across their outer UAX #9 isolate boundaries.
     auto bidi_skip = [&](std::size_t idx) {
         return synthetic[idx] || paragraph.removed[idx];
     };
@@ -368,15 +411,13 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         return !synthetic[idx] && paragraph.removed[idx];
     };
     bool right_to_left = false;
+    std::vector<bool> frag_has_non_removed(line.fragments.size(), false);
     for (std::size_t k = 0; k < text.size(); ++k) {
         if (bidi_skip(k)) continue;
-        if (paragraph.levels[k] % 2 == 1) {
-            right_to_left = true;
-            break;
-        }
+        frag_has_non_removed[fragment_of[k]] = true;
     }
-    if (!right_to_left) return;
 
+    constexpr std::size_t kNoFragment = std::numeric_limits<std::size_t>::max();
     struct Run {
         std::size_t fragment;
         std::size_t first_char;
@@ -386,12 +427,58 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     };
     std::vector<Run> runs;
     for (std::size_t k = 0; k < text.size();) {
-        if (bidi_skip(k)) {
+        if (synthetic[k]) {
+            if (!paragraph.removed[k]) {
+                const int level = paragraph.levels[k];
+                if (level % 2 == 1) right_to_left = true;
+                runs.push_back(Run{kNoFragment, 0, 0, level, 0.0f});
+            }
+            ++k;
+            continue;
+        }
+        if (paragraph.removed[k]) {
+            // Preserve a fragment consisting solely of non-synthetic X9-removed
+            // characters (such as a standalone ZWJ/ZWNJ/CGJ after a sibling span)
+            // so its script-context shaping and advance are not silently dropped
+            // on RTL lines.
+            if (!frag_has_non_removed[fragment_of[k]]) {
+                const std::size_t f = fragment_of[k];
+                const int raw_level = paragraph.levels[k];
+                std::size_t run_first = char_in[k];
+                if (runs.empty() || runs.back().fragment != f) {
+                    run_first = 0;
+                } else if (runs.back().last_char < char_in[k]) {
+                    run_first = runs.back().last_char;
+                }
+                std::size_t end = k + 1;
+                while (end < text.size() && fragment_of[end] == f &&
+                       is_removed_char(end) && paragraph.levels[end] == raw_level) {
+                    ++end;
+                }
+                int level = raw_level;
+                for (std::size_t p = end; p < text.size(); ++p) {
+                    if (synthetic[p]) {
+                        if (!paragraph.removed[p]) {
+                            level = paragraph.levels[p];
+                        }
+                        break;
+                    }
+                    if (!paragraph.removed[p]) {
+                        level = paragraph.levels[p];
+                        break;
+                    }
+                }
+                if (level % 2 == 1) right_to_left = true;
+                runs.push_back(Run{f, run_first, char_in[end - 1] + 1, level, 0.0f});
+                k = end;
+                continue;
+            }
             ++k;
             continue;
         }
         const std::size_t f = fragment_of[k];
         const int level = paragraph.levels[k];
+        if (level % 2 == 1) right_to_left = true;
         std::size_t run_first = char_in[k];
         if (runs.empty() || runs.back().fragment != f) {
             run_first = 0;
@@ -433,7 +520,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         runs.push_back(Run{f, run_first, char_in[end - 1] + 1, level, 0.0f});
         k = end;
     }
-    if (runs.empty()) return;
+    if (!right_to_left || runs.empty()) return;
 
     std::vector<int> levels;
     levels.reserve(runs.size());
@@ -444,6 +531,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     ordered_runs.reserve(order.size());
     for (std::size_t index : order) {
         const Run& run = runs[index];
+        if (run.fragment == kNoFragment) continue;
         if (!ordered_runs.empty()) {
             Run& prev = ordered_runs.back();
             if (prev.fragment == run.fragment && line.fragments[prev.fragment].is_text &&
@@ -456,11 +544,14 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         }
         ordered_runs.push_back(run);
     }
+    if (ordered_runs.empty()) return;
 
     FontRenderer& font_renderer = FontRenderer::instance();
     std::vector<float> measured(line.fragments.size(), 0.0f);
     std::vector<InlineFragment> visual;
     visual.reserve(ordered_runs.size());
+    std::vector<FragmentSource> sources;
+    if (keep_fragment_width) sources.reserve(ordered_runs.size());
     for (Run& run : ordered_runs) {
         const InlineFragment& source = line.fragments[run.fragment];
         const DecodedFragment& decoded_source = decoded[run.fragment];
@@ -475,6 +566,41 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
             // Arabic/Hebrew glyphs or reverse non-RTL directional override
             // clusters before ligature lookup.
             piece.text.clear();
+            if (run.first_char > 0) {
+                uint32_t prior_strong = 0u;
+                for (std::size_t k = run.first_char; k-- > 0;) {
+                    const uint32_t sc = FontRenderer::classify_codepoint_script(
+                        decoded_source.codepoints[k]);
+                    if (FontRenderer::is_strong_script_tag(sc)) {
+                        prior_strong = sc;
+                        break;
+                    }
+                }
+                if (prior_strong != 0u) {
+                    piece.script_context = prior_strong;
+                }
+            }
+            if (piece.script_context == 0u) {
+                bool run_has_strong = false;
+                for (std::size_t k = run.first_char; k < run.last_char; ++k) {
+                    const uint32_t sc = FontRenderer::classify_codepoint_script(
+                        decoded_source.codepoints[k]);
+                    if (FontRenderer::is_strong_script_tag(sc)) {
+                        run_has_strong = true;
+                        break;
+                    }
+                }
+                if (!run_has_strong) {
+                    for (std::size_t k = run.last_char; k < decoded_source.codepoints.size(); ++k) {
+                        const uint32_t sc = FontRenderer::classify_codepoint_script(
+                            decoded_source.codepoints[k]);
+                        if (FontRenderer::is_strong_script_tag(sc)) {
+                            piece.script_context = sc;
+                            break;
+                        }
+                    }
+                }
+            }
             if (run.level % 2 == 1) {
                 for (std::size_t k = run.last_char; k-- > run.first_char;) {
                     append_utf8(piece.text, bidi_mirror(decoded_source.codepoints[k]));
@@ -497,7 +623,13 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 piece.text,
                 style.font_size, style.font_weight, style.font_family,
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
-                5, true, piece.is_rtl_visual, style.ligature_flags());
+                5, true, piece.is_rtl_visual, style.ligature_flags(),
+                piece.script_context);
+        }
+        if (keep_fragment_width) {
+            sources.push_back(FragmentSource{source.text, static_cast<uint32_t>(run.fragment),
+                                             static_cast<uint32_t>(run.first_char),
+                                             static_cast<uint32_t>(run.last_char)});
         }
         measured[run.fragment] += run.width;
         visual.push_back(std::move(piece));
@@ -524,6 +656,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         cursor += piece.rect.width;
     }
     line.fragments = std::move(visual);
+    if (keep_fragment_width) line.sources = std::move(sources);
 }
 
 void apply_bidi_to_line(LineBox& line, const ComputedStyle& para_style) {
@@ -533,14 +666,15 @@ void apply_bidi_to_line(LineBox& line, const ComputedStyle& para_style) {
 static float measure_text_word_for_bidi(const std::string& word,
                                         const SharedComputedStyle& style,
                                         const ComputedStyle& para_style,
-                                        bool kerning) {
+                                        bool kerning,
+                                        uint32_t script_context = 0u) {
     FontRenderer& font_renderer = FontRenderer::instance();
     const ComputedStyle& es = *style;
     const bool italic = es.font_style != FontStyle::Normal;
     const uint8_t ligs = es.ligature_flags();
     const float whole_w = font_renderer.measure_text(word, es.font_size, es.font_weight,
                                                      es.font_family, italic, kerning,
-                                                     5, true, false, ligs);
+                                                     5, true, false, ligs, script_context);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
         if (c >= 0x80) {
@@ -562,6 +696,7 @@ static float measure_text_word_for_bidi(const std::string& word,
     frag.text = word;
     frag.style = style;
     frag.is_text = true;
+    frag.script_context = script_context;
     frag.rect.width = whole_w;
     probe.fragments.push_back(std::move(frag));
     apply_bidi_to_line_impl(probe, para_style, false);
@@ -703,7 +838,7 @@ void LayoutBox::apply_style_edges() {
     dimensions.padding = s.padding;
     dimensions.border = border_override ? *border_override : s.border_width;
     if (border_scale != 1.0f) {
-        auto scaled = [&](float value) { return std::ceil(value * border_scale); };
+        auto scaled = [&](float value) { return value * border_scale; };
         dimensions.border = EdgeSizes(scaled(dimensions.border.top),
                                       scaled(dimensions.border.right),
                                       scaled(dimensions.border.bottom),
@@ -879,6 +1014,109 @@ bool LayoutBox::establishes_ifc() const {
     return has_inline_content;
 }
 
+
+namespace {
+// CSS 2.1 §8.3.1 has no quirks case, but the HTML rendering rules do: in a
+// quirks-mode document a paragraph's *default* top margin is ignored where it
+// would collapse with the top edge of the body, so `<body><p>first</p>` puts the
+// paragraph at the body's own 8px margin rather than at their collapsed
+// maximum. A margin the page declares is ordinary and does collapse. `main` used
+// to get the same answer by accident, from a fixed `8px` that happened to equal
+// `body`'s margin (Phase 1070).
+// Whether a box is the first thing in its parent, for the margin's collapse:
+// no in-flow sibling before it that holds the top of the flow. A float and an
+// out-of-flow box leave the flow where it was, an empty block's margins
+// collapse through it, and neither breaks the chain; anything with a border
+// box above zero, or a closed top edge, stands before it. (Phase 1070; the
+// landing session's `dq`.)
+bool quirks_box_leads_its_parent(const LayoutBox* box) {
+    if (!box) return false;
+    std::shared_ptr<LayoutBox> parent = box->parent.lock();
+    if (!parent) return false;
+    for (const std::shared_ptr<LayoutBox>& sibling : parent->children) {
+        if (sibling.get() == box) return true;
+        if (!sibling->style) return false;
+        const ComputedStyle& ss = *sibling->style;
+        if (ss.is_floated() || ss.is_out_of_flow()) continue;
+        if (ss.is_table_column() || ss.is_table_column_group()) continue;
+        if (sibling->dimensions.border_box().height > 0.0f) return false;
+        if (sibling->dimensions.border.top > 0.0f || sibling->dimensions.padding.top > 0.0f)
+            return false;
+    }
+    return false;
+}
+
+// The parent chain the quirk's margin would collapse up through, between the
+// paragraph and the body: the margin reaches the body's top only when every box
+// on the way is open (no border, no padding, and a plain block) and leads its
+// parent. A bordered `body` itself is *not* in that chain -- the browser still
+// ignores the paragraph's default margin there (`<body style="border:1px solid">`
+// puts the paragraph at 9, right inside the border), but a bordered `div`
+// between them is: `<div style="border:2px solid"><p>text</p></div>` puts it at
+// 18, border plus the 16px margin. And a `div` that does not lead the body is
+// not the chain's: `<div>before</div><div><p>x</p></div>` keeps the paragraph's
+// margin, for the second div is not the first thing in the body. (Phase 1070;
+// the landing session's `cols 2 border`, this page's body border and padding
+// cases, which pull opposite ways, and its `dq`.)
+bool quirks_chain_to_body_is_open(const LayoutBox* child) {
+    if (!child) return false;
+    std::shared_ptr<LayoutBox> box = child->parent.lock();
+    while (box) {
+        auto node = box->node;
+        if (node && node->is_element() && node->as_element()->tag_name() == "body") return true;
+        if (!quirks_box_leads_its_parent(box.get())) return false;
+        if (!box->style) return false;
+        const ComputedStyle& ps = *box->style;
+        if (box->dimensions.border.top > 0.0f || box->dimensions.padding.top > 0.0f) return false;
+        if (ps.column_count >= 1 || ps.column_width > 0.0f) return false;
+        if (ps.overflow != Overflow::Visible || ps.is_inline_block() || ps.is_flex() ||
+            ps.is_grid() || ps.is_table() || ps.is_table_cell() || ps.is_out_of_flow() ||
+            ps.is_floated() || ps.contains_layout() || ps.contains_paint())
+            return false;
+        box = box->parent.lock();
+    }
+    return false;
+}
+
+bool quirks_box_drops_its_margin(const LayoutBox* child) {
+    if (!child || !child->node || !child->node->is_element()) return false;
+    const Element* el = child->node->as_element();
+    // The tags whose default top margin the browser ignores in a quirks
+    // document where the chain reaches the body: the paragraph, and the four
+    // neighbours the landing session's fourteen pages lose their block-after
+    // lines on -- a `ul`, `ol`, `pre` or `blockquote` first in the body stands
+    // at the body's own 8, not at its 16 (Phase 1070; the return of
+    // fd7220e9). Each of them has the user-agent default of one em, so the
+    // value check below holds for all five.
+    const std::string& tag = el->tag_name();
+    if (tag != "p" && tag != "ul" && tag != "ol" && tag != "pre" &&
+        tag != "blockquote")
+        return false;
+    auto doc = child->node->owner_document();
+    if (!doc || doc->quirks_mode() != QuirksMode::Quirks) return false;
+    // Only a margin that collapses all the way to the body's top is ignored.
+    if (!quirks_chain_to_body_is_open(child)) return false;
+    const ComputedStyle& s = *child->style;
+    // In a vertical writing mode the paragraph's block axis is horizontal, so
+    // its top margin is not the block-start one and this quirk does not apply.
+    const std::string& wm = s.writing_mode;
+    if (wm == "vertical-rl" || wm == "vertical-lr" || wm == "sideways-rl" ||
+        wm == "sideways-lr" || wm == "tb" || wm == "tb-rl")
+        return false;
+    // A margin the page declares is ordinary and does collapse; only the
+    // user-agent sheet's own default is ignored. The cascade records which
+    // origin the surviving top margin came from (Phase 1070): this used to
+    // scan the `style` attribute for a literal `margin-top:`, which missed a
+    // stylesheet rule, a space before the colon, uppercase, and a nested
+    // child -- all of them pages that do declare their own margin, and whose
+    // paragraph the rule ignored in error.
+    if (!s.margin_top_from_user_agent) return false;
+    // The user-agent sheet's value: one em of the paragraph's own font size.
+    return s.margin_percent.top == kNoPercent && s.margin.top > 0.0f &&
+           s.margin.top == s.font_size;
+}
+}  // namespace
+
 void LayoutBox::layout_block(float containing_width) {
     const ComputedStyle& s = *style;
     const bool parent_is_flex_or_grid = [&]() {
@@ -894,8 +1132,36 @@ void LayoutBox::layout_block(float containing_width) {
     // rather than `<html>`, so `!parent` alone must NOT block body/first-child
     // margin collapse.
     const bool is_html_root = node && node->is_element() && node->as_element()->tag_name() == "html";
+    // A multi-column container is its own formatting context, so its
+    // children's margins neither collapse with it nor collapse through it
+    // (CSS Multi-column 1 §7.1): `<div style="column-count:1"><p
+    // style="margin:16px 0">x</p></div>` is 52 high in Chromium 158, both
+    // margins inside, like `overflow:hidden`. When it has two columns or more
+    // the end of the last column is also a *fragmentation* break, and the last
+    // child's bottom margin is truncated there: `column-count:2` is 36, and the
+    // margin belongs to nothing after it.
+    //
+    // A width alone computes the count (CSS Multi-column 1 §6): the count is
+    // what fits in the content box, and never less than one, so `columns:400px`
+    // in an 800px body is one column and keeps its bottom margin (51), while
+    // `columns:200px` is three (36). (Phase 1070; the landing session's
+    // `cols width only`, and the widths around it.)
+    const int computed_column_count = [&]() {
+        if (s.column_count > 0) return s.column_count;
+        if (s.column_width <= 0.0f) return 0;
+        // Against the width the box will have: its stated width, or the room
+        // its containing block gives it. `dimensions.content.width` is still
+        // zero here -- this rule is read before the box is sized.
+        float available = dimensions.content.width;
+        if (!(available > 0.0f)) available = s.width > 0.0f ? s.width : containing_width;
+        if (!(available > 0.0f)) return 1;
+        const int fits = static_cast<int>((available + 1.0f) / (s.column_width + 1.0f));
+        return fits < 1 ? 1 : fits;
+    }();
+    const bool is_multicol_container = computed_column_count > 0;
+    const bool is_fragmentation_context = computed_column_count >= 2;
     const bool blocks_collapse =
-        is_html_root ||
+        is_html_root || is_multicol_container ||
         (box_type != BoxType::BlockNode && box_type != BoxType::AnonymousBlock) ||
         parent_is_flex_or_grid ||
         s.is_out_of_flow() || s.is_floated() || s.is_inline_block() ||
@@ -1249,7 +1515,23 @@ void LayoutBox::layout_block(float containing_width) {
         child->layout(dimensions.content.width, definite_height);
 
         MarginStrut combined = pending_margin;
-        combined.append(child->collapsed_margin_top);
+        // It is the *leading* child the quirk is about, and the parent's own
+        // top edge may be closed by a border or padding: the browser still
+        // ignores the default margin there (`<body style="padding:1px">` puts
+        // the paragraph at 1, not at 17).
+        //
+        // It is only the chain that reaches the *body's* top: the rules are
+        // written for `body` (HTML rendering §2.42), and a margin that does not
+        // collapse up to the body -- stopped by a border, a padding, an
+        // independent formatting context on the way, which is what
+        // `at_parent_top` means -- is an ordinary margin and is kept. A
+        // bordered two-column container is exactly that case: the browser puts
+        // its paragraph at 26 (8 + 2 + 16), and dropping the margin read 10
+        // (Phase 1070, the landing session's `cols 2 border`).
+        const bool leading_quirks_box =
+            !has_non_empty_child && quirks_box_drops_its_margin(child.get());
+        if (!leading_quirks_box)
+            combined.append(child->collapsed_margin_top);
         const float hypothetical_border_top = at_parent_top ? 0.0f : (y_cursor + combined.value());
         const bool has_clearance =
             (cs.clear_type != ClearType::None) && (clear_to > hypothetical_border_top);
@@ -1265,7 +1547,11 @@ void LayoutBox::layout_block(float containing_width) {
                 // bottom border (using `collapsed_margin_top`, before merging its
                 // own bottom margin into `pending_margin`).
                 child_border_top = at_parent_top ? 0.0f : (y_cursor + combined.value());
-                pending_margin.append(child->collapsed_margin_bottom);
+                // A quirks-mode body also ignores an empty leading box's margin:
+                // it stands at the body's margin, at 0 here.
+                pending_margin.append(leading_quirks_box
+                                          ? MarginStrut{}
+                                          : child->collapsed_margin_bottom);
             }
         } else {
             if (has_clearance) {
@@ -1404,8 +1690,13 @@ void LayoutBox::layout_block(float containing_width) {
     // border/padding, no trailing clearance), auto height ends at the last
     // child's bottom border edge (`y_cursor`) even if `min-height`/`max-height`
     // later clamps the box or stops bottom margin collapse.
+    // A fragmentation context ends its last fragment at the content's edge, so
+    // the last child's bottom margin is not part of the height (CSS Multi-column
+    // 1 §7.1). With the collapse stopped above, this is what makes
+    // `<div style="columns:2">` around one paragraph of `margin:16px 0` 35 high
+    // -- the top margin inside, the bottom one outside. (Phase 1070)
     const bool include_bottom_margin_in_auto_height =
-        !bottom_edge_is_open || pending_has_clearance;
+        (!bottom_edge_is_open || pending_has_clearance) && !is_fragmentation_context;
     float auto_height = 0.0f;
     if (has_non_empty_child) {
         auto_height = include_bottom_margin_in_auto_height
@@ -1438,12 +1729,17 @@ void LayoutBox::layout_block(float containing_width) {
     }
 
     // A block formatting context contains its floats: grow to the lowest one.
-    if (has_floats && establishes_bfc()) {
+    // An out-of-flow box does so with an auto height only: CSS 2.1 10.6.4
+    // gives an absolutely positioned box the height its style says, and the
+    // float inside it then overflows (Chromium 158: 10, not 30, for
+    // `height:10px` over a 30px float).
+    if (has_floats && establishes_bfc() && !(s.is_out_of_flow() && s.height >= 0.0f)) {
         dimensions.content.height = std::max(dimensions.content.height, std::max(0.0f, lowest_float));
     }
 
-    // As for inline formatting contexts above, min-height wins when it is
-    // larger than max-height: apply the maximum first and the minimum last.
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair answers the minimum (CSS 2.1 §10.4): `min-height: 40px;
+    // max-height: 20px` is 40 in Chromium 158, and was 20 here.
     if (s.max_height >= 0.0f) {
         float max_h = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_height - v_padding_border) : s.max_height;
@@ -1535,6 +1831,102 @@ JustifyContent flip_justify_for_reverse(JustifyContent mode) {
     if (mode == JustifyContent::FlexStart) return JustifyContent::FlexEnd;
     if (mode == JustifyContent::FlexEnd) return JustifyContent::FlexStart;
     return mode;
+}
+
+// A flex item's final main size changes the containing size seen by all of its
+// descendants. Re-run that subtree at the allocated size; changing only the
+// item's dimensions leaves tables, line boxes, and nested layout at the
+// hypothetical size the first pass measured.
+void mark_layout_subtree(LayoutBox& root) {
+    std::vector<LayoutBox*> pending{&root};
+    while (!pending.empty()) {
+        LayoutBox* box = pending.back();
+        pending.pop_back();
+        box->needs_layout = true;
+        box->child_needs_layout = true;
+        for (const auto& child : box->children) {
+            if (child) pending.push_back(child.get());
+        }
+    }
+}
+
+bool has_direct_vertical_percentage_dependency(const LayoutBox& box) {
+    // Percentage heights on direct children use this item's definite height.
+    // A deeper percentage below an auto-height block has no definite basis of
+    // its own and does not depend on the flex item's allocated height.
+    for (const auto& child : box.children) {
+        if (!child || !child->style) continue;
+        const ComputedStyle& style = *child->style;
+        if (style.height_percent != kNoPercent ||
+            style.min_height_percent != kNoPercent ||
+            style.max_height_percent != kNoPercent ||
+            (style.has_top && style.inset_percent.top != 0.0f) ||
+            (style.has_bottom && style.inset_percent.bottom != 0.0f)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool flex_item_needs_main_size_reflow(const LayoutBox& item, bool horizontal) {
+    if (horizontal) {
+        // A changed inline size can rewrap text or re-size any child. Images
+        // also recompute their intrinsic height when their width changes.
+        return !item.children.empty() || item.box_type == BoxType::ImageNode ||
+               item.box_type == BoxType::TextNode;
+    }
+    // These formatting contexts use the flexed size to lay out their own
+    // contents. Ordinary block descendants keep the same size/position when
+    // only their parent's height changes, unless a percentage height or inset
+    // makes that size a containing-block input.
+    return item.box_type == BoxType::FlexNode || item.box_type == BoxType::GridNode ||
+           item.box_type == BoxType::TableNode || has_direct_vertical_percentage_dependency(item);
+}
+
+void relayout_flex_item(LayoutBox& item, bool horizontal, float content_size,
+                        float containing_width, float width_basis = -1.0f) {
+    const float previous_size = horizontal ? item.dimensions.content.width
+                                           : item.dimensions.content.height;
+    if (std::abs(previous_size - content_size) <= 1e-4f) return;
+    if (!flex_item_needs_main_size_reflow(item, horizontal)) {
+        if (horizontal) item.dimensions.content.width = content_size;
+        else item.dimensions.content.height = content_size;
+        return;
+    }
+
+    const SharedComputedStyle original_style = item.style;
+    const float original_width_basis = item.width_basis_override;
+    ComputedStyle allocated = *original_style;
+    if (horizontal) {
+        const float edges = item.dimensions.border.left + item.dimensions.border.right +
+                            item.dimensions.padding.left + item.dimensions.padding.right;
+        allocated.width = content_size +
+            (allocated.box_sizing == BoxSizing::BorderBox ? edges : 0.0f);
+        allocated.width_percent = kNoPercent;
+        // The flex algorithm has already applied these constraints when it
+        // chose `content_size`; they must not clamp the assigned size again
+        // during this content reflow (min-size wins when min exceeds max).
+        allocated.min_width = -1.0f;
+        allocated.max_width = -1.0f;
+        allocated.min_width_percent = kNoPercent;
+        allocated.max_width_percent = kNoPercent;
+    } else {
+        const float edges = item.dimensions.border.top + item.dimensions.border.bottom +
+                            item.dimensions.padding.top + item.dimensions.padding.bottom;
+        allocated.height = content_size +
+            (allocated.box_sizing == BoxSizing::BorderBox ? edges : 0.0f);
+        allocated.height_percent = kNoPercent;
+        allocated.min_height = -1.0f;
+        allocated.max_height = -1.0f;
+        allocated.min_height_percent = kNoPercent;
+        allocated.max_height_percent = kNoPercent;
+    }
+    item.style = std::make_shared<const ComputedStyle>(std::move(allocated));
+    if (width_basis >= 0.0f) item.width_basis_override = width_basis;
+    mark_layout_subtree(item);
+    item.layout(containing_width);
+    item.style = original_style;
+    item.width_basis_override = original_width_basis;
 }
 
 // The cross size a flex parent stretched its item to, carried to the one
@@ -1845,7 +2237,8 @@ void LayoutBox::layout_flex(float containing_width) {
             }
 
             for (size_t i = 0; i < n; ++i) {
-                line.items[i]->dimensions.content.width = final_w[i];
+                relayout_flex_item(*line.items[i], true, final_w[i], dimensions.content.width,
+                                   dimensions.content.width);
             }
 
             float total_used_w = 0.0f;
@@ -1995,29 +2388,64 @@ void LayoutBox::layout_flex(float containing_width) {
         dimensions.content.height = (container_inner_h >= 0.0f) ? container_inner_h : max_y_extent;
     } else {
         // Column layout: main axis is vertical (Y), cross axis is horizontal (X).
+        struct ColumnFlexItemSize {
+            float base{0.0f};
+            float hypo{0.0f};
+            float outer{0.0f};
+            float min_size{0.0f};
+            float max_size{-1.0f};
+        };
         struct ColumnFlexLine {
             std::vector<std::shared_ptr<LayoutBox>> items;
+            std::vector<ColumnFlexItemSize> item_sizes;
             float line_items_height{0.0f};
             float total_grow{0.0f};
             float max_width{0.0f};
         };
 
         float container_cross = dimensions.content.width;
+        auto item_size = [](const std::shared_ptr<LayoutBox>& child) {
+            const ComputedStyle& cs = *child->style;
+            const auto& dim = child->dimensions;
+            const float v_pb = dim.border.top + dim.border.bottom +
+                               dim.padding.top + dim.padding.bottom;
+            const float v_margin = dim.margin.top + dim.margin.bottom;
+            float base = std::max(0.0f, dim.content.height);
+            if (cs.flex_basis >= 0.0f || cs.height >= 0.0f) {
+                const float declared = cs.flex_basis >= 0.0f ? cs.flex_basis : cs.height;
+                base = (cs.box_sizing == BoxSizing::BorderBox)
+                           ? std::max(0.0f, declared - v_pb)
+                           : declared;
+            }
+            float min_size = 0.0f;
+            float max_size = -1.0f;
+            if (cs.min_height >= 0.0f) {
+                min_size = (cs.box_sizing == BoxSizing::BorderBox)
+                               ? std::max(0.0f, cs.min_height - v_pb)
+                               : cs.min_height;
+            }
+            if (cs.max_height >= 0.0f) {
+                max_size = (cs.box_sizing == BoxSizing::BorderBox)
+                               ? std::max(0.0f, cs.max_height - v_pb)
+                               : cs.max_height;
+            }
+            if (max_size >= 0.0f) max_size = std::max(max_size, min_size);
+            float hypo = std::max(base, min_size);
+            if (max_size >= 0.0f) hypo = std::min(hypo, max_size);
+            return ColumnFlexItemSize{base, hypo, hypo + v_pb + v_margin,
+                                      min_size, max_size};
+        };
+
         std::vector<ColumnFlexLine> lines;
         if (is_multi_line && container_inner_h >= 0.0f) {
             ColumnFlexLine cur_line;
             for (auto& child : in_flow) {
                 child->layout(container_cross);
-                const ComputedStyle& cs = *child->style;
-                if (cs.flex_basis >= 0.0f && cs.height < 0.0f) {
-                    child->dimensions.content.height = cs.flex_basis;
-                }
-                float item_h = child->dimensions.margin_box().height;
-                float item_w = child->dimensions.margin_box().width;
-
-                float test_h = cur_line.items.empty()
-                                   ? item_h
-                                   : (cur_line.line_items_height + (cur_line.items.size() * row_gap) + item_h);
+                const ColumnFlexItemSize size = item_size(child);
+                const float item_w = child->dimensions.margin_box().width;
+                const float test_h = cur_line.items.empty()
+                    ? size.outer
+                    : (cur_line.line_items_height + cur_line.items.size() * row_gap + size.outer);
 
                 if (!cur_line.items.empty() && test_h > container_inner_h) {
                     lines.push_back(std::move(cur_line));
@@ -2025,8 +2453,9 @@ void LayoutBox::layout_flex(float containing_width) {
                 }
 
                 cur_line.items.push_back(child);
-                cur_line.line_items_height += item_h;
-                cur_line.total_grow += cs.flex_grow;
+                cur_line.item_sizes.push_back(size);
+                cur_line.line_items_height += size.outer;
+                cur_line.total_grow += std::max(0.0f, child->style->flex_grow);
                 cur_line.max_width = std::max(cur_line.max_width, item_w);
             }
             if (!cur_line.items.empty()) {
@@ -2036,35 +2465,85 @@ void LayoutBox::layout_flex(float containing_width) {
             ColumnFlexLine single;
             for (auto& child : in_flow) {
                 child->layout(container_cross);
-                const ComputedStyle& cs = *child->style;
-                if (cs.flex_basis >= 0.0f && cs.height < 0.0f) {
-                    child->dimensions.content.height = cs.flex_basis;
-                }
+                const ColumnFlexItemSize size = item_size(child);
                 single.items.push_back(child);
-                single.line_items_height += child->dimensions.margin_box().height;
-                single.total_grow += cs.flex_grow;
-                single.max_width = std::max(single.max_width, child->dimensions.margin_box().width);
+                single.item_sizes.push_back(size);
+                single.line_items_height += size.outer;
+                single.total_grow += std::max(0.0f, child->style->flex_grow);
+                single.max_width = std::max(single.max_width,
+                                            child->dimensions.margin_box().width);
             }
             lines.push_back(std::move(single));
         }
 
-        // Resolve vertical flex-grow per column line and compute main-axis
-        // remaining height and hypothetical cross widths.
+        // Resolve the column's main-axis flexible lengths. As in the row
+        // algorithm, flex-shrink is weighted by each item's flex base size;
+        // margins, padding and borders remain fixed while the content box
+        // shrinks. The row path treats unspecified min-width as zero; keep
+        // column behavior consistent while honoring explicit min-height.
         std::vector<float> line_cross(lines.size(), 0.0f);
         std::vector<float> line_remaining_h(lines.size(), 0.0f);
         for (size_t li = 0; li < lines.size(); ++li) {
             auto& line = lines[li];
-            float total_gaps = (line.items.size() > 1) ? (line.items.size() - 1) * row_gap : 0.0f;
-            if (container_inner_h >= 0.0f && line.total_grow > 0.0f) {
-                float free_h = container_inner_h - (line.line_items_height + total_gaps);
-                if (free_h > 0.0f) {
-                    for (auto& child : line.items) {
-                        if (child->style->flex_grow > 0.0f) {
-                            float extra = (child->style->flex_grow / line.total_grow) * free_h;
-                            child->dimensions.content.height += extra;
+            const size_t n = line.items.size();
+            const float total_gaps = (n > 1) ? (n - 1) * row_gap : 0.0f;
+            std::vector<float> final_h(n, 0.0f);
+            for (size_t i = 0; i < n; ++i) final_h[i] = line.item_sizes[i].hypo;
+
+            if (container_inner_h >= 0.0f) {
+                const float free_h = container_inner_h - (line.line_items_height + total_gaps);
+                if (free_h > 0.0f && line.total_grow > 0.0f) {
+                    for (size_t i = 0; i < n; ++i) {
+                        const auto& size = line.item_sizes[i];
+                        const float grow = std::max(0.0f, line.items[i]->style->flex_grow);
+                        if (grow <= 0.0f) continue;
+                        float target = size.hypo + (grow / line.total_grow) * free_h;
+                        if (size.max_size >= 0.0f) target = std::min(target, size.max_size);
+                        final_h[i] = std::max(size.min_size, target);
+                    }
+                } else if (free_h < 0.0f) {
+                    float unmet = -free_h;
+                    std::vector<float> given(n, 0.0f);
+                    std::vector<bool> frozen(n, false);
+                    for (size_t round = 0; round <= n && unmet > 1e-4f; ++round) {
+                        float weight = 0.0f;
+                        for (size_t i = 0; i < n; ++i) {
+                            if (!frozen[i]) {
+                                weight += std::max(0.0f, line.items[i]->style->flex_shrink) *
+                                          line.item_sizes[i].base;
+                            }
                         }
+                        if (weight <= 0.0f) break;
+                        const float round_deficit = unmet;
+                        bool gave = false;
+                        for (size_t i = 0; i < n; ++i) {
+                            if (frozen[i]) continue;
+                            const auto& size = line.item_sizes[i];
+                            const float share =
+                                (std::max(0.0f, line.items[i]->style->flex_shrink) * size.base) /
+                                weight * round_deficit;
+                            const float room = std::max(0.0f, size.hypo - size.min_size - given[i]);
+                            const float took = std::min(share, room);
+                            if (took > 0.0f) {
+                                given[i] += took;
+                                unmet -= took;
+                                gave = true;
+                            }
+                            if (given[i] >= room - 1e-6f) frozen[i] = true;
+                        }
+                        if (!gave) break;
+                    }
+                    for (size_t i = 0; i < n; ++i) {
+                        final_h[i] = std::max(0.0f, line.item_sizes[i].hypo - given[i]);
                     }
                 }
+            }
+
+            // Apply the allocated size to the whole item subtree. The first
+            // pass only measured its hypothetical size; tables and other
+            // containers must reflow their descendants to the flexed size.
+            for (size_t i = 0; i < n; ++i) {
+                relayout_flex_item(*line.items[i], false, final_h[i], container_cross);
             }
 
             float total_used_h = 0.0f;
@@ -2834,6 +3313,7 @@ struct InlineItem {
     float width{0.0f};
     float height{0.0f};
     bool preserve_space{false};
+    uint32_t script_context{0};
     SharedComputedStyle style;
     std::shared_ptr<LayoutBox> source_box;
     std::vector<Color> ancestor_backgrounds;
@@ -2949,7 +3429,6 @@ static void collect_items(
                 std::string word = str.substr(start, i - start);
                 InlineItem item;
                 item.type = InlineItem::Type::Text;
-                item.width = measure_text_word_for_bidi(word, effective_style, para_style, kerning);
                 item.text = std::move(word);
                 item.height = line_h;
                 item.style = effective_style;
@@ -2969,7 +3448,7 @@ static void collect_items(
             items.push_back(std::move(br));
             return;
         }
-        const bool has_bg = bs.is_visible() && !bs.background_color.is_transparent();
+        const bool has_bg = bs.is_visible() && (!bs.background_color.is_transparent() || bs.has_background_image);
         const bool has_rad = bs.border_radius > 0.0f;
         const bool has_dec = bs.is_visible() && bs.has_text_decoration();
         const bool has_bdr = bs.is_visible() && (bs.border_width.left > 0.0f || bs.border_width.top > 0.0f ||
@@ -3043,7 +3522,10 @@ static void collect_items(
                     }
                     const bool apply_bg = has_bg && !cur_has_bg;
                     const bool already_matches =
-                        (!apply_bg || cur.background_color == bs.background_color) &&
+                        (!apply_bg || (cur.background_color == bs.background_color &&
+                                       cur.background_layers == bs.background_layers &&
+                                       cur.background_image_layers == bs.background_image_layers &&
+                                       cur.has_background_image == bs.has_background_image)) &&
                         (!has_rad || cur.border_radius == bs.border_radius) &&
                         (!has_dec || cur.same_text_decoration(bs)) &&
                         (!has_bdr || (cur.border_width == bs.border_width && cur.border_color == bs.border_color));
@@ -3055,7 +3537,20 @@ static void collect_items(
                         items[idx].style = it->second;
                     } else {
                         ComputedStyle merged = cur;
-                        if (apply_bg) merged.background_color = bs.background_color;
+                        if (apply_bg) {
+                            merged.background_color = bs.background_color;
+                            // The layers ride with the colour: an inline box's
+                            // background-image layers have to reach the text
+                            // fragments they paint over, or a gradient (or a
+                            // `url()`) on a real `<span>` never reaches the
+                            // line painter at all — the fragment's style was
+                            // the text's, which carries no background of its
+                            // own (task row: the inline box's colour was its
+                            // line box, and its gradient painted nothing).
+                            merged.background_layers = bs.background_layers;
+                            merged.background_image_layers = bs.background_image_layers;
+                            merged.has_background_image = bs.has_background_image;
+                        }
                         if (has_rad) merged.border_radius = bs.border_radius;
                         if (has_dec) merged.copy_text_decoration_from(bs);
                         if (has_bdr) {
@@ -3117,7 +3612,43 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     // 1. Calculate Content Width
     float h_padding_border = dimensions.border.left + dimensions.border.right +
                             dimensions.padding.left + dimensions.padding.right;
+    float v_padding_border = dimensions.border.top + dimensions.border.bottom +
+                            dimensions.padding.top + dimensions.padding.bottom;
     float total_horizontal_spacing = dimensions.margin.left + dimensions.margin.right + h_padding_border;
+
+    // CSS 2.1 §10.6.3 and §10.7, CSS Sizing 3 §2.1 and §5.2: the declared
+    // height is a content-box height unless `box-sizing` says otherwise, and
+    // the used height is then clamped by `min-height` and `max-height`.
+    // `layout_block`'s step 4 does this for a block whose children are blocks;
+    // this path took `s.height` as it stood and never clamped, so every box
+    // with text in it ignored all three — `min-height: 20px` on a one-line
+    // box was its content height of 12, `max-height` stopped nothing, and
+    // `box-sizing: border-box` let the padding add to the height.
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair — `min-height` greater than `max-height` — answers the minimum,
+    // which is what CSS 2.1 §10.4 requires of the pair and what Chromium 158
+    // gives (`min-height: 40px; max-height: 20px` is 40, not 20).
+    auto content_height_from = [&](float auto_height) -> float {
+        float height = auto_height;
+        if (s.height >= 0.0f) {
+            height = (s.box_sizing == BoxSizing::BorderBox)
+                         ? std::max(0.0f, s.height - v_padding_border)
+                         : s.height;
+        }
+        if (s.max_height >= 0.0f) {
+            const float max_h = (s.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, s.max_height - v_padding_border)
+                                    : s.max_height;
+            height = std::min(height, max_h);
+        }
+        if (s.min_height >= 0.0f) {
+            const float min_h = (s.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, s.min_height - v_padding_border)
+                                    : s.min_height;
+            height = std::max(height, min_h);
+        }
+        return height;
+    };
 
     if (s.width >= 0.0f && !ignore_own_width) {
         dimensions.content.width = (s.box_sizing == BoxSizing::BorderBox)
@@ -3187,8 +3718,44 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         if (s.is_inline_block() && s.width < 0.0f) {
             dimensions.content.width = 0.0f;
         }
-        dimensions.content.height = (s.height >= 0.0f) ? s.height : 0.0f;
+        dimensions.content.height = content_height_from(0.0f);
         return;
+    }
+
+    // 2a. Propagate OpenType strong script context across the flat logical
+    //     inline stream of this formatting context (`<span>`, `<bdi>`, spaces,
+    //     `<br>`, and atomic `U+FFFC` inline-blocks/images are transparent),
+    //     then measure each word item with its resolved context before line breaking.
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> item_strong(items.size(), {0u, 0u});
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (items[i].type == InlineItem::Type::Text && !items[i].text.empty()) {
+                item_strong[i] = FontRenderer::strong_script_endpoints(items[i].text);
+            }
+        }
+        std::vector<uint32_t> next_strong(items.size(), 0u);
+        uint32_t following = 0u;
+        for (std::size_t i = items.size(); i-- > 0;) {
+            next_strong[i] = following;
+            if (item_strong[i].first != 0u) following = item_strong[i].first;
+        }
+        uint32_t prev_strong = 0u;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            InlineItem& item = items[i];
+            if (item.type == InlineItem::Type::Text && !item.text.empty()) {
+                uint32_t ctx = 0u;
+                if (prev_strong != 0u) {
+                    ctx = prev_strong;
+                } else if (item_strong[i].first == 0u) {
+                    ctx = next_strong[i] != 0u ? next_strong[i] : FontRenderer::kDfltScriptTag;
+                }
+                item.script_context = ctx;
+                if (item_strong[i].second != 0u) prev_strong = item_strong[i].second;
+                const ComputedStyle& es = *item.style;
+                item.width = measure_text_word_for_bidi(
+                    item.text, item.style, s, es.kerning_enabled(), item.script_context);
+            }
+        }
     }
 
     // 2b. Floats that share this formatting context are placed first, so the
@@ -3472,6 +4039,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         frag.is_text = (item.type == InlineItem::Type::Text);
         frag.is_space = (item.type == InlineItem::Type::Space);
         frag.preserve_space = item.preserve_space;
+        frag.script_context = item.script_context;
 
         current_line.fragments.push_back(std::move(frag));
         current_line.left_intrusion = line_left;
@@ -3663,7 +4231,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         pending.box->static_offset_y = static_y - static_parent->dimensions.content.y;
     }
 
-    dimensions.content.height = (s.height >= 0.0f) ? s.height : y_cursor;
+    dimensions.content.height = content_height_from(y_cursor);
 
     // 5. Populate child TextNodes for backward-compatibility & inspection
     //

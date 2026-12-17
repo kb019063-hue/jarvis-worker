@@ -86,18 +86,9 @@ therefore cannot send the child through float placement or consume line width;
 the original inline-level marker stays in the source-order run. The box still
 uses the line/block static point when the relevant inset is `auto`.
 
-**A clamped box reports its overflowing content to CSSOM.** The candidate
-extends Task 873's remediation to `scrollHeight` and `scrollWidth`, which
-previously returned only the used padding-box dimensions after `height` or
-`max-height` cut the content. Once positions settle, `LayoutTree` performs an
-iterative post-order walk over layout boxes, line boxes and inline fragments,
-then stores each element's overflow dimensions only when they exceed its
-padding box. Visible in-flow descendant overflow propagates; a non-visible
-overflow box retains its own scrollable area but clips it from ancestors, and
-out-of-flow children do not enlarge an ancestor's area. The getters return the
-stored extent with the padding-box size as the floor. This keeps a clipped
-inline panel's full line height available to the script that opens it, without
-letting fixed-position descendants create page overflow.
+**Scrollable overflow starts at the scroll origin and keeps layout and paint bounds distinct.** The candidate extends Task 873's remediation to `scrollHeight` and `scrollWidth`, which previously returned only the used padding-box dimensions after `height` or `max-height` cut the content. Once positions settle, `LayoutTree` performs an iterative post-order walk over layout boxes, line boxes and inline fragments, then stores each element's overflow dimensions only when they exceed its padding box. The padding box is the initial scroll area: overflow beyond the LTR left edge, RTL right edge, or top edge is unreachable and cannot enlarge the corresponding metric; overflow on the far side remains measurable. A rectangle wholly past an origin on either axis does not create overflow on the other axis. The far-edge padding is retained when reachable content extends the area.
+
+For transformed descendants, the walk maps the border and scroll-area bounds through the transform. A scroll container retains both the descendant's layout bounds and its transformed bounds; an overflow-visible ancestor propagates the transformed bounds without letting an inaccessible negative edge enlarge its scroll size. Visible in-flow descendant overflow propagates. A non-visible overflow box retains its own scrollable area but clips it from ancestors, and out-of-flow children do not enlarge an ancestor's area; their saved static-position geometry is unchanged. Empty `<br>`-only lines contribute to a non-visible scroll container, but an overflow-visible box ignores empty lines after the last non-empty line. Thus leading empty lines before later content still affect the later line's position, while trailing empty lines do not extend the visible box's scroll area. The getters return the stored extent with the padding-box size as the floor. This keeps a clipped inline panel's full line height available to the script that opens it, without letting fixed-position descendants create page overflow.
 
 ## Verification
 
@@ -113,7 +104,9 @@ letting fixed-position descendants create page overflow.
   empty-inline and border-box controls, a positioned box whose declared float
   must neither relocate it nor consume line width, and CSSOM scroll metrics for
   clipped inline/block content, fixed/two-line heights, padding/borders,
-  horizontal overflow, clip propagation and panel expansion.
+  unreachable negative offsets in LTR/RTL, positive overflow, transformed
+  descendants, empty/leading/trailing `<br>` lines, clip propagation and panel
+  expansion.
 - `make -j2 suite SUITE=tests/suites/774-absolutely-positioned-boxes-with-no-offsets-take-their-static-position.cpp`:
   the existing block-flow static-position suite passed.
 - `make -j2 all`: build complete. `sizeof(LayoutBox)` is 392 bytes.
@@ -188,6 +181,56 @@ letting fixed-position descendants create page overflow.
   `python3 tools/fuzz/deep_pages.py --binary build/litebird --depth 512 --only div --jobs 1 --timeout 90 --memory-mb 1000 --output-mb 128 --quiet`
   completed **9 runs over 3 pages, 0 failed**.
 
+### Latest flex and reachable-overflow retest
+
+This supersedes the earlier local comparison table above, which was on an
+older main and still had flex losses. The current candidate was tested in an
+isolated trial worktree made from `origin/main` `311889ee`, PR head
+`b18bcbc9`, and the flex/reflow and reachable-overflow changes in this phase. The reference
+was Chromium 158; the pages ran through `tools/watch/try.sh`, with the clean
+main and trial binaries. Every process exited 0.
+
+| page | readings | main differs | candidate differs | mended | LOST |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Junco `scroll2` | 1,297 | 223 | 103 | 120 | 0 |
+| Lander `sc` | 3,673 | 791 | 435 | 356 | 0 |
+| Lander `oof` | 30,417 | 13,424 | 10,918 | 2,506 | 0 |
+| Lander `oof2` | 15,306 | 5,832 | 3,846 | 1,986 | 0 |
+| Lander `mh` | 2,731 | 100 | 0 | 100 | 0 |
+| Lander `acc` | 2,017 | 684 | 103 | 581 | 0 |
+| Lander `mh3` | 1,025 | 294 | 233 | 61 | 0 |
+| Junco `near2` | 2,305 | 1,088 | 960 | 128 | 0 |
+| focused inline static-position page | 6 | 5 | 0 | 5 | 0 |
+| focused block static-position page | 7 | 2 | 0 | 2 | 0 |
+| focused empty-inline page | 5 | 3 | 1 | 2 | 0 |
+| flex-overflow controls | 60 | 14 | 0 | 14 | 0 |
+| flex-table shrink controls | 31 | 11 | 0 | 11 | 0 |
+
+The `scroll2` send-back is now loss-free: 120 of the 223 main mismatches are
+mended, and none of the browser-correct answers on main are lost. On `sc`,
+all 93 losses from the returned head are cleared, including its 83 negative-
+side overflow readings, both empty-line cases, and all eight readings that
+exposed flex sizing. The
+column algorithm now distributes negative free space using each item's
+`flex-shrink × flex base size`, freezes at the minimum, and reflows affected
+items at their allocated height. Row flex items are reflowed at their final
+width, so the shrunk table's row and cell no longer retain the hypothetical
+150px widths. The 60-line and 31-line controls both report **LOST 0**.
+
+`tests/suites/1041-flex-shrink-reflows-items.cpp` passes in the focused run and
+in the full suite. It checks column shrink, fixed margins, a direct percentage-
+height child (which must be reflowed), and both row/column table allocation.
+The selective reflow predicate does not walk or mark an ordinary block's
+subtree for a height-only allocation unless that block has a direct percentage
+height/inset dependency; flex, grid and table items still relayout their own
+formatting contexts. Unchanged main-axis sizes return without relayout.
+
+On this trial tree, `make -j2 all` completed and `make -j2 test` passed
+**1,067/1,067 engine suites** plus **114/114 cross-origin checks**. The
+focused flex suite passed. The static-position pages above retain their earlier
+mends, and the full `oof` page has no LOST lines. These are local comparisons,
+not a landing-session verdict or hold line.
+
 ## Boundary: floats in a preceding nested block
 
 The earlier `alone` probe was not empty with respect to the browser's float
@@ -214,3 +257,33 @@ Phase 940's painting and line-splitting fixes were already present and were not
 repeated here; the block-flow static-position path remains covered by Phase
 774's suite. The remaining nested-float case is recorded as an explicit
 boundary, not claimed as fixed by Phase 1041.
+
+### Final landing-page follow-up on the isolated trial
+
+The remaining font and line-box neighbors were rerun against Chromium 158,
+`origin/main` `311889ee`, and the candidate with the overflow-aware metrics,
+flex reflow, and static-position fixes. Every process exited successfully and
+reached its end marker:
+
+| page | readings | main differs | candidate differs | mended | LOST |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `txt` | 1,290 | 649 | 649 | 0 | 0 |
+| `font` | 1,021 | 192 | 192 | 0 | 0 |
+| `lh` | 2,794 | 1,423 | 1,423 | 0 | 0 |
+| `cid` | 4,936 | 2,875 | 2,875 | 0 | 0 |
+
+These are line-comparison counts, not a claim of byte-for-byte identity. The
+`pic` page was compared pixel by pixel in Chromium 158 across its 70 cells:
+13 agree with the browser on both builds, 40 are mended, **LOST 0**, 8 are
+nearer, 9 are as far, and none are farther.
+
+Fresh repository checks on this isolated candidate also passed: `diff-xml`
+compared 4,000 documents with 0 disagreements and round-tripped 3,000/3,000
+trees; `reference-diff` matched all 308 boxes on 35 pages; `diff-computed`
+graded 2,646 answers across 200 cases with 0 disagreements. Plain-build
+fuzzing completed 400 parser mutations, 400 pipeline runs, 600 XML mutations,
+2,400 media cases, 5,009 color inputs, 2,000 Brotli mutations, and 57 curated
+plus 150 mutated network cases, all with 0 findings. The `make fuzz` wrapper
+itself requires the absent sanitizer binary in this sandbox; these smoke runs
+used the normal build, and no ASan or deep run was attempted, per the repository
+memory guidance.

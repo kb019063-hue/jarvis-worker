@@ -81,6 +81,31 @@ thread_local CounterContext* t_counter_ctx = nullptr;
 // fallback of a slot). Consumed on entry to build_boxes.
 thread_local const ComputedStyle* t_flat_parent_style = nullptr;
 
+// The document's request context for the layout tree build in progress
+// (Phase 1106). `DocumentStyles::request_context` finds the first `<base href>`
+// by walking every node of the document, so asking it once for every box with
+// a background picture pays for the document's size once a box: 8,000
+// paragraphs took 2,270ms more than `main`, where 4,000 took 580ms more. A
+// generated box's picture is decoded for the box alone, so nothing keeps the
+// context between two boxes; it reads the document's from here instead. A
+// document does not change while its layout tree is built. An element's own
+// picture is untouched: it asks for itself, as `main` does.
+struct BuildRequestContext {
+    std::weak_ptr<Document> document;
+    ResourceRequestContext ctx;
+};
+thread_local BuildRequestContext t_build_request_context;
+
+// A build starts with no context and leaves none behind, so that a later
+// build (after a `<base href>` changed, or of another document) never reads
+// what a build before it asked for. A nested build, an iframe's document,
+// starts afresh the same way; the build around it asks again if it still
+// needs the context.
+struct BuildRequestContextGuard {
+    BuildRequestContextGuard() { t_build_request_context = BuildRequestContext{}; }
+    ~BuildRequestContextGuard() { t_build_request_context = BuildRequestContext{}; }
+};
+
 namespace CounterUtil {
     // Helper to normalize name for lookup
 }
@@ -587,33 +612,54 @@ std::shared_ptr<LayoutBox> blockified_generated_box(const std::shared_ptr<Layout
                                                     ComputedStylePool& pool) {
     ComputedStyle item_style = *run->style;
     item_style.display = Display::Block;
-    SharedComputedStyle interned = pool.intern(std::move(item_style));
+    // The item's style is a new one (`display: block`), so the generated box's
+    // own `url()` background images, which the run's style carries, are
+    // carried over to it (Phase 1106).
+    SharedComputedStyle interned =
+        std::get_deleter<GeneratedBackgroundDeleter>(run->style)
+            ? pool.intern_generated(std::move(item_style), generated_background_images(run->style))
+            : pool.intern(std::move(item_style));
     auto item = LayoutBox::create_block(nullptr, interned);
     item->append_child(LayoutBox::create_text(nullptr, run->text,
                                               pool.inherited_only(interned, Display::Inline)));
     return item;
 }
 
-// CSS Flexbox 1 §4: each in-flow child of a flex container becomes a flex
-// item, and each contiguous sequence of child text runs is wrapped in an
-// anonymous block container flex item. Without the wrapper a text run was an
-// item of its own, laid out as a bare text box: its height was the font's
-// 1.25em whatever `line-height` said (Chromium 158 gives `display: flex;
-// line-height: 40px` with `content: 'x'` a 40px box in a 60px cell, where
-// the bare run made it 20px), and it had no line box for an ancestor
-// inline-block to take its baseline from (CSS 2.1 §10.8.1: 24.46px for a
-// line where the browser has 20px). The wrapper is a block container, so the
-// run is laid out as the line boxes it is. An inline element child is left
-// as the item it was; only text runs are wrapped here. A generated inline box
-// is not a text run of its element: it is an item, blockified by the function
+// CSS Flexbox 1 §4 and CSS Grid 1 §4: each in-flow child of a flex or grid
+// container becomes a flex or grid item, and each contiguous sequence of
+// child text runs is wrapped in an anonymous block container item. Without the
+// wrapper a text run was an item of its own, laid out as a bare text box: its
+// height was the font's 1.25em whatever `line-height` said (Chromium 158
+// gives `display: flex; line-height: 40px` with `content: 'x'` a 40px box in
+// a 60px cell, where the bare run made it 20px), and it had no line box for
+// an ancestor inline-block to take its baseline from (CSS 2.1 §10.8.1:
+// 24.46px for a line where the browser has 20px). The wrapper is a block
+// container, so the run is laid out as the line boxes it is, at the
+// container's used `line-height`. An inline element child is left as the item
+// it was; only text runs are wrapped here. A generated inline box is not a
+// text run of its element: it is an item, blockified by `blockified_generated_box`
 // above.
-void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
-    if (!box || box->box_type != BoxType::FlexNode || box->children.empty()) return;
+//
+// Phase 1157 (CSS Flexbox 1 §4, CSS Grid 1 §4): a contiguous run of a flex
+// or grid container's own text that holds only white space is not rendered
+// (as if `display: none`), whatever `white-space` says. `build_layout_tree`
+// keeps whitespace-only text nodes when `white-space` preserves spaces or
+// newlines (`pre`, `pre-wrap`, `pre-line`, `break-spaces`), so before this
+// check every preserved whitespace node became an anonymous item with a
+// line box of its own. A whitespace-only node that immediately follows a
+// kept text run (even with an out-of-flow box or collapsed DOM comment
+// between them) stays part of the text sequence, matching Chromium 158; every
+// other whitespace-only node — alone, leading, trailing after an in-flow
+// child, or between non-text items — is dropped.
+void normalize_flex_or_grid_children(const std::shared_ptr<LayoutBox>& box,
+                                     ComputedStylePool& pool) {
+    if (!box || box->children.empty()) return;
 
     std::vector<std::shared_ptr<LayoutBox>> normalized;
     normalized.reserve(box->children.size());
     std::shared_ptr<LayoutBox> current_anon = nullptr;
     SharedComputedStyle anon_style;
+    bool preceded_by_kept_text = false;
     bool changed = false;
 
     for (const auto& ch : box->children) {
@@ -621,6 +667,9 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
                              !ch->style->is_out_of_flow();
         if (!is_text) {
             current_anon = nullptr;
+            if (!ch || !ch->style || !ch->style->is_out_of_flow()) {
+                preceded_by_kept_text = false;
+            }
             normalized.push_back(ch);
             continue;
         }
@@ -628,7 +677,12 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
             // A generated inline box: an item of its own, not a run of its
             // element's text.
             current_anon = nullptr;
+            preceded_by_kept_text = false;
             normalized.push_back(blockified_generated_box(ch, pool));
+            changed = true;
+            continue;
+        }
+        if (!preceded_by_kept_text && is_all_whitespace(ch->text)) {
             changed = true;
             continue;
         }
@@ -638,6 +692,7 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
             normalized.push_back(current_anon);
         }
         current_anon->append_child(ch);
+        preceded_by_kept_text = true;
         changed = true;
     }
 
@@ -648,31 +703,17 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
     }
 }
 
-// CSS Grid 1 §4: each in-flow child of a grid container becomes a grid item,
-// and the display type of a grid item is blockified (CSS Display 3 §2.7), as
-// it is in a flex container. An inline generated box was laid out as the bare
-// text run it is in the tree, an item of its own that took none of the box's
-// own style: `display: inline; content: "X"; line-height: 40px` was a 20px
-// item in a grid host whose `line-height` is 20px, where Chromium 158 gives
-// the host 99px: a 40px item, a 20px one, a 13px one and a 20px one under
-// its padding and border. The engine already answers `block` for the
-// computed `display` of such a box; this lays it out as one.
-void normalize_grid_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
-    if (!box || box->box_type != BoxType::GridNode || box->children.empty()) return;
+void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
+    if (!box || box->box_type != BoxType::FlexNode) return;
+    normalize_flex_or_grid_children(box, pool);
+}
 
-    bool changed = false;
-    for (auto& ch : box->children) {
-        if (!ch || !ch->style || ch->node || ch->box_type != BoxType::TextNode) continue;
-        if (ch->style->is_out_of_flow() || !ch->style->is_inline()) continue;
-        // A generated inline box: an item of its own, with its own style.
-        ch = blockified_generated_box(ch, pool);
-        ch->parent = box;
-        changed = true;
-    }
-    if (!changed) return;
-    for (auto& ch : box->children) {
-        ch->parent = box;
-    }
+// CSS Grid 1 §4: same anonymous-item wrapping and whitespace-item suppression
+// as flex containers (shared in `normalize_flex_or_grid_children`), plus
+// blockification of generated inline boxes (`blockified_generated_box`).
+void normalize_grid_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
+    if (!box || box->box_type != BoxType::GridNode) return;
+    normalize_flex_or_grid_children(box, pool);
 }
 
 // CSS 2.1 §17.2.1. Ordinary children of a CSS table still need to enter
@@ -939,9 +980,12 @@ void split_inline_box_around_blocks(
     }
 }
 
-/// Bounds of a box's content and descendants, kept separate from its padding
-/// box. The walk below is bottom-up so an element's scroll area can include
-/// the scrollable overflow of visible descendants without rescanning subtrees.
+/// Bounds of the scrollable content area, including the padding box. CSSOM's
+/// scrollable area starts at the element's scroll origin: negative overflow on
+/// the unreachable side does not enlarge it, and a box wholly beyond that
+/// origin cannot make overflow in the other axis reachable either. The
+/// bottom-up walk lets visible descendants contribute without rescanning
+/// subtrees.
 struct ScrollableContentBounds {
     bool has_bounds{false};
     float left{0.0f};
@@ -969,10 +1013,57 @@ struct ScrollableContentBounds {
         bottom = std::max(bottom, y2);
     }
 
-    void include(const ScrollableContentBounds& other) {
-        if (!other.has_bounds) return;
-        include(Rect(other.left, other.top, other.right - other.left,
-                     other.bottom - other.top), true);
+    void include_reachable(const Rect& rect, const Rect& padding_box, bool rtl,
+                           bool independent_axes = false) {
+        const float width = std::max(0.0f, rect.width);
+        const float height = std::max(0.0f, rect.height);
+        const float x1 = rect.x;
+        const float x2 = x1 + width;
+        const float y1 = rect.y;
+        const float y2 = y1 + height;
+
+        // A zero-width line (notably one made by <br>) can still extend the
+        // scrollHeight. Keep it when its point lies on the reachable side of
+        // the horizontal origin; similarly, a zero-height box may extend the
+        // scrollWidth.
+        const bool reaches_x = rtl ? (width > 0.0f ? x1 < padding_box.right()
+                                                   : x1 <= padding_box.right())
+                                   : (width > 0.0f ? x2 > padding_box.left()
+                                                   : x1 >= padding_box.left());
+        const bool reaches_y = height > 0.0f ? y2 > padding_box.top()
+                                              : y1 >= padding_box.top();
+        if (!independent_axes && (!reaches_x || !reaches_y)) return;
+
+        // The horizontal scroll origin is at the left padding edge in LTR and
+        // at the right padding edge in RTL. Vertical scrolling always starts
+        // at the top padding edge. Clip only the unreachable-side part; the
+        // opposite side remains real overflow (including a float that spans
+        // the origin while extending behind it).
+        const float reachable_left = rtl ? x1 : std::max(x1, padding_box.left());
+        const float reachable_right = rtl ? std::min(x2, padding_box.right()) : x2;
+        const float reachable_top = std::max(y1, padding_box.top());
+        const float reachable_bottom = y2;
+        const bool valid_x = reachable_right >= reachable_left;
+        const bool valid_y = reachable_bottom >= reachable_top;
+        if (!independent_axes && (!valid_x || !valid_y)) return;
+        if (!has_bounds) {
+            // Inline and text boxes have no padding-box baseline; their first
+            // actual fragment has to reach both origins before it can seed a
+            // rectangular area.
+            if (!reaches_x || !reaches_y || !valid_x || !valid_y) return;
+            include(Rect(reachable_left, reachable_top,
+                         reachable_right - reachable_left,
+                         reachable_bottom - reachable_top), true);
+            return;
+        }
+        if (reaches_x && valid_x) {
+            left = std::min(left, reachable_left);
+            right = std::max(right, reachable_right);
+        }
+        if (reaches_y && valid_y) {
+            top = std::min(top, reachable_top);
+            bottom = std::max(bottom, reachable_bottom);
+        }
     }
 
     Rect rect() const {
@@ -986,23 +1077,32 @@ struct ScrollableOverflowFrame {
     const LayoutBox* box{nullptr};
     size_t next_child{0};
     ScrollableContentBounds content;
+    Rect padding_box;
     Rect scroll_area;
+    bool rtl{false};
     bool has_scroll_area{false};
 };
 
 ScrollableOverflowFrame begin_scrollable_overflow_frame(const LayoutBox* box) {
     ScrollableOverflowFrame frame;
     frame.box = box;
+    frame.padding_box = box->dimensions.padding_box();
+    frame.rtl = box->style->direction == Direction::Rtl;
     // Inline and text boxes have no single border or content box. Their actual
     // fragments are in the owning IFC's line boxes; treating their default
     // (0,0,0,0) dimensions as geometry would create false overflow at origin.
     if (box->box_type != BoxType::InlineNode && box->box_type != BoxType::TextNode) {
-        frame.content.include(box->dimensions.content, true);
+        frame.content.include(frame.padding_box, true);
     }
     for (const LineBox& line : box->line_boxes) {
-        frame.content.include(line.rect);
+        // Chromium lets a scroll container expose its empty <br>-only lines,
+        // but an overflow-visible box's trailing empty lines are not part of
+        // its scrollable area. A later non-empty line still contributes its
+        // full position, so leading empty lines before text remain counted.
+        if (line.fragments.empty() && box->style->overflow == Overflow::Visible) continue;
+        frame.content.include_reachable(line.rect, frame.padding_box, frame.rtl);
         for (const InlineFragment& fragment : line.fragments) {
-            frame.content.include(fragment.rect);
+            frame.content.include_reachable(fragment.rect, frame.padding_box, frame.rtl);
         }
     }
     return frame;
@@ -1022,12 +1122,21 @@ void synchronize_scrollable_overflow(const std::shared_ptr<LayoutBox>& root) {
 
         const LayoutBox* box = frame.box;
         if (frame.content.has_bounds) {
-            const Rect content = frame.content.rect();
+            frame.scroll_area = frame.content.rect();
             const EdgeSizes padding = box->dimensions.padding;
-            frame.scroll_area = Rect(content.x - padding.left,
-                                     content.y - padding.top,
-                                     content.width + padding.left + padding.right,
-                                     content.height + padding.top + padding.bottom);
+            // Padding stays attached to the far edge as content overflows.
+            // The origin-side padding is already in the initial padding box;
+            // only extend the far side beyond it. This also keeps a clamped
+            // line's complete scrollHeight visible to panel-sizing scripts.
+            if (frame.rtl && frame.scroll_area.left() < frame.padding_box.left()) {
+                frame.scroll_area.x -= padding.left;
+                frame.scroll_area.width += padding.left;
+            } else if (!frame.rtl && frame.scroll_area.right() > frame.padding_box.right()) {
+                frame.scroll_area.width += padding.right;
+            }
+            if (frame.scroll_area.bottom() > frame.padding_box.bottom()) {
+                frame.scroll_area.height += padding.bottom;
+            }
             frame.has_scroll_area = true;
         }
         if (box->box_type != BoxType::InlineNode && box->node && box->node->is_element() &&
@@ -1042,11 +1151,36 @@ void synchronize_scrollable_overflow(const std::shared_ptr<LayoutBox>& root) {
         const bool child_is_inline = box->box_type == BoxType::InlineNode;
         const bool child_is_in_flow = !box->style->is_out_of_flow();
         const bool child_overflow_visible = box->style->overflow == Overflow::Visible;
+        const bool child_has_transform = box->style->has_transform &&
+                                        !box->style->transform_matrix.is_identity();
+        const Rect ancestor_border_box = child_has_transform
+                                             ? box->style->transform_matrix.map_rect(child_border_box)
+                                             : child_border_box;
+        const Rect ancestor_scroll_area = child_has_transform
+                                              ? box->style->transform_matrix.map_rect(child_scroll_area)
+                                              : child_scroll_area;
         stack.pop_back();
         if (!stack.empty() && child_is_in_flow) {
-            ScrollableContentBounds& parent = stack.back().content;
+            ScrollableOverflowFrame& parent = stack.back();
+            const bool parent_is_scroll_container =
+                parent.box->style->overflow != Overflow::Visible;
+            // In a scroll container, layout overflow remains part of the area
+            // alongside a transformed descendant's painted overflow. In an
+            // overflow-visible ancestor, only the transformed bounds contribute.
+            // The latter can extend one axis while lying beyond the origin in
+            // the other; scroll containers discard that transformed rectangle
+            // unless it is reachable from both origins.
+            const bool include_layout_bounds =
+                !child_has_transform || parent_is_scroll_container;
             if (!child_is_inline && box->box_type != BoxType::TextNode) {
-                parent.include(child_border_box);
+                if (include_layout_bounds) {
+                    parent.content.include_reachable(child_border_box, parent.padding_box,
+                                                     parent.rtl);
+                }
+                if (child_has_transform) {
+                    parent.content.include_reachable(ancestor_border_box, parent.padding_box,
+                                                     parent.rtl, !parent_is_scroll_container);
+                }
             }
             // A non-visible overflow box clips its contents from the ancestor's
             // scrollable area, but its own scrollHeight/scrollWidth still see
@@ -1055,7 +1189,14 @@ void synchronize_scrollable_overflow(const std::shared_ptr<LayoutBox>& root) {
             // an ancestor's scroll area; their static-position geometry is a
             // separate layout result and is not a flow-content extent.
             if (child_has_scroll_area && (child_is_inline || child_overflow_visible)) {
-                parent.include(child_scroll_area);
+                if (include_layout_bounds) {
+                    parent.content.include_reachable(child_scroll_area, parent.padding_box,
+                                                     parent.rtl);
+                }
+                if (child_has_transform) {
+                    parent.content.include_reachable(ancestor_scroll_area, parent.padding_box,
+                                                     parent.rtl, !parent_is_scroll_container);
+                }
             }
         }
     }
@@ -1063,15 +1204,14 @@ void synchronize_scrollable_overflow(const std::shared_ptr<LayoutBox>& root) {
 
 } // namespace
 
-/// The element's decoded `url()` background images, for the style it was
-/// resolved with (Phase 662; one entry per layer since Phase 808). A data URI
-/// is its own bytes; anything else is resolved against the document and shares
-/// the document's image cache with `<img>` of the same URL — one download, one
-/// decode. The answers land in the element's Rare slot, one per style layer in
-/// the style's order (`nullptr` where a layer names no `url()`), which the
-/// painter reads through the box's node.
-std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const Element& element,
-                                                                          const ComputedStyle& style) {
+/// The decoded `url()` background images of a style (Phase 662; one entry per
+/// layer since Phase 808). A data URI is its own bytes; anything else is
+/// resolved against the document and shares the document's image cache with
+/// `<img>` of the same URL — one download, one decode. One entry per style
+/// layer in the style's order, `nullptr` where a layer names no `url()`.
+std::vector<std::shared_ptr<ImageData>> decode_background_images(const Element& element,
+                                                                 const ComputedStyle& style,
+                                                                 bool generated_box) {
     std::vector<std::shared_ptr<ImageData>> images(style.background_layers.size(), nullptr);
     if (!style.has_background_image) return images;
     bool any = false;
@@ -1108,7 +1248,22 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
         for (char& ch : co) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
         if (co == "use-credentials") creds = true;
     }
-    ctx = DocumentStyles::request_context(*doc, mode, creds);
+    if (generated_box) {
+        // The context of the build in progress, asked for once a build. The
+        // mode and the credentials are all that `request_context` takes from
+        // its parameters; the rest it reads from the document, which is the
+        // one this build is laying out.
+        if (t_build_request_context.document.expired() ||
+            t_build_request_context.document.lock() != doc) {
+            t_build_request_context.document = doc;
+            t_build_request_context.ctx = DocumentStyles::request_context(*doc, mode, creds);
+        }
+        ctx = t_build_request_context.ctx;
+        ctx.mode = mode;
+        ctx.include_credentials = creds;
+    } else {
+        ctx = DocumentStyles::request_context(*doc, mode, creds);
+    }
     for (std::size_t i = 0; i < images.size(); ++i) {
         const std::string& url_spec = style.background_layers[i].url;
         if (url_spec.empty()) continue;
@@ -1145,6 +1300,15 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
         }
         images[i] = image;
     }
+    return images;
+}
+
+/// The element's own decoded `url()` background images, for the style it was
+/// resolved with: decoded as above and kept in the element's Rare slot, which
+/// the painter reads through the box's node.
+std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const Element& element,
+                                                                          const ComputedStyle& style) {
+    std::vector<std::shared_ptr<ImageData>> images = decode_background_images(element, style, false);
     element.set_background_images(std::move(images));
     return element.background_images();
 }
@@ -1156,6 +1320,10 @@ std::shared_ptr<ImageData> load_image_for_element(const Element& element) {
 std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& element,
                                                                 std::shared_ptr<AnimatedImage>* out_animation) {
     if (out_animation) *out_animation = nullptr;
+    std::shared_ptr<Document> doc = element.owner_document();
+    // HTML §4.8.4.3.7: an image whose owner document has no browsing context
+    // (createHTMLDocument, DOMParser, createDocument, template_document) never loads.
+    if (doc && doc->is_windowless()) return nullptr;
     const std::string src(trim_ascii_sv(element.get_attribute("src")));
     if (src.empty()) return nullptr;
 
@@ -1168,7 +1336,7 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
         // immutable, so the animation can be shared like a fetched one, and
         // a rebuild must find the same AnimatedImage: a fresh decode would
         // restart the clock on every rebuild.
-        if (std::shared_ptr<Document> doc = element.owner_document()) {
+        if (doc) {
             if (out_animation) {
                 bool animation_cached = false;
                 *out_animation = doc->find_cached_animation(src, animation_cached);
@@ -1184,7 +1352,6 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
         return ImageDecoder::decode_bytes(data, body.size(), mime.essence());
     }
 
-    std::shared_ptr<Document> doc = element.owner_document();
     ResourceRequestContext ctx;
     if (doc) {
         RequestMode mode = RequestMode::NoCors;
@@ -1484,6 +1651,20 @@ void LayoutTree::build_boxes(
                     final_content = pseudo.content;
                 }
                 const bool has_text = !final_content.empty();
+                // A generated box's own `url()` background images (Phase 1106):
+                // decoded here, as the element's are above, and carried by the
+                // box's style, since a generated box has no node for the
+                // painter to read its element's images through. A style that
+                // names no `url()` is the pool's shared one, as before.
+                auto own_style = [&](ComputedStyle box_style) -> SharedComputedStyle {
+                    bool any_url = false;
+                    for (const BackgroundImageLayer& layer : box_style.background_layers) {
+                        if (!layer.url.empty()) any_url = true;
+                    }
+                    if (!box_style.has_background_image || !any_url) return pool.intern(std::move(box_style));
+                    return pool.intern_generated(std::move(box_style),
+                                                 decode_background_images(*element, box_style, true));
+                };
                 if (pseudo.is_inline()) {
                     if (!has_text) {
                         // An inline box with no text in it is not generated.
@@ -1503,14 +1684,20 @@ void LayoutTree::build_boxes(
                         }
                         ComputedStyle item_style = pseudo;
                         item_style.display = Display::Block;
-                        return LayoutBox::create_block(nullptr, pool.intern(std::move(item_style)));
+                        return LayoutBox::create_block(nullptr, own_style(std::move(item_style)));
                     }
-                    SharedComputedStyle run_style = pool.intern(pseudo);
+                    // In a flex or grid container the run becomes an item of
+                    // its own (`blockified_generated_box`), which paints the
+                    // box's background; in any other host it is a run of the
+                    // host's line, and the painter tiles its picture behind
+                    // the run's fragments. Either way its style carries the
+                    // images.
+                    SharedComputedStyle run_style = own_style(pseudo);
                     return LayoutBox::create_text(nullptr, collapse_whitespace(final_content),
                                                   std::move(run_style));
                 }
                 if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;
-                SharedComputedStyle box_style = pool.intern(pseudo);
+                SharedComputedStyle box_style = own_style(pseudo);
                 std::shared_ptr<LayoutBox> own;
                 if (pseudo.is_table()) own = LayoutBox::create_table(nullptr, box_style);
                 else if (pseudo.is_table_row()) own = LayoutBox::create_table_row(nullptr, box_style);
@@ -1630,6 +1817,7 @@ std::shared_ptr<LayoutBox> LayoutTree::build_box(
     CounterContext counter_ctx;
     CounterContext* prev = t_counter_ctx;
     if (!prev) t_counter_ctx = &counter_ctx;
+    BuildRequestContextGuard build_request_context;
     build_boxes(node, resolver, parent_style, pool, depth, boxes, split_inline_blocks);
     if (!prev) t_counter_ctx = nullptr;
     if (boxes.empty()) return nullptr;
@@ -1689,6 +1877,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
     // CSS counters (Phase 379): fresh scope per layout.
     CounterContext counter_ctx;
     t_counter_ctx = &counter_ctx;
+    // The document's request context, for the generated boxes of this build.
+    BuildRequestContextGuard build_request_context;
     // The tree normally starts at body, but a display:none HTML ancestor hides
     // that whole tree, including both candidates for canvas propagation.
     if (!html_style || !html_style->is_none()) {
@@ -1836,11 +2026,27 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
 
         if (box->box_type != BoxType::InlineNode && box->node && box->node->is_element()) {
             Element* el = box->node->as_element();
-            if (!el->has_layout_box()) {
-                el->set_layout_box(box->dimensions.border_box(), box->dimensions.border, box->dimensions.padding);
-            } else {
-                el->union_layout_box(box->dimensions.border_box());
+            BoxDimensions geometry = box->dimensions;
+            // On a collapsed-table perimeter the painter stores a whole
+            // border so it can paint both halves, but a cell's CSSOM border
+            // box reaches only to the grid line. Use its half-edge geometry
+            // for DOM measurements; leave the painter's dimensions alone.
+            if (box->box_type == BoxType::TableCellNode && box->border_override && box->border_scale == 0.5f) {
+                const auto& b = *box->border_override;
+                geometry.border = EdgeSizes(b.top * 0.5f, b.right * 0.5f,
+                                            b.bottom * 0.5f, b.left * 0.5f);
             }
+            if (!el->has_layout_box()) {
+                el->set_layout_box(geometry.border_box(), geometry.border, geometry.padding);
+            } else {
+                el->union_layout_box(geometry.border_box());
+            }
+            // A MouseEvent's layerX is measured from its target's layer, which
+            // is this box when it is positioned or transformed (Phase 1074).
+            const bool transformed = box->style && box->style->has_transform;
+            const bool is_layer = box->style && (box->style->is_positioned() || transformed);
+            el->set_layout_layer(is_layer, transformed ? box->style->transform_matrix.e : 0.0f,
+                                 transformed ? box->style->transform_matrix.f : 0.0f);
         }
 
         // Synchronize inline elements (`<span>`, `<a>`, `<b>`, ...) and inline images from IFC fragments.

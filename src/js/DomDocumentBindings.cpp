@@ -685,12 +685,14 @@ void setup_dom_parser(Iface& I) {
         const std::string url = rel_doc ? rel_doc->url() : std::string("about:blank");
         if (type == "text/html") {
             auto document = HtmlParser::parse(text.str(), false);
+            document->set_windowless(true);
             document->set_url(url);
             document->set_ready_state("complete");
             set_owner_of_tree(document);
             return wrap(target_realm, document);
         }
         auto document = std::make_shared<Document>();
+        document->set_windowless(true);
         document->set_content_type(type);
         document->set_url(url);
         document->set_ready_state("complete");
@@ -740,6 +742,7 @@ JsValue construct_document(Realm& realm, const InterfaceDef&, Args, const JsValu
 
 std::shared_ptr<Document> make_document(Realm& realm, bool with_skeleton, const std::string* title) {
     auto document = std::make_shared<Document>();
+    document->set_windowless(true);
     document->set_url("about:blank");
     document->set_ready_state("complete");
     if (with_skeleton) {

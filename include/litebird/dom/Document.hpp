@@ -134,12 +134,18 @@ public:
     void set_current_script(const std::shared_ptr<Element>& script) { m_current_script = script; }
     /// The document that owns the contents of this document's <template>
     /// elements: a separate one with no window, so that nothing in a template
-    /// runs or loads. Made on first use.
+    /// runs or loads. Made on first use; a template document answers itself.
     std::shared_ptr<Document> template_document();
+    Document* existing_template_document() const { return m_template_document.get(); }
     /// True for the one document a window shows; false for those a script
     /// creates (createHTMLDocument, DOMParser) and for template_document().
     bool has_window() const { return m_has_window; }
     void set_has_window(bool value) { m_has_window = value; }
+    /// True for a document created without a browsing context (template_document,
+    /// createHTMLDocument, DOMParser, createDocument, new Document, cloneNode),
+    /// while leaving standalone C++ documents with no script realm untouched.
+    bool is_windowless() const { return !m_has_window && (m_windowless || script_object() != nullptr); }
+    void set_windowless(bool value) { m_windowless = value; }
     /// The id of the DOM Realm whose Window currently shows this document (0 if none).
     uint64_t browsing_realm_id() const { return m_browsing_realm_id; }
     void set_browsing_realm_id(uint64_t id) { m_browsing_realm_id = id; }
@@ -286,7 +292,7 @@ public:
         m_layout_tree_version = 0;
     }
     bool has_layout_updater() const { return static_cast<bool>(m_layout_updater); }
-    void mark_layout_clean() { m_layout_tree_version = tree_version(); }
+    void mark_layout_clean();
     void invalidate_layout() { m_layout_tree_version = 0; }
     /// Runs `m_layout_updater` if attached and the DOM/style tree has mutated
     /// since the last layout pass. No-op on standalone unit-test documents
@@ -294,6 +300,23 @@ public:
     void ensure_layout();
     /// Attaches the default CSS + LayoutTree reflow updater if none is set.
     void install_default_layout_updater();
+
+    // The layout cascade reads CSS text, whereas CSSOM owns parsed rules. A
+    // snapshot is used only while its owner and source still describe the same
+    // sheet; it never changes the element's text or linked resource.
+    struct CssomSheet {
+        std::weak_ptr<Element> owner;
+        std::string source;
+        std::string media_attribute;
+        std::string media;
+        // Lazily serializes the current rules on the next layout; repeated
+        // script writes before a geometry read need not serialize each time.
+        std::function<std::string()> serialize;
+        bool disabled{false};
+    };
+    void set_cssom_sheet(const std::shared_ptr<Element>& owner, CssomSheet sheet);
+    const CssomSheet* cssom_sheet(const Element& owner, const std::string& source) const;
+    void forget_cssom_sheet(const Element& owner);
 
     // --- Constructable stylesheets ---------------------------------------------
     /// One sheet a script built (`new CSSStyleSheet()`) and the document
@@ -314,6 +337,7 @@ public:
     /// Replaces the adopted list, as `document.adoptedStyleSheets = [...]` does.
     void set_adopted_sheets(std::vector<std::shared_ptr<AdoptedStyleSheet>> sheets) {
         m_adopted_sheets = std::move(sheets);
+        invalidate_layout();
     }
 
     // --- Per-document subresource caches (CSS & images) ------------------------
@@ -351,7 +375,9 @@ private:
     std::weak_ptr<Element> m_modal_dialog;
     std::weak_ptr<Element> m_current_script;
     std::shared_ptr<Document> m_template_document;
+    bool m_is_template_document{false};
     bool m_has_window{false};
+    bool m_windowless{false};
     uint64_t m_browsing_realm_id{0};
     bool m_opaque_origin{false};
     std::string m_inherited_origin_url;
@@ -385,6 +411,8 @@ private:
     /// types, and text is what an `insertRule`/`replaceSync` can always be
     /// written back to. See `Document::adopted_sheets`.
     std::vector<std::shared_ptr<AdoptedStyleSheet>> m_adopted_sheets;
+    std::vector<uint64_t> m_layout_adopted_generations;
+    std::unordered_map<const Element*, CssomSheet> m_cssom_sheets;
 
     std::unique_ptr<StyleSheetCache> m_stylesheet_cache;
     mutable std::uint64_t m_css_url_origin_nonce{0};

@@ -273,23 +273,62 @@ void Document::remove_doctype() {
 }
 
 std::shared_ptr<Document> Document::template_document() {
+    if (m_is_template_document) {
+        return std::static_pointer_cast<Document>(shared_from_this());
+    }
     if (!m_template_document) {
         m_template_document = std::make_shared<Document>();
-        m_template_document->set_quirks_mode(m_quirks_mode);
-        // An XML document's templates hold XML: names keep their case there too.
-        m_template_document->set_content_type(m_content_type);
+        m_template_document->m_is_template_document = true;
+        m_template_document->m_windowless = true;
+        // HTML §4.12.3: an HTML document's associated inert template document
+        // is an HTML document ("text/html") in no-quirks mode; every XML
+        // document's is an XML document ("application/xml").
+        m_template_document->set_content_type(m_is_html ? "text/html" : "application/xml");
     }
     return m_template_document;
+}
+
+void Document::set_cssom_sheet(const std::shared_ptr<Element>& owner, CssomSheet sheet) {
+    sheet.owner = owner;
+    m_cssom_sheets[owner.get()] = std::move(sheet);
+    invalidate_layout();
+}
+
+const Document::CssomSheet* Document::cssom_sheet(const Element& owner, const std::string& source) const {
+    auto found = m_cssom_sheets.find(&owner);
+    if (found == m_cssom_sheets.end() || found->second.owner.lock().get() != &owner ||
+        found->second.source != source) return nullptr;
+    return &found->second;
+}
+
+void Document::forget_cssom_sheet(const Element& owner) {
+    m_cssom_sheets.erase(&owner);
+}
+
+void Document::mark_layout_clean() {
+    m_layout_tree_version = tree_version();
+    m_layout_adopted_generations.clear();
+    for (const auto& sheet : m_adopted_sheets)
+        m_layout_adopted_generations.push_back(sheet ? sheet->generation : 0);
 }
 
 void Document::ensure_layout() {
     if (!m_layout_updater || m_in_layout_update) return;
     const uint64_t current_ver = tree_version();
-    if (m_layout_tree_version == current_ver && current_ver != 0) return;
+    bool adopted_unchanged = m_layout_adopted_generations.size() == m_adopted_sheets.size();
+    if (adopted_unchanged) {
+        for (std::size_t i = 0; i < m_adopted_sheets.size(); ++i) {
+            if (m_layout_adopted_generations[i] != (m_adopted_sheets[i] ? m_adopted_sheets[i]->generation : 0)) {
+                adopted_unchanged = false;
+                break;
+            }
+        }
+    }
+    if (m_layout_tree_version == current_ver && current_ver != 0 && adopted_unchanged) return;
 
     m_in_layout_update = true;
     m_layout_updater(*this);
-    m_layout_tree_version = tree_version();
+    mark_layout_clean();
     m_in_layout_update = false;
 }
 

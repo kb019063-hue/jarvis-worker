@@ -4,9 +4,11 @@
 
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/DomEventDispatch.hpp"
+#include "litebird/js/IterationCursor.hpp"
 #include "litebird/js/EventLoop.hpp"
 
 #include <chrono>
+#include <cmath>
 
 namespace litebird {
 namespace dom {
@@ -108,7 +110,24 @@ const EventClass* find_event_class(const std::string& name) {
 }
 
 struct EventState : JsExotic {
+    /// The interface this event implements — `"Event"`, `"MessageEvent"`, and
+    /// so on — set where the event is made (`new_event`) and never after. It is
+    /// the brand the browser checks when a saved getter or `init…Event` is
+    /// asked of a receiver (finding 1076): a real `MessageEvent` is one whatever
+    /// a page has done to its prototype, and whether it was made in this realm
+    /// or in a frame's. The prototype chain is not asked, because a page can
+    /// take it away (`Object.setPrototypeOf(e, null)`) and because another
+    /// realm's event has another realm's prototypes in its chain, and Chromium
+    /// takes both.
+    std::string iface;
     std::string type;
+    /// `layerX` and `layerY` as the first read of either gave them, kept until the event is
+    /// initialised again or dispatched to another target (Phase 1074). `layer_target` is the
+    /// target they were kept for, as a weak pointer so that a target taken away is not matched.
+    bool layer_fixed{false};
+    std::weak_ptr<Node> layer_target;
+    double layer_x{0};
+    double layer_y{0};
     bool bubbles{false};
     bool cancelable{false};
     bool composed{false};
@@ -147,6 +166,34 @@ struct EventState : JsExotic {
 
 EventState& this_event() {
     return this_state<EventState>("Event");
+}
+
+// The classes from `name` down to `Event`, base first (defined below, after the
+// classes themselves).
+std::vector<const EventClass*> class_chain(const std::string& name);
+
+// The brand the browser checks *before* it converts an argument or counts
+// them: the receiver has to be an instance of the interface the member
+// belongs to, or of one that inherits from it. Measured on Chromium 158
+// (finding 1076): `MessageEvent.prototype.initMessageEvent.call(new Event
+// ('x'), …)` is an `Illegal invocation` with a good argument, with a bad one
+// and with none at all, and `Event.prototype.initEvent.call(new Event('x'),
+// 'a')` is not asked at all, because every event is an `Event`.
+//
+// The interface an event *is* (`EventState::iface`, set where it is made) and
+// not the prototypes above it: a page that took the prototype away —
+// `Object.setPrototypeOf(new MessageEvent('m'), null)` — still has a
+// `MessageEvent`, and so does a saved getter given the event a frame made. The
+// landing session's `brand` page (43 lines) lost 30 of them to a chain walk
+// that had to find *this* realm's `MessageEvent.prototype`; both are receivers
+// the browser takes, `get.call(e)` answering `null` and `init.call(e, 'new')`
+// answering `undefined`.
+EventState& this_event_of(Realm&, const char* iface) {
+    EventState& state = this_event();
+    for (const EventClass* cls : class_chain(state.iface)) {
+        if (cls->name == iface) return state;
+    }
+    throw_illegal_invocation(iface);
 }
 
 // The closed shadow root whose tree `node` is in — itself, when `node` is
@@ -221,15 +268,152 @@ std::vector<const EventClass*> class_chain(const std::string& name) {
     return {chain.rbegin(), chain.rend()};
 }
 
+// Whether the event was made as `name` or as something derived from it (a
+// PointerEvent is a MouseEvent, and so is a WheelEvent).
+bool event_is(const EventState& state, const char* name) {
+    for (const EventClass* cls : class_chain(state.iface)) {
+        if (std::string(cls->name) == name) return true;
+    }
+    return false;
+}
+
+// A `Window?` argument's own test, `MessageEventSource`'s too: a window, and
+// nothing that merely looks like one. The brand is `is_window_object`
+// (`DomWindowBindings.cpp`): a global object wears a `WindowExotic` and nothing
+// else does, so a frame's window is a window, `Object.create(window)` and a
+// document are not, and **a frame that has been removed keeps its window** —
+// its realm has ended and the realm table no longer knows it, but the object a
+// page kept is still the window the browser says it is. This engine refused
+// that one for a merge, and the landing session lost a line of `frw` to it: a
+// page that keeps a frame's window, a frame it has closed and whose last
+// message it still handles, got an exception where it got an event (finding
+// 1076).
+static bool is_window(Realm&, const JsValue& value) {
+    return is_window_object(value);
+}
+
+// A `MessagePort`, or nothing: the transfer list's own test for one
+// (`MessagePortState`, include/litebird/js/JsOps.hpp), because a port is made
+// by the transfer list and by nothing a page can write.
+bool is_message_port(const JsValue& value) {
+    if (!value.is_object_like() || !value.object_val || !value.object_val->exotic) return false;
+    return static_cast<bool>(std::dynamic_pointer_cast<MessagePortState>(value.object_val->exotic));
+}
+
+// An object this engine built, and nothing that merely inherits from one: the
+// value's own prototype is an interface prototype of a realm, which is what
+// `realm.make()` gives every wrapper and what `Object.create(window)` — its
+// prototype is the window itself — does not have. Measured as `source` in two
+// directions (Chromium 158, finding 1076): a `document`, an element and a
+// `new EventTarget()` are taken by `initMessageEvent` and refused by the
+// constructor as things that are neither a window nor a port, and
+// `Object.create(window)` is refused by both — so the brand is asked for the
+// sentence the browser gives, and `is_event_target`'s chain walk is asked
+// beside it where a listener is meant.
+static bool is_wrapped_dom_object(const JsValue& value) {
+    if (!value.is_object_like() || !value.object_val || !value.object_val->prototype) return false;
+    const JsObject* proto = value.object_val->prototype;
+    for (Realm* realm : live_realms()) {
+        for (const auto& entry : realm->protos) {
+            if (entry.second.is_object() && entry.second.object_val.get() == proto) return true;
+        }
+    }
+    return false;
+}
+
+// The state of `this` when it is an event of `iface` or of a class derived from
+// it, else a TypeError (WebIDL's brand check, which comes before the arguments).
+EventState& this_event_as(const char* iface) {
+    EventState& state = this_event();
+    if (!event_is(state, iface)) throw_illegal_invocation(iface);
+    return state;
+}
+
+// `sequence<MessagePort>`, converted as WebIDL converts it and refused in the
+// browser's own sentences (measured on Chromium 158; findings 1050 and 1061):
+// `undefined` is the empty sequence, anything that is not an object *cannot be
+// converted to a sequence*, an object with no callable `Symbol.iterator` *must
+// have a callable @@iterator property*, and an entry that is not a port is
+// *Failed to convert value to 'MessagePort'*. `who` is the sentence before
+// those, which is the caller's: the method names itself and the constructor
+// names the property it was reading.
+std::vector<JsValue> convert_ports(const JsValue& list, const std::string& who) {
+    std::vector<JsValue> ports;
+    if (list.is_undefined()) return ports;
+    if (!list.is_object_like() || list.is_nullish()) {
+        js_throw_type_error(who + "The provided value cannot be converted to a sequence.");
+    }
+    if (!list.get_property(kIteratorKey).is_callable()) {
+        js_throw_type_error(who + "The object must have a callable @@iterator property.");
+    }
+    // A value is refused as it is read, not after the last one: an iterator
+    // with no end was read to its end here, so `new MessageEvent('m', {ports:
+    // anEndlessIterable})` never returned and the browser calls `next` once
+    // and throws (measured, Chromium 158; finding 1076 — the landing session
+    // stopped the engine from outside). IterationCursor pulls one value at a
+    // time, and asks for the next only once the one before it is a port.
+    IterationCursor cursor(list);
+    while (!cursor.done()) {
+        const JsValue value = cursor.pull();
+        if (cursor.done()) break;
+        if (!is_message_port(value)) {
+            js_throw_type_error(who + "Failed to convert value to 'MessagePort'.");
+        }
+        ports.push_back(value);
+    }
+    return ports;
+}
+
+// `FrozenArray<MessagePort>` is an array that is **frozen**, not one a page
+// may write: on Chromium 158 `Object.isFrozen(e.ports)` is true, `push`, an
+// index write and `length = 0` each throw a TypeError, `defineProperty` on it
+// throws, and the getter answers the same object every read ([SameObject],
+// finding 1076). A cell's `frozen`, `sealed` and `extensible` are what
+// `Object.freeze` sets on one (JsValue's account of ECMA-262 §7.3.15); the
+// array is made here rather than passed through that method, which is a
+// builtin the page can replace. Everything else about it is an ordinary
+// array: `Array.isArray` is true and its own name is `length`.
+JsValue frozen_ports(std::vector<JsValue> ports) {
+    JsValue array = JsValue::make_array(std::move(ports));
+    if (JsObject* cell = array.property_cell()) {
+        cell->frozen = true;
+        cell->sealed = true;
+        cell->extensible = false;
+    }
+    return array;
+}
+
+// `MessageEventSource?` is a window or a `MessagePort`, and Chromium 158 says
+// so in two sentences that are not interchangeable (measured, finding 1076):
+// something that is not an event target at all — a plain object, a number, a
+// string, a symbol — is *Failed to read the 'source' property from
+// 'MessageEventInit': Failed to convert value to 'EventTarget'*, and an event
+// target that is neither the window nor a port — a document, a div — is *The
+// optional 'source' property is neither a Window nor MessagePort*. A document
+// is taken by `initMessageEvent`'s own `source` and refused here; that is the
+// browser's inconsistency, measured both ways (findings 1061 and 1076), and
+// this engine keeps each where the browser has it.
+JsValue convert_message_source(Realm& realm, const JsValue& value) {
+    const std::string prefix = "Failed to construct 'MessageEvent': ";
+    if (value.is_nullish()) return null();
+    if (is_message_port(value) || is_window(realm, value)) return value;
+    if (!is_wrapped_dom_object(value)) {
+        js_throw_type_error(prefix + "Failed to read the 'source' property from 'MessageEventInit': "
+                                     "Failed to convert value to 'EventTarget'.");
+    }
+    js_throw_type_error(prefix + "The optional 'source' property is neither a Window nor MessagePort.");
+}
+
 void fill_defaults(EventState& state, const std::string& iface) {
     for (const EventClass* cls : class_chain(iface)) {
         for (const auto& def : cls->fields) state.set_field(def.name, default_of(def));
     }
-    if (iface == "MessageEvent") state.set_field("ports", JsValue::make_array());
+    if (iface == "MessageEvent") state.set_field("ports", frozen_ports({}));
 }
 
 JsValue new_event(Realm& realm, const std::string& iface, const JsValue* derived) {
     auto state = std::make_shared<EventState>();
+    state->iface = iface;
     state->time_stamp = time_now(realm);
     fill_defaults(*state, iface);
     JsValue event = realm.make(iface.c_str(), state, derived);
@@ -249,11 +433,24 @@ JsValue new_event(Realm& realm, const std::string& iface, const JsValue* derived
 }
 
 JsValue construct_event(Realm& realm, const InterfaceDef& def, Args args, const JsValue* derived) {
-    require_args(args, 1, (std::string(def.name) + " constructor").c_str());
+    // The two sentences every event constructor shares, in the browser's words
+    // rather than this file's (measured on Chromium 158, finding 1076):
+    // `require_args` says `Failed to execute 'MessageEvent constructor': 1
+    // argument required, but only 0 present.` and the browser says `Failed to
+    // construct 'MessageEvent': …`; and a second argument that is neither
+    // nullish nor an object is refused by naming the dictionary —
+    // `MessageEventInit`, `MouseEventInit`, and so on for each class — where
+    // this engine said only "the init argument is not an object".
+    const std::string name = def.name;
+    if (args.empty()) {
+        js_throw_type_error("Failed to construct '" + name +
+                            "': 1 argument required, but only 0 present.");
+    }
     const std::string type = to_str(args[0]);
     const JsValue& init = js_arg(args, 1);
     if (!init.is_nullish() && !init.is_object_like()) {
-        js_throw_type_error(std::string("Failed to construct '") + def.name + "': the init argument is not an object.");
+        js_throw_type_error("Failed to construct '" + name + "': The provided value is not of type '" +
+                            name + "Init'.");
     }
     JsValue event = new_event(realm, def.name, derived);
     EventState& state = *state_of<EventState>(event);
@@ -262,11 +459,42 @@ JsValue construct_event(Realm& realm, const InterfaceDef& def, Args args, const 
         state.bubbles = to_bool(init.get_property("bubbles"));
         state.cancelable = to_bool(init.get_property("cancelable"));
         state.composed = to_bool(init.get_property("composed"));
+        // HTML §10.2.8's dictionary is not read in the order it lists its
+        // members. Chromium 158 converts `lastEventId` before `origin`, and
+        // `ports` before `source` (measured, finding 1076), and a page whose
+        // two properties both fail to convert sees the first of those two
+        // errors; `data` is `any` and cannot fail, so it is read here with
+        // the rest.
+        const bool message = name == "MessageEvent";
         for (const EventClass* cls : class_chain(def.name)) {
             for (const auto& field : cls->fields) {
+                if (message) {
+                    const std::string name = field.name;
+                    if (name == "lastEventId" || name == "origin" || name == "source" ||
+                        name == "ports") {
+                        continue;
+                    }
+                }
                 JsValue value = init.get_property(field.name);
                 if (!value.is_undefined()) state.set_field(field.name, convert_field(field, value));
             }
+        }
+        if (message) {
+            JsValue last = init.get_property("lastEventId");
+            const std::string last_event_id = last.is_undefined() ? std::string() : to_str(last);
+            JsValue origin = init.get_property("origin");
+            const std::string origin_text = origin.is_undefined() ? std::string() : to_str(origin);
+            JsValue list = init.get_property("ports");
+            std::vector<JsValue> ports =
+                convert_ports(list, "Failed to construct 'MessageEvent': Failed to read the 'ports' "
+                                    "property from 'MessageEventInit': ");
+            JsValue source_value = init.get_property("source");
+            JsValue source =
+                source_value.is_undefined() ? null() : convert_message_source(realm, source_value);
+            state.set_field("lastEventId", str(last_event_id));
+            state.set_field("origin", str(origin_text));
+            state.set_field("ports", frozen_ports(std::move(ports)));
+            state.set_field("source", source);
         }
     }
     return event;
@@ -360,22 +588,71 @@ void setup_event(Iface& I) {
         state.stop_propagation = state.stop_immediate = state.canceled = false;
         state.trusted = false;
         state.target = JsValue();
+        state.layer_fixed = false;
         return undefined();
     });
 }
 
-// A `Window?` argument's own test: the realm's window and nothing else, a
-// document included (the browser's answer for `initUIEvent(…, document, …)`
-// is a TypeError, measured on Chromium 158).
-static bool is_window(Realm& realm, const JsValue& value) {
-    return value.is_object_like() && realm.window.is_object() &&
-           value.object_val == realm.window.object_val;
+// One field of the event, read behind the interface's brand: the browser's
+// answer to `Object.getOwnPropertyDescriptor(MessageEvent.prototype, "ports")
+// .get.call(new Event("x"))` is an `Illegal invocation`, not `undefined`
+// (measured, Chromium 158; finding 1076), and `CustomEvent.prototype.detail`
+// read on a `UIEvent` is refused for belonging to another interface even
+// though a `UIEvent` has a `detail` of its own.
+JsValue field_value(Realm& realm, const char* name, const char* iface) {
+    EventState& state = this_event_of(realm, iface);
+    JsValue* value = state.field(name);
+    if (!value) throw_illegal_invocation(iface);
+    return *value;
 }
 
-JsValue field_value(const char* name) {
-    EventState& state = this_event();
-    JsValue* value = state.field(name);
-    return value ? *value : undefined();
+// `layerX` and `layerY` (Phase 1074), measured on Chromium 158. The value is
+// the pointer less the origin of the layer the target is in, and the layer is
+// the nearest element-or-self that is positioned or transformed (its origin is
+// its border box's top-left, moved by the translation of its transform). With no
+// target the origin is the document's (zero). The pointer is `clientX` plus the
+// view's scroll when the event has a view, and `clientX` alone when it has none.
+// A fraction is cut towards minus infinity, not rounded.
+double layer_value(Realm& realm, EventState& state, Node* target, bool horizontal) {
+    JsValue* client = state.field(horizontal ? "clientX" : "clientY");
+    double point = client ? to_double(*client) : 0;
+    JsValue* view = state.field("view");
+    if (view && !view->is_nullish() && realm.document) {
+        point += horizontal ? realm.document->scroll_x() : realm.document->scroll_y();
+    }
+    double origin = 0;
+    if (target) {
+        // The layer is a layout box, and the layout runs on demand, as the geometry
+        // getters make it run (`getBoundingClientRect`).
+        if (auto document = document_of(realm, *target)) document->ensure_layout();
+        for (std::shared_ptr<Node> at = target->shared_from_this(); at; at = at->parent()) {
+            if (!at->is_element()) continue;
+            Element* el = at->as_element();
+            if (el->layout_is_layer() && el->has_layout_box()) {
+                const Rect& box = el->bounding_box();
+                origin = horizontal ? box.x + el->layout_layer_translate_x()
+                                    : box.y + el->layout_layer_translate_y();
+                break;
+            }
+        }
+    }
+    return std::floor(point - origin);
+}
+
+// `layerX` and `layerY` as a read gives them (Phase 1074, the browser's order):
+// the first read works out both from the layout of that moment and keeps them,
+// through a later dispatch to the same target, until the event is initialised
+// again.
+double layer_read(Realm& realm, bool horizontal) {
+    EventState& state = this_event_as("MouseEvent");
+    if (!state.layer_fixed) {
+        Node* target = node_ptr(state.target);
+        state.layer_x = layer_value(realm, state, target, true);
+        state.layer_y = layer_value(realm, state, target, false);
+        state.layer_target = target ? std::weak_ptr<Node>(target->shared_from_this()) : std::weak_ptr<Node>();
+        state.layer_fixed = true;
+    }
+    return horizontal ? state.layer_x : state.layer_y;
 }
 
 bool modifier_state(EventState& state, const std::string& key) {
@@ -391,7 +668,7 @@ void setup_event_class(Iface& I) {
     const auto* cls = static_cast<const EventClass*>(I.def.data);
     for (const auto& field : cls->fields) {
         const char* name = field.name;
-        I.getter(name, [name](Realm&) { return field_value(name); });
+        I.getter(name, [name, iface = cls->name](Realm& realm) { return field_value(realm, name, iface); });
     }
     const std::string name = cls->name;
     if (name == "UIEvent") {
@@ -415,8 +692,8 @@ void setup_event_class(Iface& I) {
         I.method("initUIEvent", 1, [](Realm& realm, Args args) {
             // `1 argument required` is the browser's answer and this method
             // had none, which no suite asked (finding 1061).
+            EventState& state = this_event_of(realm, "UIEvent");
             require_args(args, 1, "UIEvent.initUIEvent");
-            EventState& state = this_event();
             // Converted first, in the order the arguments come in, and
             // written after the last one has succeeded: `detail` is a `long`
             // and a `valueOf` that throws used to leave `type`, `bubbles`,
@@ -440,15 +717,28 @@ void setup_event_class(Iface& I) {
             state.set_field("view", view.is_nullish() ? null() : view);
             state.set_field("detail", num(detail));
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     } else if (name == "MouseEvent") {
-        I.getter("pageX", [](Realm&) { return field_value("clientX"); });
-        I.getter("pageY", [](Realm&) { return field_value("clientY"); });
-        I.getter("x", [](Realm&) { return field_value("clientX"); });
-        I.getter("y", [](Realm&) { return field_value("clientY"); });
-        I.getter("offsetX", [](Realm&) { return field_value("clientX"); });
-        I.getter("offsetY", [](Realm&) { return field_value("clientY"); });
+        I.getter("pageX", [](Realm& realm) { return field_value(realm, "clientX", "MouseEvent"); });
+        I.getter("pageY", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
+        I.getter("x", [](Realm& realm) { return field_value(realm, "clientX", "MouseEvent"); });
+        I.getter("y", [](Realm& realm) { return field_value(realm, "clientY", "MouseEvent"); });
+        // An offset read is a first read too: Chromium fixes the layer pair at it (Phase 1074).
+        I.getter("offsetX", [](Realm& realm) { layer_read(realm, true); return field_value(realm, "clientX", "MouseEvent"); });
+        I.getter("offsetY", [](Realm& realm) { layer_read(realm, false); return field_value(realm, "clientY", "MouseEvent"); });
+        // The getters are named `get layerX` and `get layerY` in the browser, which
+        // is what their `name` shows (Phase 1074), so they are defined here and not
+        // through `I.getter`, which names a getter by its property.
+        define_accessor_value(I.proto, "layerX",
+            make_function(I.realm, "get layerX", 0, [](Realm& realm, Args) -> JsValue {
+                return num(layer_read(realm, true));
+            }), JsValue());
+        define_accessor_value(I.proto, "layerY",
+            make_function(I.realm, "get layerY", 0, [](Realm& realm, Args) -> JsValue {
+                return num(layer_read(realm, false));
+            }), JsValue());
         // UI Events §3.5's two legacy aliases, which read the same
         // `relatedTarget` from two sides: `fromElement` is the target the
         // pointer left and `toElement` the one it entered. Measured on
@@ -475,8 +765,8 @@ void setup_event_class(Iface& I) {
             return boolean(modifier_state(this_event(), to_str(args[0])));
         });
         I.method("initMouseEvent", 1, [](Realm& realm, Args args) {
+            EventState& state = this_event_of(realm, "MouseEvent");
             require_args(args, 1, "MouseEvent.initMouseEvent");
-            EventState& state = this_event();
             // Fifteen arguments, every one converted before the event is
             // touched: six of them are numbers, and a `valueOf` that throws
             // in any of those positions used to leave the event half written
@@ -517,6 +807,7 @@ void setup_event_class(Iface& I) {
             state.set_field("button", num(button));
             state.set_field("relatedTarget", related.is_nullish() ? null() : related);
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     } else if (name == "KeyboardEvent") {
@@ -528,6 +819,46 @@ void setup_event_class(Iface& I) {
             require_args(args, 1, "KeyboardEvent.getModifierState");
             return boolean(modifier_state(this_event(), to_str(args[0])));
         });
+        // UI Events' legacy `initKeyboardEvent`, with the argument list Chromium 158
+        // has: the fifth argument is a `keyIdentifier`, which this event does not keep
+        // (its `key` stays as it was), and the modifiers follow `location`. Measured on
+        // Chromium 158: a refused argument leaves the event as it was, a missing one
+        // takes its default, and `initKeyboardEvent("keypress")` sets only the type.
+        // Every argument is converted before the event is touched (finding 1061).
+        // (Phase 1074.)
+        I.method("initKeyboardEvent", 1, [](Realm& realm, Args args) {
+            EventState& state = this_event_as("KeyboardEvent");
+            require_args(args, 1, "KeyboardEvent.initKeyboardEvent");
+            const std::string type = to_str(args[0]);
+            const bool bubbles = to_bool(js_arg(args, 1));
+            const bool cancelable = to_bool(js_arg(args, 2));
+            const JsValue view = js_arg(args, 3);
+            if (!view.is_nullish() && !is_window(realm, view)) {
+                js_throw_type_error(
+                    "Failed to execute 'initKeyboardEvent' on 'KeyboardEvent': parameter 4 is not of type "
+                    "'Window'.");
+            }
+            (void)to_str(js_arg(args, 4));
+            // `location` is an unsigned long: ToUint32, so -1 is 4294967295.
+            const uint32_t location = js_to_uint32(to_double(js_arg(args, 5)));
+            bool keys[4];
+            for (int i = 0; i < 4; ++i) keys[i] = to_bool(js_arg(args, 6 + i));
+            if (state.dispatching) return undefined();
+            state.type = type;
+            state.bubbles = bubbles;
+            state.cancelable = cancelable;
+            state.set_field("view", view.is_nullish() ? null() : view);
+            state.set_field("detail", num(0));
+            state.set_field("location", num(location));
+            // Initialising clears `repeat` and the flags of preventDefault and stopPropagation.
+            state.set_field("repeat", boolean(false));
+            state.stop_propagation = state.stop_immediate = state.canceled = false;
+            static const char* const kKeys[] = {"ctrlKey", "altKey", "shiftKey", "metaKey"};
+            for (int i = 0; i < 4; ++i) state.set_field(kKeys[i], boolean(keys[i]));
+            state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
+            return undefined();
+        });
     } else if (name == "MessageEvent") {
         // HTML §10.2.8's two members this engine had neither of. The
         // initialiser is the legacy path a page uses on an event it already
@@ -538,8 +869,8 @@ void setup_event_class(Iface& I) {
         // `Object.getOwnPropertyNames(MessageEvent.prototype)` (Phase 1050).
         I.getter("userActivation", [](Realm&) { return JsValue(null()); });
         I.method("initMessageEvent", 1, [](Realm& realm, Args args) {
+            EventState& state = this_event_of(realm, "MessageEvent");
             require_args(args, 1, "MessageEvent.initMessageEvent");
-            EventState& state = this_event();
             // WebIDL converts every argument *before* the operation runs, so
             // an argument that fails to convert leaves the event exactly as
             // it was. This method did it the other way round for one merge:
@@ -571,52 +902,19 @@ void setup_event_class(Iface& I) {
             // and a plain object is not — and anything else is the browser's
             // "parameter 7 is not of type 'EventTarget'".
             JsValue source = js_arg(args, 6);
-            if (!source.is_nullish() && !is_event_target(realm, source)) {
+            if (!source.is_nullish() && !is_message_port(source) && !is_window(realm, source) &&
+                !(is_wrapped_dom_object(source) && is_event_target(realm, source))) {
                 js_throw_type_error(
                     "Failed to execute 'initMessageEvent' on 'MessageEvent': parameter 7 is not of "
                     "type 'EventTarget'.");
             }
-            // `sequence<MessagePort>`, so an entry that is not a port is the
-            // browser's TypeError, not a value kept: the transfer list's own
-            // test for a port is the one this uses (JsOps.hpp,
-            // `MessagePortState`), because a port is made by the transfer
-            // list and by nothing a page can write.
-            // What WebIDL does to the eighth argument, in the words the
-            // browser says it in (measured, Chromium 158): `undefined` is the
-            // empty sequence, anything that is not an object is *cannot be
-            // converted to a sequence*, an object with no callable
-            // `Symbol.iterator` is *must have a callable @@iterator*, and an
-            // entry that is not a `MessagePort` is the conversion's own
-            // TypeError. A string is refused with the first of them: a
-            // sequence is converted from an object, not from anything
-            // iterable.
-            std::vector<JsValue> ports;
-            JsValue list = js_arg(args, 7);
-            if (!list.is_undefined()) {
-                if (!list.is_object_like() || list.is_nullish()) {
-                    js_throw_type_error(
-                        "Failed to execute 'initMessageEvent' on 'MessageEvent': The provided value "
-                        "cannot be converted to a sequence.");
-                }
-                JsValue method = list.get_property(kIteratorKey);
-                if (!method.is_callable()) {
-                    js_throw_type_error(
-                        "Failed to execute 'initMessageEvent' on 'MessageEvent': The object must have a "
-                        "callable @@iterator property.");
-                }
-                for (const JsValue& entry : js_iterable_to_vector(list)) {
-                    std::shared_ptr<MessagePortState> port;
-                    if (entry.is_object_like() && entry.object_val && entry.object_val->exotic) {
-                        port = std::dynamic_pointer_cast<MessagePortState>(entry.object_val->exotic);
-                    }
-                    if (!port) {
-                        js_throw_type_error(
-                            "Failed to execute 'initMessageEvent' on 'MessageEvent': Failed to convert "
-                            "value to 'MessagePort'.");
-                    }
-                    ports.push_back(entry);
-                }
-            }
+            // The `ports` argument is a `sequence<MessagePort>` and the
+            // list it becomes is frozen (`convert_ports` and `frozen_ports`
+            // above say what the browser makes of each and why finding 1076
+            // made the array one a page cannot write).
+            std::vector<JsValue> ports = convert_ports(
+                js_arg(args, 7),
+                "Failed to execute 'initMessageEvent' on 'MessageEvent': ");
             // The dispatching rule is the operation's own first step, so it
             // is asked after the conversions: Chromium throws for a bad
             // argument even on an event that is being dispatched, and sets
@@ -633,8 +931,9 @@ void setup_event_class(Iface& I) {
             state.set_field("origin", str(origin));
             state.set_field("lastEventId", str(last_event_id));
             state.set_field("source", source.is_undefined() ? JsValue(null()) : source);
-            state.set_field("ports", JsValue::make_array(ports));
+            state.set_field("ports", frozen_ports(std::move(ports)));
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     } else if (name == "WheelEvent") {
@@ -642,9 +941,9 @@ void setup_event_class(Iface& I) {
         I.constant("DOM_DELTA_LINE", 1);
         I.constant("DOM_DELTA_PAGE", 2);
     } else if (name == "CustomEvent") {
-        I.method("initCustomEvent", 1, [](Realm&, Args args) {
+        I.method("initCustomEvent", 1, [](Realm& realm, Args args) {
+            EventState& state = this_event_of(realm, "CustomEvent");
             require_args(args, 1, "CustomEvent.initCustomEvent");
-            EventState& state = this_event();
             // Converted first, like every other initialiser (finding 1061);
             // `detail` is `any` and cannot throw, so the order here is only
             // the rule kept.
@@ -658,6 +957,7 @@ void setup_event_class(Iface& I) {
             state.cancelable = cancelable;
             state.set_field("detail", detail.is_undefined() ? null() : detail);
             state.initialized = true;
+            state.layer_fixed = false;  // an init drops a layer read kept (Phase 1074)
             return undefined();
         });
     }
@@ -1164,6 +1464,12 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
     state.path.clear();
     for (const auto& entry : path) state.path.push_back(entry.object);
     state.target = shown_target ? *shown_target : target;
+    // A MouseEvent's layerX and layerY are not worked out here (Phase 1074): the
+    // browser works them out at the first read, and a dispatch to the target they
+    // were kept for keeps them, so a dispatch nobody reads lays nothing out.
+    if (state.layer_fixed && state.layer_target.lock().get() != node_ptr(state.target)) {
+        state.layer_fixed = false;
+    }
 
     // What a click does: a checkbox changes before its listeners run.
     Activation activation;

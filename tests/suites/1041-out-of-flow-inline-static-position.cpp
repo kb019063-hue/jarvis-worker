@@ -354,6 +354,21 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
           <div id="blocks" style="width:200px;max-height:0;overflow:hidden"><div style="height:20px"></div><div style="height:20px"></div></div>
           <div id="wide" style="width:10px;height:20px;overflow:hidden"><div style="width:30px;height:10px"></div></div>
           <div id="outer" style="width:200px;height:10px;overflow:visible"><div id="clip" style="height:10px;overflow:hidden"><div style="height:50px"></div></div></div>
+          <div id="left-off" style="width:80px;height:40px;overflow:hidden"><div style="position:relative;left:-50px;width:10px;height:10px"></div></div>
+          <div id="top-off" style="width:80px;height:40px;overflow:hidden"><div style="position:relative;top:-50px;width:10px;height:10px"></div></div>
+          <div id="both-off" style="width:80px;height:40px;overflow:hidden"><div style="position:relative;left:-50px;top:-50px;width:10px;height:10px"></div></div>
+          <div id="off-top-and-right" style="width:80px;height:40px;overflow:hidden"><div style="position:relative;left:100px;top:-50px;width:10px;height:10px"></div></div>
+          <div id="right-on" style="width:80px;height:40px;overflow:hidden"><div style="position:relative;left:100px;width:10px;height:10px"></div></div>
+          <div id="bottom-on" style="width:80px;height:40px;overflow:hidden"><div style="position:relative;top:60px;width:10px;height:10px"></div></div>
+          <div id="rtl-left-on" style="direction:rtl;width:100px;height:50px;overflow:hidden"><div style="position:relative;left:-70px;width:60px;height:10px"></div></div>
+          <div id="rtl-right-off" style="direction:rtl;width:100px;height:50px;overflow:hidden"><div style="position:relative;left:70px;width:60px;height:10px"></div></div>
+          <div id="negative-transform-visible" style="width:80px;height:40px;overflow:visible"><div style="display:block;width:120px;height:10px;transform:translate(-50px,-50px)"></div></div>
+          <div id="negative-transform-hidden" style="width:80px;height:40px;overflow:hidden"><div style="display:block;width:120px;height:10px;transform:translate(-50px,-50px)"></div></div>
+          <div id="negative-transform-rtl-visible" style="direction:rtl;width:80px;height:40px;overflow:visible"><div style="display:block;width:120px;height:10px;transform:translate(-50px,-50px)"></div></div>
+          <div id="empty-breaks-visible" style="width:100px;height:50px;font:16px/20px monospace"><br><br><br><br><br></div>
+          <div id="empty-breaks-hidden" style="width:100px;height:50px;overflow:hidden;font:16px/20px monospace"><br><br><br><br><br></div>
+          <div id="leading-breaks-visible" style="width:100px;height:50px;font:16px/20px monospace"><br><br><br><br>x</div>
+          <div id="trailing-breaks-visible" style="width:100px;height:50px;font:16px/20px monospace">x<br><br><br><br></div>
         </body></html>
     )html");
     scroll_js.notify_document_loaded();
@@ -375,4 +390,26 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
     assert(near(static_cast<float>(scroll_number("document.getElementById('wide').scrollWidth")), 30.0f));
     assert(near(static_cast<float>(scroll_number("document.getElementById('outer').scrollHeight")), 10.0f));
     assert(near(static_cast<float>(scroll_number("document.getElementById('clip').scrollHeight")), 50.0f));
+
+    // Overflow on the unreachable side must not enlarge the scroll area. The
+    // start edge is left in LTR and right in RTL; an ordinary box wholly above
+    // the vertical origin cannot create horizontal overflow either. Positive
+    // overflow remains measurable, including transformed descendants.
+    assert(near(static_cast<float>(scroll_number("document.getElementById('left-off').scrollWidth")), 80.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('top-off').scrollHeight")), 40.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('both-off').scrollWidth")), 80.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('both-off').scrollHeight")), 40.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('off-top-and-right').scrollWidth")), 80.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('off-top-and-right').scrollHeight")), 40.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('right-on').scrollWidth")), 110.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('bottom-on').scrollHeight")), 70.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('rtl-left-on').scrollWidth")), 130.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('rtl-right-off').scrollWidth")), 100.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('negative-transform-visible').scrollWidth")), 80.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('negative-transform-hidden').scrollWidth")), 120.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('negative-transform-rtl-visible').scrollWidth")), 170.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('empty-breaks-visible').scrollHeight")), 50.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('empty-breaks-hidden').scrollHeight")), 100.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('leading-breaks-visible').scrollHeight")), 100.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('trailing-breaks-visible').scrollHeight")), 50.0f));
 }

@@ -967,6 +967,7 @@ void shutdown_realm(JsIntrinsics& intrinsics) {
         t_last_realm_id = 0;
     }
     realm->alive = false;
+    if (realm->document) discard_canvas_document(*realm->document);
     // Everything the realm held is let go. The objects themselves are freed
     // by the next collection.
     auto parts = std::move(realm->parts);

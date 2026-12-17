@@ -44,10 +44,12 @@ TEST(both_contexts_move_and_line) {
     }
     for(const char* expression : {"document.createElement('canvas').getContext('2d')","new OffscreenCanvas(32,32).getContext('2d')"}) {
         const char* interface_name=expression[0]=='d'?"CanvasRenderingContext2D":"OffscreenCanvasRenderingContext2D";
-        JsValue foreign;
+        JsValue foreign, saved_move, saved_line;
         {
             TestPage second;
             foreign=second.js.eval(expression);
+            saved_move=foreign.get_property("moveTo");
+            saved_line=foreign.get_property("lineTo");
             js_call(js.eval(std::string(interface_name)+".prototype.moveTo"),foreign,{JsValue::make_number(2),JsValue::make_number(2)});
             js_call(second.js.eval(std::string(interface_name)+".prototype.lineTo"),foreign,{JsValue::make_number(14),JsValue::make_number(14)});
             assert(foreign.canvas_context()->is_point_in_stroke(8,8));
@@ -56,7 +58,56 @@ TEST(both_contexts_move_and_line) {
         foreign.canvas_context()->begin_path();
         js_call(js.eval(std::string(interface_name)+".prototype.moveTo"),foreign,{JsValue::make_number(2),JsValue::make_number(2)});
         js_call(js.eval(std::string(interface_name)+".prototype.lineTo"),foreign,{JsValue::make_number(14),JsValue::make_number(14)});
-        assert(foreign.canvas_context()->is_point_in_stroke(8,8));
+        assert(foreign.canvas_context()->is_point_in_stroke(8,8)==(expression[0]!='d'));
+        foreign.canvas_context()->begin_path();
+        js_call(saved_move,foreign,{JsValue::make_number(2),JsValue::make_number(2)});
+        js_call(saved_line,foreign,{JsValue::make_number(14),JsValue::make_number(14)});
+        assert(foreign.canvas_context()->is_point_in_stroke(8,8)==(expression[0]!='d'));
+    }
+    // A disposed HTML document loses drawing state, not the IDL operation:
+    // saved and live-local calls still brand-check, check arity and convert.
+    assert(js.eval(R"JS(
+        var lifetimeOK=true;
+        ['html','off'].forEach(function(kind){
+            var f=document.createElement('iframe');document.body.appendChild(f);
+            var w=f.contentWindow,E=w.TypeError;
+            var c=kind==='html'?w.document.createElement('canvas'):new w.OffscreenCanvas(32,32);
+            var q=c.getContext('2d'),m=q.moveTo,l=q.lineTo,probe=q.isPointInStroke;
+            f.remove();gc();
+            var p=kind==='html'?CanvasRenderingContext2D.prototype:OffscreenCanvasRenderingContext2D.prototype;
+            [m,p.moveTo].forEach(function(fn){
+                var seen='';fn.call(q,{valueOf:function(){seen+='x';return 2;}},{valueOf:function(){seen+='y';return 2;}});
+                lifetimeOK=lifetimeOK&&seen==='xy'&&failure(function(){fn.call({});})==='TypeError'&&failure(function(){fn.call(q,1);})==='TypeError';
+                var marker={};try{fn.call(q,{valueOf:function(){throw marker;}},2);lifetimeOK=false;}catch(e){lifetimeOK=lifetimeOK&&e===marker;}
+            });
+            [function(){m.call({});},function(){m.call(q);},function(){m.call(q,Symbol(),1);},function(){m.call(q,{valueOf:function(){return {};},toString:function(){return {};}},1);}].forEach(function(call){
+                try{call();lifetimeOK=false;}catch(e){lifetimeOK=lifetimeOK&&e instanceof E&&!(e instanceof TypeError);}
+            });
+            var marker=new TypeError('marker');try{m.call(q,{valueOf:function(){throw marker;}},1);lifetimeOK=false;}catch(e){lifetimeOK=lifetimeOK&&e===marker&&e instanceof TypeError;}
+            m.call(q,2,2);l.call(q,14,14);
+            lifetimeOK=lifetimeOK&&(probe.call(q,8,8)===(kind==='off'));
+        });
+        ['before','after'].forEach(function(when){
+            var f=document.createElement('iframe');document.body.appendChild(f);
+            var c=f.contentDocument.createElement('canvas'),q=c.getContext('2d'),m=q.moveTo,l=q.lineTo,probe=q.isPointInStroke;
+            if(when==='before')document.adoptNode(c);f.remove();if(when==='after')document.adoptNode(c);
+            m.call(q,2,2);l.call(q,14,14);
+            lifetimeOK=lifetimeOK&&(probe.call(q,8,8)===(when==='before'));
+        });
+        var f=document.createElement('iframe');document.body.appendChild(f);
+        var q=f.contentDocument.createElement('canvas').getContext('2d'),l=q.lineTo,probe=q.isPointInStroke;
+        q.moveTo(2,2);var seen='';l.call(q,{valueOf:function(){seen+='x';f.remove();return 14;}},{valueOf:function(){seen+='y';return 14;}});
+        lifetimeOK&&seen==='xy'&&!probe.call(q,8,8)
+    )JS").is_truthy());
+    {
+        TestPage navigated;
+        JsValue retained=navigated.js.eval("document.createElement('canvas').getContext('2d')");
+        JsValue m=retained.get_property("moveTo"),l=retained.get_property("lineTo");
+        navigated.js.navigate_document(std::make_shared<Document>());
+        Heap::default_heap().collect_garbage();
+        js_call(m,retained,{JsValue::make_number(2),JsValue::make_number(2)});
+        js_call(l,retained,{JsValue::make_number(14),JsValue::make_number(14)});
+        assert(!retained.canvas_context()->is_point_in_stroke(8,8));
     }
     std::weak_ptr<CanvasRenderingContext2D> weak=js.eval("html").canvas_context();
     js.eval("var keptMove=html.moveTo,keptLine=html.lineTo;html=null;x=null;other=null;");

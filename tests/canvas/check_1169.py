@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Independent Chromium/main/candidate trials for Phase 1169.
 python3 tests/canvas/check_1169.py --main MAIN --candidate build/litebird
-The removed-frame control MUST report its three losses; it is not a no-loss
-page. Both mechanisms require landing-session classification/records before land.
+The removed-frame control must preserve all browser-correct main readings;
+the three lifecycle regressions from the first heads are fixed, not waived.
 Requires the browser installed by tools/watch/chrome.sh and Pillow.
 """
 import argparse
@@ -64,9 +64,8 @@ def main():
             print('all 92 primitive numeric/state readings unchanged; undefined and arrays follow IDL conversion', flush=True)
         else:
             assert before == after, label
-    # This page deliberately and visibly counts, rather than suppresses, losses
-    # at main's dead-operation guard AND retained HTML drawing state after
-    # frame removal. Only Lander can classify these two mechanisms for landing.
+    # Keep the original 17 questions intact: no row-based waiver of any loss.
+    # Saved offscreen operations run after removal; HTML path state is lost.
     page = directory / 'removed-frame'
     shutil.copy2(ROOT / 'tests/canvas/1169-path-coordinates.html', page.with_suffix('.html'))
     shutil.copy2(ROOT / 'tests/canvas/1169-removed-frame.js', page.with_suffix('.js'))
@@ -75,11 +74,22 @@ def main():
     assert len(ref) == 17 and set(ref) == set(before) == set(after)
     lost = {k for k in ref if before[k] == ref[k] and after[k] != ref[k]}
     mended = sum(before[k] != v and after[k] == v for k, v in ref.items())
-    assert lost == {'html local path', 'off saved move path', 'off saved line path'}, lost
+    assert not lost, lost
     assert mended == 7
-    print('removed-frame CONTROL: 17 readings, 7 mended, 3 LOST (classification required)', flush=True)
+    assert {k for k in ref if after[k] != ref[k]} == {'html removed measure control', 'off removed measure control'}
+    print('removed-frame CONTROL: 17 readings, 7 mended, 0 LOST (2 unchanged measureText faults)', flush=True)
     for k in sorted(ref):
         print(f'  {k}: browser={ref[k]}, main={before[k]}, candidate={after[k]}')
+    page = directory / 'coordinate-lifetime'
+    shutil.copy2(ROOT / 'tests/canvas/1169-path-coordinates.html', page.with_suffix('.html'))
+    shutil.copy2(ROOT / 'tests/canvas/1169-coordinate-lifetime.js', page.with_suffix('.js'))
+    run(['bash', 'tools/watch/try.sh', page], env=env)
+    ref, before, after = (answers(page.with_suffix('.' + s).read_text()) for s in ['chrome', 'main', 'lot'])
+    assert len(ref) >= 83 and set(ref) == set(before) == set(after)
+    lost = [k for k in ref if before[k] == ref[k] and after[k] != ref[k]]
+    wrong = [k for k in ref if after[k] != ref[k]]
+    assert not lost and not wrong, (lost, wrong)
+    print(f'lifetime: {len(ref)} readings, {sum(before[k] != v and after[k] == v for k, v in ref.items())} mended, 0 LOST, 0 wrong', flush=True)
     env['NODE_PATH'] = str(ROOT / 'build/reference/node_modules')
     env['LD_LIBRARY_PATH'] = str(ROOT / 'build/reference/lib/lib') + ':' + env.get('LD_LIBRARY_PATH', '')
     for source in ['1169-path-pixels', '1154-path-pixels', '1139-line-dash-pixels', '1127-measure-pixels', '1019-textmetrics', '1117-gradient-pixels', '1108-pattern-pixels']:

@@ -487,6 +487,7 @@ void JsInterpreter::navigate_document(std::shared_ptr<Document> doc) {
     JsIntrinsics* prev = &JsIntrinsics::get();
     JsIntrinsics::set_current(m_realm.get());
     if (m_document && m_document->browsing_realm_id() == dom::realm_of(*m_realm).id) {
+        dom::discard_canvas_document(*m_document);
         m_document->set_browsing_realm_id(0);
     }
     m_load_notified = false;

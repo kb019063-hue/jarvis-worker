@@ -4682,6 +4682,16 @@ JsValue canvas_measure_text(Realm& realm, Args args, const char* owner_slot,
 // brand without broadening drawImage's separate source dispatch.
 JsValue canvas_create_pattern(Realm&, Args, const char*, const char*);
 
+// These weak entries observe document disposal without keeping a canvas,
+// document, context or interpreter alive. Adoption is resolved at disposal:
+// moving a canvas out before its old document ends preserves it, while moving
+// it after disposal does not revive the lost drawing state.
+struct CanvasCoordinateLifetime : JsExotic {
+    std::weak_ptr<Element> canvas;
+    bool lost{false};
+};
+thread_local std::vector<std::weak_ptr<CanvasCoordinateLifetime>> canvas_coordinate_lifetimes;
+
 // The owner is a traced JS edge, not a native lambda capture or the renderer's
 // weak direction-inheritance owner. It keeps a detached canvas's wrapper alive
 // while its context is reachable, and lets the collector reclaim the cycle.
@@ -4699,19 +4709,44 @@ void setup_canvas_2d_context(Iface& I) {
     });
     for (const char* name : {"moveTo", "lineTo"}) {
         const bool move = std::string_view(name) == "moveTo";
-        I.method(name, 2, [owner_slot, interface_name, name, move](Realm&, Args args) {
+        // Numeric CanvasPath operations need no native Realm. In particular a
+        // saved function remains callable after its originating frame ends;
+        // receiver validation/conversion and OffscreenCanvas drawing still run.
+        // Retain no interpreter pointer and use the usual method descriptors.
+        JsValue operation = js_make_method(name, 2,
+            [owner_slot, interface_name, name, move, offscreen](Args args) {
             const JsValue receiver = JsValue::current_this();
+            // This JS edge is traced with the function, including after realm
+            // shutdown. Never capture a raw interpreter or an entire context.
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
             auto context = receiver.canvas_context();
-            if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
-            require_args(args, 2, name);
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error(std::string("Illegal invocation: ") + interface_name, error_prototype);
+            if (args.size() < 2)
+                js_throw_type_error(std::string(name) + ": 2 arguments required", error_prototype);
             // CanvasPath uses unrestricted doubles: convert both coordinates in
             // order, then let the existing native operation ignore non-finites.
-            const double x = to_double(args[0]);
-            const double y = to_double(args[1]);
+            // Only engine-created conversion errors use this operation's realm;
+            // authored exceptions keep their original object and prototype.
+            const double x = js_to_number(args[0], error_prototype);
+            const double y = js_to_number(args[1], error_prototype);
+            // HTML drawing state is lost when its document is discarded, not
+            // when this function's realm ends. Check after conversion: authored
+            // valueOf may remove/navigate the receiver's frame. Offscreen state
+            // is independent of any Window/document lifetime.
+            if (!offscreen) {
+                const JsValue* value = slot(receiver, "canvasCoordinateLifetime");
+                auto state = value && value->property_cell() ?
+                    std::dynamic_pointer_cast<CanvasCoordinateLifetime>(value->property_cell()->exotic) : nullptr;
+                if (state && state->lost) return undefined();
+            }
             if (move) context->move_to(static_cast<float>(x), static_cast<float>(y));
             else context->line_to(static_cast<float>(x), static_cast<float>(y));
             return undefined();
         });
+        operation.set_payload_captured({JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)])});
+        define_method_value(I.proto, name, std::move(operation));
     }
     for (const char* name : {"beginPath", "closePath"}) {
         const bool begin = std::string_view(name) == "beginPath";
@@ -4758,6 +4793,18 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     js_set_prototype(context.property_cell(), realm.proto(offscreen ?
         "OffscreenCanvasRenderingContext2D" : "CanvasRenderingContext2D"));
     set_slot(context, offscreen ? "offscreen2dCanvas" : "html2dCanvas", canvas);
+    if (!offscreen) {
+        auto state = std::make_shared<CanvasCoordinateLifetime>();
+        auto element = element_of(canvas);
+        state->canvas = element;
+        if (auto document = element ? element->owner_document() : nullptr)
+            state->lost = document->has_window() && !browsing_realm_of(*document);
+        JsValue value = JsValue::make_object();
+        value.object_val->exotic = state;
+        set_slot(context, "canvasCoordinateLifetime", value);
+        std::erase_if(canvas_coordinate_lifetimes, [](const auto& entry) { return entry.expired(); });
+        canvas_coordinate_lifetimes.push_back(state);
+    }
     set_slot(context, "canvasGradientPrototype", realm.ctor("CanvasGradient").get_property("prototype"));
     set_slot(context, "textMetricsPrototype", realm.ctor("TextMetrics").get_property("prototype"));
     JsIntrinsics& intrinsics = realm.intrinsics ? *realm.intrinsics : JsIntrinsics::get();
@@ -5859,6 +5906,16 @@ JsValue make_time_ranges_with(Realm& realm, std::vector<std::pair<double, double
 
 void note_canvas_attribute_changed(Realm& realm, Element& canvas) {
     reset_canvas_for_attribute_change(realm, canvas);
+}
+
+void discard_canvas_document(const Document& document) {
+    std::erase_if(canvas_coordinate_lifetimes, [&](const auto& entry) {
+        auto state = entry.lock();
+        if (!state) return true;
+        if (auto canvas = state->canvas.lock(); canvas && canvas->owner_document().get() == &document)
+            state->lost = true;
+        return false;
+    });
 }
 
 } // namespace dom

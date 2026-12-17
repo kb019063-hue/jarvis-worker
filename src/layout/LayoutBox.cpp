@@ -1703,15 +1703,18 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.height = std::max(dimensions.content.height, std::max(0.0f, lowest_float));
     }
 
-    if (s.min_height >= 0.0f) {
-        float min_h = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_height - v_padding_border) : s.min_height;
-        dimensions.content.height = std::max(dimensions.content.height, min_h);
-    }
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair answers the minimum (CSS 2.1 §10.4): `min-height: 40px;
+    // max-height: 20px` is 40 in Chromium 158, and was 20 here.
     if (s.max_height >= 0.0f) {
         float max_h = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_height - v_padding_border) : s.max_height;
         dimensions.content.height = std::min(dimensions.content.height, max_h);
+    }
+    if (s.min_height >= 0.0f) {
+        float min_h = (s.box_sizing == BoxSizing::BorderBox) ?
+            std::max(0.0f, s.min_height - v_padding_border) : s.min_height;
+        dimensions.content.height = std::max(dimensions.content.height, min_h);
     }
 }
 
@@ -3346,7 +3349,43 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     // 1. Calculate Content Width
     float h_padding_border = dimensions.border.left + dimensions.border.right +
                             dimensions.padding.left + dimensions.padding.right;
+    float v_padding_border = dimensions.border.top + dimensions.border.bottom +
+                            dimensions.padding.top + dimensions.padding.bottom;
     float total_horizontal_spacing = dimensions.margin.left + dimensions.margin.right + h_padding_border;
+
+    // CSS 2.1 §10.6.3 and §10.7, CSS Sizing 3 §2.1 and §5.2: the declared
+    // height is a content-box height unless `box-sizing` says otherwise, and
+    // the used height is then clamped by `min-height` and `max-height`.
+    // `layout_block`'s step 4 does this for a block whose children are blocks;
+    // this path took `s.height` as it stood and never clamped, so every box
+    // with text in it ignored all three — `min-height: 20px` on a one-line
+    // box was its content height of 12, `max-height` stopped nothing, and
+    // `box-sizing: border-box` let the padding add to the height.
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair — `min-height` greater than `max-height` — answers the minimum,
+    // which is what CSS 2.1 §10.4 requires of the pair and what Chromium 158
+    // gives (`min-height: 40px; max-height: 20px` is 40, not 20).
+    auto content_height_from = [&](float auto_height) -> float {
+        float height = auto_height;
+        if (s.height >= 0.0f) {
+            height = (s.box_sizing == BoxSizing::BorderBox)
+                         ? std::max(0.0f, s.height - v_padding_border)
+                         : s.height;
+        }
+        if (s.max_height >= 0.0f) {
+            const float max_h = (s.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, s.max_height - v_padding_border)
+                                    : s.max_height;
+            height = std::min(height, max_h);
+        }
+        if (s.min_height >= 0.0f) {
+            const float min_h = (s.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, s.min_height - v_padding_border)
+                                    : s.min_height;
+            height = std::max(height, min_h);
+        }
+        return height;
+    };
 
     if (s.width >= 0.0f && !ignore_own_width) {
         dimensions.content.width = (s.box_sizing == BoxSizing::BorderBox)
@@ -3416,7 +3455,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         if (s.is_inline_block() && s.width < 0.0f) {
             dimensions.content.width = 0.0f;
         }
-        dimensions.content.height = (s.height >= 0.0f) ? s.height : 0.0f;
+        dimensions.content.height = content_height_from(0.0f);
         return;
     }
 
@@ -3846,7 +3885,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         y_cursor += line.rect.height;
     }
 
-    dimensions.content.height = (s.height >= 0.0f) ? s.height : y_cursor;
+    dimensions.content.height = content_height_from(y_cursor);
 
     // 5. Populate child TextNodes for backward-compatibility & inspection
     //

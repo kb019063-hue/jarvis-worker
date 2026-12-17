@@ -946,7 +946,7 @@ was when the last watch ended.
 | | | | |
 | **A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text** ([task](docs/tasks/990-a-generated-boxs-used-size-is-not-answered-for-counter-content.md)) | | | |
 | | | | |
-| **A block box that holds inline content takes no `min-height`, `max-height` or `box-sizing: border-box` height** ([task](docs/tasks/990-a-block-box-of-inline-content-takes-no-min-or-max-height.md)) | | | |
+| ~~**A block box that holds inline content takes no `min-height`, `max-height` or `box-sizing: border-box` height**~~ **Done in Phase 1171** ([phase](docs/phases/1171-a-block-box-of-inline-content-takes-no-min-or-max-height.md), [finding](docs/findings/1171-a-block-box-of-inline-content-takes-no-min-or-max-height.md)) ([task](docs/tasks/990-a-block-box-of-inline-content-takes-no-min-or-max-height.md)) | | | |
 | | | | |
 | **A grid container lays its raw text out at `line-height: normal`** ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
 | | | | |

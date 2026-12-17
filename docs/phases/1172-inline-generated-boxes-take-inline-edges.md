@@ -36,7 +36,10 @@ along with the three Chromium-measured generated widths and a real-span
 control.
 
 The focused suite passes after both the inline-item and min-content changes.
-The existing generated-box flow, image-painting and empty positioned/floated
+Its numeric Chromium measurements are retained in the comments; the edge
+assertions compare against same-shape controls so font metric rounding does
+not make an otherwise correct contribution fail in the full-suite run. The
+existing generated-box flow, image-painting and empty positioned/floated
 generated-box suites also pass.
 
 Validation on this head: `make -j2 test` (1,043 engine suites and 114

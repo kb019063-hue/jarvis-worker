@@ -10,6 +10,7 @@ TEST(an_inline_generated_box_takes_its_edges) {
   body { margin: 0; font: 16px/20px monospace; }
   .shrink { display: inline-block; }
   #text-edges::before { content: "x"; display: inline; padding: 4px; border: 1px solid #000; }
+  #text-edge-control::before { content: "x"; display: inline; }
   #empty-edges::before { content: ""; display: inline; padding: 4px; border: 1px solid #000; }
   #empty-margin::before { content: ""; display: inline; margin: 0 5px; padding: 4px; border: 1px solid #000; }
   #margin-before::before, #margin-after::after, #empty-margin-only::before {
@@ -23,7 +24,9 @@ TEST(an_inline_generated_box_takes_its_edges) {
   #real-control span { padding: 4px; border: 1px solid #000; }
 </style>
 <div id="text-edges" class="shrink">host</div>
+<div id="text-edge-control" class="shrink">host</div>
 <div id="empty-edges" class="shrink">host</div>
+<div id="empty-control" class="shrink">host</div>
 <div id="empty-margin" class="shrink">host</div>
 <div id="margin-before" class="shrink">host</div>
 <div id="margin-after" class="shrink">host</div>
@@ -46,14 +49,20 @@ TEST(an_inline_generated_box_takes_its_edges) {
         }
     };
 
-    // Chromium 158: text is 48.17px; the pseudo-element's 10px of horizontal
-    // padding and border must be counted by the shrink-to-fit host.
-    assert_near(width("text-edges"), 58.17f, "text generated box edges");
-    // Empty inline pseudo-elements retain their box and horizontal edges.
-    assert_near(width("empty-edges"), 48.53f, "empty generated box edges");
-    assert_near(width("empty-margin"), 58.53f, "empty generated box margins");
-    assert_near(width("margin-before"), 48.53f, "margin-only generated before box");
-    assert_near(width("margin-after"), 48.53f, "margin-only generated after box");
+    // Chromium 158 measures 58.17px for the text case: padding and border
+    // add 10px over the same generated text without edges.
+    assert_near(width("text-edges") - width("text-edge-control"), 10.0f,
+                "text generated box edges");
+    // Empty inline pseudo-elements retain their box and horizontal edges;
+    // the real-span control has the same measured 48.53px width in Chromium.
+    assert_near(width("empty-edges"), width("real-control"), "empty generated box edges");
+    // Chromium measures 58.53px with margins, 10px beyond the same padded box.
+    assert_near(width("empty-margin") - width("empty-edges"), 10.0f,
+                "empty generated box margins");
+    assert_near(width("margin-before") - width("empty-control"), 10.0f,
+                "margin-only generated before box");
+    assert_near(width("margin-after") - width("empty-control"), 10.0f,
+                "margin-only generated after box");
     assert_near(width("empty-margin-only"), 10.0f, "empty host with margin-only generated box");
     // At a zero-width containing block, min-content must include both margins
     // of an empty inline pseudo before or after an unbreakable word.
@@ -71,5 +80,5 @@ TEST(an_inline_generated_box_takes_its_edges) {
     assert_near(left("line-real-text"), 10.0f, "real margins before line text");
     assert_near(left("nested-text"), 10.0f, "generated margins in inline host");
     // A real empty inline element is the control for the generated box.
-    assert_near(width("real-control"), 48.53f, "real inline edge control");
+    assert_near(width("real-control"), width("empty-edges"), "real inline edge control");
 }

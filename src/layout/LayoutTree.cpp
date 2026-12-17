@@ -271,13 +271,16 @@ bool starts_with_data_scheme(std::string_view s) {
 // already lays such a child out atomically and `establishes_ifc()` already
 // treats it as inline content; only this predicate disagreed.
 //
-// The guard names `inline-block` rather than deferring to
-// `ComputedStyle::is_block_level()`, because that predicate also leaves out
-// `table-caption`/`table-column`/`table-column-group`, which §17.4 does define
-// as block-level; sweeping them in would change how a caption interrupts a
-// line, which is not this phase's subject.
+// The guard names the atomic inline-level displays (`is_atomic_inline`)
+// rather than deferring to `ComputedStyle::is_block_level()`, because that
+// predicate also leaves out `table-caption`/`table-column`/`table-column-group`,
+// which §17.4 does define as block-level; sweeping them in would change how a
+// caption interrupts a line, which is not this phase's subject. `inline flex`
+// and `inline grid` (CSS Display 3 §2.1) are atomic inline-level the same way
+// `inline-block` is: their box type is `FlexNode`/`GridNode`, but the line
+// holds them beside the text rather than breaking around them.
 bool is_block_level_box(const LayoutBox& box) {
-    if (box.style && box.style->is_inline_block()) return false;
+    if (box.style && box.style->is_atomic_inline()) return false;
     return box.box_type == BoxType::BlockNode || box.box_type == BoxType::FlexNode ||
            box.box_type == BoxType::GridNode || box.box_type == BoxType::AnonymousBlock ||
            box.box_type == BoxType::TableNode || box.box_type == BoxType::TableRowNode ||

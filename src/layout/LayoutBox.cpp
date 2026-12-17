@@ -1,5 +1,6 @@
 #include "litebird/layout/LayoutBox.hpp"
 #include "litebird/common/StackLimit.hpp"
+#include "litebird/dom/Document.hpp"
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/render/FontRenderer.hpp"
 #include "litebird/text/Bidi.hpp"
@@ -1004,6 +1005,109 @@ bool LayoutBox::establishes_ifc() const {
     return has_inline_content;
 }
 
+
+namespace {
+// CSS 2.1 §8.3.1 has no quirks case, but the HTML rendering rules do: in a
+// quirks-mode document a paragraph's *default* top margin is ignored where it
+// would collapse with the top edge of the body, so `<body><p>first</p>` puts the
+// paragraph at the body's own 8px margin rather than at their collapsed
+// maximum. A margin the page declares is ordinary and does collapse. `main` used
+// to get the same answer by accident, from a fixed `8px` that happened to equal
+// `body`'s margin (Phase 1070).
+// Whether a box is the first thing in its parent, for the margin's collapse:
+// no in-flow sibling before it that holds the top of the flow. A float and an
+// out-of-flow box leave the flow where it was, an empty block's margins
+// collapse through it, and neither breaks the chain; anything with a border
+// box above zero, or a closed top edge, stands before it. (Phase 1070; the
+// landing session's `dq`.)
+bool quirks_box_leads_its_parent(const LayoutBox* box) {
+    if (!box) return false;
+    std::shared_ptr<LayoutBox> parent = box->parent.lock();
+    if (!parent) return false;
+    for (const std::shared_ptr<LayoutBox>& sibling : parent->children) {
+        if (sibling.get() == box) return true;
+        if (!sibling->style) return false;
+        const ComputedStyle& ss = *sibling->style;
+        if (ss.is_floated() || ss.is_out_of_flow()) continue;
+        if (ss.is_table_column() || ss.is_table_column_group()) continue;
+        if (sibling->dimensions.border_box().height > 0.0f) return false;
+        if (sibling->dimensions.border.top > 0.0f || sibling->dimensions.padding.top > 0.0f)
+            return false;
+    }
+    return false;
+}
+
+// The parent chain the quirk's margin would collapse up through, between the
+// paragraph and the body: the margin reaches the body's top only when every box
+// on the way is open (no border, no padding, and a plain block) and leads its
+// parent. A bordered `body` itself is *not* in that chain -- the browser still
+// ignores the paragraph's default margin there (`<body style="border:1px solid">`
+// puts the paragraph at 9, right inside the border), but a bordered `div`
+// between them is: `<div style="border:2px solid"><p>text</p></div>` puts it at
+// 18, border plus the 16px margin. And a `div` that does not lead the body is
+// not the chain's: `<div>before</div><div><p>x</p></div>` keeps the paragraph's
+// margin, for the second div is not the first thing in the body. (Phase 1070;
+// the landing session's `cols 2 border`, this page's body border and padding
+// cases, which pull opposite ways, and its `dq`.)
+bool quirks_chain_to_body_is_open(const LayoutBox* child) {
+    if (!child) return false;
+    std::shared_ptr<LayoutBox> box = child->parent.lock();
+    while (box) {
+        auto node = box->node;
+        if (node && node->is_element() && node->as_element()->tag_name() == "body") return true;
+        if (!quirks_box_leads_its_parent(box.get())) return false;
+        if (!box->style) return false;
+        const ComputedStyle& ps = *box->style;
+        if (box->dimensions.border.top > 0.0f || box->dimensions.padding.top > 0.0f) return false;
+        if (ps.column_count >= 1 || ps.column_width > 0.0f) return false;
+        if (ps.overflow != Overflow::Visible || ps.is_inline_block() || ps.is_flex() ||
+            ps.is_grid() || ps.is_table() || ps.is_table_cell() || ps.is_out_of_flow() ||
+            ps.is_floated() || ps.contains_layout() || ps.contains_paint())
+            return false;
+        box = box->parent.lock();
+    }
+    return false;
+}
+
+bool quirks_box_drops_its_margin(const LayoutBox* child) {
+    if (!child || !child->node || !child->node->is_element()) return false;
+    const Element* el = child->node->as_element();
+    // The tags whose default top margin the browser ignores in a quirks
+    // document where the chain reaches the body: the paragraph, and the four
+    // neighbours the landing session's fourteen pages lose their block-after
+    // lines on -- a `ul`, `ol`, `pre` or `blockquote` first in the body stands
+    // at the body's own 8, not at its 16 (Phase 1070; the return of
+    // fd7220e9). Each of them has the user-agent default of one em, so the
+    // value check below holds for all five.
+    const std::string& tag = el->tag_name();
+    if (tag != "p" && tag != "ul" && tag != "ol" && tag != "pre" &&
+        tag != "blockquote")
+        return false;
+    auto doc = child->node->owner_document();
+    if (!doc || doc->quirks_mode() != QuirksMode::Quirks) return false;
+    // Only a margin that collapses all the way to the body's top is ignored.
+    if (!quirks_chain_to_body_is_open(child)) return false;
+    const ComputedStyle& s = *child->style;
+    // In a vertical writing mode the paragraph's block axis is horizontal, so
+    // its top margin is not the block-start one and this quirk does not apply.
+    const std::string& wm = s.writing_mode;
+    if (wm == "vertical-rl" || wm == "vertical-lr" || wm == "sideways-rl" ||
+        wm == "sideways-lr" || wm == "tb" || wm == "tb-rl")
+        return false;
+    // A margin the page declares is ordinary and does collapse; only the
+    // user-agent sheet's own default is ignored. The cascade records which
+    // origin the surviving top margin came from (Phase 1070): this used to
+    // scan the `style` attribute for a literal `margin-top:`, which missed a
+    // stylesheet rule, a space before the colon, uppercase, and a nested
+    // child -- all of them pages that do declare their own margin, and whose
+    // paragraph the rule ignored in error.
+    if (!s.margin_top_from_user_agent) return false;
+    // The user-agent sheet's value: one em of the paragraph's own font size.
+    return s.margin_percent.top == kNoPercent && s.margin.top > 0.0f &&
+           s.margin.top == s.font_size;
+}
+}  // namespace
+
 void LayoutBox::layout_block(float containing_width) {
     const ComputedStyle& s = *style;
     const bool parent_is_flex_or_grid = [&]() {
@@ -1019,8 +1123,36 @@ void LayoutBox::layout_block(float containing_width) {
     // rather than `<html>`, so `!parent` alone must NOT block body/first-child
     // margin collapse.
     const bool is_html_root = node && node->is_element() && node->as_element()->tag_name() == "html";
+    // A multi-column container is its own formatting context, so its
+    // children's margins neither collapse with it nor collapse through it
+    // (CSS Multi-column 1 §7.1): `<div style="column-count:1"><p
+    // style="margin:16px 0">x</p></div>` is 52 high in Chromium 158, both
+    // margins inside, like `overflow:hidden`. When it has two columns or more
+    // the end of the last column is also a *fragmentation* break, and the last
+    // child's bottom margin is truncated there: `column-count:2` is 36, and the
+    // margin belongs to nothing after it.
+    //
+    // A width alone computes the count (CSS Multi-column 1 §6): the count is
+    // what fits in the content box, and never less than one, so `columns:400px`
+    // in an 800px body is one column and keeps its bottom margin (51), while
+    // `columns:200px` is three (36). (Phase 1070; the landing session's
+    // `cols width only`, and the widths around it.)
+    const int computed_column_count = [&]() {
+        if (s.column_count > 0) return s.column_count;
+        if (s.column_width <= 0.0f) return 0;
+        // Against the width the box will have: its stated width, or the room
+        // its containing block gives it. `dimensions.content.width` is still
+        // zero here -- this rule is read before the box is sized.
+        float available = dimensions.content.width;
+        if (!(available > 0.0f)) available = s.width > 0.0f ? s.width : containing_width;
+        if (!(available > 0.0f)) return 1;
+        const int fits = static_cast<int>((available + 1.0f) / (s.column_width + 1.0f));
+        return fits < 1 ? 1 : fits;
+    }();
+    const bool is_multicol_container = computed_column_count > 0;
+    const bool is_fragmentation_context = computed_column_count >= 2;
     const bool blocks_collapse =
-        is_html_root ||
+        is_html_root || is_multicol_container ||
         (box_type != BoxType::BlockNode && box_type != BoxType::AnonymousBlock) ||
         parent_is_flex_or_grid ||
         s.is_out_of_flow() || s.is_floated() || s.is_inline_block() ||
@@ -1349,7 +1481,23 @@ void LayoutBox::layout_block(float containing_width) {
         child->layout(dimensions.content.width, definite_height);
 
         MarginStrut combined = pending_margin;
-        combined.append(child->collapsed_margin_top);
+        // It is the *leading* child the quirk is about, and the parent's own
+        // top edge may be closed by a border or padding: the browser still
+        // ignores the default margin there (`<body style="padding:1px">` puts
+        // the paragraph at 1, not at 17).
+        //
+        // It is only the chain that reaches the *body's* top: the rules are
+        // written for `body` (HTML rendering §2.42), and a margin that does not
+        // collapse up to the body -- stopped by a border, a padding, an
+        // independent formatting context on the way, which is what
+        // `at_parent_top` means -- is an ordinary margin and is kept. A
+        // bordered two-column container is exactly that case: the browser puts
+        // its paragraph at 26 (8 + 2 + 16), and dropping the margin read 10
+        // (Phase 1070, the landing session's `cols 2 border`).
+        const bool leading_quirks_box =
+            !has_non_empty_child && quirks_box_drops_its_margin(child.get());
+        if (!leading_quirks_box)
+            combined.append(child->collapsed_margin_top);
         const float hypothetical_border_top = at_parent_top ? 0.0f : (y_cursor + combined.value());
         const bool has_clearance =
             (cs.clear_type != ClearType::None) && (clear_to > hypothetical_border_top);
@@ -1365,7 +1513,11 @@ void LayoutBox::layout_block(float containing_width) {
                 // bottom border (using `collapsed_margin_top`, before merging its
                 // own bottom margin into `pending_margin`).
                 child_border_top = at_parent_top ? 0.0f : (y_cursor + combined.value());
-                pending_margin.append(child->collapsed_margin_bottom);
+                // A quirks-mode body also ignores an empty leading box's margin:
+                // it stands at the body's margin, at 0 here.
+                pending_margin.append(leading_quirks_box
+                                          ? MarginStrut{}
+                                          : child->collapsed_margin_bottom);
             }
         } else {
             if (has_clearance) {
@@ -1504,8 +1656,13 @@ void LayoutBox::layout_block(float containing_width) {
     // border/padding, no trailing clearance), auto height ends at the last
     // child's bottom border edge (`y_cursor`) even if `min-height`/`max-height`
     // later clamps the box or stops bottom margin collapse.
+    // A fragmentation context ends its last fragment at the content's edge, so
+    // the last child's bottom margin is not part of the height (CSS Multi-column
+    // 1 §7.1). With the collapse stopped above, this is what makes
+    // `<div style="columns:2">` around one paragraph of `margin:16px 0` 35 high
+    // -- the top margin inside, the bottom one outside. (Phase 1070)
     const bool include_bottom_margin_in_auto_height =
-        !bottom_edge_is_open || pending_has_clearance;
+        (!bottom_edge_is_open || pending_has_clearance) && !is_fragmentation_context;
     float auto_height = 0.0f;
     if (has_non_empty_child) {
         auto_height = include_bottom_margin_in_auto_height

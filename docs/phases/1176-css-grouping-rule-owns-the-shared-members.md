@@ -1,52 +1,75 @@
 # Phase 1176 — CSSGroupingRule owns the shared members
 
 This takes one open part of [Task 853](../tasks/853-a-group-rule-is-serialised-on-one-line.md):
-CSSOM's `CSSGroupingRule` members were copied onto concrete rule interfaces,
-where the specification and the browser put them on the shared prototype.
+the location of group-rule members on the CSSOM interface prototypes.
 
 ## What was wrong
 
-`CSSGroupingRule` was registered with no members. The `cssRules`, `rules`,
-`insertRule` and `deleteRule` bindings were attached separately to
-`CSSMediaRule`, `CSSSupportsRule`, `CSSContainerRule` and `CSSLayerBlockRule`;
-`CSSStyleRule` supplied just its own `cssRules`. As a result, the members did
-not belong to `CSSGroupingRule.prototype`, and the concrete interfaces had
-separate implementations rather than inheriting one shared set.
+The engine registered `CSSGroupingRule` without members. Its `cssRules`,
+`insertRule` and `deleteRule` implementations instead lived on individual
+concrete prototypes (`CSSMediaRule`, `CSSSupportsRule`, `CSSContainerRule` and
+`CSSLayerBlockRule`). That did not match Chromium 158: the media, supports,
+container and layer-block rule objects inherit the shared members, with
+condition-bearing rules going through `CSSConditionRule`.
 
-CSSOM makes `CSSStyleRule`, `CSSMediaRule`, `CSSSupportsRule`,
-`CSSContainerRule` and `CSSLayerBlockRule` grouping rules. The Web IDL
-inheritance puts the rule-list members on `CSSGroupingRule.prototype` and gives
-each concrete interface that common parent. This is observable both through
-prototype inspection and through equality of each rule's methods with the
-shared methods.
+There are two important exceptions in the reference browser. `CSSStyleRule`
+is not an instance of `CSSGroupingRule`: it directly inherits from `CSSRule`
+and has its own `cssRules`, `insertRule` and `deleteRule` members. Also,
+`CSSGroupingRule` has no `rules` alias. The previous binding installed that
+non-standard alias on each grouped rule.
+
+The condition-bearing interfaces had another concrete-only member:
+`conditionText`. Chromium puts it on `CSSConditionRule.prototype`, which is
+between `CSSGroupingRule` and `CSSMediaRule`, `CSSSupportsRule` and
+`CSSContainerRule`.
 
 ## What changed
 
-`CSSGroupingRule` now installs `cssRules`, its `rules` alias, `insertRule` and
-`deleteRule`. `CSSStyleRule`, `CSSMediaRule` and `CSSSupportsRule` now inherit
-from `CSSGroupingRule`; `CSSContainerRule` and `CSSLayerBlockRule` already had
-that parent. The per-interface copies were removed, and `CSSStyleRule`'s
-standalone `cssRules` getter now comes from the shared prototype too.
+`CSSGroupingRule` now owns `cssRules`, `insertRule` and `deleteRule`. The
+media, supports and container interfaces inherit through a new
+`CSSConditionRule` interface, whose shared `conditionText` getter selects the
+condition text from the receiver's rule. `CSSLayerBlockRule` inherits directly
+from `CSSGroupingRule`.
 
-The underlying rule-list operations are unchanged: they use the receiver's
-child list, update the same stylesheet state, and preserve the existing index,
-syntax and nested-import errors. The new suite checks the prototype chain of
-all five interfaces, that the shared members are defined on the parent and
-inherited by each representative rule, and that inherited insertion/deletion
-still changes the concrete rule's child list.
+`CSSStyleRule` remains directly under `CSSRule`, with its browser-specific
+child-list operations installed on its own prototype. The duplicate group
+operations were removed from the condition and layer-block prototypes, and
+the non-standard `rules` alias was removed.
+
+The new suite checks prototype relationships, own-member placement, instance
+membership and method identity for style, media, supports, container and layer
+rules, then uses the inherited group methods to insert and delete children.
+
+## Browser trial
+
+`tools/watch/try.sh /tmp/1176-group/prototypes` compared 69 lines on the
+prototype and method surfaces for these five rule kinds. Chromium 158 differed
+from `main` on 44; this head matched all 69 lines, mending 44 with **0 lost**.
+The page directly tested the browser's non-obvious `CSSStyleRule` exception
+and the intermediate `CSSConditionRule` prototype.
 
 ## Verification
 
 - `make -j2 suite SUITE=tests/suites/1176-css-grouping-rule-inheritance.cpp` —
   1 suite passed.
-- Focused existing group-rule and CSSOM rule suites are run alongside this
-  change; the full engine suite and documentation shape checks are required
-  before the final push.
+- `python3 tools/ci/one_suite.py build/test_suite tests/suites/1109-a-group-rule-is-a-rule-of-its-own.cpp tests/suites/928-misplaced-import-errors.cpp tests/suites/1121-a-sheets-import-rule.cpp tests/suites/1176-css-grouping-rule-inheritance.cpp` —
+  4 suites passed.
+- `make -j2 test` — all 1,057 engine suites passed; the cross-origin suite
+  reported 114 checks, 0 failures.
+- `make diff-rules` — 7,706 graded answers, 0 disagreements; ledger exact.
+- `make diff-rules-mutation` — 177 cases perturbed; 163 moved and 14 moved
+  nothing; mutation control passed.
+- `make diff-declarations` — 5,937 graded answers, 0 disagreements; ledger
+  exact.
+- `make -j1 asan-suite SUITE=tests/suites/1176-css-grouping-rule-inheritance.cpp` —
+  1 suite passed under ASan/UBSan.
+- `python3 tools/ci/check_docs.py --base origin/main` and
+  `python3 tools/ci/check_suites.py` — both passed.
 
 ## Still open
 
 The other Task 853 gaps remain: layer cascade ordering, evaluating
 `@supports` conditions, making `CSSLayerStatementRule.nameList` a frozen
 `ObservableArray`, canonicalizing all `@keyframes` names, and normalizing a
-`CSSMediaRule` condition's serialization. This phase changes only the shared
-prototype ownership of grouping-rule members.
+`CSSMediaRule` condition's serialization. This phase changes prototype
+ownership and condition-member inheritance only.

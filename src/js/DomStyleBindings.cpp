@@ -14825,11 +14825,16 @@ void setup_rule(Iface& I) {
     });
 }
 
+void setup_group_rule_object(Iface& I);
+
 void setup_style_rule(Iface& I) {
     I.getter("type", [](Realm&) {
         this_state<RuleState>("CSSStyleRule");
         return num(1); // CSSRule.STYLE_RULE
     });
+    // Chromium exposes the child-list operations directly on CSSStyleRule;
+    // it is not an instance of CSSGroupingRule.
+    setup_group_rule_object(I);
     I.accessor("selectorText",
         [](Realm&) {
             RuleState& state = this_state<RuleState>("CSSStyleRule");
@@ -14954,19 +14959,14 @@ void setup_style_sheet_list(Iface& I) {
     });
 }
 
-// A `@media` rule: `type` 4, its query as a `MediaList`, and the rules of its
-// block as a `CSSRuleList` a script can add to and take from.
-// The block of a group rule, as `cssRules`: `@media`, `@container`,
-// `@supports` and `@layer name {}` each hold a `CSSRuleList` of their own
-// (CSSOM §6.4.3, §6.4.12, §6.4.13). `insertRule` and `deleteRule` write that
-// list, with the errors `CSSMediaRule`'s writes throw -- a nested `@import`
-// is refused for the same reason at every depth.
+// The CSSOM child-list operations shared by CSSGroupingRule's descendants.
+// CSSStyleRule is the browser-specific exception: it remains directly under
+// CSSRule but has the same own operations, so its setup calls this helper too.
 void setup_group_rule_object(Iface& I) {
     I.getter("cssRules", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSRule");
         return make_rule_list(realm, state.sheet, state.rule);
     });
-    I.alias("rules", "cssRules");
     I.method("insertRule", 1, [](Realm& realm, Args args) {
         require_args(args, 1, "insertRule");
         RuleState& state = this_state<RuleState>("CSSRule");
@@ -15020,14 +15020,21 @@ void setup_css_grouping_rule(Iface& I) {
     setup_group_rule_object(I);
 }
 
+void setup_css_condition_rule(Iface& I) {
+    I.getter("conditionText", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSRule");
+        if (!state.rule) return str("");
+        if (state.rule->is_media()) return str(state.rule->media_text);
+        if (state.rule->is_supports()) return str(state.rule->supports_text);
+        if (state.rule->is_container()) return str(state.rule->container_text);
+        return str("");
+    });
+}
+
 void setup_supports_rule(Iface& I) {
     I.getter("type", [](Realm&) {
         this_state<RuleState>("CSSSupportsRule");
         return num(12); // CSSRule.SUPPORTS_RULE
-    });
-    I.getter("conditionText", [](Realm&) {
-        RuleState& state = this_state<RuleState>("CSSSupportsRule");
-        return str(state.rule ? state.rule->supports_text : std::string());
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSSupportsRule");
@@ -15063,10 +15070,6 @@ void setup_container_rule(Iface& I) {
             return str(trim(text.substr(at)));
         }
         return str(text);
-    });
-    I.getter("conditionText", [](Realm&) {
-        RuleState& state = this_state<RuleState>("CSSContainerRule");
-        return str(state.rule ? state.rule->container_text : std::string());
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSContainerRule");
@@ -15124,13 +15127,6 @@ void setup_media_rule(Iface& I) {
     I.getter("media", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSMediaRule");
         return make_media_list(realm, state.sheet, state.rule);
-    });
-    // CSSConditionRule's `conditionText`: the media query as written. A
-    // `@media` rule is a CSSMediaRule, which is one (CSSOM 6.4.8); Chromium
-    // 158 answers the query text, and jsdom 31.0.0 the same.
-    I.getter("conditionText", [](Realm&) {
-        RuleState& state = this_state<RuleState>("CSSMediaRule");
-        return str(state.rule ? state.rule->media_text : std::string());
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSMediaRule");
@@ -15724,16 +15720,17 @@ JsValue construct_style_sheet(Realm& realm, const InterfaceDef&, Args args, cons
 void register_style_interfaces() {
     register_interface({"CSSStyleDeclaration", nullptr, setup_style_declaration, nullptr, 0, nullptr});
     register_interface({"CSSRule", nullptr, setup_rule, nullptr, 0, nullptr});
-    register_interface({"CSSStyleRule", "CSSGroupingRule", setup_style_rule, nullptr, 0, nullptr});
+    register_interface({"CSSStyleRule", "CSSRule", setup_style_rule, nullptr, 0, nullptr});
     register_interface({"CSSFontFaceRule", "CSSRule", setup_font_face_rule, nullptr, 0, nullptr});
     register_interface({"CSSNamespaceRule", "CSSRule", setup_namespace_rule, nullptr, 0, nullptr});
     register_interface({"CSSImportRule", "CSSRule", setup_import_rule, nullptr, 0, nullptr});
-    register_interface({"CSSMediaRule", "CSSGroupingRule", setup_media_rule, nullptr, 0, nullptr});
-    register_interface({"CSSSupportsRule", "CSSGroupingRule", setup_supports_rule, nullptr, 0, nullptr});
     register_interface({"CSSGroupingRule", "CSSRule", setup_css_grouping_rule, nullptr, 0, nullptr});
+    register_interface({"CSSConditionRule", "CSSGroupingRule", setup_css_condition_rule, nullptr, 0, nullptr});
+    register_interface({"CSSMediaRule", "CSSConditionRule", setup_media_rule, nullptr, 0, nullptr});
+    register_interface({"CSSSupportsRule", "CSSConditionRule", setup_supports_rule, nullptr, 0, nullptr});
     register_interface({"CSSLayerBlockRule", "CSSGroupingRule", setup_layer_block_rule, nullptr, 0, nullptr});
     register_interface({"CSSLayerStatementRule", "CSSRule", setup_layer_statement_rule, nullptr, 0, nullptr});
-    register_interface({"CSSContainerRule", "CSSGroupingRule", setup_container_rule, nullptr, 0, nullptr});
+    register_interface({"CSSContainerRule", "CSSConditionRule", setup_container_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframesRule", "CSSRule", setup_keyframes_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframeRule", "CSSRule", setup_keyframe_rule, nullptr, 0, nullptr});
     register_interface({"CSSRuleList", nullptr, setup_rule_list, nullptr, 0, nullptr});

@@ -1,5 +1,5 @@
-// Phase 1176: CSSGroupingRule owns the shared rule-list members, and concrete
-// group rules inherit them rather than defining copies of their own.
+// Phase 1176: CSSGroupingRule owns the common group-rule API. Condition rules
+// inherit through CSSConditionRule; CSSStyleRule keeps its browser-specific API.
 TEST(css_grouping_rule_members_are_inherited) {
     using namespace litebird;
     TestPage page;
@@ -13,37 +13,44 @@ TEST(css_grouping_rule_members_are_inherited) {
     JsInterpreter& js = page.js;
     auto read = [&](const char* expression) { return js.eval(expression).to_string(); };
 
-    assert(read("Object.getPrototypeOf(CSSStyleRule.prototype) === CSSGroupingRule.prototype") == "true");
-    assert(read("Object.getPrototypeOf(CSSMediaRule.prototype) === CSSGroupingRule.prototype") == "true");
-    assert(read("Object.getPrototypeOf(CSSSupportsRule.prototype) === CSSGroupingRule.prototype") == "true");
-    assert(read("Object.getPrototypeOf(CSSContainerRule.prototype) === CSSGroupingRule.prototype") == "true");
+    // CSSOM's concrete inheritance chain includes CSSConditionRule for the
+    // three rules that carry conditionText.
+    assert(read("Object.getPrototypeOf(CSSStyleRule.prototype) === CSSRule.prototype") == "true");
+    assert(read("Object.getPrototypeOf(CSSMediaRule.prototype) === CSSConditionRule.prototype") == "true");
+    assert(read("Object.getPrototypeOf(CSSSupportsRule.prototype) === CSSConditionRule.prototype") == "true");
+    assert(read("Object.getPrototypeOf(CSSContainerRule.prototype) === CSSConditionRule.prototype") == "true");
+    assert(read("Object.getPrototypeOf(CSSConditionRule.prototype) === CSSGroupingRule.prototype") == "true");
     assert(read("Object.getPrototypeOf(CSSLayerBlockRule.prototype) === CSSGroupingRule.prototype") == "true");
+
     assert(read("Object.prototype.hasOwnProperty.call(CSSGroupingRule.prototype, 'cssRules')") == "true");
-    assert(read("Object.prototype.hasOwnProperty.call(CSSGroupingRule.prototype, 'rules')") == "true");
     assert(read("Object.prototype.hasOwnProperty.call(CSSGroupingRule.prototype, 'insertRule')") == "true");
     assert(read("Object.prototype.hasOwnProperty.call(CSSGroupingRule.prototype, 'deleteRule')") == "true");
+    assert(read("Object.prototype.hasOwnProperty.call(CSSGroupingRule.prototype, 'rules')") == "false");
+    assert(read("Object.prototype.hasOwnProperty.call(CSSConditionRule.prototype, 'conditionText')") == "true");
 
-    assert(read("var rs = document.styleSheets[0].cssRules; rs[0] instanceof CSSGroupingRule") == "true");
+    assert(read("var rs = document.styleSheets[0].cssRules; rs[0] instanceof CSSGroupingRule") == "false");
     assert(read("rs[1] instanceof CSSGroupingRule") == "true");
     assert(read("rs[2] instanceof CSSGroupingRule") == "true");
     assert(read("rs[3] instanceof CSSGroupingRule") == "true");
     assert(read("rs[4] instanceof CSSGroupingRule") == "true");
-    assert(read("rs[0].insertRule === CSSGroupingRule.prototype.insertRule") == "true");
+    assert(read("rs[0].insertRule === CSSGroupingRule.prototype.insertRule") == "false");
     assert(read("rs[1].insertRule === CSSGroupingRule.prototype.insertRule") == "true");
     assert(read("rs[2].insertRule === CSSGroupingRule.prototype.insertRule") == "true");
     assert(read("rs[3].insertRule === CSSGroupingRule.prototype.insertRule") == "true");
     assert(read("rs[4].insertRule === CSSGroupingRule.prototype.insertRule") == "true");
-    assert(read("rs[0].deleteRule === CSSGroupingRule.prototype.deleteRule") == "true");
     assert(read("rs[1].deleteRule === CSSGroupingRule.prototype.deleteRule") == "true");
     assert(read("rs[2].deleteRule === CSSGroupingRule.prototype.deleteRule") == "true");
     assert(read("rs[3].deleteRule === CSSGroupingRule.prototype.deleteRule") == "true");
     assert(read("rs[4].deleteRule === CSSGroupingRule.prototype.deleteRule") == "true");
-    assert(read("var ps = [CSSStyleRule.prototype, CSSMediaRule.prototype,"
-                "CSSSupportsRule.prototype, CSSContainerRule.prototype, CSSLayerBlockRule.prototype];"
-                "var ks = ['cssRules', 'rules', 'insertRule', 'deleteRule']; var inherited = true;"
-                "for (var i = 0; i < ps.length; i++) for (var j = 0; j < ks.length; j++)"
-                "  if (Object.prototype.hasOwnProperty.call(ps[i], ks[j])) inherited = false;"
-                "inherited") == "true");
+    assert(read("Object.prototype.hasOwnProperty.call(CSSStyleRule.prototype, 'insertRule')") == "true");
+    assert(read("Object.prototype.hasOwnProperty.call(CSSStyleRule.prototype, 'deleteRule')") == "true");
+    assert(read("!Object.prototype.hasOwnProperty.call(CSSMediaRule.prototype, 'insertRule') &&"
+                "!Object.prototype.hasOwnProperty.call(CSSSupportsRule.prototype, 'insertRule') &&"
+                "!Object.prototype.hasOwnProperty.call(CSSContainerRule.prototype, 'insertRule') &&"
+                "!Object.prototype.hasOwnProperty.call(CSSLayerBlockRule.prototype, 'insertRule')") == "true");
+    assert(read("!Object.prototype.hasOwnProperty.call(CSSMediaRule.prototype, 'conditionText') &&"
+                "!Object.prototype.hasOwnProperty.call(CSSSupportsRule.prototype, 'conditionText') &&"
+                "!Object.prototype.hasOwnProperty.call(CSSContainerRule.prototype, 'conditionText')") == "true");
 
     // The inherited members still operate on the concrete rule's child list.
     assert(read("var media = document.styleSheets[0].cssRules[1];"

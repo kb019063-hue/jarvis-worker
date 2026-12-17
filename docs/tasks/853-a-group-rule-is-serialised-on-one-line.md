@@ -38,10 +38,11 @@ behaviour and not the reference's, and it is updated.
 
 **Phase 1176** ([phase](../phases/1176-css-grouping-rule-owns-the-shared-members.md),
 [finding](../findings/1176-css-grouping-rule-members-were-copied-onto-subclasses.md))
-moves `cssRules`, `rules`, `insertRule` and `deleteRule` to
-`CSSGroupingRule.prototype`. `CSSStyleRule`, `CSSMediaRule`, `CSSSupportsRule`,
-`CSSContainerRule` and `CSSLayerBlockRule` inherit these shared members from
-that prototype instead of defining their own copies.
+moves `cssRules`, `insertRule` and `deleteRule` to
+`CSSGroupingRule.prototype`, with media, supports and container rules inheriting
+through `CSSConditionRule`. Chromium 158 keeps `CSSStyleRule` directly under
+`CSSRule` and gives it its own child-list methods, so it stays separate. The
+non-standard `rules` alias is not installed on `CSSGroupingRule`.
 
 **Still open:** the layer cascade order (`@layer a` before `@layer b` does not
 decide which declaration wins), `@supports`' condition, which is never asked so

@@ -5680,7 +5680,7 @@ void setup_style_element(Iface& I) {
 void setup_link_element(Iface& I) {
     setup_reflecting(I);
     Html H(I);
-    H.getter("sheet", [](Realm&, Element&) { return null(); });
+    H.getter("sheet", [](Realm& r, Element& el) { return link_style_sheet(r, el); });
     H.token_list("relList", "rel", {"alternate", "dns-prefetch", "icon", "manifest", "modulepreload", "next",
                                     "pingback", "preconnect", "prefetch", "preload", "search", "stylesheet"});
 }

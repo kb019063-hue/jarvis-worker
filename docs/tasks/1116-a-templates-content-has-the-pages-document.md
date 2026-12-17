@@ -48,16 +48,21 @@ windowless document (`is_windowless()`) so `drawImage`, `OffscreenCanvas`,
 `createImageBitmap`, and `LayoutTree` never treat a windowless `<img>` as
 loaded (`pld`: `main 41` -> `23`, `mended 18, LOST 0`).
 
+**Done in Phase 1170** ([phase](../phases/1170-inserting-a-document-fragment-adopts-its-children.md),
+[finding](../findings/1170-inserting-a-fragment-adopted-the-fragment-and-replacement-skipped-adoption.md),
+suite `tests/suites/1170-inserting-a-document-fragment-adopts-its-children.cpp`):
+found by the landing session on the page that tried #1118 (`tp`, note
+7712811321 in #1118; wrong on `main` before it and with it alike),
+`host.appendChild(template.content)` no longer adopts the
+`DocumentFragment` itself (`template.content.ownerDocument` stays the
+inert template document across all 17 DOM insertion and replacement
+entry points, whether empty or non-empty, so what is put into that
+template afterwards stays inert), while moved children and cross-document
+nodes run `adopt_node` across `insert_node`, `nodes_from_arguments`,
+`replaceChild`, `replaceWith`, and `replaceChildren` (`tp`: `main 19` ->
+`18`, `mended 1, LOST 0`; `fp`: `main 43` -> `0`, `mended 43, LOST 0`).
+
 **Still open:** `complete`, which is never `true` here in a page that a
 script runs (`pld`: 16 lines; setting `src` synchronously leaves
 `complete === false` on that turn, as `tests/canvas/1108-lander-pla.js`
 `ATONCE` checks, and transitions to `true` asynchronously once loaded).
-
-Also still open, found by the landing session on the page that tried
-#1118 (`tp`, note 7712811321 in #1118; wrong on `main` before it and
-with it alike): `host.appendChild(template.content)` leaves the content
-itself belonging to the page (`template.content.ownerDocument`: the
-page here, the template document in Chromium 158). Inserting a fragment
-adopts its children and not the fragment (DOM, "insert"), so what is put
-into that template afterwards belongs to the page here and is no longer
-inert.

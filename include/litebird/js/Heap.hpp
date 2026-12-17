@@ -357,6 +357,14 @@ struct GCStats {
     size_t collections_count{0};
 };
 
+/// Accounts storage that is not a cell to the calling thread's agent budget:
+/// the property map of an object and a string's buffer are written where the
+/// object that owns them is not reachable, and neither is a cell the collector
+/// counts. A frame's own thread (a generator, an `async` function) has no agent
+/// of its own and accounts as the page's, which is the budget its garbage
+/// belongs to.
+void heap_account_spill(size_t bytes);
+
 class Heap {
 public:
     Heap();
@@ -415,15 +423,19 @@ public:
     bool auto_gc_enabled() const { return m_auto_gc_enabled.load(std::memory_order_relaxed); }
     void set_auto_gc_min_threshold(size_t min_cells);
     size_t auto_gc_min_threshold() const { return m_auto_min_threshold.load(std::memory_order_relaxed); }
-    // Called when an array's backing store grows. This only arms the owning
-    // agent's pending flag; it must never collect while a value is half built.
+    // Called when an array's backing store grows, and — since Phase 1158 — by
+    // `heap_account_spill` for storage that is not a cell at all: a property
+    // map's entries, a string's buffer. This only arms the owning agent's
+    // pending flag; it must never collect while a value is half built.
     void account_array_growth(uint32_t agent, size_t bytes);
+    void account_spill(uint32_t agent, size_t bytes);
     static constexpr size_t kDefaultAutoGcMinBytes = 16u * 1024u * 1024u;
     // These weights estimate marking work, not allocated bytes. Non-array
     // cells can trace realms and other state well beyond sizeof(JsObject).
     static constexpr size_t kAutoGcCellWeightBytes = 4096;
     static constexpr size_t kAutoGcArrayCellWeightBytes = 640;
     uint64_t auto_gc_collections() const { return m_auto_collections.load(std::memory_order_relaxed); }
+
 
     void register_root(JsValue* val);
     void unregister_root(JsValue* val);

@@ -471,20 +471,21 @@ bool normalize_length(const std::string& text, std::string& out) {
     if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
         is_function_value(lower, "clamp")) {
         // The echo is the folded, sorted form both references write (Phase 932,
-        // include/litebird/css/Calc.hpp). A form that form does not cover keeps
+        // include/litebird/css/Calc.hpp), with the products of a sum and the
+        // forms both refuse (Phase 1142). A form that form does not cover keeps
         // the text as it was written.
-        if (!litebird::canonicalize_calc_folded(lower, out)) {
-            // A form the folded form does not cover is kept as written, unless
-            // a sign has whitespace after it where a term must begin: then it
-            // is no value of a length (`margin-top: calc( + 1px)`), and the
-            // declaration is invalid, as Chromium 158 has it. (Depth is not
-            // asked here: a calc() nested past the parser's limit keeps its text.)
-            // A var() or env() not yet replaced is not a number: the `-` of a
-            // custom property's name (`calc(var(--a) * 2)`) is no sign, so the
-            // check waits for the substituted text, which the computed value
-            // is checked by.
+        if (!litebird::canonicalize_calc_folded(lower, out, /*require_length=*/true)) {
+            // A value both references drop is no declaration: `calc(1px + )`,
+            // `calc(1px * 2em)`, `calc(2)`, `calc(1s)` (Chromium 158 and jsdom
+            // 31.0.0 refuse each). For another reason the form is not covered —
+            // var() or env() not yet replaced (the `-` of a custom property's
+            // name is no sign, so the check waits for the substituted text, the
+            // computed value is checked by), a division by zero (Phase 1057), a
+            // number an exponent would write, abs() — the text is kept as it was
+            // written. (Depth is not asked here: a calc() nested past the
+            // parser's limit keeps its text.)
             const bool unresolved = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
-            if (!unresolved && !litebird::calc_detail::operator_spacing_ok(lower)) return false;
+            if (!unresolved && litebird::calc_refused(lower)) return false;
             out = text;
         }
         return true;
@@ -567,6 +568,9 @@ bool normalize_color(const std::string& text, std::string& out) {
 }
 
 std::vector<std::string> split_components(const std::string& value);
+bool has_unquoted_char(const std::string& text, char wanted);
+bool continues_token(char c);
+bool same_function(const std::string& text, std::size_t at, const char* name);
 
 bool one_of(const std::string& value, std::initializer_list<const char*> options) {
     for (const char* option : options) {
@@ -652,8 +656,10 @@ struct PropertyRule {
 // longhand the shorthand covers but does not write takes its reset value
 // (Phase 1032, finding 1032). The seven are kept in the order the two
 // references serialize `font-variant` in — ligatures, alternates, caps,
-// numeric, east-asian, position, emoji — which is also the order the
-// expanded cssText lists them in when both references list them.
+// numeric, east-asian, position, emoji — which is `font-variant`'s own
+// order; `font` hands the same nineteen out in another order (Phase 1173,
+// `font_longhands()` below), so the array `take_apart` builds for `font` is
+// picked apart by name rather than sliced.
 // -----------------------------------------------------------------------
 
 const std::vector<std::string>& font_variant_longhands() {
@@ -664,19 +670,36 @@ const std::vector<std::string>& font_variant_longhands() {
     return s_list;
 }
 
+// The nineteen, in the order the two references hand them out (Phase 1173):
+// `style[i]` after a `font` shorthand, and the order an expanded cssText
+// lists them in. It is not `font_variant_longhands()`' order with the six
+// reset longhands after it: the browser puts `font-size-adjust`,
+// `font-language-override`, `font-kerning`, `font-optical-sizing`,
+// `font-feature-settings` and `font-variation-settings` between
+// `font-variant-alternates` and `font-variant-position`, so the list is
+// written out whole. take_apart, and the two serializers that index it by
+// position, keep to this order.
 const std::vector<std::string>& font_longhands() {
-    static const std::vector<std::string> s_list = [] {
-        std::vector<std::string> list = {"font-style"};
-        const auto& variant = font_variant_longhands();
-        list.insert(list.end(), variant.begin(), variant.end());
-        for (const char* name : {"font-weight", "font-stretch", "font-size", "line-height",
-                                 "font-family", "font-feature-settings", "font-kerning",
-                                 "font-language-override", "font-optical-sizing",
-                                 "font-size-adjust", "font-variation-settings"}) {
-            list.push_back(name);
-        }
-        return list;
-    }();
+    static const std::vector<std::string> s_list = {
+        "font-style",
+        "font-variant-caps",
+        "font-variant-ligatures",
+        "font-variant-numeric",
+        "font-variant-east-asian",
+        "font-variant-alternates",
+        "font-size-adjust",
+        "font-language-override",
+        "font-kerning",
+        "font-optical-sizing",
+        "font-feature-settings",
+        "font-variation-settings",
+        "font-variant-position",
+        "font-variant-emoji",
+        "font-weight",
+        "font-stretch",
+        "font-size",
+        "line-height",
+        "font-family"};
     return s_list;
 }
 
@@ -1511,7 +1534,13 @@ bool split_function_token(const std::string& raw_token, std::string& name, std::
 bool is_image_function(const std::string& name) {
     return one_of(name, {"url", "linear-gradient", "radial-gradient", "conic-gradient",
                          "repeating-linear-gradient", "repeating-radial-gradient", "repeating-conic-gradient",
-                         "image-set", "-webkit-image-set", "image"});
+                         "image-set", "-webkit-image-set", "image",
+                         // The old `-webkit-` spellings are references as well:
+                         // an old sheet writes a mask with one, and Chromium 158
+                         // keeps it in the style object.
+                         "-webkit-linear-gradient", "-webkit-radial-gradient",
+                         "-webkit-repeating-linear-gradient", "-webkit-repeating-radial-gradient",
+                         "-webkit-gradient", "-webkit-cross-fade"});
 }
 
 // The colours inside an image function, serialized as computed values (CSS
@@ -1693,6 +1722,207 @@ bool normalize_mask_layer(const std::string& layer) {
         if (is_length_percentage(raw)) continue;
         return false;
     }
+    return true;
+}
+
+// Whether `text` carries a token whose meaning waits for substitution —
+// `var()`, `env()`, `if()` or `light-dark()` — and so cannot be judged before
+// it is resolved. A string and the address of a `url()` hold no such token.
+bool has_unresolvable_token(const std::string& text) {
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const char c = text[at];
+        if (c == '"' || c == '\'') {
+            std::size_t end = at + 1;
+            while (end < text.size() && text[end] != c) {
+                if (text[end] == '\\' && end + 1 < text.size()) ++end;
+                ++end;
+            }
+            at = end + 1;
+            continue;
+        }
+        if (same_function(text, at, "url(") && (at == 0 || !continues_token(text[at - 1]))) {
+            std::size_t end = at + 4;
+            int parens = 1;
+            char quote = '\0';
+            for (; end < text.size(); ++end) {
+                const char q = text[end];
+                if (quote) {
+                    if (q == quote) quote = '\0';
+                    continue;
+                }
+                if (q == '"' || q == '\'') quote = q;
+                else if (q == '(') ++parens;
+                else if (q == ')' && --parens == 0) break;
+            }
+            at = end + 1;
+            continue;
+        }
+        for (const char* name : {"var(", "env(", "if(", "light-dark("}) {
+            if (same_function(text, at, name) && (at == 0 || !continues_token(text[at - 1]))) return true;
+        }
+        ++at;
+    }
+    return false;
+}
+
+// How many references (`url()` calls) a layer carries at its own level. More
+// than one is not a value — `url(a.png) url(b.png)` is two images in one
+// layer — while a `url()` inside another function's arguments is one
+// reference of that function (`image-set(url(a.png) 1x, url(b.png) 2x)`).
+std::size_t count_references(const std::string& layer) {
+    std::size_t count = 0;
+    int depth = 0;
+    for (std::size_t i = 0; i < layer.size(); ++i) {
+        const char c = layer[i];
+        if (c == '"' || c == '\'') {
+            std::size_t end = i + 1;
+            while (end < layer.size() && layer[end] != c) {
+                if (layer[end] == '\\' && end + 1 < layer.size()) ++end;
+                ++end;
+            }
+            i = end;
+            continue;
+        }
+        if (depth == 0 && same_function(layer, i, "url(") && (i == 0 || !continues_token(layer[i - 1]))) ++count;
+        if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            --depth;
+        }
+    }
+    return count;
+}
+
+// `text` without its `/* … */` comments, a string being left whole: a
+// comment is not a token, so `url(a.png) /* c */` is the reference
+// `url(a.png)` with a comment beside it.
+std::string strip_comments(const std::string& text) {
+    std::string out;
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            out += c;
+            ++i;
+            while (i < text.size()) {
+                const char sc = text[i++];
+                out += sc;
+                if (sc == '\\' && i < text.size()) out += text[i++];
+                else if (sc == quote) break;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            i += 2;
+            continue;
+        }
+        out += c;
+        ++i;
+    }
+    return out;
+}
+
+// mask-image: none | <image># — the reference is the initial `none` or an
+// image function, and a value that is neither is not a value at all:
+// Chromium 158 refuses `mask-image: bogus` and leaves the property as it
+// was, in the style object and in a sheet alike.
+bool normalize_mask_image(const std::string& value, std::string& out) {
+    if (ascii_lower(trim(value)) == "none") {
+        out = "none";
+        return true;
+    }
+    const std::vector<std::string> layers = split_top_level_commas(value);
+    if (layers.empty()) return false;
+    std::vector<std::string> normalized;
+    for (const auto& layer : layers) {
+        std::string item = trim(layer);
+        if (ascii_lower(item) == "none") {
+            normalized.push_back("none");
+            continue;
+        }
+        // A value that cannot be judged before substitution — `var()`,
+        // `env()`, `if()` and `light-dark()` — is a reference all the same:
+        // the browser keeps it as written, and so do the image properties
+        // beside this one.
+        if (has_unresolvable_token(item)) {
+            normalized.push_back(canonicalize_css_value("mask-image", item));
+            continue;
+        }
+        // A comment beside the value is not part of the token: `url(a.png) /* c */`
+        // and `/* c */ url(a.png)` are references, and the comment stays in
+        // the read-back.
+        std::string bare = strip_comments(item);
+        std::string name, args;
+        bool closed = split_function_token(bare, name, args);
+        std::string source = item;
+        if (!closed) {
+            // A function that the end of the input closes is a reference all
+            // the same: the token ends with the value, and reads back closed
+            // (`url(a.png` -> `url("a.png")`, `linear-gradient(red, blue` ->
+            // `linear-gradient(red, blue)`), as the image properties beside
+            // this one do.
+            const std::size_t open = bare.find('(');
+            if (open == std::string::npos || open == 0) return false;
+            const std::string head = ascii_lower(bare.substr(0, open));
+            if (has_unquoted_char(head, ')')) return false;
+            std::string inner = bare.substr(open + 1);
+            // `url(` with nothing in it is a reference all the same: the
+            // end of the input closes it, and it reads back `url("")` as
+            // `url()` does.
+            if (inner.empty() && head != "url") return false;
+            if (head == "url" && has_unquoted_char(inner, ')')) return false;
+            if (head == "url" && !inner.empty()) {
+                const char quote = inner.front();
+                if (quote == '"' || quote == '\'') {
+                    bool closed_quote = false;
+                    for (std::size_t i = 1; i < inner.size(); ++i) {
+                        if (inner[i] == '\\') { ++i; continue; }
+                        if (inner[i] == quote) { closed_quote = true; break; }
+                    }
+                    if (!closed_quote) inner += quote;
+                }
+            }
+            // The end of the input closes every function that is still open,
+            // not only the outermost one: `linear-gradient(red, rgb(0, 0,
+            // 255` closes as `linear-gradient(red, rgb(0, 0, 255))`.
+            int open_parens = 0;
+            char quote = '\0';
+            for (const char c : inner) {
+                if (quote) {
+                    if (c == quote) quote = '\0';
+                    continue;
+                }
+                if (c == '"' || c == '\'') quote = c;
+                else if (c == '(') ++open_parens;
+                else if (c == ')') --open_parens;
+            }
+            if (quote || open_parens < 0) return false;
+            bare = head + "(" + inner + std::string(open_parens + 1, ')');
+            name = head;
+            args = inner;
+            source = bare;
+        }
+        // One reference per layer: `url(a.png) url(b.png)` is two of them in
+        // one layer, which no image property takes; `url(a.png), url(b.png)`
+        // is two layers, and is kept.
+        if (count_references(bare) > 1) return false;
+        // `attr()` is a reference whose value is the element's attribute, and
+        // the browser keeps it as written; so do the image properties beside
+        // this one.
+        if (ascii_lower(name) == "attr") {
+            normalized.push_back(canonicalize_css_value("mask-image", source));
+            continue;
+        }
+        if (!is_image_function(ascii_lower(name))) return false;
+        // `url()` with nothing in it is a reference all the same; a gradient
+        // with no arguments is none.
+        if (ascii_lower(name) != "url" && trim(args).empty()) return false;
+        normalized.push_back(canonicalize_css_value("mask-image", source));
+    }
+    out = join_strings(normalized, ", ");
     return true;
 }
 
@@ -2475,6 +2705,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     if (property == "contain") return normalize_contain(value, out);
     if (property == "filter") return normalize_filter(value, out);
+    if (property == "mask-image") return normalize_mask_image(value, out);
     if (property == "mask") return normalize_mask(value, out);
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
@@ -2665,6 +2896,29 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 if (number < 0) return false;
                 out = format_number(number);
                 return true;
+            }
+            // A calculation that is a number is kept, written `calc(<n>)`:
+            // `calc(2)` reads back as `calc(2)`, `calc(1 + 1)` as `calc(2)`,
+            // `min(1, 2)` as `calc(1)` (Chromium 158 and jsdom 31.0.0,
+            // measured). One that does not evaluate because a length is
+            // divided by a length is a number too, and its text is kept as it
+            // was written: `calc(10px / 2em)` — a width still refuses it, in
+            // normalize_length below. A time or an angle is not a line-height
+            // and is refused there, as a text that does not parse is.
+            if (!litebird::grid_calc_family(lower).empty()) {
+                litebird::CalcTriple triple;
+                if (litebird::calc_eval_text(value, litebird::CalcContext{}, triple)) {
+                    if (!triple.dimension) {
+                        out = "calc(" + litebird::calc_num_text(triple.number) + ")";
+                        return true;
+                    }
+                } else {
+                    litebird::CalcNode root;
+                    if (litebird::calc_parse(value, root) && litebird::length_over_length(root)) {
+                        out = litebird::canonicalize_calc(value);
+                        return true;
+                    }
+                }
             }
             return normalize_length(value, out) && !is_negative_length(out);
         }
@@ -3630,6 +3884,28 @@ bool normalize_keyword_list(const std::string& text, std::string& out,
     }
     out = out_text;
     return true;
+}
+
+bool has_unquoted_char(const std::string& text, char wanted) {
+    int depth = 0;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            if (depth == 0) return true;
+            --depth;
+        } else if (c == wanted) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool has_unquoted_comma(const std::string& text) {
@@ -4601,19 +4877,26 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
             families += named;
         }
         family = std::move(families);
+        // The nineteen in `font_longhands()`' order (Phase 1173): `variant` is
+        // in `font_variant_longhands()`' order, so it is picked apart by name.
         out.emplace_back("font-style", style);
-        for (std::size_t i = 0; i < variant.size(); ++i) {
-            out.emplace_back(font_variant_longhands()[i], variant[i]);
+        out.emplace_back("font-variant-caps", variant[2]);
+        out.emplace_back("font-variant-ligatures", variant[0]);
+        out.emplace_back("font-variant-numeric", variant[3]);
+        out.emplace_back("font-variant-east-asian", variant[4]);
+        out.emplace_back("font-variant-alternates", variant[1]);
+        for (const char* hidden : {"font-size-adjust", "font-language-override", "font-kerning",
+                                   "font-optical-sizing", "font-feature-settings",
+                                   "font-variation-settings"}) {
+            out.emplace_back(hidden, font_reset_of(hidden));
         }
+        out.emplace_back("font-variant-position", variant[5]);
+        out.emplace_back("font-variant-emoji", variant[6]);
         out.emplace_back("font-weight", weight);
         out.emplace_back("font-stretch", stretch);
         out.emplace_back("font-size", norm_size);
         out.emplace_back("line-height", norm_line);
         out.emplace_back("font-family", family);
-        for (const char* hidden : {"font-feature-settings", "font-kerning", "font-language-override",
-                                   "font-optical-sizing", "font-size-adjust", "font-variation-settings"}) {
-            out.emplace_back(hidden, font_reset_of(hidden));
-        }
         return true;
     }
 
@@ -5179,7 +5462,12 @@ public:
                     return marker->value;
                 }
             }
-            const std::vector<std::string> variant(values.begin() + 1, values.begin() + 8);
+            // The nineteen are in `font_longhands()`' order (Phase 1173), and
+            // `font_variant_text` takes the seven in `font_variant_longhands()`
+            // order: ligatures, alternates, caps, numeric, east-asian,
+            // position, emoji.
+            const std::vector<std::string> variant = {values[2], values[5], values[1],
+                                                      values[3], values[4], values[12], values[13]};
             const std::string variant_text = font_variant_text(variant);
             if (variant_text.empty()) return std::string();
             // The variant slot of the shorthand takes `normal` or `small-caps`
@@ -5190,15 +5478,15 @@ public:
             // The six longhands the shorthand cannot spell out are written
             // back only at their reset values; at any other value the block
             // cannot be one `font` and is left expanded.
-            for (std::size_t i = 13; i <= 18; ++i) {
+            for (std::size_t i = 6; i <= 11; ++i) {
                 if (values[i] != font_reset_of(font_longhands()[i])) return std::string();
             }
-            for (std::size_t i : {std::size_t(0), std::size_t(8), std::size_t(9), std::size_t(10),
-                                  std::size_t(11), std::size_t(12)}) {
+            for (std::size_t i : {std::size_t(0), std::size_t(14), std::size_t(15), std::size_t(16),
+                                  std::size_t(17), std::size_t(18)}) {
                 if (values[i].empty()) return std::string();
             }
-            return font_text(values[0], variant_text, values[8], values[9], values[10],
-                             values[11], values[12]);
+            return font_text(values[0], variant_text, values[14], values[15], values[16],
+                             values[17], values[18]);
         }
         if (name == "list-style") {
             if (values[0] == "outside" && values[1] == "none" && values[2] == "disc") return "disc";
@@ -7084,7 +7372,11 @@ struct SheetRule {
     }
 };
 
+struct ElementSheetHub;
 struct ParsedSheet {
+    // Weak: the GC-owned hub may outlive its realm, but a parsed sheet alone
+    // must not root the hub or its wrappers.
+    std::weak_ptr<ElementSheetHub> element_hub;
     std::vector<SheetRulePtr> rules;
     /// The sheet's `@namespace` declarations (CSS Namespaces 1 §3): the
     /// default namespace and the prefix map its selectors are qualified
@@ -7092,6 +7384,10 @@ struct ParsedSheet {
     SelectorNamespaces namespaces;
     /// Bumped by every CSSOM write, so a style object knows to read again.
     uint64_t generation{0};
+    /// The realm holding the element-owned sheet, including when a borrowed
+    /// declaration setter runs in another realm.
+    uint64_t owner_realm_id{0};
+    bool disabled{false};
     /// The number the next rule of this sheet gets.
     uint64_t next_rule_id{1};
     /// The sheet's `media` (Phase 857): the text the sheet's own MediaList
@@ -7134,13 +7430,17 @@ uint64_t style_generation() { return s_style_generation; }
 /// back to CSS so the layout's cascade reads the edit (Phase 457). `realm` is
 /// allowed to be null for a write outside a realm.
 void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet);
+void refresh_element_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet);
 
 void touch_sheet(const std::shared_ptr<ParsedSheet>& sheet) {
     if (sheet) ++sheet->generation;
     ++s_style_generation;
     // An adopted sheet's text is what the layout reads, so a write to it has to
     // be written back. Nothing happens for a sheet no document adopted.
-    if (sheet) refresh_adopted_record(current_realm(), sheet);
+    if (sheet) {
+        refresh_adopted_record(current_realm(), sheet);
+        refresh_element_record(current_realm(), sheet);
+    }
 }
 
 /// The frames of a `@keyframes` block: `0%, 50% { … }` each, until the brace
@@ -7734,9 +8034,9 @@ void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<
 // The CSS Object Model
 // ---------------------------------------------------------------------------
 //
-// A sheet object is made once for a <style> element and lives as long as the
-// element can be read: `style.sheet` is the same object every time, and it is
-// still there once the element has left the tree, as browsers have it.
+// A connected <style> exposes one sheet until the source is replaced or the
+// owner leaves the document. A retained old sheet and its rules remain usable,
+// but no longer affect the newly created sheet.
 //
 // The rules of a live sheet and the rules the cascade applies are one list:
 // a sheet the cascade reads is the same ParsedSheet an `insertRule` writes, so
@@ -7834,6 +8134,17 @@ struct RuleObjectEntry {
     JsValue object;
 };
 
+// Element-owned CSSOM objects form a collectable graph rather than roots in
+// the realm. The hub is an ordinary GC cell: its internal slots hold the
+// materialized wrappers, and each wrapper points back to the hub. A retained
+// rule, declaration, list or media object therefore keeps the same sheet and
+// wrappers (including expandos) alive, but an unreachable old sheet cycle can
+// be collected. ParsedSheet holds only a weak reference to the hub, which also
+// lets borrowed cross-realm getters find the original objects.
+struct ElementSheetHub : JsExotic {
+    JsObject* cell{nullptr}; // valid until this exotic is released by its cell
+};
+
 struct RuleObjectsPart : RealmPart {
     std::map<std::pair<const ParsedSheet*, const SheetRule*>, RuleObjectEntry> objects;
     std::map<const ParsedSheet*, RuleObjectEntry> sheets;
@@ -7847,9 +8158,30 @@ struct RuleObjectsPart : RealmPart {
     }
 };
 
+// Returns an existing hub without creating one for constructed sheets, whose
+// adoption lifetime is managed separately by the existing realm cache.
+JsValue element_sheet_hub(Realm&, const std::shared_ptr<ParsedSheet>& sheet, bool create = false) {
+    if (auto state = sheet->element_hub.lock()) return JsValue::make_object(state->cell);
+    if (!create) return undefined();
+    JsValue hub = JsValue::make_object(Heap::default_heap().allocate_object());
+    auto state = std::make_shared<ElementSheetHub>();
+    state->cell = hub.object_val;
+    hub.object_val->exotic = state;
+    sheet->element_hub = state;
+    return hub;
+}
+
+void attach_element_sheet_hub(const JsValue& object, const JsValue& hub) {
+    if (hub.is_object()) set_slot(object, "%cssom-hub", hub);
+}
+
+std::string hub_rule_key(const SheetRule* rule) {
+    return "%rule:" + std::to_string(reinterpret_cast<uintptr_t>(rule));
+}
+
 std::string serialize_selector_list(const SelectorList& list);
 std::string serialize_declarations(const std::vector<RawDeclaration>& declarations);
-std::string rule_block_text(Realm& realm, RuleState& state);
+std::string rule_block_text(RuleState& state);
 std::vector<std::string> media_alternatives(const std::string& query);
 std::string serialise_media_query(const std::string& raw);
 bool media_text_matches(const std::string& text);
@@ -7862,7 +8194,7 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
 /// leaves the ones that already have one alone.
 void number_inserted_rules(ParsedSheet& sheet, std::vector<SheetRulePtr>& list);
 
-std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption = false);
+std::string rule_css_text(RuleState& state, bool for_adoption = false);
 
 /// The declarations a rule currently has, or null for a rule that has none.
 std::vector<RawDeclaration>* rule_declarations(RuleState& state) {
@@ -7898,6 +8230,7 @@ struct SheetEntry {
     std::string source;
     bool applied{false};
     uint64_t version{0};
+    uint64_t connection_epoch{0};
     /// The element's `media` attribute the sheet's list was last synced from
     /// (Phase 864): an attribute change — a set, a reflected `style.media`
     /// write, a removal — overwrites the list, exactly as jsdom 31 and
@@ -7910,24 +8243,13 @@ struct StylePart : RealmPart {
     std::unordered_map<std::string, std::shared_ptr<ParsedSheet>> sheets;
     /// The sheet object of each <style> element, so that `sheet` is stable.
     std::map<const Element*, SheetEntry> sheet_objects;
-    /// A sheet a script has set `disabled` on, by the sheet it is: a sheet's
-    /// text can be replaced by another (an entry made again), and `disabled`
-    /// is what was written on the object, not on the element.
-    std::map<const ParsedSheet*, bool> disabled_sheets;
     /// An adopted sheet's record parsed into this cascade's own model, by the
     /// record. Kept and rebuilt only when the record's generation moves, so a
     /// `getComputedStyle` on a thousand elements does not parse the same sheet
     /// a thousand times.
     std::map<const Document::AdoptedStyleSheet*, std::shared_ptr<ParsedSheet>> adopted_parsed;
 
-    bool is_disabled(const ParsedSheet* sheet) const {
-        auto found = disabled_sheets.find(sheet);
-        return found != disabled_sheets.end() && found->second;
-    }
-    void set_disabled(const ParsedSheet* sheet, bool disabled) {
-        if (disabled) disabled_sheets[sheet] = true;
-        else disabled_sheets.erase(sheet);
-    }
+    bool is_disabled(const ParsedSheet* sheet) const { return sheet && sheet->disabled; }
     /// The <style> elements of the tree `root`, and their rules, at `version`.
     std::vector<std::shared_ptr<Element>> style_elements;
     std::vector<std::shared_ptr<ParsedSheet>> style_sheets;
@@ -7972,10 +8294,8 @@ bool sheet_is_applied(Element& element) {
     return evaluate_media_query(std::string());
 }
 
-// The sheet one element has at this state of the tree: the one it had before
-// while its text has not changed, and a new one when it has. A sheet a script
-// has written to is not thrown away with its text: an `insertRule` survives
-// the next `getComputedStyle`.
+// The sheet one element has at this state of the tree: unchanged source keeps
+// its CSSOM edits, while replacement source or reconnection gets a new sheet.
 /// The text of the sheet an element owns. A `<style>` owns its text; a
 /// `<link rel="stylesheet">` owns whatever its href points at, which is why a
 /// `<link>` used to contribute nothing here -- it has no text content, so the
@@ -7996,46 +8316,26 @@ std::string sheet_text_of(Element& element) {
 std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
     StylePart& part = realm.part<StylePart>();
     SheetEntry& entry = part.sheet_objects[&element];
+    element.watch_sheet_connection();
+    const std::string text = sheet_text_of(element);
+    // Replacing the owner's source creates a new sheet. A rule retained from
+    // the old one must not write into the replacement (nor be reinserted).
+    if (entry.sheet && (entry.connection_epoch != element.sheet_connection_epoch() || entry.source != text))
+        entry = SheetEntry{};
     if (!entry.sheet) {
+        entry.connection_epoch = element.sheet_connection_epoch();
         entry.sheet = std::make_shared<ParsedSheet>();
+        entry.sheet->owner_realm_id = realm.id;
         entry.owner = shared(element);
         std::size_t at = 0;
-        entry.sheet->namespaces = scan_namespaces(sheet_text_of(element));
-        parse_rules(sheet_text_of(element), at, entry.sheet->rules, false, &entry.sheet->namespaces);
+        entry.sheet->namespaces = scan_namespaces(text);
+        parse_rules(text, at, entry.sheet->rules, false, &entry.sheet->namespaces);
         entry.sheet->number_rules();
-        // The sheet's MediaList starts as the element's `media` attribute
-        // (CSSOM §6.4.1), and from then on it is the list's to write: a
-        // `mediaText` write does not go back to the attribute, and neither
-        // reference reflects the attribute forward after creation either.
         entry.sheet->media_text = element.get_attribute("media");
         entry.media_attr_seen = entry.sheet->media_text;
         entry.applied = sheet_is_applied(element);
         entry.version = Node::tree_version();
-        entry.source = sheet_text_of(element);
-        return entry.sheet;
-    }
-    // The sheet is one object for as long as the element has one: its rules
-    // are the element's text (for a `<link>`, the text it points at), read
-    // again when that changes, and an `insertRule` is a rule of the sheet like
-    // any other.
-    const std::string text = sheet_text_of(element);
-    if (text != entry.source) {
-        std::vector<SheetRulePtr> parsed;
-        std::size_t at = 0;
-        entry.sheet->namespaces = scan_namespaces(text);
-        parse_rules(text, at, parsed, false, &entry.sheet->namespaces);
-        std::vector<SheetRulePtr> kept;
-        for (auto& rule : entry.sheet->rules) {
-            if (!rule || rule->from_text) continue; // it came from the text that has gone
-            kept.push_back(std::move(rule));
-        }
-        entry.sheet->rules = std::move(parsed);
-        entry.sheet->number_rules();
-        // What a script inserted stays, after the rules of the new text, as a
-        // rule inserted at the end would be.
-        for (auto& rule : kept) entry.sheet->rules.push_back(std::move(rule));
         entry.source = text;
-        touch_sheet(entry.sheet);
     }
     return entry.sheet;
 }
@@ -8706,21 +9006,23 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         return font_variant_text(v);
     }
     if (name == "font") {
-        const std::vector<std::string> variant(v.begin() + 1, v.begin() + 8);
+        // `font_longhands()`' order (Phase 1173); `font_variant_text` takes
+        // the seven in `font_variant_longhands()` order.
+        const std::vector<std::string> variant = {v[2], v[5], v[1], v[3], v[4], v[12], v[13]};
         const std::string variant_text = font_variant_text(variant);
         if (variant_text.empty()) return std::string();
         if (variant_text != "normal" && variant_text != "small-caps") return std::string();
-        for (std::size_t i = 13; i < v.size() && i <= 18; ++i) {
+        for (std::size_t i = 6; i < v.size() && i <= 11; ++i) {
             if (v[i] != font_reset_of(font_longhands()[i])) return std::string();
         }
         std::string out;
         if (v[0] != "normal") out += v[0] + " ";
         if (variant_text != "normal") out += variant_text + " ";
-        if (v[8] != "400" && v[8] != "normal") out += v[8] + " ";
-        if (v[9] != "normal" && v[9] != "100%") out += v[9] + " ";
-        out += v[10];
-        if (v[11] != "normal") out += " / " + v[11];
-        return out + " " + v[12];
+        if (v[14] != "400" && v[14] != "normal") out += v[14] + " ";
+        if (v[15] != "normal" && v[15] != "100%") out += v[15] + " ";
+        out += v[16];
+        if (v[17] != "normal") out += " / " + v[17];
+        return out + " " + v[18];
     }
     std::string out;
     for (const auto& part : v) {
@@ -12001,18 +12303,19 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         "padding-top", "padding-right", "padding-bottom", "padding-left",
         "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
     });
+    std::string mp_mapped;
     if (margin_or_padding_longhand) {
         const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
         const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
-        const std::string mapped_name = margin_padding_partner(name, writing_mode, rtl);
-        if (!mapped_name.empty()) {
+        mp_mapped = margin_padding_partner(name, writing_mode, rtl);
+        if (!mp_mapped.empty()) {
             // Logical and physical spellings are aliases for one side. The
             // block was built in cascade order, so use the spelling whose
             // winning declaration was applied last, whichever one was queried.
             const Entry* own_entry = declared_entry_for(block, name);
-            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            const Entry* mapped_entry = declared_entry_for(block, mp_mapped);
             if (mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) {
-                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+                return computed_longhand(realm, element, block, mp_mapped, depth + 1);
             }
         }
     }
@@ -12035,10 +12338,21 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // makes the keyword `unset`, so the property goes to `kind` 1 or 2.
     std::string from_user_agent;
     if (kind == 3) {
-        const auto found_in_sheet = block.user_agent.find(name);
+        // A CSS-wide keyword asked of a logical margin or padding rolls the
+        // side back, not a property of its own that no sheet declares (the
+        // trial note 7762769115 in #1150): the sheet writes `margin-top`
+        // and never `margin-block-start`, so the lookup asks for the
+        // physical name the logical one spells. The partner table answers
+        // both directions; the sheet's spelling is the physical one.
+        std::string sheet_name = name;
+        if (!mp_mapped.empty() && one_of(mp_mapped, {"margin-top", "margin-right", "margin-bottom", "margin-left",
+                                                    "padding-top", "padding-right", "padding-bottom", "padding-left"})) {
+            sheet_name = mp_mapped;
+        }
+        const auto found_in_sheet = block.user_agent.find(sheet_name);
         if (found_in_sheet != block.user_agent.end()) from_user_agent = found_in_sheet->second;
         if (from_user_agent.empty()) {
-            from_user_agent = user_agent_value(element, name);
+            from_user_agent = user_agent_value(element, sheet_name);
             // The shortcut table is only consulted where the sheet itself is
             // silent -- it holds `display` (default_display) and the `bolder`
             // of `b`/`strong`, neither of which a sheet here spells out.
@@ -12073,6 +12387,21 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             }
             compute_block(realm, *at, above, walked_root, {}, walked_host, true);
             found = declared_in(above, name, value);
+            if (!mp_mapped.empty()) {
+                // The alias rule on the ancestor's block too: the side's
+                // answer is the spelling that ancestor declared last
+                // (`padding-inline-start: inherit` reads the parent's
+                // `padding-left`, whichever name the parent wrote).
+                std::string other;
+                const Found found_other = declared_in(above, mp_mapped, other);
+                if (found_other == Found::Unknown) return std::string();
+                const Entry* own_entry = declared_entry_for(above, name);
+                const Entry* mapped_entry = declared_entry_for(above, mp_mapped);
+                if (mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) {
+                    found = found_other;
+                    value = other;
+                }
+            }
             if (found == Found::Unknown) return std::string();
             if (found == Found::Yes) {
                 const int there = kind_of(value);
@@ -12179,6 +12508,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     std::string computed = subject_color ? resolved(realm, element, element, block, name, value, depth, hint)
                                          : resolved(realm, element, *from, *from_block, name, value, depth, hint);
     if (takes_url_value(name)) computed = absolute_url_tokens(realm, element, computed);
+
     // Background-position keywords compute to percentages in CSSOM (`left
     // top` is `0% 0%`, `right bottom` is `100% 100%`). Resolve the simple
     // keyword forms here; more complex edge-offset forms remain as authored.
@@ -12252,6 +12582,21 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             std::vector<std::string> clipped(layers.begin(), layers.begin() + images.size());
             computed = join_strings(clipped, ", ");
         }
+    }
+
+    if (name == "float") {
+        // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed',
+        // the box is absolutely positioned, the computed value of 'float' is
+        // 'none'". Chromium 158 answers `none` for an absolutely positioned
+        // span that declares `float: left`, and for its `::before`. The
+        // cascade does the same (StyleResolver.cpp); this is the same rule on
+        // the read path, which answers from the declarations. `position` is
+        // asked through `computed_longhand`, which has no depth limit, so the
+        // answer does not depend on how the `float` was reached.
+        const std::string position =
+            ascii_lower(computed_longhand(realm, element, block, "position", depth + 1));
+        if (position == "absolute" || position == "fixed") return "none";
+
     }
     if (name == "display") {
         std::string out = display_serialisation(computed);
@@ -14150,7 +14495,9 @@ JsValue make_rule_style(Realm& realm, std::shared_ptr<RuleState> rule) {
     auto state = std::make_shared<StyleState>();
     state->realm = &realm;
     state->rule = std::move(rule);
-    return realm.make("CSSStyleDeclaration", state);
+    JsValue object = realm.make("CSSStyleDeclaration", state);
+    if (state->rule) attach_element_sheet_hub(object, element_sheet_hub(realm, state->rule->sheet));
+    return object;
 }
 
 std::string serialize_selector_list(const SelectorList& list) {
@@ -14161,15 +14508,14 @@ std::string serialize_selector_list(const SelectorList& list) {
 // The block of a rule, as a browser writes it: through the CSSStyleDeclaration
 // that `rule.style` is, so that a shorthand is one declaration and a length is
 // a computed one — `margin: 0 auto` comes back as `margin: 0px auto;`.
-std::string rule_block_text(Realm& realm, RuleState& state) {
-    JsValue style = make_rule_style(realm, std::make_shared<RuleState>(state));
-    StyleState* style_state = state_of<StyleState>(style);
-    if (!style_state || !rule_declarations(state)) {
-        const std::vector<RawDeclaration>* declarations = rule_declarations(state);
-        return declarations ? serialize_declarations(*declarations) : std::string();
-    }
-    style_state->load();
-    return style_state->block_text();
+std::string rule_block_text(RuleState& state) {
+    if (!rule_declarations(state)) return std::string();
+    // Rule-backed declarations need no JS object or live realm to serialize.
+    // This also allows layout to read a retained document after its realm ends.
+    StyleState style_state;
+    style_state.rule = std::make_shared<RuleState>(state);
+    style_state.load();
+    return style_state.block_text();
 }
 
 // The CSSOM's serializer can emit a decoded escaped '(' without re-escaping
@@ -14211,13 +14557,13 @@ std::string close_adopted_block_components(std::string block) {
 
 /// A rule as `cssText` writes it: a style rule with its block, and a `@media`
 /// rule with its query and the rules inside it.
-std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
+std::string rule_css_text(RuleState& state, bool for_adoption) {
     if (!state.rule) return std::string();
     const auto* declarations = rule_declarations(static_cast<const RuleState&>(state));
     const bool escaped_opening = declarations && std::any_of(declarations->begin(), declarations->end(),
         [](const RawDeclaration& declaration) { return declaration.escaped_opening; });
     if (state.rule->is_font_face()) {
-        std::string block = rule_block_text(realm, state);
+        std::string block = rule_block_text(state);
         if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         return block.empty() ? "@font-face { }" : "@font-face { " + block + " }";
     }
@@ -14239,7 +14585,7 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
             frame_state.sheet = state.sheet;
             frame_state.rule = frame;
             frame_state.parent = state.rule;
-            inner += "  " + rule_css_text(realm, frame_state, for_adoption) + "\n";
+            inner += "  " + rule_css_text(frame_state, for_adoption) + "\n";
         }
         return state.rule->keyframes_keyword + " " +
                (state.rule->keyframes_name_quoted ? escape_css_identifier(state.rule->keyframes_name)
@@ -14248,7 +14594,7 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
     }
     if (state.rule->is_keyframe()) {
         std::string block;
-        if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
+        if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(state);
         if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         // An empty frame is `@keyframes k { \n  0% { }\n}`: one space in the
         // braces, as every empty block here is written.
@@ -14272,7 +14618,7 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
     }
     if (!state.rule->is_group()) {
         std::string block;
-        if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
+        if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(state);
         if (for_adoption && escaped_opening) block = close_adopted_block_components(std::move(block));
         return rule_selector_text(state) + (block.empty() ? " { }" : " { " + block + " }");
     }
@@ -14285,7 +14631,7 @@ std::string rule_css_text(Realm& realm, RuleState& state, bool for_adoption) {
         child_state.parent = state.rule;
         // Each child receives a prefix, not a recursive indentation of its
         // subsequent lines: nested groups serialize identically on their own.
-        inner += "  " + rule_css_text(realm, child_state, for_adoption) + "\n";
+        inner += "  " + rule_css_text(child_state, for_adoption) + "\n";
     }
     std::string prelude;
     if (state.rule->is_media()) prelude = "@media " + state.rule->media_text;
@@ -14595,7 +14941,7 @@ void number_inserted_rules(ParsedSheet& sheet, std::vector<SheetRulePtr>& list) 
 
 void SheetState::set_applied(bool value) {
     applied = value;
-    if (realm) realm->part<StylePart>().set_disabled(sheet.get(), !value);
+    if (sheet) sheet->disabled = !value;
 }
 
 JsValue make_sheet(Realm& realm, std::shared_ptr<ParsedSheet> sheet, std::shared_ptr<Element> owner,
@@ -14603,6 +14949,21 @@ JsValue make_sheet(Realm& realm, std::shared_ptr<ParsedSheet> sheet, std::shared
     // `rule.parentStyleSheet`: the sheet object of that sheet — the one a
     // <style> element owns when there is one, and otherwise the one made for
     // it here, which is the same object every time it is asked for.
+    JsValue hub = element_sheet_hub(realm, sheet, owner != nullptr);
+    if (hub.is_object()) {
+        if (const JsValue* cached = slot(hub, "%sheet")) return *cached;
+        auto state = std::make_shared<SheetState>();
+        state->realm = &realm;
+        state->sheet = std::move(sheet);
+        state->owner = std::move(owner);
+        state->own_sheet = own_sheet;
+        state->applied = applied;
+        state->href = std::move(href);
+        JsValue object = realm.make("CSSStyleSheet", state);
+        attach_element_sheet_hub(object, hub);
+        set_slot(hub, "%sheet", object);
+        return object;
+    }
     auto& by_sheet = realm.part<RuleObjectsPart>().sheets;
     auto found = by_sheet.find(sheet.get());
     if (found != by_sheet.end() && found->second.sheet.lock() == sheet) return found->second.object;
@@ -14622,7 +14983,9 @@ JsValue make_rule_list(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRu
     auto state = std::make_shared<RuleListState>();
     state->sheet = std::move(sheet);
     state->parent = std::move(parent);
-    return realm.make("CSSRuleList", state);
+    JsValue object = realm.make("CSSRuleList", state);
+    attach_element_sheet_hub(object, element_sheet_hub(realm, state->sheet));
+    return object;
 }
 
 JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr parent, const SheetRulePtr& rule) {
@@ -14634,10 +14997,15 @@ JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr
     // keyed by the sheet and rule object, not the sheet-local numeric id:
     // different sheets (and replaceSync) can reuse an id while an old rule
     // and its style remain reachable.
+    JsValue hub = element_sheet_hub(realm, sheet);
+    const std::string hub_key = hub_rule_key(rule.get());
+    if (hub.is_object()) {
+        if (const JsValue* cached = slot(hub, hub_key)) return *cached;
+    }
     auto& objects = realm.part<RuleObjectsPart>().objects;
     const auto key = std::make_pair(sheet.get(), rule.get());
     auto found = objects.find(key);
-    if (found != objects.end() && found->second.sheet.lock() == sheet) {
+    if (!hub.is_object() && found != objects.end() && found->second.sheet.lock() == sheet) {
         const JsValue& cached = found->second.object;
         RuleState* cached_state = state_of<RuleState>(cached);
         if (cached_state && cached_state->rule == rule) return cached;
@@ -14655,7 +15023,12 @@ JsValue make_rule(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetRulePtr
                                  : rule->is_font_face()      ? "CSSFontFaceRule"
                                                              : "CSSStyleRule";
     JsValue object = realm.make(interface_name, shared_state);
-    objects[key] = RuleObjectEntry{sheet, object};
+    if (hub.is_object()) {
+        attach_element_sheet_hub(object, hub);
+        set_slot(hub, hub_key, object);
+    } else {
+        objects[key] = RuleObjectEntry{sheet, object};
+    }
     return object;
 }
 
@@ -14663,12 +15036,24 @@ JsValue make_media_list(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetR
     auto state = std::make_shared<MediaListState>();
     state->sheet = std::move(sheet);
     state->rule = std::move(rule);
-    return realm.make("MediaList", state);
+    JsValue object = realm.make("MediaList", state);
+    attach_element_sheet_hub(object, element_sheet_hub(realm, state->sheet));
+    return object;
 }
 
 /// A sheet's own `media` list (Phase 857): the list the cascade reads, held
 /// once per sheet so `sheet.media === sheet.media`.
 JsValue make_sheet_media_list(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+    JsValue hub = element_sheet_hub(realm, sheet);
+    if (hub.is_object()) {
+        if (const JsValue* cached = slot(hub, "%media")) return *cached;
+        auto state = std::make_shared<MediaListState>();
+        state->sheet = sheet;
+        JsValue object = realm.make("MediaList", state);
+        attach_element_sheet_hub(object, hub);
+        set_slot(hub, "%media", object);
+        return object;
+    }
     auto& lists = realm.part<RuleObjectsPart>().media_lists;
     auto found = lists.find(sheet.get());
     if (found != lists.end() && found->second.sheet.lock() == sheet) return found->second.object;
@@ -14740,7 +15125,7 @@ std::unordered_map<const ParsedSheet*, std::shared_ptr<Document::AdoptedStyleShe
 /// A whole sheet written back to CSS, which is what the layout's cascade is
 /// given. Each rule is serialized by the same writer `rule.cssText` uses, so
 /// `cssRules` and the layout cannot disagree about what a rule says.
-std::string sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+std::string sheet_css_text(const std::shared_ptr<ParsedSheet>& sheet) {
     if (!sheet) return std::string();
     std::string out;
     for (const auto& rule : sheet->rules) {
@@ -14748,7 +15133,7 @@ std::string sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& she
         RuleState state;
         state.sheet = sheet;
         state.rule = rule;
-        std::string text = rule_css_text(realm, state, true);
+        std::string text = rule_css_text(state, true);
         if (text.empty()) continue;
         out += text;
         out += '\n';
@@ -14756,15 +15141,54 @@ std::string sheet_css_text(Realm& realm, const std::shared_ptr<ParsedSheet>& she
     return out;
 }
 
+// Adopted records are consumed by both cascades. The sheet-level enabled
+// flag and media list apply to the record, without changing its CSSOM rules.
+std::string adopted_sheet_css_text(const std::shared_ptr<ParsedSheet>& sheet) {
+    if (!sheet || sheet->disabled) return {};
+    std::string text = sheet_css_text(sheet);
+    if (!sheet->media_text.empty()) text = "@media " + sheet->media_text + " {\n" + text + "\n}";
+    return text;
+}
+
+// Keep the layout model in sync without changing the element's DOM text.
+// A realm can hold many sheets, but only element-owned sheets have an entry.
+void refresh_element_record(Realm&, const std::shared_ptr<ParsedSheet>& sheet) {
+    Realm* owner = find_realm(sheet->owner_realm_id);
+    if (!owner) return;
+    StylePart* part = owner->find_part<StylePart>();
+    if (!part) return;
+    for (const auto& [element, entry] : part->sheet_objects) {
+        if (entry.sheet != sheet || !entry.owner || !element->is_connected() ||
+            entry.connection_epoch != element->sheet_connection_epoch()) continue;
+        auto document = element->owner_document();
+        if (!document) continue;
+        Document::CssomSheet record;
+        record.source = entry.source;
+        record.media_attribute = entry.media_attr_seen;
+        record.media = sheet->media_text;
+        // Many writes can precede a reflow. Keep the parsed sheet alive and
+        // write it once when layout needs it, not once per CSSOM mutation.
+        record.serialize = [sheet, generation = uint64_t(-1), text = std::string()]() mutable {
+            if (generation != sheet->generation) {
+                text = sheet_css_text(sheet);
+                generation = sheet->generation;
+            }
+            return text;
+        };
+        record.disabled = part->is_disabled(sheet.get());
+        document->set_cssom_sheet(entry.owner, std::move(record));
+    }
+}
+
 /// Called by every CSSOM write, through `touch_sheet`: an adopted sheet's
 /// record is brought up to date, so the next layout pass reads the rules the
 /// script just wrote. A sheet no document adopted has no record and costs
 /// nothing.
-void refresh_adopted_record(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+void refresh_adopted_record(Realm&, const std::shared_ptr<ParsedSheet>& sheet) {
     if (!sheet) return;
     auto found = s_adopted_records.find(sheet.get());
     if (found == s_adopted_records.end() || !found->second) return;
-    found->second->text = sheet_css_text(realm, sheet);
+    found->second->text = adopted_sheet_css_text(sheet);
     ++found->second->generation;
 }
 
@@ -14847,7 +15271,7 @@ void setup_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
     I.getter("parentRule", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSRule");
@@ -14901,7 +15325,7 @@ void setup_style_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSStyleRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -15075,7 +15499,7 @@ void setup_supports_rule(Iface& I) {
     setup_group_rule_object(I, "CSSSupportsRule");
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSSupportsRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -15115,7 +15539,7 @@ void setup_container_rule(Iface& I) {
     setup_group_rule_object(I, "CSSContainerRule");
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSContainerRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -15135,7 +15559,7 @@ void setup_layer_block_rule(Iface& I) {
     setup_group_rule_object(I, "CSSLayerBlockRule");
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSLayerBlockRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -15158,7 +15582,7 @@ void setup_layer_statement_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSLayerStatementRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -15233,7 +15657,7 @@ void setup_media_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSMediaRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -15315,7 +15739,7 @@ void setup_keyframes_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSKeyframesRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -15344,7 +15768,7 @@ void setup_keyframe_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSKeyframeRule");
-        return str(rule_css_text(realm, state));
+        return str(rule_css_text(state));
     });
 }
 
@@ -15694,9 +16118,8 @@ void note_style_media_attribute_changed(Realm& realm, Element& element) {
 }
 
 JsValue style_sheet(Realm& realm, Element& element) {
-    // `sheet` is null while the element is not in a document. The sheet object
-    // itself is kept: an element put back gets the same one, and a script that
-    // held it goes on reading it.
+    // `sheet` is null while disconnected. A retained old sheet remains
+    // readable, but reconnection creates a new sheet for the element.
     if (!element.is_connected()) return null();
     return sheet_object(realm, element);
 }
@@ -15744,7 +16167,7 @@ void set_document_adopted_style_sheets(Realm& realm, Document& document, const J
                 record = std::make_shared<Document::AdoptedStyleSheet>();
                 // Written now, so a list adopted without the text having ever
                 // been read still carries the rules it has.
-                record->text = sheet_css_text(realm, state->sheet);
+                record->text = adopted_sheet_css_text(state->sheet);
             }
             s_adopted_sheets[record.get()] = state->sheet;
             next.push_back(record);

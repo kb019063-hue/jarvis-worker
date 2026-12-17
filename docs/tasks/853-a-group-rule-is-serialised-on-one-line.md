@@ -36,12 +36,19 @@ where `main` differs on 266; 1,001 suites pass and the rule-list lane is 0.
 old `from|to` under the comment "kept as written"; that was this engine's
 behaviour and not the reference's, and it is updated.
 
+**Phase 1176** ([phase](../phases/1176-css-grouping-rule-owns-the-shared-members.md),
+[finding](../findings/1176-css-grouping-rule-members-were-copied-onto-subclasses.md))
+moves `cssRules`, `insertRule` and `deleteRule` to
+`CSSGroupingRule.prototype`, with media, supports and container rules inheriting
+through `CSSConditionRule`. Chromium 158 keeps `CSSStyleRule` directly under
+`CSSRule` and gives it its own child-list methods, so it stays separate. The
+non-standard `rules` alias is not installed on `CSSGroupingRule`.
+
 **Still open:** the layer cascade order (`@layer a` before `@layer b` does not
 decide which declaration wins), `@supports`' condition, which is never asked so
 a block always applies, `CSSLayerStatementRule.nameList` as a plain `Array`
-rather than a frozen `ObservableArray`, `CSSGroupingRule`'s members on the
-concrete interfaces rather than on the parent, and a `@keyframes` name that is
-an escaped identifier rather than a string. Other CSSOM serialization and query
+rather than a frozen `ObservableArray`, and a `@keyframes` name that is an
+escaped identifier rather than a string. Other CSSOM serialization and query
 normalization are outside this slice.
 
 ## Files

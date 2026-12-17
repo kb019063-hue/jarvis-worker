@@ -383,6 +383,20 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
     // positioned one, not the area's corner.
     if (axis_x == BackgroundRepeatAxis::Round) first_x = positioning.x;
     if (axis_y == BackgroundRepeatAxis::Round) first_y = positioning.y;
+    // A positioned `repeat` wraps its phase: the tile the position names
+    // stands at the origin, and the tiling runs both ways from it, so the
+    // band covers the whole positioning area however far in the positioned
+    // tile sits (CSS Backgrounds 3 §3.4). The walk below only steps forward,
+    // so the first tile steps back by whole tiles to the area's start — the
+    // phase the position chose is kept. Chromium 158: `repeat 8px 4px` on a
+    // 60px box paints from the box's own edge, and rows the offset pushed
+    // below the top still paint.
+    if (repeat_x && axis_x == BackgroundRepeatAxis::Repeat && step_x > 0.0f && origin_x > positioning.x) {
+        first_x -= std::ceil((origin_x - positioning.x) / step_x) * step_x;
+    }
+    if (repeat_y && axis_y == BackgroundRepeatAxis::Repeat && step_y > 0.0f && origin_y > positioning.y) {
+        first_y -= std::ceil((origin_y - positioning.y) / step_y) * step_y;
+    }
     (void)fold_repeat_x;
     (void)fold_repeat_y;
     auto first_below = [](float origin, float tile, float area_min) -> float {
@@ -394,8 +408,8 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
     // apart, so they do not extend backwards the way `repeat` does.
     const bool placed_x = repeat_x && axis_x == BackgroundRepeatAxis::Repeat;
     const bool placed_y = repeat_y && axis_y == BackgroundRepeatAxis::Repeat;
-    const float start_x = placed_x ? first_below(origin_x, step_x, clip.x) : first_x;
-    const float start_y = placed_y ? first_below(origin_y, step_y, clip.y) : first_y;
+    const float start_x = placed_x ? first_below(first_x, step_x, clip.x) : first_x;
+    const float start_y = placed_y ? first_below(first_y, step_y, clip.y) : first_y;
 
     list.add(PushClipCommand{clip, s.border_radius});
     // The guards bound a degenerate tile (an image of one pixel under
@@ -1265,6 +1279,12 @@ if (!box->line_boxes.empty()) {
     // line's box stands. A real inline element's picture is a gap of its own,
     // and nothing here paints it.
     std::unordered_map<const LayoutBox*, float> carried;
+    // The same continuity for a real inline element's pictures: the box whose
+    // background the fragments' merged style carries (`background_box`, set by
+    // `collect_items`' fold) has its picture positioned in the whole of its
+    // fragments on the line, and a box that wraps starts each line's picture
+    // where the line before it ended, as the generated boxes' pictures do.
+    std::unordered_map<const LayoutBox*, float> real_carried;
     // The gradient strips of the block's real inline boxes, walked before any
     // line paints: an inline box's gradient is one background over the box's
     // whole strip — its lines stood one after another with no space between —
@@ -1316,6 +1336,23 @@ if (!box->line_boxes.empty()) {
         for (const auto& entry : bands) gradient_strip[entry.style] += std::round(entry.band.width);
         line_gradient_bands.push_back(std::move(bands));
     }
+    // The slice edges of a real inline box's background (the default
+    // `box-decoration-break: slice`): the box's first fragment carries the
+    // start edges — left and top padding — and its last fragment the end
+    // edges, so a wrapped span's second line has no left pad and Chromium
+    // 158 paints the picture over the fragments' padded band, not the bare
+    // content area. Walked before any line paints, over all of them, so the
+    // painter knows which fragment of each box is first and which is last.
+    std::unordered_map<const LayoutBox*, const InlineFragment*> real_first_fragment;
+    std::unordered_map<const LayoutBox*, const InlineFragment*> real_last_fragment;
+    for (const auto& line : box->line_boxes) {
+        for (const auto& frag : line.fragments) {
+            if (!frag.background_box) continue;
+            const LayoutBox* run = frag.background_box;
+            real_first_fragment.emplace(run, &frag);
+            real_last_fragment[run] = &frag;
+        }
+    }
     std::size_t line_index = 0;
     for (const auto& line : box->line_boxes) {
         const std::vector<GradientBand>& gradient_runs = line_index < line_gradient_bands.size()
@@ -1347,6 +1384,55 @@ if (!box->line_boxes.empty()) {
             const float left = std::min(known->second.left(), area.left());
             const float right = std::max(known->second.right(), area.right());
             known->second = Rect(left, known->second.y, right - left, known->second.height);
+        }
+        // The real inline boxes' picture runs, the same merge over the
+        // fragments that name a `background_box`: an inline element's picture
+        // is positioned in the whole of its fragments on the line, so the
+        // band is the fragments' content areas merged into one rectangle —
+        // widened by the slice edges this line carries, and the pads read
+        // off the box's own style, which the merged fragment style does not
+        // carry (the fold merges the background families, not padding).
+        struct RealRun {
+            const LayoutBox* box;
+            Rect band;
+            bool first; // the line holds the box's first fragment
+            bool last;  // the line holds its last fragment
+        };
+        std::vector<RealRun> real_runs;
+        for (const auto& frag : line.fragments) {
+            if (!frag.background_box || !frag.style->has_background_image) continue;
+            const Rect area = inline_content_area(frag);
+            const LayoutBox* run = frag.background_box;
+            auto known = std::find_if(real_runs.begin(), real_runs.end(),
+                                      [run](const RealRun& entry) { return entry.box == run; });
+            if (known == real_runs.end()) {
+                real_runs.push_back(RealRun{run, area,
+                                            real_first_fragment.at(run) == &frag,
+                                            real_last_fragment.at(run) == &frag});
+                continue;
+            }
+            const float left = std::min(known->band.left(), area.left());
+            const float right = std::max(known->band.right(), area.right());
+            known->band = Rect(left, known->band.y, right - left, known->band.height);
+            known->first |= real_first_fragment.at(run) == &frag;
+            known->last |= real_last_fragment.at(run) == &frag;
+        }
+        for (auto& entry : real_runs) {
+            // Vertical padding stands on every line's band: each fragment's
+            // inline box carries the box's top and bottom pads (the bands of
+            // a wrapped padded span overlap in those four rows, and the
+            // later line paints over the earlier one). Only the horizontal
+            // edges slice: the left pad rides the box's first fragment, the
+            // right pad its last, and a line break drops the pads between.
+            // Chromium 158: `padding: 4px 6px` on `ab cd ef / gh ij` paints
+            // line 1 rows -4..22 and line 2 rows 16..42, widths 77+6 and
+            // 48+6, the second line's phase carried by the first's width.
+            const EdgeSizes& pad = entry.box->style->padding;
+            const float grow_l = entry.first ? pad.left : 0.0f;
+            const float grow_r = entry.last ? pad.right : 0.0f;
+            entry.band = Rect(entry.band.left() - grow_l, entry.band.y - pad.top,
+                              entry.band.width + grow_l + grow_r,
+                              entry.band.height + pad.top + pad.bottom);
         }
         std::vector<const ComputedStyle*> gradients_painted;
         // The box's gradient layers, once, over its band: whichever fragment
@@ -1482,6 +1568,50 @@ if (!box->line_boxes.empty()) {
                 }
             }
         };
+        // A real inline element's `url()` pictures (row 136 of task 1106): the
+        // fragments' merged style carries the box's layers (Phase 1153), and
+        // `background_box` names the box they came from, whose element holds
+        // the decoded pixels (Phase 662, read through the box's node). The
+        // geometry is the generated box's: positioned in the whole of the
+        // fragments on the line, each fragment painting its part, a box that
+        // wraps carried on by the widths of its earlier lines. A
+        // `background-clip: text` layer on a real inline is not this row's
+        // ask, and paints nothing here yet.
+        auto paint_real_pictures = [&](const InlineFragment& frag) {
+            if (!frag.background_box || !frag.style->has_background_image) return;
+            const auto run = std::find_if(real_runs.begin(), real_runs.end(),
+                                          [&](const RealRun& entry) { return entry.box == frag.background_box; });
+            if (run == real_runs.end()) return;
+            const ComputedStyle& s = *frag.style;
+            const auto& images = box_background_images(*frag.background_box);
+            const std::size_t n_layers = std::max<std::size_t>(1, s.background_image_layers);
+            const Rect box_on_line(std::round(run->band.left() - real_carried[run->box]), run->band.y,
+                                   std::round(run->band.right()) - std::round(run->band.left()),
+                                   run->band.height);
+            // The fragment's own clip: its content area widened by the pads
+            // this very fragment carries — top and bottom on every fragment,
+            // the start pad only on the box's first fragment and the end pad
+            // only on its last, so a middle line of a wrapped padded span
+            // clips to its bare content area on both horizontal ends.
+            const EdgeSizes& pad = run->box->style->padding;
+            const bool frag_first = real_first_fragment.at(run->box) == &frag;
+            const bool frag_last = real_last_fragment.at(run->box) == &frag;
+            const float grow_l = frag_first ? pad.left : 0.0f;
+            const float grow_r = frag_last ? pad.right : 0.0f;
+            const Rect content = inline_content_area(frag);
+            const Rect part(frag.rect.x - grow_l, content.y - pad.top,
+                            frag.rect.width + grow_l + grow_r,
+                            content.height + pad.top + pad.bottom);
+            for (std::size_t idx = n_layers; idx-- > 0;) {
+                if (idx >= s.background_layers.size()) continue;
+                const BackgroundImageLayer& layer = s.background_layers[idx];
+                if (layer.empty()) continue;
+                if (layer.linear || layer.radial || layer.conic) continue; // `paint_gradient_band`'s
+                if (layer.url.empty()) continue;
+                const std::shared_ptr<ImageData> image = idx < images.size() ? images[idx] : nullptr;
+                emit_background_tiles(list, box_on_line, part, s, idx, image);
+            }
+        };
         for (const auto& frag : line.fragments) {
             decoration.visit(frag, list);
             if (frag.is_space) {
@@ -1514,6 +1644,7 @@ if (!box->line_boxes.empty()) {
                     // the box's whole content area on the line, painted once.
                     paint_gradient_band(*frag.style, frag);
                     paint_generated_pictures(frag);
+                    paint_real_pictures(frag);
                 }
                 continue;
             }
@@ -1564,6 +1695,7 @@ if (!box->line_boxes.empty()) {
             // 952's flag to turn).
             paint_gradient_band(fs, frag);
             paint_generated_pictures(frag);
+            paint_real_pictures(frag);
 
             // Fragment border
             const auto& fbw = fs.border_width;
@@ -1607,6 +1739,7 @@ if (!box->line_boxes.empty()) {
         }
         decoration.flush(list);
         for (const auto& entry : generated_runs) carried[entry.first] += entry.second.width;
+        for (const auto& entry : real_runs) real_carried[entry.box] += entry.band.width;
         ++line_index;
     }
     return; // All inline children and text runs handled by IFC

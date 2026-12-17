@@ -18,18 +18,14 @@ need a list to choose from and one task:
 
 Some rows still have their text in the table, each until the pull request
 that holds it has landed: stop reading at the line `| Task | Files | ...`.
-The file reader of this platform keeps the head and the tail of a file over
-256 KB and leaves the middle out: read a longer file in parts.
 
 **Each rule here is the rule and no more.** Until 30 November 2026 this file
-also told what had happened to bring each rule about, with the pull
-requests, the hours and the measurements: 121 KB, which every agent read
+also told what brought each rule about: 121 KB, which every agent read
 before every task. All of that is in `docs/rules/`, word for word, one file
 for each section here, and each section names its file under its heading.
-Read the file when a rule is not clear to you, when you think it is wrong,
-and before you change it. A passage that a tool or a note names and that you
-do not find here (`AGENTS.md, "Merged 59 seconds after it was opened"`) is
-there: `grep -rn 'Merged 59' docs/rules/`. **A new rule is written here in a
+Read it when a rule is unclear, seems wrong, or before you change it. A
+passage a tool or note names that you do not find here is in `docs/rules/`
+(`grep -rn 'Merged 59' docs/rules/`). **A new rule is written here in a
 sentence or two, and what happened goes into the file**
 (`docs/rules/README.md`). `python3 tools/ci/check_docs.py` says what this
 file weighs, fails a pull request that takes the rules over their budget,
@@ -952,7 +948,7 @@ was when the last watch ended.
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
-| **A real inline element's `url()` background picture is not painted** ([task](docs/tasks/1106-a-real-inline-elements-url-picture-is-not-painted.md)) | | | |
+| ~~**A real inline element's `url()` background picture is not painted**~~ **Done in Phase 1180** ([phase](docs/phases/1180-a-real-inline-elements-url-picture-paints-its-band.md), [finding](docs/findings/1180-the-pictures-identity-travels-with-the-style.md)) ([task](docs/tasks/1106-a-real-inline-elements-url-picture-is-not-painted.md)) | | | |
 | | | | |
 | **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |

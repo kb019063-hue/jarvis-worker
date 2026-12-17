@@ -3099,6 +3099,12 @@ struct InlineItem {
     uint32_t script_context{0};
     SharedComputedStyle style;
     std::shared_ptr<LayoutBox> source_box;
+    // The enclosing inline box whose background this item's (merged) style
+    // carries, set by `collect_items`' fold where the fold applies the box's
+    // background: the painter reads the box's element's decoded `url()` images
+    // through it, which is the path a real inline element's picture lacked.
+    // Non-owning: the named box owns the item's subtree and outlives it.
+    const LayoutBox* background_box{nullptr};
     std::vector<Color> ancestor_backgrounds;
 };
 
@@ -3284,6 +3290,7 @@ static void collect_items(
                     auto it = inner_cache.find(item_key);
                     if (it != inner_cache.end()) {
                         items[idx].style = it->second;
+                        if (apply_bg) items[idx].background_box = box.get();
                     } else {
                         ComputedStyle merged = cur;
                         if (apply_bg) {
@@ -3299,6 +3306,22 @@ static void collect_items(
                             merged.background_layers = bs.background_layers;
                             merged.background_image_layers = bs.background_image_layers;
                             merged.has_background_image = bs.has_background_image;
+                            // The tiler reads the layer's position, size,
+                            // repeat and attachment off the style it is
+                            // handed: the pictures of a positioned span would
+                            // land at the default phase without these.
+                            merged.background_position_x_layers = bs.background_position_x_layers;
+                            merged.background_position_y_layers = bs.background_position_y_layers;
+                            merged.background_size_layers = bs.background_size_layers;
+                            merged.background_repeat_layers = bs.background_repeat_layers;
+                            // The tiler prefers the per-axis fold of the same
+                            // pair when the style carries one: every style
+                            // does (the field defaults to one `repeat repeat`
+                            // entry), so a `no-repeat` that copied only the
+                            // pair above would still tile — the text's own
+                            // default axes would win over the box's pair.
+                            merged.background_repeat_axes_layers = bs.background_repeat_axes_layers;
+                            merged.background_attachment_layers = bs.background_attachment_layers;
                         }
                         if (has_rad) merged.border_radius = bs.border_radius;
                         if (has_dec) merged.copy_text_decoration_from(bs);
@@ -3309,6 +3332,11 @@ static void collect_items(
                         auto shared = std::make_shared<const ComputedStyle>(std::move(merged));
                         inner_cache.emplace(item_key, shared);
                         items[idx].style = std::move(shared);
+                        // The pictures read the element through the box: the
+                        // fold that carries the layers also names the box they
+                        // came from, or the painter would hold layers with no
+                        // decoded pixels to paint them with.
+                        if (apply_bg) items[idx].background_box = box.get();
                     }
                 }
             }
@@ -3742,6 +3770,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         frag.style = std::move(item.style);
         frag.box = std::move(item.source_box);
         frag.ancestor_backgrounds = std::move(item.ancestor_backgrounds);
+        frag.background_box = item.background_box;
         frag.is_text = (item.type == InlineItem::Type::Text);
         frag.is_space = (item.type == InlineItem::Type::Space);
         frag.preserve_space = item.preserve_space;

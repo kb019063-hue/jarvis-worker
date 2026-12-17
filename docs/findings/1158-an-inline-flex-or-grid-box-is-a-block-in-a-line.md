@@ -12,10 +12,12 @@ atomic inlines in their line like `inline-block`.
 A flex or grid box with `overflow` other than `visible` keeps its baseline, as the
 browser does; only an `inline-block` is aligned by its bottom edge.
 
-Still open, in row 1151's file: a flex or grid box with `inline_outside` and
-`width: auto` takes the full width of its block, where Chromium shrinks it to its
-items. That is a row of its own.
+A flex or grid box keeps its baseline whatever its `overflow`, and one with no line of
+its own in flow takes the baseline of its own first line of text. An inline-level one
+with `width: auto` shrinks to its content, as the browser does. An `inline-block`
+with `overflow` other than `visible` is still aligned by its bottom edge.
 
-Found in passing, not in this row: an `inline-block` with `overflow: hidden` and a
-letter in a block with `line-height: 20px` puts what follows at 20.46px where the
-browser has 21px. That is `main`'s and is left to its own row.
+Still open, in row 1151's file: two inline items of an `inline-flex` in a line leave
+the line after at 22 where the browser has 20; and an `inline-block` with
+`overflow: hidden` puts what follows at 20.46px where the browser has 21px. Both are
+rows of their own.

@@ -1670,6 +1670,14 @@ void LayoutBox::layout_flex(float containing_width) {
         }
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_h_spacing);
+        // An inline-level flex or grid with `width: auto` shrinks to its content,
+        // as an inline-block does (CSS 2.1 §10.3.9; Phase 1158).
+        if (s.is_inline_block()) {
+            const float min_c = std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+            const float max_c = std::max(min_c, max_content_width(*this, 0.0f) - h_padding_border);
+            const float avail = std::max(0.0f, containing_width - total_h_spacing);
+            dimensions.content.width = std::min(max_c, std::max(min_c, avail));
+        }
     }
 
     if (s.min_width >= 0.0f) {
@@ -2295,6 +2303,14 @@ void LayoutBox::layout_grid(float containing_width) {
         }
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_h_spacing);
+        // An inline-level flex or grid with `width: auto` shrinks to its content,
+        // as an inline-block does (CSS 2.1 §10.3.9; Phase 1158).
+        if (s.is_inline_block()) {
+            const float min_c = std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+            const float max_c = std::max(min_c, max_content_width(*this, 0.0f) - h_padding_border);
+            const float avail = std::max(0.0f, containing_width - total_h_spacing);
+            dimensions.content.width = std::min(max_c, std::max(min_c, avail));
+        }
     }
 
     if (s.min_width >= 0.0f) {
@@ -3437,6 +3453,13 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                        (found->line->rect.y - d.content.y - found->shift_y) +
                        found->line->baseline;
             }
+        }
+        // A flex or grid box with no line of its own in flow is aligned by the
+        // baseline of its own first line of text (CSS Flexbox §8.5, synthesized
+        // from the box's own font when no item has a baseline), not its bottom
+        // edge: an empty one sits as the browser has it (Phase 1158).
+        if (box.style->display != Display::InlineBlock) {
+            return d.margin.top + d.border.top + d.padding.top + text_baseline(*box.style);
         }
         return d.margin_box().height;
     };

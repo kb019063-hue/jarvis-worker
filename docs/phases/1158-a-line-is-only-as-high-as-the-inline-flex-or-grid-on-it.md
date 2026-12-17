@@ -45,13 +45,36 @@ Chromium 158 and the engine after the change agree on every case:
 | `inline-flex`, `overflow: hidden` | 16 | top 20 | yes | 24.46 | 20 |
 | `inline-grid`, `overflow: hidden` | 16 | top 20 | yes | 24.46 | 20 |
 
-## Not in this phase
+## Baseline and width of the box (the second return)
 
-Chromium shrinks an `inline-flex` or `inline-grid` with `width: auto` to its
-items (38.53px for two `<i>` items of "ab" and "cd" in this font). The engine gives
-the box the full width of the block. That is a separate defect, in the width of a
-flex or grid box, and it is left as a row of its own.
+The Lander's full page `il` (the generator of note 7766550053, 1,880 answers as the
+harness reads them) found that the first change lost 10 lines against `main`:
+an `inline-flex` or `inline-grid` with no line of its own in flow had its bottom
+edge on the baseline, which put the box below the strut, and an auto-width box
+was as wide as its block, so two of them side by side were two lines.
+
+Two rules fix it:
+
+- A flex or grid box with no in-flow line takes the baseline of its own first line
+  of text (the strut's, from its own font), not its bottom edge.
+- An inline-level flex or grid with `width: auto` shrinks to its content, as an
+  inline-block does (CSS 2.1 §10.3.9). Its min and max content are the same
+  measures the block path uses.
+
+Measured on that page, against `main` (built at `311889e`) and against Chromium 158:
+
+| | wrong against Chromium |
+|---|---|
+| `main` | 690 |
+| this head, before the two rules | 632 (4 lost against `main`) |
+| this head | 546 (0 lost, 144 mended) |
+
+Still open: two `inline-flex` items that are inline (`<i>ab</i><i>cd</i>`) in a line
+are 38.53px wide as in the browser, but the line after is at 22 where the browser
+has 20 (the box is 20 high where the browser has 16). That is not a loss against
+`main`, which has 44.46 there.
 
 ## Suite
 
-`tests/suites/1158-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.cpp`.
+`tests/suites/1158-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.cpp`:
+the eight cases of the table, plus the two side by side, and the empty one in a span.

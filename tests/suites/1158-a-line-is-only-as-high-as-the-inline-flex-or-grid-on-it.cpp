@@ -18,6 +18,11 @@ TEST(a_line_is_only_as_high_as_the_inline_flex_or_grid_on_it) {
         {R"HTML(<span id=x style="line-height:1;display:inline-grid"><div>text</div></span>)HTML", 16, 20},
         {R"HTML(<span id=x style="line-height:1;display:inline-grid">text</span>)HTML", 16, 20},
         {R"HTML(<span id=x style="line-height:1;display:inline-block">text</span>)HTML", 16, 20},
+        // Two inline-flex boxes of a 10px block side by side are on one line, 30px
+        // wide each, and an empty inline-flex in a span is 0 high: the line is the
+        // strut, so the next block is at 20 (the browser, Chromium 158).
+        {R"HTML(<span id=x style="line-height:1;display:inline-flex"><i style="display:block;height:10px;width:30px"></i></span><span style="line-height:1;display:inline-flex"><i style="display:block;height:10px;width:30px"></i></span>)HTML", 10, 20},
+        {R"HTML(a<span id=x style="line-height:1;display:inline-flex"></span>b)HTML", 0, 20},
         // A flex or grid container keeps its baseline whatever its overflow; an
         // inline-block with overflow other than visible is aligned by its bottom.
         {R"HTML(<span id=x style="line-height:1;display:inline-flex;overflow:hidden">text</span>)HTML", 16, 20},

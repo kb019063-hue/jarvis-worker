@@ -209,7 +209,14 @@ static Color sample_linear_gradient(const LinearGradient& grad, float px, float 
 /// as the hard edge the later stop makes — which is what a repeating
 /// gradient's tile boundary is.
 static Color color_at_stops(const std::vector<GradientStop>& stops, float t) {
-    if (t <= stops.front().position) return stops.front().color;
+    // Strictly before the first stop is its colour; a sample exactly at a
+    // shared position falls through to the pair below, where the span is zero
+    // and the later stop answers — the hard edge is the later stop's, which
+    // is what Chromium 158 paints at the boundary pixel of a 50% hard stop on
+    // a wrapped inline box's strip (Phase 1153's return: the boundary sample
+    // `x + 0.5` lands exactly on the stop, and the earlier stop's colour
+    // there put one red column where the browser paints blue).
+    if (t < stops.front().position) return stops.front().color;
     if (t >= stops.back().position) return stops.back().color;
 
     for (std::size_t i = 0; i + 1 < stops.size(); ++i) {

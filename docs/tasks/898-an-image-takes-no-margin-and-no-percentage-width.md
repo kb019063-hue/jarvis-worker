@@ -30,9 +30,21 @@ same boxes read by `getBoundingClientRect`:
 `width: 50%` on a picture is how two stand side by side. An `inline-block`
 with the same declarations is right in every row.
 
-**Still open:** every row but the two for comparison (the five from `max-width: 100px` on were measured in the watch after, #915). Since Phase 892 a negative share is kept
-in the cascade, and here it is dropped the same way: `width: calc(300px - 25%)`
-is 300.
+**Done in Phase 1006** ([phase](docs/phases/1006-an-image-takes-a-margin-a-share-and-its-intrinsic-size.md),
+[finding](docs/findings/1006-a-replaced-element-was-sized-once-and-never-again.md)): every row
+of the table, and the two comparison rows still hold. A margin on an image is
+in the line (a negative one pulls the pen back, a percentage is a share of the
+400px block); `width: 50%` and `width="50%"` are 200; `width: calc(100px + 25%)`
+is 200; `min-width` and `max-width` clamp the size, in the box-sizing the
+declaration asked for; and an image nobody sized takes its **intrinsic** size,
+which this branch had made unreachable — `0.0f` was written under the branch
+that looks like it handles that case. The probe above now prints
+`a 20 20 | b 0 200`.
+
+**Still open:** a replaced element given only one dimension does not take the
+other from its intrinsic aspect ratio (CSS 2.1 §10.4), so `width: 200px` on a
+96x96 image is 200x96 here. `object-fit` and `object-position` paint nothing
+differently yet.
 
 How it was seen:
 

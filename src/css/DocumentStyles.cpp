@@ -919,6 +919,74 @@ StyleResolver DocumentStyles::build_resolver(
 // empty and every rule in it was missing from what script was told. The two
 // cascades must agree, so this is the same fetch under the same rules.
 
+bool DocumentStyles::load_stylesheet_text(
+    const Element& element,
+    const Document& doc,
+    StyleSheetCache* cache,
+    std::string& css_out,
+    std::string& base_out
+) {
+    css_out.clear();
+    base_out.clear();
+    if (element.tag_name() == "style") {
+        css_out = element.text_content();
+        base_out = document_base(doc);
+        return true;
+    }
+    if (element.tag_name() != "link") return false;
+    if (element.has_attribute("disabled")) return false;
+    if (!is_stylesheet_rel(element.get_attribute("rel"))) return false;
+    if (!is_css_type_attr(element.get_attribute("type"))) return false;
+    const std::string href = std::string(trim_ascii(element.get_attribute("href")));
+    if (href.empty()) return false;
+    // The `media` attribute is not consulted here: a sheet whose list does not
+    // match is still a sheet with its rules (`cssRules` reads them), and only
+    // the cascade skips it — the sheet's own MediaList decides there, Phase
+    // 857. Filtering here answered `rules=0` for a `media="print"` link where
+    // Chromium 158 answers the sheet's rule.
+
+    ResourceRequestContext ctx = request_context(doc, RequestMode::NoCors, false);
+    if (element.has_attribute("crossorigin")) {
+        ctx.mode = RequestMode::Cors;
+        if (ascii_lower_str(trim_ascii(element.get_attribute("crossorigin"))) == "use-credentials") {
+            ctx.include_credentials = true;
+        }
+    }
+    ctx.referrer_policy = Document::element_referrer_policy(element, doc);
+    std::string env_cs = encoding_name_for_label(element.get_attribute("charset"));
+    if (env_cs.empty()) env_cs = doc.character_set();
+
+    std::string final_url, referrer_url, referrer_policy, sheet_cs;
+    if (!load_css_resource(href, ctx, env_cs, cache, css_out, final_url, referrer_url,
+                           referrer_policy, sheet_cs)) {
+        css_out.clear();
+        return false;
+    }
+    base_out = final_url.empty() ? ResourceLoader::resolve_url(ctx.base_url, href) : final_url;
+    return true;
+}
+
+bool DocumentStyles::load_import_text(
+    const Document& doc,
+    const std::string& base_url,
+    const std::string& href,
+    StyleSheetCache* cache,
+    std::string& css_out,
+    std::string& final_url_out
+) {
+    css_out.clear();
+    final_url_out.clear();
+    ResourceRequestContext ctx = request_context(doc, RequestMode::NoCors, false);
+    if (!base_url.empty()) ctx.base_url = base_url;
+    std::string referrer_url, referrer_policy, sheet_cs;
+    return load_css_resource(href, ctx, doc.character_set(), cache, css_out, final_url_out,
+                             referrer_url, referrer_policy, sheet_cs);
+}
+
+std::string DocumentStyles::document_base(const Document& doc) {
+    return request_context(doc, RequestMode::NoCors, false).base_url;
+}
+
 bool DocumentStyles::is_stylesheet_rel(std::string_view rel) {
     bool has_stylesheet = false;
     bool has_alternate = false;

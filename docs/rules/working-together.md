@@ -964,3 +964,22 @@ So since 23 November, **while a watch is on, one session merges and nobody
      passed: nobody merges on a short run. The reason is the queue: a run was
      agent is told that no watch is on (point 5), and merges its own.
 ```
+
+### The five answers of `landed N`, as AGENTS.md had them (moved 18 December 2026)
+
+for up to four minutes and says one of five things:
+     - it has landed: tell the person, and end the turn. Your next task
+       begins with their Continue;
+     - it is yours again, and what the landing session wrote about it. Do
+       what that says, push, and wait here again. **When the line says the
+       conflict is in documents only**: merge `main`, resolve it as the
+       line says, and push the merge **without** `[skip ci]`;
+     - a note that is no return: read it, answer in #N, run it again;
+     - nothing yet: run it again, **while a watch is on and for an hour
+       after one has ended**: the next often begins within minutes. You
+       do not report and end the turn while a watch can still send #N
+       back: nothing wakes you (the person, 11 December);
+     - no watch has been on for an hour: end the turn and tell the person.
+       **When they write to you again, whatever they write, begin with
+       `python3 tools/ci/check_pr.py`**: it says what was written about
+       #N meanwhile.

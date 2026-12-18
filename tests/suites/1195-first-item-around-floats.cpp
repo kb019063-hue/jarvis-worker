@@ -25,5 +25,7 @@ TEST(first_inline_item_moves_below_floats) {
     check("probe(fl,word,'white-space:pre-wrap')", "0,12,32");
     check("probe(fl,word,'text-indent:-40px')", "7,0,20");
     check("probe(fl,word,'text-indent:10px')", "10,12,32");
+    check("probe('<i class=\"f\" style=\"width:20px\"></i>','<span class=target>h</span><span>ost</span>')", "0,12,32");
+    check("probe('<i class=\"f\" style=\"width:20px\"></i>','<span class=target>ho<b>st</b></span>')", "0,12,32");
     check("probe('<i class=\"f\" style=\"width:20px;height:12px\"></i><i class=\"f\" style=\"float:right;width:20px;height:35px\"></i>',word)", "0,35,55");
 }

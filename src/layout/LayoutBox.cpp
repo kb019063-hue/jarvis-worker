@@ -3774,7 +3774,22 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         line = LineBox();
     };
 
-    for (auto& item : items) {
+    // Adjacent text fragments can be one word even across inline element
+    // boundaries. At the start of a line, measure that entire unbroken run
+    // before deciding whether it fits beside a float. Atomic inlines and
+    // whitespace delimit it. The suffix table keeps this linear in item count.
+    std::vector<float> unbroken_width(items.size(), 0.0f);
+    for (std::size_t i = items.size(); i-- > 0;) {
+        const auto& item = items[i];
+        const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
+                          item.source_box && item.source_box->box_type == BoxType::TextNode;
+        if (!text) continue;
+        unbroken_width[i] = item.width;
+        if (i + 1 < items.size()) unbroken_width[i] += unbroken_width[i + 1];
+    }
+
+    for (std::size_t item_index = 0; item_index < items.size(); ++item_index) {
+        auto& item = items[item_index];
         if (item.type == InlineItem::Type::LineBreak) {
             if (!current_line.fragments.empty()) {
                 finish_line(current_line, current_x);
@@ -3821,7 +3836,8 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         // allow an oversized unbreakable item to overflow rather than loop.
         // A nowrap/pre item stays on its line, and text-indent is retained.
         if (allow_wrap && current_line.fragments.empty() && bands) {
-            while (current_x + item.width > line_capacity && (line_left > 0.0f || line_right > 0.0f)) {
+            const float required_width = std::max(item.width, unbroken_width[item_index]);
+            while (current_x + required_width > line_capacity && (line_left > 0.0f || line_right > 0.0f)) {
                 const auto next = std::upper_bound(band_bottoms.begin(), band_bottoms.end(), line_top);
                 if (next == band_bottoms.end()) break;
                 line_top = *next;

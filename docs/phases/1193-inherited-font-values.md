@@ -23,6 +23,12 @@ checks buttons with shorthand and longhands, inline and stylesheet rules,
 `unset`, source order, importance, two families, a unitless line-height,
 user-agent control, and the layout style's weight, slant and shaping values.
 `make -j2 test` passed 1,075 engine suites and 114 cross-origin checks.
+The focused suite also passed with ASan/UBSan (`make -j1 asan-suite
+SUITE=tests/suites/1193-inherited-fonts.cpp`); `make -j1 fuzz` passed,
+including 600 XML mutations of 3,074 documents and 2,400 media mutations.
+HTML, JS, DOM, URL and XML conformance, WPT, `diff-trees` and `diff-xml`
+passed their floors. WPT reported 9,570/9,824, with all 254 failures listed;
+`diff-xml` found zero differences in 4,000 documents and 3,000 round trips.
 
 With main `e310ba642ff41031f347f11c4ff087b82ca85621` and Chromium 158,
 run `tools/computed/1193-inherited-fonts.py` and

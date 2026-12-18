@@ -4,6 +4,7 @@
 Build the engine and install fonttools, freetype-py, Pillow and the pinned
 Chromium 131 setup documented in the H3 finding first. Uses build/ only.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -46,6 +47,9 @@ def main():
         run('g++', '-std=c++20', '-I' + str(include), '-Iinclude', H / 'glyph_coverage_probe.cpp',
             font_obj, *objects, '-o', scratch / name)
 
+    digest = hashlib.sha256(FONT.read_bytes()).hexdigest()
+    if digest != 'abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322':
+        raise ValueError(f'unexpected DejaVu font bytes: {digest}')
     # Remap three label characters to the three real glyphs without altering
     # the glyph outlines/metrics; the existing Chromium matrix can render them.
     font = TTFont(str(FONT))
@@ -61,7 +65,15 @@ def main():
     env['NODE_PATH'] = str(BUILD / 'holdout/node/node_modules')
     env['LD_LIBRARY_PATH'] = str(BUILD / 'holdout/runtime/lib')
     screenshot = scratch / 'chromium.png'
-    run('node', H / 'glyph_matrix_reference.cjs', alias_font, screenshot, env=env)
+    capture = run('node', H / 'glyph_matrix_reference.cjs', alias_font, screenshot,
+                  env=env, text=True, capture_output=True)
+    metadata = json.loads(capture.stdout)
+    if metadata['version'] != 'HeadlessChrome/131.0.6778.0':
+        raise ValueError(f'unexpected browser: {metadata["version"]}')
+    if not any(f.get('isCustomFont') and f.get('postScriptName') == 'DejaVuSans'
+               for f in metadata['span_fonts']):
+        raise ValueError('companion span did not use the embedded DejaVu font')
+    print(f'font sha256={digest}; {metadata["version"]}', flush=True)
     image = Image.open(screenshot).convert('RGBA')
     if image.size != (576, 720):
         raise ValueError('unexpected matrix dimensions')

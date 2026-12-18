@@ -41,3 +41,16 @@ settled.
 ECMA-262 §23.1.3.1 (`Array.fromAsync`); test262
 `built-ins/Array/fromAsync/asyncitems-array-*.js`;
 `tools/conformance/run_test262.py`; Node v22.22.3
+
+## Checked on `main` at `e310ba6` (Phase 1187)
+
+The four cases this row names pass, and the walk is on the microtask queue:
+`python3 tools/conformance/run_test262.py` over
+`built-ins/Array/fromAsync/asyncitems-array-{add,add-to-singleton,mutate,remove}.js`
+answers **4 tests run, 4 pass**, and `var a=[1]; var p=Array.fromAsync(a);
+a.push(2)` answers `1,2`. The 17 failures of the whole directory are BigInt
+literals in the harness and one test that needs `Proxy`, which are other rows'.
+[Phase 1187](../phases/1187-the-rows-that-were-already-done.md),
+[finding 1187](../findings/1187-the-board-offered-finished-work.md).
+
+**Struck in Phase 1187:** this pull request strikes the row's title through and leaves the file as it is here.

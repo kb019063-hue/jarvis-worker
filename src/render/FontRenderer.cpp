@@ -662,16 +662,23 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     m_descent = read_i16_be(m_data, hhea_off + 6);
     m_num_hmetrics = read_u16_be(m_data, hhea_off + 34);
     m_num_glyphs = read_u16_be(m_data, maxp_off + 4);
-    if (m_num_glyphs == 0 || m_num_hmetrics == 0) return false;
-    if (static_cast<std::size_t>(m_num_hmetrics) * 4u > hmtx_len) return false;
+    if (m_num_glyphs == 0 || m_num_hmetrics == 0 || m_num_hmetrics > m_num_glyphs) return false;
+    if (static_cast<std::size_t>(m_num_hmetrics) * 4u +
+        static_cast<std::size_t>(m_num_glyphs - m_num_hmetrics) * 2u > hmtx_len) return false;
 
     m_advance_widths.resize(m_num_glyphs);
+    m_left_sidebearings.resize(m_num_glyphs);
     uint16_t last_adv = 0;
     for (uint16_t i = 0; i < m_num_glyphs; ++i) {
         if (i < m_num_hmetrics) {
             last_adv = read_u16_be(m_data, hmtx_off + static_cast<std::size_t>(i) * 4u);
         }
         m_advance_widths[i] = last_adv;
+        const std::size_t bearing_offset = i < m_num_hmetrics
+            ? static_cast<std::size_t>(i) * 4u + 2u
+            : static_cast<std::size_t>(m_num_hmetrics) * 4u +
+                  static_cast<std::size_t>(i - m_num_hmetrics) * 2u;
+        m_left_sidebearings[i] = read_i16_be(m_data, hmtx_off + bearing_offset);
     }
 
     // CFF outlines: parse the table once, against its own bounds, now that
@@ -6614,9 +6621,26 @@ GlyphBitmap TrueTypeFont::rasterize_glyph_index(uint16_t gid, int pixel_size) co
     const uint16_t adv = (gid < m_advance_widths.size()) ? m_advance_widths[gid] : m_advance_widths[0];
     bmp.advance = static_cast<float>(adv) * scale;
 
+    // FreeType's unhinted glyf loader places the horizontal origin at
+    // xMin - lsb. Apply that translation once to the outer glyph, not to
+    // individual composite components; CFF has its own outline origin.
+    float x_shift_units = 0.0f;
+    uint32_t glyph_start = 0, glyph_end = 0;
+    if (!m_cff_loaded && gid < m_left_sidebearings.size() &&
+        glyph_data_range(gid, glyph_start, glyph_end) && glyph_end - glyph_start >= 10u) {
+        const int16_t x_min = read_i16_be(m_data, glyph_start + 2u);
+        x_shift_units = static_cast<float>(static_cast<int>(m_left_sidebearings[gid]) - x_min);
+    }
     std::vector<Edge> edges;
     append_glyph_edges(gid, scale, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0, edges);
     if (edges.empty()) return bmp;
+    const float x_shift = x_shift_units * scale;
+    if (x_shift != 0.0f) {
+        for (auto& edge : edges) {
+            edge.x0 += x_shift;
+            edge.x1 += x_shift;
+        }
+    }
 
     float min_x = 1e9f, min_y = 1e9f, max_x = -1e9f, max_y = -1e9f;
     for (const auto& e : edges) {

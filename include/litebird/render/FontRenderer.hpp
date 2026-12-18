@@ -305,6 +305,7 @@ private:
 
 
     std::vector<uint16_t> m_advance_widths;
+    std::vector<int16_t> m_left_sidebearings;
     uint16_t m_ascii_glyphs[128]{};
 
     /// One ligature a lookup can make: the glyph it produces, and the glyphs

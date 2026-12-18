@@ -7032,6 +7032,7 @@ void apply_declarations(Block& block, const std::string& text, bool inline_mode 
 // block holds. A script's CSSOM reads and writes the same object the cascade
 // reads: `rule.style` is a CSSStyleDeclaration over `declarations`, and
 // `selectorText` reparsed into `selector`.
+struct ParsedSheet;
 struct SheetRule;
 using SheetRulePtr = std::shared_ptr<SheetRule>;
 
@@ -7072,6 +7073,16 @@ struct SheetRule {
     /// cascade matches nothing against the rule (task 947).
     std::string import_href;
     std::string import_media;
+    /// The sheet the import loaded (CSSOM §6.4.2, `styleSheet`): the rules of
+    /// the text its URL answered, read the first time the sheet is asked for
+    /// and kept, so an edit through `CSSImportRule.styleSheet` is the edit
+    /// the cascade reads. An import that failed has an empty one — which is
+    /// the sheet the browser hands back for one, not `null`.
+    std::shared_ptr<ParsedSheet> import_sheet;
+    /// The URL resolved against the sheet's base URL, and whether the load has
+    /// been tried: once per rule, so a computed style does not fetch again.
+    std::string import_resolved;
+    bool import_tried{false};
     /// A `CSSKeyframesRule`: the name it declares. A `CSSKeyframeRule`: the
     /// selectors it was written with, `0%` or `50%, 100%`.
     std::string keyframes_name;
@@ -7819,6 +7830,12 @@ struct SheetState : JsExotic {
     /// not `disabled`.
     bool applied{false};
     std::string href;
+    /// An imported sheet's place in the object model: the `@import` rule that
+    /// loaded it (`ownerRule`) and the sheet that rule is in
+    /// (`parentStyleSheet`). Null for a sheet an element owns or a script
+    /// made.
+    SheetRulePtr owner_rule;
+    std::shared_ptr<ParsedSheet> parent_sheet;
 
     /// `disabled` is the cascade's, not this object's: it is stored where
     /// `compute_block` looks, by the sheet.
@@ -8067,24 +8084,71 @@ bool sheet_is_applied(Element& element) {
 /// sheet a page actually links was empty and every rule in it was missing from
 /// what `getComputedStyle` reported, while the layout painted them. The load
 /// goes through DocumentStyles so that the two cascades cannot disagree.
-std::string sheet_text_of(Element& element) {
-    if (element.tag_name() != "link") return element.text_content();
+std::string sheet_text_and_base(Element& element, std::string& base_out);
+
+/// The text a sheet's rules are read from, and the URL its `@import` rules
+/// resolve against: a `<style>` element's own text against the document base
+/// URL, a `<link>`'s fetched text against the address it came from. The text
+/// is the sheet *as written* — its imports kept, not flattened — so that
+/// `cssRules` holds the rules the text holds and each import's sheet is read
+/// through that rule (Phase 1179).
+std::string sheet_text_and_base(Element& element, std::string& base_out) {
+    base_out.clear();
     std::shared_ptr<Document> doc = element.owner_document();
-    if (!doc) return std::string();
-    std::string css;
-    if (!DocumentStyles::load_linked_stylesheet(element, *doc, &doc->stylesheet_cache(), css)) {
-        return std::string();
+    if (!doc) return element.tag_name() == "link" ? std::string() : element.text_content();
+    std::string css, base;
+    if (!DocumentStyles::load_stylesheet_text(element, *doc, &doc->stylesheet_cache(), css, base)) {
+        return element.tag_name() == "link" ? std::string() : element.text_content();
     }
+    base_out = base;
     return css;
+}
+
+/// Reads every `@import` of a sheet, once each: the URL resolved against the
+/// sheet's base URL, the text it answered parsed into the rule's own sheet, and
+/// that sheet's imports in turn (CSS Cascading 5 §4.1 stops a cycle, and the
+/// loader stops at four deep, as `build_resolver` does). A load that fails
+/// leaves an empty sheet, which is what the browser hands back.
+void resolve_import_sheets(Element& element, const std::shared_ptr<ParsedSheet>& sheet,
+                           const std::string& base_url, int depth, std::vector<std::string>& path) {
+    if (!sheet) return;
+    std::shared_ptr<Document> doc = element.owner_document();
+    if (!doc) return;
+    for (auto& rule : sheet->rules) {
+        if (!rule || !rule->is_import() || rule->import_tried) continue;
+        rule->import_tried = true;
+        rule->import_resolved = ResourceLoader::resolve_url(base_url, rule->import_href);
+        rule->import_sheet = std::make_shared<ParsedSheet>();
+        if (depth >= 4 || rule->import_resolved.empty()) continue;
+        if (std::find(path.begin(), path.end(), rule->import_resolved) != path.end()) continue;
+        std::string css, final_url;
+        if (!DocumentStyles::load_import_text(*doc, base_url, rule->import_href,
+                                              &doc->stylesheet_cache(), css, final_url)) {
+            continue;
+        }
+        std::size_t at = 0;
+        rule->import_sheet->namespaces = scan_namespaces(css);
+        parse_rules(css, at, rule->import_sheet->rules, false, &rule->import_sheet->namespaces);
+        rule->import_sheet->number_rules();
+        path.push_back(rule->import_resolved);
+        resolve_import_sheets(element, rule->import_sheet,
+                              final_url.empty() ? rule->import_resolved : final_url, depth + 1, path);
+        path.pop_back();
+    }
 }
 
 std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
     StylePart& part = realm.part<StylePart>();
     SheetEntry& entry = part.sheet_objects[&element];
     element.watch_sheet_connection();
-    const std::string text = sheet_text_of(element);
-    // Replacing the owner's source creates a new sheet. A rule retained from
-    // the old one must not write into the replacement (nor be reinserted).
+    // Phase 1179: the text as written — an `@import` stays a rule — and the
+    // URL its imports resolve against: the document base URL for a `<style>`,
+    // the address the sheet was loaded from for a `<link>`.
+    std::string base_url;
+    const std::string text = sheet_text_and_base(element, base_url);
+    // Replacing the owner's source creates a new sheet (Phase 1143). A rule
+    // retained from the old one must not write into the replacement (nor be
+    // reinserted).
     if (entry.sheet && (entry.connection_epoch != element.sheet_connection_epoch() || entry.source != text))
         entry = SheetEntry{};
     if (!entry.sheet) {
@@ -8096,6 +8160,14 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
         entry.sheet->namespaces = scan_namespaces(text);
         parse_rules(text, at, entry.sheet->rules, false, &entry.sheet->namespaces);
         entry.sheet->number_rules();
+        // Each `@import` reads the sheet it names, once each, four deep, and
+        // keeps it: the cascade walks it at the import's place and
+        // `CSSImportRule.styleSheet` hands it out (Phase 1179).
+        {
+            std::vector<std::string> path;
+            if (!base_url.empty()) path.push_back(ResourceLoader::resolve_url(base_url, std::string()));
+            resolve_import_sheets(element, entry.sheet, base_url, 0, path);
+        }
         entry.sheet->media_text = element.get_attribute("media");
         entry.media_attr_seen = entry.sheet->media_text;
         entry.applied = sheet_is_applied(element);
@@ -8119,7 +8191,16 @@ JsValue sheet_object(Realm& realm, Element& element) {
         return found->second.object;
     }
     const bool applied = sheet_is_applied(element);
-    JsValue object = make_sheet(realm, sheet, shared(element), false, applied, std::string());
+    // A `<link>` sheet's `href` is the address it was loaded from, after any
+    // redirect (Chromium 158 answers the sheet's own URL); an inline sheet has
+    // none, its rules being the element's text.
+    std::string href;
+    if (is_html_element(element, "link")) {
+        std::string base;
+        sheet_text_and_base(element, base);
+        href = base;
+    }
+    JsValue object = make_sheet(realm, sheet, shared(element), false, applied, href);
     SheetEntry& entry = part.sheet_objects[&element];
     entry.owner = shared(element);
     entry.sheet = sheet;
@@ -9360,10 +9441,26 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // window, or a `@supports` block whose condition holds, the rules inside
     // it: the block is not flattened into the sheet, so the cascade is where
     // the query and the condition are asked.
+    std::vector<const ParsedSheet*> import_stack;
     std::function<void(const std::vector<SheetRulePtr>&, int)> walk =
         [&](const std::vector<SheetRulePtr>& rules, int layer) {
             for (const auto& rule : rules) {
                 if (!rule) continue;
+                // An `@import` is a rule of the sheet whose rules the sheet it
+                // loaded stands in: walked here, at the import's place, under
+                // the media list the import was written with (CSS Cascading 5
+                // §4.1). The stack keeps a page that imports itself from
+                // walking forever.
+                if (rule->is_import()) {
+                    const ParsedSheet* loaded = rule->import_sheet.get();
+                    if (loaded && (rule->import_media.empty() || media_text_matches(rule->import_media)) &&
+                        std::find(import_stack.begin(), import_stack.end(), loaded) == import_stack.end()) {
+                        import_stack.push_back(loaded);
+                        walk(loaded->rules, layer);
+                        import_stack.pop_back();
+                    }
+                    continue;
+                }
                 if (rule->is_media()) {
                     if (media_rule_matches(*rule, viewport_width, viewport_height)) walk(rule->children, layer);
                     continue;
@@ -13984,6 +14081,16 @@ std::string property_argument(const JsValue& value) {
 }
 
 void setup_style_declaration(Iface& I) {
+    // Web IDL's "define the iteration methods": an interface with an indexed property
+    // getter and a length takes %Array.prototype.values% as its @@iterator, the same
+    // function object the lists take, so `[...element.style]` and `for…of` list the
+    // declared properties as Chromium and jsdom do (Phase 1159).
+    {
+        Realm& realm = I.realm;
+        JsIntrinsics& intrinsics = realm.intrinsics ? *realm.intrinsics : JsIntrinsics::get();
+        JsValue array_proto = JsValue::make_object(intrinsics.array_proto);
+        define_method_value(I.proto, kIteratorKey, array_proto.get_property("values"), PropertyMap::Hidden);
+    }
     I.accessor("cssText",
         [](Realm&) {
             StyleState& state = this_style();
@@ -15036,9 +15143,22 @@ void setup_import_rule(Iface& I) {
         list->rule = state.rule;
         return cached(JsValue::current_this(), "media", [&]() { return realm.make("MediaList", list); });
     });
-    I.getter("styleSheet", [](Realm&) {
-        this_state<RuleState>("CSSImportRule");
-        return JsValue::make_null();
+    // CSSOM §6.4.2: the sheet the import loaded. It is a sheet like any other
+    // once it is here — its `cssRules` are the imported rules, and an
+    // `insertRule` through it is a rule of that sheet, which is what the
+    // cascade walks, so a write changes what `getComputedStyle` says. An
+    // import that failed has an empty sheet rather than none, as Chromium 158
+    // answers.
+    I.getter("styleSheet", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSImportRule");
+        if (!state.rule || !state.rule->import_sheet) return null();
+        JsValue object = make_sheet(realm, state.rule->import_sheet, nullptr, false, true,
+                                    state.rule->import_resolved);
+        if (SheetState* sheet_state = state_of<SheetState>(object)) {
+            sheet_state->owner_rule = state.rule;
+            sheet_state->parent_sheet = state.sheet;
+        }
+        return object;
     });
 }
 
@@ -15462,9 +15582,18 @@ void setup_style_sheet(Iface& I) {
         if (!state.owner) return null();
         return wrap(realm, state.owner->shared_from_this());
     });
-    I.getter("ownerRule", [](Realm&) {
-        this_state<SheetState>("CSSStyleSheet");
-        return null();
+    I.getter("ownerRule", [](Realm& realm) {
+        SheetState& state = this_state<SheetState>("CSSStyleSheet");
+        if (!state.owner_rule) return null();
+        return make_rule(realm, state.parent_sheet, nullptr, state.owner_rule);
+    });
+    // The sheet an imported sheet was loaded from (CSSOM §6.4.2): the sheet of
+    // the `@import` rule, which is the same object `cssRules` of the parent
+    // hands out.
+    I.getter("parentStyleSheet", [](Realm& realm) {
+        SheetState& state = this_state<SheetState>("CSSStyleSheet");
+        if (!state.parent_sheet) return null();
+        return make_sheet(realm, state.parent_sheet, nullptr, false, true, std::string());
     });
     // The sheet's `media` (Phase 857): a MediaList over the sheet's own
     // media text — the element's `media` attribute as the sheet was created,
@@ -15817,6 +15946,23 @@ JsValue style_sheet(Realm& realm, Element& element) {
     return sheet_object(realm, element);
 }
 
+/// Whether a `<link>` is a sheet of the document at all: a stylesheet `rel`, an
+/// `href` to read, and not `disabled`. Chromium 158 answers no sheet — and no
+/// place in `document.styleSheets` — for either of the two that has nothing to
+/// read, and a sheet for one whose load failed (Phase 1179).
+bool link_is_a_sheet(const Element& element) {
+    if (element.tag_name() != "link") return false;
+    if (element.has_attribute("disabled")) return false;
+    if (!DocumentStyles::is_stylesheet_rel(element.get_attribute("rel"))) return false;
+    const std::string href = element.get_attribute("href");
+    return href.find_first_not_of(" \t\n\r\f") != std::string::npos;
+}
+
+JsValue link_style_sheet(Realm& realm, Element& element) {
+    if (!link_is_a_sheet(element)) return null();
+    return style_sheet(realm, element);
+}
+
 /// `document.adoptedStyleSheets`: a live `StyleSheetList` over the document's
 /// adopted records. Handed out once per document, as a browser does, so
 /// `document.adoptedStyleSheets === document.adoptedStyleSheets`.
@@ -15877,10 +16023,17 @@ JsValue document_style_sheets(Realm& realm, Document& document) {
     // Every `<style>` element is a sheet (CSSOM §6.1.2), one whose media
     // query does not match included: the object model holds it and the
     // cascade skips it (Phase 857).
+    // A `<link rel="stylesheet">` is a sheet of the document too, at its place
+    // in tree order (Chromium 158 lists both kinds in one list, Phase 1179);
+    // only a `<style>` element was listed here, so a page whose CSS was linked
+    // answered a `styleSheets` that did not hold the sheets it was painted
+    // from.
     for_each_descendant(document, [&](Node& node) {
         if (!node.is_element()) return true;
         Element& element = static_cast<Element&>(node);
-        if (!is_html_element(element, "style")) return true;
+        const bool listed = is_html_element(element, "style") ||
+                            (is_html_element(element, "link") && link_is_a_sheet(element));
+        if (!listed) return true;
         out.push_back(sheet_object(realm, element));
         return true;
     });

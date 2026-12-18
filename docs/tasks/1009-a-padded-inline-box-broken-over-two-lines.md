@@ -43,3 +43,33 @@ in #991.
 **Done when** `tools/watch/try.sh DIR/i991 "inline "` says `LOST 0` against
 `main` and the 58 lines read as the browser's, with a suite that holds the
 two rectangles above.
+
+**Done in Phase 1191** ([phase](../phases/1191-a-broken-inline-wears-its-edges-at-its-ends.md),
+[finding](../findings/1191-every-fragment-wore-both-edges.md)): the sync
+pass attributes an inline box's horizontal border and padding to the ends it
+belongs to — the left edge to the first fragment, the right edge to the last,
+both to a single one — instead of growing every fragment by the pair. The
+two rectangles read `0 63` and `0 60` again
+(`tests/suites/1191-a-padded-inline-box-broken-over-two-lines.cpp` holds
+them, with an unbroken control and the painted cases); the trial of "Done
+when" says `mended 134, LOST 0` on the 9,800-line page, and all 58 lines
+read as the browser's.
+
+**Still open:** what the same page shows yet, every bit of it wrong on
+`main` before #991 too (nothing here is a line #991 or this mend lost):
+
+- the **vertical** rectangle of a broken box (`top and height`, 0 of 1,400
+  lines right before #991 and now): the row's case spans `-3 45` in
+  Chromium 158 and about `2.5 36` here;
+- `getClientRects` answers one rect where the browser answers one per
+  fragment (584 of 1,400 `how many rects` lines);
+- `offsets`, `what follows is at` and `wrapper height` (1,400 + 1,400 + 45
+  lines);
+- `left and width` with a border (`border:2px solid`, or padding and border
+  together: 256 lines);
+- `margin-left: 100%` / `margin: 100%` on a broken box: the engine loses
+  the first fragment (10 lines; the browser unions it in from beyond the
+  wrapper).
+
+None has a row of its own — AGENTS.md's rules are 14 bytes under their
+budget — so this file is their home, as 1156's is for its gaps.

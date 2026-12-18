@@ -259,90 +259,6 @@ bool is_function_value(const std::string& lower, const char* name) {
     return lower.size() > length + 1 && lower.compare(0, length, name) == 0 && lower[length] == '(' && lower.back() == ')';
 }
 
-// Whether a value holds a `var()` function token anywhere -- an ident `var`,
-// its escapes decoded, whose `(` closes. A value that holds one is valid when
-// it is *parsed*, whatever property it is for: CSS Variables 1 §3.1 puts the
-// grammar after substitution, at computed-value time, so a declaration is not
-// refused for a value the substitution will replace. A quoted string is not a
-// token of the value's own (`content: "var(--x)"` holds no function), and a
-// `var(` whose `)` is escaped away (`var(--x\\) extra`) is not a function the
-// value completes -- Chromium 158 refuses that declaration.
-bool css_paren_closes(const std::string& text, std::size_t open) {
-    int depth = 0;
-    char quote = '\0';
-    for (std::size_t i = open; i < text.size(); ++i) {
-        const char c = text[i];
-        if (quote) {
-            if (c == '\\' && i + 1 < text.size()) ++i;
-            else if (c == quote) quote = '\0';
-            continue;
-        }
-        if (c == '"' || c == '\'') { quote = c; continue; }
-        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
-        if (c == '(') ++depth;
-        else if (c == ')' && --depth == 0) return true;
-    }
-    return false;
-}
-
-bool holds_var_function(const std::string& text) {
-    for (std::size_t i = 0; i < text.size();) {
-        const char c = text[i];
-        if (c == '"' || c == '\'') {
-            const char quote = c;
-            ++i;
-            while (i < text.size() && text[i] != quote) {
-                if (text[i] == '\\' && i + 1 < text.size()) ++i;
-                ++i;
-            }
-            ++i;
-            continue;
-        }
-        if (c == '\\' && i + 1 < text.size()) { i += 2; continue; }
-        const unsigned char first = static_cast<unsigned char>(c);
-        if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first >= 0x80)) {
-            ++i;
-            continue;
-        }
-        std::string name;
-        std::size_t j = i;
-        while (j < text.size()) {
-            const unsigned char ch = static_cast<unsigned char>(text[j]);
-            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' ||
-                ch == '-' || ch >= 0x80) {
-                name += static_cast<char>(std::tolower(ch));
-                ++j;
-                continue;
-            }
-            if (text[j] == '\\' && j + 1 < text.size()) {
-                std::size_t k = j + 1;
-                unsigned code = 0;
-                int hex = 0;
-                while (k < text.size() && hex < 6 && std::isxdigit(static_cast<unsigned char>(text[k]))) {
-                    const char h = text[k];
-                    code = code * 16 + static_cast<unsigned>(h >= '0' && h <= '9' ? h - '0'
-                                                            : (std::tolower(static_cast<unsigned char>(h)) - 'a' + 10));
-                    ++k;
-                    ++hex;
-                }
-                if (hex) {
-                    if (k < text.size() && std::isspace(static_cast<unsigned char>(text[k]))) ++k;
-                    name += code < 0x80 ? static_cast<char>(std::tolower(static_cast<unsigned char>(code))) : '?';
-                } else {
-                    name += static_cast<char>(std::tolower(static_cast<unsigned char>(text[k])));
-                    ++k;
-                }
-                j = k;
-                continue;
-            }
-            break;
-        }
-        if (name == "var" && j < text.size() && text[j] == '(' && css_paren_closes(text, j)) return true;
-        i = j > i ? j : i + 1;
-    }
-    return false;
-}
-
 bool parse_css_number(const std::string& text, std::size_t& at, double& out) {
     const std::size_t start = at;
     std::size_t i = at;
@@ -2700,7 +2616,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     // Chromium 158 keeps `color: url("x") var(--x)`, and a theme's token may
     // well stand beside a word of the property's own; the declared value is
     // the text as written, as it is for a bare `var()`.
-    if (holds_var_function(value)) {
+    if (css_holds_var_function(value)) {
         out = value;
         return true;
     }

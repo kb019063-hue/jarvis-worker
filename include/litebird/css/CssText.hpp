@@ -176,6 +176,73 @@ inline bool css_is_custom_name(std::string_view name) {
     return name.size() >= 2 && name[0] == '-' && name[1] == '-';
 }
 
+// Whether a `(` at `open` has a `)` of its own, an escape keeping the next
+// character from being a bracket and a string keeping its own insides.
+inline bool css_paren_closes(std::string_view text, std::size_t open) {
+    int depth = 0;
+    char quote = '\0';
+    for (std::size_t i = open; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')' && --depth == 0) return true;
+    }
+    return false;
+}
+
+// Whether a value holds a `var()` function token anywhere -- an ident `var`,
+// its escapes decoded, whose `(` closes. A value that holds one is valid when
+// it is *parsed*, whatever property it is for: CSS Variables 1 §3.1 puts the
+// grammar after substitution, at computed-value time, so a declaration is not
+// refused for a value the substitution will replace. A quoted string is not a
+// token of the value's own (`content: "var(--x)"` holds no function), and a
+// `var(` whose `)` is escaped away (`var(--x\) extra`) is not a function the
+// value completes: Chromium 158 refuses that declaration.
+inline bool css_holds_var_function(std::string_view text) {
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            ++i;
+            while (i < text.size() && text[i] != quote) {
+                if (text[i] == '\\' && i + 1 < text.size()) ++i;
+                ++i;
+            }
+            ++i;
+            continue;
+        }
+        if (c == '\\' && i + 1 < text.size()) { i += 2; continue; }
+        const auto first = static_cast<unsigned char>(c);
+        if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first >= 0x80)) {
+            ++i;
+            continue;
+        }
+        std::string name;
+        std::size_t j = i;
+        while (j < text.size()) {
+            if (css_is_ident_char(text[j])) {
+                name += static_cast<char>(std::tolower(static_cast<unsigned char>(text[j])));
+                ++j;
+                continue;
+            }
+            if (text[j] == '\\' && j + 1 < text.size()) {
+                css_consume_escape(text, j, name);
+                continue;
+            }
+            break;
+        }
+        if (name == "var" && j < text.size() && text[j] == '(' && css_paren_closes(text, j)) return true;
+        i = j > i ? j : i + 1;
+    }
+    return false;
+}
+
 // The first colon of a declaration that the backslash does not escape (CSS
 // Syntax 3 §4.3.8): in `color\: red` the colon is part of the name, so there is
 // no colon and no declaration. npos when there is none.

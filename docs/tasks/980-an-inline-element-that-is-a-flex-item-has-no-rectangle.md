@@ -33,7 +33,19 @@ A navigation bar is the commonest such page: `nav { display: flex }` with
 `a` elements in it, and a script that measures a link to place a menu or an
 underline under it gets zeros.
 
-**Still open:** the rectangle (`getBoundingClientRect`, `getClientRects`,
+**Still open:** ~~the rectangle (`getBoundingClientRect`, `getClientRects`,
 `offsetWidth`, `offsetHeight`, `offsetLeft`, `offsetTop`) and the computed
 `display` of an inline element that is a flex item. A grid item was not
-asked, and is likely the same.
+asked, and is likely the same.~~ **Done in
+[Phase 1160](../phases/1160-an-inline-element-that-is-a-flex-item-has-a-rectangle.md)**
+([finding](../findings/1160-the-inline-flex-item-was-left-the-inline-box-it-is-in-the-tree.md)):
+the layout blockifies an inline element child of a flex or grid container
+(`blockified_element_item` — its own style with `display: block`, its inline
+box kept as the block's inline content), and the computed-`display` read
+path blockifies the element item as it already blockified the out-of-flow,
+floated and generated ones. Chromium 158 measured on the suite's markup: the
+row's rectangles, one client rect, `display: block`, the grid item included;
+suite 990's `x8`/`x9` tolerances (`h=>24`, `h=>61`) now hold the browser's
+exact 24 and 61. A split element's pieces and out-of-flow or floated
+children keep their boxes; the 19-versus-20 line-height and the sub-pixel
+width roundings are `main`'s own, on the controls too.

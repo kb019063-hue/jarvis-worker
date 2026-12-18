@@ -62,6 +62,13 @@ No line of the engine. The phase is a measurement and a pin:
   it: `t5` is `28.0615 x 34` and its block `18.0615` wide, where one cell per
   child is `39` high and `6.0205` wide.
 
+  The assertions write no letter's width down. A letter's advance is the face's
+  and not the layout's, and CI's build measures it `6.00097px` where this
+  sandbox's measures `6.02051px`: a first version of the suite wrote `18.0615`
+  and CI answered `a1: got 18.0029, want 18.0615`. The suite now measures a
+  one-letter table first (`#t0`) and asks for `3 x` and `1 x` that, which is the
+  same sentence about the structure and none about the font.
+
 An attempt in this phase to give each block-level improper child a cell of its
 own was written, measured and dropped: with it the table became `24.082px` wide
 and its block `6.0205px` wide, where Chromium has `18.0625` for both. The other
@@ -79,10 +86,11 @@ anonymous cell.
   disagree`, the new page `table-block-and-text: 13 boxes` among them.
 - `make test` → `All 1075 engine test suites passed successfully!` and
   `114 checks, 0 failure(s)` for the cross-origin suite.
-- The engine's own numbers, from the suite: `t1 18.0615 x 24`, `a1 (0,0)
+- The engine's own numbers in this sandbox: `t1 18.0615 x 24`, `a1 (0,0)
   18.0615 x 12`, `t5 28.0615 x 34`, `a5 (5,5) 18.0615 x 12`. The only
   difference from Chromium's is the letter's own measure — `6.02051px` against
-  `6.03125px` — which is the font's and not the layout's.
+  `6.03125px` — which is the font's and not the layout's, and CI's own face
+  (`6.00097px`) is the same page with the same tree.
 
 ## 5. Still open
 

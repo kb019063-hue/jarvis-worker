@@ -27,7 +27,7 @@ and leaves the warning visible.
 - Previous 400,000-cap engine: cut at 400,000, 2.942 s, no completion marker.
 - Phase 1192 engine: `done 500001`, 3.531 s.
 - Endless control: stopped at 750,000 callbacks, warning printed, 5.271 s.
-- `make -j2 suite SUITE=tests/suites/1192-finite-message-channel-chain-passes-the-settle-limit.cpp`: passed.
+- `make -j2 suite SUITE=tests/suites/1192-finite-callback-chain-passes-the-page-settle-limit.cpp`: passed.
 
 ## What is still open
 

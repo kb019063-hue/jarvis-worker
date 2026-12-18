@@ -70,7 +70,7 @@ it, and the 5 endless pages stopped with their lines.
 **Phase 1192**
 ([phase](../phases/1192-a-finite-page-gets-more-settlement-turns.md),
 [finding](../findings/1192-the-page-callback-ceiling-cut-a-finite-chain.md),
-suite `tests/suites/1192-finite-message-channel-chain-passes-the-settle-limit.cpp`):
+suite `tests/suites/1192-finite-callback-chain-passes-the-page-settle-limit.cpp`):
 the shared page-settlement ceiling rose from 400,000 to 750,000 after a finite
 500,001-turn `MessageChannel` chain was cut on the old build but completed in
 Chromium 158. The engine now finishes that chain at 3.531 s (Chromium: 2.978 s)

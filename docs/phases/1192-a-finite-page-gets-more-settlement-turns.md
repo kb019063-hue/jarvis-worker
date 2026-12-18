@@ -26,10 +26,11 @@ constant and reports it in `--help`. This is a measured, bounded increase from
 the existing stderr diagnostic remains the signal when queued work is still
 due at a stop.
 
-The new suite drives a real `MessageChannel` chain of 500,001 turns through
-the page event loop and asserts that it finishes past the former cap. It also
-pins that an explicitly capped always-ready chain remains pending, preserving
-the loop's bounded-work behavior.
+The new suite drives 500,001 ready queued callbacks through the event loop
+and asserts that a finite chain finishes past the former cap. It also pins that
+an explicitly capped always-ready chain remains pending, preserving the loop's
+bounded-work behavior. The separate browser measurement below uses an actual
+`MessageChannel` page.
 
 ## What it was measured with
 
@@ -47,7 +48,7 @@ returns in 5.271 s. The warning and the wall-limit path remain observable.
 Commands:
 
 ```sh
-make -j2 suite SUITE=tests/suites/1192-finite-message-channel-chain-passes-the-settle-limit.cpp
+make -j2 suite SUITE=tests/suites/1192-finite-callback-chain-passes-the-page-settle-limit.cpp
 make -j2 all
 ```
 

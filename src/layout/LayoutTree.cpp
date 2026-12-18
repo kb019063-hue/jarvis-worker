@@ -12,6 +12,7 @@
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/render/SvgRenderer.hpp"
 #include <cctype>
+#include <map>
 #include <unordered_map>
 #include <utility>
 
@@ -1765,6 +1766,20 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
     LayoutBox::resolve_out_of_flow_positions(root_box, viewport_width, viewport_height);
 
     // Non-recursive box-to-DOM geometry synchronization.
+    // An inline box's fragments grow to their border box one edge at a time
+    // (finding 1191): the left padding and border belong to the box's FIRST
+    // fragment alone and the right ones to its LAST, so a padded inline broken
+    // over two lines is the union [first line's end .. second line's start]
+    // with the padding on one side each -- not every fragment wearing the
+    // full left AND right edge, which pushed the rectangle a padding's width
+    // left of its line and grew it by both edges twice. The horizontal growth
+    // is therefore deferred: the entries below are gathered in walk order,
+    // then the first and last of each element's list take the edges.
+    struct PendingEdgeRect {
+        Rect rect;
+        float grow_left{0.0f};
+        float grow_right{0.0f};
+    };
     std::vector<const LayoutBox*> stack{root_box.get()};
     while (!stack.empty()) {
         const LayoutBox* box = stack.back();
@@ -1798,6 +1813,7 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
 
         // Synchronize inline elements (`<span>`, `<a>`, `<b>`, ...) and inline images from IFC fragments.
         if (!box->line_boxes.empty()) {
+            std::map<Element*, std::vector<PendingEdgeRect>> pending_edges;
             for (const auto& line : box->line_boxes) {
                 for (const auto& frag : line.fragments) {
                     if (!frag.box || frag.is_space) continue;
@@ -1842,14 +1858,25 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 border_rect.x -= descendant_shift_x;
                                 border_rect.y -= descendant_shift_y;
                                 if (!spacer_painted) {
-                                    border_rect.x -= is.border_width.left + is.padding.left;
+                                    // The vertical edges stand outside every
+                                    // fragment: an inline's top and bottom
+                                    // padding and border paint on each line
+                                    // the box breaks over. The horizontal
+                                    // edges do not -- finding 1191: the left
+                                    // ones belong to the first fragment and
+                                    // the right ones to the last -- so they
+                                    // wait for the flush below.
                                     border_rect.y -= is.border_width.top + is.padding.top;
-                                    border_rect.width += is.border_width.left + is.border_width.right +
-                                                         is.padding.left + is.padding.right;
                                     border_rect.height += is.border_width.top + is.border_width.bottom +
                                                           is.padding.top + is.padding.bottom;
+                                    PendingEdgeRect entry;
+                                    entry.rect = border_rect;
+                                    entry.grow_left = is.border_width.left + is.padding.left;
+                                    entry.grow_right = is.border_width.right + is.padding.right;
+                                    pending_edges[cur->node->as_element()].push_back(entry);
+                                } else {
+                                    cur->node->as_element()->union_layout_box(border_rect);
                                 }
-                                cur->node->as_element()->union_layout_box(border_rect);
                                 descendant_shift_x += cur->relative_offset_x;
                                 descendant_shift_y += cur->relative_offset_y;
                             }
@@ -1857,6 +1884,22 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                         cur = cur->parent.lock();
                         ++hops;
                     }
+                }
+            }
+
+            // Flush the deferred horizontal edges: each element's first
+            // fragment in walk order takes its left edge, its last the right
+            // one, and the union is then the fragments' border boxes.
+            for (auto& [element, entries] : pending_edges) {
+                if (entries.empty()) continue;
+                for (std::size_t i = 0; i < entries.size(); ++i) {
+                    Rect& r = entries[i].rect;
+                    if (i == 0) {
+                        r.x -= entries[i].grow_left;
+                        r.width += entries[i].grow_left;
+                    }
+                    if (i + 1 == entries.size()) r.width += entries[i].grow_right;
+                    element->union_layout_box(r);
                 }
             }
         }

@@ -13,3 +13,7 @@ ECMA-262 Date constructor and Date.UTC; Phase 489's remaining Date failures
 ## Note
 
 Closed for this ordering defect: 116 checks match Node v22.22.3; same-base test262 Date 551 → 555/610, exactly four order/error tests fixed and zero lost. Date parsing, invalid-Date setter coercion, timezone handling and realm support are separate.
+
+## Struck in Phase 1201
+
+`make verify-done-rows` asks this row's question of the engine — `ymd` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-that-were-done.md), [finding](../findings/1201-rows-that-were-done.md)).

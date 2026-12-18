@@ -13,3 +13,7 @@ ECMA-262 §21.4.4.37; test262 `built-ins/Date/prototype/toJSON`
 ## Note
 
 Closed for this dispatch defect: 39 checks match Node v22.22.3; test262 toJSON 5 → 13/13, Date plus JSON.stringify 587 → 595/677, 8 fixed and 0 lost. Other Date/JSON and shared ToPrimitive-helper gaps remain separate.
+
+## Struck in Phase 1201
+
+`make verify-done-rows` asks this row's question of the engine — `x`, `THROW TypeError` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-that-were-done.md), [finding](../findings/1201-rows-that-were-done.md)).

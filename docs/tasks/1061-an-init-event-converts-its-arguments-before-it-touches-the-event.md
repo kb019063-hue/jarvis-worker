@@ -57,3 +57,7 @@ what of them remains.
 [finding 1187](../findings/1187-the-board-offered-finished-work.md).
 
 **Still open:** the row's strike. `AGENTS.md` weighed 79,567 bytes against the 80,000 it may weigh when this phase measured it, and a strike adds 156, so two of the four rows this phase verified were struck and this one waits for 35 more bytes of room (`python3 tools/ci/check_docs.py`).
+
+## Struck in Phase 1201
+
+`make verify-done-rows` asks this row's question of the engine — `TypeError data=1` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-that-were-done.md), [finding](../findings/1201-rows-that-were-done.md)).

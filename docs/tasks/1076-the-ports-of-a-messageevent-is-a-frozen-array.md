@@ -89,3 +89,7 @@ the four doors make one frozen array each, as the mends above say.
 [finding 1187](../findings/1187-the-board-offered-finished-work.md).
 
 **Still open:** the row's strike. `AGENTS.md` weighed 79,567 bytes against the 80,000 it may weigh when this phase measured it, and a strike adds 156, so two of the four rows this phase verified were struck and this one waits for 35 more bytes of room (`python3 tools/ci/check_docs.py`).
+
+## Verified, not struck (Phase 1201)
+
+`make verify-done-rows` asks this row's question of the engine — `true` — and that is Node v22.22.3's answer, so the defect is gone. The row cannot be struck: it is 627 bytes, a strike costs 132 more, and a row whose text is in a file may weigh 700 (`python3 tools/ci/check_docs.py`). Shortening it is the landing session's ([phase](../phases/1201-rows-that-were-done.md), [finding](../findings/1201-rows-that-were-done.md)).

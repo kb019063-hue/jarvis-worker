@@ -27,3 +27,7 @@
 ## Note
 
 **A reviver's `source` is the value's own span, not the document's** — `JSON.parse('  1  ')` gives `"1"`. Key the map by `(holder, key)`, never by value identity: a primitive has none
+
+## Struck in Phase 1201
+
+`make verify-done-rows` asks this row's question of the engine — `1` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-that-were-done.md), [finding](../findings/1201-rows-that-were-done.md)).

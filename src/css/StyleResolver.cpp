@@ -3847,6 +3847,18 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
     // family empty, so the element was laid out in the default face however
     // emphatically the shorthand had asked for something else.
     if (prop == "font") {
+        std::string whole(trim(val));
+        for (char& c : whole) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (whole == "inherit" || whole == "unset") {
+            // All of these longhands inherit. Expand the keyword rather than
+            // treating it as a malformed font or resetting shaping properties.
+            for (const char* name : {"font-size", "line-height", "font-family", "font-weight",
+                                     "font-style", "font-kerning", "font-variant-ligatures",
+                                     "font-feature-settings"}) {
+                out.emplace_back(name, whole);
+            }
+            return true;
+        }
         std::string family;
         bool saw_size = false;
         for (const auto& token : split_tokens(trim(val))) {
@@ -5804,7 +5816,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         }
     } else if (prop == "font-size") {
         if (val_lower == "inherit" || val_lower == "unset") {
-            // Inherited from parent via initial copy
+            style.font_size = m_inherit_parent ? m_inherit_parent->font_size : 16.0f;
         } else if (val_lower == "initial" || val_lower == "medium") {
             style.font_size = 16.0f;
         } else if (val_lower == "xx-small") {
@@ -5842,7 +5854,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 is_number = consumed == text.size();
             } catch (...) {}
         }
-        if (val_lower == "normal") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.line_height = m_inherit_parent ? m_inherit_parent->line_height : -1.0f;
+            style.line_height_number = m_inherit_parent ? m_inherit_parent->line_height_number : -1.0f;
+        } else if (val_lower == "normal") {
             style.line_height = -1.0f;
             style.line_height_number = -1.0f;
         } else if (is_percentage_value(text)) {
@@ -5868,7 +5883,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // in the same rule has set it, which is the cascade working correctly.
         // They used to be synonyms for `bold` and `normal`, so `bolder` inside
         // a 300 caption was bold rather than regular.
-        if (val_lower == "bolder") style.font_weight = relative_font_weight(style.font_weight, true);
+        if (val_lower == "inherit" || val_lower == "unset")
+            style.font_weight = m_inherit_parent ? m_inherit_parent->font_weight : 400;
+        else if (val_lower == "bolder") style.font_weight = relative_font_weight(style.font_weight, true);
         else if (val_lower == "lighter") style.font_weight = relative_font_weight(style.font_weight, false);
         else if (val_lower == "bold") style.font_weight = 700;
         else if (val_lower == "normal") style.font_weight = 400;
@@ -5882,7 +5899,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // it is, and `@font-face { font-style: oblique }` has to find the
         // oblique face. When neither can be had the two are answered alike:
         // both are synthesised by the same shear.
-        if (val_lower == "italic") style.font_style = FontStyle::Italic;
+        if (val_lower == "inherit" || val_lower == "unset")
+            style.font_style = m_inherit_parent ? m_inherit_parent->font_style : FontStyle::Normal;
+        else if (val_lower == "italic") style.font_style = FontStyle::Italic;
         else if (val_lower.starts_with("oblique")) style.font_style = FontStyle::Oblique;
         else style.font_style = FontStyle::Normal;
     } else if (prop == "font-kerning") {
@@ -5890,23 +5909,30 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // `none` stops them. Anything else is not a value of this property and
         // leaves the inherited one alone, which is what dropping the
         // declaration amounts to.
-        if (val_lower == "none") style.font_kerning = FontKerning::None;
+        if (val_lower == "inherit" || val_lower == "unset")
+            style.font_kerning = m_inherit_parent ? m_inherit_parent->font_kerning : FontKerning::Auto;
+        else if (val_lower == "none") style.font_kerning = FontKerning::None;
         else if (val_lower == "normal") style.font_kerning = FontKerning::Normal;
         else if (val_lower == "auto") style.font_kerning = FontKerning::Auto;
     } else if (prop == "font-variant-ligatures") {
-        if (val_lower == "initial") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_variant_ligatures = m_inherit_parent ? m_inherit_parent->font_variant_ligatures : FontVariantLigatures::Normal;
+        } else if (val_lower == "initial") {
             style.font_variant_ligatures = FontVariantLigatures::Normal;
-        } else if (val_lower != "inherit" && val_lower != "unset") {
+        } else {
             uint8_t parsed = FontVariantLigatures::Normal;
             if (parse_font_variant_ligatures(val_lower, parsed)) {
                 style.font_variant_ligatures = parsed;
             }
         }
     } else if (prop == "font-feature-settings") {
-        if (val_lower == "initial") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_feature_lig_enable = m_inherit_parent ? m_inherit_parent->font_feature_lig_enable : 0u;
+            style.font_feature_lig_disable = m_inherit_parent ? m_inherit_parent->font_feature_lig_disable : 0u;
+        } else if (val_lower == "initial") {
             style.font_feature_lig_enable = 0u;
             style.font_feature_lig_disable = 0u;
-        } else if (val_lower != "inherit" && val_lower != "unset") {
+        } else {
             uint8_t en = 0u, dis = 0u;
             if (parse_font_feature_ligatures(val_lower, en, dis)) {
                 style.font_feature_lig_enable = en;
@@ -5917,11 +5943,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // Stored as written. `font-family` was on the list of known properties
         // for a long time and nothing ever read the value back — it is read
         // now, by FontRenderer, at the point a string is measured and drawn.
-        // `initial` resets to default (empty), while `inherit`/`unset` keep
-        // the inherited value (or the copy restored by `all`).
-        if (val_lower == "initial") {
+        // An explicit inherited value must override a lower cascade tier,
+        // such as the user-agent family on a form control.
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_family = m_inherit_parent ? m_inherit_parent->font_family : std::string{};
+        } else if (val_lower == "initial") {
             style.font_family.clear();
-        } else if (val_lower != "inherit" && val_lower != "unset") {
+        } else {
             style.font_family = val;
         }
     } else if (prop == "text-align") {

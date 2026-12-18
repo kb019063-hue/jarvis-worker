@@ -16,4 +16,4 @@ Closed for this method: 171 checks pass in the plain and canonical ASan/UBSan en
 
 ## Struck in Phase 1201
 
-`make verify-done-rows` asks this row's question of the engine — `function 788918400000` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-that-were-done.md), [finding](../findings/1201-rows-that-were-done.md)).
+`make verify-done-rows` asks this row's question of the engine — `function 788918400000` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-done.md), [finding](../findings/1201-rows-done.md)).

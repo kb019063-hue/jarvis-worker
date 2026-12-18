@@ -28,7 +28,10 @@ import sys
 # (row of AGENTS.md, id, the question, Node v22.22.3's answer, struck in 1201)
 CASES = [
     (72, "array-destructuring",
-     "var a = [1, 2, 3]; var [x, y] = a; return x + ',' + y;", "1,2", True),
+     "var saved = Array.prototype[1]; Array.prototype[1] = 'P';"
+     " try { var a = [1, , 3]; var [x, y] = a; return x + ',' + y; }"
+     " finally { if (saved === undefined) { delete Array.prototype[1]; } else { Array.prototype[1] = saved; } }",
+     "1,P", False),
     (90, "json-reviver-source",
      "return JSON.parse('{\"a\":1}', function (k, v, ctx) { return k === 'a' ? (ctx ? ctx.source : 'noctx') : v; }).a;",
      "1", True),
@@ -37,12 +40,12 @@ CASES = [
     (92, "date-tojson-primitive",
      "try { Date.prototype.toJSON.call({}); return 'no throw'; } catch (e) { return 'THROW ' + e.name; }",
      "THROW TypeError", True),
-    (94, "date-conversions-left-to-right",
-     "var d = new Date(2020, 0, 15), log = [];"
-     " d.setFullYear({ valueOf: function () { log.push('y'); return 2021; } },"
-     "              { valueOf: function () { log.push('m'); return 0; } },"
-     "              { valueOf: function () { log.push('d'); return 1; } });"
-     " return log.join('');", "ymd", True),
+    (94, "date-constructor-order",
+     "var log = [];"
+     " var d = new Date({ valueOf: function () { log.push('y'); return 2021; } },"
+     "                 { valueOf: function () { log.push('m'); return 0; } },"
+     "                 { valueOf: function () { log.push('d'); return 1; } });"
+     " return log.join('') + ' ' + d.getFullYear();", "ymd 2021", True),
     (96, "invalid-date-converts-first",
      "var d = new Date(NaN), log = [];"
      " d.setHours({ valueOf: function () { log.push('h'); return 1; } });"
@@ -52,27 +55,32 @@ CASES = [
      " try { return o + ''; } catch (e) { return 'THROW ' + e.name; }", "THROW TypeError", True),
     (102, "symbol-wrapper-to-primitive",
      "try { return String(Object(Symbol('x'))); } catch (e) { return 'THROW ' + e.name; }",
-     "THROW TypeError", True),
+     "THROW TypeError", False),
     (104, "date-to-primitive",
      "return typeof Date.prototype[Symbol.toPrimitive];", "function", True),
     (106, "date-minus-zero-year",
      "return String(Date.parse('-000000-01-01T00:00:00Z'));", "NaN", True),
     (108, "date-display-year",
-     "return new Date(Date.UTC(-1, 0, 1)).toISOString();", "-000001-01-01T00:00:00.000Z", True),
+     "var d = new Date(Date.UTC(-1, 0, 1));"
+     " return d.toUTCString() + ' | ' + d.toDateString();",
+     "Fri, 01 Jan -0001 00:00:00 GMT | Fri Jan 01 -0001", True),
     (112, "legacy-set-year",
      "return typeof Date.prototype.setYear + ' ' + new Date(0).setYear(95);",
      "function 788918400000", True),
     (117, "date-offset-range",
      "return String(Date.parse('2020-01-01T00:00:00+24:00'));", "NaN", True),
     (119, "date-end-of-day-digits",
-     "return String(Date.parse('2020-01-01T23:59:59.9999Z'));", "1577923199999", True),
+     "return String(Date.parse('2020-01-01T24:00:00.0001Z'));", "NaN", True),
     (131, "subclass-default-constructor",
-     "var A = class extends Array {}; var a = new A(1, 2); return a.length + ' ' + a[1];", "2 2", True),
+     "var saved = Array.prototype[Symbol.iterator];"
+     " Array.prototype[Symbol.iterator] = function () { throw new Error('iterated'); };"
+     " try { var a = new (class extends Array {})(1, 2); return a.length + ' ' + a[1]; }"
+     " finally { Array.prototype[Symbol.iterator] = saved; }", "2 2", True),
     (187, "init-event-keeps-its-event",
-     "var e = new MessageEvent('m', { data: 1 });"
-     " try { e.initMessageEvent('m', false, false, 2, '', '', null, [1]);"
-     "       return 'no throw data=' + e.data; }"
-     " catch (err) { return err.name + ' data=' + e.data; }", "TypeError data=1", True),
+     "var e = new MessageEvent('m', { data: 1, bubbles: true });"
+     " try { e.initMessageEvent('x', false, false, 2, 'o', 'l', null, [1]); return 'no throw'; }"
+     " catch (err) { return [err.name, e.type, e.bubbles, e.cancelable, e.data, e.origin,"
+     "                          e.lastEventId].join('|'); }", "TypeError|m|true|false|1||", True),
     (189, "message-event-ports-frozen",
      "return Object.isFrozen(new MessageEvent('m', { ports: [] }).ports);", "true", False),
 ]

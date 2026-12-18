@@ -16,4 +16,4 @@ Closed at this dispatch site: 223 focused checks match Node v22.22.3; 157 fail o
 
 ## Struck in Phase 1201
 
-`make verify-done-rows` asks this row's question of the engine — `THROW TypeError` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-that-were-done.md), [finding](../findings/1201-rows-that-were-done.md)).
+`make verify-done-rows` asks this row's question of the engine — `THROW TypeError` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-done.md), [finding](../findings/1201-rows-done.md)).

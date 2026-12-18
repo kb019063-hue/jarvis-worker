@@ -130,6 +130,9 @@ On the head this pull request ends on:
   the cross-origin suite's 114 checks;
 - `make -j2 suite SUITE=tests/suites/1196-a-float-inside-an-inline-box-is-not-laid-out.cpp`:
   the suite passes alone;
+- `make -j2 asan-suite SUITE=tests/suites/1196-a-float-inside-an-inline-box-is-not-laid-out.cpp`:
+  the suite passes in the sanitizer build, with no finding of AddressSanitizer
+  or UndefinedBehaviorSanitizer;
 - `python3 tools/ci/check_suites.py` and `python3 tools/ci/check_docs.py
   --base origin/main`: 0 failures each.
 

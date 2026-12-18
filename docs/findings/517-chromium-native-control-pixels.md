@@ -649,6 +649,7 @@ PYTHONPATH=build/python-deps python3 tools/real_pages/holdout-01/sidebearing_can
 
 The tool copies engine source into `build/`, applies
 `rejected_simple_sidebearing.patch` only there, builds both glyph probes,
-generates the remapped font and measures the exact Chromium bytes. It fails
-if the patch cannot apply. These isolated cases are not a substitute for the
+generates the remapped font and measures the exact Chromium bytes. It exits 1
+for any lost matching byte (expected for the rejected candidate), and fails
+if the patch cannot apply or any ink exceeds its tile. These isolated cases are not a substitute for the
 strict full-RGBA H3 acceptance gate, which remains unmet.

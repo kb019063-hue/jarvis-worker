@@ -65,6 +65,7 @@ def main():
     image = Image.open(screenshot).convert('RGBA')
     if image.size != (576, 720):
         raise ValueError('unexpected matrix dimensions')
+    any_lost = False
     for char, cp, size in CASES:
         row = CHARS.index(char) * 12 + (0 if size == 13 else 8)
         left, top = (row % 12) * 48, (row // 12) * 48
@@ -83,12 +84,16 @@ def main():
             masks.append(pixels(entry['x'], entry['y'], entry['width'], entry['height'], entry['coverage']))
         before, after = masks
         keys = chrome.keys() | before.keys() | after.keys()
+        if any(not (-8 <= x < 40 and -32 <= y < 16) for x, y in keys):
+            raise ValueError('glyph ink exceeds Chromium tile')
         main_diff = sum(chrome.get(k, 0) != before.get(k, 0) for k in keys)
         new_diff = sum(chrome.get(k, 0) != after.get(k, 0) for k in keys)
         mended = sum(chrome.get(k, 0) != before.get(k, 0) and chrome.get(k, 0) == after.get(k, 0) for k in keys)
         lost = sum(chrome.get(k, 0) == before.get(k, 0) and chrome.get(k, 0) != after.get(k, 0) for k in keys)
         print(f'U+{cp:04X} {size}px: main={main_diff} candidate={new_diff} mended={mended} LOST={lost}', flush=True)
+        any_lost |= lost != 0
+    return int(any_lost)
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

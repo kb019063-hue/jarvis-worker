@@ -54,6 +54,38 @@ public:
         std::string& css_out
     );
 
+    /// The text of the sheet a `<style>` or a `<link rel="stylesheet">` element
+    /// is, *as written*: its `@import` rules kept, not expanded, so that the
+    /// object model reads the rules the text held, and `base_out` the URL those
+    /// rules resolve against — the document base URL for a `<style>`, and the
+    /// sheet's own address (after redirects) for a `<link>`. Phase 1166: the
+    /// cascade expands each `@import` through its own rule, so this one text
+    /// serves both the object model and the cascade.
+    static bool load_stylesheet_text(
+        const Element& element,
+        const Document& doc,
+        StyleSheetCache* cache,
+        std::string& css_out,
+        std::string& base_out
+    );
+
+    /// The text an `@import` points at, loaded as the sheet it stands in would
+    /// load it (its base URL the importing sheet's), with the address it
+    /// finally came from. Answers false when the load failed, which is an
+    /// import with no rules rather than an error to a page.
+    static bool load_import_text(
+        const Document& doc,
+        const std::string& base_url,
+        const std::string& href,
+        StyleSheetCache* cache,
+        std::string& css_out,
+        std::string& final_url_out
+    );
+
+    /// The document base URL (`<base href>` if one is valid, else `doc.url()`),
+    /// which a `<style>` element's `@import` rules resolve against.
+    static std::string document_base(const Document& doc);
+
     /// True when `rel` names a stylesheet (and not an alternate one), which is
     /// the same test `build_resolver` makes before it loads a `<link>`.
     static bool is_stylesheet_rel(std::string_view rel);

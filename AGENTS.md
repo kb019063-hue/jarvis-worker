@@ -1022,3 +1022,5 @@ was when the last watch ended.
 | | | | |
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
 | | | | |
+| ~~**`[...element.style]` throws: a `CSSStyleDeclaration` has no `@@iterator`**~~ **Done in Phase 1159** ([phase](docs/phases/1159-a-cssstyledeclaration-is-iterable.md), [finding](docs/findings/1159-a-cssstyledeclaration-is-not-iterable.md)) ([task](docs/tasks/1159-a-cssstyledeclaration-is-not-iterable.md)) | | | |
+| | | | |

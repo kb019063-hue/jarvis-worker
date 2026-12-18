@@ -58,13 +58,11 @@ void print_banner() {
 /// it means different things: a frame is a page that animates and was painted
 /// where it got to, the count is a page that never yields, and the wall limit
 /// is a page that never got that far.
-/// How many callbacks a page's settle may run before it is cut, where main
-/// stops at 100,000. Four times that, because a page that ends must not be cut:
-/// the landing session's 41 pages include a poll of the clock for a second,
-/// which takes about 100,000 callbacks on this machine and 200,000 on a slow
-/// one, and main loses those by a hair. What the count is still for is a page
-/// that never yields, and 400,000 of them take 0.5 s to 2.5 s (finding 1049).
-constexpr size_t kSettleCallbacks = 400000;
+/// The old 400,000-callback ceiling cut a finite 500,001-turn MessageChannel
+/// chain that Chromium completed in about 3 seconds. Allow that page to finish
+/// while retaining a deterministic backstop for work that never goes idle;
+/// the independent wall limit still bounds a slow stream of callbacks.
+constexpr size_t kSettleCallbacks = litebird::kPageSettleCallbackLimit;
 
 void run_page_loop(litebird::EventLoop& loop, std::chrono::milliseconds budget, int wall_limit_seconds,
                    std::optional<size_t> max_frames = std::nullopt) {
@@ -103,7 +101,7 @@ void print_help(const char* prog) {
     std::cout << "  --virtual-time-budget=MS  Let the page's timers run for MS of virtual time\n";
     std::cout << "                         before it is rendered (default 16: one frame). A page\n";
     std::cout << "                         that never ends is painted after one counted frame (every\n";
-    std::cout << "                         callback asked for it), or after 400,000 callbacks; one\n";
+    std::cout << "                         callback asked for it), or after 750,000 callbacks; one\n";
     std::cout << "                         line on standard error says which\n";
     std::cout << "  --dump-css             Dump parsed CSS stylesheets & rules\n";
     std::cout << "  --dump-layout          Dump computed Layout Box tree\n";

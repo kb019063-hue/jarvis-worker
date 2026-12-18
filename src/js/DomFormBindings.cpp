@@ -185,7 +185,8 @@ void define_validation(Iface& I) {
     M.method("checkValidity", 0, [](Realm& r, Element& el, Args) { return boolean(check_control(r, el)); });
     M.method("reportValidity", 0, [](Realm& r, Element& el, Args) { return boolean(check_control(r, el)); });
     M.method("setCustomValidity", 1, [](Realm&, Element& el, Args args) {
-        require_args(args, 1, "setCustomValidity");
+        require_args(args, 1,
+                     (std::string(html_interface_for_tag(el.tag_name())) + ".setCustomValidity").c_str());
         el.ensure_form_state().custom_validity = to_str(args[0]);
         Node::bump_tree_version();
         return undefined();
@@ -981,14 +982,16 @@ void define_text_selection(Iface& I) {
         return undefined();
     });
     M.method("setSelectionRange", 2, [require_selectable](Realm& r, Element& el, Args args) {
-        require_args(args, 2, "setSelectionRange");
+        require_args(args, 2,
+                     (std::string(html_interface_for_tag(el.tag_name())) + ".setSelectionRange").c_str());
         require_selectable(r, el);
         set_selection(r, el, to_ulong(args[0]), to_ulong(args[1]),
                       js_arg(args, 2).is_undefined() ? std::string("none") : to_str(args[2]));
         return undefined();
     });
     M.method("setRangeText", 1, [require_selectable](Realm& r, Element& el, Args args) {
-        require_args(args, 1, "setRangeText");
+        require_args(args, 1,
+                     (std::string(html_interface_for_tag(el.tag_name())) + ".setRangeText").c_str());
         require_selectable(r, el);
         std::size_t selection_start = 0, selection_end = 0;
         std::string direction;

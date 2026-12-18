@@ -267,6 +267,10 @@ JsValue make_dom_exception(Realm& realm, const std::string& name, const std::str
 [[noreturn]] void throw_illegal_invocation(const char* iface);
 /// TypeError unless at least `count` arguments were passed.
 void require_args(Args args, std::size_t count, const char* what);
+/// The `ports` of a dispatched `MessageEvent`: an array that is **frozen**,
+/// as `FrozenArray<MessagePort>` is on a browser (finding 1076; exported
+/// for the worker's own dispatch, #1178).
+JsValue frozen_ports(std::vector<JsValue> ports);
 
 inline JsValue str(std::string_view text) { return JsValue::make_string(text); }
 inline JsValue num(double value) { return JsValue::make_number(value); }

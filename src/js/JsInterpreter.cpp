@@ -1065,13 +1065,23 @@ void JsInterpreter::init_builtins() {
         const auto elapsed = EventLoop::default_loop().now() - time_origin;
         return std::chrono::duration<double, std::milli>(elapsed).count();
     };
-    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms](const std::vector<JsValue>& args) {
+    auto timer_alive = m_alive;
+    auto* timer_realm = m_realm.get();
+    auto timer_doc = m_document;
+    auto window_document_active = [timer_alive, timer_realm, timer_doc]() -> bool {
+        if (!timer_alive->load(std::memory_order_relaxed)) return false;
+        if (!timer_doc) return true;
+        return dom::browsing_realm_of(*timer_doc) == timer_realm->dom_realm;
+    };
+    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms, window_document_active](const std::vector<JsValue>& args) {
         const JsValue callback = js_arg(args, 0);
         if (!callback.is_function()) js_throw_type_error("requestAnimationFrame: the callback is not a function");
+        if (!window_document_active()) return JsValue::make_number(0);
         // A frame is a timer of its own kind: a host that paints a page may
         // give the page a number of frames and stop, which it cannot do by
         // counting timeouts (findings 1030 and 1049).
-        uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms]() {
+        uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms, window_document_active]() {
+            if (!window_document_active()) return;
             callback.call({JsValue::make_number(elapsed_ms())});
         }, 16, {js_roots({callback})});
         return JsValue::make_number(id);
@@ -1108,21 +1118,29 @@ void JsInterpreter::init_builtins() {
     // setTimeout(callback, delay, ...args) and setInterval(callback, delay, ...args).
     // The callback and its arguments sit in a std::function while they wait,
     // where the collector cannot see them, so they are handed over as roots.
-    auto make_timer = [](const char* name, bool repeating) {
-        return js_make_native(name, 2, [repeating](const std::vector<JsValue>& args) {
+    auto make_timer = [window_document_active](const char* name, bool repeating) {
+        return js_make_native(name, 2, [repeating, window_document_active](const std::vector<JsValue>& args) {
             const JsValue callback = js_arg(args, 0);
             // Browsers also accept a string of code here. That form is an
             // eval() in disguise and is not supported.
-            if (!callback.is_function()) return JsValue::make_number(0);
+            if (!callback.is_function() || !window_document_active()) return JsValue::make_number(0);
             std::vector<JsValue> extra;
             if (args.size() > 2) extra.assign(args.begin() + 2, args.end());
             auto roots = std::make_shared<std::vector<JsValue>>(extra);
             roots->push_back(callback);
-            auto fire = [callback, extra]() { callback.call(extra); };
+            auto id_slot = std::make_shared<uint32_t>(0);
+            auto fire = [callback, extra, repeating, id_slot, window_document_active]() {
+                if (!window_document_active()) {
+                    if (repeating && *id_slot) EventLoop::default_loop().clear_timer(*id_slot);
+                    return;
+                }
+                callback.call(extra);
+            };
             const int delay = timer_delay_from(js_arg(args, 1));
             auto& loop = EventLoop::default_loop();
             const uint32_t id = repeating ? loop.set_interval(fire, delay, {roots})
                                           : loop.set_timeout(fire, delay, {roots});
+            *id_slot = id;
             return JsValue::make_number(id);
         });
     };
@@ -1138,7 +1156,8 @@ void JsInterpreter::init_builtins() {
 
     // Function values produced by the bytecode compiler have no native entry
     // point; this runs their body on the tree-walker.
-    JsValue::set_function_caller([this](const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val) {
+    JsValue::set_function_caller([this, timer_alive](const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val) {
+        if (!timer_alive->load(std::memory_order_relaxed)) return JsValue::make_undefined();
         if (m_vm.running() && fn.function_bytecode()) return m_vm.call_compiled(fn, args, this_val);
         return call_legacy_function(fn, args, this_val);
     });

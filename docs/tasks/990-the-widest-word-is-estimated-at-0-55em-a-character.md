@@ -1,13 +1,17 @@
 # The widest word is estimated at 0.55em a character, so a min-content width is narrower than the word
 
-**Still open:** `longest_word_width` in `src/layout/FloatTableLayout.cpp`
-multiplies a word's letters by `font_size * 0.55`, where the layout
-measures `host` in `font: 16px/20px monospace` as `38.5312px`. A float or
-a table cell that cannot have its content width is then narrower than its
-widest word: `<div style="float:left">host</div>` in a block `30px` wide is
-`35.2px` wide in the engine and `38.53px` in Chromium 158.0.8127.0, and
-`<td>host</td>` in a table in the same block `35.2px` against `40.53px`.
-Measured on 10 December 2026 on `86fbc10e3`.
+**Phase 1164:** `longest_word_width` now measures shaped words with their
+font instead of multiplying UTF-8 byte count by 0.55em. The `host` float in
+a 30px parent is 38.53px, as in Chromium 158; before it was 35.2px. A cell
+with the default 1px padding on each side is 40.53px, also as in Chromium.
+The phase and finding document browser comparisons and regressions avoided.
+
+**Still open:** the minimum is not a full line-breaking implementation.
+Unicode opportunities, grapheme clusters, nowrap/pre whitespace, style
+boundaries and spacing need work; `break-all`, `anywhere` and common hyphens
+can affect the min-content width but the line breaker does not yet wrap at
+those opportunities. For example a zero-width float containing `host` with
+`overflow-wrap:anywhere` is 20px high here against Chromium's 80px.
 
 ## Files
 

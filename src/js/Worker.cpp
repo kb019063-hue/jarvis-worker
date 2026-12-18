@@ -2686,7 +2686,10 @@ void WorkerObject::dispatch_page_message(const std::shared_ptr<JsStructuredClone
     event.set_property("origin", JsValue::make_string(origin));
     event.set_property("lastEventId", JsValue::make_string(""));
     event.set_property("source", JsValue::make_null());
-    event.set_property("ports", JsValue::make_array({}));
+    // `ports` is a `FrozenArray<MessagePort>` even when the packet carried
+    // none: the browser's array is frozen on every dispatch (row 94's item
+    // of task 1076, #1178; `frozen_ports` is DomEventBindings's, exported).
+    event.set_property("ports", dom::frozen_ports({}));
     event.set_property("target", target);
     event.set_property("currentTarget", target);
     attach_event_methods(event, control, /*cancelable=*/false);

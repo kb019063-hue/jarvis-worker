@@ -21,7 +21,15 @@ formatting context to its lowest float, whatever its height. In Chromium
 Phase 1156 made an out-of-flow box keep a height of its own; these boxes
 were left as `main` has them.
 
-**Still open:** the three boxes with `height: 10px`.
+**Still open:** ~~the three boxes with `height: 10px`.~~ **Done in Phase 1183**
+([phase](../phases/1183-a-box-with-a-height-of-its-own-keeps-it.md),
+[finding](../findings/1183-a-box-grew-to-its-lowest-float-whatever-its-height.md)):
+the grow-to-the-lowest-float line in `src/layout/LayoutBox.cpp` asked the
+height and not the position (`s.height < 0.0f`), so only an `auto` height
+grows and a box with a height of its own keeps it, the float inside it
+overflowing; the three boxes are the browser's 10, and the in-flow box and
+`min-height: 10px` are unmoved. `min-height` and `max-height` are applied
+afterwards and win. Nothing is left open in this row.
 
 ## Files
 
@@ -32,7 +40,7 @@ height.
 ## Described in
 
 `docs/phases/1156-an-absolutely-positioned-box-has-no-float.md`, "What is
-still open".
+still open"; `docs/phases/1183-a-box-with-a-height-of-its-own-keeps-it.md`.
 
 ## Note
 

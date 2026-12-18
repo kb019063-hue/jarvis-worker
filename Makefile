@@ -220,6 +220,11 @@ $(BUILD_DIR)/relative_navigation_fixture: $(OBJS) tools/conformance/relative_nav
 verify-text-codec: $(TARGET)
 	@python3 tools/conformance/verify_text_codec.py $(TARGET)
 
+## The rows of "Open tasks" that Phase 1201 verified are done: one question a
+## row, and the answer Node v22.22.3 gives it. `--node` asks Node too.
+verify-done-rows: $(TARGET)
+	@python3 tools/conformance/verify_done_rows.py --binary $(TARGET)
+
 ## The test262 runner's own reading of a file: line terminators, and the
 ## `includes:` block of a test written with CR alone. No engine, no suite.
 .PHONY: test262-runner-self-test

@@ -33,6 +33,27 @@ main ad47f92      peakRSS=3884180KB rc=137  (killed)
 main ad47f92      peakRSS=3885700KB rc=137  (killed, 200 KB variant, 50 rounds)
 ```
 
+Measured again against the `main` of 17 December (`311889e`), which is five
+landings past `ad47f92`, on one machine with the page run as
+`build/litebird --run-js "$(cat page.js)"` and `VmHWM` polled while it ran:
+
+```text
+main 311889e   50 rounds   peakRSS=3876276KB rc=137  (killed, 49 s)
+main 311889e   50 rounds   peakRSS=3875556KB rc=137  (killed, repeated)
+this head      50 rounds   peakRSS= 118080KB rc=  0  (10.0 s, 596 collections)
+main 311889e   20 rounds   peakRSS=1968624KB rc=  0  (1 collection)
+this head      20 rounds   peakRSS= 118108KB rc=  0  (239 collections)
+Node v22.22.3  20 rounds   peakRSS=  52160KB rc=  0  (the same page)
+main 311889e   50 rounds   peakRSS=1973284KB rc=  1  (under a 2 GB address-space cap:
+                                                     Uncaught std::bad_alloc)
+this head      50 rounds   peakRSS= 118208KB rc=  0  (the same cap)
+```
+
+So it is not a matter of how the collector is asked: without a cap the kernel
+kills the page at 3.9 GB, and under a 2 GB cap it dies on `std::bad_alloc`
+before it can be killed. The batch has to be *retained* for the round, as it
+is above; strings thrown away one at a time stay at 13.1 MB on every build.
+
 Phase 1165's finding said of strings that they "do not starve the way an array
 does" — 20,000 strings of 100,000 characters thrown away one at a time peak at
 13.1 MB on both builds, because each buffer is freed the moment the next is

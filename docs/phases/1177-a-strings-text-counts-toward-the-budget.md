@@ -33,6 +33,14 @@ Nothing else moves: the buffer stays reference-counted and is freed with its las
 handle, a collection is still only *requested* here and served at a safe point,
 `gc()` is unchanged, and no answer changes.
 
+One test build has no heap to report to: `make tsan` builds `JsString.cpp`
+against `tests/js_string_stress_main.cpp` alone, so the sanitizers can have the
+string type without the engine. That file stood in for the one function
+`JsString` called outside itself (the RangeError for a string too long) and now
+stands in for this report too, as a no-op — the tests are of the string type,
+not of the collector. The thread-sanitizer and address-sanitizer binaries link
+and pass.
+
 ## Bite proof
 
 The suite's bite is a count the engine gives script, not a timing: one loop of
@@ -88,5 +96,6 @@ itself: it is an estimate and not a cap, and a collection waits for a safe point
 ## Files
 
 `src/js/JsString.cpp` (`JsString::allocate`),
+`tests/js_string_stress_main.cpp` (the stand-in for the report),
 `tests/suites/1177-a-strings-text-counts-toward-the-budget.cpp`,
 `docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md`

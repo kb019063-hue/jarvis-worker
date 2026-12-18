@@ -3253,7 +3253,7 @@ void LayoutBox::layout_text(float containing_width) {
     const bool kerning = s.kerning_enabled();
     const uint8_t ligs = s.ligature_flags();
     const float space_advance = font_renderer.measure_text(" ", s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
-    float line_h = s.font_size * 1.25f;
+    float line_h = s.effective_line_height();
 
     if (containing_width <= 0.0f) containing_width = 800.0f;
 
@@ -3420,7 +3420,7 @@ static void collect_items(
             box->node->as_element()->tag_name() == "br") {
             InlineItem br;
             br.type = InlineItem::Type::LineBreak;
-            br.height = bs.font_size * 1.25f;
+            br.height = bs.effective_line_height();
             br.style = box->style;
             br.source_box = box;
             items.push_back(std::move(br));

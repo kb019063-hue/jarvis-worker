@@ -716,7 +716,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
     if (box->box_type == BoxType::TextNode) {
         const ComputedStyle& s = *box->style;
         if (!s.is_visible()) return;
-        const float line_h = s.font_size * 1.25f;
+        const float line_h = s.effective_line_height();
         if (!box->lines.empty()) {
             for (std::size_t i = 0; i < box->lines.size(); ++i) {
                 DrawTextCommand cmd;
@@ -1753,7 +1753,7 @@ if (!box->line_boxes.empty()) {
 if (!s.is_visible()) return;
 
 if (box->box_type == BoxType::TextNode) {
-    float line_h = s.font_size * 1.25f;
+    float line_h = s.effective_line_height();
     if (!box->lines.empty()) {
         for (size_t i = 0; i < box->lines.size(); ++i) {
             const float top = box->dimensions.content.y + static_cast<float>(i) * line_h;

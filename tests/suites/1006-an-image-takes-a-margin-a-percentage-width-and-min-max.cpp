@@ -521,15 +521,21 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
             auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
             const Rect row = box_of(root, "row");
             const Rect t = box_of(root, "t");
-            const float expected_row_h = 60.0f;
+            // Chromium 158 draws this page's normal lines at 19px (15 + 4 on
+            // 16px DejaVu, each part rounded), so the float's row is
+            // 19 + 20 + 19 = 58 with the image at y=19, and the absolute row
+            // keeps its declared 60px with its image at y=19 as well.
+            const bool is_float = std::string(container) == "float";
+            const float expected_row_h = is_float ? 58.0f : 60.0f;
             if (std::abs(row.height - expected_row_h) > 0.02f ||
-                std::abs(t.x - row.x) > 0.02f || std::abs(t.y - row.y - 20.0f) > 0.02f ||
+                std::abs(t.x - row.x) > 0.02f || std::abs(t.y - row.y - 19.0f) > 0.02f ||
                 std::abs(t.width - 40.0f) > 0.02f || std::abs(t.height - 20.0f) > 0.02f) {
                 failures += std::string("block image between marks in ") + container +
                     ": row " + std::to_string(row.width) + "x" + std::to_string(row.height) +
                     ", image " + std::to_string(t.x - row.x) + "," +
                     std::to_string(t.y - row.y) + " " + std::to_string(t.width) + "x" +
-                    std::to_string(t.height) + " != 300x60, 0,20 40x20\n";
+                    std::to_string(t.height) + " != 300x" +
+                    std::to_string(is_float ? 58.0f : 60.0f) + ", 0,19 40x20\n";
             }
         }
     }
@@ -595,7 +601,9 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         StyleResolver padded_resolver = DocumentStyles::build_resolver(*padded_doc, nullptr, 800.0f, 600.0f);
         auto padded_root = LayoutTree::build(padded_doc, padded_resolver, 800.0f, 600.0f);
         const Rect padded_row = box_of(padded_root, "row"), padded_img = box_of(padded_root, "t");
-        if (std::abs(padded_row.height - 20.0f) > 0.02f ||
+        // Chromium 158 answers this row 19: the span's line is its strut at
+        // 15px-font normal (15 + 4 = 19 on 16px DejaVu), not a flat 20.
+        if (std::abs(padded_row.height - 19.0f) > 0.02f ||
             std::abs(padded_img.x - padded_row.x - 4.0f) > 0.02f ||
             std::abs(padded_img.y - padded_row.y) > 0.02f ||
             std::abs(padded_img.width - 300.0f) > 0.02f ||
@@ -603,7 +611,7 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
             failures += "wide image in padded inline span: row " + std::to_string(padded_row.height) +
                 ", image " + std::to_string(padded_img.x-padded_row.x) + "," +
                 std::to_string(padded_img.y-padded_row.y) + " " + std::to_string(padded_img.width) +
-                "x" + std::to_string(padded_img.height) + " != row 20, image 4,0 300x15\n";
+                "x" + std::to_string(padded_img.height) + " != row 19, image 4,0 300x15\n";
         }
     }
 

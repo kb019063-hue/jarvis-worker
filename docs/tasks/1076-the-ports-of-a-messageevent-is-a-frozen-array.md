@@ -80,3 +80,12 @@ construct 'x'`), and `Illegal invocation` is the two words.
 HTML §10.2.8 (`MessageEvent`, `MessageEventInit`, `MessageEventSource`), Web IDL
 §3.2.16–17 (dictionary member conversion, `FrozenArray`, `[SameObject]`), and
 ECMA-262 §7.3.15 (`SetIntegrityLevel`).
+
+## Checked on `main` at `e310ba6` (Phase 1187)
+
+`Object.isFrozen(new MessageEvent("m", { ports: [] }).ports)` is `true`, and
+the four doors make one frozen array each, as the mends above say.
+[Phase 1187](../phases/1187-the-rows-that-were-already-done.md),
+[finding 1187](../findings/1187-the-board-offered-finished-work.md).
+
+**Still open:** the row's strike. `AGENTS.md` weighed 79,567 bytes against the 80,000 it may weigh when this phase measured it, and a strike adds 156, so two of the four rows this phase verified were struck and this one waits for 35 more bytes of room (`python3 tools/ci/check_docs.py`).

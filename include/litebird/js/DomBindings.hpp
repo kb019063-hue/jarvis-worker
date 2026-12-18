@@ -186,6 +186,9 @@ Realm& realm_for_node(const Node& node);
 Realm* realm_if_any(const Node& node);
 /// Ends a realm: called when its interpreter is destroyed.
 void shutdown_realm(JsIntrinsics& intrinsics);
+/// An HTML canvas's drawing lifetime follows its current document, not the
+/// realm of a borrowed operation. Offscreen contexts are independent.
+void discard_canvas_document(const Document& document);
 
 /// Gives a realm its window: `global` becomes a Window showing `document`.
 /// `scope` is the global scope, whose variables are the window's properties.

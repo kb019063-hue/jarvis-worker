@@ -284,7 +284,7 @@ TEST(a_real_inline_elements_url_picture_paints_its_band) {
         const int mid = top_of(28) + content / 2;
         for (int k = 0; k < 8; ++k) assert(phase_at(bmp, b.x0 + k, mid) == k);
         // The top pad rows carry the same phase as the row below them.
-        for (int k = 0; k < 8; ++k) assert(phase_at(bmp, b.x0 + k, 0) == k);
+        for (int k = 0; k < 8; ++k) assert(phase_at(bmp, b.x0 + k, b.y0) == k);
         assert(bmp.get_pixel(b.x1 + 1, mid) == page);
         assert(bmp.get_pixel(0, b.y1 + 1) == page);
     }

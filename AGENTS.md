@@ -930,7 +930,7 @@ was when the last watch ended.
 | | | | |
 | **A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it** ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
 | | | | |
-| ~~**`font: inherit` on a `button` is not applied by the layout: the user-agent font stays**~~ **Done in Phase 1193** ([phase](docs/phases/1193-inherited-font-values.md), [finding](docs/findings/1193-inherited-font-values.md)) ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
+| **`font: inherit` on a `button` is not applied by the layout: the user-agent font stays** ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
 | | | | |
 | **The layout does not read `writing-mode`: a `vertical-rl` block is laid out as a horizontal one** ([task](docs/tasks/990-the-layout-does-not-read-writing-mode.md)) | | | |
 | | | | |

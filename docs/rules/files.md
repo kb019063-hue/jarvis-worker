@@ -177,3 +177,11 @@ asan`.
   The landing session's `check_rows.py --write` now puts the newline back,
   and point 4 says where a row from no task goes: under a row it is akin
   to.
+
+### The derived marker's story, as AGENTS.md had it (moved 18 December 2026)
+
+It is tempting to replace
+that marker with the count you just measured -- it reads like a gap being
+filled -- but the number is stale the moment another pull request adds a suite,
+and the ledger is then claiming a measurement nobody made. Phase 884 did this
+and the tree had already moved from 855 to 874 by the time it landed.

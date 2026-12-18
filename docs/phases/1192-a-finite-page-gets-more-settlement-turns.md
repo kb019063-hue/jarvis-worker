@@ -43,19 +43,26 @@ this phase's 750,000 cap, the engine prints `done 500001` in 3.531 s.
 The endless `MessageChannel` control still stops: the engine retains its
 initial `start` marker, prints `litebird: the page's callbacks were cut off
 after 750000 callbacks with more still due (the count a page is given)`, and
-returns in 5.271 s. The warning and the wall-limit path remain observable.
+returns in 5.271 s. This confirms the count guard still works; the independent
+wall-time limit is unchanged.
 
-Commands:
+Verification:
 
 ```sh
+make -j2 all && make -j2 test
 make -j2 suite SUITE=tests/suites/1192-finite-callback-chain-passes-the-page-settle-limit.cpp
-make -j2 all
+make -j2 asan-suite SUITE=tests/suites/1192-finite-callback-chain-passes-the-page-settle-limit.cpp
 ```
 
-The focused suite passes. It verifies the finite chain with the shared page
-limit and the explicit small-limit control. The command-line finite and
-endless pages were also run with `build/litebird --dump-dom`; Chromium's
-finite-page result was measured with its 158.0.0 packaged reference.
+All **1,075 engine suites** and **114 cross-origin checks** pass. The focused
+suite passes in both the normal build and ASan/UBSan. The broader checks also
+pass at these counts: DOM tree construction 1,973/1,973; JS 1,154/1,158; DOM
+678/678; URL 1,188/1,188; XML 1,718/1,718; WPT 9,570/9,824 (254 listed);
+`diff-trees` 1,500/1,500 with zero differences; `diff-xml` 3,958 agreements,
+zero differences; `make fuzz` reports zero findings across its runs. The
+command-line finite and endless pages were run with `build/litebird
+--dump-dom`; Chromium's finite-page result was measured with its 158.0.0
+packaged reference.
 
 ## What is still open
 

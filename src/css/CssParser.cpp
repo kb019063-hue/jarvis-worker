@@ -794,11 +794,41 @@ bool CssParser::supports_declaration_text(std::string_view decl) {
     return parser.supports_declaration(text);
 }
 
+// Whether the raw text's brackets pair with their own closers, an escape
+// keeping the character after it from being a bracket and a quoted string
+// keeping its own insides to itself. The condition is decoded before it is
+// read -- `supports_clean_condition` turns `\\)` into `)` -- so a `)` that was
+// escaped away would otherwise close a function it does not close:
+// `CSS.supports('(color: var(--x\\) extra)')` is false in Chromium 158,
+// where the decoded text would read a complete `var(--x)` and answer true.
+bool supports_raw_balanced(std::string_view text) {
+    int paren = 0, square = 0, curly = 0;
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
+        if (c == '(') ++paren;
+        else if (c == ')') { if (--paren < 0) return false; }
+        else if (c == '[') ++square;
+        else if (c == ']') { if (--square < 0) return false; }
+        else if (c == '{') ++curly;
+        else if (c == '}') { if (--curly < 0) return false; }
+    }
+    return paren == 0 && square == 0 && curly == 0 && quote == '\0';
+}
+
 bool CssParser::supports_condition(std::string_view condition) {
     return supports_condition_holds(condition);
 }
 
 bool CssParser::supports_condition_holds(std::string_view cond) {
+    if (!supports_raw_balanced(cond)) return false;
     if (!supports_condition_valid(cond)) return false;
     // The condition is read against the engine's own feature knowledge, not
     // against any sheet, so an empty sheet is the parser this asks.
@@ -923,6 +953,11 @@ bool supports_unit_valid(std::string_view s, int depth) {
                 continue;
             }
             if (c == '\'' || c == '"') { quote = c; continue; }
+            // An escape keeps the character after it from being a bracket:
+            // `(color: var(--x\\) extra)` has no closing paren of its own, so
+            // it is not a condition and keeps no block, as Chromium 158
+            // answers it.
+            if (c == '\\' && i + 1 < s.size()) { ++i; continue; }
             if (c == '(') ++paren;
             else if (c == ')') { if (--paren < 0) return false; }
             else if (c == '[') ++square;

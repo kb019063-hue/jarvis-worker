@@ -27,11 +27,12 @@
 // dictionary is read in; and then the mend — a frame's window, an endless
 // iterable, and the brand of each member.
 //
-// Two sentences are this engine's and not the browser's, both older than this
-// phase: the `Illegal invocation` says which interface it wanted
+// Two sentences were this engine's and not the browser's when this phase
+// was written: `Illegal invocation` said which interface it wanted
 // (`throw_illegal_invocation`, `DomBindings.cpp`) where Chromium says only
-// `Illegal invocation`, and a missing method argument is `require_args`'s
-// sentence. The lines that carry them print the error's name only.
+// `Illegal invocation`, and a missing method argument was `require_args`'s
+// sentence. Phase 1178 made both the browser's (its suite holds the
+// sentences). The lines that carry them still print the error's name only.
 TEST(a_messageevents_ports_is_a_frozen_array) {
     using namespace litebird;
 

@@ -1086,6 +1086,32 @@ private:
     mutable std::unordered_map<GlyphCacheKey, GlyphBitmap, GlyphCacheHash> m_cache;
     static constexpr std::size_t kMaxCachedGlyphs = 4096;
 
+    // Shaped advances of short repeated runs. The key includes every shaping
+    // option; registry/fallback changes invalidate the cache. Long text is not
+    // retained, and the bound prevents a page with unique words growing it
+    // without limit.
+    struct MeasureKey {
+        std::string text;
+        float size;
+        int family, weight, width_class;
+        uint32_t script;
+        uint8_t ligatures;
+        bool italic, kerning, visual_rtl, pre_reversed;
+        bool operator==(const MeasureKey&) const = default;
+    };
+    struct MeasureHash {
+        std::size_t operator()(const MeasureKey& key) const {
+            std::size_t h = std::hash<std::string>{}(key.text);
+            const auto mix = [&h](std::size_t v) { h ^= v + 0x9e3779b9u + (h << 6) + (h >> 2); };
+            mix(std::hash<float>{}(key.size)); mix(static_cast<uint32_t>(key.family));
+            mix(key.weight); mix(key.width_class); mix(key.script); mix(key.ligatures);
+            mix(key.italic); mix(key.kerning); mix(key.visual_rtl); mix(key.pre_reversed);
+            return h;
+        }
+    };
+    std::unordered_map<MeasureKey, float, MeasureHash> m_measure_cache;
+    static constexpr std::size_t kMaxCachedMeasures = 8192;
+
     // --- the family registry ------------------------------------------------
     //
     // What `font-family` is matched against. A face is described before it is

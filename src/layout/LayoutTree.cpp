@@ -1809,6 +1809,14 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                     }
                     std::shared_ptr<LayoutBox> cur = frag.box;
                     int hops = 0;
+                    // How far the inline boxes already passed on the way up,
+                    // which are this one's descendants, moved the fragment:
+                    // a box is painted at the place the line gave it plus its
+                    // own relative offset and the offsets of the boxes around
+                    // it, and the fragment carries the sum of all of them
+                    // (finding 1175).
+                    float descendant_shift_x = 0.0f;
+                    float descendant_shift_y = 0.0f;
                     while (cur && cur.get() != box && hops < 256) {
                         if (cur->box_type == BoxType::InlineNode) {
                             if (cur->node && cur->node->is_element()) {
@@ -1834,6 +1842,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                                          is.border_width.right > 0.0f ||
                                                          is.border_width.bottom > 0.0f));
                                 Rect border_rect = frag.rect;
+                                border_rect.x -= descendant_shift_x;
+                                border_rect.y -= descendant_shift_y;
                                 if (!spacer_painted) {
                                     border_rect.x -= is.border_width.left + is.padding.left;
                                     border_rect.y -= is.border_width.top + is.padding.top;
@@ -1843,6 +1853,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                                           is.padding.top + is.padding.bottom;
                                 }
                                 cur->node->as_element()->union_layout_box(border_rect);
+                                descendant_shift_x += cur->relative_offset_x;
+                                descendant_shift_y += cur->relative_offset_y;
                             }
                         }
                         cur = cur->parent.lock();

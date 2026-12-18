@@ -20,6 +20,19 @@ namespace litebird {
 
 namespace {
 
+/// CSS 2.1 §9.4.3: the offsets a relatively positioned box is moved by, given
+/// its containing block; (0, 0) for any other box. A stated `left` wins over a
+/// stated `right`, and `top` over `bottom`, as it does for a block (finding
+/// 1175).
+std::pair<float, float> relative_insets(const ComputedStyle& cs, float containing_width,
+                                        float containing_height) {
+    if (cs.position != Position::Relative) return {0.0f, 0.0f};
+    const auto inset = cs.used_insets(containing_width, std::max(0.0f, containing_height));
+    const float dx = cs.has_left ? inset.left : (cs.has_right ? -inset.right : 0.0f);
+    const float dy = cs.has_top ? inset.top : (cs.has_bottom ? -inset.bottom : 0.0f);
+    return {dx, dy};
+}
+
 /// One fragment's text, decoded, with the byte offset each code point starts
 /// at (so a run can be cut back out of the UTF-8 without re-encoding it).
 struct DecodedFragment {
@@ -1449,6 +1462,15 @@ void LayoutBox::layout_block(float containing_width) {
                                   child->dimensions.padding.top;
             child->shift_position(float_x - child->dimensions.content.x,
                                   float_y - child->dimensions.content.y);
+            // CSS 2.1 §9.4.3: the flow's place is the float's, and its
+            // relative insets move what is painted of it from there, as they
+            // do a block's (finding 1175).
+            if (cs.position == Position::Relative) {
+                const auto [rdx, rdy] = relative_insets(cs, dimensions.content.width, definite_height);
+                child->shift_position(rdx, rdy);
+                child->relative_offset_x = rdx;
+                child->relative_offset_y = rdy;
+            }
             if (on_run_line && margin_box_h > 0.0f) {
                 // A float with no height covers no line: the run stays as it is.
                 inline_run_taken += margin_box_w;
@@ -1695,12 +1717,13 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.height = auto_height;
     }
 
-    // A block formatting context contains its floats: grow to the lowest one.
-    // An out-of-flow box does so with an auto height only: CSS 2.1 10.6.4
-    // gives an absolutely positioned box the height its style says, and the
-    // float inside it then overflows (Chromium 158: 10, not 30, for
-    // `height:10px` over a 30px float).
-    if (has_floats && establishes_bfc() && !(s.is_out_of_flow() && s.height >= 0.0f)) {
+    // A block formatting context contains its floats: an *auto* height grows
+    // to the lowest one. A box whose height is not `auto` is that high and the
+    // float inside it overflows: CSS 2.1 10.6.3 and 10.6.5 give the box the
+    // height its style says, and 10.6.6 contains the float only so far as the
+    // height is auto (Chromium 158: 10, not 30, for `height:10px` over a 30px
+    // float, for a float, an `overflow` box and an inline-block alike).
+    if (has_floats && establishes_bfc() && s.height < 0.0f) {
         dimensions.content.height = std::max(dimensions.content.height, std::max(0.0f, lowest_float));
     }
 
@@ -1831,6 +1854,14 @@ void LayoutBox::layout_flex(float containing_width) {
         }
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_h_spacing);
+        // An inline-level flex or grid with `width: auto` shrinks to its content,
+        // as an inline-block does (CSS 2.1 §10.3.9; Phase 1158).
+        if (s.is_inline_block()) {
+            const float min_c = std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+            const float max_c = std::max(min_c, max_content_width(*this, 0.0f) - h_padding_border);
+            const float avail = std::max(0.0f, containing_width - total_h_spacing);
+            dimensions.content.width = std::min(max_c, std::max(min_c, avail));
+        }
     }
 
     // An inline-level flex container with an auto width is shrink-to-fit
@@ -2479,6 +2510,14 @@ void LayoutBox::layout_grid(float containing_width) {
         }
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_h_spacing);
+        // An inline-level flex or grid with `width: auto` shrinks to its content,
+        // as an inline-block does (CSS 2.1 §10.3.9; Phase 1158).
+        if (s.is_inline_block()) {
+            const float min_c = std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+            const float max_c = std::max(min_c, max_content_width(*this, 0.0f) - h_padding_border);
+            const float avail = std::max(0.0f, containing_width - total_h_spacing);
+            dimensions.content.width = std::min(max_c, std::max(min_c, avail));
+        }
     }
 
     // An inline-level grid container with an auto width is shrink-to-fit
@@ -3590,6 +3629,17 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                               dimensions.content.y - child->dimensions.content.y +
                                   child->dimensions.margin.top + child->dimensions.border.top +
                                   child->dimensions.padding.top);
+        // CSS 2.1 §9.4.3: the float keeps the band it was given, and its
+        // relative insets move what is painted of it from there (finding
+        // 1175). The height a percentage `top` resolves against is not known
+        // here -- the lines are not measured yet -- so it resolves to 0, as
+        // the block path does for an indefinite one.
+        if (child->style->position == Position::Relative) {
+            const auto [rdx, rdy] = relative_insets(*child->style, dimensions.content.width, 0.0f);
+            child->shift_position(rdx, rdy);
+            child->relative_offset_x = rdx;
+            child->relative_offset_y = rdy;
+        }
     }
 
     // 3. Line Breaking, wrapping around any floats in scope
@@ -3689,12 +3739,22 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     };
     auto inline_block_baseline = [&](const LayoutBox& box) {
         const auto& d = box.dimensions;
-        if (box.style->overflow == Overflow::Visible) {
+        // The bottom edge is the baseline of an `inline-block` whose overflow is
+        // not visible. A flex or grid container (an `inline-flex` or
+        // `inline-grid`, Phase 1158) keeps its baseline whatever its overflow.
+        if (box.style->overflow == Overflow::Visible || box.style->display != Display::InlineBlock) {
             if (const auto found = last_line_in_flow(box, last_line_in_flow)) {
                 return d.margin.top + d.border.top + d.padding.top +
                        (found->line->rect.y - d.content.y - found->shift_y) +
                        found->line->baseline;
             }
+        }
+        // A flex or grid box with no line of its own in flow is aligned by the
+        // baseline of its own first line of text (CSS Flexbox §8.5, synthesized
+        // from the box's own font when no item has a baseline), not its bottom
+        // edge: an empty one sits as the browser has it (Phase 1158).
+        if (box.style->display != Display::InlineBlock) {
+            return d.margin.top + d.border.top + d.padding.top + text_baseline(*box.style);
         }
         return d.margin_box().height;
     };
@@ -3915,6 +3975,35 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             }
         }
         apply_bidi_to_line(line, s);
+
+        // CSS 2.1 §9.4.3: a relatively positioned inline box keeps the place
+        // the line gives it and is painted moved by its insets, and the
+        // fragments it is made of move with it -- a block's offset is applied
+        // where the block is placed, but an inline box has no place of its own
+        // apart from its fragments. The offset is summed over the inline
+        // ancestors of each fragment, up to this box, so a span inside a moved
+        // span moves twice. It is applied here, after the line's own alignment
+        // and bidi rewriting have put every fragment where it paints, and
+        // before the inline-blocks below take their place from those fragments
+        // so that they move with the box around them (finding 1175).
+        for (auto& frag : line.fragments) {
+            if (!frag.box) continue;
+            float dx = 0.0f, dy = 0.0f;
+            int hops = 0;
+            for (auto cur = frag.box; cur && cur.get() != this && hops < 256;
+                 cur = cur->parent.lock(), ++hops) {
+                if (!cur->style || cur->box_type != BoxType::InlineNode) continue;
+                if (cur->style->position != Position::Relative) continue;
+                const auto [ox, oy] = relative_insets(*cur->style, dimensions.content.width, 0.0f);
+                cur->relative_offset_x = ox;
+                cur->relative_offset_y = oy;
+                dx += ox;
+                dy += oy;
+            }
+            if (dx == 0.0f && dy == 0.0f) continue;
+            frag.rect.x += dx;
+            frag.rect.y += dy;
+        }
 
         for (auto& frag : line.fragments) {
             if (frag.box && frag.box->style->is_atomic_inline()) {

@@ -14,23 +14,47 @@ namespace litebird {
 
 namespace {
 
-float char_width(const ComputedStyle& style) {
-    return style.font_size * 0.55f;
-}
-
-/// Longest unbreakable word in a text box, in pixels.
+/// Longest unbreakable word in a text box, in pixels. Use the same font and
+/// shaping options as max_content_width: bytes are not glyphs, and even ASCII
+/// glyphs in the same face need not have the same advance.
 float longest_word_width(const std::string& text, const ComputedStyle& style) {
     float widest = 0.0f;
-    std::string current;
-    for (char c : text) {
+    uint32_t active_strong_script = 0u;
+    FontRenderer& font = FontRenderer::instance();
+    auto measure_word = [&](std::string_view word) {
+        if (word.empty()) return;
+        const auto [first_s, last_s] = FontRenderer::strong_script_endpoints(word);
+        const uint32_t ctx = active_strong_script != 0u
+            ? active_strong_script
+            : (first_s != 0u ? 0u : FontRenderer::kDfltScriptTag);
+        widest = std::max(widest, font.measure_text(
+            word, style.font_size, style.font_weight, style.font_family,
+            style.font_style != FontStyle::Normal, style.kerning_enabled(), 5,
+            true, false, style.ligature_flags(), ctx));
+        if (last_s != 0u) active_strong_script = last_s;
+    };
+    std::size_t start = 0;
+    const bool wraps = style.white_space != WhiteSpace::Nowrap && style.white_space != WhiteSpace::Pre;
+    const bool break_all = wraps && (style.word_break_all || style.overflow_wrap_anywhere);
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
         if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-            widest = std::max(widest, static_cast<float>(current.size()) * char_width(style));
-            current.clear();
-        } else {
-            current.push_back(c);
+            measure_word(std::string_view(text).substr(start, i - start));
+            start = i + 1;
+        } else if (break_all && i > start && (c & 0xc0u) != 0x80u) {
+            // A UTF-8 code point boundary, not a byte boundary. Grapheme
+            // clusters and full Unicode line breaking are still unimplemented.
+            measure_word(std::string_view(text).substr(start, i - start));
+            start = i;
+        } else if (!break_all && wraps && c == '-' && i > start && i + 1 < text.size() &&
+                   std::isalnum(static_cast<unsigned char>(text[i - 1])) &&
+                   std::isalnum(static_cast<unsigned char>(text[i + 1]))) {
+            // The hyphen is retained at the end of the preceding fragment.
+            measure_word(std::string_view(text).substr(start, i + 1 - start));
+            start = i + 1;
         }
     }
-    widest = std::max(widest, static_cast<float>(current.size()) * char_width(style));
+    measure_word(std::string_view(text).substr(start));
     return widest;
 }
 

@@ -273,7 +273,12 @@ TEST(a_real_inline_elements_url_picture_paints_its_band) {
         assert(!b.empty);
         assert(b.x0 == 0);
         assert(b.x1 == wp + 11);
-        assert(b.y0 == 0);
+        // The band's top is the line box's half-leading above the content area
+        // minus the box's top pad; it is font-metric dependent (it is `0` only
+        // when the face's ascent + descent is exactly 20px, as in the face
+        // this was written against). Express it the way the band's bottom is,
+        // so the suite agrees on any monospace face, not only that one.
+        assert(b.y0 == top_of(28) - 4);
         assert(b.y1 == top_of(28) + content + 3);
         assert(b.y1 - b.y0 + 1 == content + 8);
         const int mid = top_of(28) + content / 2;

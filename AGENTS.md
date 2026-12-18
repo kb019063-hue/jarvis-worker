@@ -934,7 +934,7 @@ was when the last watch ended.
 | | | | |
 | **The layout does not read `writing-mode`: a `vertical-rl` block is laid out as a horizontal one** ([task](docs/tasks/990-the-layout-does-not-read-writing-mode.md)) | | | |
 | | | | |
-| **A word that does not fit beside a float stays on the float's line** ([task](docs/tasks/990-a-word-that-does-not-fit-beside-a-float-stays-on-its-line.md)) | | | |
+| ~~**A word that does not fit beside a float stays on the float's line**~~ **Done in Phase 1195** ([phase](docs/phases/1195-first-item-around-floats.md), [finding](docs/findings/1195-first-item-around-floats.md)) ([task](docs/tasks/990-a-word-that-does-not-fit-beside-a-float-stays-on-its-line.md)) | | | |
 | | | | |
 | **A float inside an inline box is not laid out** ([task](docs/tasks/990-a-float-inside-an-inline-box-is-not-laid-out.md)) | | | |
 | | | | |

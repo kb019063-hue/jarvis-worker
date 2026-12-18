@@ -4721,9 +4721,11 @@ void setup_canvas_2d_context(Iface& I) {
             JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
             auto context = receiver.canvas_context();
             if (!context || !slot(receiver, owner_slot))
-                js_throw_type_error(std::string("Illegal invocation: ") + interface_name, error_prototype);
+                js_throw_type_error("Illegal invocation", error_prototype);
             if (args.size() < 2)
-                js_throw_type_error(std::string(name) + ": 2 arguments required", error_prototype);
+                js_throw_type_error(std::string("Failed to execute '") + name + "' on '" + interface_name +
+                                    "': 2 arguments required, but only " + std::to_string(args.size()) +
+                                    " present.", error_prototype);
             // CanvasPath uses unrestricted doubles: convert both coordinates in
             // order, then let the existing native operation ignore non-finites.
             // Only engine-created conversion errors use this operation's realm;

@@ -76,8 +76,8 @@ def main():
     mended = sum(before[k] != v and after[k] == v for k, v in ref.items())
     assert not lost, lost
     assert mended == 7
-    assert {k for k in ref if after[k] != ref[k]} == {'html removed measure control', 'off removed measure control'}
-    print('removed-frame CONTROL: 17 readings, 7 mended, 0 LOST (2 unchanged measureText faults)', flush=True)
+    assert not {k for k in ref if after[k] != ref[k]}
+    print('removed-frame CONTROL: 17 readings, 7 mended, 0 LOST, 0 wrong', flush=True)
     for k in sorted(ref):
         print(f'  {k}: browser={ref[k]}, main={before[k]}, candidate={after[k]}')
     page = directory / 'coordinate-lifetime'

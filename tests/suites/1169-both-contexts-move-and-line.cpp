@@ -94,6 +94,12 @@ TEST(both_contexts_move_and_line) {
             m.call(q,2,2);l.call(q,14,14);
             lifetimeOK=lifetimeOK&&(probe.call(q,8,8)===(when==='before'));
         });
+        var outer=document.createElement('iframe');document.body.appendChild(outer);
+        var inner=outer.contentDocument.createElement('iframe');outer.contentDocument.body.appendChild(inner);
+        var innerWin=inner.contentWindow,innerCtx=innerWin.document.createElement('canvas').getContext('2d');
+        var innerMove=innerCtx.moveTo,innerLine=innerCtx.lineTo,innerProbe=innerCtx.isPointInStroke;
+        outer.remove();innerMove.call(innerCtx,2,2);innerLine.call(innerCtx,14,14);
+        lifetimeOK=lifetimeOK&&!innerProbe.call(innerCtx,8,8);
         var f=document.createElement('iframe');document.body.appendChild(f);
         var q=f.contentDocument.createElement('canvas').getContext('2d'),l=q.lineTo,probe=q.isPointInStroke;
         q.moveTo(2,2);var seen='';l.call(q,{valueOf:function(){seen+='x';f.remove();return 14;}},{valueOf:function(){seen+='y';return 14;}});

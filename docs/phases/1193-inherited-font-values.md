@@ -40,6 +40,15 @@ zero lost. Both pages ask layout rectangles and computed font values through
 inline and stylesheet declarations. Different installed fonts and rounding
 can affect width results.
 
+A third page, `1193-relative-font-cascade.py` and `DIR/relative`, tests 810
+cases of relative and absolute sizes before and after `font` and `all`. Of
+4,861 readings, 366 mend and three button top offsets are lost: `all:initial;
+font-size:150%` under parents of 10, 16 and 24px. The controls on that page
+write the equivalent `15px`, `24px` and `36px` sizes after `all:initial`:
+main and this change both place the buttons at 0.77, 1.73 and 3.35px,
+respectively, while Chromium gives 0 for each. Thus the changed relative-size
+cases expose main's existing button baseline positioning through another door.
+
 ## Remaining limits
 
 This is not a complete implementation of the font shorthand or of every

@@ -99,6 +99,19 @@ five painted pages — an element's float, a `::before` with text, a
 `::before` with `content: ""`, an `::after` floated right, and a span with
 no float in it as the control.
 
+A number that holds a word is written with the word (`20+one`,
+`aaaa+sp+bbbb`, `210-(one+two)/2`): the pixels are the browser's and the word
+is as wide as the host's face draws it. The hosts ask for `DejaVu Sans Mono`
+first, the face the browser's `monospace` was here, and for `monospace` where
+a host has no such face; the 42 run where the face is 8.9px to 10px a
+character, which takes in every 0.6em monospace face, and a host with
+another one is told that they were not run. The first two runs of CI failed
+the suite, which then held the browser's pixels: it passed here in
+`make test` and failed on the runner at the comparison of the numbers. A
+host's `monospace` is not every host's — the engine takes the first family
+with `mono` in its name among the `.ttf` files it walks to, and this sandbox
+has six of them, all DejaVu — so the table is written in words.
+
     make -j2 suite SUITE=tests/suites/1196-a-float-inside-an-inline-box-is-not-laid-out.cpp
     one_suite: 1 suite(s) passed, each alone: a_float_inside_an_inline_box_is_not_laid_out
 

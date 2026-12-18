@@ -41,5 +41,6 @@ the float at its top left and the words at 20 and 48.9, where `main` has
 57.8 by 20, no float and the words at 0 and 28.9. The probes `fi` (64 lines) go from 48
 wrong to 22, `fi2` (64) from 47 to 14, `fi3` (52) from 41 to 20 and `fi4`
 (68) from 52 to 24; every line left in `fi` and `fi2` differs by a
-hundredth of a pixel. The suite holds 42 hosts to the browser. The phase
-has the tables and the gates.
+hundredth of a pixel. The suite holds 42 hosts to the browser, in words
+(`20+one`) so that it holds on a host whose monospace face is not this
+sandbox's. The phase has the tables and the gates.

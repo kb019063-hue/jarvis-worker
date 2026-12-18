@@ -7,30 +7,37 @@ landing session and asked that the role be explained and taught, "not to
 rush it". Every step below is here because of something that went wrong
 without it; the second half says what.
 
-## The two landing sessions
+## The three landing sessions
 
 The person, 8 December 2026, to Lander: "you are the which has the bigger
 authority, it doesn't make rules or change anything, it just lands only
 that's why it will run longer. You are both watching together and you are
 the supervisor."
 
-| | Junco | Lander |
-| :--- | :--- | :--- |
-| tries finished pull requests in the reference browser | yes | yes |
-| sends one back for a case it loses, with the page and both answers | yes | yes |
-| builds the lot, merges its members, merges the watch's own pull request | yes, while the watch is its own | yes, while the watch is its own |
-| tries what agents merged between the watches, and writes the note | yes | yes |
-| the rules (`AGENTS.md`, `docs/rules/`), the tools (`tools/`, `.github/`), the rows (`docs/tasks/`) | no: changes none of them | yes |
-| a commit of its own in a lot; a script in `$STATE/hand/` | no | yes |
-| says whether the browser is the one that deviates, or what stands for it where no browser can be asked | no: asks | yes |
-| `made main worse`, `was merged against a rule`, a revert, what the report recommends of an agent | no: measures, and asks | yes |
-| a pull request of its own | never lands its own: Lander's watch does | lands with its watch, or is carried as it is |
-| closing a pull request, retiring an agent | the person's | the person's |
+The person, 18 December 2026: Virel is the second lander, under Junco's
+supervision - what Junco was from 8 December - and, in `gate.py`'s
+`LANDING` as here, added on that word.
+
+| | Junco | Lander | Virel |
+| :--- | :--- | :--- | :--- |
+| tries finished pull requests in the reference browser | yes | yes | yes |
+| sends one back for a case it loses, with the page and both answers | yes | yes | yes |
+| builds the lot, merges its members, merges the watch's own pull request | yes, while the watch is its own | yes, while the watch is its own | yes, while the watch is its own |
+| tries what agents merged between the watches, and writes the note | yes | yes | yes |
+| the rules (`AGENTS.md`, `docs/rules/`), the tools (`tools/`, `.github/`), the rows (`docs/tasks/`) | no: changes none of them | yes | no: changes none of them |
+| a commit of its own in a lot; a script in `$STATE/hand/` | no | yes | no |
+| says whether the browser is the one that deviates, or what stands for it where no browser can be asked | no: asks | yes | no: asks |
+| `made main worse`, `was merged against a rule`, a revert, what the report recommends of an agent | no: measures, and asks | yes | no: measures, and asks |
+| a pull request of its own | never lands its own: Lander's watch does | lands with its watch, or is carried as it is | never lands its own: Junco's watch does |
+| closing a pull request, retiring an agent | the person's | the person's | the person's |
 
 **From 10 December 2026, 04:10 UTC, until Lander lifts it on the board:
 Junco lands a pull request that changes an engine file (`src/`,
 `include/`) only when a line `Lander: #N holds (head abc1234)` stands on
-the board for that head.** Of seven such pull requests that Junco had
+the board for that head. The same stands for Virel since 18 December
+2026: Virel lands an engine pull request only when `Junco: #N holds
+(head abc1234)` stands - Junco is the supervisor to Virel that Lander
+was to Junco.** Of seven such pull requests that Junco had
 tried and found without loss and that Lander tried too, five lost lines
 on Lander's page: #991 and #993 had landed by then; #1006, #995 and
 #1018 were stopped before `land` on 10 December, two of them out of a lot
@@ -59,7 +66,7 @@ recommendation: from 8 to 9 December five pull requests that their agents
 merged with no watch on (#940, #944, #949, #952, #983) each lost cases
 `main` had as the browser has them. Each had passed what `merge N` asked,
 main in the head and every job of CI, and none had been tried as step 4
-tries one. For the two landing sessions that means:
+tries one. For the landing sessions that means:
 
 - with no watch on, a finished pull request waits as it is (`merge N` says
   "do not merge: no watch is on …" and never "ready"; `landed N` the

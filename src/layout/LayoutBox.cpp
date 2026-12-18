@@ -3630,9 +3630,18 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     // anonymous and always takes the indent.
     if (box_type == BoxType::AnonymousBlock) {
         const auto p = parent.lock();
-        if (!p || p->children.empty() || p->children[0].get() != this) {
-            text_indent = 0.0f;
+        bool earlier_in_flow = !p;
+        if (p) {
+            for (const auto& sibling : p->children) {
+                if (sibling.get() == this) break;
+                if (sibling && sibling->style && !sibling->style->is_floated() &&
+                    !sibling->style->is_out_of_flow()) {
+                    earlier_in_flow = true;
+                    break;
+                }
+            }
         }
+        if (earlier_in_flow) text_indent = 0.0f;
     }
 
     LineBox current_line;

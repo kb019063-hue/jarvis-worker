@@ -21,5 +21,9 @@ TEST(first_inline_item_moves_below_floats) {
     check("probe(fl,'<span class=target>abcdefghij</span>')", "0,12,32");
     check("probe('','<span class=target>abcdefghij</span>')", "0,0,20");
     check("probe(fl,word,'white-space:nowrap')", "47,0,20");
+    check("probe(fl,word,'white-space:pre')", "47,0,20");
+    check("probe(fl,word,'white-space:pre-wrap')", "0,12,32");
+    check("probe(fl,word,'text-indent:-40px')", "7,0,20");
+    check("probe(fl,word,'text-indent:10px')", "10,12,32");
     check("probe('<i class=\"f\" style=\"width:20px;height:12px\"></i><i class=\"f\" style=\"float:right;width:20px;height:35px\"></i>',word)", "0,35,55");
 }

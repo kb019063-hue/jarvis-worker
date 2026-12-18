@@ -77,6 +77,30 @@ caught; strict 78 + 41 pages have zero pixel differences/errors. Isolated
 median RSS in all cells, checksums agree. The phase records commands, build
 recovery and control variation; this is no optimization or zero-overhead claim.
 
+## Reconciliation on `e310ba64` after `#1182` and `#1178`
+
+After Junco's trial hold on `2d14567` ([7819938208](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7819938208),
+**8 mended, 0 LOST**), lot run `50169287165` failed
+`1169-both-contexts-move-and-line.cpp:69` alongside `#1182` (`ca163bc`), which
+keeps detached frame realms alive without calling `shutdown_realm` when an
+`iframe` disconnects ([7823753463](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7823753463)).
+Merged onto `origin/main` **`e310ba64`** in **`8d1083040`**, `DomBindings.cpp`
+`hook_connected` now runs `discard_disconnected_frame_documents` when
+`!connected` before `note_connected` clears `iframe` `content_document()`,
+marking removed and nested-removed `iframe` HTML canvases lost while keeping
+`#1182`'s detached frame realm and accessors live, and `DomHtmlBindings.cpp`
+emits Chromium 158 / `#1178`'s exact `"Illegal invocation"` and missing-argument
+`TypeError` strings. Against clean `e310ba64`, `check_1169.py` passes with
+ordinary `269` (`156 mended, 0 LOST, 0 wrong`), removed-frame `17` (`7 mended,
+0 LOST, 0 wrong` — all **17/17** now match Chromium 158 with `#1182`'s
+`measureText` fix), coordinate-lifetime `113` (`89 mended, 0 LOST, 0 wrong`),
+all six historical maps unchanged, and all seven PNGs `480000/480000` exact;
+all `1075` suites + `114` cross-origin checks, conformance gates, strict
+`78 + 41` render diffs (`0` differ), post-push canonical `asan-suite`, 7-lane
+ASan/UBSan `fuzz` (`0` findings, `4/4` planted controls), and fresh 17-rotation
+`cost_1169.py` (`0.182250980 / 0.181953141 / 0.215338175 s` pairs,
+`0.339700117 / 0.353696072 / 0.340845009 s` strokes, `35288 KiB` RSS) pass.
+
 ## Historical lifecycle losses in the first two heads
 
 The separate removed-frame page has **17 readings, 7 mended, 3 LOST**. Two

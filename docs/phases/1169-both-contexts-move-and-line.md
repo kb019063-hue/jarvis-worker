@@ -343,6 +343,73 @@ head still needs its own green CI and the landing session's independent
 zero-loss trial/integration; none of the historical ledger requests is used
 to excuse a loss.
 
+### Third return: detached-frame realm retention and message reconciliation
+
+Junco's independent watch trial on `2d14567` against `main` `311889e`
+([7819938208](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7819938208))
+recorded **16 lines; main 8 wrong, head 0 wrong, mended 8, LOST 0** and held
+`#1169`. In lot run `50169287165` (`#1017`), `1169-both-contexts-move-and-line.cpp:69`
+failed alongside `#1182` (`ca163bc`), and Junco returned `#1169` as draft
+([7823753463](https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7823753463))
+with `2d14567`'s trial hold standing once merged with current `main` and
+reconciled.
+
+Draft `WIP:` was restored before edits. Current `origin/main` **`e310ba64`**
+(including `#922`, `#1158`, `#1174`, `#1178`, `#1182`, `#1183`, `#1186` and
+`#1017`) merged cleanly into `2d145675f`, and source commit **`8d1083040`**
+reconciles both interactions:
+
+- `#1182` keeps detached frame realms alive when an `iframe` disconnects, so
+  `shutdown_realm` no longer fires on frame removal. `DomBindings.cpp`
+  `hook_connected` now runs `discard_disconnected_frame_documents` when
+  `!connected` before `note_connected` clears `iframe` `content_document()`,
+  notifying `note_canvas_document_disposed` for the disconnected `iframe` and
+  any nested descendant `iframe` documents while keeping `#1182`'s detached
+  frame realm and accessors live. `1169-both-contexts-move-and-line.cpp` adds
+  a nested-iframe removal check (`outer.remove()` marks the inner `iframe`
+  canvas lost).
+- `#1178` standardized WebIDL missing-argument sentences across DOM bindings;
+  `moveTo` and `lineTo` now emit Chromium 158's exact `"Illegal invocation"`
+  and `"Failed to execute '<name>' on '<interface_name>': 2 arguments required,
+  but only <n> present."` strings.
+
+#### Reconciled `e310ba64` acceptance
+
+Clean `origin/main` **`e310ba64`** (`build/1169/pm/litebird`) and reconciled
+source **`8d1083040`** (`build/litebird`) were built with relative dependency
+paths and verified against Chromium 158:
+
+- `check_1169.py`: ordinary **269 questions, 156 mended, 0 LOST, 0 wrong** (all
+  92 primitive controls unchanged); unchanged `1169-removed-frame.js` **17
+  questions, 7 mended, 0 LOST, 0 wrong** (all **17/17** now match Chromium 158
+  because `#1182` fixed the 2 detached-frame `measureText` controls on `main`
+  `e310ba64`); `1169-coordinate-lifetime.js` **113 questions, 89 mended, 0
+  LOST, 0 wrong**; `1169-retained-rect-control.js` **3 questions, unchanged, 0
+  LOST** (1 HTML baseline disagreement); all six historical maps unchanged (`0
+  mended, 0 LOST`); all seven PNGs **480000/480000 exact** (`1169-path-pixels`
+  **32000 mended, 0 LOST**).
+- Sequential normal gates: **1075 engine suites + 114 cross-origin checks**
+  (including `1169`, `1182` and `1178`), zero failures; HTML 1973/1973; JS
+  1154/1158 + 90/90; DOM 678/678 + 68/68; URL 1188/1188; XML 1718/1718; WPT
+  9570/9824 (254 listed, 0 unlisted); four 1500-tree parse5 lanes, 0 differ;
+  4000 XML differentials, 0 DIFFER, plus 3000 round trips; render-conformance
+  77/78 + 41/41 + 45016/45016 canvas checks.
+- Strict rendering `e310ba64` vs candidate: **78 + 41 pages, 0 differ, 0
+  errors (tolerance 0)**.
+- Post-push sanitizer & exclusive fuzz on **`8d1083040`** (after precompiling
+  `DomStyleBindings.o` alone with identical `ASAN_FLAGS`): canonical
+  `make -j2 asan-suite SUITE=tests/suites/1169-both-contexts-move-and-line.cpp`
+  passed, and sequential 7-lane sanitizer `fuzz` passed (400 parser, 400
+  pipeline, 1927+600 XML, 2400 media, 5009 colour, Brotli 53+49+6+2000, network
+  57+150 with **4/4 planted faults caught**, **0 findings**). Short CI run
+  `50215819322` passed on `8d1083040`.
+- Fresh isolated 17-rotation `cost_1169.py` on `e310ba64` (main / copy /
+  candidate medians, 35288 KiB RSS in all six cells, checksums 160000 / 16000):
+  - 160000 numeric pairs: `0.182250980 s` / `0.181953141 s` (`-0.163%`) /
+    `0.215338175 s` (`+18.155%`, ~0.207 us/pair).
+  - 16000 closed-rectangle strokes: `0.339700117 s` / `0.353696072 s`
+    (`+4.120%`) / `0.340845009 s` (`+0.337%`, ~0.072 us/stroke).
+
 ## Still open
 
 The canvas-interface parent remains open, including all other context/Path2D/

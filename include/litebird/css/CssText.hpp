@@ -176,8 +176,20 @@ inline bool css_is_custom_name(std::string_view name) {
     return name.size() >= 2 && name[0] == '-' && name[1] == '-';
 }
 
+// The first colon of a declaration that the backslash does not escape (CSS
+// Syntax 3 §4.3.8): in `color\: red` the colon is part of the name, so there is
+// no colon and no declaration. npos when there is none.
+inline std::size_t css_find_colon(std::string_view text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\') { ++i; continue; }
+        if (text[i] == ':') return i;
+    }
+    return std::string_view::npos;
+}
+
 // Whether a `(` at `open` has a `)` of its own, an escape keeping the next
-// character from being a bracket and a string keeping its own insides.
+// character from being a bracket, a string keeping its own insides, and a
+// comment holding neither.
 inline bool css_paren_closes(std::string_view text, std::size_t open) {
     int depth = 0;
     char quote = '\0';
@@ -188,6 +200,12 @@ inline bool css_paren_closes(std::string_view text, std::size_t open) {
             else if (c == quote) quote = '\0';
             continue;
         }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            ++i;
+            continue;
+        }
         if (c == '\'' || c == '"') { quote = c; continue; }
         if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
         if (c == '(') ++depth;
@@ -196,17 +214,59 @@ inline bool css_paren_closes(std::string_view text, std::size_t open) {
     return false;
 }
 
+// Whether a value is a `<declaration-value>` (CSS Syntax 3 §5.4.1): its
+// brackets pair, none closing before it opens, and no `;` stands at the top
+// level. CSS Variables 1 §3.1 asks for one before a `var()` can make the
+// declaration valid, so `color: var(--c); extra` and `color: var(--c) ]` are
+// refused, as Chromium 158 refuses them.
+inline bool css_is_declaration_value(std::string_view text) {
+    int paren = 0, square = 0, curly = 0;
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            ++i;
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
+        if (c == ';' && paren == 0 && square == 0 && curly == 0) return false;
+        if (c == '(') ++paren;
+        else if (c == ')') { if (--paren < 0) return false; }
+        else if (c == '[') ++square;
+        else if (c == ']') { if (--square < 0) return false; }
+        else if (c == '{') ++curly;
+        else if (c == '}') { if (--curly < 0) return false; }
+    }
+    return paren == 0 && square == 0 && curly == 0;
+}
+
 // Whether a value holds a `var()` function token anywhere -- an ident `var`,
 // its escapes decoded, whose `(` closes. A value that holds one is valid when
 // it is *parsed*, whatever property it is for: CSS Variables 1 §3.1 puts the
 // grammar after substitution, at computed-value time, so a declaration is not
-// refused for a value the substitution will replace. A quoted string is not a
-// token of the value's own (`content: "var(--x)"` holds no function), and a
-// `var(` whose `)` is escaped away (`var(--x\) extra`) is not a function the
-// value completes: Chromium 158 refuses that declaration.
+// refused for a value the substitution will replace. What is not such a token
+// is skipped the way the tokenizer skips it: a quoted string, a comment, a
+// `url()` (whose text is one url token, quoted or not, and never holds a
+// function), an escaped character, and a longer ident -- `-var(` and `--var(`
+// are idents of their own, not `var`. A `var(` whose `)` an escape takes away
+// (`var(--x\\) extra`) completes nothing either: Chromium 158 refuses it.
 inline bool css_holds_var_function(std::string_view text) {
     for (std::size_t i = 0; i < text.size();) {
         const char c = text[i];
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            i = i + 1 < text.size() ? i + 2 : text.size();
+            continue;
+        }
         if (c == '"' || c == '\'') {
             const char quote = c;
             ++i;
@@ -217,9 +277,10 @@ inline bool css_holds_var_function(std::string_view text) {
             ++i;
             continue;
         }
-        if (c == '\\' && i + 1 < text.size()) { i += 2; continue; }
         const auto first = static_cast<unsigned char>(c);
-        if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first >= 0x80)) {
+        const bool starts_ident = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') ||
+                                  first == '_' || first == '-' || first >= 0x80 || c == '\\';
+        if (!starts_ident) {
             ++i;
             continue;
         }
@@ -237,21 +298,27 @@ inline bool css_holds_var_function(std::string_view text) {
             }
             break;
         }
-        if (name == "var" && j < text.size() && text[j] == '(' && css_paren_closes(text, j)) return true;
+        if (j < text.size() && text[j] == '(') {
+            if (name == "var" && css_paren_closes(text, j)) return true;
+            // A function whose name is a dashed ident is a substitution of
+            // the page's own making: Chromium 158 keeps `color: --x(--c)` and
+            // refuses `color: -x(--c)`, and the difference is the second dash.
+            if (name.size() > 2 && name[0] == '-' && name[1] == '-' && css_paren_closes(text, j)) return true;
+            if (name == "url") {
+                // One url token, its text opaque: `url(var(--c))` is a bad-url
+                // token, not a function with a var() in it.
+                std::size_t k = j + 1;
+                while (k < text.size() && text[k] != ')') {
+                    if (text[k] == '\\' && k + 1 < text.size()) ++k;
+                    ++k;
+                }
+                i = k + 1;
+                continue;
+            }
+        }
         i = j > i ? j : i + 1;
     }
     return false;
-}
-
-// The first colon of a declaration that the backslash does not escape (CSS
-// Syntax 3 §4.3.8): in `color\: red` the colon is part of the name, so there is
-// no colon and no declaration. npos when there is none.
-inline std::size_t css_find_colon(std::string_view text) {
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        if (text[i] == '\\') { ++i; continue; }
-        if (text[i] == ':') return i;
-    }
-    return std::string_view::npos;
 }
 
 // `text` with every escape outside a quoted string decoded (§4.3.8): the

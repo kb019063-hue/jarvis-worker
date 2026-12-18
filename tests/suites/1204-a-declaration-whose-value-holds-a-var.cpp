@@ -118,6 +118,41 @@ TEST(a_declaration_whose_value_holds_a_var_is_valid_when_it_is_parsed) {
     assert(!set_keeps("color", "var(--x\\) extra"));
     assert(!supports_one("(color: var(--x\\) extra)"));
 
+    // 3a. What the value's tokens are decides it, the way the tokenizer
+    //     reads them: `--x(--c)` is a function of the page's own making and
+    //     Chromium 158 keeps the declaration; `-var(--c)` is one ident and is
+    //     refused; a `url()` is one token whose text is opaque, so
+    //     `url(var(--c))` holds no `var()` even though the letters are there;
+    //     and a comment's text is no token of the value's own.
+    assert(rule_keeps("color", "--x(--c)"));
+    assert(rule_value("color", "--x(--c)") == "--x(--c)");
+    assert(!rule_keeps("color", "-var(--c)"));
+    assert(!set_keeps("color", "-var(--c)"));
+    assert(!rule_keeps("color", "url(var(--c))"));
+    assert(!set_keeps("color", "url(var(--c))"));
+    assert(!rule_keeps("color", "url(http://example.com/var(--c))"));
+    assert(!rule_keeps("color", "12px /* var(--c) */"));
+    assert(!set_keeps("display", "bogus /* var(--d) */"));
+
+    // 3b. The value is still a `<declaration-value>`: no `;` at the top level,
+    //     no bracket closing before it opens.
+    // A rule's `;` ends the declaration, so the rule keeps `var(--c)` and
+    // reads it back; a `;` inside one value is the setter's and the query's
+    // to refuse.
+    assert(rule_keeps("color", "var(--c); extra"));
+    assert(rule_value("color", "var(--c); extra") == "var(--c)");
+    assert(!set_keeps("color", "var(--c); extra"));
+    assert(!supports_two("color", "var(--c); extra"));
+    assert(!rule_keeps("color", "var(--c) ]"));
+    assert(!set_keeps("color", "var(--c) ]"));
+
+    // 3c. A comment holds no bracket of a condition's own, and both references
+    //     answer these true.
+    assert(supports_one("(color: red) /* ( */"));
+    assert(supports_one("(color: red) /* ) */"));
+    assert(supports_one("(color: red) /* \" */"));
+    assert(supports_one("(color: red) and /* [ */ (display: block)"));
+
     // 4. The feature query agrees with both doors.
     assert(supports_two("color", "url(\"x\") var(--x)"));
     assert(supports_two("display", "var(--x) nonsense"));

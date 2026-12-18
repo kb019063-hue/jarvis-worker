@@ -616,7 +616,7 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
             return true;
         }
-        if (css_holds_var_function(value)) return true;
+        if (css_holds_var_function(value) && css_is_declaration_value(value)) return true;
         if (lower == "normal" || lower == "none") return true;
         bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
         std::size_t i = 0, count = 0;
@@ -658,8 +658,10 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     // CSS Variables 1 §3.1: a value that holds a `var()` function is valid
     // at parse time whatever the property's grammar says, so `display:
     // var(--x) nonsense` is kept by Chromium 158 -- the grammar is the one
-    // after substitution, at computed-value time.
-    if (css_holds_var_function(value)) return true;
+    // after substitution, at computed-value time. The whole value still has
+    // to be a `<declaration-value>`: `var(--c); extra` and `var(--c) ]` are
+    // refused by both references.
+    if (css_holds_var_function(value) && css_is_declaration_value(value)) return true;
     // `cursor` (CSS UI 4 §5.7): every entry but the last is an image, a
     // `url()` and an optional hot spot of two numbers, and the last is a
     // keyword of the table. The image's own text is not checked here.
@@ -813,6 +815,14 @@ bool supports_raw_balanced(std::string_view text) {
         if (quote) {
             if (c == '\\' && i + 1 < text.size()) ++i;
             else if (c == quote) quote = '\0';
+            continue;
+        }
+        // A comment holds no bracket of the condition's own: `(color: red)
+        // /* ( */` is a condition, and both references answer it true.
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            ++i;
             continue;
         }
         if (c == '\'' || c == '"') { quote = c; continue; }

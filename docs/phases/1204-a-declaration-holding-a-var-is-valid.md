@@ -75,3 +75,36 @@ tests/suites/1204-a-declaration-whose-value-holds-a-var.cpp   PASSED
   a custom property's declared value in a rule, escapes decoded where the
   browser keeps them, `!important` inside a `var()` fallback — are untouched
   and are named in the task.
+
+## What the watch's probe found, and what it mended (Virel, 09:44 UTC)
+
+Virel's `p1204` (230 lines over five doors, plus `getComputedStyle`) measured
+this head at `eac900d`: `main` 77 wrong, head 79 wrong, mended 36, **LOST 38** —
+all 38 in the first cut of the two new functions. Five causes, each one the
+tokenizer's, and each mended here:
+
+1. **A condition's comments hold no brackets** (8): `(color: red) /* ( */` is a
+   condition and both references answer it true. `supports_raw_balanced` now
+   skips `/* … */`, as `css_paren_closes` and the value scan already did.
+2. **`--var(` is not `var(`** (9): the scan started an ident at the first
+   letter, so `-var(--c)` and `--var(--c)` matched. An ident now starts at its
+   own first character (`-`, `--`, an escape or a letter), so `-var(--c)` is
+   refused as Chromium refuses it. A function whose name *is* a dashed ident
+   (`--x(--c)`, `--var(--c)`) is kept: Chromium 158 keeps those declarations
+   and refuses `-x(--c)`, and the second dash is the difference.
+3. **A `url()` is one token whose text is opaque** (14): `url(var(--c))` is a
+   bad-url token and `url(http://example.com/var(--c))` a url token; neither
+   holds a `var()`. The scan skips a `url(` token whole.
+4. **A comment holds no `var()`** (2): `12px /* var(--c) */` and
+   `bogus /* var(--d) */` are refused, as both references refuse them.
+5. **The value must still be a `<declaration-value>`** (5):
+   `css_is_declaration_value` refuses a top-level `;` and a bracket that closes
+   before it opens, so `var(--c); extra` (in the setter and in `CSS.supports`)
+   and `var(--c) ]` are refused. A rule's `;` ends the declaration, so the rule
+   keeps `var(--c)` there and reads it back — as both references do.
+
+Measured after the mends: Virel's cases answer as Chromium 158 answers them,
+except two the page records as this engine's older causes (an unterminated
+string at the end of a value, and a comment kept in a declared value), which
+`main` has too; and Junco's `near` is unchanged at **94 mended, 0 LOST**.
+`make -j2 test` 1,084 suites, the five declaration lanes exact.

@@ -28,7 +28,10 @@ reads **94 mended, 0 lost** where 951 readings were wrong on `main` `03dbc40f`.
 - **escapes are decoded in a declared value** (`color: v\61 r(--x)` reads back
   `var(--x)`) where Chromium keeps the text as written;
 - **`!important` inside a `var()` fallback is kept where the browser refuses
-  the declaration** (`color: var(--x, red!important)`).
+  the declaration** (`color: var(--x, red!important)`);
+- **a string left open at the end of a value** is refused here and kept by
+  Chromium 158 (`color: var(--x, "unterminated)` reads back as written), which
+  is the reader's EOF recovery rather than the feature query's grammar.
 
 ## Files
 

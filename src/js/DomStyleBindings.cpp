@@ -2616,7 +2616,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     // Chromium 158 keeps `color: url("x") var(--x)`, and a theme's token may
     // well stand beside a word of the property's own; the declared value is
     // the text as written, as it is for a bare `var()`.
-    if (css_holds_var_function(value)) {
+    if (css_holds_var_function(value) && css_is_declaration_value(value)) {
         out = value;
         return true;
     }

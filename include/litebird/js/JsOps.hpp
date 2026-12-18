@@ -69,6 +69,9 @@ void install_error_stack_accessor(JsIntrinsics& realm);
 [[noreturn]] void js_throw(JsValue value);
 [[noreturn]] void js_throw_error(JsErrorKind kind, const std::string& message);
 [[noreturn]] void js_throw_type_error(const std::string& message);
+/// A retained native operation can keep its error prototype as a traced JS
+/// capture without retaining/dereferencing its originating interpreter.
+[[noreturn]] void js_throw_type_error(const std::string& message, JsObject* prototype);
 [[noreturn]] void js_throw_range_error(const std::string& message);
 
 /// The value a `catch` clause should see for a C++ exception that escaped from
@@ -172,6 +175,9 @@ enum class JsPrimitiveHint { Default, Number, String };
 JsValue js_to_primitive(const JsValue& value, JsPrimitiveHint hint = JsPrimitiveHint::Default);
 /// ToNumber. Unlike JsValue::to_number(), undefined and unparsable strings are NaN.
 double js_to_number(const JsValue& value);
+/// Same ToNumber, selecting the prototype only for errors conversion itself
+/// creates. Authored getter/callback exceptions propagate unchanged.
+double js_to_number(const JsValue& value, JsObject* type_error_prototype);
 /// The primitive held by a wrapper object (`new String("a")`, `Object(5)`), or
 /// null when `value` is not one.
 const JsValue* js_wrapped_primitive(const JsValue& value);

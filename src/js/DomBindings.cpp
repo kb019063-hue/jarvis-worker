@@ -967,6 +967,7 @@ void shutdown_realm(JsIntrinsics& intrinsics) {
         t_last_realm_id = 0;
     }
     realm->alive = false;
+    if (realm->document) discard_canvas_document(*realm->document);
     // Everything the realm held is let go. The objects themselves are freed
     // by the next collection.
     auto parts = std::move(realm->parts);
@@ -1181,7 +1182,26 @@ void hook_character_data_changed(Node& node, const std::string& old_value) {
     note_character_data_changed(node, old_value);
 }
 
+void discard_disconnected_frame_documents(Element& root) {
+    if (!is_html_element(root, "iframe")) return;
+    std::vector<std::shared_ptr<Document>> work;
+    if (auto doc = root.content_document()) work.push_back(std::move(doc));
+    while (!work.empty()) {
+        std::shared_ptr<Document> doc = std::move(work.back());
+        work.pop_back();
+        discard_canvas_document(*doc);
+        for_each_descendant(*doc, [&](Node& node) {
+            if (is_html_element(node, "iframe")) {
+                if (auto sub = static_cast<Element&>(node).content_document())
+                    work.push_back(std::move(sub));
+            }
+            return true;
+        });
+    }
+}
+
 void hook_connected(Element& element, bool connected) {
+    if (!connected) discard_disconnected_frame_documents(element);
     note_connected(element, connected);
 }
 

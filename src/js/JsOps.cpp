@@ -225,6 +225,12 @@ void js_throw_type_error(const std::string& message) {
     js_throw_error(JsErrorKind::TypeError, message);
 }
 
+void js_throw_type_error(const std::string& message, JsObject* prototype) {
+    JsValue error = js_make_error(JsErrorKind::TypeError, message);
+    if (prototype) error.property_cell()->prototype = prototype;
+    js_throw(std::move(error));
+}
+
 void js_throw_range_error(const std::string& message) {
     js_throw_error(JsErrorKind::RangeError, message);
 }
@@ -580,20 +586,20 @@ JsValue js_to_object(const JsValue& value) {
     return JsValue::make_object(cell);
 }
 
-JsValue js_to_primitive(const JsValue& value, JsPrimitiveHint hint) {
+static JsValue to_primitive(const JsValue& value, JsPrimitiveHint hint, JsObject* error_prototype) {
     if (!value.is_object_like()) return value;
 
     // An object can take over its own conversion with Symbol.toPrimitive.
     JsValue exotic = value.get_property("@@toPrimitive");
     // GetMethod permits ordinary fallback only when the hook is nullish.
     if (!exotic.is_nullish() && !exotic.is_function()) {
-        js_throw_type_error("Symbol.toPrimitive is not callable");
+        js_throw_type_error("Symbol.toPrimitive is not callable", error_prototype);
     }
     if (exotic.is_function()) {
         const char* hint_name = hint == JsPrimitiveHint::String ? "string"
                               : hint == JsPrimitiveHint::Number ? "number" : "default";
         JsValue result = exotic.call_with_this(value, {JsValue::make_string(hint_name)});
-        if (result.is_object_like()) js_throw_type_error("Cannot convert object to primitive value");
+        if (result.is_object_like()) js_throw_type_error("Cannot convert object to primitive value", error_prototype);
         return result;
     }
 
@@ -605,18 +611,26 @@ JsValue js_to_primitive(const JsValue& value, JsPrimitiveHint hint) {
         JsValue result = method.call_with_this(value, {});
         if (!result.is_object_like()) return result;
     }
-    js_throw_type_error("Cannot convert object to primitive value");
+    js_throw_type_error("Cannot convert object to primitive value", error_prototype);
+}
+
+JsValue js_to_primitive(const JsValue& value, JsPrimitiveHint hint) {
+    return to_primitive(value, hint, nullptr);
 }
 
 double js_to_number(const JsValue& value) {
+    return js_to_number(value, nullptr);
+}
+
+double js_to_number(const JsValue& value, JsObject* error_prototype) {
     switch (value.type) {
         case JsType::Undefined: return std::numeric_limits<double>::quiet_NaN();
         case JsType::Null: return 0.0;
         case JsType::Boolean: return value.bool_val ? 1.0 : 0.0;
         case JsType::Number: return value.number_val;
         case JsType::String: return js_string_to_number(value.string_val.view());
-        case JsType::Symbol: js_throw_type_error("Cannot convert a Symbol value to a number");
-        default: return js_to_number(js_to_primitive(value, JsPrimitiveHint::Number));
+        case JsType::Symbol: js_throw_type_error("Cannot convert a Symbol value to a number", error_prototype);
+        default: return js_to_number(to_primitive(value, JsPrimitiveHint::Number, error_prototype), error_prototype);
     }
 }
 

@@ -1,4 +1,4 @@
-# Finding 1194: the frame keeps what the name verified
+# Finding 1206: the frame keeps what the name verified
 
 ## The mechanism
 

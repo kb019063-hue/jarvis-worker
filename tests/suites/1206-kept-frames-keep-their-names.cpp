@@ -1,4 +1,4 @@
-// Phase 1194, finding 1194: a pooled call frame keeps its binding names between
+// Phase 1206, finding 1206: a pooled call frame keeps its binding names between
 // calls of the same function — the next call overwrites the slots in place
 // through a FrameBinder that re-checks every name — and the thread's stack
 // floor is computed once, not per expression. Every way a frame can differ

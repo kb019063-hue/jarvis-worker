@@ -1,4 +1,4 @@
-# Phase 1194: kept call frames keep their names
+# Phase 1206: kept call frames keep their names
 
 ## What was wrong
 
@@ -64,7 +64,7 @@ its own entry.
 ## Verification
 
 Baseline: the engine built from `03dbc40f` (then `main`, before this branch's
-source change), kept at `/tmp/litebird-1194-base`. Node `v22.22.3`. All runs
+source change), kept at `/tmp/litebird-1206-base`. Node `v22.22.3`. All runs
 on this 2-vCPU host; the row's standing note is that every number here moves
 ±20% run to run.
 
@@ -90,7 +90,7 @@ on this 2-vCPU host; the row's standing note is that every number here moves
   `make js-conformance` `1154/1158`; `make dom-conformance` `678/678`;
   `make url-conformance` `1188/1188`. (`make xml-conformance` needs the W3C
   zip from `www.w3.org`, which this sandbox cannot fetch; CI runs it.)
-- **Suite and its mutations** (`tests/suites/1194-kept-frames-keep-their-names.cpp`,
+- **Suite and its mutations** (`tests/suites/1206-kept-frames-keep-their-names.cpp`,
   `kept_frames_keep_their_names_and_stack_bounds`): the suite covers
   sequential same-function reuse at 0–5 arguments, sloppy and strict `this`
   interleaved 400 calls deep, duplicate sloppy parameters, a parameter named
@@ -122,11 +122,11 @@ on this 2-vCPU host; the row's standing note is that every number here moves
 
 ## Suite
 
-`tests/suites/1194-kept-frames-keep-their-names.cpp`
+`tests/suites/1206-kept-frames-keep-their-names.cpp`
 (`kept_frames_keep_their_names_and_stack_bounds`), 20 sections as listed
 above; green with this source, and every mutation result above was taken
 with the suite as it stands. ASan+UBSan on the suite:
-`make -j1 asan-suite SUITE=tests/suites/1194-kept-frames-keep-their-names.cpp`
+`make -j1 asan-suite SUITE=tests/suites/1206-kept-frames-keep-their-names.cpp`
 passed cleanly (`ASAN-SUITE-OK`), and `build-asan` was removed afterwards.
 
 ## Still open (row 110)

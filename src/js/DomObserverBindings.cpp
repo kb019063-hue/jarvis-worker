@@ -223,7 +223,7 @@ void queue_record(Realm& realm, Node& target, const RecordData& data) {
 }
 
 JsValue construct_observer(Realm& realm, const InterfaceDef&, Args args, const JsValue* derived) {
-    require_args(args, 1, "MutationObserver constructor");
+    require_args(args, 1, "MutationObserver");
     if (!args[0].is_function()) {
         js_throw_type_error("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.");
     }

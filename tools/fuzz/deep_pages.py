@@ -821,7 +821,7 @@ def main() -> int:
     parser.add_argument("--no-layout-check", action="store_true",
                         help="do not require the innermost text to be laid out and painted "
                              "(a sanitizer build or a small stack stops layout earlier)")
-    parser.add_argument("--timeout", type=float, default=60.0, help="seconds per run (default 60)")
+    parser.add_argument("--timeout", type=float, default=90.0, help="seconds per run (default 90)")
     parser.add_argument("--memory-mb", type=int, default=2048, help="resident memory at which a run is ended (default 2048)")
     parser.add_argument("--output-mb", type=int, default=4096, help="output at which a run is ended (default 4096)")
     parser.add_argument("--jobs", type=int, default=max(1, min(4, (os.cpu_count() or 1))), help="runs at a time")

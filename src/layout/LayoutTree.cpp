@@ -80,6 +80,31 @@ thread_local CounterContext* t_counter_ctx = nullptr;
 // fallback of a slot). Consumed on entry to build_boxes.
 thread_local const ComputedStyle* t_flat_parent_style = nullptr;
 
+// The document's request context for the layout tree build in progress
+// (Phase 1106). `DocumentStyles::request_context` finds the first `<base href>`
+// by walking every node of the document, so asking it once for every box with
+// a background picture pays for the document's size once a box: 8,000
+// paragraphs took 2,270ms more than `main`, where 4,000 took 580ms more. A
+// generated box's picture is decoded for the box alone, so nothing keeps the
+// context between two boxes; it reads the document's from here instead. A
+// document does not change while its layout tree is built. An element's own
+// picture is untouched: it asks for itself, as `main` does.
+struct BuildRequestContext {
+    std::weak_ptr<Document> document;
+    ResourceRequestContext ctx;
+};
+thread_local BuildRequestContext t_build_request_context;
+
+// A build starts with no context and leaves none behind, so that a later
+// build (after a `<base href>` changed, or of another document) never reads
+// what a build before it asked for. A nested build, an iframe's document,
+// starts afresh the same way; the build around it asks again if it still
+// needs the context.
+struct BuildRequestContextGuard {
+    BuildRequestContextGuard() { t_build_request_context = BuildRequestContext{}; }
+    ~BuildRequestContextGuard() { t_build_request_context = BuildRequestContext{}; }
+};
+
 namespace CounterUtil {
     // Helper to normalize name for lookup
 }
@@ -556,33 +581,54 @@ std::shared_ptr<LayoutBox> blockified_generated_box(const std::shared_ptr<Layout
                                                     ComputedStylePool& pool) {
     ComputedStyle item_style = *run->style;
     item_style.display = Display::Block;
-    SharedComputedStyle interned = pool.intern(std::move(item_style));
+    // The item's style is a new one (`display: block`), so the generated box's
+    // own `url()` background images, which the run's style carries, are
+    // carried over to it (Phase 1106).
+    SharedComputedStyle interned =
+        std::get_deleter<GeneratedBackgroundDeleter>(run->style)
+            ? pool.intern_generated(std::move(item_style), generated_background_images(run->style))
+            : pool.intern(std::move(item_style));
     auto item = LayoutBox::create_block(nullptr, interned);
     item->append_child(LayoutBox::create_text(nullptr, run->text,
                                               pool.inherited_only(interned, Display::Inline)));
     return item;
 }
 
-// CSS Flexbox 1 §4: each in-flow child of a flex container becomes a flex
-// item, and each contiguous sequence of child text runs is wrapped in an
-// anonymous block container flex item. Without the wrapper a text run was an
-// item of its own, laid out as a bare text box: its height was the font's
-// 1.25em whatever `line-height` said (Chromium 158 gives `display: flex;
-// line-height: 40px` with `content: 'x'` a 40px box in a 60px cell, where
-// the bare run made it 20px), and it had no line box for an ancestor
-// inline-block to take its baseline from (CSS 2.1 §10.8.1: 24.46px for a
-// line where the browser has 20px). The wrapper is a block container, so the
-// run is laid out as the line boxes it is. An inline element child is left
-// as the item it was; only text runs are wrapped here. A generated inline box
-// is not a text run of its element: it is an item, blockified by the function
+// CSS Flexbox 1 §4 and CSS Grid 1 §4: each in-flow child of a flex or grid
+// container becomes a flex or grid item, and each contiguous sequence of
+// child text runs is wrapped in an anonymous block container item. Without the
+// wrapper a text run was an item of its own, laid out as a bare text box: its
+// height was the font's 1.25em whatever `line-height` said (Chromium 158
+// gives `display: flex; line-height: 40px` with `content: 'x'` a 40px box in
+// a 60px cell, where the bare run made it 20px), and it had no line box for
+// an ancestor inline-block to take its baseline from (CSS 2.1 §10.8.1:
+// 24.46px for a line where the browser has 20px). The wrapper is a block
+// container, so the run is laid out as the line boxes it is, at the
+// container's used `line-height`. An inline element child is left as the item
+// it was; only text runs are wrapped here. A generated inline box is not a
+// text run of its element: it is an item, blockified by `blockified_generated_box`
 // above.
-void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
-    if (!box || box->box_type != BoxType::FlexNode || box->children.empty()) return;
+//
+// Phase 1157 (CSS Flexbox 1 §4, CSS Grid 1 §4): a contiguous run of a flex
+// or grid container's own text that holds only white space is not rendered
+// (as if `display: none`), whatever `white-space` says. `build_layout_tree`
+// keeps whitespace-only text nodes when `white-space` preserves spaces or
+// newlines (`pre`, `pre-wrap`, `pre-line`, `break-spaces`), so before this
+// check every preserved whitespace node became an anonymous item with a
+// line box of its own. A whitespace-only node that immediately follows a
+// kept text run (even with an out-of-flow box or collapsed DOM comment
+// between them) stays part of the text sequence, matching Chromium 158; every
+// other whitespace-only node — alone, leading, trailing after an in-flow
+// child, or between non-text items — is dropped.
+void normalize_flex_or_grid_children(const std::shared_ptr<LayoutBox>& box,
+                                     ComputedStylePool& pool) {
+    if (!box || box->children.empty()) return;
 
     std::vector<std::shared_ptr<LayoutBox>> normalized;
     normalized.reserve(box->children.size());
     std::shared_ptr<LayoutBox> current_anon = nullptr;
     SharedComputedStyle anon_style;
+    bool preceded_by_kept_text = false;
     bool changed = false;
 
     for (const auto& ch : box->children) {
@@ -590,6 +636,9 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
                              !ch->style->is_out_of_flow();
         if (!is_text) {
             current_anon = nullptr;
+            if (!ch || !ch->style || !ch->style->is_out_of_flow()) {
+                preceded_by_kept_text = false;
+            }
             normalized.push_back(ch);
             continue;
         }
@@ -597,7 +646,12 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
             // A generated inline box: an item of its own, not a run of its
             // element's text.
             current_anon = nullptr;
+            preceded_by_kept_text = false;
             normalized.push_back(blockified_generated_box(ch, pool));
+            changed = true;
+            continue;
+        }
+        if (!preceded_by_kept_text && is_all_whitespace(ch->text)) {
             changed = true;
             continue;
         }
@@ -607,6 +661,7 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
             normalized.push_back(current_anon);
         }
         current_anon->append_child(ch);
+        preceded_by_kept_text = true;
         changed = true;
     }
 
@@ -617,31 +672,17 @@ void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStyl
     }
 }
 
-// CSS Grid 1 §4: each in-flow child of a grid container becomes a grid item,
-// and the display type of a grid item is blockified (CSS Display 3 §2.7), as
-// it is in a flex container. An inline generated box was laid out as the bare
-// text run it is in the tree, an item of its own that took none of the box's
-// own style: `display: inline; content: "X"; line-height: 40px` was a 20px
-// item in a grid host whose `line-height` is 20px, where Chromium 158 gives
-// the host 99px: a 40px item, a 20px one, a 13px one and a 20px one under
-// its padding and border. The engine already answers `block` for the
-// computed `display` of such a box; this lays it out as one.
-void normalize_grid_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
-    if (!box || box->box_type != BoxType::GridNode || box->children.empty()) return;
+void normalize_flex_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
+    if (!box || box->box_type != BoxType::FlexNode) return;
+    normalize_flex_or_grid_children(box, pool);
+}
 
-    bool changed = false;
-    for (auto& ch : box->children) {
-        if (!ch || !ch->style || ch->node || ch->box_type != BoxType::TextNode) continue;
-        if (ch->style->is_out_of_flow() || !ch->style->is_inline()) continue;
-        // A generated inline box: an item of its own, with its own style.
-        ch = blockified_generated_box(ch, pool);
-        ch->parent = box;
-        changed = true;
-    }
-    if (!changed) return;
-    for (auto& ch : box->children) {
-        ch->parent = box;
-    }
+// CSS Grid 1 §4: same anonymous-item wrapping and whitespace-item suppression
+// as flex containers (shared in `normalize_flex_or_grid_children`), plus
+// blockification of generated inline boxes (`blockified_generated_box`).
+void normalize_grid_children(const std::shared_ptr<LayoutBox>& box, ComputedStylePool& pool) {
+    if (!box || box->box_type != BoxType::GridNode) return;
+    normalize_flex_or_grid_children(box, pool);
 }
 
 // CSS 2.1 §17.2.1. Ordinary children of a CSS table still need to enter
@@ -910,15 +951,14 @@ void split_inline_box_around_blocks(
 
 } // namespace
 
-/// The element's decoded `url()` background images, for the style it was
-/// resolved with (Phase 662; one entry per layer since Phase 808). A data URI
-/// is its own bytes; anything else is resolved against the document and shares
-/// the document's image cache with `<img>` of the same URL — one download, one
-/// decode. The answers land in the element's Rare slot, one per style layer in
-/// the style's order (`nullptr` where a layer names no `url()`), which the
-/// painter reads through the box's node.
-std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const Element& element,
-                                                                          const ComputedStyle& style) {
+/// The decoded `url()` background images of a style (Phase 662; one entry per
+/// layer since Phase 808). A data URI is its own bytes; anything else is
+/// resolved against the document and shares the document's image cache with
+/// `<img>` of the same URL — one download, one decode. One entry per style
+/// layer in the style's order, `nullptr` where a layer names no `url()`.
+std::vector<std::shared_ptr<ImageData>> decode_background_images(const Element& element,
+                                                                 const ComputedStyle& style,
+                                                                 bool generated_box) {
     std::vector<std::shared_ptr<ImageData>> images(style.background_layers.size(), nullptr);
     if (!style.has_background_image) return images;
     bool any = false;
@@ -955,7 +995,22 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
         for (char& ch : co) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
         if (co == "use-credentials") creds = true;
     }
-    ctx = DocumentStyles::request_context(*doc, mode, creds);
+    if (generated_box) {
+        // The context of the build in progress, asked for once a build. The
+        // mode and the credentials are all that `request_context` takes from
+        // its parameters; the rest it reads from the document, which is the
+        // one this build is laying out.
+        if (t_build_request_context.document.expired() ||
+            t_build_request_context.document.lock() != doc) {
+            t_build_request_context.document = doc;
+            t_build_request_context.ctx = DocumentStyles::request_context(*doc, mode, creds);
+        }
+        ctx = t_build_request_context.ctx;
+        ctx.mode = mode;
+        ctx.include_credentials = creds;
+    } else {
+        ctx = DocumentStyles::request_context(*doc, mode, creds);
+    }
     for (std::size_t i = 0; i < images.size(); ++i) {
         const std::string& url_spec = style.background_layers[i].url;
         if (url_spec.empty()) continue;
@@ -992,6 +1047,15 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
         }
         images[i] = image;
     }
+    return images;
+}
+
+/// The element's own decoded `url()` background images, for the style it was
+/// resolved with: decoded as above and kept in the element's Rare slot, which
+/// the painter reads through the box's node.
+std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const Element& element,
+                                                                          const ComputedStyle& style) {
+    std::vector<std::shared_ptr<ImageData>> images = decode_background_images(element, style, false);
     element.set_background_images(std::move(images));
     return element.background_images();
 }
@@ -1003,6 +1067,10 @@ std::shared_ptr<ImageData> load_image_for_element(const Element& element) {
 std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& element,
                                                                 std::shared_ptr<AnimatedImage>* out_animation) {
     if (out_animation) *out_animation = nullptr;
+    std::shared_ptr<Document> doc = element.owner_document();
+    // HTML §4.8.4.3.7: an image whose owner document has no browsing context
+    // (createHTMLDocument, DOMParser, createDocument, template_document) never loads.
+    if (doc && doc->is_windowless()) return nullptr;
     const std::string src(trim_ascii_sv(element.get_attribute("src")));
     if (src.empty()) return nullptr;
 
@@ -1015,7 +1083,7 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
         // immutable, so the animation can be shared like a fetched one, and
         // a rebuild must find the same AnimatedImage: a fresh decode would
         // restart the clock on every rebuild.
-        if (std::shared_ptr<Document> doc = element.owner_document()) {
+        if (doc) {
             if (out_animation) {
                 bool animation_cached = false;
                 *out_animation = doc->find_cached_animation(src, animation_cached);
@@ -1031,7 +1099,6 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
         return ImageDecoder::decode_bytes(data, body.size(), mime.essence());
     }
 
-    std::shared_ptr<Document> doc = element.owner_document();
     ResourceRequestContext ctx;
     if (doc) {
         RequestMode mode = RequestMode::NoCors;
@@ -1331,6 +1398,20 @@ void LayoutTree::build_boxes(
                     final_content = pseudo.content;
                 }
                 const bool has_text = !final_content.empty();
+                // A generated box's own `url()` background images (Phase 1106):
+                // decoded here, as the element's are above, and carried by the
+                // box's style, since a generated box has no node for the
+                // painter to read its element's images through. A style that
+                // names no `url()` is the pool's shared one, as before.
+                auto own_style = [&](ComputedStyle box_style) -> SharedComputedStyle {
+                    bool any_url = false;
+                    for (const BackgroundImageLayer& layer : box_style.background_layers) {
+                        if (!layer.url.empty()) any_url = true;
+                    }
+                    if (!box_style.has_background_image || !any_url) return pool.intern(std::move(box_style));
+                    return pool.intern_generated(std::move(box_style),
+                                                 decode_background_images(*element, box_style, true));
+                };
                 if (pseudo.is_inline()) {
                     if (!has_text) {
                         // An inline box with no text in it is not generated.
@@ -1350,14 +1431,20 @@ void LayoutTree::build_boxes(
                         }
                         ComputedStyle item_style = pseudo;
                         item_style.display = Display::Block;
-                        return LayoutBox::create_block(nullptr, pool.intern(std::move(item_style)));
+                        return LayoutBox::create_block(nullptr, own_style(std::move(item_style)));
                     }
-                    SharedComputedStyle run_style = pool.intern(pseudo);
+                    // In a flex or grid container the run becomes an item of
+                    // its own (`blockified_generated_box`), which paints the
+                    // box's background; in any other host it is a run of the
+                    // host's line, and the painter tiles its picture behind
+                    // the run's fragments. Either way its style carries the
+                    // images.
+                    SharedComputedStyle run_style = own_style(pseudo);
                     return LayoutBox::create_text(nullptr, collapse_whitespace(final_content),
                                                   std::move(run_style));
                 }
                 if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;
-                SharedComputedStyle box_style = pool.intern(pseudo);
+                SharedComputedStyle box_style = own_style(pseudo);
                 std::shared_ptr<LayoutBox> own;
                 if (pseudo.is_table()) own = LayoutBox::create_table(nullptr, box_style);
                 else if (pseudo.is_table_row()) own = LayoutBox::create_table_row(nullptr, box_style);
@@ -1477,6 +1564,7 @@ std::shared_ptr<LayoutBox> LayoutTree::build_box(
     CounterContext counter_ctx;
     CounterContext* prev = t_counter_ctx;
     if (!prev) t_counter_ctx = &counter_ctx;
+    BuildRequestContextGuard build_request_context;
     build_boxes(node, resolver, parent_style, pool, depth, boxes, split_inline_blocks);
     if (!prev) t_counter_ctx = nullptr;
     if (boxes.empty()) return nullptr;
@@ -1536,6 +1624,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
     // CSS counters (Phase 379): fresh scope per layout.
     CounterContext counter_ctx;
     t_counter_ctx = &counter_ctx;
+    // The document's request context, for the generated boxes of this build.
+    BuildRequestContextGuard build_request_context;
     // The tree normally starts at body, but a display:none HTML ancestor hides
     // that whole tree, including both candidates for canvas propagation.
     if (!html_style || !html_style->is_none()) {
@@ -1683,11 +1773,27 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
 
         if (box->box_type != BoxType::InlineNode && box->node && box->node->is_element()) {
             Element* el = box->node->as_element();
-            if (!el->has_layout_box()) {
-                el->set_layout_box(box->dimensions.border_box(), box->dimensions.border, box->dimensions.padding);
-            } else {
-                el->union_layout_box(box->dimensions.border_box());
+            BoxDimensions geometry = box->dimensions;
+            // On a collapsed-table perimeter the painter stores a whole
+            // border so it can paint both halves, but a cell's CSSOM border
+            // box reaches only to the grid line. Use its half-edge geometry
+            // for DOM measurements; leave the painter's dimensions alone.
+            if (box->box_type == BoxType::TableCellNode && box->border_override && box->border_scale == 0.5f) {
+                const auto& b = *box->border_override;
+                geometry.border = EdgeSizes(b.top * 0.5f, b.right * 0.5f,
+                                            b.bottom * 0.5f, b.left * 0.5f);
             }
+            if (!el->has_layout_box()) {
+                el->set_layout_box(geometry.border_box(), geometry.border, geometry.padding);
+            } else {
+                el->union_layout_box(geometry.border_box());
+            }
+            // A MouseEvent's layerX is measured from its target's layer, which
+            // is this box when it is positioned or transformed (Phase 1074).
+            const bool transformed = box->style && box->style->has_transform;
+            const bool is_layer = box->style && (box->style->is_positioned() || transformed);
+            el->set_layout_layer(is_layer, transformed ? box->style->transform_matrix.e : 0.0f,
+                                 transformed ? box->style->transform_matrix.f : 0.0f);
         }
 
         // Synchronize inline elements (`<span>`, `<a>`, `<b>`, ...) and inline images from IFC fragments.
@@ -1700,6 +1806,14 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                     }
                     std::shared_ptr<LayoutBox> cur = frag.box;
                     int hops = 0;
+                    // How far the inline boxes already passed on the way up,
+                    // which are this one's descendants, moved the fragment:
+                    // a box is painted at the place the line gave it plus its
+                    // own relative offset and the offsets of the boxes around
+                    // it, and the fragment carries the sum of all of them
+                    // (finding 1175).
+                    float descendant_shift_x = 0.0f;
+                    float descendant_shift_y = 0.0f;
                     while (cur && cur.get() != box && hops < 256) {
                         if (cur->box_type == BoxType::InlineNode) {
                             if (cur->node && cur->node->is_element()) {
@@ -1725,6 +1839,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                                          is.border_width.right > 0.0f ||
                                                          is.border_width.bottom > 0.0f));
                                 Rect border_rect = frag.rect;
+                                border_rect.x -= descendant_shift_x;
+                                border_rect.y -= descendant_shift_y;
                                 if (!spacer_painted) {
                                     border_rect.x -= is.border_width.left + is.padding.left;
                                     border_rect.y -= is.border_width.top + is.padding.top;
@@ -1734,6 +1850,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                                           is.padding.top + is.padding.bottom;
                                 }
                                 cur->node->as_element()->union_layout_box(border_rect);
+                                descendant_shift_x += cur->relative_offset_x;
+                                descendant_shift_y += cur->relative_offset_y;
                             }
                         }
                         cur = cur->parent.lock();

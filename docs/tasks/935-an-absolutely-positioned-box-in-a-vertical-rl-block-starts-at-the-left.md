@@ -47,3 +47,8 @@ groups with the physical ones and which Phase 994 did not change.
 box whose physical `left` now reads the used length. They need the same used
 value mapped back through the box's writing mode, which is a separate place from
 the physical four.
+
+**Done in Phase 1099:** the four logical names and their shorthands now
+answer the same resolved sides in the element's writing mode and direction.
+The phase write-up records remaining physical-layout limitations and the
+Chromium comparisons.

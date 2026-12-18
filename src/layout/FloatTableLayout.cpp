@@ -1,5 +1,6 @@
 #include "litebird/layout/LayoutBox.hpp"
 #include "litebird/common/StackLimit.hpp"
+#include "litebird/dom/TableLegacyHints.hpp"
 #include "litebird/render/FontRenderer.hpp"
 
 #include <algorithm>
@@ -13,28 +14,58 @@ namespace litebird {
 
 namespace {
 
-float char_width(const ComputedStyle& style) {
-    return style.font_size * 0.55f;
-}
-
-/// Longest unbreakable word in a text box, in pixels.
+/// Longest unbreakable word in a text box, in pixels. Use the same font and
+/// shaping options as max_content_width: bytes are not glyphs, and even ASCII
+/// glyphs in the same face need not have the same advance.
 float longest_word_width(const std::string& text, const ComputedStyle& style) {
     float widest = 0.0f;
-    std::string current;
-    for (char c : text) {
+    uint32_t active_strong_script = 0u;
+    FontRenderer& font = FontRenderer::instance();
+    auto measure_word = [&](std::string_view word) {
+        if (word.empty()) return;
+        const auto [first_s, last_s] = FontRenderer::strong_script_endpoints(word);
+        const uint32_t ctx = active_strong_script != 0u
+            ? active_strong_script
+            : (first_s != 0u ? 0u : FontRenderer::kDfltScriptTag);
+        widest = std::max(widest, font.measure_text(
+            word, style.font_size, style.font_weight, style.font_family,
+            style.font_style != FontStyle::Normal, style.kerning_enabled(), 5,
+            true, false, style.ligature_flags(), ctx));
+        if (last_s != 0u) active_strong_script = last_s;
+    };
+    std::size_t start = 0;
+    const bool wraps = style.white_space != WhiteSpace::Nowrap && style.white_space != WhiteSpace::Pre;
+    const bool break_all = wraps && (style.word_break_all || style.overflow_wrap_anywhere);
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
         if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-            widest = std::max(widest, static_cast<float>(current.size()) * char_width(style));
-            current.clear();
-        } else {
-            current.push_back(c);
+            measure_word(std::string_view(text).substr(start, i - start));
+            start = i + 1;
+        } else if (break_all && i > start && (c & 0xc0u) != 0x80u) {
+            // A UTF-8 code point boundary, not a byte boundary. Grapheme
+            // clusters and full Unicode line breaking are still unimplemented.
+            measure_word(std::string_view(text).substr(start, i - start));
+            start = i;
+        } else if (!break_all && wraps && c == '-' && i > start && i + 1 < text.size() &&
+                   std::isalnum(static_cast<unsigned char>(text[i - 1])) &&
+                   std::isalnum(static_cast<unsigned char>(text[i + 1]))) {
+            // The hyphen is retained at the end of the preceding fragment.
+            measure_word(std::string_view(text).substr(start, i + 1 - start));
+            start = i + 1;
         }
     }
-    widest = std::max(widest, static_cast<float>(current.size()) * char_width(style));
+    measure_word(std::string_view(text).substr(start));
     return widest;
 }
 
 float scaled_border(float value, float scale) {
-    return (scale == 1.0f) ? value : std::ceil(value * scale);
+    return value * scale;
+}
+
+// At the default CSS pixel scale Chromium resolves a positive border width
+// to whole pixels, with a minimum of one, before collapsing and halving it.
+float collapsed_border_width(float value) {
+    return value > 0.0f ? std::max(1.0f, std::floor(value)) : 0.0f;
 }
 
 /// A width the intrinsic sizes can read as a length. A percentage is not one:
@@ -113,7 +144,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                           const std::vector<std::shared_ptr<LayoutBox>>& row_boxes,
                                           const std::vector<RowGroupSpan>& row_groups,
                                           std::size_t row_count,
-                                          std::size_t column_count) {
+                                          std::size_t column_count,
+                                          std::size_t cell_column_count) {
     const std::size_t n = placed.size();
     const bool rtl = table_style.direction == Direction::Rtl;
     auto style_priority = [](BorderStyle style) {
@@ -144,6 +176,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
         // border before width, style, or origin can decide between the rest.
         if (style == BorderStyle::Hidden && current_style != BorderStyle::Hidden) return true;
         if (style != BorderStyle::Hidden && current_style == BorderStyle::Hidden) return false;
+        width = collapsed_border_width(width);
+        current_width = collapsed_border_width(current_width);
         if (width != current_width) return width > current_width;
         if (style_priority(style) != style_priority(current_style)) {
             return style_priority(style) > style_priority(current_style);
@@ -159,7 +193,9 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
     used_colors.reserve(n);
     used_styles.reserve(n);
     for (const auto& entry : placed) {
-        used.push_back(entry.box->style->border_width);
+        const auto& border = entry.box->style->border_width;
+        used.emplace_back(collapsed_border_width(border.top), collapsed_border_width(border.right),
+                          collapsed_border_width(border.bottom), collapsed_border_width(border.left));
         used_colors.push_back(EdgeColors(entry.box->style->border_color));
         used_styles.push_back(entry.box->style->border_style);
     }
@@ -172,7 +208,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                   : used[index].left;
         BorderStyle& edge_style = style_ref(used_styles[index], side);
         if (candidate_wins(width, style, 2, edge, edge_style, 2)) {
-            edge = width;
+            edge = collapsed_border_width(width);
             edge_style = style;
             Color& colored = (side == 0) ? used_colors[index].top
                            : (side == 1) ? used_colors[index].right
@@ -330,7 +366,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
     EdgeSizes outer_widths{};
     std::array<bool, 4> outer_edges_resolved{};
     for (int side = 0; side < 4; ++side) {
-        const std::size_t segment_count = (side == 0 || side == 2) ? column_count : row_count;
+        const std::size_t segment_count =
+            (side == 0 || side == 2) ? cell_column_count : row_count;
         if (segment_count == 0) continue;
         bool fully_covered = true;
         for (std::size_t segment = 0; segment < segment_count; ++segment) {
@@ -371,7 +408,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                     winning_origin = 2;
                 }
             }
-            max_width = std::max(max_width, winner);
+            max_width = std::max(max_width, collapsed_border_width(winner));
             for (const auto& [i, member_side] : members) {
                 relax(i, member_side, winner, winner_color, winning_style);
             }
@@ -392,6 +429,11 @@ bool LayoutBox::establishes_bfc() const {
     if (!parent.lock()) return true;  // the root
     const ComputedStyle& s = *style;
     if (s.is_floated()) return true;
+    // An out-of-flow box is one whatever its computed `float`, which CSS 2.1
+    // §9.7 makes `none`: it establishes a block formatting context as a float
+    // does, so it holds the floats inside it. Only a box that was floated and
+    // positioned had one before, through its float; the check was missing.
+    if (s.is_out_of_flow()) return true;
     if (s.overflow != Overflow::Visible) return true;
     if (s.is_flex() || s.is_grid()) return true;
     if (s.is_table() || s.is_table_cell() || s.is_inline_block()) return true;
@@ -419,7 +461,7 @@ static bool items_in_column(const LayoutBox& box) {
     return s.flex_direction != FlexDirection::Row && s.flex_direction != FlexDirection::RowReverse;
 }
 
-float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
+float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ignore_width) {
     if (stack_is_exhausted()) return fallback;
     const ComputedStyle& bs = *box.style;
     if (box.box_type == BoxType::TextNode) {
@@ -441,7 +483,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
         if (bs.min_width >= 0) outer = std::max(outer, bs.min_width + adjustment);
         return std::max(edges, outer);
     };
-    if (definite_width(bs)) {
+    if (!ignore_width && definite_width(bs)) {
         return constrained_outer_width(bs.width + adjustment) +
                box.dimensions.margin.left + box.dimensions.margin.right;
     }
@@ -572,6 +614,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
     bool line_has_content = false;
     bool pending_collapsed_space = false;
     float pending_space_width = 0.0f;
+    uint32_t active_strong_script = 0u;
 
     auto finish_line = [&] {
         widest_line = std::max(widest_line, line_width);
@@ -608,9 +651,14 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
             if (pending_collapsed_space && line_has_content) line_width += pending_space_width;
             pending_collapsed_space = false;
             pending_space_width = 0.0f;
+            const auto [first_s, last_s] = FontRenderer::strong_script_endpoints(word);
+            const uint32_t ctx = active_strong_script != 0u
+                ? active_strong_script
+                : (first_s != 0u ? 0u : FontRenderer::kDfltScriptTag);
             line_width += font.measure_text(word, style.font_size, style.font_weight,
                                             style.font_family, italic, kerning, 5, true, false,
-                                            style.ligature_flags());
+                                            style.ligature_flags(), ctx);
+            if (last_s != 0u) active_strong_script = last_s;
             line_has_content = true;
             word.clear();
         };
@@ -799,6 +847,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
             }
             if (child->style->is_block_level() && !child->style->is_inline_block()) {
                 finish_line();
+                active_strong_script = 0u;
                 run_line = leading_floats + max_content_width(*child, 0.0f) +
                            child->style->margin.left + child->style->margin.right;
                 widest_line = std::max(widest_line, run_line);
@@ -861,6 +910,7 @@ void LayoutBox::layout_table(float containing_width) {
     const ComputedStyle& s = *style;
     const bool rtl = s.direction == Direction::Rtl;
     const bool collapsed = (s.border_collapse == BorderCollapse::Collapse);
+    const bool legacy_rules = node && node->is_element() && table_rules_hint(*node->as_element()).has_value();
 
     // The outer-edge resolver writes a table-local border override. Clear the
     // previous pass first so relayout starts from the computed table border.
@@ -932,6 +982,7 @@ void LayoutBox::layout_table(float containing_width) {
             }
             if (!has_col_children) {
                 const auto span = static_cast<std::size_t>(std::max(1, numeric_attribute(child, "span", 1)));
+                cols.push_back(ColumnSpan{child, group_start, span});
                 col_cursor += span;
             }
             col_groups.push_back(ColumnSpan{child, group_start, col_cursor - group_start});
@@ -977,16 +1028,29 @@ void LayoutBox::layout_table(float containing_width) {
     }
 
     if (grid.empty()) {
-        float empty_w = (s.width >= 0.0f) ? s.width - h_pb
-                       : std::max(0.0f, containing_width - h_pb);
-        float cap_h = 0.0f;
+        if (collapsed && legacy_rules) {
+            const EdgeSizes old_border = dimensions.border;
+            border_override = EdgeSizes(0.0f);
+            dimensions.border = *border_override;
+            shift_position(-old_border.left, -old_border.top);
+            h_pb = horizontal_spacing(*this);
+            v_pb = vertical_spacing(*this);
+        }
+        const bool has_captions = !top_captions.empty() || !bottom_captions.empty();
+        float empty_w = (s.width >= 0.0f)
+                            ? ((s.box_sizing == BoxSizing::BorderBox)
+                                   ? std::max(0.0f, s.width - h_pb)
+                                   : s.width)
+                            : (has_captions ? std::max(0.0f, containing_width - h_pb) : 0.0f);
+        float top_cap_h = 0.0f;
         for (auto& cap : top_captions) {
             cap->width_basis_override = empty_w;
             cap->layout(empty_w);
             cap->shift_position(dimensions.content.x - cap->dimensions.content.x,
-                                dimensions.content.y + cap_h - cap->dimensions.content.y);
-            cap_h += cap->dimensions.margin_box().height;
+                                dimensions.content.y + top_cap_h - cap->dimensions.content.y);
+            top_cap_h += cap->dimensions.margin_box().height;
         }
+        float cap_h = top_cap_h;
         for (auto& cap : bottom_captions) {
             cap->width_basis_override = empty_w;
             cap->layout(empty_w);
@@ -994,8 +1058,22 @@ void LayoutBox::layout_table(float containing_width) {
                                 dimensions.content.y + cap_h - cap->dimensions.content.y);
             cap_h += cap->dimensions.margin_box().height;
         }
+        for (const auto& group : row_groups) {
+            auto& gb = group.box;
+            gb->dimensions.margin = gb->style->margin;
+            gb->dimensions.padding = gb->style->padding;
+            gb->dimensions.border = gb->style->border_width;
+            gb->dimensions.content = Rect(dimensions.content.x, dimensions.content.y + top_cap_h,
+                                          empty_w, 0.0f);
+        }
         dimensions.content.width = empty_w;
-        dimensions.content.height = cap_h;
+        float explicit_height = 0.0f;
+        if (s.height >= 0.0f) {
+            explicit_height = (s.box_sizing == BoxSizing::BorderBox)
+                                  ? std::max(0.0f, s.height - v_pb)
+                                  : s.height;
+        }
+        dimensions.content.height = std::max(cap_h, explicit_height);
         return;
     }
 
@@ -1029,14 +1107,55 @@ void LayoutBox::layout_table(float containing_width) {
         }
         column_count = std::max(column_count, occupied[r].size());
     }
-    if (column_count == 0) column_count = 1;
+    const std::size_t cell_column_count = column_count;
+    if (collapsed && legacy_rules && placed.empty()) {
+        const EdgeSizes old_border = dimensions.border;
+        border_override = EdgeSizes(0.0f);
+        dimensions.border = *border_override;
+        shift_position(-old_border.left, -old_border.top);
+        h_pb = horizontal_spacing(*this);
+        v_pb = vertical_spacing(*this);
+    }
+    auto has_positive_width_attribute = [](const std::shared_ptr<LayoutBox>& box) {
+        if (!box || !box->node || !box->node->is_element()) return false;
+        const std::string raw = box->node->as_element()->get_attribute("width");
+        std::size_t i = 0;
+        while (i < raw.size() && std::isspace(static_cast<unsigned char>(raw[i]))) ++i;
+        if (i < raw.size() && raw[i] == '+') ++i;
+        bool saw_digit = false;
+        bool saw_nonzero = false;
+        bool saw_dot = false;
+        for (; i < raw.size(); ++i) {
+            const char ch = raw[i];
+            if (ch >= '0' && ch <= '9') {
+                saw_digit = true;
+                if (ch != '0') saw_nonzero = true;
+            } else if (ch == '.' && !saw_dot) {
+                saw_dot = true;
+            } else {
+                break;
+            }
+        }
+        return saw_digit && saw_nonzero;
+    };
+    const bool fixed_definite_width = s.table_layout == TableLayout::Fixed && s.width >= 0.0f;
+    for (const auto& col_entry : cols) {
+        const ComputedStyle& cs = *col_entry.box->style;
+        if (fixed_definite_width || cs.width > 0.0f || cs.width_percent > 0.0f ||
+            has_positive_width_attribute(col_entry.box)) {
+            column_count = std::max(column_count, col_entry.first_col + col_entry.span);
+        }
+    }
+    const float grid_spacing_x = column_count > 0 ? spacing_x : 0.0f;
+    const float grid_spacing_y = column_count > 0 ? spacing_y : 0.0f;
 
     // Collapsed tables: resolve the shared edges first (widest wins), handing
     // the winner to each touching cell. Internal borders paint as two halves;
     // on a covered table perimeter the edge cell paints the whole centred edge.
     ResolvedBorders resolved;
     if (collapsed) {
-        resolved = resolve_collapsed_borders(s, placed, row_boxes, row_groups, row_count, column_count);
+        resolved = resolve_collapsed_borders(s, placed, row_boxes, row_groups,
+                                             row_count, column_count, cell_column_count);
         for (std::size_t i = 0; i < placed.size(); ++i) {
             placed[i].box->border_override = resolved.widths[i];
             placed[i].box->border_paint_override = LayoutBox::BorderPaintOverride{
@@ -1054,7 +1173,19 @@ void LayoutBox::layout_table(float containing_width) {
         };
         bool has_resolved_outer_edge = false;
         for (int side = 0; side < 4; ++side) {
-            if (!resolved.outer_edges_resolved[side]) continue;
+            if (!resolved.outer_edges_resolved[side]) {
+                // A legacy rules grid may end in an empty row. Its exposed
+                // table border is still centred on the grid edge, even when
+                // no cell covers that edge and paints it on the table's behalf.
+                if (legacy_rules && !placed.empty()) {
+                    if (side == 0) table_border.top = collapsed_border_width(s.border_width.top) * 0.5f;
+                    else if (side == 1) table_border.right = collapsed_border_width(s.border_width.right) * 0.5f;
+                    else if (side == 2) table_border.bottom = collapsed_border_width(s.border_width.bottom) * 0.5f;
+                    else table_border.left = collapsed_border_width(s.border_width.left) * 0.5f;
+                    has_resolved_outer_edge = true;
+                }
+                continue;
+            }
             const float width = side == 0 ? resolved.outer_widths.top
                               : side == 1 ? resolved.outer_widths.right
                               : side == 2 ? resolved.outer_widths.bottom
@@ -1147,9 +1278,11 @@ void LayoutBox::layout_table(float containing_width) {
             const ComputedStyle& es = *entry.box->style;
             const float spacing = horizontal_spacing(*entry.box) + es.margin.left + es.margin.right;
             float required = -1.0f;
-            if (es.width >= 0.0f) required = es.width + spacing;
+            const float width_extra = es.box_sizing == BoxSizing::BorderBox
+                ? es.margin.left + es.margin.right : spacing;
+            if (es.width >= 0.0f) required = es.width + width_extra;
             else if (es.width_percent >= 0.0f && explicit_w >= 0.0f) {
-                required = explicit_w * es.width_percent / 100.0f + spacing;
+                required = explicit_w * es.width_percent / 100.0f + width_extra;
             }
             if (required < 0.0f) continue;
             if (entry.colspan == 1) {
@@ -1169,22 +1302,32 @@ void LayoutBox::layout_table(float containing_width) {
             if (w >= 0.0f) used_sum += w;
             else ++unspecified;
         }
-        const float available = std::max(0.0f, basis_w - spacing_x * static_cast<float>(column_count + 1));
-        const float share = (unspecified > 0)
-            ? std::max(0.0f, available - used_sum) / static_cast<float>(unspecified)
-            : 0.0f;
-        for (float& w : widths) {
-            if (w < 0.0f) w = share;
+        const float available = std::max(0.0f, basis_w - grid_spacing_x * static_cast<float>(column_count + 1));
+        if (unspecified > 0) {
+            const float share = std::max(0.0f, available - used_sum) / static_cast<float>(unspecified);
+            for (float& w : widths) {
+                if (w < 0.0f) w = share;
+            }
+        } else if (explicit_w >= 0.0f && column_count > 0 && available > used_sum) {
+            if (used_sum > 0.0f) {
+                const float scale = available / used_sum;
+                for (float& w : widths) w *= scale;
+            } else {
+                const float share = available / static_cast<float>(column_count);
+                for (float& w : widths) w = share;
+            }
         }
         column_widths = std::move(widths);
     } else {
     column_widths.assign(column_count, 0.0f);
-    for (const auto& col_entry : cols) {
-        const ComputedStyle& cs = *col_entry.box->style;
-        if (cs.width >= 0.0f) {
-            for (std::size_t c = col_entry.first_col;
-                 c < col_entry.first_col + col_entry.span && c < column_count; ++c) {
-                column_widths[c] = std::max(column_widths[c], cs.width);
+    if (s.width < 0.0f) {
+        for (const auto& col_entry : cols) {
+            const ComputedStyle& cs = *col_entry.box->style;
+            if (cs.width >= 0.0f) {
+                for (std::size_t c = col_entry.first_col;
+                     c < col_entry.first_col + col_entry.span && c < column_count; ++c) {
+                    column_widths[c] = std::max(column_widths[c], cs.width);
+                }
             }
         }
     }
@@ -1192,8 +1335,12 @@ void LayoutBox::layout_table(float containing_width) {
         const auto& cell = entry.box;
         const ComputedStyle& cs = *cell->style;
         const float cell_spacing = horizontal_spacing(*cell) + cs.margin.left + cs.margin.right;
+        const float width_extra = cs.box_sizing == BoxSizing::BorderBox
+            ? cs.margin.left + cs.margin.right : cell_spacing;
+        const float content_floor = min_content_width(*cell, 0.0f, true) +
+                                    cs.margin.left + cs.margin.right;
         const float requirement = (cs.width >= 0.0f)
-                                      ? cs.width + cell_spacing
+                                      ? std::max(cs.width + width_extra, content_floor)
                                       : min_content_width(*cell, 32.0f) +
                                             cs.margin.left + cs.margin.right;
         if (entry.colspan == 1) {
@@ -1209,6 +1356,33 @@ void LayoutBox::layout_table(float containing_width) {
                 for (std::size_t c = entry.col; c < entry.col + entry.colspan && c < column_count; ++c) {
                     column_widths[c] += extra;
                 }
+            }
+        }
+    }
+    if (s.width >= 0.0f && column_count > 0 && !cols.empty()) {
+        std::vector<float> col_pref = column_widths;
+        for (const auto& col_entry : cols) {
+            const ComputedStyle& cs = *col_entry.box->style;
+            if (cs.width >= 0.0f) {
+                for (std::size_t c = col_entry.first_col;
+                     c < col_entry.first_col + col_entry.span && c < column_count; ++c) {
+                    col_pref[c] = std::max(col_pref[c], cs.width);
+                }
+            }
+        }
+        float min_total = grid_spacing_x * static_cast<float>(column_count + 1);
+        float growth = 0.0f;
+        for (std::size_t c = 0; c < column_count; ++c) {
+            min_total += column_widths[c];
+            growth += col_pref[c] - column_widths[c];
+        }
+        if (growth > 0.0f) {
+            const float target = std::max(0.0f, (s.box_sizing == BoxSizing::BorderBox)
+                                                     ? s.width - h_pb
+                                                     : s.width);
+            const float extra = std::max(0.0f, std::min(min_total + growth, target) - min_total);
+            for (std::size_t c = 0; c < column_count; ++c) {
+                column_widths[c] += extra * (col_pref[c] - column_widths[c]) / growth;
             }
         }
     }
@@ -1232,8 +1406,10 @@ void LayoutBox::layout_table(float containing_width) {
             const auto& cell = entry.box;
             const ComputedStyle& cs = *cell->style;
             const float cell_spacing = horizontal_spacing(*cell) + cs.margin.left + cs.margin.right;
+            const float width_extra = cs.box_sizing == BoxSizing::BorderBox
+                ? cs.margin.left + cs.margin.right : cell_spacing;
             const float requirement = (cs.width >= 0.0f)
-                                          ? cs.width + cell_spacing
+                                          ? cs.width + width_extra
                                           : max_content_width(*cell, 0.0f) +
                                                 cs.margin.left + cs.margin.right;
             if (entry.colspan == 1) {
@@ -1269,7 +1445,8 @@ void LayoutBox::layout_table(float containing_width) {
     }
 
     auto grid_width = [&]() {
-        float total = spacing_x * static_cast<float>(column_count + 1);
+        if (column_count == 0) return 0.0f;
+        float total = grid_spacing_x * static_cast<float>(column_count + 1);
         for (float width : column_widths) total += width;
         return total;
     };
@@ -1277,14 +1454,16 @@ void LayoutBox::layout_table(float containing_width) {
     float total = grid_width();
 
     // 4. An explicit table width distributes the surplus evenly.
-    if (s.table_layout != TableLayout::Fixed && s.width >= 0.0f) {
+    if (s.width >= 0.0f) {
         const float target = std::max(0.0f, (s.box_sizing == BoxSizing::BorderBox)
                                                  ? s.width - h_pb
                                                  : s.width);
-        if (target > total && column_count > 0) {
+        if (s.table_layout != TableLayout::Fixed && target > total && column_count > 0) {
             const float extra = (target - total) / static_cast<float>(column_count);
             for (auto& width : column_widths) width += extra;
             total = target;
+        } else if (column_count == 0) {
+            total = std::max(total, target);
         }
     }
 
@@ -1333,7 +1512,7 @@ void LayoutBox::layout_table(float containing_width) {
         s.table_layout != TableLayout::Fixed &&
         caption_extent > grid_extent_before_caption;
     if (automatic_caption_widens_grid) {
-        const float spacing_extent = spacing_x * static_cast<float>(column_count + 1);
+        const float spacing_extent = grid_spacing_x * static_cast<float>(column_count + 1);
         const float target_columns_extent = std::max(0.0f, caption_extent - spacing_extent);
         float columns_extent = 0.0f;
         for (const float width : column_widths) columns_extent += width;
@@ -1422,10 +1601,10 @@ void LayoutBox::layout_table(float containing_width) {
     }
 
     std::vector<float> row_top(row_count, 0.0f);
-    float y_cursor = caption_top + spacing_y;
+    float y_cursor = caption_top + grid_spacing_y;
     for (std::size_t r = 0; r < row_count; ++r) {
         row_top[r] = y_cursor;
-        y_cursor += row_heights[r] + spacing_y;
+        y_cursor += row_heights[r] + grid_spacing_y;
     }
 
     // 7. Position the cells. Every cell stretches to cover the full height of
@@ -1478,8 +1657,10 @@ void LayoutBox::layout_table(float containing_width) {
 
     // Row and row-group boxes cover the grid, but not the outside border
     // spacing at the table's left and right edges.
-    const float row_grid_x = grid_origin_x + spacing_x;
-    const float row_grid_width = std::max(0.0f, grid_width() - 2.0f * spacing_x);
+    const float row_grid_x = grid_origin_x + grid_spacing_x;
+    const float row_grid_width = column_count > 0
+        ? std::max(0.0f, grid_width() - 2.0f * grid_spacing_x)
+        : total;
     for (std::size_t r = 0; r < row_count; ++r) {
         if (!row_boxes[r]) continue;
         auto& row = row_boxes[r];
@@ -1505,7 +1686,10 @@ void LayoutBox::layout_table(float containing_width) {
             gb->dimensions.content.y = dimensions.content.y + top;
             gb->dimensions.content.height = std::max(0.0f, bottom - top);
         } else {
-            gb->dimensions.content.y = dimensions.content.y;
+            const float top = group.first_row > 0
+                ? (row_top[group.first_row - 1] + row_heights[group.first_row - 1])
+                : caption_top;
+            gb->dimensions.content.y = dimensions.content.y + top;
             gb->dimensions.content.height = 0.0f;
         }
     }
@@ -1539,13 +1723,16 @@ void LayoutBox::layout_table(float containing_width) {
     // 8. Height: explicit, or the grid's own height, plus the bottom
     //    captions. The rows region stays whatever it was; the captions sit
     //    outside it (CSS 2.1 17.4.1).
-    float content_height = 0.0f;
+    // CSS 2.1 §17.5.3: the table's height is the greater of the specified
+    // height and the minimum its rows need, so a specified height never
+    // compresses the rows region (and a `height: 0` table still measures its
+    // rows).
+    float content_height = y_cursor;
     if (s.height >= 0.0f) {
-        content_height = (s.box_sizing == BoxSizing::BorderBox)
-                             ? std::max(0.0f, s.height - v_pb)
-                             : s.height;
-    } else {
-        content_height = y_cursor;
+        const float explicit_height = (s.box_sizing == BoxSizing::BorderBox)
+                                           ? std::max(0.0f, s.height - v_pb)
+                                           : s.height;
+        content_height = std::max(content_height, explicit_height);
     }
     dimensions.content.height = content_height + caption_bottom;
 
@@ -1557,7 +1744,12 @@ void LayoutBox::layout_table(float containing_width) {
                             top_y - cap->dimensions.content.y);
         top_y += cap->dimensions.margin_box().height;
     }
-    float bottom_y = dimensions.content.y + content_height;
+    // Captions sit outside the table grid, beyond the outside half of a
+    // collapsed bottom border. The table's content box starts inside the
+    // corresponding top half; it must not overlap the caption with the
+    // lower half (which can be fractional for an odd-width border).
+    float bottom_y = dimensions.content.y + content_height +
+        (collapsed && resolved.outer_edges_resolved[2] ? dimensions.border.bottom : 0.0f);
     for (auto& cap : bottom_captions) {
         cap->shift_position(dimensions.content.x - cap->dimensions.content.x,
                             bottom_y - cap->dimensions.content.y);

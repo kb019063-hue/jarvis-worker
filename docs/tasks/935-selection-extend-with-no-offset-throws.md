@@ -39,10 +39,18 @@ feature-detecting editor's page) was mended in the same phase: `left`
 and `right` are visual directions (right is forward in a left-to-right
 paragraph and backward in a right-to-left one) and `paragraphboundary`
 stops at the paragraph's own end or start — that page reads LOST 0
-now. What stays wrong on the wider page is for this row: Chromium
-resolves `left`/`right` without the mirror on the sentence and
-paragraphboundary granularities of an RTL paragraph, and this engine
-lays no line pieces onto an RTL-script run, so word/sentence/line/
-paragraph do not move over Hebrew text (character steps do). **The row
-stays open, saying so** — those rows are not asked of phase 1064's
-pull request.
+now.
+
+**Done in Phase 1081** ([phase](../phases/1081-selection-modify-moves-over-rtl-runs-and-bidi-lines.md),
+[finding](../findings/1081-bidi-lines-had-no-source-pieces-and-left-right-mirrored-every-granularity.md)):
+the two gap families Phase 1064 left open on the wider `smod` page are
+closed — `left` and `right` now mirror by the focus paragraph's
+direction on `character`, `word` and `lineboundary` only and resolve to
+`forward`/`backward` on the other six granularities (matching Blink's
+`selection_modifier.cc`), and `LineBox::sources` records each
+bidi-rewritten piece's logical source slice so `word`, `sentence`,
+`sentenceboundary`, `line`, `lineboundary`, `paragraph` and
+`paragraphboundary` move and clamp over Hebrew and mixed-direction runs
+the way Chromium 158 does (535/535 probe rows, 0 differences).
+
+**Still open:** nothing from this row.

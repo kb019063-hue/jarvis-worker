@@ -218,6 +218,27 @@ inline std::string css_decode_escapes(std::string_view text) {
                 (before == 0 || !css_is_ident_char(out[before - 1]))) {
                 out.resize(before);
                 out.append(text.substr(start, i - start));
+                continue;
+            }
+            // An escape that spells a delimiter stays as written in a value
+            // that holds a `var()`: the substitution is read as tokens, and a
+            // `)` spelled `\29 ` inside a fallback is a token of the fallback
+            // and not the close of the `var(` (`display: var(--missing,
+            // \29 red)` is kept by Chromium 158, and the fallback is what the
+            // browser's computed value reads as invalid).
+            if (out.size() == before + 1 && (out[before] == '(' || out[before] == ')' || out[before] == '[' ||
+                                             out[before] == ']' || out[before] == '{' || out[before] == '}' ||
+                                             out[before] == ';' || out[before] == '!' || out[before] == ',') &&
+                [&] {
+                    for (std::size_t k = 0; k + 3 < text.size(); ++k) {
+                        if ((text[k] | 0x20) == 'v' && (text[k + 1] | 0x20) == 'a' && (text[k + 2] | 0x20) == 'r' &&
+                            text[k + 3] == '(')
+                            return true;
+                    }
+                    return false;
+                }()) {
+                out.resize(before);
+                out.append(text.substr(start, i - start));
             }
             continue;
         }
@@ -239,11 +260,120 @@ inline std::string css_decode_escapes(std::string_view text) {
     return out;
 }
 
+// The same decode, with a `url()` function's body left as written: the
+// escapes there are part of the address and decide where it ends, and
+// decoding them first would turn `url(x\).png)` into `url(x).png)` and
+// lose the `)` that the backslash quoted (task 847). Both references keep
+// the address whole and read it as `url("x).png")`.
+inline std::string css_decode_escapes_outside_urls(std::string_view text) {
+    const auto is_url_at = [&](std::size_t p) {
+        return p + 4 <= text.size() && (p == 0 || !css_is_ident_char(text[p - 1])) &&
+               (text[p] | 0x20) == 'u' && (text[p + 1] | 0x20) == 'r' &&
+               (text[p + 2] | 0x20) == 'l' && text[p + 3] == '(';
+    };
+    std::string out;
+    std::size_t run = 0;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        if (!is_url_at(i)) {
+            ++i;
+            continue;
+        }
+        out.append(css_decode_escapes(text.substr(run, i - run)));
+        out.append(text.substr(i, 4));
+        i += 4;
+        if (i < text.size() && (text[i] == '"' || text[i] == '\'')) {
+            const char quote = text[i];
+            out += text[i++];
+            while (i < text.size()) {
+                const char c = text[i++];
+                out += c;
+                if (c == '\\' && i < text.size()) {
+                    out += text[i++];
+                    continue;
+                }
+                if (c == quote) break;
+            }
+            if (i < text.size() && text[i] == ')') out += text[i++];
+        } else {
+            while (i < text.size()) {
+                const char c = text[i];
+                if (c == '\\' && i + 1 < text.size()) {
+                    out += c;
+                    out += text[i + 1];
+                    i += 2;
+                    continue;
+                }
+                out += c;
+                ++i;
+                if (c == ')') break;
+            }
+        }
+        run = i;
+    }
+    out.append(css_decode_escapes(text.substr(run)));
+    return out;
+}
+
 // These declaration grammars cannot take an unescaped backslash delimiter
 // before a newline. Strings can contain line continuations and a var() or
 // env() fallback keeps a token stream for later substitution, so neither is
 // rejected here. A final backslash after the background-image keyword `none`
 // makes an identifier other than `none`, not a valid image.
+// A comment is no part of a declaration's value: it is replaced by one space
+// where it stood (Chromium 158 reads `/*c*/ red` back as `red`). What is
+// inside a string stays.
+inline std::string css_strip_comments(std::string_view text) {
+    if (text.find("/*") == std::string_view::npos) return std::string(text);
+    std::string out;
+    out.reserve(text.size());
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            out += c;
+            if (c == '\\' && i + 1 < text.size()) out += text[++i];
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; out += c; continue; }
+        // A comment inside an unquoted `url()` is content of the url token,
+        // not a comment: `url(a/*q*/b)` is the url `a/*q*/b` (Chromium 158),
+        // and dropping it would make a bad-url of the value.
+        if ((c | 0x20) == 'u' && i + 3 < text.size() && (text[i + 1] | 0x20) == 'r' && (text[i + 2] | 0x20) == 'l' &&
+            text[i + 3] == '(') {
+            std::size_t j = i + 4;
+            int depth = 1;
+            char inner_quote = '\0';
+            while (j < text.size() && depth > 0) {
+                const char d = text[j];
+                if (inner_quote) {
+                    if (d == '\\' && j + 1 < text.size()) { j += 2; continue; }
+                    if (d == inner_quote) inner_quote = '\0';
+                    ++j;
+                    continue;
+                }
+                if (d == '"' || d == '\'') { inner_quote = d; ++j; continue; }
+                if (d == '(') ++depth;
+                else if (d == ')') --depth;
+                ++j;
+            }
+            out.append(text.substr(i, j - i));
+            i = j - 1;
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            if (i + 1 < text.size()) ++i;
+            if (!out.empty() && out.back() != ' ' && out.back() != '\t' && out.back() != '\n') out += ' ';
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
 inline bool css_invalid_name_or_image_escape(std::string_view property, std::string_view text) {
     if (property != "animation-name" && property != "transition-property" &&
         property != "counter-reset" && property != "background-image") return false;

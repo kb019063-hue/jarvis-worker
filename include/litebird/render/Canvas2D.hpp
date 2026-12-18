@@ -162,6 +162,25 @@ struct FilterEnvironment {
     bool font_italic{false};
 };
 
+namespace detail {
+using CanvasCompositePixelFunction = Color (*)(const Color&, const Color&, const float*, float, bool, bool);
+CanvasCompositePixelFunction composite_pixel_function_for_name(const std::string& operation);
+}
+
+/// A std::string-compatible Canvas composite-operation property that also
+/// caches the matching pixel compositor when assigned. Direct C++ writes and
+/// the JS setter therefore share the same dispatch path without string checks
+/// in a pixel loop.
+class CanvasCompositeOperation : public std::string {
+public:
+    CanvasCompositeOperation() : std::string("source-over") {}
+    CanvasCompositeOperation& operator=(std::string operation);
+    detail::CanvasCompositePixelFunction compositor() const { return m_compositor; }
+
+private:
+    detail::CanvasCompositePixelFunction m_compositor{nullptr};
+};
+
 class CanvasRenderingContext2D {
 public:
     CanvasRenderingContext2D(int width, int height);
@@ -201,7 +220,10 @@ public:
     Color fill_style{Color::black()};
     Color stroke_style{Color::black()};
     float line_width{1.0f};
-    std::string global_composite_operation{"source-over"};
+    CanvasCompositeOperation global_composite_operation{};
+    /// Assign the public operation property through the same cached-dispatch
+    /// path used by direct C++ writes.
+    void set_global_composite_operation(std::string operation);
 
     // Extended Canvas 2D state properties
     float global_alpha{1.0f};

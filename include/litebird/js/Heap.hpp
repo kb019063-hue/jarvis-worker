@@ -167,6 +167,7 @@ public:
 
 class JsObject : public HeapObject {
 public:
+    explicit JsObject(Heap* heap = nullptr, uint32_t owner = 0) : array_elements(heap, owner) {}
     JsObject* prototype{nullptr};
     PropertyMap properties;
 
@@ -200,7 +201,7 @@ public:
     PropertyMap* private_map(bool create = false);
     const PropertyMap* private_map() const { return private_slots.get(); }
     // Deque-backed, so shift() and splice() at the front are not a memmove of the whole array.
-    std::deque<JsValue> array_elements;
+    ArrayElements array_elements;
     /// Which of `array_elements` are holes: an index that was never written,
     /// or was deleted, and so is not an own property of the array at all
     /// (`1 in a` is false, `Object.keys` leaves it out, `forEach` skips it).
@@ -356,6 +357,14 @@ struct GCStats {
     size_t collections_count{0};
 };
 
+/// Accounts storage that is not a cell to the calling thread's agent budget:
+/// the property map of an object and a string's buffer are written where the
+/// object that owns them is not reachable, and neither is a cell the collector
+/// counts. A frame's own thread (a generator, an `async` function) has no agent
+/// of its own and accounts as the page's, which is the budget its garbage
+/// belongs to.
+void heap_account_spill(size_t bytes);
+
 class Heap {
 public:
     Heap();
@@ -414,7 +423,19 @@ public:
     bool auto_gc_enabled() const { return m_auto_gc_enabled.load(std::memory_order_relaxed); }
     void set_auto_gc_min_threshold(size_t min_cells);
     size_t auto_gc_min_threshold() const { return m_auto_min_threshold.load(std::memory_order_relaxed); }
+    // Called when an array's backing store grows, and — since Phase 1158 — by
+    // `heap_account_spill` for storage that is not a cell at all: a property
+    // map's entries, a string's buffer. This only arms the owning agent's
+    // pending flag; it must never collect while a value is half built.
+    void account_array_growth(uint32_t agent, size_t bytes);
+    void account_spill(uint32_t agent, size_t bytes);
+    static constexpr size_t kDefaultAutoGcMinBytes = 16u * 1024u * 1024u;
+    // These weights estimate marking work, not allocated bytes. Non-array
+    // cells can trace realms and other state well beyond sizeof(JsObject).
+    static constexpr size_t kAutoGcCellWeightBytes = 4096;
+    static constexpr size_t kAutoGcArrayCellWeightBytes = 640;
     uint64_t auto_gc_collections() const { return m_auto_collections.load(std::memory_order_relaxed); }
+
 
     void register_root(JsValue* val);
     void unregister_root(JsValue* val);
@@ -604,13 +625,15 @@ private:
     struct AgentAutoState {
         size_t allocs_since_gc{0};
         size_t threshold{kDefaultAutoGcMinThreshold};
+        size_t bytes_since_gc{0};
+        size_t byte_threshold{kDefaultAutoGcMinBytes};
         bool pending{false};
     };
     AgentAutoState& agent_auto_state_locked(uint32_t agent);
     AgentAutoState* find_agent_auto_state_locked(uint32_t agent);
     void clear_auto_pending_locked(uint32_t agent, AgentAutoState& st);
     void clear_all_auto_pending_locked();
-    void reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive);
+    void reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive, size_t weighted_live_bytes);
 
     std::atomic<bool> m_auto_gc_enabled{true};
     std::atomic<size_t> m_auto_min_threshold{kDefaultAutoGcMinThreshold};

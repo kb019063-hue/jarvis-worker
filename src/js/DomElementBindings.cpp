@@ -69,7 +69,9 @@ std::string namespace_uri(const Element& element) {
 Node& markup_target(Element& element) {
     if (!element.is_foreign() && element.tag_name() == "template") {
         if (!element.template_contents()) {
-            element.set_template_contents(std::make_shared<Node>(NodeType::DocumentFragment));
+            auto contents = std::make_shared<Node>(NodeType::DocumentFragment);
+            if (auto doc = element.owner_document()) contents->set_owner_document(doc->template_document());
+            element.set_template_contents(std::move(contents));
         }
         return *element.template_contents();
     }

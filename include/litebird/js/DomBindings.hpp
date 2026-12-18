@@ -172,6 +172,12 @@ Realm& realm_of(JsIntrinsics& intrinsics);
 Realm& current_realm();
 /// The live realm with this id, or null.
 Realm* find_realm(uint64_t id);
+
+/// Every realm the engine still holds, in the order they were made, for the
+/// questions a *value* asks rather than a realm: "is this object the global
+/// object of some realm?" is the first of them, because a frame's window is a
+/// window and `source` takes any of them (finding 1076).
+std::vector<Realm*> live_realms();
 /// The realm whose objects `node` and its tree belong to: the one that made
 /// its script object, else its document's, else the current one.
 Realm& realm_for_node(const Node& node);
@@ -258,6 +264,10 @@ JsValue make_dom_exception(Realm& realm, const std::string& name, const std::str
 [[noreturn]] void throw_illegal_invocation(const char* iface);
 /// TypeError unless at least `count` arguments were passed.
 void require_args(Args args, std::size_t count, const char* what);
+/// The `ports` of a dispatched `MessageEvent`: an array that is **frozen**,
+/// as `FrozenArray<MessagePort>` is on a browser (finding 1076; exported
+/// for the worker's own dispatch, #1178).
+JsValue frozen_ports(std::vector<JsValue> ports);
 
 inline JsValue str(std::string_view text) { return JsValue::make_string(text); }
 inline JsValue num(double value) { return JsValue::make_number(value); }
@@ -924,6 +934,15 @@ void navigate_form(Realm& realm, const Url& target, const std::string& method, c
 /// DOMContentLoaded, readystatechange and load, in that order.
 void fire_load_events(Realm& realm);
 JsValue window_of(Realm& realm);
+
+/// Whether this object is a window — the global object of some realm, whether
+/// that realm still runs or has ended. A window wears a `WindowExotic`
+/// (DomWindowBindings.cpp) and nothing else does; the identity of a global
+/// object is the only test that takes a frame's window, keeps taking it after
+/// the frame has been removed and a page still holds it, and refuses
+/// `Object.create(window)` and a document (finding 1076).
+bool is_window_object(const JsValue& value);
+
 /// Runs a <script> element a script has just inserted.
 void run_inserted_script(Realm& realm, Element& script);
 /// Set by the interpreter: evaluates source text in the global scope.

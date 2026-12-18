@@ -86,19 +86,19 @@ TEST(the_font_shorthand_sets_nineteen_longhands) {
     {
         // A covered longhand changed under the shorthand: the block is
         // written expanded, and the seven of `font-variant` collapse into one
-        // `font-variant` line. The line order is the engine's own — jsdom 31
-        // and Chromium 158 write the same declarations in different orders,
-        // so no lane grades the expanded text.
+        // `font-variant` line. The line order is Chromium 158's — the order
+        // this phase wrote as the engine's own was measured again in Phase
+        // 1173 (`/tmp/fo`), which found the browser's and mended it.
         const std::string body =
             "var e = document.createElement('div'); document.body.appendChild(e);"
             " e.style.setProperty('font', '12px serif');"
             " e.style.setProperty('font-variant-ligatures', 'no-common-ligatures');"
             " return '[' + e.style.cssText + ']'";
         assert(ask(body) ==
-               "[font-style: normal; font-variant: no-common-ligatures; font-weight: normal; "
-               "font-stretch: normal; font-size: 12px; line-height: normal; font-family: serif; "
-               "font-feature-settings: normal; font-kerning: auto; font-language-override: normal; "
-               "font-optical-sizing: auto; font-size-adjust: none; font-variation-settings: normal;]");
+               "[font-style: normal; font-variant: no-common-ligatures; font-size-adjust: none; "
+               "font-language-override: normal; font-kerning: auto; font-optical-sizing: auto; "
+               "font-feature-settings: normal; font-variation-settings: normal; font-weight: normal; "
+               "font-stretch: normal; font-size: 12px; line-height: normal; font-family: serif;]");
     }
     {
         // `font-variant` is the seven's shorthand: a set writes the seven

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <limits>
 
 namespace litebird {
 
@@ -22,6 +23,14 @@ std::atomic<uint64_t> g_epoch{0};
     if (static_cast<void*>(static_cast<HeapObject*>(&probe)) != static_cast<void*>(&probe)) std::abort();
     return true;
 }();
+}
+
+void ArrayElements::report_growth(size_t before) {
+    if (!m_heap) return;
+    const size_t places = std::bit_floor(size()) - std::bit_floor(before);
+    const size_t bytes = places > std::numeric_limits<size_t>::max() / sizeof(JsValue)
+        ? std::numeric_limits<size_t>::max() : places * sizeof(JsValue);
+    m_heap->account_array_growth(m_agent, bytes);
 }
 
 PropertyMap* JsObject::private_map(bool create) {
@@ -133,7 +142,7 @@ Heap& Heap::default_heap() {
 
 JsObject* Heap::allocate_object() {
     std::lock_guard<std::mutex> lock(m_mutex);
-    auto* obj = new JsObject();
+    auto* obj = new JsObject(this, t_agent);
     obj->is_marked = false;
     obj->agent = t_agent;
     obj->next_cell = m_head;
@@ -167,6 +176,56 @@ JsObject* Heap::allocate_object() {
     }
 
     return obj;
+}
+
+void Heap::account_array_growth(uint32_t agent, size_t bytes) {
+    account_spill(agent, bytes);
+}
+
+/// Storage that is not a cell: a property map's entries, a string's buffer.
+/// It joins the same per-agent byte budget an array's places use (Phase 1091),
+/// so a program whose garbage is all of that size is collected before the
+/// process holds gigabytes of it.
+void Heap::account_spill(uint32_t agent, size_t bytes) {
+    if (bytes == 0) return;
+    if (m_stress_enabled.load(std::memory_order_relaxed) ||
+        !m_auto_gc_enabled.load(std::memory_order_relaxed)) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_stress_enabled.load(std::memory_order_relaxed) ||
+        !m_auto_gc_enabled.load(std::memory_order_relaxed)) return;
+    AgentAutoState& st = agent_auto_state_locked(agent);
+    if (st.pending) return;
+    const size_t remaining = st.byte_threshold - std::min(st.bytes_since_gc, st.byte_threshold);
+    if (bytes < remaining) {
+        st.bytes_since_gc += bytes;
+        return;
+    }
+    st.bytes_since_gc = st.byte_threshold;
+    st.pending = true;
+    if (agent == 0) m_main_auto_pending.store(true, std::memory_order_release);
+    else m_worker_pending_mask.fetch_or(uint64_t(1) << (agent & 63), std::memory_order_release);
+}
+
+namespace {
+/// Spill bytes not yet handed to the heap. A property enters a map millions of
+/// times in a run of a page, and each one is smaller than a cache line: taking
+/// the heap's mutex for every entry cost 12 % of a loop of small objects, and
+/// one for every kilobyte still cost 8 %, so the count is kept here and handed
+/// over eight kilobytes at a time — a thousandth of the budget, which is far
+/// finer than the moment a collection can be served at anyway.
+thread_local size_t t_spill_pending = 0;
+constexpr size_t kSpillBatchBytes = 8192;
+}
+
+void heap_account_spill(size_t bytes) {
+    if (bytes == 0) return;
+    t_spill_pending += bytes;
+    if (t_spill_pending < kSpillBatchBytes) return;
+    const size_t flush = t_spill_pending;
+    t_spill_pending = 0;
+    Heap& heap = Heap::default_heap();
+    if (!heap.auto_gc_enabled()) return;
+    heap.account_spill(t_agent, flush);
 }
 
 Heap::AgentAutoState& Heap::agent_auto_state_locked(uint32_t agent) {
@@ -208,12 +267,17 @@ void Heap::clear_all_auto_pending_locked() {
     m_worker_pending_mask.store(0, std::memory_order_relaxed);
 }
 
-void Heap::reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive) {
+void Heap::reset_auto_gc_after_collect_locked(uint32_t agent, size_t agent_alive, size_t weighted_live_bytes) {
     AgentAutoState& st = agent_auto_state_locked(agent);
     if (st.pending) {
         clear_auto_pending_locked(agent, st);
     }
     st.allocs_since_gc = 0;
+    st.bytes_since_gc = 0;
+    // Every byte-triggered collection must mark the whole live agent, not
+    // only its arrays. Weight the cell set too, so array churn beside many
+    // frames or retained objects does not collect that set every 16 MiB.
+    st.byte_threshold = std::max(kDefaultAutoGcMinBytes, weighted_live_bytes);
     const size_t min_threshold = m_auto_min_threshold.load(std::memory_order_relaxed);
     st.threshold = std::max(min_threshold, agent_alive);
 }
@@ -232,9 +296,11 @@ void Heap::set_auto_gc_min_threshold(size_t min_cells) {
     m_auto_min_threshold.store(clamped, std::memory_order_relaxed);
     m_main_agent_auto.threshold = clamped;
     m_main_agent_auto.allocs_since_gc = 0;
+    m_main_agent_auto.bytes_since_gc = 0;
     for (auto& [agent, st] : m_worker_agent_auto) {
         st.threshold = clamped;
         st.allocs_since_gc = 0;
+        st.bytes_since_gc = 0;
     }
     clear_all_auto_pending_locked();
 }
@@ -287,6 +353,7 @@ bool Heap::take_gc_stress_request() {
     if (!st || !st->pending) return false;
     clear_auto_pending_locked(agent, *st);
     st->allocs_since_gc = 0;
+    st->bytes_since_gc = 0;
     m_auto_collections.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
@@ -592,6 +659,7 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
     std::vector<void*> dead_scopes;
     std::unordered_map<void*, ScopeInfo> scopes;
     size_t agent_alive = 0;
+    size_t weighted_live_bytes = 0;
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -717,7 +785,18 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
                 cell->is_marked = false;
                 link = &cell->next_cell;
                 ++alive;
-                if (cell->agent == collecting_agent) ++agent_alive;
+                if (cell->agent == collecting_agent) {
+                    ++agent_alive;
+                    const JsObject* object = static_cast<JsObject*>(cell);
+                    // Array-marked cells are counted too, at a smaller
+                    // empirical weight than cells that can trace a realm.
+                    const size_t weight = object->is_array ? kAutoGcArrayCellWeightBytes : kAutoGcCellWeightBytes;
+                    const size_t room = std::numeric_limits<size_t>::max() - weighted_live_bytes;
+                    if (weight > room || object->array_elements.size() > (room - weight) / sizeof(JsValue))
+                        weighted_live_bytes = std::numeric_limits<size_t>::max();
+                    else
+                        weighted_live_bytes += weight + object->array_elements.size() * sizeof(JsValue);
+                }
             } else {
                 *link = cell->next_cell;
                 cell->next_cell = nullptr;
@@ -768,7 +847,7 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
     }
     m_stats.bytes_allocated = m_stats.alive_cells * sizeof(JsObject);
     m_stats.collected_cells += collected;
-    reset_auto_gc_after_collect_locked(collecting_agent, agent_alive);
+    reset_auto_gc_after_collect_locked(collecting_agent, agent_alive, weighted_live_bytes);
     return m_stats;
 }
 

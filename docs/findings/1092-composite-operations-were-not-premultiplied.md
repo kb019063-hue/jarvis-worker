@@ -3,20 +3,20 @@
 **Finding 1092.** On a 4 by 4 canvas, with the row-89 recipe (a base fill,
 `globalCompositeOperation = OP`, a second fill, `getImageData(1, 1, 1, 1)`),
 the engine and Chromium 158 differed on 65 of 81 cells: 27 operations times
-three scenarios. Four operations agreed everywhere (`copy`, `source-in`,
-`destination-out`, and `destination-over` on the empty base); the other
-sixteen of the task's sixteen-plus were wrong, and so were the ten blend
-modes the task did not ask.
+three scenarios. In the empty-base scenario, `copy`, `source-in`,
+`destination-out`, and `destination-over` agreed; the remaining twelve of
+the task's sixteen operations were wrong in at least one scenario, as were
+the ten blend modes the task did not ask.
 
 Three kinds of wrong, all from the same root: the canvas store is straight
 colour canonicalised through a premultiplied round trip, and the browser's
 canvas is a premultiplied Skia surface where the blend runs on premultiplied
 bytes.
 
-1. Twelve operations had no branch at all and fell through to the
+1. Eight of the asked operations had no branch and fell through to the
    `source-over` default: `source-out`, `source-atop`, `destination-in`,
-   `destination-atop`, `xor`, `overlay`, `darken`, `lighten`, and the ten
-   unasked blends minus the three below, painted `85,0,170,192` where
+   `destination-atop`, `xor`, `overlay`, `darken`, and `lighten`. The ten
+   unasked blend modes did the same. They painted `85,0,170,192` where
    Chromium printed `0,0,255,64`, `128,0,128,128`, `255,0,0,64`, and so on.
 2. `lighter`, `multiply` and `screen` had branches of their own that mixed
    spaces: `lighter` added a premultiplied source to a straight destination
@@ -54,14 +54,16 @@ not lost.
 What changed: `set_pixel_safe`'s ladder is one compositor,
 `compose_pixel`, ported from Skia's stages and checked against all 81
 cells; `tests/suites/1092-twelve-of-the-sixteen-composite-operations.cpp`
-holds the engine to them. The PR return also found eleven additional
-`globalAlpha = 0.5` pixels across fill and `drawImage` paths, plus a distinct
-source-over `drawImage` cell that regressed in the first repair; all twelve
-are now regression cases in that suite. Still open: partial-coverage pixels,
-where the engine folds coverage into the source alpha before the blend and
-Skia multiplies it in after, and other `globalAlpha` values or paths can
-still differ from the browser; the seven float operations were measured
-only with solid fills as their source.
+holds the engine to them. The PR return's eleven `globalAlpha = 0.5` fill
+and `drawImage` pixels, plus the distinct source-over `drawImage` cell that
+regressed in the first repair, remain explicit regressions. The suite also
+pins a Chromium 158 matrix of all 26 composite operations at `globalAlpha`
+0.3 and 0.7, for three source/destination pairs and both fill and `drawImage`
+sources (312 cells); the integrated candidate matches all 312. Still open:
+partial-coverage pixels, where the engine folds coverage into the source
+alpha before the blend and Skia multiplies it in after, plus other alpha
+values or source paths. The seven float operations were measured only with
+solid fills and images as their source in the pinned checks.
 
 Phase: `docs/phases/1092-compose-in-premultiplied-space.md`.
 Task: `docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md`.

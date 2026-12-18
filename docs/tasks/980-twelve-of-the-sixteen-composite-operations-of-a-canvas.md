@@ -47,18 +47,20 @@ holds it to all 81. The probe measured `multiply` on the empty scenario as
 `85,0,85,191` where the table above records `192`; the suite pins the
 measured `191`.
 
-The PR return added eleven `globalAlpha = 0.5` checks for fill and `drawImage`
-sources to the same suite. Those reported pixels now match Chromium too. The
-same suite also pins the separate source-over magenta `drawImage` cell that
-was the first repair's only regression. This follow-up does not claim that
-the separate 15,601-cell exploratory matrix is entirely identical.
+The PR return's eleven `globalAlpha = 0.5` fill/`drawImage` checks and the
+separate source-over magenta `drawImage` regression remain pinned. The suite
+also holds a 312-cell Chromium 158 matrix: all 26 operations at `globalAlpha`
+0.3 and 0.7, three destination/source pairs, and both `fillRect` and
+`drawImage` sources. All 312 cells match on the integrated candidate. This
+still does not claim that the separate 15,601-cell exploratory matrix is
+entirely identical.
 
-**Still open:** nothing in this task — all sixteen, and the ten that were
-not asked, are answered as the browser answers them on the recipe's
-full-coverage pixels. What the probe did not ask stays outside: edge pixels
-the antialiaser only partly covers (the engine folds coverage into the
-source alpha before the blend, Skia after it), `globalAlpha` folded the same
-pre-way, and gradients or patterns as the source of the float seven.
+**Still open:** all sixteen, the ten not asked, and the 312 sampled
+fractional-alpha cases match Chromium for the tested full-coverage pixels.
+The probe is not exhaustive: edge pixels the antialiaser only partly covers
+(the engine folds coverage into source alpha before the blend, Skia after it),
+other `globalAlpha` values and source paths, and gradients or patterns as the
+source of the float seven remain outside these checks.
 
 ## Files
 
@@ -73,5 +75,5 @@ pre-way, and gradients or patterns as the source of the float seven.
 
 The independent oracle is Chromium 158 (`@sparticuz/chromium` 158.0.0,
 headless), not this engine's own earlier answers: the table's "here" column
-was the bug. The suite's 81 expected cells are that browser's bytes.
-
+was the bug. The suite's 81 composite cells and 312 fractional-alpha cells
+are that browser's bytes.

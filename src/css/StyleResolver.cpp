@@ -1385,7 +1385,9 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, (static_cast<std::size_t>(text_underline_position) << 4) |
                     static_cast<std::size_t>(text_underline_offset_kind));
     hash_combine(h, hash_float(text_underline_offset));
-    hash_combine(h, (static_cast<std::size_t>(white_space) << 8) |
+    hash_combine(h, (static_cast<std::size_t>(white_space) << 10) |
+                    (static_cast<std::size_t>(word_break_all) << 9) |
+                    (static_cast<std::size_t>(overflow_wrap_anywhere) << 8) |
                     (static_cast<std::size_t>(vertical_align) << 4) |
                     static_cast<std::size_t>(visibility));
     if (has_background_image) {
@@ -1705,6 +1707,8 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.writing_mode = key->writing_mode;
     s.unicode_bidi = key->unicode_bidi;
     s.white_space = key->white_space;
+    s.word_break_all = key->word_break_all;
+    s.overflow_wrap_anywhere = key->overflow_wrap_anywhere;
     s.visibility = key->visibility;
     s.border_collapse = key->border_collapse;
     s.border_spacing_x = key->border_spacing_x;
@@ -4763,6 +4767,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     for (char& c : val_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
     if (prop == "display") {
+        // `inherit` keeps the flag of the parent's copy; every other value sets
+        // it below, so a later `display` does not keep an earlier `inline-flex`.
+        if (val_lower != "inherit") style.inline_outside = false;
         // The CSS-wide keywords, before everything else. `display` does not
         // inherit, so `initial`, `unset`, `revert` and `revert-layer` are all
         // its initial value `inline`; `inherit` keeps what the copy of the
@@ -4813,21 +4820,32 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else if (val_lower == "inline") {
             style.display = Display::Inline;
             style.out_of_flow_was_inline_level = true;
-        } else if (val_lower == "flex" || val_lower == "inline-flex") {
+        } else if (val_lower == "flex") {
             style.display = Display::Flex;
-            style.out_of_flow_was_inline_level = val_lower == "inline-flex";
-        } else if (val_lower == "grid" || val_lower == "inline-grid") {
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "inline-flex") {
+            style.display = Display::Flex;
+            style.inline_outside = true;
+            style.out_of_flow_was_inline_level = true;
+        } else if (val_lower == "grid") {
             style.display = Display::Grid;
-            style.out_of_flow_was_inline_level = val_lower == "inline-grid";
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "inline-grid") {
+            style.display = Display::Grid;
+            style.inline_outside = true;
+            style.out_of_flow_was_inline_level = true;
         } else if (val_lower == "none") {
             style.display = Display::None;
             style.out_of_flow_was_inline_level = false;
         } else if (val_lower == "inline-block") {
             style.display = Display::InlineBlock;
             style.out_of_flow_was_inline_level = true;
-        } else if (val_lower == "table" || val_lower == "inline-table") {
+        } else if (val_lower == "table") {
             style.display = Display::Table;
-            style.out_of_flow_was_inline_level = val_lower == "inline-table";
+            style.out_of_flow_was_inline_level = false;
+        } else if (val_lower == "inline-table") {
+            style.display = Display::Table;
+            style.out_of_flow_was_inline_level = true;
         } else if (val_lower == "table-row") {
             style.display = Display::TableRow;
             style.out_of_flow_was_inline_level = false;
@@ -6108,6 +6126,22 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else if (val_lower != "inherit" && val_lower != "unset") {
             parse_white_space(val_lower, style.white_space);
         }
+    } else if (prop == "word-break") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.word_break_all = m_inherit_parent && m_inherit_parent->word_break_all;
+        } else if (val_lower == "initial" || val_lower == "normal" || val_lower == "keep-all") {
+            style.word_break_all = false;
+        } else if (val_lower == "break-all" || val_lower == "break-word") {
+            style.word_break_all = true;
+        }
+    } else if (prop == "overflow-wrap" || prop == "word-wrap") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.overflow_wrap_anywhere = m_inherit_parent && m_inherit_parent->overflow_wrap_anywhere;
+        } else if (val_lower == "initial" || val_lower == "normal" || val_lower == "break-word") {
+            style.overflow_wrap_anywhere = false;
+        } else if (val_lower == "anywhere") {
+            style.overflow_wrap_anywhere = true;
+        }
     } else if (prop == "vertical-align") {
         if (val_lower == "initial" || val_lower == "unset") {
             style.vertical_align = VerticalAlign::Baseline;
@@ -6456,13 +6490,44 @@ std::string StyleResolver::resolve_var_functions(
         }
         result.append(value, pos, var_pos - pos);
         const std::size_t content_start = var_pos + 4;
-        const std::size_t content_end = closes_at[var_pos + 3];
+        std::size_t content_end = closes_at[var_pos + 3];
+        // A `<declaration-value>` holds no top-level `!` (CSS Syntax 3 §5.4.6),
+        // so a var-function whose name or fallback carries one is invalid:
+        // `#t { width: var(--u, 3px !important` declares nothing, and the
+        // layout must not read `--u` out of it.
+        {
+            char quote_in_var = '\0';
+            for (std::size_t i = content_start; i < (content_end == kNotClosed ? value.size() : content_end); ++i) {
+                const char d = value[i];
+                if (quote_in_var) {
+                    if (d == '\\' && i + 1 < value.size()) ++i;
+                    else if (d == quote_in_var) quote_in_var = '\0';
+                    continue;
+                }
+                if (d == '\'' || d == '"') { quote_in_var = d; continue; }
+                if (d == '!') return std::string();
+            }
+        }
         if (content_end == kNotClosed) {
-            // Never closed: the text stays, and a var( inside it may still
-            // be a complete one.
-            result.append("var(");
-            pos = content_start;
-            continue;
+            // The end of the input closes it (CSS Syntax 3 §4.3.9): the name
+            // and the fallback after a comma are read as written, so
+            // `margin-left: var(--n` with no `--n` is invalid at computed-value
+            // time (0px, Chromium 158's answer) and `var(--n, 5px` is 5px.
+            // What a sheet leaves in it is no part of the value, though: a `}`
+            // that nothing opens, or a `;`, ends the declaration, and a
+            // var-function holding one is invalid (`#t { width: var(--u, 3px }`
+            // declares nothing, as Chromium 158 has it).
+            int braces = 0;
+            for (std::size_t i = content_start; i < value.size(); ++i) {
+                if (value[i] == '{') ++braces;
+                else if (value[i] == '}') {
+                    if (braces == 0) return std::string();
+                    --braces;
+                } else if (value[i] == ';') {
+                    return std::string();
+                }
+            }
+            content_end = value.size();
         }
 
         // The name ends at the first comma that is not inside parentheses;
@@ -6496,7 +6561,8 @@ std::string StyleResolver::resolve_var_functions(
         } else if (invalid) {
             *invalid = true;
         }
-        pos = content_end + 1;
+        // One past the close -- or the end, when the input closed it.
+        pos = content_end + 1 <= value.size() ? content_end + 1 : value.size();
     }
     return result;
 }
@@ -6851,6 +6917,7 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
         (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock)) {
         pseudo.display = Display::Block;
     }
+    if ((pseudo.is_out_of_flow() || pseudo.is_floated()) && pseudo.inline_outside) pseudo.inline_outside = false;
     // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
     // box is absolutely positioned, the computed value of 'float' is 'none'".
     // `resolve_style` does that for an element once its cascade is over; a
@@ -7393,6 +7460,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.direction = parent_style->direction;
         style.writing_mode = parent_style->writing_mode;
         style.white_space = parent_style->white_space;
+        style.word_break_all = parent_style->word_break_all;
+        style.overflow_wrap_anywhere = parent_style->overflow_wrap_anywhere;
         style.visibility = parent_style->visibility;
         if (!parent_style->custom_properties.empty()) style.custom_properties = parent_style->custom_properties;
         // empty-cells and caption-side inherit per CSS 2.1 17.5.1.2 and 17.4.1.
@@ -8199,42 +8268,26 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     }
 
     // CSS 2.1 §9.7 (`position`) and §9.5.1 (`float`), CSS Display 3 §2.7:
-    // an out-of-flow or floated box is **blockified**, and `inline` computes
-    // to `block`. It runs after the whole cascade, when `display` and
-    // `position` are both final, because the two declarations may come in
-    // any order. The engine's `Display` enum has no separate `inline-flex`
-    // or `inline-grid`, so their inner Flex/Grid type stays unchanged while
-    // the outside-inline bit records the declared level. The inline and
-    // inline-block forms also change here: without this, a `position:absolute`
-    // span stayed `Display::Inline`, `build_boxes` made it an `InlineNode`, and
-    // a block child split the span out of the tree -- Chromium 158 reports
-    // `display:block` and a real box for the same element (finding 940).
-    // Preserve the original level so line-position handling can distinguish
-    // these boxes from ones declared block-level. The flag is only meaningful
-    // on an out-of-flow box; clear the cascade's temporary display hint for
-    // normal-flow boxes and floats.
+    // an out-of-flow or floated box is blockified after the cascade, when
+    // `display`, `position`, and `float` are all final. Preserve the original
+    // outside level for out-of-flow static-position layout; `inline_outside`
+    // separately keeps normal-flow `inline-flex` and `inline-grid` atomic.
     if (!style.is_out_of_flow()) style.out_of_flow_was_inline_level = false;
-
-    // CSS 2.1 §9.7: float computes to `none` for an absolutely or fixedly
-    // positioned box. Retain that computed value as well as keeping it out of
-    // the float placement pass: a declared float on an inline-level positioned
-    // child must not move it to the containing block's top or consume line
-    // width instead of leaving the static-position marker in its source run.
-    if (style.is_out_of_flow()) style.float_type = FloatType::None;
 
     if ((style.is_out_of_flow() || style.is_floated()) &&
         (style.display == Display::Inline || style.display == Display::InlineBlock)) {
         if (style.is_out_of_flow()) style.out_of_flow_was_inline_level = true;
         style.display = Display::Block;
     }
-    // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
-    // box is absolutely positioned, the computed value of 'float' is 'none'".
-    // It runs here, after the whole cascade, for the same reason as the
-    // blockification above: `position` and `float` may come in any order.
-    // Without it an absolutely positioned box that declares a float was laid
-    // out as a float as well: the inline pass made a band of it and the text
-    // beside it moved over, where Chromium 158 leaves the text where it was
-    // (docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md).
+    // Blockified `inline-flex`/`inline-grid` are the block-level Flex/Grid
+    // forms, but an out-of-flow one still needs its original inline marker.
+    if ((style.is_out_of_flow() || style.is_floated()) && style.inline_outside) {
+        if (style.is_out_of_flow()) style.out_of_flow_was_inline_level = true;
+        style.inline_outside = false;
+    }
+    // CSS 2.1 §9.7: float computes to `none` for an absolutely or fixedly
+    // positioned box. It runs after the cascade for the same reason as
+    // blockification: `position` and `float` may come in any order.
     if (style.is_out_of_flow()) style.float_type = FloatType::None;
 
     if (style.border_radius_percent >= 0.0f && style.width > 0.0f) {

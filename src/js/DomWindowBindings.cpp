@@ -2,6 +2,7 @@
 // navigator, screen and storage; the load events; scripts a script inserts;
 // and the handful of interfaces that hang off the window and nothing else.
 
+#include "litebird/css/CssParser.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/ImageBitmap.hpp"
 #include "litebird/render/Canvas2D.hpp"
@@ -41,6 +42,7 @@ struct ChildFrameEntry {
     std::shared_ptr<JsInterpreter> interpreter;
     uint64_t navigation_generation{0};
     bool delaying_parent_load{false};
+    bool exposed{false};
 };
 
 struct WindowPart : RealmPart {
@@ -57,17 +59,94 @@ struct WindowPart : RealmPart {
     bool dcl_fired{false};
     bool load_fired{false};
     bool pending_window_load{false};
+    bool detached{false};
     int delaying_load_count{0};
     int frame_depth{0};
     uint64_t parent_realm_id{0};
     std::weak_ptr<Element> frame_element;
     std::function<void()> on_window_load_complete;
     std::unordered_map<const Element*, ChildFrameEntry> child_frames;
+    std::vector<std::shared_ptr<JsInterpreter>> detached_frames;
 };
 
 static constexpr int kMaxNestedFrameDepth = 16;
 
+// A detached realm the page kept is held on the root realm so its accessors
+// keep running (finding 1182). A realm carries a heap and its bindings, so a
+// page holds at most this many of them: the oldest beyond the cap is stamped
+// `closed` and released, the way `main` released every one of them at once.
+static constexpr size_t kMaxDetachedFrames = 32;
+
+void release_oldest_detached_frames(Realm& keeper) {
+    auto& held = keeper.part<WindowPart>().detached_frames;
+    while (held.size() > kMaxDetachedFrames) {
+        std::shared_ptr<JsInterpreter> oldest = std::move(held.front());
+        held.erase(held.begin());
+        if (!oldest) continue;
+        if (oldest->dom_realm().alive) {
+            JsValue w = oldest->global_object();
+            if (w.is_object() && w.object_val) {
+                // `closed` answers through an own accessor the rest of the
+                // time; the released window's is a plain, stamped answer, and
+                // `operator[]` would write into the accessor's getter slot.
+                w.define_property("closed", boolean(true), 0);
+            }
+        }
+        oldest.reset();
+    }
+}
+
 void finish_window_load_if_ready(Realm& realm);
+
+Realm& root_keeper_realm(Realm& start) {
+    Realm* cur = &start;
+    for (int hops = 0; hops <= kMaxNestedFrameDepth; ++hops) {
+        WindowPart* part = cur->find_part<WindowPart>();
+        if (!part || part->parent_realm_id == 0) break;
+        Realm* parent = find_realm(part->parent_realm_id);
+        if (!parent || !parent->alive || !parent->find_part<WindowPart>()) break;
+        cur = parent;
+    }
+    return *cur;
+}
+
+void detach_child_frame_entry(Realm& keeper, ChildFrameEntry& entry) {
+    ++entry.navigation_generation;
+    if (auto el = entry.element.lock()) el->set_content_document(nullptr);
+    if (!entry.interpreter) return;
+    Realm& child_realm = entry.interpreter->dom_realm();
+    if (child_realm.alive) {
+        if (WindowPart* child_part = child_realm.find_part<WindowPart>()) {
+            child_part->detached = true;
+            child_part->on_window_load_complete = nullptr;
+            auto nested = std::move(child_part->child_frames);
+            child_part->child_frames.clear();
+            for (auto& [_, sub_entry] : nested) detach_child_frame_entry(keeper, sub_entry);
+            if (&keeper != &child_realm) {
+                auto& dst = keeper.part<WindowPart>().detached_frames;
+                for (auto& held : child_part->detached_frames) {
+                    if (held) dst.push_back(std::move(held));
+                }
+                child_part->detached_frames.clear();
+            }
+        }
+    }
+    if (entry.exposed && keeper.alive) {
+        keeper.part<WindowPart>().detached_frames.push_back(std::move(entry.interpreter));
+    } else {
+        entry.interpreter.reset();
+    }
+    release_oldest_detached_frames(keeper);
+}
+
+void detach_all_child_frames(Realm& realm) {
+    WindowPart* part = realm.find_part<WindowPart>();
+    if (!part || part->child_frames.empty()) return;
+    Realm& keeper = root_keeper_realm(realm);
+    auto children = std::move(part->child_frames);
+    part->child_frames.clear();
+    for (auto& [_, entry] : children) detach_child_frame_entry(keeper, entry);
+}
 
 } // namespace
 
@@ -91,18 +170,40 @@ void* find_interpreter_for_realm(uint64_t realm_id) {
 }
 
 namespace {
+std::size_t count_child_frame_windows(Realm& realm) {
+    if (!realm.alive || !realm.document) return 0;
+    WindowPart* part = realm.find_part<WindowPart>();
+    if (!part || part->detached || part->child_frames.empty()) return 0;
+    std::size_t count = 0;
+    for_each_descendant(*realm.document, [&](Node& node) {
+        if (is_html_element(node, "iframe")) {
+            auto& el = static_cast<Element&>(node);
+            auto it = part->child_frames.find(&el);
+            if (it != part->child_frames.end() && it->second.interpreter &&
+                it->second.interpreter->global_object().is_object()) {
+                ++count;
+            }
+        }
+        return true;
+    });
+    return count;
+}
+
 std::vector<JsValue> collect_child_frame_windows(Realm& realm) {
     std::vector<JsValue> out;
     if (!realm.alive || !realm.document) return out;
     WindowPart* part = realm.find_part<WindowPart>();
-    if (!part || part->child_frames.empty()) return out;
+    if (!part || part->detached || part->child_frames.empty()) return out;
     for_each_descendant(*realm.document, [&](Node& node) {
         if (is_html_element(node, "iframe")) {
             auto& el = static_cast<Element&>(node);
             auto it = part->child_frames.find(&el);
             if (it != part->child_frames.end() && it->second.interpreter) {
                 const JsValue& w = it->second.interpreter->global_object();
-                if (w.is_object()) out.push_back(w);
+                if (w.is_object()) {
+                    it->second.exposed = true;
+                    out.push_back(w);
+                }
             }
         }
         return true;
@@ -113,7 +214,7 @@ std::vector<JsValue> collect_child_frame_windows(Realm& realm) {
 JsValue find_named_child_frame_window(Realm& realm, const std::string& target_name) {
     if (target_name.empty() || !realm.alive || !realm.document) return undefined();
     WindowPart* part = realm.find_part<WindowPart>();
-    if (!part || part->child_frames.empty()) return undefined();
+    if (!part || part->detached || part->child_frames.empty()) return undefined();
     JsValue match = undefined();
     for_each_descendant(*realm.document, [&](Node& node) {
         if (!is_html_element(node, "iframe")) return true;
@@ -125,6 +226,7 @@ JsValue find_named_child_frame_window(Realm& realm, const std::string& target_na
         const std::string* attr_name = el.attribute("name");
         const std::string effective_name = !win_name.empty() ? win_name : (attr_name ? *attr_name : std::string());
         if (effective_name == target_name) {
+            it->second.exposed = true;
             match = it->second.interpreter->global_object();
             return false;
         }
@@ -188,7 +290,23 @@ JsValue css_namespace(Realm& realm) {
     }), kMemberFlags);
     css.define_property("supports", make_function(realm, "supports", 1, [](Realm&, Args args) {
         require_args(args, 1, "CSS.supports");
-        return boolean(args.size() >= 2 && !to_str(args[1]).empty());
+        // CSSOM §3.2: the two-argument form asks whether one declaration is
+        // understood, and the one-argument form takes a whole
+        // `<supports-condition>`. Both are read by the evaluator `@supports`
+        // itself uses -- until Phase 922 this was `args.size() >= 2 &&
+        // !value.empty()`, which said yes to every property and value and no
+        // to every condition, so a page that features a rule and then writes it
+        // took the branch the engine would not apply.
+        if (args.size() >= 2) {
+            // CSSOM's two-argument form asks about a declaration, and an empty
+            // value declares nothing: `CSS.supports('--x', '')` is false in
+            // Chromium 158, while `(--x:)` -- the condition form -- is true.
+            // The empty string alone declares nothing; a space is a value
+            // (`CSS.supports('--x', ' ')` is true in Chromium 158).
+            if (to_str(args[1]).empty()) return boolean(false);
+            return boolean(CssParser::supports_declaration_text(to_str(args[0]) + ": " + to_str(args[1])));
+        }
+        return boolean(CssParser::supports_condition(to_str(args[0])));
     }), kMemberFlags);
     css.define_property("@@toStringTag", str("CSS"), PropertyMap::Configurable);
     return css;
@@ -535,44 +653,51 @@ JsValue branded(Realm& realm, const char* iface) {
     return object;
 }
 
+void require_history(Realm& r) {
+    require_brand("History");
+    if (!r.document || !browsing_realm_of(*r.document)) {
+        throw_dom(r, "SecurityError", "The associated Document is not fully active.");
+    }
+}
+
 void setup_history(Iface& I) {
     I.getter("length", [](Realm& r) {
-        require_brand("History");
+        require_history(r);
         return num(static_cast<double>(std::max<std::size_t>(r.part<WindowPart>().history.size(), 1)));
     });
     I.getter("state", [](Realm& r) {
-        require_brand("History");
+        require_history(r);
         WindowPart& part = r.part<WindowPart>();
         return part.history.empty() ? null() : part.history[part.history_index].state;
     });
     I.accessor("scrollRestoration",
-        [](Realm&) {
-            require_brand("History");
+        [](Realm& r) {
+            require_history(r);
             return str("auto");
         },
-        [](Realm&, const JsValue&) { require_brand("History"); });
+        [](Realm& r, const JsValue&) { require_history(r); });
     I.method("pushState", 2, [](Realm& r, Args args) {
-        require_brand("History");
+        require_history(r);
         set_history_state(r, args, false, "pushState");
         return undefined();
     });
     I.method("replaceState", 2, [](Realm& r, Args args) {
-        require_brand("History");
+        require_history(r);
         set_history_state(r, args, true, "replaceState");
         return undefined();
     });
     I.method("back", 0, [](Realm& r, Args) {
-        require_brand("History");
+        require_history(r);
         traverse_history(r, -1);
         return undefined();
     });
     I.method("forward", 0, [](Realm& r, Args) {
-        require_brand("History");
+        require_history(r);
         traverse_history(r, 1);
         return undefined();
     });
     I.method("go", 0, [](Realm& r, Args args) {
-        require_brand("History");
+        require_history(r);
         traverse_history(r, js_arg(args, 0).is_undefined() ? 0 : to_long(args[0]));
         return undefined();
     });
@@ -1665,6 +1790,7 @@ void setup_window(Iface& I) {
     I.getter("parent", [](Realm& r) {
         Realm& wr = resolve_window_realm(r);
         WindowPart& part = wr.part<WindowPart>();
+        if (part.detached) return null();
         if (part.parent_realm_id != 0) {
             Realm* parent = find_realm(part.parent_realm_id);
             auto fe = part.frame_element.lock();
@@ -1678,6 +1804,7 @@ void setup_window(Iface& I) {
         Realm* cur = &wr;
         for (int hops = 0; hops <= kMaxNestedFrameDepth; ++hops) {
             WindowPart& part = cur->part<WindowPart>();
+            if (part.detached) return null();
             if (part.parent_realm_id == 0) return cur->window;
             Realm* parent = find_realm(part.parent_realm_id);
             auto fe = part.frame_element.lock();
@@ -1755,6 +1882,7 @@ void setup_window(Iface& I) {
     I.getter("closed", [](Realm& r) {
         Realm& wr = resolve_window_realm(r);
         WindowPart& part = wr.part<WindowPart>();
+        if (part.detached) return boolean(true);
         if (part.parent_realm_id != 0) {
             Realm* parent = find_realm(part.parent_realm_id);
             auto fe = part.frame_element.lock();
@@ -1764,7 +1892,7 @@ void setup_window(Iface& I) {
     });
     I.getter("length", [](Realm& r) {
         Realm& wr = resolve_window_realm(r);
-        return num(static_cast<double>(collect_child_frame_windows(wr).size()));
+        return num(static_cast<double>(count_child_frame_windows(wr)));
     });
     I.accessor("opener", [](Realm&) { return null(); }, [](Realm&, const JsValue&) {});
     I.getter("frameElement", [](Realm& r) {
@@ -1774,7 +1902,7 @@ void setup_window(Iface& I) {
             throw_dom(caller, "SecurityError", "Blocked a frame from accessing a cross-origin frameElement.");
         }
         WindowPart& part = wr.part<WindowPart>();
-        if (part.parent_realm_id == 0) return null();
+        if (part.detached || part.parent_realm_id == 0) return null();
         Realm* parent = find_realm(part.parent_realm_id);
         auto fe = part.frame_element.lock();
         if (!parent || !parent->alive || !fe || !fe->is_connected()) return null();
@@ -1827,7 +1955,7 @@ void setup_window(Iface& I) {
 
     I.method("getComputedStyle", 1, [](Realm& r, Args args) {
         require_window(r);
-        require_args(args, 1, "getComputedStyle");
+        require_args(args, 1, "Window.getComputedStyle");
         Node* node = node_ptr(args[0]);
         if (!node || !node->is_element()) {
             js_throw_type_error("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
@@ -1850,7 +1978,7 @@ void setup_window(Iface& I) {
     });
     I.method("matchMedia", 1, [](Realm& r, Args args) {
         require_window(r);
-        require_args(args, 1, "matchMedia");
+        require_args(args, 1, "Window.matchMedia");
         auto state = std::make_shared<MediaQueryState>();
         state->media = to_str(args[0]);
         state->matches = evaluate_media_query(state->media);
@@ -1871,7 +1999,7 @@ void setup_window(Iface& I) {
     I.method("postMessage", 1, [](Realm& r, Args args) {
         Realm& target_wr = resolve_window_realm(r);
         Realm& sender_wr = caller_realm_or(r);
-        require_args(args, 1, "postMessage");
+        require_args(args, 1, "Window.postMessage");
         std::string target_origin_arg = "*";
         JsValue transfer = undefined();
         if (args.size() >= 2 && !args[1].is_undefined()) {
@@ -1905,6 +2033,7 @@ void setup_window(Iface& I) {
         EventLoop::default_loop().post_task([target_id, sender_id, message = std::move(message), sender_origin, required_origin, same_sender_target]() {
             Realm* target = find_realm(target_id);
             if (!target || !target->alive || !target->window.is_object()) return;
+            if (const WindowPart* wp = target->find_part<WindowPart>(); wp && wp->detached) return;
             if (!required_origin.empty()) {
                 const std::string actual = effective_origin_string(*target);
                 if (required_origin == "null") {
@@ -1937,12 +2066,12 @@ void setup_window(Iface& I) {
     });
     I.method("requestIdleCallback", 1, [](Realm& r, Args args) {
         require_window(r);
-        require_args(args, 1, "requestIdleCallback");
+        require_args(args, 1, "Window.requestIdleCallback");
         const JsValue callback = args[0];
         if (!callback.is_function()) js_throw_type_error("requestIdleCallback: the callback is not a function");
         Realm* realm = &r;
         const uint32_t id = EventLoop::default_loop().set_timeout([realm, callback]() {
-            if (!realm->alive) return;
+            if (!realm->alive || realm->part<WindowPart>().detached) return;
             JsValue deadline = JsValue::make_object();
             deadline.set_property("didTimeout", boolean(false));
             deadline.define_property("timeRemaining", make_function(*realm, "timeRemaining", 0, [](Realm&, Args) {
@@ -2204,7 +2333,7 @@ void setup_window(Iface& I) {
         return undefined();
     });
     I.method("btoa", 1, [](Realm& r, Args args) {
-        require_args(args, 1, "btoa");
+        require_args(args, 1, "Window.btoa");
         const std::u16string text = js_utf8_to_utf16(to_str(args[0]));
         std::string bytes;
         for (char16_t unit : text) {
@@ -2224,7 +2353,7 @@ void setup_window(Iface& I) {
         return str(out);
     });
     I.method("atob", 1, [](Realm& r, Args args) {
-        require_args(args, 1, "atob");
+        require_args(args, 1, "Window.atob");
         std::string text;
         for (char c : to_str(args[0])) {
             if (!is_ascii_space(c)) text += c;
@@ -2443,7 +2572,7 @@ bool request_child_frame_navigation(Realm& child, const Url& target, const std::
 }
 
 void navigate(Realm& realm, const Url& target, bool replace) {
-    if (!realm.document || !realm.window.is_object()) return;
+    if (!realm.document || !realm.window.is_object() || realm.part<WindowPart>().detached) return;
     const std::string old_url = realm.document->url();
     Url current;
     if (!Url::parse(old_url, nullptr, current)) return;
@@ -3051,6 +3180,7 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
         // Otherwise `srcdoc` takes precedence over `src` whenever present.
         const std::string* srcdoc = navigation_url.empty() ? iframe_ptr->attribute("srcdoc") : nullptr;
         if (srcdoc) {
+            if (sandbox.allow_scripts) found->second.exposed = true;
             const std::string markup = *srcdoc;
             auto new_doc = std::make_shared<Document>();
             new_doc->set_url("about:srcdoc");
@@ -3110,6 +3240,7 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
 
         if (target_url.scheme == "javascript") {
             if (sandbox.allow_scripts && same_effective_origin(*pr, child_realm)) {
+                found->second.exposed = true;
                 std::string code_pct = target_url.pathname() + target_url.search();
                 // Evaluate javascript: URL in child realm; if result is string, replace document.
                 JsIntrinsics* prev = &JsIntrinsics::get();
@@ -3203,6 +3334,7 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
         new_doc->set_referrer_url(ResourceLoader::referrer_for_request(
             ctx.referrer_url, final_url, ctx.referrer_policy));
         init_iframe_document_context(*pr, *iframe_ptr, *new_doc, sandbox);
+        if (sandbox.allow_scripts) found->second.exposed = true;
         iframe_ptr->set_content_document(new_doc);
         child_interp->navigate_document(new_doc);
         child_interp->dom_realm().part<WindowPart>().on_window_load_complete = std::move(saved_cb);
@@ -3284,7 +3416,7 @@ bool request_child_frame_navigation(Realm& child, const Url& target, const std::
 void fire_load_events(Realm& realm) {
     if (!realm.alive || !realm.document || !realm.window.is_object()) return;
     WindowPart& part = realm.part<WindowPart>();
-    if (part.load_fired) return;
+    if (part.detached || part.load_fired) return;
 
     JsIntrinsics* prev = &JsIntrinsics::get();
     if (realm.intrinsics) JsIntrinsics::set_current(realm.intrinsics);
@@ -3401,6 +3533,7 @@ void attach_window(Realm& realm, const JsValue& global, const std::shared_ptr<Do
     }
 
     WindowPart& part = realm.part<WindowPart>();
+    detach_all_child_frames(realm);
     part.history.clear();
     part.history_index = 0;
     part.ids.clear();
@@ -3408,10 +3541,12 @@ void attach_window(Realm& realm, const JsValue& global, const std::shared_ptr<Do
     part.dcl_fired = false;
     part.load_fired = false;
     part.pending_window_load = false;
+    part.detached = false;
     part.delaying_load_count = 0;
     part.on_window_load_complete = nullptr;
     part.module_graph.reset();
     part.child_frames.clear();
+    if (part.parent_realm_id == 0) part.detached_frames.clear();
     if (document) {
         document->set_has_window(true);
         document->set_browsing_realm_id(realm.id);
@@ -3424,11 +3559,16 @@ void attach_window(Realm& realm, const JsValue& global, const std::shared_ptr<Do
         // cannot replace it.
         JsValue object = wrap(realm, document);
         define_accessor_value(object.object_val, "location",
-            make_function(realm, "location", 0, [](Realm& r, Args) -> JsValue {
-                return r.window.is_object() ? r.window.get_property("location") : null();
+            make_function(realm, "location", 0, [](Realm&, Args) -> JsValue {
+                auto& d = static_cast<Document&>(
+                    Iface::receiver([](const Node& n) { return n.is_document(); }, "Document"));
+                Realm* view = browsing_realm_of(d);
+                return (view && view->window.is_object()) ? view->window.get_property("location") : null();
             }),
-            make_function(realm, "location", 1, [](Realm& r, Args args) -> JsValue {
-                navigate_to(r, js_arg(args, 0), false);
+            make_function(realm, "location", 1, [](Realm&, Args args) -> JsValue {
+                auto& d = static_cast<Document&>(
+                    Iface::receiver([](const Node& n) { return n.is_document(); }, "Document"));
+                if (Realm* view = browsing_realm_of(d)) navigate_to(*view, js_arg(args, 0), false);
                 return undefined();
             }));
     }
@@ -3438,6 +3578,7 @@ void attach_window(Realm& realm, const JsValue& global, const std::shared_ptr<Do
 Realm* browsing_realm_of(const Document& document) {
     Realm* r = find_realm(document.browsing_realm_id());
     if (!r || !r->alive || r->document.get() != &document || !r->window.is_object()) return nullptr;
+    if (const WindowPart* part = r->find_part<WindowPart>(); part && part->detached) return nullptr;
     return r;
 }
 
@@ -3470,19 +3611,11 @@ void note_iframe_connected(Realm& realm, Element& iframe, bool connected) {
     if (!connected) {
         auto it = part.child_frames.find(&iframe);
         if (it == part.child_frames.end()) return;
-        ++it->second.navigation_generation;
-        if (it->second.interpreter) {
-            JsValue w = it->second.interpreter->global_object();
-            if (w.is_object() && w.object_val) {
-                // `closed` answers through an own accessor the rest of the
-                // time; the detached window's is a plain, stamped answer, and
-                // `operator[]` would write into the accessor's getter slot.
-                w.define_property("closed", boolean(true), 0);
-            }
-        }
-        iframe.set_content_document(nullptr);
         const bool was_delaying = it->second.delaying_parent_load;
+        ChildFrameEntry entry = std::move(it->second);
         part.child_frames.erase(it);
+        iframe.set_content_document(nullptr);
+        detach_child_frame_entry(root_keeper_realm(realm), entry);
         if (was_delaying) {
             if (part.delaying_load_count > 0) --part.delaying_load_count;
             finish_window_load_if_ready(realm);
@@ -3491,8 +3624,10 @@ void note_iframe_connected(Realm& realm, Element& iframe, bool connected) {
     }
 
     // Only an `<iframe>` connected to an active browsing-context Document gets a
-    // nested browsing context (never inside `<template>` or `DOMParser`).
-    if (!realm.window.is_object() || !realm.document || !iframe.is_connected()) return;
+    // nested browsing context (never inside `<template>`, `DOMParser`, or a
+    // detached frame's retained document).
+    if (part.detached || !realm.window.is_object() || !realm.document || !iframe.is_connected()) return;
+    if (browsing_realm_of(*realm.document) != &realm) return;
     if (document_of(realm, iframe) != realm.document) return;
     if (part.frame_depth >= kMaxNestedFrameDepth) return;
     if (part.child_frames.count(&iframe) != 0) return;
@@ -3526,6 +3661,7 @@ void note_iframe_connected(Realm& realm, Element& iframe, bool connected) {
 void note_iframe_attribute_changed(Realm& realm, Element& iframe, const std::string& name) {
     if (!realm.alive || !realm.window.is_object() || !realm.document || !iframe.is_connected()) return;
     WindowPart& part = realm.part<WindowPart>();
+    if (part.detached || browsing_realm_of(*realm.document) != &realm) return;
     auto it = part.child_frames.find(&iframe);
     if (it == part.child_frames.end() || !it->second.interpreter) return;
 
@@ -3555,11 +3691,13 @@ JsValue iframe_content_window(Realm& caller_realm, Element& iframe) {
     Realm* owner_realm = realm_if_any(iframe);
     if (!owner_realm || !owner_realm->alive) owner_realm = &caller_realm;
     WindowPart* part = owner_realm->find_part<WindowPart>();
-    if (!part) return null();
+    if (!part || part->detached) return null();
     auto it = part->child_frames.find(&iframe);
     if (it == part->child_frames.end() || !it->second.interpreter) return null();
     const JsValue& w = it->second.interpreter->global_object();
-    return w.is_object() ? w : null();
+    if (!w.is_object()) return null();
+    it->second.exposed = true;
+    return w;
 }
 
 JsValue iframe_content_document(Realm& caller_realm, Element& iframe) {
@@ -3567,12 +3705,13 @@ JsValue iframe_content_document(Realm& caller_realm, Element& iframe) {
     Realm* owner_realm = realm_if_any(iframe);
     if (!owner_realm || !owner_realm->alive) owner_realm = &caller_realm;
     WindowPart* part = owner_realm->find_part<WindowPart>();
-    if (!part) return null();
+    if (!part || part->detached) return null();
     auto it = part->child_frames.find(&iframe);
     if (it == part->child_frames.end() || !it->second.interpreter) return null();
     Realm& child_realm = it->second.interpreter->dom_realm();
     Realm& effective_caller = caller_realm_or(caller_realm);
     if (!same_effective_origin(effective_caller, child_realm) || !child_realm.document) return null();
+    it->second.exposed = true;
     return wrap(child_realm, child_realm.document);
 }
 

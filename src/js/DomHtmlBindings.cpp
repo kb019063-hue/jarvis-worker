@@ -4963,7 +4963,7 @@ JsValue canvas_create_pattern(Realm& r, Args args, const char* owner_slot,
     const JsValue receiver = JsValue::current_this();
     auto context = receiver.canvas_context();
     if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
-    require_args(args, 2, "createPattern");
+    require_args(args, 2, "CanvasRenderingContext2D.createPattern");
     const JsValue& source_value = args[0];
     auto element = element_of(source_value);
     // CanvasImageSource conversion is a native element identity check: an

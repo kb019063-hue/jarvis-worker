@@ -48,6 +48,18 @@ and none lost. The pages are in the pull request
 (`tests/canvas/1154-path-boundaries.js`, `tests/canvas/1154-removed-frame.js`);
 the counts are in the note of 16 December in #1154 that says it holds.
 
+**In review, phase 1182** (`docs/phases/1182-detached-frame-realm.md`,
+finding 1182, PR #1182): the realm of a removed frame is retained detached
+instead of shut down, and the retained document, window and elements keep
+their accessors — `defaultView`, `location` and both `getSelection` doors
+answer as the browser has them, `history` refuses with `SecurityError`,
+saved constructors, closures, `eval` and `postMessage` keep working, and a
+computed style of the child realm answers through both doors. The retention
+is bounded at 32 detached realms per page. Three browser teardown families
+(context loss, listener suppression, interface-object hiding) and the cap's
+divergence are written down in finding 1182 for the landing session to
+classify.
+
 ## Files
 
 `src/js/DomBindings.cpp`, `src/js/DomWindowBindings.cpp`, realm lifetime and

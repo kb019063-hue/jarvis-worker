@@ -27,7 +27,6 @@ css-backgrounds/background-image-gradient-currentcolor-self-repaint.html -> css-
 css-backgrounds/background-image-gradient-currentcolor-visited.html -> css-backgrounds/background-image-gradient-currentcolor-visited-ref.html
 css-backgrounds/background-image-none-gradient-repaint.html -> css-backgrounds/background-clip-color-repaint-ref.html
 css-backgrounds/background-image-shared-stylesheet.html -> css-backgrounds/background-image-shared-stylesheet-ref.html
-css-backgrounds/background-multiple-layers-table-cell.html -> css-backgrounds/background-multiple-layers-table-cell-ref.html
 css-backgrounds/background-position-calc-minmax-001.html -> css-backgrounds/reference/ref-filled-green-100px-square.xht
 css-backgrounds/background-position-negative-percentage-comparison-002.html -> css-backgrounds/reference/background-position-negative-percentage-comparison-ref.html
 css-backgrounds/background-position-negative-percentage-comparison.html -> css-backgrounds/reference/background-position-negative-percentage-comparison-ref.html

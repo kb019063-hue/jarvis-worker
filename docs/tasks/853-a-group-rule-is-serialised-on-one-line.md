@@ -22,11 +22,34 @@ fell from 908 to 850 disagreements, 58 fewer on the current baseline; after Phas
 claim that both references serialize keyframes alike was incorrect: jsdom 31 and
 Chromium 158 disagree even for an empty keyframes rule.
 
-**Still open:** `@keyframes` formatting and the group-rule object models for
-`@supports` and `@layer`, which currently flatten their children. Container rules
-still lack their own CSSContainerRule interface and live child list; this change
-only fixes their exposed text and the sheet writer. Other CSSOM serialization and
-query normalization are outside this slice.
+**Phase 1109** ([phase](../phases/1109-a-group-rule-is-a-rule-of-its-own.md),
+[finding](../findings/1109-a-rule-that-was-not-there.md)) does the rest of it:
+`@supports`, `@layer name { }`, `@layer a, b;` and `@container` are rules of the
+sheet holding rules of their own (`CSSSupportsRule`, `CSSLayerBlockRule`,
+`CSSLayerStatementRule`, `CSSContainerRule`), `CSSStyleRule` has the empty
+`cssRules` CSSOM gives it, `CSSMediaRule` has `conditionText`, and `@keyframes`
+serialises one frame per line with `from`/`to` as `0%`/`100%` and a quoted name
+as an escaped identifier. Three pages, 383 lines, 0 differing from Chromium 158
+where `main` differs on 266; 1,001 suites pass and the rule-list lane is 0.
+
+`keyframes_are_rules_of_the_cssom` in `tests/test_suite.cpp` had asserted the
+old `from|to` under the comment "kept as written"; that was this engine's
+behaviour and not the reference's, and it is updated.
+
+**Phase 1176** ([phase](../phases/1176-css-grouping-rule-owns-the-shared-members.md),
+[finding](../findings/1176-css-grouping-rule-members-were-copied-onto-subclasses.md))
+moves `cssRules`, `insertRule` and `deleteRule` to
+`CSSGroupingRule.prototype`, with media, supports and container rules inheriting
+through `CSSConditionRule`. Chromium 158 keeps `CSSStyleRule` directly under
+`CSSRule` and gives it its own child-list methods, so it stays separate. The
+non-standard `rules` alias is not installed on `CSSGroupingRule`.
+
+**Still open:** the layer cascade order (`@layer a` before `@layer b` does not
+decide which declaration wins), `@supports`' condition, which is never asked so
+a block always applies, `CSSLayerStatementRule.nameList` as a plain `Array`
+rather than a frozen `ObservableArray`, and a `@keyframes` name that is an
+escaped identifier rather than a string. Other CSSOM serialization and query
+normalization are outside this slice.
 
 ## Files
 

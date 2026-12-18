@@ -124,6 +124,12 @@ std::vector<std::pair<std::string, JsValue>> enumerable_own_properties(const JsV
     return pairs;
 }
 
+/// The table that holds `value`'s own named properties, if it has one.
+PropertyMap* own_table(const JsValue& value, bool create) {
+    if (JsObject* cell = value.property_cell(create)) return &cell->properties;
+    return value.loose_properties(create);
+}
+
 /// The own keys `[[OwnPropertyKeys]]` reports for `object`: the string keys in
 /// `own_keys`' order (indices ascending, then creation order), and after every
 /// one of them the symbols, in the order they were made.
@@ -135,12 +141,20 @@ std::vector<std::pair<std::string, JsValue>> enumerable_own_properties(const JsV
 /// have to add the symbols themselves; this is that list.
 std::vector<std::string> assign_keys(const JsValue& object, bool enumerable_only = true) {
     std::vector<std::string> keys = reflected_own_keys(object, !enumerable_only);
-    if (JsObject* cell = object.property_cell()) {
-        // The table is walked twice — once by `own_keys` above and once here —
-        // rather than counted first: the count a symbol key would have to be
-        // compared against is not `keys.size()`, because an array's indices
-        // are elements and not table entries.
-        for (const auto& entry : cell->properties) {
+    // The symbols come from `own_table`, the table `js_own_property_keys` and
+    // `Object.getOwnPropertySymbols` take theirs from — not from
+    // `property_cell` alone: a native function keeps its few properties in the
+    // table beside its payload until a cell is made for it, and `own_table`
+    // reads whichever of the two holds them. Before, the walk saw no symbol
+    // key at all on such a function, so `Symbol.species` was missing from
+    // `Reflect.ownKeys(Promise)`, `Array`, `RegExp`, `Map` and `Set`, a symbol
+    // written on a native function was missing from this list and from
+    // `Object.getOwnPropertyDescriptors`, and `Object.assign` copied none.
+    // The table is walked rather than counted first: the count a symbol key
+    // would have to be compared against is not `keys.size()`, because an
+    // array's indices are elements and not table entries.
+    if (PropertyMap* table = own_table(object, /*create=*/false)) {
+        for (const auto& entry : *table) {
             // `Object.assign` copies only the enumerable symbols; the
             // `[[OwnPropertyKeys]]` a caller like `Reflect.ownKeys` asks for
             // reports every one of them.
@@ -151,12 +165,6 @@ std::vector<std::string> assign_keys(const JsValue& object, bool enumerable_only
         }
     }
     return keys;
-}
-
-/// The table that holds `value`'s own named properties, if it has one.
-PropertyMap* own_table(const JsValue& value, bool create) {
-    if (JsObject* cell = value.property_cell(create)) return &cell->properties;
-    return value.loose_properties(create);
 }
 
 JsValue descriptor_for(const JsValue& object, const std::string& key) {
@@ -508,7 +516,14 @@ bool define_array_index_descriptor(JsValue object, const std::string& key, size_
         if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
     }
     if (index >= old_length && !length_writable) {
-        return refuse("Cannot define property past a read only length");
+        // V8's word for it, measured on Node v22.22.3: an index at or past a
+        // read-only `length` is a *new* element that cannot be added, so the
+        // sentence is the non-extensible one and it names the index —
+        // "Cannot define property 5, object is not extensible". The old text,
+        // "Cannot define property past a read only length", was invented here
+        // and said no engine's words (finding 1094). An index *inside* the
+        // length is still definable, which is why this asks `>=`.
+        return refuse("Cannot define property " + key + ", object is not extensible");
     }
 
     // Reads prefer a dense element to the map; sparse entries need not be
@@ -966,7 +981,10 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
             if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
         }
         if (index >= length_now && !length_writable) {
-            js_throw_type_error("Cannot define property past a read only length");
+            // The same sentence as the other road into this rule, and V8's
+            // (Node v22.22.3, finding 1094): the new element cannot be
+            // added, and the index is named.
+            js_throw_type_error("Cannot define property " + key + ", object is not extensible");
         }
     }
     const bool host_keeps = cell && cell->exotic && array_index && cell->exotic->owns_place(cell, key);
@@ -1718,6 +1736,37 @@ const char* kErrorNames[7] = {"Error", "TypeError", "RangeError", "SyntaxError",
                               "ReferenceError", "EvalError", "URIError"};
 
 } // namespace
+
+// ---------------------------------------------------------------------------
+// The two own-property questions a built-in in another file asks
+// ---------------------------------------------------------------------------
+
+std::vector<std::string> js_own_property_keys(const JsValue& object) {
+    std::vector<std::string> keys;
+    if (dom::cross_origin_own_keys(object, /*include_non_enumerable=*/true, keys)) return keys;
+    keys = reflected_own_keys(object, /*include_non_enumerable=*/true);
+    // `own_keys` answers with strings only. The symbols are in the object's
+    // own table, which is a cell's or, for a native function that has none,
+    // the table beside its payload (`own_table`): `Object
+    // .getOwnPropertySymbols`' list, in creation order, after every string key.
+    if (PropertyMap* table = own_table(object, /*create=*/false)) {
+        for (const auto& entry : *table) {
+            JsValue symbol;
+            if (js_symbol_from_key(entry.first, symbol)) keys.push_back(entry.first);
+        }
+    }
+    return keys;
+}
+
+bool js_own_property_is_enumerable(const JsValue& object, const std::string& key) {
+    // `descriptor_for` is the account `Object.getOwnPropertyDescriptor` gives,
+    // so every kind of object this engine has — array, string wrapper,
+    // arguments, typed array, host collection — is described as it is there.
+    const JsValue descriptor = descriptor_for(object, key);
+    if (descriptor.is_undefined()) return false;
+    const JsValue enumerable = descriptor.get_property("enumerable");
+    return enumerable.type == JsType::Boolean && enumerable.bool_val;
+}
 
 // ---------------------------------------------------------------------------
 // Object, Function.prototype, Boolean, Symbol, Reflect

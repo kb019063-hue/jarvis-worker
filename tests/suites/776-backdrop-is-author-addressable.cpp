@@ -115,10 +115,18 @@ TEST(backdrop_is_author_addressable) {
         assert(!SelectorList::parse("::backdrop.x", list));
         assert(!SelectorList::parse("::backdrop::backdrop", list));
         assert(!SelectorList::parse(":not(::backdrop)", list));
-        assert(!SelectorList::parse(":is(::backdrop)", list));
-        // A pseudo-element is not a selector inside a functional pseudo-class
-        // either (Selectors 4 §3.2), and one selector of a list that is not a
-        // selector does not take the others with it.
+        assert(!SelectorList::parse(":has(::backdrop)", list));
+        // A pseudo-element is not valid inside a functional pseudo-class
+        // (Selectors 4 §3.2): non-forgiving `:not()` and `:has()` reject it
+        // (`!SelectorList::parse` above), while forgiving `:is()` and
+        // `:where()` (Phase 1144, §4.2) drop the branch and stay valid as empty
+        // lists that match neither elements nor `::backdrop`.
+        assert(SelectorList::parse(":is(::backdrop)", list));
+        assert(!list.matches(*d));
+        assert(list.matching_specificity_for_pseudo(*d, "backdrop") == -1);
+        assert(SelectorList::parse(":where(::backdrop)", list));
+        assert(!list.matches(*d));
+        assert(list.matching_specificity_for_pseudo(*d, "backdrop") == -1);
         const StyleSheet arguments = CssParser::parse(R"(
             :not(::backdrop) { opacity: 0.1 }
             :is(::backdrop) { opacity: 0.2 }
@@ -126,11 +134,11 @@ TEST(backdrop_is_author_addressable) {
             :has(::backdrop) { opacity: 0.4 }
             ::backdrop span, dialog::backdrop { opacity: 0.5 }
         )");
-        assert(arguments.rules.size() == 1);
+        assert(arguments.rules.size() == 3);
         assert(arguments.rules[0].selectors.size() == 1);
-        assert(arguments.rules[0].selectors[0].cached_specificity == (Specificity{0, 0, 2}));
-        assert(!SelectorList::parse(":where(::backdrop)", list));
-        assert(!SelectorList::parse(":has(::backdrop)", list));
+        assert(arguments.rules[1].selectors.size() == 1);
+        assert(arguments.rules[2].selectors.size() == 1);
+        assert(arguments.rules[2].selectors[0].cached_specificity == (Specificity{0, 0, 2}));
         // And what it does not: `::before` is still a selector that matches
         // nothing. `::before span` parsed when Phase 776 was written; since
         // Phase 930 the matcher records `::before` and `::after` as the

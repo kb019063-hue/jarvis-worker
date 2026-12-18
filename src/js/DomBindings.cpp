@@ -1139,6 +1139,7 @@ void trace_wrapper(Heap& heap, JsObject& cell) {
             break;
         case NodeType::Document:
             mark_object_of(heap, static_cast<Document&>(*node).existing_doctype_node());
+            mark_object_of(heap, static_cast<Document&>(*node).existing_template_document());
             break;
         case NodeType::DocumentType:
             if (auto document = static_cast<DocumentTypeNode&>(*node).document()) {
@@ -1552,13 +1553,30 @@ void throw_dom(Realm& realm, const char* name, const std::string& message) {
     js_throw(make_dom_exception(realm, name, message));
 }
 
-void throw_illegal_invocation(const char* iface) {
-    js_throw_type_error(std::string("Illegal invocation: the receiver is not a valid instance of ") + iface);
+void throw_illegal_invocation(const char* /*iface*/) {
+    // Chromium says the two words and nothing more (measured, 158; the row
+    // of task 1076 that #1178 takes). The callers keep naming the interface
+    // they wanted; it is not part of the sentence a page catches.
+    js_throw_type_error("Illegal invocation");
 }
 
 void require_args(Args args, std::size_t count, const char* what) {
     if (args.size() >= count) return;
-    js_throw_type_error(std::string("Failed to execute '") + what + "': " + std::to_string(count) +
+    // The browser's sentence names the operation and the interface that has
+    // it — `Failed to execute 'initMessageEvent' on 'MessageEvent': 1 argument
+    // required, but only 0 present.` — and a constructor says `Failed to
+    // construct 'File': …` (measured, Chromium 158; task 1076's row, the
+    // item #1178 takes). A dotted `what` is a method of its interface; a
+    // bare one is a constructor that names itself.
+    const std::string name(what);
+    const std::string::size_type dot = name.rfind('.');
+    std::string sentence;
+    if (dot == std::string::npos) {
+        sentence = "Failed to construct '" + name + "': ";
+    } else {
+        sentence = "Failed to execute '" + name.substr(dot + 1) + "' on '" + name.substr(0, dot) + "': ";
+    }
+    js_throw_type_error(sentence + std::to_string(count) +
                         " argument" + (count == 1 ? "" : "s") + " required, but only " +
                         std::to_string(args.size()) + " present.");
 }

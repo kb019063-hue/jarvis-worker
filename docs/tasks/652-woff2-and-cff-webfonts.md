@@ -35,7 +35,16 @@ FontMatrix overrides, into the same Type 2 interpreter; see
 [Phase 1042](../phases/1042-cid-cff-webfonts.md) and
 [finding 1042](../findings/1042-cid-sources-were-never-loaded.md).
 
-**Still open:** CFF 2 outlines are refused with a recorded reason, hinting
+Phase 1097 closes the **CFF2-variable** slice: a CFF2 OTTO face loads through
+the same `load_memory` boundary — whitelisted Top DICT, 32-bit INDEX counts,
+FDSelect formats 0/3/4, per-FD Private DICTs, an ItemVariationStore — and its
+default master renders through the same Type 2 interpreter, the blend
+operators applying the default coordinates (every delta zero, the identity);
+malformed CFF2 structures refuse the face. No instancing: no avar, no HVAR,
+no user-space coordinates. See [Phase 1097](../phases/1097-cff2-webfonts.md)
+and [finding 1097](../findings/1097-cff2-sources-were-never-loaded.md).
+
+**Still open:** hinting
 is parsed but unused, seac composition draws nothing, and metadata
 presentation is optional and still absent. URL/CORS, source fallback and
 input/output/decompression bounds are kept as they were.
@@ -56,9 +65,12 @@ not claim to finish them.
 
 [Phase 1042](../phases/1042-cid-cff-webfonts.md),
 [finding 1042](../findings/1042-cid-sources-were-never-loaded.md),
+[Phase 1097](../phases/1097-cff2-webfonts.md),
+[finding 1097](../findings/1097-cff2-sources-were-never-loaded.md),
 `tests/suites/652-woff1-webfonts.cpp`,
 `tests/suites/801-woff2-webfonts.cpp`, `tests/suites/995-cff-otto-webfonts.cpp`,
-`tests/suites/1042-cid-cff-webfonts.cpp`, `ROADMAP.md`.
+`tests/suites/1042-cid-cff-webfonts.cpp`,
+`tests/suites/1097-cff2-webfonts.cpp`, `ROADMAP.md`.
 [finding 652](../findings/652-woff-sources-were-never-loaded.md),
 [Phase 801](../phases/801-woff2-webfonts.md),
 [finding 801](../findings/801-woff2-sources-were-never-loaded.md), ROADMAP.md

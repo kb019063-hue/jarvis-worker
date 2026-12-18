@@ -43,20 +43,53 @@ void print_banner() {
 
 /// Runs the loop of a one-shot host until it is idle, or until `budget` of
 /// loop time or `wall_limit_seconds` of real time are spent, and says so on
-/// standard error when it was the real-time limit that ended it with
+/// standard error when it was one of those limits that ended it with
 /// callbacks still due. What the page printed is then not all it would have
 /// printed, the exit status does not show it, and until this line existed
 /// nothing did: a web-platform-test whose load handlers took 11 seconds in a
 /// sanitizer build on a busy machine ended with no result and no message.
-void run_page_loop(litebird::EventLoop& loop, std::chrono::milliseconds budget, int wall_limit_seconds) {
+///
+/// The settle a page gets before it is painted has one counted limit of its
+/// own (finding 1049): one animation frame, so a page that animates is painted
+/// at the same frame on a slow machine and a fast one -- and a frame is every
+/// callback a page asked for before it, not one callback. Everything else is
+/// main's own 100,000 callbacks (400,000 here, so that a page that ends is
+/// never cut) and the wall limit. Which limit ended the settle is said, because
+/// it means different things: a frame is a page that animates and was painted
+/// where it got to, the count is a page that never yields, and the wall limit
+/// is a page that never got that far.
+/// How many callbacks a page's settle may run before it is cut, where main
+/// stops at 100,000. Four times that, because a page that ends must not be cut:
+/// the landing session's 41 pages include a poll of the clock for a second,
+/// which takes about 100,000 callbacks on this machine and 200,000 on a slow
+/// one, and main loses those by a hair. What the count is still for is a page
+/// that never yields, and 400,000 of them take 0.5 s to 2.5 s (finding 1049).
+constexpr size_t kSettleCallbacks = 400000;
+
+void run_page_loop(litebird::EventLoop& loop, std::chrono::milliseconds budget, int wall_limit_seconds,
+                   std::optional<size_t> max_frames = std::nullopt) {
     const auto wall_limit = std::chrono::seconds(wall_limit_seconds);
     const auto began = std::chrono::steady_clock::now();
-    loop.run_until_idle(budget, 100000, wall_limit);
-    if (std::chrono::steady_clock::now() - began < wall_limit || !loop.has_pending_tasks()) return;
+    const size_t frames_before = loop.animation_frames_run();
+    const size_t callbacks = loop.run_until_idle(budget, kSettleCallbacks, wall_limit, max_frames);
+    const size_t frames_run = loop.animation_frames_run() - frames_before;
+    if (!loop.has_pending_tasks()) return;
     const auto wait = loop.time_until_next();
+    if (max_frames && frames_run >= *max_frames) {
+        std::cerr << "litebird: the page was painted after " << frames_run
+                  << " animation frame(s); the rest of the animation was not run (an animation "
+                     "that never ends is painted where it got to)\n";
+        return;
+    }
     if (!wait || wait->count() > 0) return;      // what is left is a timer that is not due yet
-    std::cerr << "litebird: the event loop was stopped after " << wall_limit_seconds
-              << " s of real time with callbacks still due (--wall-limit=SECONDS allows more)\n";
+    if (std::chrono::steady_clock::now() - began >= wall_limit) {
+        std::cerr << "litebird: the event loop was stopped after " << wall_limit_seconds
+                  << " s of real time with callbacks still due (--wall-limit=SECONDS allows more)\n";
+        return;
+    }
+    std::cerr << "litebird: the page's callbacks were cut off after " << callbacks
+              << " callbacks with more still due"
+              << (callbacks >= kSettleCallbacks ? " (the count a page is given)" : "") << "\n";
 }
 
 void print_help(const char* prog) {
@@ -68,7 +101,10 @@ void print_help(const char* prog) {
     std::cout << "  --fragment-context=C   Parse input as a fragment with context element C\n";
     std::cout << "  --scripting=off        Disable the scripting flag while parsing\n";
     std::cout << "  --virtual-time-budget=MS  Let the page's timers run for MS of virtual time\n";
-    std::cout << "                         before it is rendered (default 16: one frame)\n";
+    std::cout << "                         before it is rendered (default 16: one frame). A page\n";
+    std::cout << "                         that never ends is painted after one counted frame (every\n";
+    std::cout << "                         callback asked for it), or after 400,000 callbacks; one\n";
+    std::cout << "                         line on standard error says which\n";
     std::cout << "  --dump-css             Dump parsed CSS stylesheets & rules\n";
     std::cout << "  --dump-layout          Dump computed Layout Box tree\n";
     std::cout << "  --dump-paint           Dump display list paint commands\n";
@@ -565,7 +601,12 @@ int main(int argc, char* argv[]) {
     // animation frame have run by the time a browser first paints, so they
     // run here too. Timers further out than the budget stay pending.
     js_engine.notify_document_loaded();
-    run_page_loop(page_loop, std::chrono::milliseconds(virtual_time_budget_ms), wall_limit_seconds);
+    // A page is painted once, so it is given one animation frame -- every
+    // callback asked for it, not the first of them. What never yields is
+    // stopped by the count of callbacks, and the line on standard error says
+    // so (finding 1049).
+    run_page_loop(page_loop, std::chrono::milliseconds(virtual_time_budget_ms), wall_limit_seconds,
+                  size_t{1});
 
     // 3. CSS Parsing & Style Resolution: all <style>, <link rel="stylesheet">,
     // and @import sheets in document tree order.

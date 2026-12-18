@@ -105,15 +105,26 @@ constexpr std::size_t kMaxFontFacesPerDocument = 64;
 /// are CSS Fonts 4's own keywords -- `woff2`, `woff`, `truetype`,
 /// `opentype`, `collection` -- the set a browser accepts; a hint outside it
 /// (`otf`, `ttf` and the rest are not keywords any browser knows) skips the
-/// source without fetching it, as CSS Fonts 4 asks. A source that claims
-/// nothing is fetched and judged by its bytes, as before. WOFF 1 is unpacked
+/// source without fetching it, as CSS Fonts 4 asks. A hint that is present
+/// but empty -- `format('')`, a whitespace-only argument, bare `format()` --
+/// names no format either and skips the source the same way (the CFF2
+/// slice's trial: an empty hint let the first source through where the
+/// browser fell through to the next). Invalid-as-syntax sources are skipped
+/// whole: the hint text must match a keyword exactly as written (quoted
+/// `' opentype '` is different text than `opentype`), a second `format(`
+/// in one source spoils it, and a `tech(` the engine has none of
+/// (`tech(bogus)`) spoils it -- all three the trial's hints3 losses. A
+/// source that names no `format()` at
+/// all is fetched and judged by its bytes, as before. WOFF 1 is unpacked
 /// to SFNT before the outline layer; WOFF 2 is reconstructed to SFNT the same
 /// way; since Phase 995 an OTTO flavor reaches the CFF interpreter instead of
 /// being refused.
-bool font_format_is_readable(const std::string& format) {
-    return format.empty() || format == "woff" || format == "woff2" ||
-           format == "truetype" || format == "opentype" ||
-           format == "collection";
+bool font_format_is_readable(const FontFaceSrc& src) {
+    if (!src.valid_format) return false;
+    if (src.has_format && src.format.empty()) return false;
+    return src.format.empty() || src.format == "woff" || src.format == "woff2" ||
+           src.format == "truetype" || src.format == "opentype" ||
+           src.format == "collection";
 }
 
 /// Registers a document's `@font-face` rules with the rasterizer.
@@ -132,7 +143,7 @@ void register_font_faces(const StyleSheet& sheet, const std::string& base_url,
 
         std::vector<FontRenderer::WebfontFetcher> sources;
         for (const FontFaceSrc& src : rule.sources) {
-            if (!font_format_is_readable(src.format)) continue;
+            if (!font_format_is_readable(src)) continue;
 
             if (!src.local.empty()) {
                 // A font already on the host: `local()` is answered out of the
@@ -809,13 +820,17 @@ StyleResolver DocumentStyles::build_resolver(
         if (tag == "style") {
             if (el.has_attribute("disabled")) return true;
             if (!is_css_type_attr(el.get_attribute("type"))) return true;
-            std::string wrapped_media;
-            if (!media_matches_or_needs_wrapper(el.get_attribute("media"), wrapped_media)) return true;
-
             std::string css_text = el.text_content();
+            const auto* cssom = doc.cssom_sheet(el, css_text);
+            if (cssom && cssom->disabled) return true;
+            const std::string media = cssom && cssom->media_attribute == el.get_attribute("media")
+                ? cssom->media : el.get_attribute("media");
+            std::string wrapped_media;
+            if (!media_matches_or_needs_wrapper(media, wrapped_media)) return true;
             std::unordered_set<std::string> visited;
             const SheetOrigin origin{base_ctx.base_url, base_ctx.document_url, doc_policy, /*is_external=*/false};
             std::vector<SheetChunk> chunks;
+            if (cssom && cssom->serialize) css_text = cssom->serialize();
             collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
                                origin, doc.character_set(), cache, visited, 0, chunks);
             add_chunks(chunks, wrapped_media);

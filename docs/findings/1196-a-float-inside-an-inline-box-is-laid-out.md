@@ -36,9 +36,9 @@ phase is
 
 **Measured:** against Chromium 158.0.8127.0 on 18 December 2026, beside
 `main`'s binary of `e310ba64`. The row's page, an `inline-block` around
-`one`, a 20×10 float and `two`, is 77.81px by 20px with the float at its
-top left and the words at 20 and 48.91, where `main` has 57.8 by 20, no
-float and the words at 0 and 28.9. The probes `fi` (64 lines) go from 48
+`one`, a 20×10 float and `two`, is 77.8px by 20px (77.81px in Chromium) with
+the float at its top left and the words at 20 and 48.9, where `main` has
+57.8 by 20, no float and the words at 0 and 28.9. The probes `fi` (64 lines) go from 48
 wrong to 22, `fi2` (64) from 47 to 14, `fi3` (52) from 41 to 20 and `fi4`
 (68) from 52 to 24; every line left in `fi` and `fi2` differs by a
 hundredth of a pixel. The suite holds 42 hosts to the browser. The phase

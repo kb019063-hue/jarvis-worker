@@ -4,9 +4,9 @@
 ([phase](../phases/1196-a-float-inside-an-inline-box-is-not-laid-out.md),
 [finding](../findings/1196-a-float-inside-an-inline-box-is-laid-out.md)):
 `<div style="display:inline-block"><span>one<i style="float:left;width:20px;height:10px"></i>two</span></div>`
-in `font: 16px/20px monospace` is `77.81px` by `20px` now, and the float is
-`20px` by `10px` at the top left of the host with the words beside it, as in
-Chromium 158.0.8127.0. A generated box that floats in a `span` host is laid
+in `font: 16px/20px monospace` is `77.8px` by `20px` now (`77.81px` in
+Chromium 158.0.8127.0), and the float is `20px` by `10px` at the top left of
+the host with the words beside it, as in Chromium. A generated box that floats in a `span` host is laid
 out and painted the same way. The inline formatting context collects such a
 float as an item, places it at the top of the line it comes on (CSS 2.1
 §9.5.1), breaks the lines again around it, and paints it. On `main` the

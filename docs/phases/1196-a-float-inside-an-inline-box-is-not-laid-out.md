@@ -34,10 +34,10 @@ style="float:left;width:20px;height:10px"></i>two</span></div>` in `font:
 
 | asked | Chromium 158 | `main` | here |
 | :--- | :--- | :--- | :--- |
-| the host: width, height | 77.81, 20 | 57.8, 20 | 77.81, 20 |
+| the host: width, height | 77.81, 20 | 57.8, 20 | 77.8, 20 |
 | the float: left, top, width, height | 0, 0, 20, 10 | 0, 0, 0, 0 | 0, 0, 20, 10 |
 | the word `one`: left, top | 20, 0 | 0, 0 | 20, 0 |
-| the word `two`: left, top | 48.91, 0 | 28.9, 0 | 48.91, 0 |
+| the word `two`: left, top | 48.91, 0 | 28.9, 0 | 48.9, 0 |
 
 ## What changed
 
@@ -82,10 +82,10 @@ not there.
 - **`include/litebird/layout/LayoutBox.hpp`**: `LineBox::push_down`, how far
   a line was moved down before its first box.
 - **`src/layout/FloatTableLayout.cpp`**: `max_content_width` counts a float
-  inside an inline box like an atomic inline (77.81px for the row's page in
-  a wide block); `min_content_width` takes it as a floor beside the words
-  and not as a part of their sum (57.81px in a 10px container, 60px with a
-  60px float).
+  inside an inline box like an atomic inline (77.8px for the row's page in
+  a wide block, 77.81px in Chromium); `min_content_width` takes it as a floor
+  beside the words and not as a part of their sum (57.8px in a 10px
+  container, 60px with a 60px float).
 - **`src/render/PaintCommand.cpp`**: `emit_contents` paints the floats its
   inline boxes hold, in document order, before the lines (CSS 2.1 Appendix
   E, step 5 before step 7).
@@ -103,8 +103,9 @@ no float in it as the control.
     one_suite: 1 suite(s) passed, each alone: a_float_inside_an_inline_box_is_not_laid_out
 
 `main`'s binary of `e310ba64` answers the first case `host 57.8 20; a 0 0;
-b 28.9 0; f 0 0 0 0`, where the suite holds it to `host 77.81 20; a 20 0;
-b 48.91 0; f 0 0 20 10`.
+b 28.9 0; f 0 0 0 0`; this build answers `host 77.8 20; a 20 0; b 48.9 0;
+f 0 0 20 10`, and the suite holds it to the browser's `host 77.81 20; a 20
+0; b 48.91 0; f 0 0 20 10`.
 
 Four probes, beside `main`'s binary and the browser
 (`WATCH_STATE=/tmp/watch TRY_LOT=build/litebird tools/watch/try.sh

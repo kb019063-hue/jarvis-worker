@@ -532,6 +532,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     }
 
     float widest = 0.0f;
+    float inline_float_floor = 0.0f;   // the widest float inside an inline box of this box
     bool has_inline_text = false;
 
     // A float of a set width is read from its style, for `min_content_width`
@@ -564,11 +565,24 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
             const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
                                                              : min_content_width(*child, 0.0f);
             widest = std::max(widest, base + child->style->margin.left + child->style->margin.right);
+        } else if (child->style->is_floated() && box.box_type == BoxType::InlineNode) {
+            // A float inside an inline box is a floor of its own and not an
+            // addition to the words beside it: Chromium 158 gives `<div
+            // style="display:inline-block"><span>one<i style="float:left;
+            // width:20px"></i>two</span></div>` in a 40px box 57.81px, the
+            // word `onetwo` beside the float, and the same box with a 60px
+            // float 60px. A float of the box that has the lines is left to
+            // the pass below, which adds it to the line it is on.
+            inline_float_floor = std::max(inline_float_floor, float_floor(*child));
         } else if (!child->style->is_block_level()) {
             has_inline_text = true;
             widest += min_content_width(*child, 0.0f);
         }
     }
+
+    // The floor of the floats inside inline boxes is a maximum beside the
+    // words, not a part of their sum.
+    widest = std::max(widest, inline_float_floor);
 
     if (!has_inline_text) {
         // A float is on the line box that is current when it comes (CSS 2.1
@@ -783,8 +797,12 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
     // beside the float. The tree has a float beside the run of inline content
     // and not inside it, so the line it is on is the last line of a run that
     // precedes it, the line being measured when this box's own inline content
-    // is, and the next line this box makes otherwise. A float inside an
-    // inline box is not counted: the layout does not place it either.
+    // is, and the next line this box makes otherwise. A float inside an inline
+    // box is on the line being measured when the walk reaches it, and counts
+    // there like an atomic inline does: Chromium 158 gives `<div style=
+    // "display:inline-block"><span>one<i style="float:left;width:20px"></i>
+    // two</span></div>` 77.81px, the 57.81px of text beside the 20px float,
+    // where the text alone is 57.81px.
     float leading_floats = 0.0f;   // on the next line this box makes
     float run_line = 0.0f;         // the last line of the run before, with the floats on it
     bool after_run = false;        // a run of inline content precedes
@@ -833,7 +851,12 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
         for (const auto& child : container.children) {
             if (!child || child->style->is_out_of_flow()) continue;
             if (child->style->is_floated()) {
-                if (inline_box) continue;
+                if (inline_box) {
+                    // Inside an inline box the float is on the line being
+                    // measured, wherever in it the walk stands.
+                    add_atomic_width(float_width(*child));
+                    continue;
+                }
                 const float width = float_width(*child);
                 if (line_has_content) {
                     line_width += width;

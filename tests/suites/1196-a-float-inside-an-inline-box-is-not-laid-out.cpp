@@ -21,8 +21,9 @@
 // uses (`build/reference`), measured on 18 December 2026 at 800x600. Every
 // number below is the browser's; the engine is held to it within 0.06px, the
 // width of the rounding between the two text measurements. `main`
-// (`e310ba64`) gives the float 0 by 0 in every case here, the words at 0,0
-// and 0,20 or 28.9,0, and the host 57.8 by 40.
+// (`e310ba64`) gives the float 0 by 0 in every case here: the first case is
+// a host of 57.8 by 20 with the words at 0,0 and 28.9,0, where the browser
+// has 77.81 by 20 and the words at 20,0 and 48.91,0.
 //
 // What is not here is in the finding: a shrink-to-fit box whose words stand
 // in separate inline elements with a space between them is too wide (the

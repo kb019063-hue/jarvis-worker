@@ -662,12 +662,17 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     m_descent = read_i16_be(m_data, hhea_off + 6);
     m_num_hmetrics = read_u16_be(m_data, hhea_off + 34);
     m_num_glyphs = read_u16_be(m_data, maxp_off + 4);
-    if (m_num_glyphs == 0 || m_num_hmetrics == 0 || m_num_hmetrics > m_num_glyphs) return false;
-    if (static_cast<std::size_t>(m_num_hmetrics) * 4u +
-        static_cast<std::size_t>(m_num_glyphs - m_num_hmetrics) * 2u > hmtx_len) return false;
+    if (m_num_glyphs == 0 || m_num_hmetrics == 0) return false;
+    if (static_cast<std::size_t>(m_num_hmetrics) * 4u > hmtx_len) return false;
 
     m_advance_widths.resize(m_num_glyphs);
-    m_left_sidebearings.resize(m_num_glyphs);
+    // Keep the existing loader behavior for incomplete trailing metrics;
+    // such a face cannot supply a reliable sidebearing for every glyph.
+    const bool complete_bearings = m_num_hmetrics <= m_num_glyphs &&
+        static_cast<std::size_t>(m_num_hmetrics) * 4u +
+            static_cast<std::size_t>(m_num_glyphs - m_num_hmetrics) * 2u <= hmtx_len;
+    m_left_sidebearings.clear();
+    if (complete_bearings) m_left_sidebearings.resize(m_num_glyphs);
     uint16_t last_adv = 0;
     for (uint16_t i = 0; i < m_num_glyphs; ++i) {
         if (i < m_num_hmetrics) {
@@ -678,7 +683,7 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
             ? static_cast<std::size_t>(i) * 4u + 2u
             : static_cast<std::size_t>(m_num_hmetrics) * 4u +
                   static_cast<std::size_t>(i - m_num_hmetrics) * 2u;
-        m_left_sidebearings[i] = read_i16_be(m_data, hmtx_off + bearing_offset);
+        if (complete_bearings) m_left_sidebearings[i] = read_i16_be(m_data, hmtx_off + bearing_offset);
     }
 
     // CFF outlines: parse the table once, against its own bounds, now that
@@ -6621,13 +6626,15 @@ GlyphBitmap TrueTypeFont::rasterize_glyph_index(uint16_t gid, int pixel_size) co
     const uint16_t adv = (gid < m_advance_widths.size()) ? m_advance_widths[gid] : m_advance_widths[0];
     bmp.advance = static_cast<float>(adv) * scale;
 
-    // FreeType's unhinted glyf loader places the horizontal origin at
-    // xMin - lsb. Apply that translation once to the outer glyph, not to
-    // individual composite components; CFF has its own outline origin.
+    // FreeType's unhinted simple-glyf loader places the horizontal origin
+    // at xMin - lsb. Composite glyphs can inherit phantom points from a
+    // component (USE_MY_METRICS), so leave them unchanged in this slice.
+    // CFF also has its own outline origin.
     float x_shift_units = 0.0f;
     uint32_t glyph_start = 0, glyph_end = 0;
     if (!m_cff_loaded && gid < m_left_sidebearings.size() &&
-        glyph_data_range(gid, glyph_start, glyph_end) && glyph_end - glyph_start >= 10u) {
+        glyph_data_range(gid, glyph_start, glyph_end) && glyph_end - glyph_start >= 10u &&
+        read_i16_be(m_data, glyph_start) > 0) {
         const int16_t x_min = read_i16_be(m_data, glyph_start + 2u);
         x_shift_units = static_cast<float>(static_cast<int>(m_left_sidebearings[gid]) - x_min);
     }

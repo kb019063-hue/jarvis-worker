@@ -36,4 +36,41 @@ TEST(inherited_fonts_replace_the_form_control_ua_font) {
     near(dimension("serif", "height"), 30);
     near(dimension("number", "height"), 30); // inherited unitless multiplier, not 18px
     assert(std::fabs(dimension("ua", "height") - 20) > 1); // UA default is still applied
+
+    // Read the layout cascade itself: the script-facing computed-style reader
+    // is separate and already answered these inherited values on main.
+    auto doc = HtmlParser::parse(R"HTML(<!doctype html><style>
+      #parent { font:italic bold 18px/1.5 monospace; font-kerning:none;
+                font-variant-ligatures:none; font-feature-settings:'liga' 0 }
+      button { font-style:normal; font-weight:400; font-kerning:normal;
+               font-variant-ligatures:normal; font-feature-settings:normal }
+    </style><div id="parent">
+      <button id="all" style="font:inherit">host</button>
+      <button id="parts" style="font-style:inherit;font-weight:inherit;font-kerning:inherit;
+          font-variant-ligatures:inherit;font-feature-settings:inherit">host</button>
+      <button id="reset" style="font:inherit;font-style:normal;font-weight:400">host</button>
+    </div>)HTML");
+    StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800, 600);
+    auto root = LayoutTree::build(doc, resolver, 800, 600);
+    std::function<std::shared_ptr<LayoutBox>(const std::shared_ptr<LayoutBox>&, const std::string&)> find =
+        [&](const std::shared_ptr<LayoutBox>& box, const std::string& id) -> std::shared_ptr<LayoutBox> {
+            if (!box) return nullptr;
+            if (box->node && box->node->is_element() && box->node->as_element()->get_attribute("id") == id) return box;
+            for (const auto& child : box->children) if (auto found = find(child, id)) return found;
+            return nullptr;
+        };
+    auto parent = find(root, "parent");
+    auto all = find(root, "all");
+    auto parts = find(root, "parts");
+    auto reset = find(root, "reset");
+    assert(parent && all && parts && reset);
+    for (const auto& child : {all, parts}) {
+        assert(child->style->font_weight == parent->style->font_weight);
+        assert(child->style->font_style == parent->style->font_style);
+        assert(child->style->font_kerning == parent->style->font_kerning);
+        assert(child->style->font_variant_ligatures == parent->style->font_variant_ligatures);
+        assert(child->style->font_feature_lig_disable == parent->style->font_feature_lig_disable);
+    }
+    assert(all->style->line_height_number == parent->style->line_height_number);
+    assert(reset->style->font_style == FontStyle::Normal && reset->style->font_weight == 400);
 }

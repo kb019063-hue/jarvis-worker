@@ -3483,7 +3483,15 @@ static void collect_items(
                     }
                     const ComputedStyle* item_key = items[idx].style.get();
                     const ComputedStyle& cur = *item_key;
-                    const bool cur_has_bg = !cur.background_color.is_transparent();
+                    // A descendant that carries its own background image (a
+                    // `url()` layer, with a transparent colour) still "has a
+                    // background": the enclosing inline's background must be
+                    // composited behind it via `ancestor_backgrounds`, not
+                    // painted over it. Treating only an opaque colour as a
+                    // background let an outer span's colour overwrite a nested
+                    // span's `url()` layers and `background_box`.
+                    const bool cur_has_bg =
+                        !cur.background_color.is_transparent() || cur.has_background_image;
                     if (has_bg && cur_has_bg) {
                         if (cur.background_color.a < 255) {
                             items[idx].ancestor_backgrounds.push_back(bs.background_color);

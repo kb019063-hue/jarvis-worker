@@ -1601,10 +1601,18 @@ void LayoutTree::build_boxes(
                 // an anonymous block -- those carry their own first-letter, which
                 // this engine does not model, so labelling a letter there would
                 // be wrong. Generated (node-less) text nodes are skipped, so a
-                // `::before` never becomes the first-letter.
+                // A `::before` whose content is text contributes the
+                // `::first-letter` (CSS Pseudo-Elements 4 section 2.1): the
+                // generated `::before` text node is node-less, so it is the
+                // first content and is taken here. A `::after` is last and is
+                // never the first letter. We still bail the moment the content
+                // has already started inside a real inline element or an
+                // anonymous block -- those carry their own first-letter, which
+                // this engine does not model, so labelling a letter there would
+                // be wrong.
                 std::shared_ptr<LayoutBox> letter_text;
                 for (auto& ch : box->children) {
-                    if (ch->box_type == BoxType::TextNode && ch->node) {
+                    if (ch->box_type == BoxType::TextNode) {
                         bool only_ws = true;
                         for (char c : ch->text)
                             if (!std::isspace(static_cast<unsigned char>(c))) { only_ws = false; break; }
@@ -1635,16 +1643,18 @@ void LayoutTree::build_boxes(
                 inherited.caption_side = style->caption_side;
                 ComputedStyle pseudo =
                     resolver.resolve_pseudo_element(element, 4, inherited, style.get());
-                if (!pseudo.has_background_image) return;
+                // The `fl_box` path only paints a `url()` picture over the
+                // first-letter's band (see the note at the top of this lambda):
+                // a gradient or other non-`url()` background-image is out of
+                // scope and must not build a box here, so gate on a resolved
+                // `url()`, not on the mere presence of a background-image.
                 bool any_url = false;
                 for (const auto& layer : pseudo.background_layers)
                     if (!layer.url.empty()) any_url = true;
-                SharedComputedStyle fl_style;
-                if (!any_url) fl_style = pool.intern(std::move(pseudo));
-                else {
-                    auto images = decode_background_images(*element, pseudo, /*generated_box=*/true);
-                    fl_style = pool.intern_generated(std::move(pseudo), std::move(images));
-                }
+                if (!any_url) return;
+                auto images = decode_background_images(*element, pseudo, /*generated_box=*/true);
+                SharedComputedStyle fl_style =
+                    pool.intern_generated(std::move(pseudo), std::move(images));
                 auto fl_box = LayoutBox::create_inline(nullptr, fl_style);
                 SharedComputedStyle letter_run_style = pool.inherited_only(fl_style, Display::Inline);
                 fl_box->append_child(LayoutBox::create_text(nullptr, std::move(letter), std::move(letter_run_style)));

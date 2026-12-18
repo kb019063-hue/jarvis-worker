@@ -858,7 +858,7 @@ was when the last watch ended.
 | | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
 | | | | |
-| **Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser** ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
+| ~~**Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser**~~ **Done in Phase 1191** ([phase](docs/phases/1191-a-broken-inline-wears-its-edges-at-its-ends.md), [finding](docs/findings/1191-every-fragment-wore-both-edges.md)) ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
 | | | | |
 | **An image given one dimension does not take the other from its picture: `<img width="30">` of a picture 40 by 20 is 30 by 20 where the browser has 30 by 15; `naturalWidth` and `naturalHeight` are 0; its computed `width` and `height` are `auto`; and a block image with `auto` margins is not centred** ([task](docs/tasks/1026-an-image-given-one-dimension-does-not-take-the-other-from-its-picture.md)) | | | |
 | | | | |

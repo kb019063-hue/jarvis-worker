@@ -56,11 +56,13 @@ TEST(every_text_decoration_line_is_painted_at_the_faces_own_ink) {
 
     // The face's baseline inside the line box, the same arithmetic
     // `FontRenderer::draw_text` does, so these are the y the text uses.
+    // The line box is `normal`, which since Phase 1198 is the face's own
+    // metrics rounded per part (40px serif on this machine), not 1.25em.
     FontRenderer& fonts = FontRenderer::instance();
     const float fs = 40.0f;
     const auto [ascent, descent] = fonts.em_ascent_descent(fs, 400, "serif", false);
-    const float leading = std::max(0.0f, fs * 1.25f - (ascent + descent));
-    const float baseline = ascent + leading * 0.5f;
+    const float line_height = fonts.normal_line_height(fs, 400, "serif", false);
+    const float baseline = ascent + (line_height - (ascent + descent)) * 0.5f;
 
     const auto u = line_in(u_box);
     assert(u.has_value());

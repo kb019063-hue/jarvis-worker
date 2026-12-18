@@ -58,6 +58,11 @@ changed.
 
 ## What is still open
 
+- **a lead, not a strike**: `new MouseEvent('c', { clientX: 5 }).initMouseEvent('c', true, true)`
+  does not throw in litebird and leaves `clientX` at 5, where Chromium refuses the
+  call with `TypeError` — the legacy initialiser has fifteen required arguments.
+  Row 187 is about an argument the event *refuses*, not one it is missing, so this
+  is a row of its own when the table has room for one;
 - row 189, which needs 73 bytes off its title;
 - rows 72 and 102, verified and waiting for 112 bytes each;
 - the 313 rows still open, six of which this phase's filter found and left

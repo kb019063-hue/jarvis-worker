@@ -3643,6 +3643,18 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     float line_capacity = measure_band(line_top, line_left, line_right);
 
     const float estimated_line_height = s.effective_line_height();
+    // Line breaking can skip empty vertical space to the bottom of a float.
+    // Keep those starts for the placement pass: no empty line box is created.
+    std::vector<float> line_starts;
+    std::vector<float> band_bottoms;
+    if (bands) {
+        for (const auto& band : *bands) {
+            if (band.bottom > band.top && band.bottom > bands_offset)
+                band_bottoms.push_back(band.bottom - bands_offset);
+        }
+        std::sort(band_bottoms.begin(), band_bottoms.end());
+        band_bottoms.erase(std::unique(band_bottoms.begin(), band_bottoms.end()), band_bottoms.end());
+    }
 
     auto text_baseline = [](const ComputedStyle& text_style) {
         const float font_size = text_style.font_size > 0.0f ? text_style.font_size : 16.0f;
@@ -3747,6 +3759,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             }
             line.baseline = ascent;
             line.rect.height = std::max(max_h, ascent + descent);
+            line_starts.push_back(line_top);
             line_boxes.push_back(std::move(line));
         }
         line = LineBox();
@@ -3763,10 +3776,11 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                 empty_line.rect.height = std::max(estimated_line_height, item.height);
                 empty_line.left_intrusion = line_left;
                 empty_line.right_intrusion = line_right;
+                line_starts.push_back(line_top);
                 line_boxes.push_back(std::move(empty_line));
             }
             current_x = 0.0f;
-            line_top += estimated_line_height;
+            line_top += line_boxes.empty() ? estimated_line_height : line_boxes.back().rect.height;
             line_capacity = measure_band(line_top, line_left, line_right);
             continue;
         }
@@ -3785,11 +3799,24 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             // Line break: the next line may have a different float shape.
             finish_line(current_line, current_x);
             current_x = 0.0f;
-            line_top += estimated_line_height;
+            line_top += line_boxes.empty() ? estimated_line_height : line_boxes.back().rect.height;
             line_capacity = measure_band(line_top, line_left, line_right);
 
             if (item.type == InlineItem::Type::Space && !item.preserve_space) {
                 continue;
+            }
+        }
+
+        // A first item that cannot fit beside floats moves to the earliest
+        // lower band where it can fit (CSS 2.1 §9.5). Once no float intrudes,
+        // allow an oversized unbreakable item to overflow rather than loop.
+        // A nowrap/pre item stays on its line, and text-indent is retained.
+        if (allow_wrap && current_line.fragments.empty() && bands) {
+            while (current_x + item.width > line_capacity && (line_left > 0.0f || line_right > 0.0f)) {
+                const auto next = std::upper_bound(band_bottoms.begin(), band_bottoms.end(), line_top);
+                if (next == band_bottoms.end()) break;
+                line_top = *next;
+                line_capacity = measure_band(line_top, line_left, line_right);
             }
         }
 
@@ -3870,7 +3897,9 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
 
     // 4. Vertical Placement, text-align and float offsets
     float y_cursor = 0.0f;
+    std::size_t line_index = 0;
     for (auto& line : line_boxes) {
+        y_cursor = std::max(y_cursor, line_starts[line_index++]);
         float left = 0.0f;
         float right = 0.0f;
         const float capacity = measure_band(y_cursor, left, right);

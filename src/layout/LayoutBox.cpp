@@ -3832,6 +3832,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         float line_left = 0.0f;
         float line_right = 0.0f;
         float line_capacity = measure_band(line_top, line_left, line_right);
+        bool seen_inline_float = false;   // a float of an inline box precedes the item
         auto next_line_top = [&](float finished_height, bool pushed) {
             if (record && pushed) first_pass_tops.push_back(line_top);
             line_top += has_inline_floats ? finished_height : estimated_line_height;
@@ -3843,6 +3844,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                     inline_float_places.push_back(
                         InlineFloatPlace{item.source_box, line_top, current_x, line_boxes.size()});
                 }
+                seen_inline_float = true;
                 continue;
             }
             if (item.type == InlineItem::Type::LineBreak) {
@@ -3884,6 +3886,41 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
 
                 if (item.type == InlineItem::Type::Space && !item.preserve_space) {
                     continue;
+                }
+            }
+
+            // A box that comes after the float in the source is not laid over
+            // it. When the first box of a line does not fit beside the floats
+            // that are in its way, the line moves down to the next place where
+            // it fits, or under them when it fits nowhere: Chromium 158 puts
+            // the word of `<span><i style="float:left;width:20px;height:10px">
+            // </i>one</span>` in a 28.91px box at y=10, under the float, and
+            // not at x=20 beside it. A box that comes before the float stays
+            // on its line and is shifted by the float. Only the second pass
+            // does this: the first has no band of these floats to ask.
+            if (has_inline_floats && !record && seen_inline_float &&
+                current_line.fragments.empty() &&
+                (line_left > 0.0f || line_right > 0.0f) &&
+                current_x + item.width > line_capacity + 0.01f) {
+                float y = line_top;
+                for (int guard = 0; guard < 256 && bands; ++guard) {
+                    float next_y = -1.0f;
+                    for (const FloatBand& band : *bands) {
+                        const float top = band.top - bands_offset;
+                        const float bottom = band.bottom - bands_offset;
+                        if (top > y + 0.01f && (next_y < 0.0f || top < next_y)) next_y = top;
+                        if (bottom > y + 0.01f && (next_y < 0.0f || bottom < next_y)) next_y = bottom;
+                    }
+                    if (next_y < 0.0f) break;
+                    y = next_y;
+                    const float capacity = measure_band(y, line_left, line_right);
+                    if (current_x + item.width <= capacity + 0.01f ||
+                        (line_left <= 0.0f && line_right <= 0.0f)) break;
+                }
+                if (y > line_top) {
+                    current_line.push_down = y - line_top;
+                    line_top = y;
+                    line_capacity = measure_band(line_top, line_left, line_right);
                 }
             }
 
@@ -4150,6 +4187,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     // 4. Vertical Placement, text-align and float offsets
     float y_cursor = 0.0f;
     for (auto& line : line_boxes) {
+        y_cursor += line.push_down;
         float left = 0.0f;
         float right = 0.0f;
         const float capacity = measure_band(y_cursor, left, right);

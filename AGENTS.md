@@ -686,7 +686,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| **An open `dialog` is one pixel taller than the browser** ([task](docs/tasks/1070-an-open-dialog-is-one-pixel-taller-than-the-browser.md)) | | | |
+| ~~**An open `dialog` is one pixel taller than the browser**~~ **Done in Phase 1198** ([phase](docs/phases/1198-line-box-normal-is-the-faces-own-metrics.md), [finding](docs/findings/1198-each-part-of-the-metrics-is-rounded-before-they-are-added.md)) ([task](docs/tasks/1070-an-open-dialog-is-one-pixel-taller-than-the-browser.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |

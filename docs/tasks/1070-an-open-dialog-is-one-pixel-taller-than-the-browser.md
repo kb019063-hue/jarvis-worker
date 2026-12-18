@@ -1,6 +1,17 @@
 # An open `dialog` is one pixel taller than the browser
 
-**Both faults the landing session counted against #1070 are mended**; what is
+~~**What is left is the line box**: the engine's `normal` line box is `1.25em`
+flat, so a 16px line is 20 where Chromium draws 19, and the dialog that is
+exactly the height of its lines is one taller for it~~ **Done in Phase 1198**
+([phase](../phases/1198-line-box-normal-is-the-faces-own-metrics.md),
+[finding](../findings/1198-each-part-of-the-metrics-is-rounded-before-they-are-added.md)):
+`normal` now takes the face's ascent, descent and line gap, each rounded to
+a whole pixel as Chromium rounds them (16px DejaVu 19, 100px 117, where the
+flat multiple said 20 and 125); the open dialog of one normal 16px line is
+the browser's 25, not 26, and `tests/suites/1198-line-height-normal-is-the-
+fonts-own-metrics.cpp` holds both. Nothing of this row is left.
+
+**Both faults the landing session counted against #1070 are mended**; what was
 left is not a margin at all. `pm`, 315 cases of a paragraph in four documents,
 8,832 lines, `tools/watch/try.sh --files`, at head `9504769`: **mended 2,093,
 LOST 4**. At the next head, `0f8b1108`, it is **mended 2,217, LOST 2**, and the

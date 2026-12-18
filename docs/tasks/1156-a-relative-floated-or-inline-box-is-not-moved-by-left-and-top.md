@@ -22,7 +22,30 @@ and the inline box at `x=0 y=240` in a host that is at y=240: the layout
 does not move either. The word beside the float stays at 40 in both, as the
 browser has it.
 
-**Still open:** both: the floated box and the inline box.
+**Done in Phase 1175** ([phase](../phases/1175-relative-float-and-inline-insets.md),
+[finding](../findings/1175-a-relative-box-keeps-its-flow-place.md)): the
+relative insets now move a floated box after it is placed and its band made
+(both of the engine's float branches), and the fragments of an inline box,
+after the line's alignment and bidi rewriting and before an inline-block takes
+its place from its fragment. The row's block case, the flow's place of either
+box, and every word beside them are as they were.
+
+**Still open:** the row's two boxes — the float and the inline box — are the
+browser's now. Two gaps of the same rule are not, and this phase did not touch
+them:
+
+- a relatively positioned **inline-block** is not moved by its own insets:
+  `<span style="position:relative;display:inline-block;left:50px">` reads 0
+  where §9.4.3 says 50, because its place is set by the block path, which
+  never sees the fragment the offset is applied to here;
+- an inline box's **vertical** padding and border do not reach its rectangle:
+  a span with `padding: 3px; border: 2px solid` in a 20px line reads 38.90 by
+  20, the horizontal edges counting and the vertical ones not.
+
+Neither has a row of its own: `AGENTS.md` is 80,447 bytes of its 80,000 on
+`main` (`311889e`), so nothing adds to it, and this row stays open rather than
+struck through — the strike is 161 bytes that would put the lot over. It waits
+for room, or for the person to raise the budget.
 
 ## Files
 
@@ -34,7 +57,7 @@ none.
 ## Described in
 
 `docs/phases/1156-an-absolutely-positioned-box-has-no-float.md`, "What is
-still open".
+still open", and `docs/phases/1175-relative-float-and-inline-insets.md`.
 
 ## Note
 

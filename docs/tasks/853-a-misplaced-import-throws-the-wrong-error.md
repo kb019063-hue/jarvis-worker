@@ -23,14 +23,27 @@ precedence, malformed-rule `SyntaxError`, and the constructed-sheet rejection.
 The measured rule-list ledger falls from 200 to zero; see
 [phase 928](docs/phases/928-misplaced-css-import-errors.md).
 
-**Still open:** Valid imports inserted at a legal position are still refused:
-this engine has neither a CSSImportRule object nor stylesheet import loading.
-The recognizer also deliberately excludes EOF-closed strings and URL functions,
-complex CSS escapes, and other valid forms not proven by the subset parser;
-their error and behavior still need full CSS Syntax parsing. The order of
-imports relative to existing import and namespace rules cannot be modeled
-until those rules exist. Namespace insertion and its `InvalidStateError` are
-separate unimplemented CSSOM behavior.
+**Still open:** ~~Valid imports inserted at a legal position are still refused:
+this engine has neither a CSSImportRule object nor stylesheet import loading.~~
+**Phase 1179 loads them**: an `@import` in a `<style>` or a `<link>` reaches
+`getComputedStyle`, `CSSImportRule.styleSheet` is the sheet it loaded (with
+`href`, `ownerRule`, `parentStyleSheet` and a live rule list — an `insertRule`
+through it is an edit of the cascade), `document.styleSheets` lists the linked
+sheets, and `link.sheet` answers. 62 measured lines: `main` wrong on 36, the
+head on 1 (a failed import's sheet is opaque in the browser and this engine has
+no origin check), **mended 35, LOST 0**. What that leaves:
+
+- **The subset parser** still excludes EOF-closed strings, URL functions,
+  complex CSS escapes, an unquoted `url()` holding a brace, and other valid
+  forms; their error and behaviour still need full CSS Syntax parsing.
+- **An import carrying `layer()` or `supports()`** (CSS Cascading 5 §4.1) is
+  read as the URL and the media list alone: the rest of the prelude is dropped,
+  so the imported sheet stands in the importing sheet's own layer.
+- **`@import` ordering against an inserted `@namespace`** is decided by the
+  rules' places (Phase 947, Phase 1121), and no longer wants anything the
+  import rule itself lacks.
+- Namespace insertion and its `InvalidStateError` are unimplemented CSSOM
+  behaviour, still separate.
 
 ## Files
 

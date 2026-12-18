@@ -2226,6 +2226,14 @@ void setup_image(Iface& I) {
             if (value.is_nullish()) el.remove_attribute("crossorigin");
             else el.set_attribute("crossorigin", to_str(value));
         });
+    // `width` and `height` reflect the attributes; when an attribute is absent
+    // they answer the laid-out **content box**, not the border box and not the
+    // picture's pixels. Chromium 158 on a 40 by 20 picture with
+    // `padding: 10%` in a 200px block paints an 80 by 60 box and answers
+    // `img.width` 40; `width:60px;height:10px` answers 60 and 10; and
+    // `width:60px` on the same picture, with no height to give it one, answers
+    // 60 and **0** — not the 20 the pixels are high, which is why the fallback
+    // is the box and not the intrinsic size.
     for (const char* name : {"width", "height"}) {
         const std::string attribute = name;
         M.accessor(name,
@@ -2233,15 +2241,46 @@ void setup_image(Iface& I) {
                 unsigned long value = 0;
                 const std::string* text = el.attribute(attribute);
                 if (text && parse_html_non_negative_integer(*text, value)) return num(static_cast<double>(value));
-                const Rect box = el.bounding_box();
-                return num(std::round(attribute == "width" ? box.width : box.height));
+                const std::shared_ptr<ImageData> image = load_image_for_element(el);
+                // The used **content box** (CSSOM "resolved values"), with one
+                // exception the browser makes: a picture laid out at its own
+                // intrinsic size answers that size instead. The two are the
+                // same number whenever no edge is in play, which is why `main`
+                // could answer the border box for years and only this phase's
+                // `padding` work showed the difference. Chromium 158 on a 40
+                // by 20 picture:
+                //
+                //   padding:5px border:2px (either box-sizing)   40 20
+                //   no declaration at all                        40 20
+                //   width:60px;height:10px                       60 10
+                //   width:60px  (no height: 30 high, no width)    60 30
+                //   padding:10%  (80 by 60 box)                  40 20
+                const EdgeSizes border = el.layout_border();
+                const EdgeSizes padding = el.layout_padding();
+                const bool edges = attribute == "width"
+                    ? border.left + border.right + padding.left + padding.right > 0.0f
+                    : border.top + border.bottom + padding.top + padding.bottom > 0.0f;
+                if (image && el.image_intrinsic_size_written() && !edges) {
+                    return num(static_cast<double>(attribute == "width" ? image->width : image->height));
+                }
+                const float outer = attribute == "width" ? el.bounding_box().width : el.bounding_box().height;
+                const float edge_sum = attribute == "width"
+                    ? border.left + border.right + padding.left + padding.right
+                    : border.top + border.bottom + padding.top + padding.bottom;
+                return num(std::round(std::max(0.0f, outer - edge_sum)));
             },
             [attribute](Realm&, Element& el, const JsValue& value) {
                 el.set_attribute(attribute, std::to_string(to_ulong(value)));
             });
     }
-    M.getter("naturalWidth", [](Realm&, Element&) { return num(0); });
-    M.getter("naturalHeight", [](Realm&, Element&) { return num(0); });
+    M.getter("naturalWidth", [](Realm&, Element& el) {
+        const std::shared_ptr<ImageData> image = load_image_for_element(el);
+        return num(image ? static_cast<double>(image->width) : 0.0);
+    });
+    M.getter("naturalHeight", [](Realm&, Element& el) {
+        const std::shared_ptr<ImageData> image = load_image_for_element(el);
+        return num(image ? static_cast<double>(image->height) : 0.0);
+    });
     M.getter("complete", [](Realm&, Element& el) {
         // Nothing is ever fetched: an image without a source is complete,
         // one with a source never arrives.
@@ -4682,6 +4721,16 @@ JsValue canvas_measure_text(Realm& realm, Args args, const char* owner_slot,
 // brand without broadening drawImage's separate source dispatch.
 JsValue canvas_create_pattern(Realm&, Args, const char*, const char*);
 
+// These weak entries observe document disposal without keeping a canvas,
+// document, context or interpreter alive. Adoption is resolved at disposal:
+// moving a canvas out before its old document ends preserves it, while moving
+// it after disposal does not revive the lost drawing state.
+struct CanvasCoordinateLifetime : JsExotic {
+    std::weak_ptr<Element> canvas;
+    bool lost{false};
+};
+thread_local std::vector<std::weak_ptr<CanvasCoordinateLifetime>> canvas_coordinate_lifetimes;
+
 // The owner is a traced JS edge, not a native lambda capture or the renderer's
 // weak direction-inheritance owner. It keeps a detached canvas's wrapper alive
 // while its context is reachable, and lets the collector reclaim the cycle.
@@ -4697,6 +4746,49 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
+    for (const char* name : {"moveTo", "lineTo"}) {
+        const bool move = std::string_view(name) == "moveTo";
+        // Numeric CanvasPath operations need no native Realm. In particular a
+        // saved function remains callable after its originating frame ends;
+        // receiver validation/conversion and OffscreenCanvas drawing still run.
+        // Retain no interpreter pointer and use the usual method descriptors.
+        JsValue operation = js_make_method(name, 2,
+            [owner_slot, interface_name, name, move, offscreen](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            // This JS edge is traced with the function, including after realm
+            // shutdown. Never capture a raw interpreter or an entire context.
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            if (args.size() < 2)
+                js_throw_type_error(std::string("Failed to execute '") + name + "' on '" + interface_name +
+                                    "': 2 arguments required, but only " + std::to_string(args.size()) +
+                                    " present.", error_prototype);
+            // CanvasPath uses unrestricted doubles: convert both coordinates in
+            // order, then let the existing native operation ignore non-finites.
+            // Only engine-created conversion errors use this operation's realm;
+            // authored exceptions keep their original object and prototype.
+            const double x = js_to_number(args[0], error_prototype);
+            const double y = js_to_number(args[1], error_prototype);
+            // HTML drawing state is lost when its document is discarded, not
+            // when this function's realm ends. Check after conversion: authored
+            // valueOf may remove/navigate the receiver's frame. Offscreen state
+            // is independent of any Window/document lifetime.
+            if (!offscreen) {
+                const JsValue* value = slot(receiver, "canvasCoordinateLifetime");
+                auto state = value && value->property_cell() ?
+                    std::dynamic_pointer_cast<CanvasCoordinateLifetime>(value->property_cell()->exotic) : nullptr;
+                if (state && state->lost) return undefined();
+            }
+            if (move) context->move_to(static_cast<float>(x), static_cast<float>(y));
+            else context->line_to(static_cast<float>(x), static_cast<float>(y));
+            return undefined();
+        });
+        operation.set_payload_captured({JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)])});
+        define_method_value(I.proto, name, std::move(operation));
+    }
     for (const char* name : {"beginPath", "closePath"}) {
         const bool begin = std::string_view(name) == "beginPath";
         I.method(name, 0, [owner_slot, interface_name, begin](Realm&, Args) {
@@ -4742,6 +4834,18 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     js_set_prototype(context.property_cell(), realm.proto(offscreen ?
         "OffscreenCanvasRenderingContext2D" : "CanvasRenderingContext2D"));
     set_slot(context, offscreen ? "offscreen2dCanvas" : "html2dCanvas", canvas);
+    if (!offscreen) {
+        auto state = std::make_shared<CanvasCoordinateLifetime>();
+        auto element = element_of(canvas);
+        state->canvas = element;
+        if (auto document = element ? element->owner_document() : nullptr)
+            state->lost = document->has_window() && !browsing_realm_of(*document);
+        JsValue value = JsValue::make_object();
+        value.object_val->exotic = state;
+        set_slot(context, "canvasCoordinateLifetime", value);
+        std::erase_if(canvas_coordinate_lifetimes, [](const auto& entry) { return entry.expired(); });
+        canvas_coordinate_lifetimes.push_back(state);
+    }
     set_slot(context, "canvasGradientPrototype", realm.ctor("CanvasGradient").get_property("prototype"));
     set_slot(context, "textMetricsPrototype", realm.ctor("TextMetrics").get_property("prototype"));
     JsIntrinsics& intrinsics = realm.intrinsics ? *realm.intrinsics : JsIntrinsics::get();
@@ -4749,7 +4853,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo"})
         context.property_cell()->properties.erase(name);
 }
 
@@ -4963,7 +5067,7 @@ JsValue canvas_create_pattern(Realm& r, Args args, const char* owner_slot,
     const JsValue receiver = JsValue::current_this();
     auto context = receiver.canvas_context();
     if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
-    require_args(args, 2, "createPattern");
+    require_args(args, 2, "CanvasRenderingContext2D.createPattern");
     const JsValue& source_value = args[0];
     auto element = element_of(source_value);
     // CanvasImageSource conversion is a native element identity check: an
@@ -5680,7 +5784,7 @@ void setup_style_element(Iface& I) {
 void setup_link_element(Iface& I) {
     setup_reflecting(I);
     Html H(I);
-    H.getter("sheet", [](Realm&, Element&) { return null(); });
+    H.getter("sheet", [](Realm& r, Element& el) { return link_style_sheet(r, el); });
     H.token_list("relList", "rel", {"alternate", "dns-prefetch", "icon", "manifest", "modulepreload", "next",
                                     "pingback", "preconnect", "prefetch", "preload", "search", "stylesheet"});
 }
@@ -5843,6 +5947,16 @@ JsValue make_time_ranges_with(Realm& realm, std::vector<std::pair<double, double
 
 void note_canvas_attribute_changed(Realm& realm, Element& canvas) {
     reset_canvas_for_attribute_change(realm, canvas);
+}
+
+void discard_canvas_document(const Document& document) {
+    std::erase_if(canvas_coordinate_lifetimes, [&](const auto& entry) {
+        auto state = entry.lock();
+        if (!state) return true;
+        if (auto canvas = state->canvas.lock(); canvas && canvas->owner_document().get() == &document)
+            state->lost = true;
+        return false;
+    });
 }
 
 } // namespace dom

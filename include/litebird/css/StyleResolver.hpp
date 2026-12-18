@@ -546,6 +546,11 @@ inline constexpr float kNoPercent = -std::numeric_limits<float>::infinity();
 
 struct ComputedStyle {
     Display display{Display::Inline};
+    /// `inline-flex` and `inline-grid`: the engine's `Display` has no value for
+    /// them, so they are `Flex` or `Grid` with this set. Their outside is
+    /// inline, so they are atomic inline boxes in a line (CSS Display 3 §2),
+    /// and `is_inline_block()` answers true for them.
+    bool inline_outside{false};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
     /// empty means `normal`/`none` (no box is generated), which is what the
     /// property computes to when the page says nothing. Phase 215 makes
@@ -729,6 +734,10 @@ struct ComputedStyle {
     std::string writing_mode{"horizontal-tb"};
     UnicodeBidi unicode_bidi{UnicodeBidi::Normal};
     WhiteSpace white_space{WhiteSpace::Normal};
+    // Break opportunities used by intrinsic sizing. The line breaker does
+    // not yet implement these properties (see finding 1164).
+    bool word_break_all{false};
+    bool overflow_wrap_anywhere{false};
     VerticalAlign vertical_align{VerticalAlign::Baseline};
     Visibility visibility{Visibility::Visible};
 
@@ -995,7 +1004,10 @@ struct ComputedStyle {
     bool contains_size() const { return (containment & static_cast<uint8_t>(Containment::Size)) != 0; }
 
     bool is_block() const { return display == Display::Block; }
-    bool is_inline_block() const { return display == Display::InlineBlock; }
+    bool is_inline_block() const {
+        return display == Display::InlineBlock ||
+               (inline_outside && (display == Display::Flex || display == Display::Grid));
+    }
     bool is_table() const { return display == Display::Table; }
     bool is_table_row() const { return display == Display::TableRow; }
     bool is_table_cell() const { return display == Display::TableCell; }
@@ -1009,6 +1021,7 @@ struct ComputedStyle {
     }
     /// True for boxes that participate as block-level boxes in normal flow.
     bool is_block_level() const {
+        if (inline_outside && (display == Display::Flex || display == Display::Grid)) return false;
         return display == Display::Block || display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
                display == Display::TableRow || display == Display::TableCell ||
@@ -1110,6 +1123,13 @@ public:
     /// `inherit` reads it. Null means the parent is `parent_style`.
     ComputedStyle resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style = nullptr,
                                 const ComputedStyle* flat_parent = nullptr) const;
+
+    /// A length as a declaration writes one, in pixels: `50%` answers its
+    /// share (`50`), which is what the HTML `width` and `height` attributes of
+    /// a replaced element need when they carry one — `width="50%"` is half the
+    /// containing block and not fifty pixels. Public because layout reads the
+    /// attribute, which no declaration wrote.
+    float length_value(std::string_view val, float default_val = 0.0f) const { return parse_length(val, default_val); }
 
     /// The style of `element`'s `::before` (`which` 1) or `::after` (`which` 2)
     /// box, computed against the element's own style: what the standard calls

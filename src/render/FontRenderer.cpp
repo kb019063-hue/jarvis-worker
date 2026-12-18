@@ -6935,6 +6935,7 @@ int FontRenderer::register_font_file(const std::string& path) {
     // A family that has appeared, or a generic that now maps somewhere else,
     // changes what a list resolves to.
     m_resolved.clear();
+    m_measure_cache.clear();
     const auto it = m_family_by_key.find(m_face_entries[index].key);
     const int id = it == m_family_by_key.end() ? kNoFamily : it->second;
     // What `kDefaultFamily` names, for a caller that has to say it: "the
@@ -6991,6 +6992,7 @@ int FontRenderer::register_webfont(std::string family, std::vector<WebfontFetche
     // mentioning it resolves to.
     m_resolved.clear();
     m_cache.clear();
+    m_measure_cache.clear();
     return m_family_by_key[key];
 }
 
@@ -7067,6 +7069,7 @@ void FontRenderer::clear_webfonts() {
     m_family_face_index.clear();
     m_face_entries = std::move(kept);
     m_resolved.clear();
+    m_measure_cache.clear();
 }
 
 std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold, bool italic,
@@ -7361,8 +7364,9 @@ void FontRenderer::set_fallbacks(std::vector<std::string> paths) {
     m_fallback_paths = std::move(paths);
     m_fallbacks.clear();
     m_next_fallback = 0;
-    // A cached glyph may have come from a face that is no longer in the set.
+    // Cached glyphs and advances may have come from a face no longer in the set.
     m_cache.clear();
+    m_measure_cache.clear();
 }
 
 const TrueTypeFont* FontRenderer::face_for(uint32_t codepoint, int font_weight, int family_id,
@@ -7978,12 +7982,27 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
                                  uint8_t ligature_flags, uint32_t script_context) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
+    // Most intrinsic-size calls ask for the same short words repeatedly, even
+    // across relayout. Avoid retaining large or non-finite inputs.
+    const bool cacheable = utf8_text.size() <= 64 && std::isfinite(font_size);
+    MeasureKey key;
+    if (cacheable) {
+        key = MeasureKey{std::string(utf8_text), font_size, family_id, font_weight,
+                         width_class, script_context, ligature_flags, italic, kerning,
+                         visual_rtl, pre_reversed};
+        const auto found = m_measure_cache.find(key);
+        if (found != m_measure_cache.end()) return found->second;
+    }
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
     float total = 0.0f;
     for (const ShapedGlyph& sg : shaped) {
         total += sg.advance;
+    }
+    if (cacheable) {
+        if (m_measure_cache.size() >= kMaxCachedMeasures) m_measure_cache.clear();
+        m_measure_cache.emplace(std::move(key), total);
     }
     return total;
 }

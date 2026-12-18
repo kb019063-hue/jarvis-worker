@@ -54,9 +54,13 @@ TEST(a_sheets_import_rule) {
            "@import url(\"x.css\") screen;");
     assert(read("fresh('@import url(x.css) screen and (min-width: 1px);').cssRules[0].media.mediaText") ==
            "screen and (min-width: 1px)");
-    // Nothing is fetched, so there is no sheet behind it: `styleSheet` is
-    // `null`, which is the browser's answer for an import that failed.
-    assert(read("fresh('@import url(x.css);').cssRules[0].styleSheet === null") == "true");
+    // A sheet stands behind it even when nothing came back: the browser hands
+    // an empty sheet rather than `null` for an import that failed to load
+    // (measured, Chromium 158: an import of a file that is not there answers a
+    // `CSSStyleSheet` whose rules cannot be read from a `file:` page). Phase
+    // 1166 reads it, so the sheet is there and holds nothing.
+    assert(read("fresh('@import url(x.css);').cssRules[0].styleSheet === null") == "false");
+    assert(read("fresh('@import url(x.css);').cssRules[0].styleSheet.cssRules.length") == "0");
     // `url()` names the empty URL, which the browser takes as a rule.
     assert(read("fresh('@import url();').cssRules[0].href") == "");
     assert(read("fresh('@import url();').cssRules[0].cssText") == "@import url(\"\");");

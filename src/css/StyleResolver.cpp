@@ -1384,7 +1384,9 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, (static_cast<std::size_t>(text_underline_position) << 4) |
                     static_cast<std::size_t>(text_underline_offset_kind));
     hash_combine(h, hash_float(text_underline_offset));
-    hash_combine(h, (static_cast<std::size_t>(white_space) << 8) |
+    hash_combine(h, (static_cast<std::size_t>(white_space) << 10) |
+                    (static_cast<std::size_t>(word_break_all) << 9) |
+                    (static_cast<std::size_t>(overflow_wrap_anywhere) << 8) |
                     (static_cast<std::size_t>(vertical_align) << 4) |
                     static_cast<std::size_t>(visibility));
     if (has_background_image) {
@@ -1704,6 +1706,8 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.writing_mode = key->writing_mode;
     s.unicode_bidi = key->unicode_bidi;
     s.white_space = key->white_space;
+    s.word_break_all = key->word_break_all;
+    s.overflow_wrap_anywhere = key->overflow_wrap_anywhere;
     s.visibility = key->visibility;
     s.border_collapse = key->border_collapse;
     s.border_spacing_x = key->border_spacing_x;
@@ -3843,6 +3847,18 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
     // family empty, so the element was laid out in the default face however
     // emphatically the shorthand had asked for something else.
     if (prop == "font") {
+        std::string whole(trim(val));
+        for (char& c : whole) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (whole == "inherit" || whole == "unset") {
+            // All of these longhands inherit. Expand the keyword rather than
+            // treating it as a malformed font or resetting shaping properties.
+            for (const char* name : {"font-size", "line-height", "font-family", "font-weight",
+                                     "font-style", "font-kerning", "font-variant-ligatures",
+                                     "font-feature-settings"}) {
+                out.emplace_back(name, whole);
+            }
+            return true;
+        }
         std::string family;
         bool saw_size = false;
         for (const auto& token : split_tokens(trim(val))) {
@@ -4762,6 +4778,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     for (char& c : val_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
     if (prop == "display") {
+        // `inherit` keeps the flag of the parent's copy; every other value sets
+        // it below, so a later `display` does not keep an earlier `inline-flex`.
+        if (val_lower != "inherit") style.inline_outside = false;
         // The CSS-wide keywords, before everything else. `display` does not
         // inherit, so `initial`, `unset`, `revert` and `revert-layer` are all
         // its initial value `inline`; `inherit` keeps what the copy of the
@@ -4804,8 +4823,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.display = Display::Inline;
         } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
         else if (val_lower == "inline") style.display = Display::Inline;
-        else if (val_lower == "flex" || val_lower == "inline-flex") style.display = Display::Flex;
-        else if (val_lower == "grid" || val_lower == "inline-grid") style.display = Display::Grid;
+        else if (val_lower == "flex") style.display = Display::Flex;
+        else if (val_lower == "inline-flex") { style.display = Display::Flex; style.inline_outside = true; }
+        else if (val_lower == "grid") style.display = Display::Grid;
+        else if (val_lower == "inline-grid") { style.display = Display::Grid; style.inline_outside = true; }
         else if (val_lower == "none") style.display = Display::None;
         else if (val_lower == "inline-block") style.display = Display::InlineBlock;
         else if (val_lower == "table") style.display = Display::Table;
@@ -5795,7 +5816,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         }
     } else if (prop == "font-size") {
         if (val_lower == "inherit" || val_lower == "unset") {
-            // Inherited from parent via initial copy
+            style.font_size = m_inherit_parent ? m_inherit_parent->font_size : 16.0f;
         } else if (val_lower == "initial" || val_lower == "medium") {
             style.font_size = 16.0f;
         } else if (val_lower == "xx-small") {
@@ -5833,7 +5854,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 is_number = consumed == text.size();
             } catch (...) {}
         }
-        if (val_lower == "normal") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.line_height = m_inherit_parent ? m_inherit_parent->line_height : -1.0f;
+            style.line_height_number = m_inherit_parent ? m_inherit_parent->line_height_number : -1.0f;
+        } else if (val_lower == "normal") {
             style.line_height = -1.0f;
             style.line_height_number = -1.0f;
         } else if (is_percentage_value(text)) {
@@ -5859,7 +5883,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // in the same rule has set it, which is the cascade working correctly.
         // They used to be synonyms for `bold` and `normal`, so `bolder` inside
         // a 300 caption was bold rather than regular.
-        if (val_lower == "bolder") style.font_weight = relative_font_weight(style.font_weight, true);
+        if (val_lower == "inherit" || val_lower == "unset")
+            style.font_weight = m_inherit_parent ? m_inherit_parent->font_weight : 400;
+        else if (val_lower == "bolder") style.font_weight = relative_font_weight(style.font_weight, true);
         else if (val_lower == "lighter") style.font_weight = relative_font_weight(style.font_weight, false);
         else if (val_lower == "bold") style.font_weight = 700;
         else if (val_lower == "normal") style.font_weight = 400;
@@ -5873,7 +5899,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // it is, and `@font-face { font-style: oblique }` has to find the
         // oblique face. When neither can be had the two are answered alike:
         // both are synthesised by the same shear.
-        if (val_lower == "italic") style.font_style = FontStyle::Italic;
+        if (val_lower == "inherit" || val_lower == "unset")
+            style.font_style = m_inherit_parent ? m_inherit_parent->font_style : FontStyle::Normal;
+        else if (val_lower == "italic") style.font_style = FontStyle::Italic;
         else if (val_lower.starts_with("oblique")) style.font_style = FontStyle::Oblique;
         else style.font_style = FontStyle::Normal;
     } else if (prop == "font-kerning") {
@@ -5881,23 +5909,30 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // `none` stops them. Anything else is not a value of this property and
         // leaves the inherited one alone, which is what dropping the
         // declaration amounts to.
-        if (val_lower == "none") style.font_kerning = FontKerning::None;
+        if (val_lower == "inherit" || val_lower == "unset")
+            style.font_kerning = m_inherit_parent ? m_inherit_parent->font_kerning : FontKerning::Auto;
+        else if (val_lower == "none") style.font_kerning = FontKerning::None;
         else if (val_lower == "normal") style.font_kerning = FontKerning::Normal;
         else if (val_lower == "auto") style.font_kerning = FontKerning::Auto;
     } else if (prop == "font-variant-ligatures") {
-        if (val_lower == "initial") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_variant_ligatures = m_inherit_parent ? m_inherit_parent->font_variant_ligatures : FontVariantLigatures::Normal;
+        } else if (val_lower == "initial") {
             style.font_variant_ligatures = FontVariantLigatures::Normal;
-        } else if (val_lower != "inherit" && val_lower != "unset") {
+        } else {
             uint8_t parsed = FontVariantLigatures::Normal;
             if (parse_font_variant_ligatures(val_lower, parsed)) {
                 style.font_variant_ligatures = parsed;
             }
         }
     } else if (prop == "font-feature-settings") {
-        if (val_lower == "initial") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_feature_lig_enable = m_inherit_parent ? m_inherit_parent->font_feature_lig_enable : 0u;
+            style.font_feature_lig_disable = m_inherit_parent ? m_inherit_parent->font_feature_lig_disable : 0u;
+        } else if (val_lower == "initial") {
             style.font_feature_lig_enable = 0u;
             style.font_feature_lig_disable = 0u;
-        } else if (val_lower != "inherit" && val_lower != "unset") {
+        } else {
             uint8_t en = 0u, dis = 0u;
             if (parse_font_feature_ligatures(val_lower, en, dis)) {
                 style.font_feature_lig_enable = en;
@@ -5908,11 +5943,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // Stored as written. `font-family` was on the list of known properties
         // for a long time and nothing ever read the value back — it is read
         // now, by FontRenderer, at the point a string is measured and drawn.
-        // `initial` resets to default (empty), while `inherit`/`unset` keep
-        // the inherited value (or the copy restored by `all`).
-        if (val_lower == "initial") {
+        // An explicit inherited value must override a lower cascade tier,
+        // such as the user-agent family on a form control.
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_family = m_inherit_parent ? m_inherit_parent->font_family : std::string{};
+        } else if (val_lower == "initial") {
             style.font_family.clear();
-        } else if (val_lower != "inherit" && val_lower != "unset") {
+        } else {
             style.font_family = val;
         }
     } else if (prop == "text-align") {
@@ -6073,6 +6110,22 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.white_space = WhiteSpace::Normal;
         } else if (val_lower != "inherit" && val_lower != "unset") {
             parse_white_space(val_lower, style.white_space);
+        }
+    } else if (prop == "word-break") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.word_break_all = m_inherit_parent && m_inherit_parent->word_break_all;
+        } else if (val_lower == "initial" || val_lower == "normal" || val_lower == "keep-all") {
+            style.word_break_all = false;
+        } else if (val_lower == "break-all" || val_lower == "break-word") {
+            style.word_break_all = true;
+        }
+    } else if (prop == "overflow-wrap" || prop == "word-wrap") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.overflow_wrap_anywhere = m_inherit_parent && m_inherit_parent->overflow_wrap_anywhere;
+        } else if (val_lower == "initial" || val_lower == "normal" || val_lower == "break-word") {
+            style.overflow_wrap_anywhere = false;
+        } else if (val_lower == "anywhere") {
+            style.overflow_wrap_anywhere = true;
         }
     } else if (prop == "vertical-align") {
         if (val_lower == "initial" || val_lower == "unset") {
@@ -6422,13 +6475,44 @@ std::string StyleResolver::resolve_var_functions(
         }
         result.append(value, pos, var_pos - pos);
         const std::size_t content_start = var_pos + 4;
-        const std::size_t content_end = closes_at[var_pos + 3];
+        std::size_t content_end = closes_at[var_pos + 3];
+        // A `<declaration-value>` holds no top-level `!` (CSS Syntax 3 §5.4.6),
+        // so a var-function whose name or fallback carries one is invalid:
+        // `#t { width: var(--u, 3px !important` declares nothing, and the
+        // layout must not read `--u` out of it.
+        {
+            char quote_in_var = '\0';
+            for (std::size_t i = content_start; i < (content_end == kNotClosed ? value.size() : content_end); ++i) {
+                const char d = value[i];
+                if (quote_in_var) {
+                    if (d == '\\' && i + 1 < value.size()) ++i;
+                    else if (d == quote_in_var) quote_in_var = '\0';
+                    continue;
+                }
+                if (d == '\'' || d == '"') { quote_in_var = d; continue; }
+                if (d == '!') return std::string();
+            }
+        }
         if (content_end == kNotClosed) {
-            // Never closed: the text stays, and a var( inside it may still
-            // be a complete one.
-            result.append("var(");
-            pos = content_start;
-            continue;
+            // The end of the input closes it (CSS Syntax 3 §4.3.9): the name
+            // and the fallback after a comma are read as written, so
+            // `margin-left: var(--n` with no `--n` is invalid at computed-value
+            // time (0px, Chromium 158's answer) and `var(--n, 5px` is 5px.
+            // What a sheet leaves in it is no part of the value, though: a `}`
+            // that nothing opens, or a `;`, ends the declaration, and a
+            // var-function holding one is invalid (`#t { width: var(--u, 3px }`
+            // declares nothing, as Chromium 158 has it).
+            int braces = 0;
+            for (std::size_t i = content_start; i < value.size(); ++i) {
+                if (value[i] == '{') ++braces;
+                else if (value[i] == '}') {
+                    if (braces == 0) return std::string();
+                    --braces;
+                } else if (value[i] == ';') {
+                    return std::string();
+                }
+            }
+            content_end = value.size();
         }
 
         // The name ends at the first comma that is not inside parentheses;
@@ -6462,7 +6546,8 @@ std::string StyleResolver::resolve_var_functions(
         } else if (invalid) {
             *invalid = true;
         }
-        pos = content_end + 1;
+        // One past the close -- or the end, when the input closed it.
+        pos = content_end + 1 <= value.size() ? content_end + 1 : value.size();
     }
     return result;
 }
@@ -6817,6 +6902,7 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
         (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock)) {
         pseudo.display = Display::Block;
     }
+    if ((pseudo.is_out_of_flow() || pseudo.is_floated()) && pseudo.inline_outside) pseudo.inline_outside = false;
     // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
     // box is absolutely positioned, the computed value of 'float' is 'none'".
     // `resolve_style` does that for an element once its cascade is over; a
@@ -7359,6 +7445,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.direction = parent_style->direction;
         style.writing_mode = parent_style->writing_mode;
         style.white_space = parent_style->white_space;
+        style.word_break_all = parent_style->word_break_all;
+        style.overflow_wrap_anywhere = parent_style->overflow_wrap_anywhere;
         style.visibility = parent_style->visibility;
         if (!parent_style->custom_properties.empty()) style.custom_properties = parent_style->custom_properties;
         // empty-cells and caption-side inherit per CSS 2.1 17.5.1.2 and 17.4.1.
@@ -7797,6 +7885,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
     };
     auto reapply_font_size_after = [&](const Declaration* at) {
+        // Replaying a later font-size must use the parent's size for em and
+        // percentage values, just as the initial font-size pass does. At this
+        // point m_em_base normally holds the element's already-settled size.
+        const float saved_em_base = m_em_base;
+        m_em_base = m_inherit_parent ? m_inherit_parent->font_size : 16.0f;
         bool seen = false;
         for (const auto* declaration : cascade_order) {
             if (declaration == at) {
@@ -7831,6 +7924,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 }
             }
         }
+        m_em_base = saved_em_base;
     };
     // `writing-mode` and `direction` are settled before the block is applied:
     // a logical inset is mapped to its physical side as the cascade applies
@@ -8169,8 +8263,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // to `block`. It runs after the whole cascade, when `display` and
     // `position` are both final, because the two declarations may come in
     // any order. The engine's `Display` enum has no separate `inline-flex`
-    // or `inline-grid` (both parse to the block-level keyword), so the two
-    // inline forms of box are the ones that change here: without it a
+    // or `inline-grid`; they are `Flex` and `Grid` with `inline_outside` set,
+    // so the inline forms of box are the ones that change here: without it a
     // `position: absolute` span stayed `Display::Inline`, `build_boxes`
     // made it an `InlineNode`, and a block child split the span out of the
     // tree -- Chromium 158 reports `display: block` and a real box for the
@@ -8178,6 +8272,10 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     if ((style.is_out_of_flow() || style.is_floated()) &&
         (style.display == Display::Inline || style.display == Display::InlineBlock)) {
         style.display = Display::Block;
+    }
+    // Blockified: `inline-flex` and `inline-grid` become `flex` and `grid`.
+    if ((style.is_out_of_flow() || style.is_floated()) && style.inline_outside) {
+        style.inline_outside = false;
     }
     // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
     // box is absolutely positioned, the computed value of 'float' is 'none'".

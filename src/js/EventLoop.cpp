@@ -65,10 +65,21 @@ void EventLoop::skip_time(std::chrono::milliseconds amount) {
 uint32_t EventLoop::set_timeout(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots) {
     std::lock_guard<std::mutex> lock(m_mutex);
     uint32_t id = m_next_id++;
+    // HTML's timer initialisation steps: a timer created more than five timers
+    // deep waits at least 4 ms. Without the floor a chain of zero timeouts
+    // costs microseconds a turn, so a page polling the clock burns a hundred
+    // thousand of them in a tenth of a second and is cut before the deadline
+    // it asked for; with it the turn cost is the browser's (finding 1186).
+    const uint32_t nesting = m_timer_nesting;
+    int delay = std::max(0, delay_ms);
+    const bool floored = nesting > 5 && delay < 4;
+    if (floored) delay = 4;
     TimerTask task;
     task.id = id;
-    task.trigger_time = std::chrono::steady_clock::now() + m_clock_skew + std::chrono::milliseconds(std::max(0, delay_ms));
-    task.zero_delay = delay_ms <= 0;
+    task.trigger_time = std::chrono::steady_clock::now() + m_clock_skew + std::chrono::milliseconds(delay);
+    task.zero_delay = delay <= 0;
+    task.nesting_floor = floored;
+    task.nesting_level = nesting + 1;
     task.is_interval = false;
     task.callback = std::move(cb);
     task.sequence = m_next_sequence++;
@@ -101,10 +112,18 @@ uint32_t EventLoop::set_interval(TimerCallback cb, int interval_ms, std::vector<
     std::lock_guard<std::mutex> lock(m_mutex);
     uint32_t id = m_next_id++;
     int delay = std::max(1, interval_ms);
+    // An interval created inside a timer more than five deep takes the same
+    // 4 ms floor as a timeout: its first wait is the one the creating timer
+    // gives it, and the repetition below raises the level again (finding 1186).
+    const uint32_t nesting = m_timer_nesting;
+    const bool floored = nesting > 5 && delay < 4;
+    if (floored) delay = 4;
     TimerTask task;
     task.id = id;
     task.trigger_time = std::chrono::steady_clock::now() + m_clock_skew + std::chrono::milliseconds(delay);
     task.interval = std::chrono::milliseconds(delay);
+    task.nesting_floor = floored;
+    task.nesting_level = nesting + 1;
     task.is_interval = true;
     task.callback = std::move(cb);
     task.sequence = m_next_sequence++;
@@ -276,10 +295,22 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto& t : m_timers) {
             if (t.cancelled || t.consumed || t.trigger_time > now) continue;
-            due_timers.push_back(t);
             if (t.is_interval) {
-                t.trigger_time = now + t.interval;
+                // A repetition raises the interval's nesting level, and past
+                // five deep a short interval takes the same 4 ms floor a
+                // timeout does (HTML's timer initialisation steps, finding
+                // 1186). The copy queued below carries the level this run
+                // uses; the stored timer carries it into its next wait.
+                ++t.nesting_level;
+                auto step = t.interval;
+                t.nesting_floor = t.nesting_level > 5 && step < std::chrono::milliseconds(4);
+                if (t.nesting_floor) {
+                    step = std::chrono::milliseconds(4);
+                }
+                t.trigger_time = now + step;
+                due_timers.push_back(t);
             } else {
+                due_timers.push_back(t);
                 t.consumed = true;      // a one-shot fires once
             }
         }
@@ -327,7 +358,22 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
             }
         }
         QueuedCallback callback{dt.callback, dt.roots};
+        // A timer's callback runs at the timer's nesting level, so a timeout
+        // it creates is one level deeper and a chain of them is slowed by the
+        // 4 ms floor past five levels (finding 1186). A task that is not a
+        // timer -- a MessageChannel message, a postMessage -- runs at level 0,
+        // as it does in a browser: it is a task, not a timer.
+        uint32_t nesting_was = 0;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            nesting_was = m_timer_nesting;
+            m_timer_nesting = dt.nesting_level;
+        }
         run_callback(callback);
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_timer_nesting = nesting_was;
+        }
         executed_count++;
         executed_count += run_microtasks(nested);
     }
@@ -395,6 +441,28 @@ std::optional<std::chrono::milliseconds> EventLoop::time_until_next(std::chrono:
     return min_delay;
 }
 
+bool EventLoop::next_wait_is_uncharged(std::chrono::steady_clock::time_point now, bool ignore_frames) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_task_queue.empty() || !m_microtask_queue.empty()) return false;
+    const TimerTask* best = nullptr;
+    bool charged = false;
+    for (const auto& t : m_timers) {
+        if (t.cancelled || t.consumed) continue;
+        if (ignore_frames && t.is_frame) continue;
+        // Something is ready at once, so no wait is taken and nothing is
+        // charged for: it is the turn that runs next.
+        if (t.zero_delay || t.trigger_time <= now) return false;
+        if (!best || t.trigger_time < best->trigger_time) {
+            best = &t;
+            charged = !t.nesting_floor;
+        } else if (t.trigger_time == best->trigger_time && !t.nesting_floor) {
+            // A tie with a wait the page asked for is charged.
+            charged = true;
+        }
+    }
+    return best && !charged;
+}
+
 void EventLoop::wait_for_work(bool allow_skip) {
     auto wait = time_until_next(now());
     if (wait && wait->count() > 0 && (allow_skip || m_time_skipping)) {
@@ -414,6 +482,10 @@ size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_ca
     // fast one (finding 1049).
     const auto skew_at_start = clock_skew();
     const auto wall_deadline = std::chrono::steady_clock::now() + wall_limit;
+    // Skipped time the nesting floor accounts for: it moves the clock a page
+    // reads, but it is the cost of a turn and not a wait the page asked for,
+    // so the budget is not charged for it (findings 1049 and 1186).
+    std::chrono::milliseconds uncharged_skipped{0};
     size_t executed = 0;
     const size_t frames_before = animation_frames_run();
     // The frames this settle is allowed, held inside a turn as well as
@@ -442,9 +514,13 @@ size_t EventLoop::run_until_idle(std::chrono::milliseconds budget, size_t max_ca
         // that only ever re-arms itself that way is stopped by max_callbacks,
         // the same count main gives it, and nothing below it (finding 1049).
         if (wait->count() <= 0) continue;
-        const auto spent = clock_skew() - skew_at_start;
-        if (spent + *wait > budget) break;               // the next timer lies beyond the budget
+        const auto spent = clock_skew() - skew_at_start - uncharged_skipped;
+        const bool uncharged = next_wait_is_uncharged(current, frames_spent);
+        // The next wait lies beyond the budget: stop, unless it is the floor,
+        // which a page can neither ask for nor avoid (finding 1186).
+        if (!uncharged && spent + *wait > budget) break;
         skip_time(*wait);
+        if (uncharged) uncharged_skipped += *wait;
     }
     return executed;
 }

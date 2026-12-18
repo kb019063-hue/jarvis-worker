@@ -16,6 +16,10 @@
 
 namespace litebird {
 
+/// Safety ceiling for one-shot page settlement. The wall-time limit remains
+/// the second bound for a page that continuously queues work.
+inline constexpr size_t kPageSettleCallbackLimit = 750000;
+
 using TimerCallback = std::function<void()>;
 
 /// Values a queued callback keeps alive. The collector cannot look inside a
@@ -34,6 +38,18 @@ struct TimerTask {
     bool is_interval{false};
     bool is_frame{false};           // requested by requestAnimationFrame
     bool zero_delay{false};         // a timeout whose delay is 0 (the browser's immediate queue)
+    // HTML's nesting level for the timer: the level of the timer whose callback
+    // created this one, plus one. A timer created more than five deep waits at
+    // least 4 ms (the timer initialisation steps), which is what stops a chain
+    // of zero timeouts from costing microseconds a turn (finding 1186).
+    uint32_t nesting_level{0};
+    // True when the wait above is the 4 ms floor rather than a delay the page
+    // asked for. The floor is the cost of a turn, not a wait a page chose, so
+    // the settle budget is not charged for it: finding 1049's rule -- a chain
+    // of zero timeouts finishes inside a 16 ms settle however many turns it
+    // takes, and real time a callback spends is not settle time -- holds with
+    // the floor in place (finding 1186).
+    bool nesting_floor{false};
     TimerCallback callback;
     bool cancelled{false};          // clearTimeout/clearInterval was called
     bool consumed{false};           // a one-shot timer that has been picked up to run
@@ -153,7 +169,14 @@ public:
     /// zero when something is ready now, empty when nothing is scheduled.
     std::optional<std::chrono::milliseconds> time_until_next(std::chrono::steady_clock::time_point now,
                                                              bool ignore_frames = false) const;
+    bool next_wait_is_uncharged(std::chrono::steady_clock::time_point now,
+                                bool ignore_frames = false) const;
     std::optional<std::chrono::milliseconds> time_until_next() const { return time_until_next(now()); }
+
+    /// Whether the wait `time_until_next` would take is the 4 ms nesting floor
+    /// rather than a delay the page asked for: the settle budget does not pay
+    /// for it (finding 1186).
+    bool next_wait_is_uncharged(bool ignore_frames = false) const { return next_wait_is_uncharged(now(), ignore_frames); }
 
     void clear();
 
@@ -190,6 +213,10 @@ private:
     /// callbacks due at once, so the budget has to be held inside the batch
     /// as well as between turns (finding 1049).
     std::optional<size_t> m_frame_limit;
+    /// The nesting level of the timer callback running now, or 0 when no
+    /// timer callback is running: a timeout created meanwhile is one level
+    /// deeper, and past five deep it is given the 4 ms floor (finding 1186).
+    uint32_t m_timer_nesting{0};
 };
 
 } // namespace litebird

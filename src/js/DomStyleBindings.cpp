@@ -7032,6 +7032,7 @@ void apply_declarations(Block& block, const std::string& text, bool inline_mode 
 // block holds. A script's CSSOM reads and writes the same object the cascade
 // reads: `rule.style` is a CSSStyleDeclaration over `declarations`, and
 // `selectorText` reparsed into `selector`.
+struct ParsedSheet;
 struct SheetRule;
 using SheetRulePtr = std::shared_ptr<SheetRule>;
 
@@ -7072,6 +7073,16 @@ struct SheetRule {
     /// cascade matches nothing against the rule (task 947).
     std::string import_href;
     std::string import_media;
+    /// The sheet the import loaded (CSSOM §6.4.2, `styleSheet`): the rules of
+    /// the text its URL answered, read the first time the sheet is asked for
+    /// and kept, so an edit through `CSSImportRule.styleSheet` is the edit
+    /// the cascade reads. An import that failed has an empty one — which is
+    /// the sheet the browser hands back for one, not `null`.
+    std::shared_ptr<ParsedSheet> import_sheet;
+    /// The URL resolved against the sheet's base URL, and whether the load has
+    /// been tried: once per rule, so a computed style does not fetch again.
+    std::string import_resolved;
+    bool import_tried{false};
     /// A `CSSKeyframesRule`: the name it declares. A `CSSKeyframeRule`: the
     /// selectors it was written with, `0%` or `50%, 100%`.
     std::string keyframes_name;
@@ -7819,6 +7830,12 @@ struct SheetState : JsExotic {
     /// not `disabled`.
     bool applied{false};
     std::string href;
+    /// An imported sheet's place in the object model: the `@import` rule that
+    /// loaded it (`ownerRule`) and the sheet that rule is in
+    /// (`parentStyleSheet`). Null for a sheet an element owns or a script
+    /// made.
+    SheetRulePtr owner_rule;
+    std::shared_ptr<ParsedSheet> parent_sheet;
 
     /// `disabled` is the cascade's, not this object's: it is stored where
     /// `compute_block` looks, by the sheet.
@@ -8067,24 +8084,71 @@ bool sheet_is_applied(Element& element) {
 /// sheet a page actually links was empty and every rule in it was missing from
 /// what `getComputedStyle` reported, while the layout painted them. The load
 /// goes through DocumentStyles so that the two cascades cannot disagree.
-std::string sheet_text_of(Element& element) {
-    if (element.tag_name() != "link") return element.text_content();
+std::string sheet_text_and_base(Element& element, std::string& base_out);
+
+/// The text a sheet's rules are read from, and the URL its `@import` rules
+/// resolve against: a `<style>` element's own text against the document base
+/// URL, a `<link>`'s fetched text against the address it came from. The text
+/// is the sheet *as written* — its imports kept, not flattened — so that
+/// `cssRules` holds the rules the text holds and each import's sheet is read
+/// through that rule (Phase 1179).
+std::string sheet_text_and_base(Element& element, std::string& base_out) {
+    base_out.clear();
     std::shared_ptr<Document> doc = element.owner_document();
-    if (!doc) return std::string();
-    std::string css;
-    if (!DocumentStyles::load_linked_stylesheet(element, *doc, &doc->stylesheet_cache(), css)) {
-        return std::string();
+    if (!doc) return element.tag_name() == "link" ? std::string() : element.text_content();
+    std::string css, base;
+    if (!DocumentStyles::load_stylesheet_text(element, *doc, &doc->stylesheet_cache(), css, base)) {
+        return element.tag_name() == "link" ? std::string() : element.text_content();
     }
+    base_out = base;
     return css;
+}
+
+/// Reads every `@import` of a sheet, once each: the URL resolved against the
+/// sheet's base URL, the text it answered parsed into the rule's own sheet, and
+/// that sheet's imports in turn (CSS Cascading 5 §4.1 stops a cycle, and the
+/// loader stops at four deep, as `build_resolver` does). A load that fails
+/// leaves an empty sheet, which is what the browser hands back.
+void resolve_import_sheets(Element& element, const std::shared_ptr<ParsedSheet>& sheet,
+                           const std::string& base_url, int depth, std::vector<std::string>& path) {
+    if (!sheet) return;
+    std::shared_ptr<Document> doc = element.owner_document();
+    if (!doc) return;
+    for (auto& rule : sheet->rules) {
+        if (!rule || !rule->is_import() || rule->import_tried) continue;
+        rule->import_tried = true;
+        rule->import_resolved = ResourceLoader::resolve_url(base_url, rule->import_href);
+        rule->import_sheet = std::make_shared<ParsedSheet>();
+        if (depth >= 4 || rule->import_resolved.empty()) continue;
+        if (std::find(path.begin(), path.end(), rule->import_resolved) != path.end()) continue;
+        std::string css, final_url;
+        if (!DocumentStyles::load_import_text(*doc, base_url, rule->import_href,
+                                              &doc->stylesheet_cache(), css, final_url)) {
+            continue;
+        }
+        std::size_t at = 0;
+        rule->import_sheet->namespaces = scan_namespaces(css);
+        parse_rules(css, at, rule->import_sheet->rules, false, &rule->import_sheet->namespaces);
+        rule->import_sheet->number_rules();
+        path.push_back(rule->import_resolved);
+        resolve_import_sheets(element, rule->import_sheet,
+                              final_url.empty() ? rule->import_resolved : final_url, depth + 1, path);
+        path.pop_back();
+    }
 }
 
 std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
     StylePart& part = realm.part<StylePart>();
     SheetEntry& entry = part.sheet_objects[&element];
     element.watch_sheet_connection();
-    const std::string text = sheet_text_of(element);
-    // Replacing the owner's source creates a new sheet. A rule retained from
-    // the old one must not write into the replacement (nor be reinserted).
+    // Phase 1179: the text as written — an `@import` stays a rule — and the
+    // URL its imports resolve against: the document base URL for a `<style>`,
+    // the address the sheet was loaded from for a `<link>`.
+    std::string base_url;
+    const std::string text = sheet_text_and_base(element, base_url);
+    // Replacing the owner's source creates a new sheet (Phase 1143). A rule
+    // retained from the old one must not write into the replacement (nor be
+    // reinserted).
     if (entry.sheet && (entry.connection_epoch != element.sheet_connection_epoch() || entry.source != text))
         entry = SheetEntry{};
     if (!entry.sheet) {
@@ -8096,6 +8160,14 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
         entry.sheet->namespaces = scan_namespaces(text);
         parse_rules(text, at, entry.sheet->rules, false, &entry.sheet->namespaces);
         entry.sheet->number_rules();
+        // Each `@import` reads the sheet it names, once each, four deep, and
+        // keeps it: the cascade walks it at the import's place and
+        // `CSSImportRule.styleSheet` hands it out (Phase 1179).
+        {
+            std::vector<std::string> path;
+            if (!base_url.empty()) path.push_back(ResourceLoader::resolve_url(base_url, std::string()));
+            resolve_import_sheets(element, entry.sheet, base_url, 0, path);
+        }
         entry.sheet->media_text = element.get_attribute("media");
         entry.media_attr_seen = entry.sheet->media_text;
         entry.applied = sheet_is_applied(element);
@@ -8119,7 +8191,16 @@ JsValue sheet_object(Realm& realm, Element& element) {
         return found->second.object;
     }
     const bool applied = sheet_is_applied(element);
-    JsValue object = make_sheet(realm, sheet, shared(element), false, applied, std::string());
+    // A `<link>` sheet's `href` is the address it was loaded from, after any
+    // redirect (Chromium 158 answers the sheet's own URL); an inline sheet has
+    // none, its rules being the element's text.
+    std::string href;
+    if (is_html_element(element, "link")) {
+        std::string base;
+        sheet_text_and_base(element, base);
+        href = base;
+    }
+    JsValue object = make_sheet(realm, sheet, shared(element), false, applied, href);
     SheetEntry& entry = part.sheet_objects[&element];
     entry.owner = shared(element);
     entry.sheet = sheet;
@@ -9360,10 +9441,26 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // window, or a `@supports` block whose condition holds, the rules inside
     // it: the block is not flattened into the sheet, so the cascade is where
     // the query and the condition are asked.
+    std::vector<const ParsedSheet*> import_stack;
     std::function<void(const std::vector<SheetRulePtr>&, int)> walk =
         [&](const std::vector<SheetRulePtr>& rules, int layer) {
             for (const auto& rule : rules) {
                 if (!rule) continue;
+                // An `@import` is a rule of the sheet whose rules the sheet it
+                // loaded stands in: walked here, at the import's place, under
+                // the media list the import was written with (CSS Cascading 5
+                // §4.1). The stack keeps a page that imports itself from
+                // walking forever.
+                if (rule->is_import()) {
+                    const ParsedSheet* loaded = rule->import_sheet.get();
+                    if (loaded && (rule->import_media.empty() || media_text_matches(rule->import_media)) &&
+                        std::find(import_stack.begin(), import_stack.end(), loaded) == import_stack.end()) {
+                        import_stack.push_back(loaded);
+                        walk(loaded->rules, layer);
+                        import_stack.pop_back();
+                    }
+                    continue;
+                }
                 if (rule->is_media()) {
                     if (media_rule_matches(*rule, viewport_width, viewport_height)) walk(rule->children, layer);
                     continue;
@@ -13984,6 +14081,16 @@ std::string property_argument(const JsValue& value) {
 }
 
 void setup_style_declaration(Iface& I) {
+    // Web IDL's "define the iteration methods": an interface with an indexed property
+    // getter and a length takes %Array.prototype.values% as its @@iterator, the same
+    // function object the lists take, so `[...element.style]` and `for…of` list the
+    // declared properties as Chromium and jsdom do (Phase 1159).
+    {
+        Realm& realm = I.realm;
+        JsIntrinsics& intrinsics = realm.intrinsics ? *realm.intrinsics : JsIntrinsics::get();
+        JsValue array_proto = JsValue::make_object(intrinsics.array_proto);
+        define_method_value(I.proto, kIteratorKey, array_proto.get_property("values"), PropertyMap::Hidden);
+    }
     I.accessor("cssText",
         [](Realm&) {
             StyleState& state = this_style();
@@ -14949,19 +15056,16 @@ void setup_rule(Iface& I) {
     });
 }
 
+void setup_group_rule_object(Iface& I);
+
 void setup_style_rule(Iface& I) {
     I.getter("type", [](Realm&) {
         this_state<RuleState>("CSSStyleRule");
         return num(1); // CSSRule.STYLE_RULE
     });
-    // CSSOM 6.4.7 makes CSSStyleRule a CSSGroupingRule, so it holds a
-    // `cssRules` of its own: empty for every style rule this sheet parser
-    // makes, because a nested style rule (CSS Nesting) is not parsed here.
-    // Chromium 158 answers the empty list, and so does this.
-    I.getter("cssRules", [](Realm& realm) {
-        RuleState& state = this_state<RuleState>("CSSStyleRule");
-        return make_rule_list(realm, state.sheet, state.rule);
-    });
+    // Chromium exposes the child-list operations directly on CSSStyleRule;
+    // it is not an instance of CSSGroupingRule.
+    setup_group_rule_object(I);
     I.accessor("selectorText",
         [](Realm&) {
             RuleState& state = this_state<RuleState>("CSSStyleRule");
@@ -15039,9 +15143,22 @@ void setup_import_rule(Iface& I) {
         list->rule = state.rule;
         return cached(JsValue::current_this(), "media", [&]() { return realm.make("MediaList", list); });
     });
-    I.getter("styleSheet", [](Realm&) {
-        this_state<RuleState>("CSSImportRule");
-        return JsValue::make_null();
+    // CSSOM §6.4.2: the sheet the import loaded. It is a sheet like any other
+    // once it is here — its `cssRules` are the imported rules, and an
+    // `insertRule` through it is a rule of that sheet, which is what the
+    // cascade walks, so a write changes what `getComputedStyle` says. An
+    // import that failed has an empty sheet rather than none, as Chromium 158
+    // answers.
+    I.getter("styleSheet", [](Realm& realm) {
+        RuleState& state = this_state<RuleState>("CSSImportRule");
+        if (!state.rule || !state.rule->import_sheet) return null();
+        JsValue object = make_sheet(realm, state.rule->import_sheet, nullptr, false, true,
+                                    state.rule->import_resolved);
+        if (SheetState* sheet_state = state_of<SheetState>(object)) {
+            sheet_state->owner_rule = state.rule;
+            sheet_state->parent_sheet = state.sheet;
+        }
+        return object;
     });
 }
 
@@ -15086,21 +15203,16 @@ void setup_style_sheet_list(Iface& I) {
     });
 }
 
-// A `@media` rule: `type` 4, its query as a `MediaList`, and the rules of its
-// block as a `CSSRuleList` a script can add to and take from.
-// The block of a group rule, as `cssRules`: `@media`, `@container`,
-// `@supports` and `@layer name {}` each hold a `CSSRuleList` of their own
-// (CSSOM §6.4.3, §6.4.12, §6.4.13). `insertRule` and `deleteRule` write that
-// list, with the errors `CSSMediaRule`'s writes throw -- a nested `@import`
-// is refused for the same reason at every depth.
-void setup_group_rule_object(Iface& I, const char* interface_name) {
+// The CSSOM child-list operations shared by CSSGroupingRule's descendants.
+// CSSStyleRule is the browser-specific exception: it remains directly under
+// CSSRule but has the same own operations, so its setup calls this helper too.
+void setup_group_rule_object(Iface& I) {
     I.getter("cssRules", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSRule");
         return make_rule_list(realm, state.sheet, state.rule);
     });
-    I.alias("rules", "cssRules");
     I.method("insertRule", 1, [](Realm& realm, Args args) {
-        require_args(args, 1, "insertRule");
+        require_args(args, 1, "CSSStyleSheet.insertRule");
         RuleState& state = this_state<RuleState>("CSSRule");
         if (!state.rule) return num(0);
         const std::string text = trim(to_str(args[0]));
@@ -15132,7 +15244,7 @@ void setup_group_rule_object(Iface& I, const char* interface_name) {
         return num(static_cast<double>(index));
     });
     I.method("deleteRule", 1, [](Realm& realm, Args args) {
-        require_args(args, 1, "deleteRule");
+        require_args(args, 1, "CSSStyleSheet.deleteRule");
         RuleState& state = this_state<RuleState>("CSSRule");
         if (!state.rule) return undefined();
         std::vector<SheetRulePtr>& rules = state.rule->children;
@@ -15146,7 +15258,21 @@ void setup_group_rule_object(Iface& I, const char* interface_name) {
         touch_sheet(state.sheet);
         return undefined();
     });
-    (void)interface_name;
+}
+
+void setup_css_grouping_rule(Iface& I) {
+    setup_group_rule_object(I);
+}
+
+void setup_css_condition_rule(Iface& I) {
+    I.getter("conditionText", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSRule");
+        if (!state.rule) return str("");
+        if (state.rule->is_media()) return str(state.rule->media_text);
+        if (state.rule->is_supports()) return str(state.rule->supports_text);
+        if (state.rule->is_container()) return str(state.rule->container_text);
+        return str("");
+    });
 }
 
 void setup_supports_rule(Iface& I) {
@@ -15154,11 +15280,6 @@ void setup_supports_rule(Iface& I) {
         this_state<RuleState>("CSSSupportsRule");
         return num(12); // CSSRule.SUPPORTS_RULE
     });
-    I.getter("conditionText", [](Realm&) {
-        RuleState& state = this_state<RuleState>("CSSSupportsRule");
-        return str(state.rule ? state.rule->supports_text : std::string());
-    });
-    setup_group_rule_object(I, "CSSSupportsRule");
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSSupportsRule");
         return str(rule_css_text(state));
@@ -15194,11 +15315,6 @@ void setup_container_rule(Iface& I) {
         }
         return str(text);
     });
-    I.getter("conditionText", [](Realm&) {
-        RuleState& state = this_state<RuleState>("CSSContainerRule");
-        return str(state.rule ? state.rule->container_text : std::string());
-    });
-    setup_group_rule_object(I, "CSSContainerRule");
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSContainerRule");
         return str(rule_css_text(state));
@@ -15218,7 +15334,6 @@ void setup_layer_block_rule(Iface& I) {
         RuleState& state = this_state<RuleState>("CSSLayerBlockRule");
         return str(state.rule ? state.rule->layer_name : std::string());
     });
-    setup_group_rule_object(I, "CSSLayerBlockRule");
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSLayerBlockRule");
         return str(rule_css_text(state));
@@ -15256,66 +15371,6 @@ void setup_media_rule(Iface& I) {
     I.getter("media", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSMediaRule");
         return make_media_list(realm, state.sheet, state.rule);
-    });
-    // CSSConditionRule's `conditionText`: the media query as written. A
-    // `@media` rule is a CSSMediaRule, which is one (CSSOM 6.4.8); Chromium
-    // 158 answers the query text, and jsdom 31.0.0 the same.
-    I.getter("conditionText", [](Realm&) {
-        RuleState& state = this_state<RuleState>("CSSMediaRule");
-        return str(state.rule ? state.rule->media_text : std::string());
-    });
-    I.getter("cssRules", [](Realm& realm) {
-        RuleState& state = this_state<RuleState>("CSSMediaRule");
-        return make_rule_list(realm, state.sheet, state.rule);
-    });
-    I.alias("rules", "cssRules");
-    I.method("insertRule", 1, [](Realm& realm, Args args) {
-        require_args(args, 1, "CSSMediaRule.insertRule");
-        RuleState& state = this_state<RuleState>("CSSMediaRule");
-        if (!state.rule) return num(0);
-        const std::string text = trim(to_str(args[0]));
-        std::vector<SheetRulePtr>& rules = state.rule->children;
-        std::size_t index = 0;
-        if (args.size() > 1 && !args[1].is_undefined()) index = to_ulong(args[1]);
-        if (index > rules.size()) {
-            throw_dom(realm, "IndexSizeError",
-                      "Failed to execute 'insertRule' on 'CSSMediaRule': the index (" + std::to_string(index) +
-                          ") is larger than the number of rules (" + std::to_string(rules.size()) + ").");
-        }
-        SheetRulePtr rule;
-        if (!parse_inserted_rule(text, rule, state.sheet ? &state.sheet->namespaces : nullptr)) {
-            throw_dom(realm, "SyntaxError",
-                      "Failed to execute 'insertRule' on 'CSSMediaRule': the rule '" + text +
-                          "' is not a valid style rule.");
-        }
-        // An `@import` is a rule of the sheet's own list; inside a group it
-        // cannot stand, and CSSOM answers with a hierarchy error (§6.4.12).
-        if (rule && rule->is_import()) {
-            throw_dom(realm, "HierarchyRequestError",
-                      "Failed to execute 'insertRule': an @import rule cannot be nested.");
-        }
-        if (state.sheet) {
-            std::vector<SheetRulePtr> one{rule};
-            number_inserted_rules(*state.sheet, one);
-        }
-        rules.insert(rules.begin() + static_cast<std::ptrdiff_t>(index), rule);
-        touch_sheet(state.sheet);
-        return num(static_cast<double>(index));
-    });
-    I.method("deleteRule", 1, [](Realm& realm, Args args) {
-        require_args(args, 1, "CSSMediaRule.deleteRule");
-        RuleState& state = this_state<RuleState>("CSSMediaRule");
-        if (!state.rule) return undefined();
-        std::vector<SheetRulePtr>& rules = state.rule->children;
-        const std::size_t index = static_cast<std::size_t>(to_ulong(args[0]));
-        if (index >= rules.size()) {
-            throw_dom(realm, "IndexSizeError",
-                      "Failed to execute 'deleteRule' on 'CSSMediaRule': the index (" + std::to_string(index) +
-                          ") is larger than the number of rules (" + std::to_string(rules.size()) + ").");
-        }
-        rules.erase(rules.begin() + static_cast<std::ptrdiff_t>(index));
-        touch_sheet(state.sheet);
-        return undefined();
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSMediaRule");
@@ -15527,9 +15582,18 @@ void setup_style_sheet(Iface& I) {
         if (!state.owner) return null();
         return wrap(realm, state.owner->shared_from_this());
     });
-    I.getter("ownerRule", [](Realm&) {
-        this_state<SheetState>("CSSStyleSheet");
-        return null();
+    I.getter("ownerRule", [](Realm& realm) {
+        SheetState& state = this_state<SheetState>("CSSStyleSheet");
+        if (!state.owner_rule) return null();
+        return make_rule(realm, state.parent_sheet, nullptr, state.owner_rule);
+    });
+    // The sheet an imported sheet was loaded from (CSSOM §6.4.2): the sheet of
+    // the `@import` rule, which is the same object `cssRules` of the parent
+    // hands out.
+    I.getter("parentStyleSheet", [](Realm& realm) {
+        SheetState& state = this_state<SheetState>("CSSStyleSheet");
+        if (!state.parent_sheet) return null();
+        return make_sheet(realm, state.parent_sheet, nullptr, false, true, std::string());
     });
     // The sheet's `media` (Phase 857): a MediaList over the sheet's own
     // media text — the element's `media` attribute as the sheet was created,
@@ -15753,6 +15817,102 @@ void setup_style_sheet(Iface& I) {
     I.alias("removeRule", "deleteRule");
 }
 
+// Does the style layer keep this declaration as a rule's? `CSS.supports(p, v)`
+// is that question and no other (CSS Conditional Rules 3, "Definition of
+// support"): the name as the style object knows it, and the value by the same
+// grammars that decide whether a rule keeps the declaration.
+bool declaration_is_accepted(std::string_view property, std::string_view value) {
+    const std::string name = canonicalize_property_name(std::string(property));
+    if (!is_css_property(name)) {
+        // Two registered names a condition knows and the style object does
+        // not carry: `size` is a `@page` property and `-webkit-box-flex` a
+        // registered alias. Chromium holds `(size: a4)` and
+        // `(-webkit-box-flex: 1)`, and refuses an unregistered name.
+        static const std::unordered_set<std::string> registered = {"size", "-webkit-box-flex"};
+        if (!registered.count(name)) return false;
+        return !value.empty();
+    }
+    // A value whose brackets do not close is no declaration at all: `width:
+    // calc(1px + )` is refused by the browser in a rule and in a condition,
+    // and a recovered open calculation is a sheet's EOF case, not a
+    // declaration's text.
+    {
+        int paren = 0, square = 0, curly = 0;
+        char quote = '\0';
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            const char c = value[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < value.size()) ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; continue; }
+            if (c == '(') ++paren;
+            else if (c == ')') { if (--paren < 0) return false; }
+            else if (c == '[') ++square;
+            else if (c == ']') { if (--square < 0) return false; }
+            else if (c == '{') ++curly;
+            else if (c == '}') { if (--curly < 0) return false; }
+        }
+        if (paren != 0 || square != 0 || curly != 0 || quote) return false;
+    }
+    // A math function's arguments have to be operands: `calc(1px + )` is
+    // refused where `calc(1px + 2px)` is kept, and Chromium answers the
+    // condition `(width: calc(1px + ))` false for it.
+    {
+        const std::string text(value);
+        const std::string lower = ascii_lower(text);
+        for (const char* fn : {"calc(", "min(", "max(", "clamp(", "abs(", "round("}) {
+            std::size_t at = lower.find(fn);
+            while (at != std::string::npos) {
+                const std::size_t open = at + std::char_traits<char>::length(fn) - 1;
+                int depth = 0;
+                std::size_t close = std::string::npos;
+                char q = '\0';
+                for (std::size_t i = open; i < text.size(); ++i) {
+                    const char c = text[i];
+                    if (q) {
+                        if (c == '\\' && i + 1 < text.size()) ++i;
+                        else if (c == q) q = '\0';
+                        continue;
+                    }
+                    if (c == '\'' || c == '"') { q = c; continue; }
+                    if (c == '(') ++depth;
+                    else if (c == ')' && --depth == 0) { close = i; break; }
+                }
+                if (close == std::string::npos) return false;
+                const std::string_view inner(text.data() + open + 1, close - open - 1);
+                const std::string_view trimmed = css_trim_view(inner);
+                if (trimmed.empty()) return false;
+                const char last = trimmed.back();
+                if (last == '+' || last == '-' || last == '*' || last == '/') return false;
+                at = lower.find(fn, close);
+            }
+        }
+    }
+    // `attr()` substitutes a value of the element's own: `(width: attr(x))`
+    // holds in Chromium 158 for every property that takes a length, and the
+    // substitution is what the grammar sees, not the function's shape.
+    {
+        const std::string lower = ascii_lower(std::string(value));
+        std::size_t at = lower.find("attr(");
+        while (at != std::string::npos) {
+            if (at == 0 || !css_is_ident_char(lower[at - 1])) return true;
+            at = lower.find("attr(", at + 5);
+        }
+    }
+    Block block;
+    return block.set(name, std::string(value), false, /*inline_mode=*/true);
+}
+
+// Handed to the CSS layer when the program starts, so that a binary which links
+// this layer answers a feature query as the layer does, whichever of `@supports`
+// and `CSS.supports` asks.
+struct DeclarationValidatorInstaller {
+    DeclarationValidatorInstaller() { install_css_declaration_validator(&declaration_is_accepted); }
+};
+const DeclarationValidatorInstaller k_declaration_validator_installer;
+
 JsValue make_style(Realm& realm, Element& element, bool computed, std::string_view pseudo_element = {}) {
     auto state = std::make_shared<StyleState>();
     state->realm = &realm;
@@ -15784,6 +15944,23 @@ JsValue style_sheet(Realm& realm, Element& element) {
     // readable, but reconnection creates a new sheet for the element.
     if (!element.is_connected()) return null();
     return sheet_object(realm, element);
+}
+
+/// Whether a `<link>` is a sheet of the document at all: a stylesheet `rel`, an
+/// `href` to read, and not `disabled`. Chromium 158 answers no sheet — and no
+/// place in `document.styleSheets` — for either of the two that has nothing to
+/// read, and a sheet for one whose load failed (Phase 1179).
+bool link_is_a_sheet(const Element& element) {
+    if (element.tag_name() != "link") return false;
+    if (element.has_attribute("disabled")) return false;
+    if (!DocumentStyles::is_stylesheet_rel(element.get_attribute("rel"))) return false;
+    const std::string href = element.get_attribute("href");
+    return href.find_first_not_of(" \t\n\r\f") != std::string::npos;
+}
+
+JsValue link_style_sheet(Realm& realm, Element& element) {
+    if (!link_is_a_sheet(element)) return null();
+    return style_sheet(realm, element);
 }
 
 /// `document.adoptedStyleSheets`: a live `StyleSheetList` over the document's
@@ -15846,10 +16023,17 @@ JsValue document_style_sheets(Realm& realm, Document& document) {
     // Every `<style>` element is a sheet (CSSOM §6.1.2), one whose media
     // query does not match included: the object model holds it and the
     // cascade skips it (Phase 857).
+    // A `<link rel="stylesheet">` is a sheet of the document too, at its place
+    // in tree order (Chromium 158 lists both kinds in one list, Phase 1179);
+    // only a `<style>` element was listed here, so a page whose CSS was linked
+    // answered a `styleSheets` that did not hold the sheets it was painted
+    // from.
     for_each_descendant(document, [&](Node& node) {
         if (!node.is_element()) return true;
         Element& element = static_cast<Element&>(node);
-        if (!is_html_element(element, "style")) return true;
+        const bool listed = is_html_element(element, "style") ||
+                            (is_html_element(element, "link") && link_is_a_sheet(element));
+        if (!listed) return true;
         out.push_back(sheet_object(realm, element));
         return true;
     });
@@ -15912,12 +16096,13 @@ void register_style_interfaces() {
     register_interface({"CSSFontFaceRule", "CSSRule", setup_font_face_rule, nullptr, 0, nullptr});
     register_interface({"CSSNamespaceRule", "CSSRule", setup_namespace_rule, nullptr, 0, nullptr});
     register_interface({"CSSImportRule", "CSSRule", setup_import_rule, nullptr, 0, nullptr});
-    register_interface({"CSSMediaRule", "CSSRule", setup_media_rule, nullptr, 0, nullptr});
-    register_interface({"CSSSupportsRule", "CSSRule", setup_supports_rule, nullptr, 0, nullptr});
-    register_interface({"CSSGroupingRule", "CSSRule", nullptr, nullptr, 0, nullptr});
+    register_interface({"CSSGroupingRule", "CSSRule", setup_css_grouping_rule, nullptr, 0, nullptr});
+    register_interface({"CSSConditionRule", "CSSGroupingRule", setup_css_condition_rule, nullptr, 0, nullptr});
+    register_interface({"CSSMediaRule", "CSSConditionRule", setup_media_rule, nullptr, 0, nullptr});
+    register_interface({"CSSSupportsRule", "CSSConditionRule", setup_supports_rule, nullptr, 0, nullptr});
     register_interface({"CSSLayerBlockRule", "CSSGroupingRule", setup_layer_block_rule, nullptr, 0, nullptr});
     register_interface({"CSSLayerStatementRule", "CSSRule", setup_layer_statement_rule, nullptr, 0, nullptr});
-    register_interface({"CSSContainerRule", "CSSGroupingRule", setup_container_rule, nullptr, 0, nullptr});
+    register_interface({"CSSContainerRule", "CSSConditionRule", setup_container_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframesRule", "CSSRule", setup_keyframes_rule, nullptr, 0, nullptr});
     register_interface({"CSSKeyframeRule", "CSSRule", setup_keyframe_rule, nullptr, 0, nullptr});
     register_interface({"CSSRuleList", nullptr, setup_rule_list, nullptr, 0, nullptr});

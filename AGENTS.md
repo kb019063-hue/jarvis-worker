@@ -672,6 +672,8 @@ was when the last watch ended.
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
+| **A declaration whose value holds a `var()` is valid when it is parsed** ([task](docs/tasks/1204-a-declaration-whose-value-holds-a-var.md)) | | | |
+| | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
 | | | | |
 | **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | [phase 1179](docs/phases/1179-an-import-is-a-stylesheet-the-page-can-read.md) | mended 35, LOST 0 |

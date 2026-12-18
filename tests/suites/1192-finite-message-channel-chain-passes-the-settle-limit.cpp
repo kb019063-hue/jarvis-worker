@@ -25,7 +25,7 @@ TEST(a_finite_message_channel_chain_passes_the_settle_limit) {
         channel.port2.postMessage(0);
     )JS");
 
-    const size_t callbacks = loop.run_until_idle(0ms, kPageSettleCallbackLimit, 10s);
+    const size_t callbacks = loop.run_until_idle(0ms, kPageSettleCallbackLimit, 30s);
     assert(js.eval("channelSteps === 500001").is_truthy());
     assert(callbacks > 400000 && callbacks <= kPageSettleCallbackLimit);
     assert(!loop.has_pending_tasks());

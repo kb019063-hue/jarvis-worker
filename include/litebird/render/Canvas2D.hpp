@@ -163,7 +163,14 @@ struct FilterEnvironment {
 };
 
 namespace detail {
-using CanvasCompositePixelFunction = Color (*)(const Color&, const Color&, const float*, float, bool, bool);
+struct CanvasCompositePixelMetadata {
+    float global_alpha{1.0f};
+    uint8_t original_alpha{255};
+    uint8_t shape_coverage{255};
+    uint8_t clip_coverage{255};
+};
+using CanvasCompositePixelFunction = Color (*)(const Color&, const Color&, const float*, float, bool, bool,
+                                                const CanvasCompositePixelMetadata&);
 CanvasCompositePixelFunction composite_pixel_function_for_name(const std::string& operation);
 }
 

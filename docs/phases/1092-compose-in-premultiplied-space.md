@@ -74,8 +74,8 @@ suite now also pins 312 Chromium 158 pixels: all 26 composite operations,
 none of the earlier matches lost); the integrated-candidate probe results
 below are the refreshed measurements for this repair.
 
-The combined-tree local checks passed: all 1,001 engine suites and the 114
-cross-origin checks; HTML conformance 1,973/1,973, JS 1,154/1,158, DOM
+An earlier combined-tree validation passed all 1,001 engine suites and the
+114 cross-origin checks; HTML conformance 1,973/1,973, JS 1,154/1,158, DOM
 678/678, URL 1,188/1,188, XML 1,718/1,718, and WPT 9,570/9,824 with the 254
 remaining failures listed; the four 1,500-case tree differentials with zero
 differences; `make diff-xml` with zero differences and 3,000/3,000 round
@@ -93,7 +93,9 @@ probe has zero differences in 312 rows; baseline had 233. Its 312 cases cover
 each of the 26 operations at `globalAlpha` 0.3 and 0.7, for three
 source/destination pairs, with both `fillRect` and `drawImage` sources.
 
-The integrated candidate passed all four targeted regression suites:
+The updated integrated candidate passed all 1,075 engine test suites and
+114 cross-origin checks. The five compositor-adjacent regressions also pass:
+`975-two-translucent-layers-composite-in-premultiplied-space`,
 `1092-twelve-of-the-sixteen-composite-operations`,
 `954-a-canvas-pixel-is-stored-premultiplied`,
 `280-canvas-2d-reset-and-patterns`, and `391-canvas-shadows`.
@@ -103,31 +105,35 @@ are milliseconds, with candidate/main ratios:
 
 | Workload | Main | Candidate | Ratio |
 | :--- | ---: | ---: | ---: |
-| Opaque fill | 11 | 7 | 0.636x |
-| Half-alpha source-over fill | 261 | 153 | 0.586x |
-| Destination-over fill | 161 | 162 | 1.006x |
-| Multiply fill | 203 | 160 | 0.788x |
-| Lighter fill | 155 | 151 | 0.974x |
-| Copy fill | 122 | 141 | 1.156x |
-| Hue fill | 257 | 244 | 0.949x |
+| Opaque fill | 12 | 7 | 0.583x |
+| Half-alpha source-over fill | 259 | 147 | 0.568x |
+| Destination-over fill | 161 | 166 | 1.031x |
+| Multiply fill | 203 | 157 | 0.773x |
+| Lighter fill | 156 | 151 | 0.968x |
+| Copy fill | 121 | 141 | 1.165x |
+| Hue fill | 259 | 245 | 0.946x |
 | Small source-in composition | 9 | 4 | 0.444x |
-| `drawImage` source-over | 409 | 305 | 0.746x |
-| `drawImage` XOR | 408 | 331 | 0.811x |
-| Circles | 222 | 154 | 0.694x |
-| `fillText` | 254 | 221 | 0.870x |
-| `clearRect` | 2 | 2 | 1.000x |
+| `drawImage` source-over | 410 | 319 | 0.778x |
+| `drawImage` XOR | 420 | 316 | 0.752x |
+| Circles | 225 | 152 | 0.676x |
+| `fillText` | 261 | 234 | 0.897x |
+| `clearRect` + small fill (2,000 repetitions) | 118 | 121 | 1.025x |
 
-Every reported timing row is at or below 1.5x main.
+Every reported timing row is below 1.5x main. The longer `clearRect` row uses
+2,000 repetitions to keep millisecond-resolution noise from dominating it.
 
-Still open: the 312-cell fractional-alpha matrix uses two alpha values and
-full-coverage solid-colour fills or images; it does not exhaust alpha values,
-coverage or source types. Pixels the antialiaser covers partly are folded into
-the source alpha before the blend, where Skia multiplies coverage in after it
-for these modes, so a translucent edge can still be one off. Other
-`globalAlpha` values and source paths can likewise differ from the browser's
-float scaling. Gradients and patterns remain unprobed. The store keeps
-straight bytes through `putImageData` and `clearRect` as they were; this
-phase changed only how a drawn pixel is composed.
+Still open: the 312-cell fractional-alpha matrix uses two `globalAlpha`
+values and full-coverage solid-colour fills or images; it does not exhaust
+alpha values, coverage or source types. The coverage-aware `source-over` path
+now carries shape and clip coverage separately through the blend, and the
+975 regression pins translucent antialiased edges. The broader CO comparison
+still has 245 differences in 1,031 rows, however, so this is not a claim of
+complete agreement for every operation and drawing path. Other composite
+operations with antialiased coverage, other `globalAlpha` values, gradients
+and patterns remain less exhaustively tested and can still differ from
+Chromium. The store keeps straight bytes through `putImageData` and
+`clearRect` as they were; this phase changed only how a drawn pixel is
+composed.
 
 Finding: `docs/findings/1092-composite-operations-were-not-premultiplied.md`.
 Task: `docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md`.

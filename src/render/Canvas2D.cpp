@@ -1869,9 +1869,87 @@ void fractional_lowp_compose(const float s[3], float source_alpha,
     }
 }
 
+// Source-over keeps shape coverage on the source and clip coverage around
+// the whole completed blend. Carry both shares until this compositor, where
+// they are applied separately; folding them together loses a rounding bit at
+// a translucent antialiased edge.
+Color compose_source_over_with_coverage(
+    const Color& src, const Color& dst,
+    const detail::CanvasCompositePixelMetadata& metadata) {
+    const auto round_byte = [](float value) {
+        return static_cast<int>(std::clamp(std::lround(value), 0l, 255l));
+    };
+    const float shape_share = static_cast<float>(metadata.shape_coverage) / 255.0f;
+    const float clip_factor = static_cast<float>(metadata.clip_coverage) / 255.0f;
+    const float global_alpha = std::clamp(metadata.global_alpha, 0.0f, 1.0f);
+    const float source_alpha = (static_cast<float>(metadata.original_alpha) * kInv255f) *
+                               global_alpha * shape_share;
+    const int sa = round_byte(source_alpha * 255.0f);
+    const int da = static_cast<int>(dst.a);
+    const int destination_premultiplied[3] = {
+        (static_cast<int>(dst.r) * da + 127) / 255,
+        (static_cast<int>(dst.g) * da + 127) / 255,
+        (static_cast<int>(dst.b) * da + 127) / 255,
+    };
+    const float destination_premultiplied_exact[3] = {
+        static_cast<float>(dst.r) * static_cast<float>(da) / 255.0f,
+        static_cast<float>(dst.g) * static_cast<float>(da) / 255.0f,
+        static_cast<float>(dst.b) * static_cast<float>(da) / 255.0f,
+    };
+    const uint8_t source_channels[3] = {src.r, src.g, src.b};
+    int blend_premultiplied[3] = {0, 0, 0};
+    float blend_exact[3] = {0.0f, 0.0f, 0.0f};
+    for (int i = 0; i < 3; ++i) {
+        if (metadata.shape_coverage != 255) {
+            const float blended = static_cast<float>(source_channels[i]) * source_alpha +
+                                  static_cast<float>(destination_premultiplied[i]) *
+                                      (1.0f - source_alpha);
+            blend_exact[i] = blended;
+            blend_premultiplied[i] = round_byte(blended);
+        } else {
+            const int source = round_byte(static_cast<float>(source_channels[i]) * source_alpha);
+            const int kept = (destination_premultiplied[i] * (255 - sa) + 127) / 255;
+            blend_premultiplied[i] = std::clamp(source + kept, 0, 255);
+            blend_exact[i] = static_cast<float>(source_channels[i]) * source_alpha +
+                             static_cast<float>(destination_premultiplied[i]) *
+                                 (1.0f - source_alpha);
+        }
+    }
+    const float blend_alpha_exact = source_alpha * 255.0f +
+                                    static_cast<float>(da) * (1.0f - source_alpha);
+    int out_alpha = metadata.shape_coverage != 255
+        ? round_byte(blend_alpha_exact)
+        : std::clamp(sa + (da * (255 - sa) + 127) / 255, 0, 255);
+    int out_channels[3] = {blend_premultiplied[0], blend_premultiplied[1],
+                           blend_premultiplied[2]};
+    if (clip_factor < 1.0f) {
+        out_alpha = round_byte(blend_alpha_exact * clip_factor +
+                                static_cast<float>(da) * (1.0f - clip_factor));
+        for (int i = 0; i < 3; ++i) {
+            out_channels[i] = round_byte(blend_exact[i] * clip_factor +
+                                         destination_premultiplied_exact[i] *
+                                             (1.0f - clip_factor));
+        }
+    }
+    if (out_alpha == 0) return Color(0, 0, 0, 0);
+    const auto unpremultiply = [out_alpha](int channel) {
+        const double value = std::floor(static_cast<double>(channel) * 255.0 /
+                                        static_cast<double>(out_alpha) + 0.5);
+        return static_cast<uint8_t>(value > 255.0 ? 255.0 : value);
+    };
+    return Color(unpremultiply(out_channels[0]), unpremultiply(out_channels[1]),
+                 unpremultiply(out_channels[2]), static_cast<uint8_t>(out_alpha));
+}
+
 template <CompositeOp Op>
 Color compose_pixel_impl(const Color& src, const Color& dst, const float* fractional_premul,
-                         float fractional_source_alpha, bool fractional_alpha, bool image_source) {
+                         float fractional_source_alpha, bool fractional_alpha, bool image_source,
+                         const detail::CanvasCompositePixelMetadata& metadata) {
+    if constexpr (Op == CompositeOp::SourceOver) {
+        if (metadata.shape_coverage != 255 || metadata.clip_coverage != 255) {
+            return compose_source_over_with_coverage(src, dst, metadata);
+        }
+    }
     const uint8_t dp[4] = {
         static_cast<uint8_t>((static_cast<unsigned>(dst.r) * dst.a + 127u) / 255u),
         static_cast<uint8_t>((static_cast<unsigned>(dst.g) * dst.a + 127u) / 255u),
@@ -1916,7 +1994,17 @@ Color compose_pixel_impl(const Color& src, const Color& dst, const float* fracti
                     fractional_lowp_compose<Op>(fractional_premul, fractional_source_alpha, dp, out_f);
                 }
             } else {
-                fractional_lowp_compose<Op>(fractional_premul, static_cast<float>(src.a), dp, out_f);
+                if constexpr (Op == CompositeOp::SourceOver) {
+                    float quantized_premul[3];
+                    for (int i = 0; i < 3; ++i) {
+                        quantized_premul[i] = round_half_even_f(fractional_premul[i]);
+                    }
+                    fractional_lowp_compose<Op>(quantized_premul,
+                                                static_cast<float>(src.a), dp, out_f);
+                } else {
+                    fractional_lowp_compose<Op>(fractional_premul,
+                                                static_cast<float>(src.a), dp, out_f);
+                }
             }
             out[0] = halfup_byte(out_f[0]);
             out[1] = halfup_byte(out_f[1]);
@@ -2851,12 +2939,14 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(m_width) + static_cast<size_t>(x);
 
     uint32_t eff_cov = coverage;
+    uint8_t clip_share = 255;
     // Captures describe the un-clipped source: a shadow or filter can move
     // pixels from outside the clip into it. Apply the clip once, when each
     // resulting pixel is composited during replay.
     if (m_capture_depth == 0 && !m_clip_mask.empty()) {
         const uint8_t clip_cov = m_clip_mask[idx];
         if (clip_cov == 0) return;
+        clip_share = clip_cov;
         eff_cov = (eff_cov * clip_cov + 127u) / 255u;
     }
     if (eff_cov == 0) return;
@@ -2878,6 +2968,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         return;
     }
 
+    const uint8_t original_alpha = c.a;
     const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
     const Color dst = Color::from_argb(m_image->pixels[idx]);
     if (ga != 1.0f) {
@@ -2912,15 +3003,19 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
                 }
             }
         }
+        const detail::CanvasCompositePixelMetadata metadata{
+            ga, unscaled.a, coverage, clip_share};
         m_image->pixels[idx] = global_composite_operation.compositor()(
-            c, dst, source_premul, source_alpha, true, image_source).to_argb();
+            c, dst, source_premul, source_alpha, true, image_source, metadata).to_argb();
         return;
     }
 
     c.a = static_cast<uint8_t>(std::clamp(
         std::lround(static_cast<float>(c.a) * (static_cast<float>(eff_cov) / 255.0f)), 0l, 255l));
+    const detail::CanvasCompositePixelMetadata metadata{
+        ga, original_alpha, coverage, clip_share};
     m_image->pixels[idx] = global_composite_operation.compositor()(
-        c, dst, nullptr, static_cast<float>(c.a), false, image_source).to_argb();
+        c, dst, nullptr, static_cast<float>(c.a), false, image_source, metadata).to_argb();
 }
 
 Color CanvasGradient::sample_at(float px, float py) const {

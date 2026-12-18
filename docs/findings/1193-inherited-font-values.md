@@ -13,5 +13,5 @@ the inheritance parent. The focused regression suite checks the layout's
 font and the control's actual rectangle. On a 3,841-reading browser trial,
 192 readings are mended; four input heights show an existing 1.4em minimum
 also reproduced on main by an explicit-font control. A second 4,141-reading
-neighbour trial mends 96 with none lost. The phase gives the commands and the
+neighbour trial mends 104 with none lost. The phase gives the commands and the
 remaining shorthand and input-sizing gaps.

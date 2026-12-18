@@ -11,6 +11,8 @@ longhands it models. Those longhands restore their value from the actual
 inheritance parent rather than assuming that the initial copy still survives
 the rest of the cascade. The line-height copy keeps a unitless multiplier as
 such. Source order and importance still decide whether a later longhand wins.
+When a later `font-size` must be replayed after the shorthand, its relative
+units now use the parent's font size, not the already-computed child size.
 The inherited shaping settings are carried too; the normal user-agent control
 font is unchanged without an author override.
 
@@ -33,7 +35,7 @@ with `font:inherit` after or above `font-size:12px`. Its explicit-font control
 asks `font:16px/20px monospace` of the same input: **main and this change
 both answer 22.4px, Chromium 20px**. That is the existing input minimum of
 1.4em in `LayoutTree.cpp` shown by another door; this change does not adjust
-it. The neighbour page asks 414 cases and 4,141 readings and mends 96 with
+it. The neighbour page asks 414 cases and 4,141 readings and mends 104 with
 zero lost. Both pages ask layout rectangles and computed font values through
 inline and stylesheet declarations. Different installed fonts and rounding
 can affect width results.

@@ -7885,6 +7885,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
     };
     auto reapply_font_size_after = [&](const Declaration* at) {
+        // Replaying a later font-size must use the parent's size for em and
+        // percentage values, just as the initial font-size pass does. At this
+        // point m_em_base normally holds the element's already-settled size.
+        const float saved_em_base = m_em_base;
+        m_em_base = m_inherit_parent ? m_inherit_parent->font_size : 16.0f;
         bool seen = false;
         for (const auto* declaration : cascade_order) {
             if (declaration == at) {
@@ -7919,6 +7924,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 }
             }
         }
+        m_em_base = saved_em_base;
     };
     // `writing-mode` and `direction` are settled before the block is applied:
     // a logical inset is mapped to its physical side as the cascade applies

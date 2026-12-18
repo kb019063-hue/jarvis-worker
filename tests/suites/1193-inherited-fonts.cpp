@@ -18,7 +18,10 @@ TEST(inherited_fonts_replace_the_form_control_ua_font) {
       <button id="h" class="important">host</button>
       <button id="ua">host</button>
     </div>
-    <div style="font:20px/30px serif"><button id="serif" style="font:inherit">host</button></div>
+    <div style="font:20px/30px serif"><button id="serif" style="font:inherit">host</button>
+      <button id="relative" style="font:inherit;font-size:150%">host</button>
+      <button id="relative-em" style="font:inherit;font-size:1.5em">host</button>
+    </div>
     <div style="font:12px/1.5 monospace"><button id="number" style="font:inherit;font-size:20px">host</button></div>
     )HTML");
     auto dimension = [&](const char* id, const char* side) {
@@ -34,6 +37,9 @@ TEST(inherited_fonts_replace_the_form_control_ua_font) {
     near(dimension("f", "height"), 20);
     near(dimension("serif", "width"), FontRenderer::instance().measure_text("host", 20, 400, "serif"));
     near(dimension("serif", "height"), 30);
+    for (const char* id : {"relative", "relative-em"}) {
+        near(dimension(id, "width"), FontRenderer::instance().measure_text("host", 30, 400, "serif"));
+    }
     near(dimension("number", "height"), 30); // inherited unitless multiplier, not 18px
     assert(std::fabs(dimension("ua", "height") - 20) > 1); // UA default is still applied
 

@@ -1,0 +1,47 @@
+# Inherited font values override a control's user-agent font
+
+A button inside `font:16px/20px monospace` kept the layout cascade's
+`Arial 13.3333px/15px` user-agent font when the author wrote `font:inherit`.
+The script-facing computed-style reader already answered the parent's font,
+so testing that reader alone did not test what layout used. Explicit inherited
+longhands similarly kept the lower-tier value or, for `font-style`, reset it.
+
+The layout resolver expands `font:inherit` and `font:unset` into the font
+longhands it models. Those longhands restore their value from the actual
+inheritance parent rather than assuming that the initial copy still survives
+the rest of the cascade. The line-height copy keeps a unitless multiplier as
+such. Source order and importance still decide whether a later longhand wins.
+The inherited shaping settings are carried too; the normal user-agent control
+font is unchanged without an author override.
+
+## Verification
+
+`make -j1 suite SUITE=tests/suites/1193-inherited-fonts.cpp` passes: it
+checks buttons with shorthand and longhands, inline and stylesheet rules,
+`unset`, source order, importance, two families, a unitless line-height,
+user-agent control, and the layout style's weight, slant and shaping values.
+`make -j2 test` passed 1,075 engine suites and 114 cross-origin checks.
+
+With main `e310ba642ff41031f347f11c4ff087b82ca85621` and Chromium 158,
+run `tools/computed/1193-inherited-fonts.py` and
+`tools/computed/1193-inherited-font-neighbours.py` in a scratch directory;
+put the main executable at `$WATCH_STATE/pm/litebird`, then run
+`TRY_LOT=build/litebird tools/watch/try.sh DIR/fonts` and `DIR/neighbours`.
+The first page has 480 cases and 3,841 readings: 192 mended and four changed
+from a correct main height to an incorrect 22.4px. All four are text inputs
+with `font:inherit` after or above `font-size:12px`. Its explicit-font control
+asks `font:16px/20px monospace` of the same input: **main and this change
+both answer 22.4px, Chromium 20px**. That is the existing input minimum of
+1.4em in `LayoutTree.cpp` shown by another door; this change does not adjust
+it. The neighbour page asks 414 cases and 4,141 readings and mends 96 with
+zero lost. Both pages ask layout rectangles and computed font values through
+inline and stylesheet declarations. Different installed fonts and rounding
+can affect width results.
+
+## Remaining limits
+
+This is not a complete implementation of the font shorthand or of every
+CSS-wide keyword. In particular the layout shorthand's `initial` and `revert`
+handling and other font subproperties remain separate work. The independent
+computed-style cascade does not always mirror the layout user-agent defaults.
+The text-input intrinsic width and 1.4em minimum height predate this change.

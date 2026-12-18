@@ -1002,7 +1002,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`-webkit-mask` is not known as the other name of `mask`**~~ **Done in Phase 1134** ([phase](docs/phases/1134-webkit-mask-is-the-other-name-of-mask.md), [finding](docs/findings/1134-an-alias-is-the-property-it-names.md)) ([task](docs/tasks/1125-webkit-mask-is-not-known-as-masks-other-name.md)) | | | |
 | | | | |
-| **A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty** ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
+| ~~**A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty**~~ **Done in Phase 1200** ([phase](docs/phases/1200-a-copy-made-from-the-attribute-reads-mask.md), [finding](docs/findings/1200-the-attribute-is-the-declaration-set.md)) ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
 | | | | |
 | ~~**A sheet that a script changes is not laid out again**~~ **Done in Phase 1143** ([phase](docs/phases/1143-cssom-layout-invalidation.md), [finding](docs/findings/1143-cssom-layout-invalidation.md)) ([task](docs/tasks/1140-a-sheet-that-a-script-changes-is-not-laid-out-again.md)) | | | |
 | | | | |

@@ -3426,10 +3426,10 @@ void install_canvas_save_restore(Realm& r, JsValue object,
 // to_hex() would turn a translucent colour opaque). Explicit author-defined
 // own properties are shadows, not engine mirrors, and must survive restore.
 struct OffscreenPaintMirrors : JsExotic {
-    static constexpr std::array<const char*, 2> names = {
-        "fillStyle", "strokeStyle"};
-    std::array<bool, 2> author_defined{};
-    std::vector<std::array<JsValue, 2>> saved;
+    static constexpr std::array<const char*, 4> names = {
+        "fillStyle", "strokeStyle", "lineWidth", "globalCompositeOperation"};
+    std::array<bool, 4> author_defined{};
+    std::vector<std::array<JsValue, 4>> saved;
 
     Definition defining(JsObject*, const std::string& name, const PropertyDefinition&) override {
         for (size_t i = 0; i < names.size(); ++i)
@@ -3463,7 +3463,39 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
             mirrors->saved.resize(depth); // a resize/reset may have cleared it
             context->save();
             if (context->dbg_stack() == depth) return undefined(); // stack cap
-            std::array<JsValue, 2> frame = {context->fill_paint, context->stroke_paint};
+            std::array<JsValue, 4> frame = {context->fill_paint, context->stroke_paint};
+            const auto& properties = self.property_cell()->properties;
+            // The renderer's legacy setters accept invalid values. Do not
+            // synchronize from those corrupted fields: the intervening mirror
+            // can coincidentally be the browser's correct answer. Only save a
+            // value when its ordinary mirror is valid and is not an author
+            // shadow. Object paints retain their established identity path.
+            for (size_t i = 0; i < frame.size(); ++i) {
+                if (!frame[i].is_undefined()) continue;
+                auto own = properties.find(mirrors->names[i]);
+                if (own == properties.end() || mirrors->author_defined[i] ||
+                    own->flags != PropertyMap::Default) continue;
+                if (i < 2) {
+                    Color parsed;
+                    if (own->second.type == JsType::String &&
+                        Color::try_parse(own->second.to_string(), parsed))
+                        frame[i] = HtmlPaintMirrors::colour(i == 0 ? context->fill_style : context->stroke_style);
+                } else if (i == 2 && own->second.type == JsType::Number) {
+                    double width = own->second.to_number();
+                    if (std::isfinite(width) && width > 0 && std::isfinite(context->line_width) && context->line_width > 0)
+                        frame[i] = num(context->line_width);
+                } else if (own->second.type == JsType::String) {
+                    static const std::array<const char*, 26> operations = {
+                        "source-over", "source-in", "source-out", "source-atop",
+                        "destination-over", "destination-in", "destination-out", "destination-atop",
+                        "lighter", "copy", "xor", "multiply", "screen", "overlay", "darken", "lighten",
+                        "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion",
+                        "hue", "saturation", "color", "luminosity"};
+                    const auto& op = context->global_composite_operation;
+                    if (std::find(operations.begin(), operations.end(), op) != operations.end())
+                        frame[i] = str(op);
+                }
+            }
             mirrors->saved.push_back(std::move(frame));
             return undefined();
         }));
@@ -3481,9 +3513,6 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
             context->restore();
             auto& properties = self.property_cell()->properties;
             for (size_t i = 0; i < frame.size(); ++i) {
-                // Only restored object paints belong to this repair. Colour,
-                // width and composite mirrors have older setter/readback gaps;
-                // rewriting them loses answers main gets right by coincidence.
                 if (frame[i].is_undefined()) continue;
                 const char* name = OffscreenPaintMirrors::names[i];
                 auto own = properties.find(name);

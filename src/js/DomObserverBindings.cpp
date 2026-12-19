@@ -907,6 +907,17 @@ void note_attribute_changed(Element& element, const AttributeChange& change) {
     if (is_html_element(element, "iframe") && (name == "src" || name == "srcdoc" || name == "name")) {
         note_iframe_attribute_changed(*realm, element, name);
     }
+    if (!change.namespace_uri && is_html_element(element, "img")) {
+        auto cors_state = [](const std::string* v) -> int {
+            if (!v) return 0;
+            return ascii_lower(strip_ascii_space(*v)) == "use-credentials" ? 2 : 1;
+        };
+        if (name == "src" || name == "srcset" ||
+            (name == "crossorigin" && cors_state(old_value) != cors_state(new_value) &&
+             (element.has_attribute("src") || element.has_attribute("srcset")))) {
+            note_image_attribute_changed(*realm, element, name);
+        }
+    }
     if (!change.namespace_uri && is_html_element(element, "canvas") &&
         (name == "width" || name == "height")) {
         note_canvas_attribute_changed(*realm, element);
@@ -940,6 +951,9 @@ void note_connected(Element& element, bool connected) {
         if (Realm* realm = realm_if_any(element); realm && realm->alive) {
             note_iframe_connected(*realm, element, connected);
         }
+    }
+    if (connected && is_html_element(element, "img")) {
+        note_image_connected(element);
     }
     // Nearly every element is neither a custom element nor about to be one.
     if (element.custom_state() != CustomElementState::Custom &&

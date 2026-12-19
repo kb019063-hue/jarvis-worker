@@ -60,6 +60,7 @@ TEST(inline_flex_and_inline_grid_are_laid_out_as_block_level_boxes) {
 <div class="cell"><div id="g" style="display:inline-flex;max-width:4px">x</div></div>
 <div class="cell"><div id="h" style="display:inline-block">x</div></div>
 <div class="cell"><div id="k" style="display:inline-flex"><span>a</span></div></div>
+<div style="display:flex;width:200px"><div id="e16" style="display:inline-flex;flex:1 1 0%"><div style="width:20px;height:14px"></div></div><div id="e17" style="display:inline-grid;flex:1 1 0%"><div style="width:30px;height:18px"></div></div></div>
 </div>
 )HTML";
 
@@ -149,4 +150,25 @@ TEST(inline_flex_and_inline_grid_are_laid_out_as_block_level_boxes) {
     // inline `::before` of `content: "x"` is as wide as the two runs — 19.28
     // in Chromium 158, against 300 before Phase 1181.
     assert(std::fabs(field("k", "w") - 19.28) < 0.02);
+
+    // A flex item that declares `inline-flex` or `inline-grid` is
+    // blockified (CSS Display 3 §2.7): Chromium 158 answers `flex` and
+    // `grid` for the two, and the container's algorithm gives each item
+    // `flex: 1 1 0%` in a 200px row its main size — 100, not the 20 or 30
+    // its own content measures. Main fails both halves: Phase 1158's
+    // shrink-to-fit runs before the item's own layout and overwrites the
+    // assigned width, and the read path does not blockify an element.
+    const std::string items = page.js.eval(R"JS((function () {
+  var out = [];
+  ['e16', 'e17'].forEach(function (id) {
+    var el = document.getElementById(id);
+    out.push(id + ':w=' + (Math.round(el.getBoundingClientRect().width * 100) / 100));
+    out.push(id + ':d=' + getComputedStyle(el).display);
+  });
+  return out.join('\n') + '\n';
+})())JS").to_string();
+    assert(items.find("e16:w=100\n") != std::string::npos);
+    assert(items.find("e17:w=100\n") != std::string::npos);
+    assert(items.find("e16:d=flex\n") != std::string::npos);
+    assert(items.find("e17:d=grid\n") != std::string::npos);
 }

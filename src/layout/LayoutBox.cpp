@@ -1947,14 +1947,6 @@ void LayoutBox::layout_flex(float containing_width) {
         }
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_h_spacing);
-        // An inline-level flex or grid with `width: auto` shrinks to its content,
-        // as an inline-block does (CSS 2.1 §10.3.9; Phase 1158).
-        if (s.is_inline_block()) {
-            const float min_c = std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border);
-            const float max_c = std::max(min_c, max_content_width(*this, 0.0f) - h_padding_border);
-            const float avail = std::max(0.0f, containing_width - total_h_spacing);
-            dimensions.content.width = std::min(max_c, std::max(min_c, avail));
-        }
     }
 
     // An inline-level flex container with an auto width is shrink-to-fit
@@ -2632,14 +2624,6 @@ void LayoutBox::layout_grid(float containing_width) {
         }
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_h_spacing);
-        // An inline-level flex or grid with `width: auto` shrinks to its content,
-        // as an inline-block does (CSS 2.1 §10.3.9; Phase 1158).
-        if (s.is_inline_block()) {
-            const float min_c = std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border);
-            const float max_c = std::max(min_c, max_content_width(*this, 0.0f) - h_padding_border);
-            const float avail = std::max(0.0f, containing_width - total_h_spacing);
-            dimensions.content.width = std::min(max_c, std::max(min_c, avail));
-        }
     }
 
     // An inline-level grid container with an auto width is shrink-to-fit

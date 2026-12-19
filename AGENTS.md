@@ -678,8 +678,6 @@ was when the last watch ended.
 | | | | |
 | **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |
-| **A Range, named by two boundary points, by three implementations** ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
-| | | | |
 | **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
@@ -731,8 +729,6 @@ was when the last watch ended.
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
 | | | | |
-| **Array destructuring reads the places since Phase 137** ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
-| | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
 | **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) — done in [Phase 1094](docs/phases/1094-a-refused-delete-names-its-object.md) | | | |
@@ -749,20 +745,6 @@ was when the last watch ended.
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
-| ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase.md)) | | | |
-| | | | |
-| ~~**`Date.prototype.toJSON` is generic since Phase 489**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-prototype-tojson-is-generic-since-phase-489.md)) | | | |
-| | | | |
-| ~~**Date component conversions are left to right since Phase 493**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-component-conversions-are-left-to-right-since-phase-493.md)) | | | |
-| | | | |
-| ~~**Invalid Date setters convert arguments before NaN handling since Phase 506**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/invalid-date-setters-convert-arguments-before-nan-handling.md)) | | | |
-| | | | |
-| ~~**Noncallable Symbol.toPrimitive hooks throw since Phase 519**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/noncallable-symbol-toprimitive-hooks-throw-since-phase-519.md)) | | | |
-| | | | |
-| **Object-produced Symbol property keys have broad regression coverage in Phase 538** ([task](docs/tasks/object-produced-symbol-property-keys-have-broad-regression.md)) | | | |
-| | | | |
-| **Symbol wrappers lacked Symbol.prototype[Symbol.toPrimitive] until Phase 570** ([task](docs/tasks/symbol-wrappers-lacked-symbol-prototype-symbol-toprimitive.md)) | | | |
-| | | | |
 | ~~**Date.prototype[Symbol.toPrimitive] exists since Phase 518**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-prototype-symbol-toprimitive-exists-since-phase-518.md)) | | | |
 | | | | |
 | ~~**Date parsing rejects the forbidden expanded year -000000 since Phase 551**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-parsing-rejects-the-forbidden-expanded-year-000000.md)) | | | |
@@ -778,9 +760,9 @@ was when the last watch ended.
 | | | | |
 | ~~**Date numeric timezone offsets are range-checked since Phase 569**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
 | | | | |
-| ~~**Date end-of-day checks every fractional digit since Phase 574**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-end-of-day-checks-every-fractional-digit-since-phase.md)) | | | |
-| | | | |
 | **Legacy Date time fields are bounded since Phase 584** ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
+| | | | |
+| **A legacy `GMT` offset of more than four digits is a date where the browser answers `NaN`: `GMT+999999`, `GMT+12345`, `UTC+01000` and `GMT+01:00:00` all parse** ([task](docs/tasks/1225-a-legacy-gmt-offset-takes-more-digits-than-the-browser.md)) | | | |
 | | | | |
 | **Date month normalization avoids an unsafe cast since Phase 594** ([task](docs/tasks/date-month-normalization-avoids-an-unsafe-cast-since-phase.md)) | | | |
 | | | | |
@@ -791,14 +773,6 @@ was when the last watch ended.
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
 | ~~**The default constructor of a subclass no longer iterates its arguments**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
-| | | | |
-| **`Object.values` and `Object.entries` are told a key is still there** ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
-| | | | |
-| **An Error made without a message has no own `message` property** ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
-| | | | |
-| **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
-| | | | |
-| **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
@@ -832,7 +806,7 @@ was when the last watch ended.
 | | | | |
 | **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
 | | | | |
-| **Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel** ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
+| ~~**Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel**~~ **Done in Phase 1092** ([phase](docs/phases/1092-compose-in-premultiplied-space.md), [finding](docs/findings/1092-composite-operations-were-not-premultiplied.md), the row struck by [#1092](https://github.com/kb019063-hue/jarvis-worker/pull/1092)) ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
 | | | | |
 | **The tree a rule comes from, after Phase 909: `:host-context()` is painted over the document's rule, an inline `!important` over the tree's, a host inside a shadow tree is not styled by its own tree, a `::slotted()` rule paints nothing, and `:host(.c) span` loses to `span`** ([task](docs/tasks/999-the-tree-a-rule-comes-from-what-phase-909-left.md)) | | | |
 | | | | |
@@ -914,8 +888,6 @@ was when the last watch ended.
 | | | | |
 | **The layout does not read `writing-mode`: a `vertical-rl` block is laid out as a horizontal one** ([task](docs/tasks/990-the-layout-does-not-read-writing-mode.md)) | | | |
 | | | | |
-| ~~**A word that does not fit beside a float stays on the float's line**~~ **Done in Phase 1195** ([phase](docs/phases/1195-first-item-around-floats.md), [finding](docs/findings/1195-first-item-around-floats.md)) ([task](docs/tasks/990-a-word-that-does-not-fit-beside-a-float-stays-on-its-line.md)) | | | |
-| | | | |
 | **A float inside an inline box is not laid out** ([task](docs/tasks/990-a-float-inside-an-inline-box-is-not-laid-out.md)) | | | |
 | | | | |
 | **The widest word is estimated at 0.55em a character, so a min-content width is narrower than the word** ([task](docs/tasks/990-the-widest-word-is-estimated-at-0-55em-a-character.md)) | | | |
@@ -943,8 +915,6 @@ was when the last watch ended.
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
-| | | | |
-| ~~**A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition**~~ **No longer so: Phase 870 is reverted (#923)** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
 | | | | |
 | **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
 | | | | |
@@ -982,7 +952,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`-webkit-mask` is not known as the other name of `mask`**~~ **Done in Phase 1134** ([phase](docs/phases/1134-webkit-mask-is-the-other-name-of-mask.md), [finding](docs/findings/1134-an-alias-is-the-property-it-names.md)) ([task](docs/tasks/1125-webkit-mask-is-not-known-as-masks-other-name.md)) | | | |
 | | | | |
-| **A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty** ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
+| ~~**A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty**~~ **Done in Phase 1200** ([phase](docs/phases/1200-a-copy-made-from-the-attribute-reads-mask.md), [finding](docs/findings/1200-the-attribute-is-the-declaration-set.md)) ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
 | | | | |
 | ~~**A sheet that a script changes is not laid out again**~~ **Done in Phase 1143** ([phase](docs/phases/1143-cssom-layout-invalidation.md), [finding](docs/findings/1143-cssom-layout-invalidation.md)) ([task](docs/tasks/1140-a-sheet-that-a-script-changes-is-not-laid-out-again.md)) | | | |
 | | | | |
@@ -998,9 +968,5 @@ was when the last watch ended.
 | | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
-| ~~**White space alone that `white-space: pre` keeps is a flex or grid item**~~ **Done in Phase 1157** ([phase](docs/phases/1157-white-space-in-flex-and-grid-containers.md), [finding](docs/findings/1157-preserved-whitespace-became-a-flex-or-grid-item.md)) ([task](docs/tasks/1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item.md)) | | | |
-| | | | |
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
-| | | | |
-| ~~**`[...element.style]` throws: a `CSSStyleDeclaration` has no `@@iterator`**~~ **Done in Phase 1159** ([phase](docs/phases/1159-a-cssstyledeclaration-is-iterable.md), [finding](docs/findings/1159-a-cssstyledeclaration-is-not-iterable.md)) ([task](docs/tasks/1159-a-cssstyledeclaration-is-not-iterable.md)) | | | |
 | | | | |

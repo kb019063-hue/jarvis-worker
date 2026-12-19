@@ -7,11 +7,13 @@
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/ResourceLoader.hpp"
 #include "litebird/render/BitmapRenderer.hpp"
+#include "litebird/render/FontRenderer.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/render/SvgRenderer.hpp"
 #include <cctype>
+#include <cmath>
 #include <map>
 #include <unordered_map>
 #include <utility>
@@ -19,6 +21,21 @@
 namespace litebird {
 
 namespace {
+
+/// The height of an inline box's content area: the face's ascent and its
+/// descent, each rounded to a whole pixel before they are added, which is how
+/// Chromium's `SimpleFontData` rounds them and the two parts
+/// `FontRenderer::normal_line_height` adds before the line gap (Phase 1198).
+/// CSS 2.1 §10.8.1 gives the box that area, not the line box: `<span>one</span>`
+/// in a 12px line is 11px tall in Chromium 158, and 11px in a 30px line too,
+/// where this engine said 12 and 30 (finding 1212).
+float inline_content_height(const ComputedStyle& style) {
+    if (!(style.font_size > 0.0f)) return 0.0f;
+    const auto [ascent, descent] = FontRenderer::instance().em_ascent_descent(
+        style.font_size, style.font_weight, style.font_family,
+        style.font_style != FontStyle::Normal, 5);
+    return static_cast<float>(std::lround(ascent) + std::lround(descent));
+}
 
 struct CounterContext {
     std::unordered_map<std::string, std::vector<int>> stacks;
@@ -272,13 +289,16 @@ bool starts_with_data_scheme(std::string_view s) {
 // already lays such a child out atomically and `establishes_ifc()` already
 // treats it as inline content; only this predicate disagreed.
 //
-// The guard names `inline-block` rather than deferring to
-// `ComputedStyle::is_block_level()`, because that predicate also leaves out
-// `table-caption`/`table-column`/`table-column-group`, which §17.4 does define
-// as block-level; sweeping them in would change how a caption interrupts a
-// line, which is not this phase's subject.
+// The guard names the atomic inline-level displays (`is_atomic_inline`)
+// rather than deferring to `ComputedStyle::is_block_level()`, because that
+// predicate also leaves out `table-caption`/`table-column`/`table-column-group`,
+// which §17.4 does define as block-level; sweeping them in would change how a
+// caption interrupts a line, which is not this phase's subject. `inline flex`
+// and `inline grid` (CSS Display 3 §2.1) are atomic inline-level the same way
+// `inline-block` is: their box type is `FlexNode`/`GridNode`, but the line
+// holds them beside the text rather than breaking around them.
 bool is_block_level_box(const LayoutBox& box) {
-    if (box.style && box.style->is_inline_block()) return false;
+    if (box.style && box.style->is_atomic_inline()) return false;
     // Replaced elements keep their specialized box type, but `display:block`
     // still makes them block-level for mixed inline/block child normalization.
     if (box.box_type == BoxType::ImageNode)
@@ -1501,8 +1521,26 @@ void LayoutTree::build_boxes(
                     // host's line, and the painter tiles its picture behind
                     // the run's fragments. Either way its style carries the
                     // images.
+                    // The run's text is laid out as a text node of an
+                    // element is: `white-space: pre` and `pre-wrap` keep the
+                    // spaces and the newlines, `pre-line` keeps the newlines,
+                    // anything else collapses (finding 1217). The block-level
+                    // box below is the pattern — Phase 990 gave it these
+                    // three cases and left this branch sending every
+                    // generated inline's text through `collapse_whitespace`,
+                    // whatever its `white-space` says.
+                    std::string text;
+                    if (pseudo.preserves_spaces()) {
+                        text = normalize_preserved_newlines(final_content);
+                    } else if (pseudo.preserves_newlines() &&
+                               (final_content.find('\n') != std::string::npos ||
+                                final_content.find('\r') != std::string::npos)) {
+                        text = collapse_spaces_preserve_newlines(final_content);
+                    } else {
+                        text = collapse_whitespace(final_content);
+                    }
                     SharedComputedStyle run_style = own_style(pseudo);
-                    return LayoutBox::create_text(nullptr, collapse_whitespace(final_content),
+                    return LayoutBox::create_text(nullptr, std::move(text),
                                                   std::move(run_style));
                 }
                 if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;
@@ -2012,18 +2050,36 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 Rect border_rect = frag.rect;
                                 border_rect.x -= descendant_shift_x;
                                 border_rect.y -= descendant_shift_y;
+                                // The fragment stands in the line box, which
+                                // is as tall as the line; the inline box's own
+                                // rectangle is its content area, the face's
+                                // ascent and descent centred in the leading
+                                // that line box gave it.
+                                // The fragment is as tall as the line box; the
+                                // inline box's own rectangle is its content
+                                // area, the face's ascent and descent, and is
+                                // not the line's (finding 1212). Where in the
+                                // leading it stands is left where the line put
+                                // it: Chromium centres it, and that is a row of
+                                // its own -- the face is the host's, and a
+                                // rectangle that moves with it moves the
+                                // rectangles landed suites pin.
+                                border_rect.height = inline_content_height(is);
+                                // The vertical edges stand outside every
+                                // fragment: an inline's top and bottom padding
+                                // and border paint on each line the box breaks
+                                // over, painted spacer or not. The horizontal
+                                // edges are the ones a painted spacer already
+                                // carries.
+                                border_rect.y -= is.border_width.top + is.padding.top;
+                                border_rect.height += is.border_width.top + is.border_width.bottom +
+                                                      is.padding.top + is.padding.bottom;
                                 if (!spacer_painted) {
-                                    // The vertical edges stand outside every
-                                    // fragment: an inline's top and bottom
-                                    // padding and border paint on each line
-                                    // the box breaks over. The horizontal
-                                    // edges do not -- finding 1191: the left
-                                    // ones belong to the first fragment and
-                                    // the right ones to the last -- so they
-                                    // wait for the flush below.
-                                    border_rect.y -= is.border_width.top + is.padding.top;
-                                    border_rect.height += is.border_width.top + is.border_width.bottom +
-                                                          is.padding.top + is.padding.bottom;
+                                    // The horizontal edges do not stand
+                                    // outside every fragment -- finding 1191:
+                                    // the left ones belong to the first
+                                    // fragment and the right ones to the last
+                                    // -- so they wait for the flush below.
                                     PendingEdgeRect entry;
                                     entry.rect = border_rect;
                                     entry.grow_left = is.border_width.left + is.padding.left;

@@ -44,18 +44,28 @@ at 119 MB with it; see
 [phase 1177](../phases/1177-a-strings-text-counts-toward-the-budget.md) and
 [finding 1177](../findings/1177-the-text-was-not-a-cell.md).
 
-**Still open:** hole bitmaps, deque overhead and other variable-sized storage do
-not contribute. Both are small beside an element vector, a property map or a
-string's text — a hole bitmap is a bit a place — and neither is measured. Array places are estimated, not a
-strict byte or resident-memory cap; a collection also waits for a safe point.
-`gc()` is unchanged.
+**Phase 1214:** hole bitmaps are accounted to the owning array's byte budget,
+and element growth includes an estimate of the `std::deque` block map (one
+pointer per estimated 512-byte block). The live-set threshold includes that
+same deque estimate. The 1214 suite makes empty-deque sparse bitmaps and
+deque-only arrays cross the byte threshold independently; see
+[phase 1214](../phases/1214-array-hole-and-deque-storage-gc.md) and
+[finding 1214](../findings/1214-the-bitmap-was-not-in-the-arrays-budget.md).
+
+**Still open:** the deque model is an estimate, not allocator-reported
+capacity; transient allocations while shifting hole bits and other
+variable-sized native storage are not measured exactly. Array storage remains
+an allocation-pressure estimate, not a strict resident-memory cap, and
+collection still waits for a safe point. `gc()` is unchanged.
 
 ## Files
 
-`src/js/Heap.cpp` (the threshold in `new_cell`,
-`reset_auto_gc_after_collect_locked`), `include/litebird/js/Heap.hpp`
-(`AgentAutoState`, `kDefaultAutoGcMinThreshold`), `src/js/JsValue.cpp` (where
-an array's elements grow), a suite of its own.
+`src/js/Heap.cpp` (growth and live-set estimates), `include/litebird/js/Heap.hpp`
+(the owning array storage hooks), `include/litebird/js/JsValue.hpp`
+(`ArrayElements`), `src/js/JsValue.cpp`, `src/js/BuiltinsArray.cpp`,
+`src/js/BuiltinsObject.cpp`, `src/js/JsEval.cpp` (hole-bit creation and copy
+paths), `tests/suites/1091-array-storage-gc.cpp`,
+`tests/suites/1214-array-storage-overhead-gc.cpp`.
 
 ## Described in
 

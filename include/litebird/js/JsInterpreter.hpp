@@ -121,10 +121,12 @@ public:
     /// Drops every binding. Used by the collector on scopes nothing can reach.
     void clear_bindings() {
         m_with_object = JsValue::make_undefined();
-        if (m_bindings.empty()) return;
+        if (m_bindings.empty() && !m_frame_owner) return;
         std::vector<Binding> dropped = std::move(m_bindings);
         m_bindings.clear();
         m_index.clear();
+        m_frame_owner = nullptr;
+        m_frame_slot_count = 0;
     }
 
     /// Declares `name` in this scope, replacing an existing declaration.
@@ -147,7 +149,28 @@ public:
     }
 
     /// Re-initialises a recycled empty scope for a new call or lexical block.
+    /// A frame a previous call left here keeps its binding *names* (only the
+    /// values were dropped at release), so a scope taken for anything but the
+    /// same call's frame wipes them first: a block or a catch must not meet
+    /// another function's parameters.
     void reset_for_reuse(std::shared_ptr<JsEnvironment> parent, bool is_var_scope, bool is_strict) {
+        drop_frame();
+        m_parent = std::move(parent);
+        m_is_var_scope = is_var_scope;
+        m_is_with_scope = false;
+        m_has_with_ancestor = m_parent ? m_parent->m_has_with_ancestor : false;
+        is_simple_catch = false;
+        gc_epoch = 0;
+        strict_mode = is_strict ? 1 : 0;
+        this_binding = ThisBinding::NotDerived;
+    }
+
+    /// Takes `parent` and the mode words for a kept frame whose binding names
+    /// stay: the next call's FrameBinder overwrites the slots in place, so
+    /// only what reset_for_reuse would clear is cleared here, and the
+    /// bindings are left alone.
+    void adopt_frame_for_reuse(std::shared_ptr<JsEnvironment> parent, bool is_var_scope,
+                               bool is_strict) {
         m_parent = std::move(parent);
         m_is_var_scope = is_var_scope;
         m_is_with_scope = false;
@@ -162,7 +185,17 @@ public:
     /// heap capacity so the next small call reuses the buffer without malloc
     /// or touching the global scope registry lock.
     void clear_for_pool() {
-        m_bindings.clear();
+        // A call frame keeps its binding names: the next call of the same
+        // function overwrites the slots in place, and no string is copied and
+        // no binding re-constructed for it. The values go — they may hold
+        // objects the collector would otherwise keep alive for the pool's
+        // lifetime. A scope that was no call frame loses everything.
+        if (m_frame_owner) {
+            for (Binding& binding : m_bindings) binding.value = JsValue::make_undefined();
+            if (!m_index.empty()) m_index.clear();
+        } else {
+            m_bindings.clear();
+        }
         m_with_object = JsValue::make_undefined();
         m_global_object_value = JsValue::make_undefined();
         m_is_var_scope = false;
@@ -180,6 +213,66 @@ public:
     }
 
     uint32_t agent() const { return m_agent; }
+
+    /// The call frame this scope last held: the function node that shaped its
+    /// bindings, and how many bindings that shape made. Only a hint — a new
+    /// call re-checks every binding name against what it is about to write,
+    /// so a stale owner (the AST of an unloaded script or a collected
+    /// `new Function` whose address a new node reused) falls back to the
+    /// ordinary rebuild and nothing is wrong.
+    const void* m_frame_owner{nullptr};
+    std::size_t m_frame_slot_count{0};
+
+    /// True when this scope can take `owner`'s frame again: it last was that
+    /// frame, holds exactly the bindings that frame shaped (an `eval` in the
+    /// body, or a `delete` of one, adds or removes some), and stayed a plain
+    /// record — no hash index (a frame of more than 16 bindings never pools),
+    /// no masked places, no catch name.
+    bool frame_reusable(const void* owner) const {
+        return m_frame_owner == owner && owner != nullptr &&
+               m_bindings.size() == m_frame_slot_count && m_index.empty() && m_masked.empty() &&
+               simple_catch_name.empty();
+    }
+
+    /// Forgets a kept frame: the bindings go with their names.
+    void drop_frame() {
+        if (m_frame_owner) {
+            m_bindings.clear();
+            if (!m_index.empty()) m_index.clear();
+            m_frame_owner = nullptr;
+            m_frame_slot_count = 0;
+        }
+    }
+
+    void frame_done(const void* owner, std::size_t slot_count) {
+        // The frame this call shaped is what the next one must meet: drop any
+        // bindings a body or an `eval` appended after the slots, and refuse
+        // the frame if any slot went missing.
+        if (m_bindings.size() > slot_count) {
+            m_bindings.erase(m_bindings.begin() + static_cast<std::ptrdiff_t>(slot_count),
+                             m_bindings.end());
+        }
+        if (m_bindings.size() != slot_count) {
+            m_frame_owner = nullptr;
+            m_frame_slot_count = 0;
+            return;
+        }
+        m_frame_owner = owner;
+        m_frame_slot_count = slot_count;
+    }
+    Binding& frame_slot(std::size_t i) { return m_bindings[i]; }
+    const Binding& frame_slot(std::size_t i) const { return m_bindings[i]; }
+
+    /// True when `name` is already one of the frame slots written so far —
+    /// a second `var` of the same name, or a parameter named like an earlier
+    /// one, overwrites its place instead of taking a new one.
+    bool frame_has_slot(const std::string& name, std::size_t written) const {
+        for (std::size_t i = 0; i < written; ++i) {
+            if (m_bindings[i].name == name) return true;
+        }
+        return false;
+    }
+
     bool is_recyclable(std::size_t max_capacity) const {
         return !m_is_with_scope && m_bindings.capacity() <= max_capacity && m_index.empty() &&
                m_masked.empty() && simple_catch_name.empty();
@@ -567,6 +660,60 @@ public:
     explicit ReturnException(JsValue v) : value(std::move(v)) {}
 };
 
+using EnvPtr = std::shared_ptr<JsEnvironment>;
+
+/// Writes the call slots of a pooled function frame in order. When the scope
+/// was last the same function's frame, `put` overwrites the slots in place —
+/// each write re-checks the name it is about to write, so a stale or reshaped
+/// frame cannot be written through the wrong name — and no `std::string` is
+/// copied and no binding re-constructed for the call. Otherwise the writes go
+/// through the ordinary `define_fresh`, building the frame as before. Either
+/// way the slot order is the call's own, and `finish` records the shape the
+/// next call of this function will re-check.
+class FrameBinder {
+public:
+    FrameBinder(const EnvPtr& env, const void* owner, bool reused)
+        : m_envptr(env), m_env(*env), m_owner(owner), m_reused(reused) {}
+
+    void put(const std::string& name, JsValue value) {
+        for (std::size_t i = 0; i < m_written; ++i) {
+            JsEnvironment::Binding& slot = m_env.frame_slot(i);
+            if (slot.name == name) {
+                slot.value = std::move(value);
+                slot.is_const = false;
+                slot.is_lexical = false;
+                slot.is_initialized = true;
+                return;
+            }
+        }
+        if (m_reused && m_written < m_env.bindings().size()) {
+            JsEnvironment::Binding& slot = m_env.frame_slot(m_written);
+            slot.name = name;
+            slot.value = std::move(value);
+            slot.is_const = false;
+            slot.is_lexical = false;
+            slot.is_initialized = true;
+        } else {
+            m_env.define_fresh(name, std::move(value));
+        }
+        ++m_written;
+    }
+
+    bool has_own(const std::string& name) const { return m_env.frame_has_slot(name, m_written); }
+
+    JsEnvironment& env() { return m_env; }
+    const EnvPtr& env_ptr() const { return m_envptr; }
+
+    void finish() { m_env.frame_done(m_owner, m_written); }
+
+private:
+    const EnvPtr& m_envptr;
+    JsEnvironment& m_env;
+    const void* m_owner;
+    bool m_reused;
+    std::size_t m_written{0};
+};
+
 class JsInterpreter {
 public:
     explicit JsInterpreter(std::shared_ptr<Document> doc = nullptr);
@@ -901,7 +1048,7 @@ private:
     /// or hoisted inner functions. Keeps `invoke_function`'s common frame small.
     [[gnu::noinline]] EnvPtr prepare_function_env(const FunctionNode& node, const EnvPtr& env,
                                                   const std::vector<JsValue>& args);
-    [[gnu::noinline]] void bind_non_arrow_special_slots(const FunctionNode& node, const EnvPtr& env,
+    [[gnu::noinline]] void bind_non_arrow_special_slots(const FunctionNode& node, FrameBinder& binder,
                                                         const JsValue& callee, const JsValue& this_val,
                                                         bool is_construct, const std::vector<JsValue>& args,
                                                         const JsValue* new_target);
@@ -914,6 +1061,12 @@ private:
                                                         bool is_construct, const std::vector<JsValue>& args);
     [[gnu::noinline]] JsValue finalize_derived_constructor(const EnvPtr& env, JsValue result);
     EnvPtr acquire_env(EnvPtr parent, bool is_var_scope, bool is_strict, std::size_t reserve_cap);
+    /// A call frame from the pool: when the scope there was last this same
+    /// function's frame, its binding names stay and only the values are
+    /// written anew; otherwise the bindings are rebuilt. `reused` says which
+    /// happened, and the caller's writes go through a frame binder either way.
+    EnvPtr acquire_function_frame(const void* owner, EnvPtr parent, bool is_var_scope,
+                                  bool is_strict, std::size_t reserve_cap, bool& reused);
     void release_env(EnvPtr& env);
     std::vector<JsValue> acquire_args(std::size_t count);
     void release_args(std::vector<JsValue>& args);

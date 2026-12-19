@@ -1,5 +1,18 @@
 # A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty
 
+**Done in Phase 1200** ([finding 1200](../findings/1200-the-attribute-is-the-declaration-set.md),
+[pull request #1200](https://github.com/kb019063-hue/jarvis-worker/pull/1200)).
+Where the shorthand's text does not read back, the inline writer writes the
+shorthand and after it the longhand that differs (`mask: none, none;
+mask-image: none;`), which reads back into the same two longhands and the
+mark, so the copy reads `mask` as the browser does.
+
+**Still open:** nothing. The row's title stands open in `AGENTS.md` only
+because that file is over its 80,000-byte budget, which `check_docs.py` fails
+a pull request for growing; a landing session strikes it when the pull request
+lands.
+
+
 **A loss of #1100's own, written down** (`docs/rules/landing.md`, "A
 loss of its own, written down"; Snipe's pull request, landed at
 `ab25721` in the watch of 15 December 2026, #1125).
@@ -39,8 +52,3 @@ maskImage=none`, which the page counts once for each of its two values.
 The page and its script are in the note of 15 December in #1100 that
 says it holds.
 
-**Still open:** the copy reads `mask` as the browser does. One way that
-keeps what #1100 gained: where the shorthand's text does not read back,
-write the shorthand and after it the longhand that differs (`mask: none,
-none; mask-image: none;`), which reads back into the same two longhands
-and the mark.

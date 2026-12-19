@@ -14,9 +14,32 @@ text and therefore comparable. Eighteen answers of Phase 847's differential, and
 the source text rather than a computed value, which is the same shape as its string and escape
 causes.
 
-**Still open:** A value model rather than a stored string for `calc()`, or a canonicaliser applied at store
-time. The lane asks `width`, whose computed value the references also agree on, so both ends can be
-measured; `margin-top: calc(2em + 10px)` (already canonical) agrees today and must keep agreeing.
+**Mended in Phase 932** ([phase](docs/phases/932-a-calc-value-is-folded.md),
+[finding](docs/findings/932-a-calc-value-is-folded.md)): a `calc()` is folded and its terms sorted
+where a length normaliser sees it, so `width: calc(10px + 2em)` reads back `calc(2em + 10px)`.
+Measured again in Phase 1211 before anything was changed: 43 readings on `main` `9cdd652` agree with
+Chromium 158 to the character, `margin-top: calc(2em + 10px)` among them.
+
+**The door one further in, mended in Phase 1211**
+([phase](../phases/1211-a-math-function-inside-a-value-is-folded-wherever-it-stands.md),
+[finding](../findings/1211-the-math-function-was-folded-only-where-a-length-was-meant.md), suite
+`tests/suites/1211-a-math-function-inside-a-value-is-folded-wherever-it-stands.cpp`): the fold was
+the typed normalisers' only, so a grid track list, `translate`, `rotate`, `border-spacing`,
+`border-image-width`/`-outset` and the logical sizes handed their math functions back as written —
+19 of 52 readings of the page `cd` differed from the browser. `Block::store` now folds every
+`calc()`/`min()`/`max()`/`clamp()` a value holds, innermost first, and keeps the text where the
+folder refuses it (`cd`: mended 10, LOST 0; `ce`, the guards: mended 2, LOST 0).
+
+**The row is done; its title is not struck in Phase 1211's pull request**
+because `AGENTS.md` is 17 bytes over its 80,000-byte budget on `main` (80,017
+without the rows still inline) and a strike of a row that has a file grows it,
+which `check_docs.py` fails. The strike, and the row's move to
+`docs/tasks-done.md`, is the landing session's.
+
+**Still open:** a value model rather than a stored string for `calc()`; a call whose whole value is
+a number (`scale: calc(1 + 0.5)`, `calc(1.5)` in the browser, refused by the folder here); and the
+second component Chromium fills into a one-component position or size (`background-position: 10px`
+is `10px center` there), which is a fill and not a fold.
 
 ## Files
 

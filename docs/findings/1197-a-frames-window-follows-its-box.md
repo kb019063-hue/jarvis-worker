@@ -51,7 +51,7 @@ Additional gaps on the same path:
 - Verified with `tests/suites/1197-a-frames-window-follows-its-box.cpp`
   (Chromium 158.0.0 readings at `800x600`, including out-of-flow insets/centering,
   flex automatic minimum width, `border-box`, `fit-content`, `grid`, and `fixed`),
-  full `make -j2 test` (1,098 suites + 114 cross-origin checks), conformance
+  full `make -j2 test` (1,099 suites + 114 cross-origin checks), conformance
   suites, and ASan/UBSan (`asan-suite`).
 
 ## Still open

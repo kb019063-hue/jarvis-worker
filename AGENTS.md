@@ -904,7 +904,7 @@ was when the last watch ended.
 | | | | |
 | **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |
-| **A generated box that has a transform paints no picture** ([task](docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md)) | | | |
+| ~~**A generated box that has a transform paints no picture**~~ **Done in Phase 1224** ([phase](docs/phases/1224-a-generated-box-that-has-a-transform-is-painted-where-the-transform-puts-it.md), [finding](docs/findings/1224-a-generated-box-that-has-a-transform-painted-no-picture.md)) ([task](docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md)) | | | |
 | | | | |
 | **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
 | | | | |

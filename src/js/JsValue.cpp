@@ -2564,7 +2564,7 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         } else if (name == "lineWidth") {
             canvas_context()->line_width = static_cast<float>(val.to_number());
         } else if (name == "globalCompositeOperation") {
-            canvas_context()->global_composite_operation = val.to_string();
+            canvas_context()->set_global_composite_operation(val.to_string());
         }
     }
 

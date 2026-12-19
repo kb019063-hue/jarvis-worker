@@ -34,5 +34,46 @@ other blend modes of the standard (`color-dodge`, `color-burn`,
 `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`,
 `color`, `luminosity`) were not asked.
 
-**Still open:** the twelve, with translucent sources and destinations; and
-the ten that were not asked, which whoever takes this asks first.
+**Resolved in Phase 1092** ([phase](../phases/1092-compose-in-premultiplied-space.md),
+[finding](../findings/1092-composite-operations-were-not-premultiplied.md)):
+`set_pixel_safe`'s per-operation ladder is one compositor now, in
+premultiplied space the way Skia's raster pipeline composes — integer stages
+for Porter-Duff and the simple blends, float stages for the seven without a
+lowp stage — and all of the table's cells, the ten unasked blends, and
+`source-over`'s one-off channel now print what Chromium 158 prints. The
+engine was probed over 27 operations x 3 scenarios (81 cells) against that
+browser and differs on none; `tests/suites/1092-twelve-of-the-sixteen-composite-operations.cpp`
+holds it to all 81. The probe measured `multiply` on the empty scenario as
+`85,0,85,191` where the table above records `192`; the suite pins the
+measured `191`.
+
+The PR return's eleven `globalAlpha = 0.5` fill/`drawImage` checks and the
+separate source-over magenta `drawImage` regression remain pinned. The suite
+also holds a 312-cell Chromium 158 matrix: all 26 operations at `globalAlpha`
+0.3 and 0.7, three destination/source pairs, and both `fillRect` and
+`drawImage` sources. All 312 cells match on the integrated candidate. This
+still does not claim that the separate 15,601-cell exploratory matrix is
+entirely identical.
+
+**Still open:** all sixteen, the ten not asked, and the 312 sampled
+fractional-alpha cases match Chromium for the tested full-coverage pixels.
+The probe is not exhaustive: edge pixels the antialiaser only partly covers
+(the engine folds coverage into source alpha before the blend, Skia after it),
+other `globalAlpha` values and source paths, and gradients or patterns as the
+source of the float seven remain outside these checks.
+
+## Files
+
+`src/render/Canvas2D.cpp`, `tests/suites/1092-twelve-of-the-sixteen-composite-operations.cpp`.
+
+## Described in
+
+[Phase 1092](../phases/1092-compose-in-premultiplied-space.md),
+[finding 1092](../findings/1092-composite-operations-were-not-premultiplied.md).
+
+## Note
+
+The independent oracle is Chromium 158 (`@sparticuz/chromium` 158.0.0,
+headless), not this engine's own earlier answers: the table's "here" column
+was the bug. The suite's 81 composite cells and 312 fractional-alpha cells
+are that browser's bytes.

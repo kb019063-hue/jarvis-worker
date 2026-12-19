@@ -836,7 +836,7 @@ was when the last watch ended.
 | | | | |
 | **The tree a rule comes from, after Phase 909: `:host-context()` is painted over the document's rule, an inline `!important` over the tree's, a host inside a shadow tree is not styled by its own tree, a `::slotted()` rule paints nothing, and `:host(.c) span` loses to `span`** ([task](docs/tasks/999-the-tree-a-rule-comes-from-what-phase-909-left.md)) | | | |
 | | | | |
-| **What is painted and what `getComputedStyle` says disagree about cascade layers, `revert-layer` and `revert`: each is right where the other is wrong** ([task](docs/tasks/999-what-is-painted-and-what-getcomputedstyle-says-disagree-about-layers.md)) | | | |
+| **What is painted and what `getComputedStyle` says disagree about cascade layers, `revert-layer` and `revert`: each is right where the other is wrong** ([task](docs/tasks/999-what-is-painted-and-what-getcomputedstyle-says-disagree-about-layers.md)) | | [phase 1218](docs/phases/1218-getcomputedstyle-ranks-a-rule-by-its-layer.md) | `getComputedStyle` ranks by layer since Phase 1218; `revert-layer` in both and a paused animation still differ |
 | | | | |
 | **A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear** ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
 | | | | |

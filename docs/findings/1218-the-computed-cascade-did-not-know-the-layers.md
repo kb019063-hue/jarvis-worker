@@ -1,0 +1,59 @@
+# Finding 1218 — The computed cascade did not know the layers
+
+- **Phase:** [1218 — `getComputedStyle` ranks a rule by the cascade layer it stands in](../phases/1218-getcomputedstyle-ranks-a-rule-by-its-layer.md)
+- **Task:** [What is painted and what `getComputedStyle` says disagree about cascade layers, `revert-layer` and `revert`](../tasks/999-what-is-painted-and-what-getcomputedstyle-says-disagree-about-layers.md) (row 88)
+- **Suite:** `tests/suites/1218-a-layer-decides-what-is-computed.cpp`
+- **Date:** 2026-12-19
+
+## Root cause
+
+`@layer` is not a specificity, and the computed cascade treated it as nothing.
+
+`compute_block` pushed every matched declaration with three things — the origin
+it came from, its specificity, and its position — and sorted by exactly those.
+The origin is the cascade's *origin* (author, author `!important`, the style
+attribute), not the layer: `int layer` in `Matched` is that origin's rank, and
+the name it carries is a trap that this phase walked into before reading it
+twice. A `@layer a { … }` block was walked like a `@media` that always matched,
+which is right for *whether* its rules apply and wrong for *where they rank*.
+
+So a rule in a layer was ranked by its specificity alone. `#p` inside `@layer a`
+beat `.p` outside it, when CSS Cascading 5 §6.4.4 puts every layered
+declaration below every unlayered one of the same origin, and an earlier layer
+below a later one:
+
+```html
+<style>@layer a { #p { color: rgb(255,0,0) } } .p { color: rgb(0,0,255) }</style>
+<p id=p class=p>
+```
+
+`--dump-paint` answered `#0000ff`, which is Chromium 158's colour; 
+`getComputedStyle(p).color` answered `rgb(255, 0, 0)`. The page was painted one
+colour and read as another.
+
+## What the ordering has to be
+
+- **A layered declaration ranks below an unlayered one of the same origin**,
+  and for the author origin's `!important` declarations, above it — the whole
+  order reverses, so an early layer's `!important` cannot be overruled by a
+  later layer's, nor by one written outside every layer.
+- **An earlier layer ranks below a later one**, and the order is the order the
+  layers first appear in the cascade, not the order of the rules inside them:
+  `@layer a, b;` two blocks later decides which of `a` and `b` wins.
+- **A layer ranks above the layers nested inside it.** `@layer a { @layer c {
+  #p { color: A } } .p { color: B } }` answers `B` in Chromium: for a nested
+  layer, "later" is not the whole story, and an implementation that ranks by
+  first appearance alone gives the nested rule the win. This was measured after
+  the first cut of this phase got it wrong, and it is why the layer is kept as
+  a path rather than one number.
+- **The layer order is a document's, not a sheet's**, and it is built in the
+  order the cascade takes the sheets: an `@import` at the import's place, a
+  `<style>` in tree order, then `document.adoptedStyleSheets`.
+
+## The rule this leaves
+
+What is painted and what is computed are two implementations of one cascade,
+and each can know something the other does not. When a row says they disagree,
+the disagreement is a measurement of both — and the fix belongs to whichever one
+the references disagree with, measured against Chromium 158 rather than against
+the other implementation here.

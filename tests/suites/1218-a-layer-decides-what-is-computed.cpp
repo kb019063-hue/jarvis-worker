@@ -1,0 +1,44 @@
+// Phase 1218: `getComputedStyle` ranks a rule by the cascade layer it stands in.
+//
+// The computed cascade ordered what matched by importance, specificity and
+// position, and knew nothing of `@layer`: a layered rule was ranked by its
+// specificity as if the layer were not there, while the cascade that paints
+// knew the layers and their order. A script and a person looking at the page
+// saw two different pages.
+//
+// Every answer here is Chromium 158's, from the table Phase 999 wrote down on
+// 9 December 2026 (`docs/tasks/999-what-is-painted-and-what-getcomputedstyle-
+// says-disagree-about-layers.md`), whose rows are numbered here as they are
+// there. A and B are two colours and black is the body's.
+TEST(a_layer_decides_what_is_computed) {
+    using namespace litebird;
+    const std::string A = "rgb(255, 0, 0)", B = "rgb(0, 0, 255)";
+    const auto computed = [](const std::string& sheet) {
+        TestPage page(TestPage::WithUrl{});
+        JsInterpreter& js = page.load(
+            "<!doctype html><style>body{color:rgb(0,0,0)}" + sheet + "</style><p id=p class=p>Q</p>");
+        return js.eval("getComputedStyle(document.getElementById('p')).color").to_string();
+    };
+
+    // Row 1. A rule of no layer beats a rule of a layer, whatever the
+    // specificity: `#p` in `a` was winning with `A` before this phase.
+    assert(computed("@layer a{#p{color:" + A + "}} .p{color:" + B + "}") == B);
+    // Row 2. The same sheet the other way round: the layer is not a position.
+    assert(computed(".p{color:" + B + "} @layer a{#p{color:" + A + "}}") == B);
+    // Row 3. `!important` reverses the layer order: the earlier layer's
+    // important declaration beats the later unlayered one.
+    assert(computed("@layer a{.p{color:" + A + "!important}} #p{color:" + B + "!important}") == A);
+    // Row 4. `@layer a, b;` sets the order before either block: `b` is the
+    // later layer, so its `A` wins over `a`'s `B`.
+    assert(computed("@layer a,b; @layer b{.p{color:" + A + "}} @layer a{#p{color:" + B + "}}") == A);
+    // Row 5. A layer inside a `@supports` block is a layer of the sheet.
+    assert(computed("@supports (color:red){@layer s{#p{color:" + A + "}}} p.p{color:" + B + "}") == B);
+    // Row 10. A layer nested inside another: the parent's own declarations
+    // are ranked above the layers nested in it, so `.p`'s `B` wins.
+    assert(computed("@layer a{@layer c{#p{color:" + A + "}} .p{color:" + B + "}}") == B);
+    // Rows 8 and 9 computed right before this phase, with `revert-layer` and
+    // `revert` reaching nothing to revert to; they are here so that a change
+    // to the ordering cannot quietly take them away.
+    assert(computed("#p{color:" + A + "} #p{color:revert-layer}") == "rgb(0, 0, 0)");
+    assert(computed("#p{color:" + A + "} .p{color:revert!important}") == "rgb(0, 0, 0)");
+}

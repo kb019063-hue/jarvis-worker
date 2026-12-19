@@ -50,8 +50,20 @@ build/litebird --run-script /tmp/l.js /tmp/l.html    # rgb(10, 4, 0); Chromium: 
 build/litebird --dump-paint /tmp/l.html | grep q1x    # Color: #0a0200, as Chromium paints it
 ```
 
-**Still open:** one cascade for what is painted and what is computed: the
-layers and their order in `getComputedStyle`; `revert-layer` where there is
-no layer, and `revert` with `!important`, in what is painted; a layer
-inside a layer against its parent layer's own rule, in both; and the value
-of an animation that is paused, in both.
+**Phase 1218** ([phase](../phases/1218-getcomputedstyle-ranks-a-rule-by-its-layer.md),
+[finding](../findings/1218-the-computed-cascade-did-not-know-the-layers.md))
+gives `getComputedStyle` the layers and their order: the document's layers are
+ranked in the order they first appear, a layered declaration below an unlayered
+one of the same origin (above it for `!important`), an earlier layer below a
+later one, and a layer's own declarations above the layers nested in it. Rows 1,
+2, 3, 4, 5 and 10 of the table above are Chromium's answer in both cascades now,
+and rows 8 and 9 are where they were. The two cascades still differ, in five
+rows:
+
+**Still open:** one cascade for what is painted and what is computed:
+`revert-layer` in what is computed (rows 6 and 7 — it is read as `unset`, so a
+layer's rollback gives the initial value instead of the value below it);
+`revert-layer` where there is no layer of one, and `revert` with `!important`,
+in what is painted (rows 8 and 9 — the earlier author declaration is applied
+where the browser rolls back to the user-agent sheet); and the value of an
+animation that is paused, in both (row 11).

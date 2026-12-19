@@ -13,3 +13,7 @@ ARCHITECTURE.md, Phase 63, section 6; one failing case of `iteration.dat`; `docs
 ## Note
 
 Closed, not open. `src/js/JsEval.cpp` is the file several open rows share — a change here wants a test262 two-binary run, which is what caught nothing regressing
+
+## Struck in Phase 1201
+
+`make verify-done-rows` asks this row's question of the engine — `2 2` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-done.md), [finding](../findings/1201-rows-done.md)).

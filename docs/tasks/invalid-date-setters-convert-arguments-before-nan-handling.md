@@ -13,3 +13,7 @@ ECMA-262 Date setter algorithms; Phase 493's remaining invalid-Date setter task
 ## Note
 
 Closed for these 14 methods: 222 focused checks pass in UTC, New York and Kolkata; test262 shared-setter directories 171 → 195/195, full Date 555 → 579/610, 24 fixed and zero lost. Node 26.13.1 differs on four FullYear snapshot cases; expectations follow the standard, not those outputs. Parsing, timezone algorithms, missing Symbol.toPrimitive and realms remain separate.
+
+## Struck in Phase 1201
+
+`make verify-done-rows` asks this row's question of the engine — `h NaN` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-done.md), [finding](../findings/1201-rows-done.md)).

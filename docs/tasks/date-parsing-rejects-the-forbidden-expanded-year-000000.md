@@ -13,3 +13,7 @@ Date parsing gap left by Phases 493/506/518; ECMA-262 Expanded Years; test262 Da
 ## Note
 
 Closed in this ISO path: 111 checks pass in UTC, New York and Kolkata, 63 fail on baseline; Date test262 593 → 595/610, two gained and zero lost. Node v22.22.3 differs on eight date-only legacy-policy cases, documented rather than called a conformance gain. General legacy parsing, other ISO validation, timezone algorithms, formatting and realms remain separate.
+
+## Struck in Phase 1201
+
+`make verify-done-rows` asks this row's question of the engine — `NaN` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-done.md), [finding](../findings/1201-rows-done.md)).

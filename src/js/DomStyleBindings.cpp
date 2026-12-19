@@ -6208,7 +6208,41 @@ public:
                         if (!whole) continue;
                     }
                     const std::string serialized = serialize_inline(def, *this, /*for_text=*/true);
-                    if (serialized.empty()) continue;
+                    if (serialized.empty()) {
+                        // `mask` is the one shorthand whose text may not read
+                        // back into the longhands it stands for and still be
+                        // written. A rule's text may drop the longhand its
+                        // cascade still holds (a `mask: none, none` whose
+                        // `mask-image` was then written reads `none, none`
+                        // there); the style attribute *is* the declaration
+                        // set, so re-parsing it would lose that longhand.
+                        // Write the text the shorthand composes and after it
+                        // the longhand that differs -- `mask: none, none;
+                        // mask-image: none;` -- which reads back into the same
+                        // two longhands and the mark, so a copy made from the
+                        // attribute reads `mask` as the browser does (task
+                        // 1125, the loss #1100 wrote down).
+                        if (!(inline_mode && def.name == "mask")) continue;
+                        const std::string composed = serialize_inline(def, *this, /*for_text=*/false);
+                        if (composed.empty()) continue;
+                        write(def.name, composed, entry.important);
+                        emitted.insert(def.name);
+                        std::vector<std::pair<std::string, std::string>> back;
+                        if (expand_inline_shorthand(def, composed, back)) {
+                            for (std::size_t i = 0; i < def.longhands.size() && i < back.size(); ++i) {
+                                const Entry* part = find(def.longhands[i]);
+                                if (!part) continue;
+                                if (back[i].second == part->value) {
+                                    emitted.insert(def.longhands[i]);
+                                    continue;
+                                }
+                                write(def.longhands[i], part->value, part->important);
+                                emitted.insert(def.longhands[i]);
+                            }
+                        }
+                        collapsed = true;
+                        break;
+                    }
                     write(def.name, serialized, entry.important);
                     for (const auto& lh : def.longhands) emitted.insert(lh);
                     emitted.insert(def.name);

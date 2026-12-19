@@ -1231,6 +1231,26 @@ void emit_contents(const std::shared_ptr<LayoutBox>& box, DisplayList& list, Top
 
 // 3. Inline Formatting Context Lines (if this box established an IFC)
 if (!box->line_boxes.empty()) {
+    // Step 5 for a box with lines: the floats its inline boxes hold, in
+    // document order, before the lines of step 7. `paint_floats` stops at a
+    // box with lines, and the lines paint the fragments of the inline boxes
+    // and nothing else, so a float that is a child of an inline box was laid
+    // out (Phase 1196) and never painted: `<span>one<i style="float:left;
+    // width:20px;height:10px;background:red"></i>two</span>` shifted the
+    // words 20px to the right over a red rectangle that was not drawn. A
+    // float of the box itself is painted by `paint_floats` from its parent.
+    std::function<void(const std::shared_ptr<LayoutBox>&)> paint_inline_floats =
+        [&](const std::shared_ptr<LayoutBox>& parent) {
+            for (const auto& child : parent->children) {
+                if (!child || !child->style) continue;
+                if (paint_role(*child) == PaintRole::Float) {
+                    paint_atom(child, list, top);
+                } else if (child->box_type == BoxType::InlineNode) {
+                    paint_inline_floats(child);
+                }
+            }
+        };
+    paint_inline_floats(box);
     // Block decorations propagate to in-flow descendants even though
     // text-decoration is not inherited. This line-box owner and its in-flow
     // block ancestors share one ordered list, so collect it once rather than

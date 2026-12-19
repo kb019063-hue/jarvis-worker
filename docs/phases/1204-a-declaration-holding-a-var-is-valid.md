@@ -138,3 +138,13 @@ After it, Junco's `near` against `main` `e169c41` reads **94 mended, 0 LOST**,
 `make -j2 test` 1,084 suites, and the five declaration lanes exact. Two
 differences remain in this head's own probe, both causes `main` has too: a
 string left open at the end of a value, and a comment kept in a declared value.
+
+## The row, and the table's budget
+
+`AGENTS.md` weighs 80,017 bytes on `main` `8e5b25a`, over the 80,000 the gate
+allows, so this pull request cannot add the row for the task it found
+(*A declaration whose value holds a `var()` is valid when it is parsed*, its
+text in `docs/tasks/1204-a-declaration-whose-value-holds-a-var.md`):
+`check_docs.py` fails a pull request that grows a file already over its
+budget. The row goes back in the table when the landing session's trimming
+makes room, as task 922's did.

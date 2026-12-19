@@ -67,14 +67,23 @@ promise), the 11 count pages and the 4 turns-of-work pages `done N`, the
 300 ms poll that ends with a 5 ms timer `polled late` as the browser answers
 it, and the 5 endless pages stopped with their lines.
 
+**Phase 1192**
+([phase](../phases/1192-a-finite-page-gets-more-settlement-turns.md),
+[finding](../findings/1192-the-page-callback-ceiling-cut-a-finite-chain.md),
+suite `tests/suites/1192-finite-callback-chain-passes-the-page-settle-limit.cpp`):
+the shared page-settlement ceiling rose from 400,000 to 750,000 after a finite
+500,001-turn `MessageChannel` chain was cut on the old build but completed in
+Chromium 158. The engine now finishes that chain at 3.531 s (Chromium: 2.978 s)
+and still stops an endless channel at 750,000 callbacks with the diagnostic.
+The wall-time bound remains unchanged.
+
 ## Still open
 
-The count of callbacks -- 400,000 -- is still what ends a page the floor does
-not slow: a poll of the clock by a message channel for much more than 2 s, or
-more than 400,000 small pieces of work one a turn, is painted before its end,
-with the line that says so. That is the trade this file names -- a page that
-never yields has to be stopped by something -- and it is what keeps this row
-open, though the 41 pages of note 7664646009 lose nothing at this head.
+A finite page that needs more than 750,000 ready callbacks may still be
+painted before its end; an endless task stream must still be stopped without
+making the guard unreasonably expensive. The count and wall-time bounds remain
+a tradeoff, so the policy is not complete. Phase 1192's 500,001-turn control
+and the 41 pages of note 7664646009 lose nothing at this head.
 
 The row of `AGENTS.md` is left as it stands: the file is 447 bytes over the
 80,000 it may weigh on `main` (`python3 tools/ci/check_docs.py`), so striking a

@@ -54,3 +54,14 @@ and the `enumerable_only` filter. Measure against Node v22.22.3:
 `Object.getOwnPropertyDescriptors` on the six constructors, on a native
 function with a symbol property of its own, and on an ordinary object, which
 must not change. `assign_keys` has three callers and no other reader.
+
+## Checked on `main` at `e310ba6` (Phase 1187)
+
+`Reflect.ownKeys(Promise)` lists `Symbol(Symbol.species)`, and `Array`,
+`RegExp`, `Map` and `Set` with it: the read is `own_table(object, false)`,
+which Phase 1131 gave `assign_keys`.
+[Phase 1187](../phases/1187-the-rows-that-were-already-done.md),
+[finding 1187](../findings/1187-the-board-offered-finished-work.md).
+
+**Struck in Phase 1187:** this pull request strikes the row's title through and
+leaves the file as it is here.

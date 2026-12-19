@@ -13,7 +13,8 @@ def css_string(text):
     return '"' + ''.join('\\a ' if c == '\n' else '\\9 ' if c == '\t' else c for c in text) + '"'
 
 cases = []
-html = ['<!doctype html><style>body{margin:0}.host{width:200px;font:10px/12px monospace;margin:0;padding:0}</style>']
+css = ['body{margin:0}.host{width:200px;font:10px/12px monospace;margin:0;padding:0}']
+html = []
 for text in texts:
     for ws in whitespaces:
         for width in widths:
@@ -21,8 +22,8 @@ for text in texts:
                 for pseudo in ('before', 'after'):
                     i = len(cases)
                     cases.append([repr(text), ws, width, display, pseudo])
-                    html.append(f'<style>#x{i}::{pseudo}{{content:{css_string(text)};display:{display};white-space:{ws};width:{width};padding:0;border:0;margin:0}}</style><div class="host" id="x{i}"></div>')
-html.append('<script></script>')
+                    css.append(f'#x{i}::{pseudo}{{content:{css_string(text)};display:{display};white-space:{ws};width:{width};padding:0;border:0;margin:0}}')
+                    html.append(f'<div class="host" id="x{i}"></div>')
 js = r'''function OUT(s) { console.log(s); }
 var cases=CASES;
 function r(n){return Math.round(n*100)/100}
@@ -34,6 +35,6 @@ for(var i=0;i<cases.length;i++){
 }
 OUT('cases => '+cases.length);
 '''.replace('CASES', json.dumps(cases))
-Path('preline.html').write_text('\n'.join(html))
+Path('preline.html').write_text('<!doctype html><style>' + '\n'.join(css) + '</style>' + '\n'.join(html))
 Path('preline.js').write_text(js)
 print(len(cases), 'cases')

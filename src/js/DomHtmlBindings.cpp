@@ -3476,11 +3476,25 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
                 if (own == properties.end() || mirrors->author_defined[i] ||
                     own->flags != PropertyMap::Default) continue;
                 if (i < 2) {
-                    CssColor parsed;
-                    if (own->second.type == JsType::String &&
-                        CssColor::parse(own->second.to_string(), parsed) &&
-                        parsed.legacy_srgb && !parsed.is_currentcolor)
-                        frame[i] = HtmlPaintMirrors::colour(i == 0 ? context->fill_style : context->stroke_style);
+                    if (own->second.type == JsType::String) {
+                        const auto text = own->second.to_string();
+                        const Color colour = i == 0 ? context->fill_style : context->stroke_style;
+                        // The overwhelmingly common canonical opaque form is
+                        // already the correct answer. Avoid reparsing it on
+                        // every save in a drawing loop, but only when it still
+                        // agrees with the native field.
+                        static constexpr char hex[] = "0123456789abcdef";
+                        if (text.size() == 7 && colour.a == 255 && text[0] == '#' &&
+                            text[1] == hex[colour.r >> 4] && text[2] == hex[colour.r & 15] &&
+                            text[3] == hex[colour.g >> 4] && text[4] == hex[colour.g & 15] &&
+                            text[5] == hex[colour.b >> 4] && text[6] == hex[colour.b & 15]) {
+                            frame[i] = own->second;
+                        } else {
+                            CssColor parsed;
+                            if (CssColor::parse(text, parsed) && parsed.legacy_srgb && !parsed.is_currentcolor)
+                                frame[i] = HtmlPaintMirrors::colour(colour);
+                        }
+                    }
                 } else if (i == 2 && own->second.type == JsType::Number) {
                     double width = own->second.to_number();
                     if (std::isfinite(width) && width > 0 && std::isfinite(context->line_width) && context->line_width > 0)

@@ -274,4 +274,83 @@ TEST(a_frames_window_follows_its_box) {
         })())js").to_string() ==
             "9px,1px,1px,1px,9px,1px,9px,9px,1px|true,false,false,true,true,true,false");
     }
+
+    // ----------------------------------------------------------------
+    // 5. Out-of-flow, flex, fit-content, and grid sizing for deferred
+    //    <iframe> boxes matched to Chromium 158 (p1197_abs_flex + extras).
+    // ----------------------------------------------------------------
+    {
+        TestPage page(TestPage::Built(
+            [](Document& d) { d.set_viewport_size(800.0f, 600.0f); }));
+        page.load(R"html(<!doctype html><head><style>
+            body { margin: 0; padding: 0; }
+            iframe { border: 0; padding: 0; margin: 0; }
+            #cb1 { position: relative; width: 300px; height: 120px; }
+            #f_abs_insets { position: absolute; left: 20px; right: 30px; top: 10px; bottom: 25px; }
+            #cb2 { position: relative; width: 500px; height: 300px; }
+            #f_abs_center { position: absolute; left: 0; right: 0; top: 0; bottom: 0; margin: auto; }
+            #flex_row { display: flex; width: 400px; }
+            #f_flex1 { flex: 1; height: 80px; }
+            #f_flex_w { width: 120px; }
+            #flex_min0 { display: flex; width: 500px; }
+            #f_min0 { min-width: 0; }
+            #flex_bb { display: flex; width: 200px; }
+            #f_bb { flex: 1; box-sizing: border-box; width: 120px; padding: 10px; }
+            #flex_bb_shrink { display: flex; width: 150px; }
+            #f_bb_shrink { flex: 1; box-sizing: border-box; width: 120px; padding: 10px; }
+            #fit_wrap { width: fit-content; }
+            #f_fit { height: 200px; }
+            #grid_stretch { display: grid; grid-template-rows: 200px; }
+            #f_grid_stretch { width: 100px; align-self: stretch; }
+        </style></head><body>
+            <div id="cb1"><iframe id="f_abs_insets"></iframe></div>
+            <div id="cb2"><iframe id="f_abs_center"></iframe></div>
+            <div id="flex_row"><iframe id="f_flex1"></iframe><iframe id="f_flex_w"></iframe></div>
+            <div id="flex_min0"><iframe id="f_min0"></iframe></div>
+            <div id="flex_bb"><iframe id="f_bb"></iframe></div>
+            <div id="flex_bb_shrink"><iframe id="f_bb_shrink"></iframe><div style="width:100px;flex-shrink:0"></div></div>
+            <div id="fit_wrap"><iframe id="f_fit"></iframe></div>
+            <div id="grid_stretch"><iframe id="f_grid_stretch"></iframe></div>
+            <iframe id="f_fixed" style="position:fixed;left:0;right:0;top:0;bottom:0;margin:auto"></iframe>
+        </body></html>)html");
+
+        assert(page.js.eval(R"js((function(){
+            function row(id) {
+                var el = document.getElementById(id);
+                var cb = el.parentElement.getBoundingClientRect();
+                var r = el.getBoundingClientRect();
+                var w = el.contentWindow;
+                return id + '=>' + Math.round(r.left - cb.left) + ',' + Math.round(r.top - cb.top) +
+                       ' ' + Math.round(r.width) + 'x' + Math.round(r.height) +
+                       ' ' + w.innerWidth + 'x' + w.innerHeight;
+            }
+            var rf = document.getElementById('f_fixed').getBoundingClientRect();
+            var wf = document.getElementById('f_fixed').contentWindow;
+            var fitRect = document.getElementById('fit_wrap').getBoundingClientRect();
+            return [
+                row('f_abs_insets'),
+                row('f_abs_center'),
+                row('f_flex1'),
+                row('f_flex_w'),
+                row('f_min0'),
+                row('f_bb'),
+                row('f_bb_shrink'),
+                row('f_grid_stretch'),
+                'fit=>' + Math.round(fitRect.width) + 'x' + Math.round(fitRect.height),
+                'fixed=>' + Math.round(rf.left) + ',' + Math.round(rf.top) + ' ' +
+                    Math.round(rf.width) + 'x' + Math.round(rf.height) + ' ' +
+                    wf.innerWidth + 'x' + wf.innerHeight
+            ].join('|');
+        })())js").to_string() ==
+            "f_abs_insets=>20,10 300x150 300x150|"
+            "f_abs_center=>100,75 300x150 300x150|"
+            "f_flex1=>0,0 300x80 300x80|"
+            "f_flex_w=>300,0 120x150 120x150|"
+            "f_min0=>0,0 300x150 300x150|"
+            "f_bb=>0,0 200x170 180x150|"
+            "f_bb_shrink=>0,0 120x170 100x150|"
+            "f_grid_stretch=>0,0 100x200 100x200|"
+            "fit=>300x200|"
+            "fixed=>250,225 300x150 300x150");
+    }
 }

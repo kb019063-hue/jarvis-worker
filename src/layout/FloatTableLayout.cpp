@@ -473,13 +473,13 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
         float content = (!ignore_width && definite_width(bs))
                             ? ((bs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, bs.width - edges) : bs.width)
                             : box.iframe_intrinsic_width();
-        if (bs.max_width >= 0.0f) {
+        if (bs.max_width_percent < 0.0f && bs.max_width >= 0.0f) {
             const float max_w = (bs.box_sizing == BoxSizing::BorderBox)
                                     ? std::max(0.0f, bs.max_width - edges)
                                     : bs.max_width;
             content = std::min(content, max_w);
         }
-        if (bs.min_width >= 0.0f) {
+        if (bs.min_width_percent < 0.0f && bs.min_width >= 0.0f) {
             const float min_w = (bs.box_sizing == BoxSizing::BorderBox)
                                     ? std::max(0.0f, bs.min_width - edges)
                                     : bs.min_width;
@@ -635,6 +635,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
 }
 
 float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float containing) {
+    (void)containing;
     if (stack_is_exhausted()) return fallback;
     const ComputedStyle& bs = *box.style;
     // A replaced element's max-content width is the size it will be laid out
@@ -643,6 +644,21 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
     // float holding one is 140 with its markers where this asked the box's
     // *previous* width and got 40, 60, and wrapped the picture onto a line of
     // its own. `layout_image` has not run when a float asks.
+    if (box.is_iframe_node()) {
+        const float h_edges = horizontal_spacing(box);
+        float w = definite_width(bs)
+                      ? ((bs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, bs.width - h_edges) : bs.width)
+                      : box.iframe_intrinsic_width();
+        if (bs.max_width_percent < 0.0f && bs.max_width >= 0.0f) {
+            const float max_w = (bs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, bs.max_width - h_edges) : bs.max_width;
+            w = std::min(w, max_w);
+        }
+        if (bs.min_width_percent < 0.0f && bs.min_width >= 0.0f) {
+            const float min_w = (bs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, bs.min_width - h_edges) : bs.min_width;
+            w = std::max(w, min_w);
+        }
+        return w + h_edges;
+    }
     if (box.box_type == BoxType::ImageNode) {
         const float intrinsic_w = box.image ? static_cast<float>(box.image->width) : 0.0f;
         const float intrinsic_h = box.image ? static_cast<float>(box.image->height) : 0.0f;
@@ -810,9 +826,8 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
     };
 
     if (box.box_type == BoxType::ImageNode) {
-        float content = box.image
-                            ? static_cast<float>(box.image->width)
-                            : (box.is_iframe_node() ? box.iframe_intrinsic_width() : box.dimensions.content.width);
+        float content = box.image ? static_cast<float>(box.image->width)
+                                  : box.dimensions.content.width;
         if (definite_width(bs)) {
             content = (bs.box_sizing == BoxSizing::BorderBox)
                           ? std::max(0.0f, bs.width - edges)

@@ -1302,11 +1302,25 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.width = std::max(0.0f, containing_width - total_horizontal_spacing);
     }
 
+    // A flex or grid item is blockified (CSS Display 3 §2.7), so an in-flow
+    // item whose raw `display` still says `inline-block` is a block-level box
+    // and fills the area its container's algorithm gave it (CSS Flexbox 1 §4,
+    // CSS Grid 1 §4) — the container's algorithm already sized it. Without
+    // this, the §10.3.9 shrink-to-fit below ran for the item, its children
+    // were placed in the shrunken width, and the grid's stretch then set the
+    // box to the area without placing them again: a grid's inline-block item
+    // holding a `width: 40%` block answered 40% of the item's shrink-to-fit
+    // width where Chromium 158 answers 40% of the area (task row 118).
+    // Out-of-flow and floated boxes are no items and keep their shrink-to-fit
+    // (CSS 2.1 §10.3.7 and §10.3.5); `width: fit-content` keeps its formula.
+    const bool is_flex_or_grid_item =
+        parent_is_flex_or_grid && !s.is_out_of_flow() && !s.is_floated();
     // `width: fit-content` (and shrink-to-fit for `inline-block` with `width: auto`,
     // CSS 2.1 §10.3.9) is min(max-content, max(min-content, available)). Measure
     // before placing the children, because this is the width they are placed in.
     // The min/max-width constraints below still win over the keyword.
-    if (s.width_fit_content || (s.is_inline_block() && s.width < 0.0f && !ignore_own_width)) {
+    if (s.width_fit_content ||
+        (s.is_inline_block() && s.width < 0.0f && !ignore_own_width && !is_flex_or_grid_item)) {
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
         const float max_content = std::max(
@@ -3729,11 +3743,27 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         return height;
     };
 
+    // A flex or grid item is blockified (CSS Display 3 §2.7): an in-flow item
+    // fills the area its container's algorithm gave it, so the §10.3.9
+    // measure below does not run for it — the block path skips it the same
+    // way in `layout_block`. Out-of-flow and floated boxes are no items and
+    // keep their shrink-to-fit (CSS 2.1 §10.3.7 and §10.3.5).
+    const bool is_flex_or_grid_item = [&]() {
+        if (auto p = parent.lock()) {
+            if (p->box_type != BoxType::FlexNode && p->box_type != BoxType::GridNode) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        return !s.is_out_of_flow() && !s.is_floated();
+    }();
     if (s.width >= 0.0f && !ignore_own_width) {
         dimensions.content.width = (s.box_sizing == BoxSizing::BorderBox)
                                        ? std::max(0.0f, s.width - h_padding_border)
                                        : s.width;
-    } else if (s.is_inline_block() && !ignore_own_width && needs_measure_before_children()) {
+    } else if (s.is_inline_block() && !ignore_own_width && needs_measure_before_children() &&
+               !is_flex_or_grid_item) {
         // §10.3.9: an `inline-block` with `width: auto` is shrink-to-fit, and
         // the measure has to happen **before** its children are laid out, or a
         // child's share is resolved against the block that encloses this one:

@@ -45,3 +45,23 @@ invalid native setters; width values accepted after numeric conversion;
 wide-gamut and `currentColor` serialization; and the interface/property-shape
 and prototype controls. A saved invalid or unsupported value deliberately
 keeps the pre-1209 path rather than copying its corrupted native state.
+
+**Phase 1246 — the invalid native setters, mended**
+([phase](../phases/1246-an-invalid-canvas-assignment-is-ignored.md),
+[finding](../findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)):
+an assignment the attribute does not take no longer reaches the renderer.
+`fillStyle` and `strokeStyle` ask `CssColor::parse` whether the string is a
+colour (it used to be `Color::parse`, which answers black for anything),
+`lineWidth` takes only a finite number greater than zero, and
+`globalCompositeOperation` only one of the §4.12.5.1.10 modes — an unknown name
+used to be stored, and the compositor then painted `source-over` under it. The
+assignment returns handled and unchanged, so the object's own mirror is not
+written either, and the drawing state a `save()` copies is one the browser
+could have had. The pre-1209 path for saved invalid values is now reached only
+by a value that was valid when it was assigned.
+
+**Still open:** width values accepted after numeric conversion (the mirror a
+`save()` records for `x.lineWidth = '7'`), wide-gamut and `currentColor`
+serialization (`x.fillStyle = 'currentColor'` reads back the text where the
+browser writes `#000000`), and the interface/property-shape and prototype
+controls.

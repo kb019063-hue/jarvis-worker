@@ -971,4 +971,6 @@ was when the last watch ended.
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
 | **A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range** ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |
 | | | | |
+| **`orphans`, `widows` and `tab-size` had an initial value and no grammar, so any text was a declaration: `orphans: red`, `orphans: 0`, `tab-size: -1` and `tab-size: normal` all read back, a `calc()` in either was never folded, and a computed line count was not floored at one** ([task](docs/tasks/1248-orphans-and-widows-are-integers-with-a-floor.md)) | | | |
+| | | | |
 | | | | |

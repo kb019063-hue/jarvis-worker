@@ -11,8 +11,8 @@
 // a script wants text back, for every property there is. It starts from the
 // defaults the HTML standard gives each element, reads the <style> elements
 // of the document, matches their selectors with the script selector engine,
-// orders what matched by importance, specificity and position, and applies
-// the style attribute on top. What it answers is the computed value: a
+// orders what matched by importance, the `@layer` it stands in, specificity
+// and position, and applies the style attribute on top. What it answers is the computed value: a
 // property nobody declared has its inherited or initial value, a colour is
 // rgb(), a length is in px. It knows nothing of layout, so `width: auto` and
 // `50%` stay what they are.
@@ -39,6 +39,7 @@
 #include <cstdlib>
 #include <sstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -9386,6 +9387,14 @@ struct Matched {
     /// declarations and the inner tree the `!important` ones.
     bool from_host_tree{false};
     bool from_inline{false};
+    /// The cascade layers the rule stands in, outermost first: each number is
+    /// where a layer first appeared among its siblings, and an empty vector is
+    /// a rule of no layer. CSS Cascading 5 §6.4.4 ranks a layered declaration
+    /// below one of no layer and an earlier layer below a later one — and a
+    /// layer's own declarations above those of the layers nested inside it —
+    /// before the specificity is compared; for the author origin's
+    /// `!important` declarations the order is the other way round.
+    std::vector<int> css_layer;
 };
 
 // ---------------------------------------------------------------------------
@@ -9711,8 +9720,26 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // it: the block is not flattened into the sheet, so the cascade is where
     // the query and the condition are asked.
     std::vector<const ParsedSheet*> import_stack;
-    std::function<void(const std::vector<SheetRulePtr>&, int)> walk =
-        [&](const std::vector<SheetRulePtr>& rules, int layer) {
+    // The layers of the document, in the order they first appear, which is
+    // the order the cascade ranks them by (CSS Cascading 5 §6.4.4): a sheet's
+    // layers and its imports' come in the order `collect` takes its sheets,
+    // and inside a sheet in the order `walk` reaches them. A nested layer
+    // takes its place after its parent and before the next top-level one,
+    // which first-appearance order gives it for free. An `@layer` block with
+    // no name is a layer all the same and gets a name of its own here.
+    std::vector<std::string> css_layer_order;
+    std::size_t anonymous_layers = 0;
+    const auto qualified_layer = [](const std::string& parent, const std::string& name) {
+        return parent.empty() ? name : parent + "." + name;
+    };
+    const auto note_layer = [&](const std::string& path) -> int {
+        const auto at = std::find(css_layer_order.begin(), css_layer_order.end(), path);
+        if (at != css_layer_order.end()) return static_cast<int>(at - css_layer_order.begin());
+        css_layer_order.push_back(path);
+        return static_cast<int>(css_layer_order.size()) - 1;
+    };
+    std::function<void(const std::vector<SheetRulePtr>&, int, const std::vector<int>&)> walk =
+        [&](const std::vector<SheetRulePtr>& rules, int layer, const std::vector<int>& css_layer) {
             for (const auto& rule : rules) {
                 if (!rule) continue;
                 // An `@import` is a rule of the sheet whose rules the sheet it
@@ -9725,7 +9752,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     if (loaded && (rule->import_media.empty() || media_text_matches(rule->import_media, owner_doc)) &&
                         std::find(import_stack.begin(), import_stack.end(), loaded) == import_stack.end()) {
                         import_stack.push_back(loaded);
-                        walk(loaded->rules, layer);
+                        walk(loaded->rules, layer, css_layer);
                         import_stack.pop_back();
                     }
                     continue;
@@ -9733,26 +9760,44 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 if (rule->is_media()) {
                     if (media_rule_matches(*rule, owner_doc, viewport_width, viewport_height, device_width,
                                            device_height)) {
-                        walk(rule->children, layer);
+                        walk(rule->children, layer, css_layer);
                     }
                     continue;
                 }
                 if (rule->is_supports()) {
-                    if (supports_rule_matches(*rule)) walk(rule->children, layer);
+                    if (supports_rule_matches(*rule)) walk(rule->children, layer, css_layer);
                     continue;
                 }
                 if (rule->is_container()) {
-                    if (container_rule_matches(realm, *rule, element)) walk(rule->children, layer);
+                    if (container_rule_matches(realm, *rule, element)) walk(rule->children, layer, css_layer);
                     continue;
                 }
-                // A `@supports` block's rules are looked into as they were
-                // when the block's rules were the sheet's own, and an
-                // `@layer` block's too: the condition and the layer order are
-                // `CSS.supports`' row and the cascade's ordering work, not
-                // this one, and both were unconditional here before the block
-                // became a rule of its own.
-                if (rule->is_supports() || rule->is_layer_block()) {
-                    walk(rule->children, layer);
+                // An `@layer a, b;` statement names layers and holds no rule:
+                // it is where their order is set when nothing else mentions
+                // them (CSS Cascading 5 §6.4.2).
+                if (rule->is_layer_statement()) {
+                    const std::string parent = css_layer.empty()
+                                                   ? std::string()
+                                                   : css_layer_order[static_cast<std::size_t>(css_layer.back())];
+                    for (const auto& name : rule->layer_names) {
+                        if (name.empty()) continue;
+                        note_layer(qualified_layer(parent, name));
+                    }
+                    continue;
+                }
+                // `@layer name { … }` is a layer of its own: its rules are
+                // looked into as the sheet's rules were, ranked by that layer
+                // (CSS Cascading 5 §6.4.3).
+                if (rule->is_layer_block()) {
+                    const std::string parent = css_layer.empty()
+                                                   ? std::string()
+                                                   : css_layer_order[static_cast<std::size_t>(css_layer.back())];
+                    const std::string name = rule->layer_name.empty()
+                                                 ? "\x01anon" + std::to_string(anonymous_layers++)
+                                                 : rule->layer_name;
+                    std::vector<int> inside = css_layer;
+                    inside.push_back(note_layer(qualified_layer(parent, name)));
+                    walk(rule->children, layer, inside);
                     continue;
                 }
                 // A `@keyframes` rule and its frames declare no selector: they
@@ -9769,10 +9814,11 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 if (specificity < 0) continue;
                 for (const auto& declaration : rule->declarations) {
                     matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
+                    matched.back().css_layer = css_layer;
                 }
             }
         };
-    auto collect = [&](const ParsedSheet& sheet, int layer) { walk(sheet.rules, layer); };
+    auto collect = [&](const ParsedSheet& sheet, int layer) { walk(sheet.rules, layer, std::vector<int>()); };
     StylePart& part = realm.part<StylePart>();
     if (pseudo_element.empty() && !element.is_foreign()) {
         if (!part.defaults) {
@@ -9946,8 +9992,32 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             }
         }
     }
-    std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {
+    // Does layer `x` rank below layer `y`? An empty path is a declaration of
+    // no layer, which CSS Cascading 5 §6.4.4 ranks above every layer; a layer
+    // nested in another ranks below the layer it is nested in.
+    const auto layer_below = [](const std::vector<int>& x, const std::vector<int>& y) {
+        if (x.empty() || y.empty()) return !x.empty();
+        const std::size_t shared = std::min(x.size(), y.size());
+        for (std::size_t i = 0; i < shared; ++i) {
+            if (x[i] != y[i]) return x[i] < y[i];
+        }
+        return x.size() > y.size();
+    };
+    std::stable_sort(matched.begin(), matched.end(), [&](const Matched& a, const Matched& b) {
         if (a.layer != b.layer) return a.layer < b.layer;
+        if (a.css_layer != b.css_layer) {
+            // CSS Cascading 5 §6.4.4: a declaration of a layer is ranked below
+            // one of no layer, and an earlier layer below a later one, and a
+            // layer's own declarations above the layers nested in it — and for
+            // the `!important` declarations of the author origin that order is
+            // reversed, so an early layer's `!important` cannot be overruled by
+            // a later layer's.
+            const bool important = a.layer > 2;
+            if (important ? layer_below(b.css_layer, a.css_layer) : layer_below(a.css_layer, b.css_layer))
+                return true;
+            if (important ? layer_below(a.css_layer, b.css_layer) : layer_below(b.css_layer, a.css_layer))
+                return false;
+        }
         if (a.from_host_tree != b.from_host_tree) {
             // CSS Scoping 1 §3.3, at an equal layer: for a normal
             // declaration the outer tree wins, for an `!important` one the
@@ -9967,6 +10037,61 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         });
     std::optional<Block> before_normal_inline;
     std::optional<Block> before_important_inline;
+    // CSS Cascade 5 §6.4.4: `revert-layer` rolls a property back to the value
+    // it has in the layer below the one the declaration is in. The layers are
+    // applied in their order, so that value is the one the block already
+    // holds; a property with nothing below keeps the keyword, which `unset`
+    // answers — the rollback past the author origin is the user-agent layer's
+    // answer or the initial one.
+    // What the block holds, and where it came from: the origin it was stored
+    // at and the layer path of the declaration that stored it.
+    // What each property has held, in cascade order, and where each value came
+    // from: the origin it was stored at and the layer path of the declaration
+    // that stored it. One place per property is not enough: `@layer a { #p {
+    // color: A } } @layer b { #p { color: B } #p { color: revert-layer } }`
+    // rolls the keyword back past `B`, to `A`, and `B` is gone from the block
+    // by then.
+    struct Placed {
+        int origin{0};
+        std::vector<int> css_layer;
+        std::string name;
+        std::string value;
+        bool important{false};
+    };
+    std::map<std::string, std::vector<Placed>> placed;
+    // Whether a value stored earlier stands below the declaration the keyword
+    // is in. An `!important` declaration rolls back among the important ones
+    // only, so a normal value is not below it whatever its layer.
+    const auto place_is_below = [&](const Placed& held, const Matched& entry) {
+        if (held.important != entry.declaration->important) return false;
+        if (held.origin < entry.layer) return true;   // a lower origin
+        if (held.origin != entry.layer) return false; // the same origin's group, nothing lower
+        return layer_below(held.css_layer, entry.css_layer);
+    };
+    // A stored declaration put back the way the loop below applies one.
+    const auto apply_stored = [&](const Placed& held) {
+        Parts parts;
+        if (take_apart(held.name, held.value, parts)) {
+            for (const auto& [name, value] : parts) block.set(name, value, held.important);
+        } else if (held.value.empty()) {
+            block.store(held.name, held.value, held.important, true);
+        } else {
+            block.set(held.name, held.value, held.important);
+        }
+    };
+    const auto rolls_back_to_a_layer_below = [&](const std::string& name, const std::string& value,
+                                                 const Matched& entry) {
+        if (ascii_lower(trim(value)) != "revert-layer") return false;
+        const auto held = placed.find(name);
+        if (held == placed.end()) return false;
+        auto& kept = held->second;
+        // Everything at or above the keyword's own place rolls back with it;
+        // what is left is the nearest value strictly below, if there is one.
+        while (!kept.empty() && !place_is_below(kept.back(), entry)) kept.pop_back();
+        if (kept.empty()) return false;
+        apply_stored(kept.back());
+        return true;
+    };
     for (const auto& entry : matched) {
         if (inline_may_revert_layer && entry.from_inline) {
             auto& snapshot = entry.layer == 2 ? before_normal_inline : before_important_inline;
@@ -10071,6 +10196,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                                }),
                                 block.entries.end());
             block.set("all", keyword, declaration.important);
+            placed.clear();
             if (keyword == "revert-layer" && cell_padding_hint) {
                 for (const char* side : {"padding-top", "padding-right", "padding-bottom", "padding-left"}) {
                     block.set(side, inline_padding_value(side), declaration.important);
@@ -10100,6 +10226,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         Parts parts;
         if (take_apart(declaration.name, declaration.value, parts)) {
             for (const auto& [name, value] : parts) {
+                if (rolls_back_to_a_layer_below(name, value, entry)) continue;
                 // A system font's expansion answers `""` for all nineteen;
                 // `set()` would refuse those and leave the earlier
                 // declarations standing, so they are stored the way the
@@ -10107,6 +10234,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // reads the reset `normal`, not a parent's number).
                 if (value.empty()) block.store(name, value, declaration.important, true);
                 else block.set(name, value, declaration.important);
+                placed[name].push_back({entry.layer, entry.css_layer, name, value, declaration.important});
             }
             // An earlier one that was kept whole has been replaced.
             block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
@@ -10114,7 +10242,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                 block.entries.end());
             continue;
         }
+        if (rolls_back_to_a_layer_below(declaration.name, declaration.value, entry)) continue;
         if (!block.set(declaration.name, declaration.value, declaration.important)) continue;
+        placed[declaration.name].push_back(
+            {entry.layer, entry.css_layer, declaration.name, declaration.value, declaration.important});
         block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
                                            [&](const Entry& kept) { return !kept.implicit && covered_by(declaration.name, kept.name); }),
                             block.entries.end());

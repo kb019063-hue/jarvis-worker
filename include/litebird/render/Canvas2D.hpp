@@ -9,6 +9,7 @@
 #include "litebird/js/JsValue.hpp"
 #include <vector>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <string>
 #include <algorithm>
@@ -231,6 +232,10 @@ public:
     /// Assign the public operation property through the same cached-dispatch
     /// path used by direct C++ writes.
     void set_global_composite_operation(std::string operation);
+    /// Whether `name` is one of the compositing modes Canvas 2D's
+    /// `globalCompositeOperation` takes (§4.12.5.1.10). A name outside the set
+    /// is invalid, and the setter ignores it rather than storing it.
+    static bool is_composite_operation_name(std::string_view name);
 
     // Extended Canvas 2D state properties
     float global_alpha{1.0f};

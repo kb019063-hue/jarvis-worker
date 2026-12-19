@@ -56,12 +56,21 @@ it is 300 by 150, and its `device-width` is its own width"
     `Document::ensure_layout()`), while `set_viewport_size()` suppresses
     recursive parent-sync re-entry during a layout pass.
   - `LayoutTree::build` and replaced `LayoutBox` sizing (`layout_image`,
-    `layout_flex`, `layout_grid`, `LayoutTree` CSS/attribute sizing and
-    post-layout propagation) compute the `iframe`'s CSS content box (`0x0` when
-    unrendered or detached) and push it to the child document's viewport;
+    `resolve_out_of_flow_positions`, `layout_flex`, `layout_grid`,
+    `FloatTableLayout::min_content_width` / `max_content_width`, `LayoutTree`
+    CSS/attribute sizing and post-layout propagation) compute the `iframe`'s
+    CSS content box (`0x0` when unrendered or detached) and push it to the
+    child document's viewport; `resolve_out_of_flow_positions` treats replaced
+    `ImageNode` / `iframe` boxes under CSS 2.1 §10.3.8 & §10.6.5 Step 1 so
+    insets do not stretch auto height and `margin: auto` centers both axes;
     `layout_flex` passes indefinite container height (`-1.0f`) when the flex
-    container height is auto; `layout_grid` passes explicit fixed-row height for
-    iframe children.
+    container height is auto and preserves the `iframe` intrinsic automatic
+    minimum width (`min-width: auto`, CSS Flexbox §4.5, `box-sizing:
+    border-box`-aware) while `box->image` is null pre-rasterization;
+    `max_content_width` / `min_content_width` read `iframe_intrinsic_width()`
+    and declared non-percentage sizes for `fit-content` and intrinsic sizing;
+    `layout_grid` passes explicit fixed-row height for stretched `iframe`
+    children without applying image aspect-ratio height overrides.
   - `DomWindowBindings.cpp` links child documents cleanly, tears down `realm_id`
     and viewport (`0x0`) on frame detachment (`detach_child_frame_entry`), and
     returns `null` from `Window.matchMedia` when detached (and `false` from
@@ -93,7 +102,7 @@ make -j2 all
 make -j2 suite SUITE=tests/suites/1197-a-frames-window-follows-its-box.cpp
   one_suite: 1 suite(s) passed: a_frames_window_follows_its_box
 make -j2 test
-  All 1,093 engine test suites passed; 114 cross-origin checks, 0 failure(s)
+  All 1,098 engine test suites passed; 114 cross-origin checks, 0 failure(s)
 make conformance
   DOM tree-construction conformance: 1973/1973 (100.0%) [PASS on 62 files]
 make js-conformance
@@ -114,8 +123,8 @@ python3 tools/ci/check_suites.py
   ok (all suites in place)
 python3 tools/ci/check_docs.py --base origin/main
   0 failure(s)
-make -j2 asan-suite SUITE=tests/suites/1197-a-frames-window-follows-its-box.cpp
-  one_suite: 1 suite(s) passed under ASan+UBSan (and 8 related suites: 1181, 1196, 1208, 857, 864, 949, 1006, 1182)
+make asan-suite SUITE=tests/suites/1197-a-frames-window-follows-its-box.cpp
+  one_suite: 1 suite(s) passed under ASan+UBSan (and 10 related suites: 1181, 1184, 1196, 1208, 1217, 857, 864, 949, 1006, 1182)
 ```
 
 `tests/suites/1197-a-frames-window-follows-its-box.cpp` captures Chromium 158.0.0
@@ -124,8 +133,11 @@ CSS/attribute sizing edge cases (`50%`, invalid attributes, `0x0`, `box-sizing`,
 `min/max`, `flex`, `grid`), nested frames and `display: none` ancestors, `srcdoc`
 navigation preserving frame size, held live `getComputedStyle` across wrapper
 resizes, `<style media>`, `@media`, shadow `:host`, `adoptedStyleSheets`,
-`device-*`, `0/1` and `1/0` `aspect-ratio`, detached `matchMedia`, and MQ3/4/5
-grammar cases. Before the merge with `main` `8e5b25a1` / `b04dd268` (at base
+`device-*`, `0/1` and `1/0` `aspect-ratio`, detached `matchMedia`, MQ3/4/5
+grammar cases, and Section 5's out-of-flow (`position: absolute` / `fixed` with
+insets and `margin: auto` centering), `flex: 1` automatic minimum width,
+`min-width: 0`, `box-sizing: border-box` flex grow/shrink, `width: fit-content`,
+and `align-self: stretch` grid `iframe` sizing (`p1197_abs_flex` + extras). Before the merge with `main` `8e5b25a1` / `b04dd268` (at base
 `e310ba642`), a direct Chromium 158 comparison on the task's `mqd` page (from
 `#924` comment `7664731878`, via `tools/watch/try.sh`) passed with `mended 846, LOST 0`.
 

@@ -37,7 +37,11 @@ Additional gaps on the same path:
   added `ensure_parent_layout()` and `device_width()`/`device_height()` up to
   the root viewport, and pushed the laid-out `iframe` CSS content box (`0x0`
   when unrendered or detached) to the child document's viewport (fixing
-  `layout_flex` auto-height and `layout_grid` fixed-row child sizing).
+  out-of-flow replaced sizing and `margin: auto` centering in
+  `resolve_out_of_flow_positions`, `layout_flex` auto-height and replaced
+  `min-width: auto` before post-layout rasterization, `max_content_width` /
+  `min_content_width` for `fit-content` and shrink floors, and `layout_grid`
+  fixed-row child sizing).
 - Routed `evaluate_media_query`, `<style media>`, `<link media>`, `@media`,
   `adoptedStyleSheets`, shadow `:host`, and `MediaQueryList.matches` through the
   owning document (returning `null` / `false` once detached), added viewport
@@ -45,8 +49,10 @@ Additional gaps on the same path:
   `MediaQuery` (`StyleSheet.hpp` / `CssParser.cpp`) with MQ4 three-valued
   evaluation and `device-*` / `aspect-ratio` rules.
 - Verified with `tests/suites/1197-a-frames-window-follows-its-box.cpp`
-  (Chromium 158.0.0 readings at `800x600`), full `make -j2 test` (1,093 suites +
-  114 cross-origin checks), conformance suites, and ASan/UBSan (`asan-suite`).
+  (Chromium 158.0.0 readings at `800x600`, including out-of-flow insets/centering,
+  flex automatic minimum width, `border-box`, `fit-content`, `grid`, and `fixed`),
+  full `make -j2 test` (1,098 suites + 114 cross-origin checks), conformance
+  suites, and ASan/UBSan (`asan-suite`).
 
 ## Still open
 

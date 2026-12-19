@@ -77,6 +77,21 @@ class Iface;
 /// `media` list — so the three cannot drift apart (Phase 857).
 bool evaluate_media_query(const std::string& query, const Document* doc = nullptr, bool hover_is_none = false);
 
+/// A media query list as CSSOM §4.2 serialises it, which is what a `MediaList`'s
+/// `mediaText`, `matchMedia`'s `media` and a `@media` rule's prelude read back
+/// as: each alternative canonical — lowercased, one space where whitespace
+/// stands, a feature's colon written `feature: value`, a group left open in
+/// the source closed where the source ends — and joined with `", "`. An
+/// alternative that is empty, and one that does not parse, serialise as
+/// `not all` (Media Queries 4 §3.1); the list that is empty or all whitespace
+/// is the empty string. Chromium 158 answers so on the 32 alternatives of
+/// `docs/phases/1212-...`'s sibling probe and the 22 of the parser's own.
+std::string serialize_media_query_list(const std::string& text);
+
+/// The alternatives `serialize_media_query_list` joins: what a `MediaList`'s
+/// `length` counts and its `item(i)` answers.
+std::vector<std::string> serialize_media_query_list_items(const std::string& text);
+
 
 // ---------------------------------------------------------------------------
 // Interfaces

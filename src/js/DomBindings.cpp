@@ -846,6 +846,356 @@ bool evaluate_media_query(const std::string& query, const Document* doc, bool ho
 }
 
 // ---------------------------------------------------------------------------
+// The text of a media query list
+// ---------------------------------------------------------------------------
+//
+// What a `MediaList` and a `MediaQueryList` read back: CSSOM §4.2's
+// "serialize a media query list", which is the list the page gets when it asks
+// for `mediaText`, `matchMedia(q).media` or a `@media` rule's prelude. The
+// evaluator above answers whether a list matches; this answers what it says,
+// and the two are asked of the same grammar so a query the engine cannot match
+// does not read back as one it could — a query that does not parse is
+// `not all` (Media Queries 4 §3.1), as is an empty alternative of a list.
+
+namespace {
+
+/// One token of a media query's text at the top level: a word (a media type,
+/// or one of the keywords) or a group, whose text is what stood between its
+/// parentheses. `open` is how many `(` the group's text left unclosed where
+/// the text ended, which is a group a browser closes there rather than
+/// refusing: `screen and (min-width: 100px` is that query.
+struct MediaToken {
+    bool group{false};
+    std::string text;
+    int open{0};
+};
+
+/// The tokens of one alternative, or `false` when the text holds something no
+/// media query can: a `)` nothing opened, or a character outside a word (a
+/// `@`, a `;`, a stray `:` at the top level). The comma list is split before
+/// this; what is left here is one query.
+bool media_query_tokens(const std::string& text, std::vector<MediaToken>& out) {
+    std::size_t i = 0;
+    const auto space = [](char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+    };
+    while (i < text.size()) {
+        if (space(text[i])) { ++i; continue; }
+        if (text[i] == '(') {
+            MediaToken token;
+            token.group = true;
+            int depth = 1;
+            std::size_t j = i + 1;
+            while (j < text.size()) {
+                if (text[j] == '(') ++depth;
+                else if (text[j] == ')') {
+                    --depth;
+                    if (depth == 0) break;
+                }
+                ++j;
+            }
+            token.text = text.substr(i + 1, j - i - 1);
+            if (depth > 0) token.open = depth;      // the text ended inside it
+            out.push_back(std::move(token));
+            i = depth > 0 ? text.size() : j + 1;
+            continue;
+        }
+        if (text[i] == ')') return false;           // a `)` nothing opened
+        MediaToken token;
+        std::size_t j = i;
+        while (j < text.size() && !space(text[j]) && text[j] != '(' && text[j] != ')') {
+            const char c = text[j];
+            const bool word_char = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                   (c >= '0' && c <= '9') || c == '-' || c == '_';
+            if (!word_char) return false;
+            ++j;
+        }
+        token.text = text.substr(i, j - i);
+        out.push_back(std::move(token));
+        i = j;
+    }
+    return true;
+}
+
+/// Whether one alternative is a media query the grammar takes (Media Queries 4
+/// §3): a type — with `not` or `only` before it — and then any number of
+/// `and <group>`; or a condition, which is `not` and a group, or a group and
+/// then any number of `and`/`or` and groups. The type is a word the keywords
+/// do not claim, and `only` must have one: `only (width)` is no query, which
+/// Chromium 158 serialises `not all`.
+bool media_query_parses(const std::vector<MediaToken>& tokens) {
+    const auto keyword = [&](std::size_t i, const char* word) {
+        return i < tokens.size() && !tokens[i].group && ascii_lower(tokens[i].text) == word;
+    };
+    const auto is_type = [&](std::size_t i) {
+        if (i >= tokens.size() || tokens[i].group) return false;
+        const std::string word = ascii_lower(tokens[i].text);
+        return word != "not" && word != "only" && word != "and" && word != "or";
+    };
+    /// `not`? and a group: what may follow an `and`, an `or` or a type.
+    const auto take_term = [&](std::size_t& i) {
+        if (keyword(i, "not")) ++i;
+        if (i >= tokens.size() || !tokens[i].group) return false;
+        ++i;
+        return true;
+    };
+    std::size_t i = 0;
+    if (tokens.empty()) return false;
+    if (keyword(0, "not") || keyword(0, "only")) {
+        const bool negated = keyword(0, "not");
+        ++i;
+        // `not (width)` is a condition and not a negated type; everything else
+        // must be a type.
+        if (negated && i < tokens.size() && tokens[i].group) {
+            ++i;
+        } else {
+            if (!is_type(i)) return false;
+            ++i;
+        }
+    } else if (is_type(0)) {
+        ++i;
+    } else if (!tokens[0].group) {
+        return false;                    // `and (width)`, `or ...`
+    } else {
+        ++i;
+    }
+    while (i < tokens.size()) {
+        const bool join = keyword(i, "and") || keyword(i, "or");
+        if (!join) return false;         // `screen screen`, `(a) (b)`
+        ++i;
+        if (!take_term(i)) return false; // `all and`, `screen and`
+    }
+    return true;
+}
+
+/// Whether `raw_name` is a media feature this engine evaluates. A group
+/// holding anything else is `<general-enclosed>` to Chromium, and is read back
+/// as the text it was written as (`(bogus)`, `(foo:"a:b")`, `( foo : x )`).
+bool media_feature_known(const std::string& raw_name) {
+    std::string name = ascii_lower(strip_ascii_space(raw_name));
+    if (name.rfind("-webkit-", 0) == 0) name = name.substr(8);
+    if (name.rfind("min-", 0) == 0 || name.rfind("max-", 0) == 0) name = name.substr(4);
+    for (const char* known :
+         {"any-hover", "any-pointer", "aspect-ratio", "block-size", "color", "color-gamut", "color-index",
+          "device-aspect-ratio", "device-height", "device-pixel-ratio", "device-width", "display-mode",
+          "dynamic-range", "environment-blending", "forced-colors", "grid", "height", "hover", "inline-size",
+          "inverted-colors", "monochrome", "orientation", "overflow-block", "overflow-inline", "pointer",
+          "prefers-color-scheme", "prefers-contrast", "prefers-reduced-motion",
+          "prefers-reduced-transparency", "resolution", "scan", "scripting", "update", "video-dynamic-range",
+          "width"}) {
+        if (name == known) return true;
+    }
+    return false;
+}
+
+/// The text of a group Chromium holds as `<general-enclosed>`: one that opens
+/// with a name this engine does not know as a feature.
+bool media_group_general_enclosed(const std::string& text) {
+    const std::string trimmed = strip_ascii_space(text);
+    if (trimmed.empty() || trimmed.find('(') != std::string::npos) return false;
+    const auto colon = trimmed.find(':');
+    const std::string name = strip_ascii_space(colon == std::string::npos ? trimmed : trimmed.substr(0, colon));
+    return !name.empty() && !media_feature_known(name);
+}
+
+/// Whether `text` writes a keyword as a function — `and(`, `or(`, `not(`,
+/// `only(` with no space before the parenthesis. CSS holds that as one function
+/// token and not the keyword, so the query around it is no query:
+/// `(min-width:1px)and(max-width:9px)` is `not all` in Chromium 158, while a
+/// group that holds one is `<general-enclosed>` and keeps its text. With
+/// `top_level` only the text outside any group is looked at.
+bool media_text_has_keyword_function(const std::string& text, bool top_level) {
+    int depth = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '(') {
+            ++depth;
+            continue;
+        }
+        if (c == ')') {
+            if (depth > 0) --depth;
+            continue;
+        }
+        if (top_level && depth > 0) continue;
+        if (i + 1 >= text.size() || text[i + 1] != '(') continue;
+        std::size_t start = i;
+        const auto word_char = [](char w) {
+            return (w >= 'a' && w <= 'z') || (w >= 'A' && w <= 'Z') || (w >= '0' && w <= '9') || w == '-' || w == '_';
+        };
+        while (start > 0 && word_char(text[start - 1])) --start;
+        const std::string word = ascii_lower(text.substr(start, i - start + 1));
+        if (word == "and" || word == "or" || word == "not" || word == "only") return true;
+    }
+    return false;
+}
+
+/// `text` lowercased, with one space wherever whitespace stands and none at
+/// either end.
+std::string media_collapsed(const std::string& text) {
+    std::string out;
+    bool space = false;
+    for (const char c : text) {
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+            space = !out.empty();
+            continue;
+        }
+        if (space) {
+            out += ' ';
+            space = false;
+        }
+        out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+/// Every colon a feature is written with is spaced on one side, nested groups'
+/// included: `((min-width:100px) and (max-width:900px))` is
+/// `((min-width: 100px) and (max-width: 900px))`. A colon inside a string is
+/// the string's.
+std::string media_space_colons(const std::string& text) {
+    std::string out;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            out += c;
+            if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = c;
+            out += c;
+            continue;
+        }
+        if (c != ':') {
+            out += c;
+            continue;
+        }
+        while (!out.empty() && out.back() == ' ') out.pop_back();
+        out += ": ";
+        while (i + 1 < text.size() && text[i + 1] == ' ') ++i;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+std::string media_group_content(const std::string& text);
+
+/// One token as a browser writes it back.
+std::string media_token_text(const MediaToken& token) {
+    if (!token.group) return ascii_lower(token.text);
+    return "(" + media_group_content(token.text) + ")";
+}
+
+/// What stands between a group's parentheses as a browser writes it back: a
+/// feature, with its colon spaced; a condition, its groups read the same way
+/// and one space between them; or, for a group Chromium cannot read, the text
+/// as it was written.
+std::string media_group_content(const std::string& text) {
+    if (media_group_general_enclosed(text) || media_text_has_keyword_function(text, false)) return text;
+    if (text.find('(') == std::string::npos) return media_space_colons(media_collapsed(text));
+    std::vector<MediaToken> tokens;
+    if (!media_query_tokens(text, tokens) || tokens.empty()) return media_space_colons(media_collapsed(text));
+    std::string out;
+    for (const MediaToken& token : tokens) {
+        if (!out.empty()) out += ' ';
+        out += media_token_text(token);
+    }
+    return out;
+}
+
+/// One alternative as a browser writes it back: lowercased, one space where
+/// whitespace stands, a feature's colon written `feature: value` (Chromium 158
+/// and jsdom 31 answer `  SCREEN ,  print and (orientation:landscape)  ` as
+/// `screen, print and (orientation: landscape)`), a media type of `all` left
+/// out when a condition follows it (`all and (min-width: 1px)` is
+/// `(min-width: 1px)`), a group left open closed where the text ends
+/// (`((width)` is `((width))`), and a query the grammar does not take written
+/// `not all`.
+std::string serialize_media_query_alternative(const std::string& raw) {
+    std::vector<MediaToken> tokens;
+    if (!media_query_tokens(raw, tokens) || !media_query_parses(tokens)) return "not all";
+    if (media_text_has_keyword_function(raw, true)) return "not all";
+
+    // `all` before a condition says nothing and is not written.
+    std::size_t first = 0;
+    if (tokens.size() > 1 && !tokens[0].group && ascii_lower(tokens[0].text) == "all" &&
+        !tokens[1].group && ascii_lower(tokens[1].text) == "and") {
+        first = 2;
+    }
+    std::string out;
+    for (std::size_t i = first; i < tokens.size(); ++i) {
+        if (!out.empty()) out += ' ';
+        out += media_token_text(tokens[i]);
+    }
+    return out;
+}
+
+}  // namespace
+
+std::vector<std::string> serialize_media_query_list_items(const std::string& raw) {
+    std::vector<std::string> out;
+    // A CSS comment is whitespace wherever whitespace stands and one the text
+    // ends inside is whitespace to the end — the evaluator reads it so, and a
+    // list that is only a comment is no list at all (`matchMedia('/*x*\/')`
+    // answers `''` in Chromium 158). A string's own `/*` is the string's.
+    std::string text;
+    char quote = 0;
+    for (std::size_t i = 0; i < raw.size();) {
+        if (quote) {
+            text += raw[i];
+            if (raw[i] == quote) quote = 0;
+            ++i;
+            continue;
+        }
+        if (raw[i] == '"' || raw[i] == '\'') {
+            quote = raw[i];
+            text += raw[i++];
+            continue;
+        }
+        if (raw[i] == '/' && i + 1 < raw.size() && raw[i + 1] == '*') {
+            const std::size_t end = raw.find("*/", i + 2);
+            text += ' ';
+            i = end == std::string::npos ? raw.size() : end + 2;
+            continue;
+        }
+        text += raw[i++];
+    }
+    // Nothing is no list at all: `mediaText = ''`, `' '` and `'/*x*\/'` all
+    // read back `''` with a length of 0.
+    if (strip_ascii_space(text).empty()) return out;
+    // The alternatives are split on the commas at the top level only: a comma
+    // inside a group is the group's own.
+    std::vector<std::string> alternatives;
+    std::string current;
+    int depth = 0;
+    for (const char c : text) {
+        if (c == '(') ++depth;
+        else if (c == ')' && depth > 0) --depth;
+        if (c == ',' && depth == 0) {
+            alternatives.push_back(current);
+            current.clear();
+            continue;
+        }
+        current += c;
+    }
+    alternatives.push_back(current);
+    // A list written with two commas holds three: `,` is `not all, not all`,
+    // and `screen,,print` is `screen, not all, print` (Chromium 158).
+    for (const std::string& alternative : alternatives) out.push_back(serialize_media_query_alternative(alternative));
+    return out;
+}
+
+std::string serialize_media_query_list(const std::string& text) {
+    std::string out;
+    for (const std::string& item : serialize_media_query_list_items(text)) {
+        if (!out.empty()) out += ", ";
+        out += item;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
 // The table of interfaces
 // ---------------------------------------------------------------------------
 

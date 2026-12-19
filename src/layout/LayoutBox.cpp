@@ -4276,7 +4276,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                               item.source_box && item.source_box->box_type == BoxType::TextNode;
             if (!text) continue;
             unbroken_width[i] = item.width;
-            if (i + 1 < line_items.size()) unbroken_width[i] += unbroken_width[i + 1];
+            // Only a word glued to this one continues the run — `glue` is
+            // what says a word has no breakable point before it. A word that
+            // may break (a plain next word, or `word-break: break-all`'s
+            // per-code-point pieces) is its own unit (Virel's trial of
+            // #1216's pieces, 19 December).
+            if (i + 1 < line_items.size() && line_items[i + 1].glue) {
+                unbroken_width[i] += unbroken_width[i + 1];
+            }
         }
         auto next_line_top = [&](float finished_height, bool pushed) {
             if (record && pushed) first_pass_tops.push_back(line_top);

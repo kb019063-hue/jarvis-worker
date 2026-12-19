@@ -38,6 +38,12 @@ the same walk:
    the run wraps as one unit: `ef` goes to its own line and `ghxy` to the next,
    rather than `ef gh` and `xy`. Greedy whole-word wrapping, as Chromium does
    (`gh` alone would fit line 2; the browser sends it down with its word).
+   The suffix chain crosses only a word that is `glue`d to the one before it —
+   `glue` is what says a word has no breakable point before it — so a word
+   that may break is its own unit. Virel's trial of the two open wrapping
+   pull requests together found the other half of that gate: #1216's
+   `word-break: break-all` pieces are unglued single-code-point words, and an
+   unchained-wide suffix would wrap every character onto its own line.
 
 The neighbourhood where lines wrap: 15-line trial through `tools/watch/try.sh`,
 main's binary at `0d0dd910` against it, `mended 1, LOST 0` — the one mended

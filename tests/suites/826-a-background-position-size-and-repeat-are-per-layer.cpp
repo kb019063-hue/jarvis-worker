@@ -155,8 +155,10 @@ TEST(a_background_position_size_and_repeat_are_per_layer) {
     //    image keeps the default position), while the shorthand leaves a
     //    length in a unit it does not read out of the pair entirely —
     //    `url(...) 10` paints at 0 0, repeating, as the engine did before
-    //    the pair was read. All-or-nothing applies only to components the
-    //    grammar claims: `30px 30` drops the whole shorthand.
+    //    the pair was read. A positioned `repeat` wraps its phase (Phase
+    //    1180): the tile the position names stands where the position puts
+    //    it and the tiling runs both ways from it, so the band is covered
+    //    from the box's own edge — `30px 30` on a 40px box paints (0, 0).
     // ----------------------------------------------------------------
     auto bad_longhand = render_html(
         "<!doctype html><style>body{margin:0}\n"
@@ -187,7 +189,7 @@ TEST(a_background_position_size_and_repeat_are_per_layer) {
         "<!doctype html><style>body{margin:0}\n"
         "#t{width:40px;height:40px;background:url(" + red_uri + ") 30px 30"
         "}</style><div id=t></div>", 40, 40);
-    assert(px_bare_mix.get_pixel(0, 0) == kWhite);
+    assert(px_bare_mix.get_pixel(0, 0) == kRed);
 
     // The single-layer defaults are unchanged: no position, no size, no
     // repeat, and the tiles land where Phase 662 pinned them.

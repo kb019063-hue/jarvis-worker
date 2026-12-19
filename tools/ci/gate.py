@@ -37,7 +37,7 @@ the session's name and the heads as `N:SHA`); the workflow that event starts
 runs with GitHub's own token for the run, which may post statuses, and it
 runs the file of `main`, never a pull request's. This file is what it runs:
 
-- the name is a landing session's (Lander, Junco: docs/rules/landing.md);
+- the name is a landing session's (Lander, Junco, Virel: docs/rules/landing.md);
 - the last status on the board is that session's `WATCH ON` (a watch that is
   past its hour or has not looked for a while is still that session's:
   nobody else has begun one);
@@ -86,7 +86,7 @@ import check_pr  # noqa: E402  (the board, and what a status line is: one defini
 CONTEXT = check_pr.GATE                 # "Lands through a watch", the name the rule on `main` asks for; watch.sh and rule.py have it too
 TRIED = "The gate, tried"               # what a pull request that changes the gate posts on its own head
 EVENT = "landing"                       # the `repository_dispatch` type .github/workflows/landing.yml listens for
-LANDING = ("Lander", "Junco")           # docs/rules/landing.md; a third is added there and here, on the person's word
+LANDING = ("Lander", "Junco", "Virel")  # docs/rules/landing.md; added there and here on the person's word, 18 December 2026: Virel, the second lander, under Junco's supervision
 HEAD_RE = re.compile(r"(\d+):([0-9a-f]{40})")
 FIELDS = "number,title,body,state,isDraft,headRefOid,baseRefName"
 
@@ -118,7 +118,7 @@ def agent_of(body: str) -> str:
 
 def judge(name: str, pairs: list[tuple[int, str]] | None, watch, prs: dict[int, dict]) -> list[str]:
     """Why the gate stays shut for this request, one line each; none: it opens for every head."""
-    sessions = " and ".join(LANDING)
+    sessions = (", ".join(LANDING[:-1]) + " and " + LANDING[-1]) if len(LANDING) > 2 else " and ".join(LANDING)
     if name not in LANDING:
         return [f"`{name or '(no name)'}` is no landing session (they are {sessions}: docs/rules/landing.md). "
                 "Nobody merges their own pull request: the next watch takes it as it is"]
@@ -278,7 +278,7 @@ def self_test(quiet: bool = False) -> int:
         ("a watch past its hour, or one that has not looked for a while, is still that session's",
          [judge("Junco", lot, watch(state, "Junco"), two) for state in ("over", "quiet")], [[], []]),
         ("an agent's name: shut, and it is told who lands",
-         shut("Puffin", lot, watch("on", "Lander"), two), "`Puffin` is no landing session (they are Lander and Junco: d"),
+         shut("Puffin", lot, watch("on", "Lander"), two), "`Puffin` is no landing session (they are Lander, Junco and V"),
         ("no name: the same", shut("", lot, watch("on", "Lander"), two)[:33], "`(no name)` is no landing session"),
         ("no watch on: shut", shut("Lander", lot, watch("off", "Lander"), two)[:58], "the last status on the board is not `Lander: WATCH ON`: no"),
         ("no status at all on the board: shut",

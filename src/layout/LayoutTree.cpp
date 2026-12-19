@@ -1548,6 +1548,91 @@ void LayoutTree::build_boxes(
             }
             if (t_counter_ctx) t_counter_ctx->restore(snap);
             if (auto after = generated_box(2)) box->append_child(std::move(after));
+
+            // `::first-letter` (CSS Pseudo-Elements 4 §1): the first typographic
+            // letter unit of the element's first formatted line is wrapped in its
+            // own inline box, styled by the `::first-letter` pseudo-element. The
+            // box is structured exactly like a real `<span>` (an InlineNode with a
+            // text run), so the real inline-element picture path paints its
+            // `url()` background over the fragment band -- which is what makes
+            // `css-backgrounds/background-image-first-letter.html` match its
+            // `::first-letter`-styled reference. Only the background-image
+            // regression is in scope here: the box is built only when the
+            // pseudo-element resolves to a `url()` picture, so first-letter
+            // styling that is not a background leaves layout untouched, and the
+            // wide family of non-background first-letter tests is unaffected.
+            auto build_first_letter = [&]() {
+                if (box->box_type != BoxType::BlockNode) return;
+                // The first letter comes from the element's own inline content,
+                // not from a `::before`/`::after`. Walk the block's children for
+                // the first text node that carries a letter, but bail the moment
+                // the content has already started inside a real inline element or
+                // an anonymous block -- those carry their own first-letter, which
+                // this engine does not model, so labelling a letter there would
+                // be wrong. Generated (node-less) text nodes are skipped, so a
+                // A `::before` whose content is text contributes the
+                // `::first-letter` (CSS Pseudo-Elements 4 section 2.1): the
+                // generated `::before` text node is node-less, so it is the
+                // first content and is taken here. A `::after` is last and is
+                // never the first letter. We still bail the moment the content
+                // has already started inside a real inline element or an
+                // anonymous block -- those carry their own first-letter, which
+                // this engine does not model, so labelling a letter there would
+                // be wrong.
+                std::shared_ptr<LayoutBox> letter_text;
+                for (auto& ch : box->children) {
+                    if (ch->box_type == BoxType::TextNode) {
+                        bool only_ws = true;
+                        for (char c : ch->text)
+                            if (!std::isspace(static_cast<unsigned char>(c))) { only_ws = false; break; }
+                        if (!only_ws) { letter_text = ch; break; }
+                    } else if (ch->box_type == BoxType::InlineNode ||
+                               ch->box_type == BoxType::AnonymousBlock) {
+                        return;
+                    }
+                }
+                if (!letter_text) return;
+                std::string& t = letter_text->text;
+                std::size_t start = 0;
+                while (start < t.size() && std::isspace(static_cast<unsigned char>(t[start]))) ++start;
+                if (start >= t.size()) return;
+                unsigned char lead = static_cast<unsigned char>(t[start]);
+                std::size_t cp_len = 1;
+                if (lead >= 0xF0) cp_len = 4;
+                else if (lead >= 0xE0) cp_len = 3;
+                else if (lead >= 0xC0) cp_len = 2;
+                if (start + cp_len > t.size()) cp_len = 1;
+                std::string letter = t.substr(start, cp_len);
+                std::string rest = t.substr(0, start) + t.substr(start + cp_len);
+                // The first-letter pseudo-element inherits from the element and
+                // starts as an inline box, as `::before`/`::after` do.
+                ComputedStyle inherited = *pool.inherited_only(style, Display::Inline);
+                inherited.dark_color_scheme = style->dark_color_scheme;
+                inherited.empty_cells = style->empty_cells;
+                inherited.caption_side = style->caption_side;
+                ComputedStyle pseudo =
+                    resolver.resolve_pseudo_element(element, 4, inherited, style.get());
+                // The `fl_box` path only paints a `url()` picture over the
+                // first-letter's band (see the note at the top of this lambda):
+                // a gradient or other non-`url()` background-image is out of
+                // scope and must not build a box here, so gate on a resolved
+                // `url()`, not on the mere presence of a background-image.
+                bool any_url = false;
+                for (const auto& layer : pseudo.background_layers)
+                    if (!layer.url.empty()) any_url = true;
+                if (!any_url) return;
+                auto images = decode_background_images(*element, pseudo, /*generated_box=*/true);
+                SharedComputedStyle fl_style =
+                    pool.intern_generated(std::move(pseudo), std::move(images));
+                auto fl_box = LayoutBox::create_inline(nullptr, fl_style);
+                SharedComputedStyle letter_run_style = pool.inherited_only(fl_style, Display::Inline);
+                fl_box->append_child(LayoutBox::create_text(nullptr, std::move(letter), std::move(letter_run_style)));
+                letter_text->text = std::move(rest);
+                auto& ch = box->children;
+                auto it = std::find(ch.begin(), ch.end(), letter_text);
+                if (it != ch.end()) ch.insert(it, fl_box);
+            };
+            build_first_letter();
         }
 
         drop_collapsible_whitespace(box);

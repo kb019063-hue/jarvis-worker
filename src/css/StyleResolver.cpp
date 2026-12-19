@@ -7003,7 +7003,7 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
             if (!rule.container_queries.empty()) continue;
             if (!rule.media_queries.empty()) {
                 bool media_ok = true;
-                for (const auto& mq : rule.media_queries) if (!mq.matches(m_viewport_width, m_viewport_height)) { media_ok=false; break; }
+                for (const auto& mq : rule.media_queries) if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) { media_ok=false; break; }
                 if (!media_ok) continue;
             }
             // Check if any declaration is container-type/container
@@ -7070,7 +7070,7 @@ float StyleResolver::fast_width_px(const Element& el) const {
         for (const auto& rule : sheet.rules) {
             if (!rule.container_queries.empty()) continue;
             if (!rule.media_queries.empty()) {
-                bool ok=true; for(auto& mq: rule.media_queries) if(!mq.matches(m_viewport_width,m_viewport_height)){ ok=false; break; } if(!ok) continue;
+                bool ok=true; for(auto& mq: rule.media_queries) if(!mq.matches(m_viewport_width,m_viewport_height,"screen",device_width(),device_height())){ ok=false; break; } if(!ok) continue;
             }
             bool has_w=false; for(auto& d: rule.declarations) if(d.property=="width") has_w=true; if(!has_w) continue;
             for (const auto& sel : rule.selectors) {
@@ -7117,7 +7117,7 @@ std::vector<std::string> StyleResolver::fast_container_names(const Element& el) 
             if (!rule.container_queries.empty()) continue;
             if (!rule.media_queries.empty()) {
                 bool media_ok = true;
-                for (const auto& mq : rule.media_queries) if (!mq.matches(m_viewport_width, m_viewport_height)) { media_ok = false; break; }
+                for (const auto& mq : rule.media_queries) if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) { media_ok = false; break; }
                 if (!media_ok) continue;
             }
             bool has_name_decl = false;
@@ -7302,7 +7302,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
         for (const auto& rule : sheet.rules) {
             bool media_matches = true;
             for (const auto& mq : rule.media_queries) {
-                if (!mq.matches(m_viewport_width, m_viewport_height)) { media_matches = false; break; }
+                if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) { media_matches = false; break; }
             }
             if (!media_matches) continue;
             if (!container_queries_match(element, rule.container_queries)) continue;
@@ -7529,6 +7529,15 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         // Scoped styling: Only stylesheets defined within this ShadowRoot match
         for (const auto& sheet : shadow_scope->parsed_stylesheets()) {
             for (const auto& rule : sheet.rules) {
+                bool media_matches = true;
+                for (const auto& mq : rule.media_queries) {
+                    if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) {
+                        media_matches = false;
+                        break;
+                    }
+                }
+                if (!media_matches) continue;
+                if (!container_queries_match(element, rule.container_queries)) continue;
                 for (const auto& sel : rule.selectors) {
                     Specificity spec;
                     if (match_selector_impl(element, sel, &spec)) {
@@ -7547,7 +7556,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             const auto& rule = m_author_sheets[candidate.sheet_index].rules[candidate.rule_index];
             bool media_matches = true;
             for (const auto& mq : rule.media_queries) {
-                if (!mq.matches(m_viewport_width, m_viewport_height)) {
+                if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) {
                     media_matches = false;
                     break;
                 }
@@ -7578,6 +7587,15 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         if (element->shadow_root()) {
             for (const auto& sheet : element->shadow_root()->parsed_stylesheets()) {
                 for (const auto& rule : sheet.rules) {
+                    bool media_matches = true;
+                    for (const auto& mq : rule.media_queries) {
+                        if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) {
+                            media_matches = false;
+                            break;
+                        }
+                    }
+                    if (!media_matches) continue;
+                    if (!container_queries_match(element, rule.container_queries)) continue;
                     for (const auto& sel : rule.selectors) {
                         Specificity spec;
                         if (match_selector_impl(element, sel, &spec)) {

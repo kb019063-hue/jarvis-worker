@@ -199,6 +199,10 @@ public:
     /// it contains its own floats (CSS 2.1 section 9.4.1).
     bool establishes_bfc() const;
 
+    bool is_iframe_node() const;
+    float iframe_intrinsic_width() const;
+    float iframe_intrinsic_height() const;
+
     /// Used border widths for one box, or empty to use style.border_width.
     /// Collapsed tables resolve each shared edge by width, then style, and
     /// hand the winner to every cell it touches; the half-paint model stays.

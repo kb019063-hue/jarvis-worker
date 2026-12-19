@@ -16,6 +16,7 @@
 #include <cmath>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace litebird {
@@ -920,71 +921,38 @@ void populate_special_element_box(
         box->image = SvgRenderer::render(element, svg_w, svg_h);
     } else if (!element->is_foreign() && tag == "iframe") {
         box->box_type = BoxType::ImageNode;
-        float frame_w = box->style->width;
-        float frame_h = box->style->height;
-        if (frame_w < 0.0f) {
-            if (element->has_attribute("width")) {
-                try { frame_w = std::stof(element->get_attribute("width")); } catch (...) {}
+        auto parse_percent_attr = [&](const char* attr_name, float& out_pct) -> bool {
+            const std::string* raw = element->attribute(attr_name);
+            if (!raw) return false;
+            std::size_t start = 0;
+            while (start < raw->size() && std::isspace(static_cast<unsigned char>((*raw)[start]))) ++start;
+            std::size_t end_ws = raw->size();
+            while (end_ws > start && std::isspace(static_cast<unsigned char>((*raw)[end_ws - 1]))) --end_ws;
+            if (end_ws <= start || (*raw)[end_ws - 1] != '%') return false;
+            const std::string num_str = raw->substr(start, end_ws - start - 1);
+            char* end = nullptr;
+            const float v = std::strtof(num_str.c_str(), &end);
+            if (end == num_str.c_str() || !std::isfinite(v) || v < 0.0f) return false;
+            for (const char* p = end; *p; ++p) {
+                if (!std::isspace(static_cast<unsigned char>(*p))) return false;
             }
-            if (frame_w < 0.0f) frame_w = 300.0f;
+            out_pct = v;
+            return true;
+        };
+        float pct_w = box->style->width_percent;
+        float pct_h = box->style->height_percent;
+        bool updated_pct = false;
+        if (box->style->width < 0.0f && pct_w == kNoPercent && parse_percent_attr("width", pct_w)) {
+            updated_pct = true;
         }
-        if (frame_h < 0.0f) {
-            if (element->has_attribute("height")) {
-                try { frame_h = std::stof(element->get_attribute("height")); } catch (...) {}
-            }
-            if (frame_h < 0.0f) frame_h = 150.0f;
+        if (box->style->height < 0.0f && pct_h == kNoPercent && parse_percent_attr("height", pct_h)) {
+            updated_pct = true;
         }
-        if (frame_w != box->style->width || frame_h != box->style->height) {
+        if (updated_pct) {
             ComputedStyle updated = *box->style;
-            updated.width = frame_w;
-            updated.height = frame_h;
+            updated.width_percent = pct_w;
+            updated.height_percent = pct_h;
             box->style = pool.intern(std::move(updated));
-        }
-
-        static thread_local int t_iframe_layout_depth = 0;
-        if (auto subdoc = element->content_document(); subdoc && t_iframe_layout_depth < 8 && !stack_is_exhausted()) {
-            const int rw = std::clamp(static_cast<int>(frame_w), 0, 2048);
-            const int rh = std::clamp(static_cast<int>(frame_h), 0, 2048);
-            if (rw > 0 && rh > 0 && RasterBudget::allows(rw, rh)) {
-                auto img = std::make_shared<ImageData>();
-                if (img->budget.resize(static_cast<std::int64_t>(rw) * static_cast<std::int64_t>(rh))) {
-                    ++t_iframe_layout_depth;
-                    struct DepthGuard { ~DepthGuard() { --t_iframe_layout_depth; } } guard;
-                    subdoc->set_viewport_size(static_cast<float>(rw), static_cast<float>(rh));
-                    StyleResolver sub_resolver = DocumentStyles::build_resolver(
-                        *subdoc, &subdoc->stylesheet_cache(), static_cast<float>(rw), static_cast<float>(rh)
-                    );
-                    auto sub_root = LayoutTree::build(
-                        subdoc, sub_resolver, static_cast<float>(rw), static_cast<float>(rh)
-                    );
-                    subdoc->mark_layout_clean();
-                    if (sub_root) {
-                        DisplayList sub_list = DisplayList::build(sub_root);
-                        BitmapRenderer bmp(rw, rh);
-                        // A child browsing context is transparent where its
-                        // document paints nothing. Flattening it onto white
-                        // here hid the embedding page and changed translucent
-                        // canvas colors before the iframe was composited.
-                        bmp.clear(Color::transparent());
-                        bmp.render(sub_list);
-                        img->width = rw;
-                        img->height = rh;
-                        img->pixels.resize(static_cast<std::size_t>(rw) * static_cast<std::size_t>(rh));
-                        for (int y = 0; y < rh; ++y) {
-                            for (int x = 0; x < rw; ++x) {
-                                const Color c = bmp.get_pixel(x, y);
-                                img->pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(rw) +
-                                            static_cast<std::size_t>(x)] =
-                                    (static_cast<uint32_t>(c.a) << 24) |
-                                    (static_cast<uint32_t>(c.r) << 16) |
-                                    (static_cast<uint32_t>(c.g) << 8) |
-                                    static_cast<uint32_t>(c.b);
-                            }
-                        }
-                        box->image = std::move(img);
-                    }
-                }
-            }
         }
     }
 }
@@ -1790,6 +1758,9 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
     std::optional<ComputedStyle> html_style;
     if (root_node && root_node->is_document()) {
         document = std::static_pointer_cast<Document>(root_node);
+    }
+    Document::LayoutUpdateGuard layout_update_guard(document.get());
+    if (document) {
         // The document's viewport is what this layout was built against
         // (Phase 832): background-attachment: fixed positions against it, and
         // the display list reads it from the document. The shell has usually
@@ -1964,11 +1935,14 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
         float grow_left{0.0f};
         float grow_right{0.0f};
     };
-    std::vector<const LayoutBox*> stack{root_box.get()};
+    std::vector<LayoutBox*> rendered_iframe_boxes;
+    std::vector<LayoutBox*> stack{root_box.get()};
     while (!stack.empty()) {
-        const LayoutBox* box = stack.back();
+        LayoutBox* box = stack.back();
         stack.pop_back();
         if (!box) continue;
+
+        if (box->is_iframe_node()) rendered_iframe_boxes.push_back(box);
 
         if (box->box_type != BoxType::InlineNode && box->node && box->node->is_element()) {
             Element* el = box->node->as_element();
@@ -2144,6 +2118,94 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                 doc_el->set_layout_box(Rect(0.0f, 0.0f, viewport_width, h));
             }
         }
+
+        // Propagate laid-out content-box viewports (and absence of a box) to
+        // nested iframe browsing contexts after out-of-flow and inline placement
+        // are final.
+        static thread_local int t_iframe_layout_depth = 0;
+        std::function<void(Document&, int)> propagate_missing_frame_box =
+            [&](Document& d, int depth) {
+                d.set_frame_box_missing(true);
+                d.set_viewport_size(0.0f, 0.0f);
+                if (depth >= 16) return;
+                for (const auto& frame_el : d.live_frame_elements()) {
+                    if (!frame_el) continue;
+                    if (auto child_doc = frame_el->content_document()) {
+                        propagate_missing_frame_box(*child_doc, depth + 1);
+                    }
+                }
+            };
+
+        if (doc->frame_box_missing()) {
+            for (const auto& frame_el : doc->live_frame_elements()) {
+                if (!frame_el) continue;
+                if (auto subdoc = frame_el->content_document()) {
+                    propagate_missing_frame_box(*subdoc, 0);
+                }
+            }
+        } else {
+            std::unordered_set<const Element*> rendered_iframe_elements;
+            for (LayoutBox* iframe_box : rendered_iframe_boxes) {
+                if (!iframe_box || !iframe_box->node || !iframe_box->node->is_element()) continue;
+                auto frame_el = std::static_pointer_cast<Element>(iframe_box->node);
+                rendered_iframe_elements.insert(frame_el.get());
+                const float cw = std::max(0.0f, iframe_box->dimensions.content.width);
+                const float ch = std::max(0.0f, iframe_box->dimensions.content.height);
+                auto subdoc = frame_el->content_document();
+                if (!subdoc) continue;
+                subdoc->set_parent_document(doc);
+                doc->register_frame_element(frame_el);
+                subdoc->set_frame_box_missing(false);
+                subdoc->set_viewport_size(cw, ch);
+                if (t_iframe_layout_depth < 8 && !stack_is_exhausted()) {
+                    ++t_iframe_layout_depth;
+                    struct DepthGuard { ~DepthGuard() { --t_iframe_layout_depth; } } guard;
+                    StyleResolver sub_resolver = DocumentStyles::build_resolver(
+                        *subdoc, &subdoc->stylesheet_cache(), cw, ch
+                    );
+                    auto sub_root = LayoutTree::build(subdoc, sub_resolver, cw, ch);
+                    if (sub_root) {
+                        const int rw = std::clamp(static_cast<int>(std::lround(cw)), 0, 2048);
+                        const int rh = std::clamp(static_cast<int>(std::lround(ch)), 0, 2048);
+                        if (rw > 0 && rh > 0 && RasterBudget::allows(rw, rh)) {
+                            auto img = std::make_shared<ImageData>();
+                            if (img->budget.resize(static_cast<std::int64_t>(rw) * static_cast<std::int64_t>(rh))) {
+                                DisplayList sub_list = DisplayList::build(sub_root);
+                                BitmapRenderer bmp(rw, rh);
+                                // A child browsing context is transparent where its
+                                // document paints nothing. Flattening it onto white
+                                // here hid the embedding page and changed translucent
+                                // canvas colors before the iframe was composited.
+                                bmp.clear(Color::transparent());
+                                bmp.render(sub_list);
+                                img->width = rw;
+                                img->height = rh;
+                                img->pixels.resize(static_cast<std::size_t>(rw) * static_cast<std::size_t>(rh));
+                                for (int y = 0; y < rh; ++y) {
+                                    for (int x = 0; x < rw; ++x) {
+                                        const Color c = bmp.get_pixel(x, y);
+                                        img->pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(rw) +
+                                                    static_cast<std::size_t>(x)] =
+                                            (static_cast<uint32_t>(c.a) << 24) |
+                                            (static_cast<uint32_t>(c.r) << 16) |
+                                            (static_cast<uint32_t>(c.g) << 8) |
+                                            static_cast<uint32_t>(c.b);
+                                    }
+                                }
+                                iframe_box->image = std::move(img);
+                            }
+                        }
+                    }
+                }
+            }
+            for (const auto& frame_el : doc->live_frame_elements()) {
+                if (!frame_el || rendered_iframe_elements.count(frame_el.get()) != 0) continue;
+                if (auto subdoc = frame_el->content_document()) {
+                    propagate_missing_frame_box(*subdoc, 0);
+                }
+            }
+        }
+
         doc->mark_layout_clean();
     }
 

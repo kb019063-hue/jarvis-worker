@@ -12929,6 +12929,7 @@ struct GeneratedFont {
     uint8_t ligature_flags{FontVariantLigatures::Normal};
     double line_height{20.0};
     bool wrap{true};
+    bool preserve_breaks{false};
 };
 
 double measure_generated(const GeneratedFont& font, const std::string& text) {
@@ -12958,6 +12959,23 @@ double shrink_to_fit(const GeneratedFont& font, const std::string& text, double 
 /// `LayoutBox::layout_text` wraps a text box: greedily, at the spaces. A text
 /// with no word in it takes none.
 std::size_t generated_line_count(const GeneratedFont& font, const std::string& text, double width) {
+    if (font.preserve_breaks) {
+        // pre-line collapses spaces and allows wrapping, but each segment
+        // break ends a line even if the segment contains only whitespace.
+        // A final segment break does not create an additional empty line.
+        GeneratedFont collapsed = font;
+        collapsed.preserve_breaks = false;
+        std::size_t lines = 0;
+        std::size_t start = 0;
+        for (;;) {
+            const std::size_t end = text.find('\n', start);
+            const std::string segment = text.substr(start, end == std::string::npos ? end : end - start);
+            const std::size_t wrapped = generated_line_count(collapsed, segment, width);
+            if (end == std::string::npos) return lines + wrapped;
+            lines += std::max<std::size_t>(wrapped, 1);
+            start = end + 1;
+        }
+    }
     if (!font.wrap) {
         if (text.empty()) return 0;
         return 1 + static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n'));
@@ -13336,6 +13354,7 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         }
         const std::string white_space = value("white-space");
         font.wrap = white_space != "nowrap" && white_space != "pre";
+        font.preserve_breaks = white_space == "pre-line";
         // `normal` is what the layout takes it for (LayoutBox.cpp).
         font.line_height = font.size * 1.25;
         const std::string line_height = value("line-height");

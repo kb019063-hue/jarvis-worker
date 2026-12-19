@@ -24,6 +24,11 @@ declarations do not apply. Measured: `.p { width: 40px; height: 40px; @media
 (min-width: 1px) { .c { ... red } } }` paints no child, and `@media (min-width:
 1px) { background: blue }` nested in `.p` paints no blue.
 
+**Limit:** nested style rules are resolved to 64 levels (`kMaxNestedRuleDepth`). A
+block nested deeper is skipped whole, so a page nested 65 deep loses its deeper
+rules. The cap is there because each unresolved level copied the whole parent
+selector: 4,000 unclosed `a {` took 34 s, and now take 0.04 s.
+
 **Still open (separate task, not part of this pull request):** a custom property
 whose value holds braces, `--x: { a: b };`, ends the enclosing rule early in the
 layout parser. On a plain rule `.p { --x: { a: b }; width: 40px; height: 40px;

@@ -103,6 +103,11 @@ private:
     std::vector<Rule> m_nested_rules;
     /// The selector list of the rule whose block is being read, as written.
     std::string m_parent_selector_text;
+    /// How many style rules a nested rule is inside. A block nested deeper than
+    /// kMaxNestedRuleDepth is skipped, not resolved: resolving every level copies
+    /// the whole parent selector, so n unclosed blocks cost O(n^2) or worse.
+    static constexpr int kMaxNestedRuleDepth = 64;
+    int m_nested_rule_depth{0};
     MediaQuery parse_media_query(std::string_view str);
     MediaQuery parse_single_media_query(std::string_view str);
     KeyframesRule parse_keyframes();

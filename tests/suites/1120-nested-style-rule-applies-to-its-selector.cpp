@@ -69,6 +69,16 @@ TEST(nested_style_rule_applies_to_its_selector) {
     assert(computed(".p { div& { width: 23px } }", "p", "width") == "23px");
     assert(computed("div { & .c { width: 24px } }", "c", "width") == "24px");
 
+    // Unclosed blocks nest without bound. Past the depth limit a nested block is
+    // skipped whole, so 3,000 of them load and the rule before them still applies.
+    {
+        std::string css = ".p { width: 40px } ";
+        for (int i = 0; i < 3000; ++i) css += "a {";
+        TestPage page(TestPage::WithUrl{});
+        page.load("<!doctype html><style>" + css + "</style>" + std::string(body));
+        assert(page.js.eval("getComputedStyle(document.getElementById('p')).width").to_string() == "40px");
+    }
+
     // Whitespace and comments before a custom property are not a nested block:
     // `--x: { a: b }` is a declaration of the rule, not a nested rule. The
     // layout parser's brace bug is a separate task and is not checked here.

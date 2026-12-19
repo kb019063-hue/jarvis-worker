@@ -2056,7 +2056,14 @@ void CssParser::parse_rule_body(Rule& rule) {
         if (nested_rule_follows()) {
             std::string prelude = read_prelude_before_brace_or_semicolon();
             // The prelude stops at the `{`, which is still to be read.
+            const std::size_t open = m_cursor;
             if (!match('{')) break;
+            if (m_nested_rule_depth >= kMaxNestedRuleDepth) {
+                // Too deep to resolve: its block is skipped as a whole.
+                const std::size_t close = matching_close_brace(m_css, open);
+                m_cursor = close == std::string_view::npos ? m_css.size() : close + 1;
+                continue;
+            }
             const std::string resolved = resolve_nested_selectors(prelude);
             Rule nested;
             if (!resolved.empty()) {
@@ -2069,7 +2076,9 @@ void CssParser::parse_rule_body(Rule& rule) {
             const size_t slot = m_nested_rules.size();
             const std::string saved_parent = m_parent_selector_text;
             m_parent_selector_text = nested.selectors.empty() ? std::string() : resolved;
+            ++m_nested_rule_depth;
             parse_rule_body(nested);
+            --m_nested_rule_depth;
             m_parent_selector_text = saved_parent;
             if (!nested.selectors.empty()) {
                 m_nested_rules.insert(m_nested_rules.begin() + static_cast<std::ptrdiff_t>(slot), std::move(nested));

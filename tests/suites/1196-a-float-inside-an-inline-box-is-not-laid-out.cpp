@@ -353,7 +353,15 @@ TEST(a_float_inside_an_inline_box_is_not_laid_out) {
                 const std::string got_text = js.eval(
                     "(function(){var w=document.getElementById('w" + n + "').getBoundingClientRect(),"
                     "s=['host '+w.width+' '+w.height],"
-                    "add=function(k,e,n){if(!e)return;var r=e.getBoundingClientRect(),v=[r.left-w.left,r.top-w.top];"
+                    // An inline box's content area stands half its leading
+                    // down the 20px line (CSS 2.1 §10.8.1, Phase 1253), so its
+                    // top is the face's: an 18px area (CI's monospace) is 1
+                    // down, this host's 19px one at the line's top. Take the
+                    // offset off, so the case still says where the line put
+                    // the box; an inline-block is not moved by the rule.
+                    "add=function(k,e,n){if(!e)return;var r=e.getBoundingClientRect(),"
+                    "off=getComputedStyle(e).display==='inline'?Math.floor((20-r.height)/2):0,"
+                    "v=[r.left-w.left,r.top-w.top-off];"
                     "if(n)v.push(r.width,r.height);s.push(k+' '+v.join(' '));};"
                     "add('a',document.getElementById('a" + n + "'));"
                     "add('b',document.getElementById('b" + n + "'));"

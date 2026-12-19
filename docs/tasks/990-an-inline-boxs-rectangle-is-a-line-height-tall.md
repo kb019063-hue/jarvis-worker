@@ -20,15 +20,23 @@ longer resizes it: `12px`, `30px` and `8px` lines all report `11px`, a padded
 or bordered inline reports its edges outside that area (`17px`), and a span
 holding a `12px` block reports `24px` in both engines.
 
-**Still open:** where the content area *stands* in the leading. Chromium puts
-it in the middle of the half-leading — a span in a `30px` line is at `y=21`,
-this engine leaves it at the line's top, `12`. Doing it is four lines; it is
-not done because the face is the host's and the place follows the face's
-ascent, so the landed suites that pin an inline's `y` (1156's `b.top - w.top`
-among them) read a different number on a host with another monospace — CI's
-content area is `18` where this sandbox's is `19` at `font: 16px/20px
-monospace` — and one that is not asserted is one that cannot regress. The row
-that does it makes those suites measure the face first, as 1175 now does.
+**Phase 1253**
+([phase](../phases/1253-an-inline-boxs-content-area-stands-in-its-half-leading.md),
+[finding](../findings/1253-the-content-area-stood-at-the-top-of-its-line.md))
+puts the content area where Chromium puts it: half of `line-height - content`
+below the top of its line, floored, so a span in a `30px` line stands `5` down,
+in a `20px` line at its top and in a `12px` line `4` above it — Chromium 158's
+three answers. `src/layout/LayoutTree.cpp`, two lines, and the four landed
+suites that pinned an inline's `y` now measure the face first (`1156`, `1175`,
+`1195`, `1196`), so CI's monospace — an `18px` content area in a `20px` line
+where this sandbox has `19` — moves them and they still pass.
+
+**Still open:** a line box shorter than its strut. `line-height: 8px` at
+`font: 16px` is `9.54px` tall here and `8px` in Chromium, because the line's
+height is taken from the strut's ascent and descent rather than from its
+`line-height`, so the span in it stands at `-5` where the browser has `-6`.
+That is the line box's own arithmetic (`finish_line`), not the rectangle's, and
+it is a row of its own.
 
 **Still open:** the rectangle of an inline on a line of two font sizes. With
 `<span style="font: 20px/24px monospace">A</span><span>one</span>`, the small

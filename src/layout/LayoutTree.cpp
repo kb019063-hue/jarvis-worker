@@ -1175,7 +1175,13 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
     if (doc) {
         bool in_cache = false;
         auto cached = doc->find_cached_image(resolved, in_cache);
-        if (in_cache) return cached;
+        if (in_cache) {
+            if (out_animation) {
+                bool animation_cached = false;
+                *out_animation = doc->find_cached_animation(resolved, animation_cached);
+            }
+            return cached;
+        }
         if (!doc->allow_external_image_fetch()) return nullptr;
     }
 
@@ -1184,16 +1190,18 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
     if (resp.success && !resp.body.empty()) {
         const uint8_t* body_data = reinterpret_cast<const uint8_t*>(resp.body.data());
         decoded = ImageDecoder::decode_bytes(body_data, resp.body.size(), resp.content_type);
-        if (out_animation) {
+        if (out_animation || doc) {
             // The animation of the URL's own bytes, cached beside the pixels:
             // two `<img>` of one URL share one AnimatedImage and animate in
             // phase, as one download does.
             bool animation_cached = false;
-            *out_animation = doc ? doc->find_cached_animation(resolved, animation_cached) : nullptr;
+            std::shared_ptr<AnimatedImage> cached_anim =
+                doc ? doc->find_cached_animation(resolved, animation_cached) : nullptr;
             if (!animation_cached) {
-                *out_animation = ImageDecoder::decode_animation(body_data, resp.body.size(), resp.content_type);
-                if (doc && *out_animation) doc->store_cached_animation(resolved, *out_animation);
+                cached_anim = ImageDecoder::decode_animation(body_data, resp.body.size(), resp.content_type);
+                if (doc && cached_anim) doc->store_cached_animation(resolved, cached_anim);
             }
+            if (out_animation) *out_animation = std::move(cached_anim);
         }
         // Whether these pixels may be read back by a script is decided here,
         // once, and carried on the element: a fetch that was not
@@ -1738,6 +1746,7 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
     float viewport_width,
     float viewport_height
 ) {
+    LayoutBox::clear_collapsed_bands();
     if (root_node) {
         if (root_node->is_element()) {
             static_cast<Element&>(*root_node).clear_layout_box();
@@ -2027,18 +2036,21 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // The fragment stands in the line box, which
                                 // is as tall as the line; the inline box's own
                                 // rectangle is its content area, the face's
-                                // ascent and descent centred in the leading
-                                // that line box gave it.
-                                // The fragment is as tall as the line box; the
-                                // inline box's own rectangle is its content
-                                // area, the face's ascent and descent, and is
-                                // not the line's (finding 1212). Where in the
-                                // leading it stands is left where the line put
-                                // it: Chromium centres it, and that is a row of
-                                // its own -- the face is the host's, and a
-                                // rectangle that moves with it moves the
-                                // rectangles landed suites pin.
-                                border_rect.height = inline_content_height(is);
+                                // ascent and descent, and is not the line's
+                                // (finding 1212).
+                                const float content = inline_content_height(is);
+                                // CSS 2.1 §10.8.1: half of the leading stands
+                                // above the content area, half below it, so a
+                                // box in a 30px line stands 5.5px down its line
+                                // and not at the line's top. Chromium 158 puts
+                                // it there and floors the edge: a span in a
+                                // 30px line at `font: 16px monospace` is at
+                                // y=5 within the line, `line-height: 8px` at
+                                // y=-6, and `line-height: 12px` at y=-4
+                                // (finding 1253).
+                                border_rect.y = std::floor(
+                                    border_rect.y + (line.rect.height - content) / 2.0f);
+                                border_rect.height = content;
                                 // The vertical edges stand outside every
                                 // fragment: an inline's top and bottom padding
                                 // and border paint on each line the box breaks

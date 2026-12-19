@@ -29,12 +29,17 @@ CSSStyleRule serializer: CRLF, CR and form feed become LF, and NULL becomes
 U+FFFD ([phase](../phases/1236-css-selector-newline-preprocessing.md),
 [finding](../findings/1236-selector-input-skipped-css-syntax-preprocessing.md)).
 
-**Still open:** comments within attribute selectors and namespace resolution,
-including empty-prefix serialization. Attribute-name case is not a known
-divergence: Phase 1047 measured that the engine preserves it, as CSSOM does.
-The value pass is deliberately not a complete selector serializer. The
-references disagree on unquoted values and on the tested `s` flag; investigate
-these separately before changing the chosen Chromium/CSSOM behavior.
+Phase 1252 handles CSS comments in selector parsing and CSSOM serialization,
+including comments in attribute selectors and literal comment-looking text in
+quoted values ([phase](../phases/1252-css-comments-in-selector-input.md),
+[finding](../findings/1252-comments-in-selector-input-were-not-handled.md)).
+
+**Still open:** namespace resolution, including empty-prefix serialization.
+Attribute-name case is not a known divergence: Phase 1047 measured that the
+engine preserves it, as CSSOM does. The value pass is deliberately not a
+complete selector serializer. The references disagree on unquoted values and
+on the tested `s` flag; investigate these separately before changing the
+chosen Chromium/CSSOM behavior.
 
 ## Files
 

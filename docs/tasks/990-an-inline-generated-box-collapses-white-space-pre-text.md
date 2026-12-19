@@ -1,6 +1,6 @@
 # An inline generated box collapses the text that `white-space: pre` keeps
 
-**Still open:** an inline `::before` or `::after` box — one whose computed
+**What was wrong:** an inline `::before` or `::after` box — one whose computed
 `display` is `inline`, which is what a generated box is when the page says
 nothing — lays its text out as if `white-space` were `normal`. In a block
 300px wide with `font: 10px/12px monospace`, `<div id=t1>one</div>` with
@@ -16,6 +16,27 @@ node of an element is not treated so: `build_boxes` asks
 keeps the spaces, the newlines or both. Phase 990 gave the block-level
 generated box that text-node path; the inline box was left as Phase 215
 wrote it, being outside the task.
+
+**An inline generated box keeps the text that `white-space: pre` keeps**
+since Phase 1217 ([phase](../phases/1217-a-generated-runs-white-space-is-kept.md),
+[finding](../findings/1217-a-generated-runs-text-was-always-collapsed.md)):
+the inline branch takes the same three cases a text node and the
+block-level generated box go by — `pre` and `pre-wrap` keep spaces and
+newlines, `pre-line` keeps the newlines and collapses the spaces, anything
+else collapses both. The row's three heights read 24 again (12 on `main`
+`8e5b25a1`), `content: "a\A b\A c"` is 36, and the doubled spaces of
+`content: "a  b"` are kept sideways. `tests/suites/1217-…` holds 13 cases;
+the trial of the phase says `mended 6, LOST 0` on a page whose controls are
+a `white-space: pre` text node and Phase 990's block-level box.
+
+**Still open:** nothing of this row's question. The generated-box
+neighbours are their own rows: the run takes no padding or border (row
+120), its text is not joined to the text after it when a line breaks (row
+121), and its used size is not answered for `counter()`, `counters()`,
+`open-quote` or `var()` content (row 131). The row is not struck through in
+the table: `AGENTS.md` is 17 bytes over its budget on `main`, so nothing
+adds to it, and the strike waits for room, or for the person to raise the
+budget (as row 166's is kept).
 
 ## Files
 

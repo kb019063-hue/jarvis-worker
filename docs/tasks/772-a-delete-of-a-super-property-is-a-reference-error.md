@@ -26,3 +26,8 @@ ECMA-262 §13.5.1.1 (`UnaryExpression : delete UnaryExpression`), §13.3.7 (a Su
 ## Note
 
 **Four failures with four messages were one rule.** Read one at a time they were "no exception was thrown", "got a TypeError", "got a Test262Error"; read as the directory they were §13.5.1.1 step 2. The `Test262Error` was the one that named the order: the engine had already converted the computed key.
+
+## Struck in Phase 1225
+
+`make verify-done-rows` asks this row's question of the engine — `THROW ReferenceError` — and that is
+Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1225-rows-done-again.md), [finding](../findings/1225-rows-done-again.md)).

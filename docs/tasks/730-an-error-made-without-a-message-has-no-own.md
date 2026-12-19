@@ -23,3 +23,8 @@ ECMA-262 §19.5.1.1, §19.5.6.1.1, §20.5.7.1, §10.1.14 `OrdinaryDefineOwnPrope
 ## Note
 
 **"If message is not undefined" is a branch, not a value.** Passing `""` for a missing argument produces the same string and a different object. The tell is `hasOwnProperty`, and the damage is a prototype value the script set and the constructor overwrote.
+
+## Struck in Phase 1225
+
+`make verify-done-rows` asks this row's question of the engine — `false true []` — `new Error()` has no own `message`, `new Error('x')` has one — and that is
+Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1225-rows-done-again.md), [finding](../findings/1225-rows-done-again.md)).

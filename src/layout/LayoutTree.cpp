@@ -272,13 +272,16 @@ bool starts_with_data_scheme(std::string_view s) {
 // already lays such a child out atomically and `establishes_ifc()` already
 // treats it as inline content; only this predicate disagreed.
 //
-// The guard names `inline-block` rather than deferring to
-// `ComputedStyle::is_block_level()`, because that predicate also leaves out
-// `table-caption`/`table-column`/`table-column-group`, which §17.4 does define
-// as block-level; sweeping them in would change how a caption interrupts a
-// line, which is not this phase's subject.
+// The guard names the atomic inline-level displays (`is_atomic_inline`)
+// rather than deferring to `ComputedStyle::is_block_level()`, because that
+// predicate also leaves out `table-caption`/`table-column`/`table-column-group`,
+// which §17.4 does define as block-level; sweeping them in would change how a
+// caption interrupts a line, which is not this phase's subject. `inline flex`
+// and `inline grid` (CSS Display 3 §2.1) are atomic inline-level the same way
+// `inline-block` is: their box type is `FlexNode`/`GridNode`, but the line
+// holds them beside the text rather than breaking around them.
 bool is_block_level_box(const LayoutBox& box) {
-    if (box.style && box.style->is_inline_block()) return false;
+    if (box.style && box.style->is_atomic_inline()) return false;
     // Replaced elements keep their specialized box type, but `display:block`
     // still makes them block-level for mixed inline/block child normalization.
     if (box.box_type == BoxType::ImageNode)
@@ -1501,8 +1504,26 @@ void LayoutTree::build_boxes(
                     // host's line, and the painter tiles its picture behind
                     // the run's fragments. Either way its style carries the
                     // images.
+                    // The run's text is laid out as a text node of an
+                    // element is: `white-space: pre` and `pre-wrap` keep the
+                    // spaces and the newlines, `pre-line` keeps the newlines,
+                    // anything else collapses (finding 1217). The block-level
+                    // box below is the pattern — Phase 990 gave it these
+                    // three cases and left this branch sending every
+                    // generated inline's text through `collapse_whitespace`,
+                    // whatever its `white-space` says.
+                    std::string text;
+                    if (pseudo.preserves_spaces()) {
+                        text = normalize_preserved_newlines(final_content);
+                    } else if (pseudo.preserves_newlines() &&
+                               (final_content.find('\n') != std::string::npos ||
+                                final_content.find('\r') != std::string::npos)) {
+                        text = collapse_spaces_preserve_newlines(final_content);
+                    } else {
+                        text = collapse_whitespace(final_content);
+                    }
                     SharedComputedStyle run_style = own_style(pseudo);
-                    return LayoutBox::create_text(nullptr, collapse_whitespace(final_content),
+                    return LayoutBox::create_text(nullptr, std::move(text),
                                                   std::move(run_style));
                 }
                 if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;

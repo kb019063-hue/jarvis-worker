@@ -534,8 +534,7 @@ bool create_array_data_property(JsValue object, size_t index, const JsValue& val
     if (is_new_place) {
         const size_t previous = cell->array_elements.size();
         cell->array_elements.resize(index + 1, JsValue::make_undefined());
-        if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-        for (size_t i = previous; i < index; ++i) cell->array_holes->set(i);
+        for (size_t i = previous; i < index; ++i) cell->set_array_hole_bit(i);
     }
     cell->array_elements[index] = value;
     object.clear_array_hole(index);

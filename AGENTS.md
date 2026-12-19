@@ -745,12 +745,6 @@ was when the last watch ended.
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
-| ~~**Date.prototype[Symbol.toPrimitive] exists since Phase 518**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-prototype-symbol-toprimitive-exists-since-phase-518.md)) | | | |
-| | | | |
-| ~~**Date parsing rejects the forbidden expanded year -000000 since Phase 551**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-parsing-rejects-the-forbidden-expanded-year-000000.md)) | | | |
-| | | | |
-| ~~**Date display years use their own minimum-four-digit format since Phase 561**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-display-years-use-their-own-minimum-four-digit-format.md)) | | | |
-| | | | |
 | **Date's GMT and UTC names denote the same function since Phase 566** ([task](docs/tasks/dates-gmt-and-utc-names-denote-the-same-function-since.md)) | | | |
 | | | | |
 | ~~**The legacy Date year setter exists since Phase 576**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-legacy-date-year-setter-exists-since-phase-576.md)) | | | |
@@ -820,7 +814,7 @@ was when the last watch ended.
 | | | | |
 | **A removed frame's HTML canvas still records paths** ([task](docs/tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md)) | | | |
 | | | | |
-| **A block canvas is placed beside its predecessor** ([task](docs/tasks/1117-a-block-canvas-is-placed-beside-its-predecessor.md)) | | | |
+| ~~**A block canvas is placed beside its predecessor**~~ **Done in Phase 1006; verified in 1233** ([task](docs/tasks/1117-a-block-canvas-is-placed-beside-its-predecessor.md)) ([phase](docs/phases/1233-block-canvas-already-stacks.md), [finding](docs/findings/1233-block-canvas-was-already-blockified.md)) | | | |
 | | | | |
 | ~~**An `init…Event` that throws has already changed the event: `initMessageEvent` sets six fields before it converts `ports`, so a page that catches the browser's `TypeError` keeps a different event; the same order is unchecked in `initUIEvent` and `initMouseEvent`, which also take no arguments at all**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/1061-an-init-event-converts-its-arguments-before-it-touches-the-event.md)) | | | |
 | | | | |
@@ -830,7 +824,7 @@ was when the last watch ended.
 | | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
 | | | | |
-| **The used size of an image is read back for an inline picture, and an auto margin of an image reads back as its length; still open: the auto margins of a flex-item or absolutely positioned picture (a flex item with auto margins is also laid out at `x=0` where the browser centres it), and the auto margins of a block `div`** ([task](docs/tasks/1026-an-image-given-one-dimension-does-not-take-the-other-from-its-picture.md), [phase](docs/phases/1227-an-image-given-one-dimension-takes-the-other-from-its-picture.md)) | | | |
+| **The used size of an image is read back for an inline picture, and an auto margin of an image reads back as its length; still open: the auto margins of a flex-item or absolutely positioned picture (a flex item with auto margins is also laid out at `x=0` where the browser centres it), and the auto margins of a block `div`** ([task](docs/tasks/the-used-size-of-an-image-is-read-back-for-an-inline.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
@@ -969,6 +963,7 @@ was when the last watch ended.
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
+| | | | |
 | **A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range** ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |
 | | | | |
 | | | | |

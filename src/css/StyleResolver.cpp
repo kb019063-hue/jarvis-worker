@@ -7360,6 +7360,16 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
             apply_declaration(style, m.decl->property, m.decl->value);
         }
     }
+    // CSS Transforms 1 §3: a transform other than `none` paints the box
+    // transformed. `resolve_style` turns the declared `transform` into
+    // `transform_matrix` once an element's cascade is over; a pseudo-element's
+    // cascade ends here, and until it did the same here the painter found the
+    // identity matrix on every generated box, so the box was painted where it
+    // would stand without a transform and a block-level one painted no picture
+    // (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
+    if (style.has_transform && !style.transform_str.empty()) {
+        style.transform_matrix = parse_transform_matrix(style.transform_str);
+    }
     return style;
 }
 

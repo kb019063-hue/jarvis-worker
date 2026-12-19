@@ -1732,6 +1732,7 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
     float viewport_width,
     float viewport_height
 ) {
+    LayoutBox::clear_collapsed_bands();
     if (root_node) {
         if (root_node->is_element()) {
             static_cast<Element&>(*root_node).clear_layout_box();

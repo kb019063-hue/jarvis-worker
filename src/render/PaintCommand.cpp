@@ -1083,7 +1083,39 @@ if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left
         cmd.edge_colors = box->border_paint_override.colors;
         cmd.styles = box->border_paint_override.styles;
     }
+    // A collapsed table's edges paint as bands in the table's chrome; the
+    // box keeps its resolved command (tests/test_suite.cpp's table
+    // completeness reads its edge colors) but with every style None, so it
+    // draws no pixels over the straddled band rectangles.
+    if (box->collapsed_border_owned) {
+        cmd.styles = EdgeStyles(BorderStyle::None, BorderStyle::None,
+                                BorderStyle::None, BorderStyle::None);
+    }
     list.add(cmd);
+}
+
+// Collapsed-table container bands (Phase 1210): the resolved row, row-group,
+// column, column-group and table edges as explicit rectangles, already in
+// paint order (lowest origin first). They paint with the table's own chrome,
+// before any child, so a cell's per-segment resolution covers the segments it
+// owns and the corners fall to whichever band has the higher origin.
+const auto collapsed_bands = LayoutBox::collapsed_bands_of(box.get());
+if (!skip_cell_chrome && collapsed_bands && !collapsed_bands->empty()) {
+    for (const auto& band : *collapsed_bands) {
+        DrawBorderCommand band_cmd;
+        band_cmd.rect = band.rect;
+        band_cmd.color = band.color;
+        if (band.vertical) {
+            band_cmd.width = EdgeSizes(0.0f, 0.0f, 0.0f, band.width);
+            band_cmd.styles = EdgeStyles(BorderStyle::None, BorderStyle::None,
+                                         BorderStyle::None, band.style);
+        } else {
+            band_cmd.width = EdgeSizes(band.width, 0.0f, 0.0f, 0.0f);
+            band_cmd.styles = EdgeStyles(band.style, BorderStyle::None,
+                                         BorderStyle::None, BorderStyle::None);
+        }
+        list.add(band_cmd);
+    }
 }
 
 // A closed native select paints its disclosure chevron as part of the control,

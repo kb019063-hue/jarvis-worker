@@ -4699,6 +4699,37 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
     }
 }
 
+namespace {
+std::unordered_map<const LayoutBox*,
+                   std::shared_ptr<std::vector<LayoutBox::CollapsedBand>>>&
+band_registry() {
+    static std::unordered_map<
+        const LayoutBox*, std::shared_ptr<std::vector<LayoutBox::CollapsedBand>>>
+        registry;
+    return registry;
+}
+}  // namespace
+
+std::shared_ptr<std::vector<LayoutBox::CollapsedBand>>
+LayoutBox::collapsed_bands_of(const LayoutBox* box) {
+    auto& registry = band_registry();
+    auto it = registry.find(box);
+    return it == registry.end() ? nullptr : it->second;
+}
+
+void LayoutBox::set_collapsed_bands(const LayoutBox* box,
+                                    std::vector<CollapsedBand> bands) {
+    auto& registry = band_registry();
+    if (bands.empty()) {
+        registry.erase(box);
+        return;
+    }
+    registry[box] =
+        std::make_shared<std::vector<CollapsedBand>>(std::move(bands));
+}
+
+void LayoutBox::clear_collapsed_bands() { band_registry().clear(); }
+
 void LayoutBox::shift_position(float dx, float dy) {
     if (dx == 0.0f && dy == 0.0f) return;
     if (stack_is_exhausted()) return;
@@ -4710,6 +4741,15 @@ void LayoutBox::shift_position(float dx, float dy) {
         for (auto& frag : line.fragments) {
             frag.rect.x += dx;
             frag.rect.y += dy;
+        }
+    }
+    // Collapsed-table border bands carry absolute rectangles laid out against
+    // the table's content origin; when the parent re-places the table the
+    // bands must travel with it or they stay at the pre-placement origin.
+    if (auto bands = collapsed_bands_of(this)) {
+        for (auto& band : *bands) {
+            band.rect.x += dx;
+            band.rect.y += dy;
         }
     }
     for (auto& child : children) {

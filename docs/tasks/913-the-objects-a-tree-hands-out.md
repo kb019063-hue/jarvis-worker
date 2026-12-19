@@ -4,7 +4,18 @@
 
 A probe found jsdom 31.0.0 and Chromium 158.0.0 agreeing on 25 of 27 questions and 20 of 21 harder ones; the disagreements are two shapes the lane excludes (the identity of a `getElementsByTagName` result, the source text of a native method). The run is **4,412 answers graded, 0 excluded, 0 disagreements**: the second lane in a row with nothing to fix, and the ledger is empty on purpose — a floor that keeps `classList`, the attribute map, `dataset` and a collection's liveness at the answers two other implementations give.
 
-**Still open:** nothing in the engine. The lane's own gaps are `toggleAttribute`, `HTMLCollection`'s iteration protocol, `CSSStyleDeclaration` as a collection (asked by 814 and 853 from their side), and `FormData`/`FileList`/`DOMRectList`.
+**Measured further in Phase 1241** ([phase](../phases/1241-collections-toggle-attribute.md),
+[finding](../findings/1241-toggle-attribute-agrees.md)): ten read questions and four validation-error
+questions now ask `toggleAttribute` on fresh detached elements after each seeded programme. The
+return value and attribute value, forced and unforced calls, force/name conversion, HTML and SVG
+attribute-name case, and previously held `attributes`, `dataset` and `classList` objects agree in
+all three implementations. The original 4,412 answers are preserved; the expanded lane grades
+**7,212 answers, 0 excluded, 0 disagreements**. A second mutation control forces one toggle to be a
+no-op on the engine's page only: all 200 changed answers are reported. No engine fix was needed.
+
+**Still open:** nothing found in the engine by these measurements. The lane's own gaps remain
+`HTMLCollection`'s iteration protocol, `CSSStyleDeclaration` as a collection (asked by 814 and 853
+from their side), and `FormData`/`FileList`/`DOMRectList`. The task stays open for those gaps.
 
 ## Files
 
@@ -16,4 +27,4 @@ DOM §7.1 (`DOMTokenList`), §4.9 (`NamedNodeMap` and `Attr`), §7.3 (`DOMString
 
 ## Note
 
-`make diff-collections` is the lane against its (empty) ledger; `python3 tools/computed/diff_collections.py --verbose` prints every graded answer with the question that produced it. The corpus is 200 cases at seed 1, every question owns a host of its own so order never carries meaning, and `grading.vacuous()` fails the run on a question that is the same exception in all three implementations.
+`make diff-collections` is the lane against its (empty) ledger; `python3 tools/computed/diff_collections.py --verbose` prints every graded answer with the question that produced it. The corpus is 200 cases at seed 1, with fourteen fixed `toggleAttribute` follow-ups per case on fresh detached elements after the seeded questions. `grading.vacuous()` fails the run on a non-error question that throws in all three implementations. `--self-test` checks that the original seeded programmes, fixtures and mutation scopes stay unchanged; `--mutation` runs both the original token and the new toggle controls.

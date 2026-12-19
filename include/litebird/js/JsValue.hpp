@@ -709,10 +709,11 @@ private:
     SetFailure m_set_failure = SetFailure::None;
 };
 
-// The deque is the array's backing store. Charge growth at powers of two:
-// at least half of every nonempty store is counted, while a long push loop
-// acquires the heap lock only logarithmically often. Shrinking never subtracts
-// allocation traffic. Requests are served only at safe points.
+// The deque is the array's backing store. Charge places and estimated block-map
+// pointers at powers of two: at least half of every nonempty store is counted,
+// while a long push loop acquires the heap lock only logarithmically often.
+// Shrinking never subtracts allocation traffic. Requests are served only at
+// safe points; auxiliary array storage such as hole bitmaps uses the same owner.
 class ArrayElements : public std::deque<JsValue> {
     using Base = std::deque<JsValue>;
     Heap* m_heap;

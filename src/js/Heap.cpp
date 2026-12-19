@@ -10,6 +10,33 @@ namespace litebird {
 namespace {
 Heap::EnvironmentTracer g_environment_tracer;
 
+size_t estimated_live_array_storage(const JsObject& object) {
+    const size_t places = object.array_elements.size();
+    const size_t block_places = std::max<size_t>(1, 512 / sizeof(JsValue));
+    const size_t blocks = places / block_places + (places % block_places != 0);
+    size_t bytes = places > std::numeric_limits<size_t>::max() / sizeof(JsValue)
+        ? std::numeric_limits<size_t>::max() : places * sizeof(JsValue);
+    const size_t block_bytes = blocks > std::numeric_limits<size_t>::max() / sizeof(void*)
+        ? std::numeric_limits<size_t>::max() : blocks * sizeof(void*);
+    if (bytes > std::numeric_limits<size_t>::max() - block_bytes)
+        bytes = std::numeric_limits<size_t>::max();
+    else
+        bytes += block_bytes;
+    if (object.array_holes) {
+        const size_t words = object.array_holes->bits.size();
+        const size_t bitmap_bytes = words > std::numeric_limits<size_t>::max() / sizeof(uint64_t)
+            ? std::numeric_limits<size_t>::max() : words * sizeof(uint64_t);
+        const size_t overhead = sizeof(JsObject::Holes);
+        const size_t hole_bytes = bitmap_bytes > std::numeric_limits<size_t>::max() - overhead
+            ? std::numeric_limits<size_t>::max() : bitmap_bytes + overhead;
+        if (bytes > std::numeric_limits<size_t>::max() - hole_bytes)
+            bytes = std::numeric_limits<size_t>::max();
+        else
+            bytes += hole_bytes;
+    }
+    return bytes;
+}
+
 thread_local uint32_t t_agent = 0;
 std::atomic<uint32_t> g_next_agent{1};
 // Collections are numbered across all heaps, so a scope visited by one heap
@@ -813,11 +840,12 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
                     // Array-marked cells are counted too, at a smaller
                     // empirical weight than cells that can trace a realm.
                     const size_t weight = object->is_array ? kAutoGcArrayCellWeightBytes : kAutoGcCellWeightBytes;
+                    const size_t storage = estimated_live_array_storage(*object);
                     const size_t room = std::numeric_limits<size_t>::max() - weighted_live_bytes;
-                    if (weight > room || object->array_elements.size() > (room - weight) / sizeof(JsValue))
+                    if (weight > room || storage > room - weight)
                         weighted_live_bytes = std::numeric_limits<size_t>::max();
                     else
-                        weighted_live_bytes += weight + object->array_elements.size() * sizeof(JsValue);
+                        weighted_live_bytes += weight + storage;
                 }
             } else {
                 *link = cell->next_cell;

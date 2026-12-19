@@ -3105,9 +3105,42 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         case ValueKind::Integer: {
             std::size_t at = 0;
             double number = 0;
-            if (!parse_css_number(lower, at, number) || at != lower.size() || number != std::floor(number)) return false;
-            out = format_number(number);
-            return true;
+            if (parse_css_number(lower, at, number) && at == lower.size() && number == std::floor(number)) {
+                out = format_number(number);
+                return true;
+            }
+            // A math function is an `<integer>` too (CSS Values 4 §10.1), and a
+            // static one is written back folded inside `calc(...)` where the
+            // browser writes it: `calc(1 + 2)` reads `calc(3)`, `max(1, 2)`
+            // reads `calc(2)`, and a fraction keeps its text (`calc(1.5)`).
+            // One that makes a length is no integer and is refused
+            // (`calc(1px)`, `calc(1 + 2%)`), and so is a bad calculation
+            // (`calc( 1+2 )`, `calc()`). A calculation waiting on a `var()` or
+            // an `env()` is kept as it was written, as Chromium 158 keeps it —
+            // it is invalid at computed-value time and the property then takes
+            // its initial value.
+            if (!litebird::grid_calc_family(lower).empty()) {
+                const std::string math = ascii_lower(value);
+                litebird::CalcTriple triple;
+                if (litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) {
+                    // A `+` or a `-` with no space on each side is no operator
+                    // (CSS Values 4 §10.1), so `calc( 1+2 )` is refused — the
+                    // parser here is willing where the browser is not.
+                    if (triple.dimension || !litebird::calc_detail::operator_spacing_ok(math)) return false;
+                    out = "calc(" + litebird::calc_num_text(triple.number) + ")";
+                    return true;
+                }
+                // A calculation waiting on a `var()` or an `env()` is kept as
+                // it was written, as Chromium 158 keeps it: it is invalid at
+                // computed-value time, and the property then takes its initial
+                // value. Anything else that will not resolve is no integer.
+                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
+                    out = value;
+                    return true;
+                }
+                return false;
+            }
+            return false;
         }
     }
     return false;
@@ -12664,6 +12697,30 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             out = blockified_display(out);
         }
         return out;
+    }
+    // An `<integer>` property's math function computes to the integer it
+    // makes, rounded half up and then clamped to the range the property allows
+    // (CSS Values 4 §10.1; Chromium 158 rounds `calc(2.5)` to 3 and
+    // `calc(-0.5)` to 0, reads `z-index: calc(2147483648)` as 2147483647, and
+    // gives `column-count` at least one column). The declared text still
+    // carries the `calc()`, which is what `element.style` answers.
+    if (computed.find("calc(") != std::string::npos) {
+        const auto rule = property_rules().find(name);
+        if (rule != property_rules().end() && rule->second.kind == ValueKind::Integer) {
+            // An `env()` this engine has no answer for leaves the calculation
+            // unresolved, and an unresolved calculation is invalid at
+            // computed-value time: Chromium 158 answers the initial value
+            // (`z-index` `auto`, `order` `0`) where the declaration keeps its
+            // text. An integer property is not inherited, so the initial value
+            // is the whole rule.
+            if (ascii_lower(computed).find("env(") != std::string::npos) return initial_value(name);
+            double number = 0;
+            if (litebird::calc_integer_round(ascii_lower(computed), number)) {
+                if (name == "z-index") number = std::min(std::max(number, -2147483648.0), 2147483647.0);
+                if (name == "column-count") number = std::max(number, 1.0);
+                computed = litebird::calc_num_text(number);
+            }
+        }
     }
     return computed;
 }

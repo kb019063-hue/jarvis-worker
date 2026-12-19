@@ -5017,9 +5017,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val == "auto") {
             style.column_count = 0;
         } else {
+            // A math function is a count too, and a count is at least one
+            // column: Chromium 158 reads `column-count: calc(0)` as one column
+            // and `calc(1.5)` as two.
+            double number = 0;
             char* end = nullptr;
             const long n = std::strtol(val.c_str(), &end, 10);
-            if (end && *end == '\0' && n > 0) style.column_count = static_cast<int>(n);
+            if (litebird::calc_integer_round(val, number)) {
+                style.column_count = static_cast<int>(std::max(number, 1.0));
+            } else if (end && *end == '\0' && n > 0) {
+                style.column_count = static_cast<int>(n);
+            }
         }
     } else if (prop == "columns") {
         // CSS Multi-column 1 §7: `<count> || <width>`, in either order, either
@@ -5498,10 +5506,21 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (side == "bottom") inset(style.bottom, style.inset_percent.bottom, style.has_bottom, style.calc_parts.inset.bottom);
         else inset(style.left, style.inset_percent.left, style.has_left, style.calc_parts.inset.left);
     } else if (prop == "z-index") {
-        try {
-            style.z_index = std::stoi(val);
+        // CSS Values 4 §10.1: a math function stands where an `<integer>` may,
+        // so `z-index: calc(1.5)` is a stack at 2 and `calc(2147483648)` is the
+        // ceiling an `int` holds — Chromium 158 rounds half up and clamps. A
+        // value that does not resolve (a `var()` still to substitute) leaves
+        // the declaration as the integer parser found it: nothing.
+        double number = 0;
+        if (litebird::calc_integer_round(val, number)) {
+            style.z_index = static_cast<int>(std::min(std::max(number, -2147483648.0), 2147483647.0));
             style.has_z_index = true;
-        } catch (...) {}
+        } else {
+            try {
+                style.z_index = std::stoi(val);
+                style.has_z_index = true;
+            } catch (...) {}
+        }
     } else if (prop == "margin") {
         std::stringstream mss(val);
         std::vector<std::string> tokens;

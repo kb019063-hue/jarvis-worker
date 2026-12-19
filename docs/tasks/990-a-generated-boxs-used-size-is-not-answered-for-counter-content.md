@@ -1,17 +1,25 @@
 # A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text
 
+**Partly done in Phase 1247** ([phase](../phases/1247-generated-pre-line-height.md),
+[finding](../findings/1247-generated-pre-line-height.md)): the reader now
+counts preserved segment breaks when it estimates the used height of supported
+text content with `white-space: pre-line`, including empty and final lines.
+Other whitespace modes and layout rectangles have independent limitations.
+
 **Answered since Phase 1249**
 ([phase](../phases/1249-a-generated-boxs-used-size-is-answered-for-counter-content-and-pre-line-text.md),
 [finding](../findings/1249-a-generated-boxs-used-size-was-not-answered-for-counter-content-or-pre-line-text.md)):
 a block-level `::before` of a 300px host in `font: 16px/12px monospace` whose
 `content` is `counter(c)`, `counters(c, ".")`, `open-quote`,
 `"a" counter(c) "b"` or `var(--x)` answers `300px` and `12px`, and `50px` and
-`12px` with `width: 50px`, as Chromium 158.0.0 does; and `content: "a\A b";
-white-space: pre-line` answers `24px`. The layout keeps the text it put in
-each of an element's two generated boxes, and the reader reads a list that
-holds a counter, a quote keyword or a `var()` from there, when every
+`12px` with `width: 50px`, as Chromium 158.0.0 does. The layout keeps the text
+it put in each of an element's two generated boxes, and the reader reads a
+list that holds a counter, a quote keyword or a `var()` from there, when every
 component of the list is a text component. The line count breaks at every
-preserved newline, and the newline that ends the text opens no line.
+preserved newline: `pre-line` as Phase 1247 left it, and `pre-wrap` and
+`break-spaces` beside it; and the newline that ends the text opens no line,
+which `pre` counted as one. Measured on 19 December 2026 on `main`
+`66cf073b`.
 
 How it was: `getComputedStyle(el, "::before").width` and `.height` answered
 `auto` for all five contents, where Chromium 158.0.8127.0 answers `300px` and

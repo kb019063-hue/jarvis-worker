@@ -11,7 +11,7 @@ agree.
 
     make diff-collections              # the lane, against the ledger
     make diff-collections-write        # write the ledger from a run
-    make diff-collections-mutation     # token and toggle controls, both must be named
+    make diff-collections-mutation     # token, toggle and iterator controls must be named
     python3 tools/computed/diff_collections.py --self-test
 
 The corpus is `tools/computed/collection_objects.py`; the grading, the ledger and the report
@@ -90,7 +90,10 @@ def main(argv: list[str] | None = None) -> int:
         if mutation(args, cases):
             return 1
         print("toggleAttribute control:", flush=True)
-        return mutation(args, toggle_mutations(cases))
+        if mutation(args, toggle_mutations(cases)):
+            return 1
+        print("HTMLCollection iterator control:", flush=True)
+        return mutation(args, iteration_mutations(cases))
     tally, raws = run(args, cases)
     # A question that throws in *all three* implementations measures nothing: it is
     # a question the corpus asked wrongly — a helper it does not have, a call that
@@ -132,8 +135,18 @@ def toggle_mutations(cases: list[dict]) -> list[dict]:
     }) for case in cases]
 
 
+def iteration_mutations(cases: list[dict]) -> list[dict]:
+    """Snapshot the collection before the append on the engine's page only."""
+    return [dict(case, perturb={
+        "field": "code",
+        "old": "var growing = list[Symbol.iterator]();",
+        "new": "var growing = Array.from(list)[Symbol.iterator]();",
+        "asks": [["col", "read:hc-append-before-next"]],
+    }) for case in cases]
+
+
 def mutation(args: argparse.Namespace, cases: list[dict]) -> int:
-    """Perturb a token or a toggle call on the page the engine alone reads.
+    """Perturb a token, toggle or iterator on the page the engine alone reads.
 
     The references read the page as written and the engine reads the page with
     one element carrying another list of the same group (a second value its
@@ -292,17 +305,19 @@ def self_test() -> int:
           and {key.split(":", 2)[2] for key in toggle_keys}
           <= {entry["text"] for entry in collection_objects.vocabulary()})
 
+    iteration_keys = {f"col:read:{name}" for name, _ in collection_objects.ITERATION_READS}
+    followup_keys = toggle_keys | iteration_keys
     # Golden digest of the original 200 cases at seed 1, on main 82135bd.
     # Remove only the appended follow-ups: all old HTML, code, questions and
     # mutation scopes must stay byte-for-byte the same, not just keep a count.
     legacy = []
     for case in collection_objects.make_cases(200, 1):
         old = dict(case)
-        old["asks"] = [[e, p] for e, p in case["asks"] if f"{e}:{p}" not in toggle_keys]
-        old["decl"] = {k: v for k, v in case["decl"].items() if k not in toggle_keys}
+        old["asks"] = [[e, p] for e, p in case["asks"] if f"{e}:{p}" not in followup_keys]
+        old["decl"] = {k: v for k, v in case["decl"].items() if k not in followup_keys}
         old["code"] = "\n".join(line for line in case["code"].splitlines()
                                   if not any(line.startswith(f"OUT('{key} | hits=")
-                                             for key in toggle_keys)) + "\n"
+                                             for key in followup_keys)) + "\n"
         legacy.append(old)
     digest = hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
     check(7, "the original 200 seeded programmes, fixtures and mutation scopes are unchanged",
@@ -326,7 +341,42 @@ def self_test() -> int:
     check(10, "a toggle read that throws everywhere is refused as vacuous",
           grading.vacuous([toggle_case], throwing, throwing, throwing)
           == ["toggle-control :: col:read:toggle-cycle"])
-    print(f"self-test: {10 - failures} of 10 controls passed")
+    check(11, "every page asks all isolated iteration questions once, and the vocabulary names them",
+          all(iteration_keys <= {f"{e}:{p}" for e, p in c["asks"]}
+              and len(c["asks"]) == len({tuple(ask) for ask in c["asks"]})
+              and all(c["code"].count(f"OUT('{key} | hits=") == 1 for key in iteration_keys)
+              for c in cases)
+          and {name for name, _ in collection_objects.ITERATION_READS}
+          <= {entry["text"] for entry in collection_objects.vocabulary()})
+    previous = []
+    for c in collection_objects.make_cases(200, 1):
+        old = dict(c)
+        old["asks"] = [[e, p] for e, p in c["asks"] if f"{e}:{p}" not in iteration_keys]
+        old["decl"] = {k: v for k, v in c["decl"].items() if k not in iteration_keys}
+        old["code"] = "\n".join(line for line in c["code"].splitlines()
+                                  if not any(line.startswith(f"OUT('{key} | hits=")
+                                             for key in iteration_keys)) + "\n"
+        previous.append(old)
+    digest = hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()
+    check(12, "the 200 seeded-plus-toggle cases from main 66cf073 are unchanged",
+          digest == "b0ef8bfdebcfc084b19e03beeacf64f19237fa38af9999f24c3d3838cf400896")
+    moved = iteration_mutations(cases)
+    check(13, "the iterator control snapshots one call and scopes only its answer",
+          all(c["code"].count(c["perturb"]["old"]) == 1
+              and c["perturb"]["asks"] == [["col", "read:hc-append-before-next"]]
+              for c in moved))
+    iter_case = {"name": "iterator-control", "asks": [["col", "read:hc-append-before-next"]]}
+    good_iter = {"iterator-control": answer({**canaries, "col:read:hc-append-before-next": "a,b,c,d"})}
+    bad_iter = {"iterator-control": answer({**canaries, "col:read:hc-append-before-next": "a,b,c"})}
+    tally = grading.grade([iter_case], bad_iter, good_iter, good_iter, grading.Tally(),
+                          collection_objects.CANARY)
+    check(14, "a snapshot iterator missing the appended child is reported",
+          tally.keys == ["iterator-control :: col:read:hc-append-before-next"])
+    throwing = {"iterator-control": answer({**canaries, "col:read:hc-append-before-next": "!TypeError"})}
+    check(15, "an iteration question throwing everywhere is refused as vacuous",
+          grading.vacuous([iter_case], throwing, throwing, throwing)
+          == ["iterator-control :: col:read:hc-append-before-next"])
+    print(f"self-test: {15 - failures} of 15 controls passed")
     if failures:
         print(f"FAIL: {failures} control(s) failed")
         return 1

@@ -734,6 +734,12 @@ enum class ValueKind {
     /// stands for both axes, neither may be negative, and the two are written
     /// back as one when their texts agree (Phase 996).
     RadiusPair,
+    /// `<number> | <length>`, neither negative (`tab-size`, CSS Text 3 §4.1):
+    /// a bare number keeps its text — `0` is `0` and not the `0px` a length
+    /// property writes — a length is canonicalised, and a negative one is
+    /// refused. A `calc()` is kept whatever it makes, and the computed value
+    /// floors it at zero (Phase 1248).
+    TabSize,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
 
@@ -1166,6 +1172,15 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["column-count"] = {ValueKind::Integer, {"auto"}};
         rules["z-index"] = {ValueKind::Integer, {"auto"}};
         rules["order"] = {ValueKind::Integer, {}};
+        // CSS Fragmentation 3 §4.4 and §4.5: `orphans` and `widows` are
+        // `<integer>` counts with a floor of one, and this engine had no
+        // grammar for either, so any text was a declaration — `orphans: red`,
+        // `orphans: 0` and `orphans: 1.5` all read back where Chromium 158
+        // refuses them (Phase 1248). A `calc()` is the exception: it is kept
+        // whatever it makes, and the computed value floors it at one.
+        rules["orphans"] = {ValueKind::Integer, {}};
+        rules["widows"] = {ValueKind::Integer, {}};
+        rules["tab-size"] = {ValueKind::TabSize, {}};
         rules["font-size"] = {ValueKind::FontSize, {"xx-small", "x-small", "small", "medium", "large", "x-large",
                                                     "xx-large", "xxx-large", "smaller", "larger"}};
         rules["line-height"] = {ValueKind::LineHeight, {"normal"}};
@@ -3102,10 +3117,65 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             }
             return false;
         }
+        case ValueKind::TabSize: {
+            // `<number> | <length>`, neither negative (CSS Text 3 §4.1). A
+            // bare number keeps its text — Chromium 158 reads `0` of `0` and
+            // `0px` of `0px` — and a length is canonicalised as every length
+            // property's is. A `calc()` is kept whatever it makes: one that
+            // makes a number is folded inside `calc(...)`, one that makes a
+            // length is folded as a length, and one that mixes the two
+            // (`calc(2 + 2px)`) is refused, as the browser refuses it.
+            std::size_t at = 0;
+            double number = 0;
+            if (parse_css_number(lower, at, number) && at == lower.size()) {
+                if (number < 0) return false;
+                out = format_number(number);
+                return true;
+            }
+            if (!litebird::grid_calc_family(lower).empty()) {
+                const std::string math = ascii_lower(value);
+                litebird::CalcTriple triple;
+                if (litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) {
+                    if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
+                    if (!triple.dimension) {
+                        out = "calc(" + litebird::calc_num_text(triple.number) + ")";
+                        return true;
+                    }
+                    std::string folded;
+                    if (litebird::canonicalize_calc_folded(math, folded)) {
+                        out = folded;
+                        return true;
+                    }
+                    return false;
+                }
+                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
+                    out = value;
+                    return true;
+                }
+                return false;
+            }
+            return normalize_length(value, out) && !is_negative_length(out);
+        }
         case ValueKind::Integer: {
             std::size_t at = 0;
             double number = 0;
-            if (parse_css_number(lower, at, number) && at == lower.size() && number == std::floor(number)) {
+            // A CSS `<integer>` is a token of digits with an optional sign, not
+            // a number that happens to have no fraction: `2.0`, `2.00` and
+            // `1e3` are `<number>` tokens and no integer, and Chromium 158
+            // refuses them where this engine read `2`, `2` and `1000`. `03` is
+            // an integer token and reads `3`.
+            std::size_t digits_from = (!lower.empty() && (lower[0] == '+' || lower[0] == '-')) ? 1 : 0;
+            bool integer_token = digits_from < lower.size();
+            for (std::size_t i = digits_from; i < lower.size() && integer_token; ++i) {
+                if (!std::isdigit(static_cast<unsigned char>(lower[i]))) integer_token = false;
+            }
+            if (integer_token && parse_css_number(lower, at, number) && at == lower.size() &&
+                number == std::floor(number)) {
+                // A count of lines must be at least one (CSS Fragmentation 3
+                // §4.4: "a value outside the range 1 to ... is invalid"), so
+                // `orphans: 0` is no declaration where `calc(0)` is one and
+                // computes `1` (Phase 1248).
+                if ((property == "orphans" || property == "widows") && number < 1.0) return false;
                 out = format_number(number);
                 return true;
             }
@@ -12724,7 +12794,29 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             if (litebird::calc_integer_round(ascii_lower(computed), number)) {
                 if (name == "z-index") number = std::min(std::max(number, -2147483648.0), 2147483647.0);
                 if (name == "column-count") number = std::max(number, 1.0);
+                // A count of lines floors at one (Phase 1248): Chromium 158
+                // keeps `orphans: calc(0)` and computes `1`.
+                if (name == "orphans" || name == "widows") number = std::max(number, 1.0);
                 computed = litebird::calc_num_text(number);
+            }
+        }
+    }
+    // A `tab-size` is a number or a length, and neither is negative: a
+    // calculation computes to what it makes, floored at zero, and a length it
+    // resolved keeps being a length. Chromium 158 reads `calc(2 + 2)` as `4`,
+    // `calc(-1)` as `0` and `calc(-1px)` as `0px` (Phase 1248).
+    {
+        const auto rule = property_rules().find(name);
+        if (rule != property_rules().end() && rule->second.kind == ValueKind::TabSize) {
+            litebird::CalcTriple triple;
+            if (computed.find("calc(") != std::string::npos &&
+                litebird::calc_detail::operator_spacing_ok(ascii_lower(computed)) &&
+                litebird::calc_eval_text(ascii_lower(computed), litebird::CalcContext{}, triple)) {
+                if (!triple.dimension) computed = litebird::calc_num_text(std::max(triple.number, 0.0));
+                else if (triple.px < 0.0 && triple.percent == 0.0) computed = "0px";
+            } else if (computed.size() > 1 && computed.front() == '-' &&
+                       std::isdigit(static_cast<unsigned char>(computed[1]))) {
+                computed = "0px";
             }
         }
     }

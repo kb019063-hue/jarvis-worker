@@ -653,3 +653,65 @@ generates the remapped font and measures the exact Chromium bytes. It exits 1
 for any lost matching byte (expected for the rejected candidate), and fails
 if the patch cannot apply or any ink exceeds its tile. These isolated cases are not a substitute for the
 strict full-RGBA H3 acceptance gate, which remains unmet.
+
+## Isolating glyph-mask compositing from rasterization
+
+On `8e5b25a19ab5871120e26182e2861acef69645ab`, a canvas control embeds the
+same DejaVu Sans bytes as the 180-mask matrix (SHA-256
+`abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322`).
+HeadlessChrome 131.0.6778.0 paints each of the 15 distinct H3-label letters in
+its own 48×48 tile at 13px, integer x and baseline, once per color pair.
+The browser loads the webfont before painting; CDP reports the companion span's
+custom DejaVuSans. Two independent captures were identical. The compositor
+oracle takes unhinted FreeType 2.13.2 coverage, the same mask calibrated
+against Chromium in the earlier 180-case matrix, and predicts the engine's
+opaque-destination source-over integer arithmetic, including the text path's
+rounded `text_alpha * coverage / 255`. A separate executable exercises the
+actual `BitmapRenderer` through single-pixel rectangles, with that same text
+alpha already folded in, for all 256 coverages and all four color pairs:
+**1,024/1,024 RGBA samples match the arithmetic model**. This validates the
+unclipped opaque-destination blend operation, not the complete text drawing
+or clipping path.
+
+| Text on background | glyphs with any difference | differing pixels | differing RGBA channels | max channel delta |
+|---|---:|---:|---:|---:|
+| opaque black on white | 0/15 | 0 | 0 | 0 |
+| opaque black on `#efefef` | 0/15 | 0 | 0 | 0 |
+| opaque `#d42953` on `#315fa2` | 0/15 | 0 | 0 | 0 |
+| 50% black on `#efefef` | 13/15 | 173 | 519 | 1 |
+
+Every pixel in every tile is compared as RGBA, including the background;
+all measured output was opaque. A one-level mismatch is still a failure:
+the strict comparator exits 1 for this four-pair matrix. The 50% control
+uses CSS `rgba(0,0,0,0.5)` in Chromium and 128 as the engine's 8-bit source
+alpha, not a claim that their internal stages must round identically. Both
+positive and negative one-level deltas occurred. The observations do not
+identify the exact Chromium rounding stage, and they do not establish a
+problem for the H3 opaque text or improve H3: the zero result there isolates
+only these embedded-font, integer-origin compositing controls. Shaping,
+selection, fractional positioning, rasterization, dialog chrome, clipping,
+non-opaque destinations and full-frame comparison remain separate. Production
+code and frozen references are unchanged; no renderer change is proposed.
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+F=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+make -j2 all
+python3 -m pip install --target build/python-deps freetype-py Pillow
+# Install the pinned Chromium 131 runtime using the earlier matrix recipe.
+g++ -std=c++20 -Iinclude "$H/glyph_blend_engine.cpp" \
+  $(find build -mindepth 2 -name '*.o' ! -name test_suite.o) -o build/glyph-blend-engine
+build/glyph-blend-engine > build/glyph-blend-engine.json
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/glyph_blend_reference.cjs" "$F" build/glyph-blend.png > build/glyph-blend-browser.json
+PYTHONPATH=build/python-deps python3 "$H/test_glyph_blend_compare.py"
+# Expected exit 1: any differing RGBA byte is a failure.
+PYTHONPATH=build/python-deps python3 "$H/glyph_blend_compare.py" "$F" build/glyph-blend.png \
+  --engine build/glyph-blend-engine.json --browser build/glyph-blend-browser.json
+```
+
+The controls verify exact synthetic output, a one-byte difference, alpha
+mismatch, wrong image dimensions, malformed engine samples and wrong browser
+metadata. The comparator checks the source font hash, browser version and
+companion span's custom face; companion-span font reporting does not directly
+prove canvas font resolution. Strict full-RGBA H3 equality remains unmet.

@@ -881,6 +881,27 @@ void JsObject::Holes::shift(size_t from, std::ptrdiff_t delta) {
     bits = std::move(moved);
 }
 
+void JsObject::account_array_hole_growth(size_t old_words) {
+    if (!array_holes) return;
+    const size_t old_estimate = std::bit_floor(old_words);
+    const size_t estimate = std::bit_floor(array_holes->bits.size());
+    if (estimate <= old_estimate) return;
+    const size_t added_words = estimate - old_estimate;
+    const size_t bytes = added_words > std::numeric_limits<size_t>::max() / sizeof(uint64_t)
+        ? std::numeric_limits<size_t>::max() : added_words * sizeof(uint64_t);
+    array_elements.account_aux_growth(bytes);
+}
+
+void JsObject::set_array_hole_bit(size_t index) {
+    if (!array_holes) {
+        array_holes = std::make_unique<Holes>();
+        array_elements.account_aux_growth(sizeof(Holes));
+    }
+    const size_t old_words = array_holes->bits.size();
+    array_holes->set(index);
+    account_array_hole_growth(old_words);
+}
+
 bool JsValue::is_array_hole(size_t index) const {
     if (!object_val || !object_val->is_array || !object_val->array_holes) return false;
     return object_val->array_holes->empty_slot(index);
@@ -891,16 +912,17 @@ bool JsValue::is_array_hole(size_t index) const {
 /// were inserted are elements, not holes.
 static void move_holes(JsObject* cell, size_t from, std::ptrdiff_t delta) {
     if (!cell || !cell->array_holes || delta == 0) return;
+    const size_t old_words = cell->array_holes->bits.size();
     cell->array_holes->shift(from, delta);
+    cell->account_array_hole_growth(old_words);
 }
 
 void JsValue::set_array_hole(size_t index) {
     JsObject* cell = object_val.get();
     if (!cell || !cell->is_array) return;
-    if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
     if (index >= cell->array_elements.size()) cell->array_elements.resize(index + 1, JsValue::make_undefined());
     cell->array_elements[index] = JsValue::make_undefined();
-    cell->array_holes->set(index);
+    cell->set_array_hole_bit(index);
 }
 
 void JsValue::clear_array_hole(size_t index) {
@@ -1629,11 +1651,10 @@ void JsValue::define_accessor(const std::string& name, const JsValue& getter, co
             if (index > elements.size() + (1u << 24)) {
                 js_throw_range_error("Array index too far past the end of the array");
             }
-            if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
             const size_t previous = elements.size();
             if (index >= previous) elements.resize(index + 1, JsValue::make_undefined());
             else elements[index] = JsValue::make_undefined();
-            for (size_t i = std::min(previous, index); i <= index; ++i) cell->array_holes->set(i);
+            for (size_t i = std::min(previous, index); i <= index; ++i) cell->set_array_hole_bit(i);
         }
     } else {
         map = loose_properties(true);
@@ -2808,14 +2829,12 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                     // between.
                     const size_t previous = obj->array_elements.size();
                     if (index > previous + kMaxDenseGap) {
-                        if (!obj->array_holes) obj->array_holes = std::make_unique<JsObject::Holes>();
                         for (size_t i = previous; i < previous + kMaxDenseGap && i < index; ++i) {
-                            obj->array_holes->set(i);
+                            obj->set_array_hole_bit(i);
                         }
                     } else {
                         obj->array_elements.resize(index + 1, JsValue::make_undefined());
-                        if (!obj->array_holes) obj->array_holes = std::make_unique<JsObject::Holes>();
-                        for (size_t i = previous; i < index; ++i) obj->array_holes->set(i);
+                        for (size_t i = previous; i < index; ++i) obj->set_array_hole_bit(i);
                     }
                 }
                 if (index < obj->array_elements.size()) {
@@ -2999,14 +3018,12 @@ bool JsValue::create_data_property(const std::string& name, JsValue val) {
         const size_t previous = cell->array_elements.size();
         if (index >= previous) {
             if (index > previous + kMaxDenseGap) {
-                if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-                for (size_t i = previous; i < previous + kMaxDenseGap && i < index; ++i) {
-                    cell->array_holes->set(i);
+                    for (size_t i = previous; i < previous + kMaxDenseGap && i < index; ++i) {
+                    cell->set_array_hole_bit(i);
                 }
             } else {
                 cell->array_elements.resize(index + 1, JsValue::make_undefined());
-                if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-                for (size_t i = previous; i < index; ++i) cell->array_holes->set(i);
+                    for (size_t i = previous; i < index; ++i) cell->set_array_hole_bit(i);
             }
         }
 

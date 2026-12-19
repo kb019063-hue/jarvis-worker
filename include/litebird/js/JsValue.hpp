@@ -718,11 +718,14 @@ class ArrayElements : public std::deque<JsValue> {
     Heap* m_heap;
     uint32_t m_agent;
     void report_growth(size_t before);
+    void report_aux_growth(size_t bytes);
     void note_growth(size_t before) {
         if (std::bit_floor(size()) > std::bit_floor(before)) report_growth(before);
     }
 public:
     explicit ArrayElements(Heap* heap = nullptr, uint32_t agent = 0) : m_heap(heap), m_agent(agent) {}
+    /// Account auxiliary storage owned by this array (for example its hole bitmap).
+    void account_aux_growth(size_t bytes) { report_aux_growth(bytes); }
     // A C++ copy is an independent temporary, not a heap-owned array. It may
     // outlive the originating heap, so it must not retain that heap's pointer.
     ArrayElements(const ArrayElements& other) : Base(other), m_heap(nullptr), m_agent(0) {}

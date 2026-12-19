@@ -27,10 +27,32 @@ std::atomic<uint64_t> g_epoch{0};
 
 void ArrayElements::report_growth(size_t before) {
     if (!m_heap) return;
-    const size_t places = std::bit_floor(size()) - std::bit_floor(before);
-    const size_t bytes = places > std::numeric_limits<size_t>::max() / sizeof(JsValue)
-        ? std::numeric_limits<size_t>::max() : places * sizeof(JsValue);
+    const size_t old_places = std::bit_floor(before);
+    const size_t places = std::bit_floor(size());
+    const size_t added_places = places - old_places;
+    size_t bytes = added_places > std::numeric_limits<size_t>::max() / sizeof(JsValue)
+        ? std::numeric_limits<size_t>::max() : added_places * sizeof(JsValue);
+
+    // std::deque does not expose its allocated blocks or map capacity. Include
+    // a conservative estimate of one map pointer per 512 bytes of elements;
+    // this follows the usual deque block scale without pretending to measure
+    // allocator-specific slack. Charge only at the same power-of-two growth
+    // points as the element estimate, keeping the hot push path logarithmic.
+    const size_t block_places = std::max<size_t>(1, 512 / sizeof(JsValue));
+    const size_t old_blocks = old_places / block_places + (old_places % block_places != 0);
+    const size_t blocks = places / block_places + (places % block_places != 0);
+    const size_t added_blocks = blocks - old_blocks;
+    const size_t map_bytes = added_blocks > std::numeric_limits<size_t>::max() / sizeof(void*)
+        ? std::numeric_limits<size_t>::max() : added_blocks * sizeof(void*);
+    if (bytes > std::numeric_limits<size_t>::max() - map_bytes)
+        bytes = std::numeric_limits<size_t>::max();
+    else
+        bytes += map_bytes;
     m_heap->account_array_growth(m_agent, bytes);
+}
+
+void ArrayElements::report_aux_growth(size_t bytes) {
+    if (m_heap && bytes) m_heap->account_array_growth(m_agent, bytes);
 }
 
 PropertyMap* JsObject::private_map(bool create) {

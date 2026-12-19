@@ -30,3 +30,8 @@ ECMA-262 §20.1.2.22, §20.1.2.23, §7.3.24 and its Note naming `EnumerableOwnPr
 ## Note
 
 **A key list is a snapshot; the answer is not.** Taking the keys and then reading them is a five-line loop that looks like the spec and is not: the spec re-asks about every key, because between the two the script has run.
+
+## Struck in Phase 1225
+
+`make verify-done-rows` asks this row's question of the engine — `[1] [["a",1]]` — a getter that deletes a later key takes that key out of the walk — and that is
+Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1225-rows-done-again.md), [finding](../findings/1225-rows-done-again.md)).

@@ -683,7 +683,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
         for (const auto& line : box->line_boxes) {
             for (const auto& frag : line.fragments) {
                 if (frag.is_space) continue;
-                if (frag.box && frag.box->style->is_inline_block()) {
+                if (frag.box && frag.box->style->is_atomic_inline()) {
                     collect_text_clip_runs(frag.box, out);
                     continue;
                 }
@@ -1161,7 +1161,7 @@ namespace {
 class LineDecorationRun {
 public:
     void visit(const InlineFragment& frag, DisplayList& list) {
-        const bool atomic = frag.box && frag.box->style->is_inline_block();
+        const bool atomic = frag.box && frag.box->style->is_atomic_inline();
         const bool decorated = !atomic && frag.style->is_visible() && frag.style->has_text_decoration();
         if (!decorated) {
             flush(list);
@@ -1231,6 +1231,26 @@ void emit_contents(const std::shared_ptr<LayoutBox>& box, DisplayList& list, Top
 
 // 3. Inline Formatting Context Lines (if this box established an IFC)
 if (!box->line_boxes.empty()) {
+    // Step 5 for a box with lines: the floats its inline boxes hold, in
+    // document order, before the lines of step 7. `paint_floats` stops at a
+    // box with lines, and the lines paint the fragments of the inline boxes
+    // and nothing else, so a float that is a child of an inline box was laid
+    // out (Phase 1196) and never painted: `<span>one<i style="float:left;
+    // width:20px;height:10px;background:red"></i>two</span>` shifted the
+    // words 20px to the right over a red rectangle that was not drawn. A
+    // float of the box itself is painted by `paint_floats` from its parent.
+    std::function<void(const std::shared_ptr<LayoutBox>&)> paint_inline_floats =
+        [&](const std::shared_ptr<LayoutBox>& parent) {
+            for (const auto& child : parent->children) {
+                if (!child || !child->style) continue;
+                if (paint_role(*child) == PaintRole::Float) {
+                    paint_atom(child, list, top);
+                } else if (child->box_type == BoxType::InlineNode) {
+                    paint_inline_floats(child);
+                }
+            }
+        };
+    paint_inline_floats(box);
     // Block decorations propagate to in-flow descendants even though
     // text-decoration is not inherited. This line-box owner and its in-flow
     // block ancestors share one ordered list, so collect it once rather than
@@ -1249,7 +1269,7 @@ if (!box->line_boxes.empty()) {
                                        origin_box->box_type == BoxType::TextNode ||
                                        origin_box->box_type == BoxType::ImageNode;
         const bool boundary = origin_style.is_floated() || origin_style.is_out_of_flow() ||
-                              origin_style.is_inline_block();
+                              origin_style.is_atomic_inline();
         if ((!is_inline_or_text || boundary) && origin_style.is_visible() &&
             origin_style.has_text_decoration()) {
             block_decorations.push_back(origin_box->style);
@@ -1648,7 +1668,7 @@ if (!box->line_boxes.empty()) {
                 }
                 continue;
             }
-            if (frag.box && frag.box->style->is_inline_block()) {
+            if (frag.box && frag.box->style->is_atomic_inline()) {
                 paint_atom(frag.box, list, top);
                 continue;
             }

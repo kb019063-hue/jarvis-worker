@@ -86,7 +86,12 @@ would stand without the transform. The others are the same rule read out:
 and
 `make -j2 suite SUITE=tests/suites/1106-a-generated-box-paints-its-background-picture.cpp`
 print `PASSED`. `make -j2 test` is 1093 suites with the cross-origin suite's
-114 checks, 0 failures.
+114 checks, 0 failures. `make -j2 asan-suite SUITE=tests/suites/1224-a-generated-box-that-has-a-transform-is-painted-where-the-transform-puts-it.cpp`,
+run alone after a push, ends with `one_suite: 1 suite(s) passed, each alone`
+and no sanitizer report. After this branch was made `main` landed 1184, 1209,
+1211, 1214, 1215 and 1217 (`ad44e32c`): the head merged into it builds, and
+`make -j2 test` on the merge is 1098 suites with the cross-origin suite's 114
+checks, 0 failures.
 
 ### Against the browser
 

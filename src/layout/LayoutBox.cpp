@@ -3389,6 +3389,70 @@ struct InlineItem {
     std::vector<Color> ancestor_backgrounds;
 };
 
+// Phase 1216: one item per code point, so a breaker that breaks between items
+// has the opportunities CSS Text gives inside a word. `glue_counts` keeps the
+// no-break characters (U+00A0, U+202F, U+2060, U+FEFF) joined to their
+// neighbours, which is what `word-break: break-all` does and what the
+// emergency break of `overflow-wrap: anywhere` does not.
+static void split_text_at_code_points(std::vector<InlineItem>& out, const InlineItem& item,
+                                      const ComputedStyle& para_style, bool glue_counts) {
+    const std::string& word = item.text;
+    const ComputedStyle& es = *item.style;
+    auto code_point_at = [&](std::size_t at, std::size_t& len) {
+        const unsigned char b0 = static_cast<unsigned char>(word[at]);
+        uint32_t cp = b0;
+        len = 1;
+        if (b0 >= 0x80u) {
+            if ((b0 & 0xe0u) == 0xc0u) { len = 2; cp = b0 & 0x1fu; }
+            else if ((b0 & 0xf0u) == 0xe0u) { len = 3; cp = b0 & 0x0fu; }
+            else if ((b0 & 0xf8u) == 0xf0u) { len = 4; cp = b0 & 0x07u; }
+            for (std::size_t k = 1; k < len && at + k < word.size(); ++k) {
+                cp = (cp << 6) | (static_cast<unsigned char>(word[at + k]) & 0x3fu);
+            }
+        }
+        return cp;
+    };
+    auto is_glue = [](uint32_t cp) {
+        return cp == 0x00a0u || cp == 0x202fu || cp == 0x2060u || cp == 0xfeffu;
+    };
+    // The same code point has the same room every time it comes round, and a
+    // long unbroken string repeats a few of them many times, so each distinct
+    // fragment is measured once for this item.
+    std::map<std::string, float> measured;
+    auto push_fragment = [&](std::size_t from, std::size_t to) {
+        InlineItem piece = item;
+        piece.text = word.substr(from, to - from);
+        piece.glue = false;
+        auto seen = measured.find(piece.text);
+        if (seen == measured.end()) {
+            seen = measured.emplace(piece.text,
+                                    measure_text_word_for_bidi(piece.text, piece.style,
+                                                               para_style, es.kerning_enabled(),
+                                                               piece.script_context))
+                       .first;
+        }
+        piece.width = seen->second;
+        piece.advance = 0.0f;
+        out.push_back(std::move(piece));
+    };
+    std::size_t fragment_start = 0;
+    std::size_t at = 0;
+    uint32_t previous = 0;
+    bool first = true;
+    while (at < word.size()) {
+        std::size_t len = 1;
+        const uint32_t cp = code_point_at(at, len);
+        if (!first && (!glue_counts || (!is_glue(previous) && !is_glue(cp)))) {
+            push_fragment(fragment_start, at);
+            fragment_start = at;
+        }
+        previous = cp;
+        first = false;
+        at += len;
+    }
+    push_fragment(fragment_start, word.size());
+}
+
 using InlineOverrideCache = std::unordered_map<
     const ComputedStyle*,
     std::unordered_map<const ComputedStyle*, SharedComputedStyle>>;
@@ -3920,6 +3984,39 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         }
     }
 
+    // 2a-bis. A soft wrap opportunity inside a word.
+    //
+    // CSS Text 3 §5.5 gives `word-break: break-all` a soft wrap opportunity
+    // between every typographic character unit, so a word longer than its line
+    // breaks between its characters instead of overflowing the box. The
+    // engine's breaker breaks between items and nothing else, so an item
+    // becomes one item per code point and the opportunities are there.
+    // `overflow-wrap: anywhere` gives the same opportunities but only as an
+    // emergency, where the line has none that will do, so those items are left
+    // whole here and split in the breaker where a word does not fit a line of
+    // its own (finding 1216).
+    //
+    // A character measured alone is not exactly its share of a shaped word --
+    // kerning and ligatures across the boundary are lost -- which is the same
+    // approximation `longest_word_width` makes for the min-content width of a
+    // word that may break inside itself.
+    {
+        std::vector<InlineItem> split;
+        for (auto& item : items) {
+            const bool eager =
+                item.type == InlineItem::Type::Text && !item.text.empty() &&
+                item.style != nullptr && item.source_box != nullptr && item.style->word_break_all &&
+                item.style->white_space != WhiteSpace::Nowrap &&
+                item.style->white_space != WhiteSpace::Pre;
+            if (!eager) {
+                split.push_back(std::move(item));
+                continue;
+            }
+            split_text_at_code_points(split, item, s, /*glue_counts=*/true);
+        }
+        items = std::move(split);
+    }
+
     // 2b. Floats that share this formatting context are placed first, so the
     //     line boxes can wrap around them.
     //
@@ -4292,15 +4389,19 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         // boundaries. At the start of a line, measure that entire unbroken run
         // before deciding whether it fits beside a float. Atomic inlines and
         // whitespace delimit it. The suffix table keeps this linear in item count.
-        std::vector<float> unbroken_width(line_items.size(), 0.0f);
-        for (std::size_t i = line_items.size(); i-- > 0;) {
-            const auto& item = line_items[i];
-            const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
-                              item.source_box && item.source_box->box_type == BoxType::TextNode;
-            if (!text) continue;
-            unbroken_width[i] = item.width;
-            if (i + 1 < line_items.size()) unbroken_width[i] += unbroken_width[i + 1];
-        }
+        std::vector<float> unbroken_width;
+        auto rebuild_unbroken_width = [&] {
+            unbroken_width.assign(line_items.size(), 0.0f);
+            for (std::size_t i = line_items.size(); i-- > 0;) {
+                const auto& item = line_items[i];
+                const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
+                                  item.source_box && item.source_box->box_type == BoxType::TextNode;
+                if (!text) continue;
+                unbroken_width[i] = item.width;
+                if (i + 1 < line_items.size()) unbroken_width[i] += unbroken_width[i + 1];
+            }
+        };
+        rebuild_unbroken_width();
         auto next_line_top = [&](float finished_height, bool pushed) {
             if (record && pushed) first_pass_tops.push_back(line_top);
             line_top += has_inline_floats
@@ -4435,6 +4536,42 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                     current_line.push_down = y - line_top;
                     line_top = y;
                     line_capacity = measure_band(line_top, line_left, line_right);
+                }
+            }
+
+            // An emergency break inside a word. `overflow-wrap: anywhere`
+            // gives every character unit a soft wrap opportunity, but only
+            // where the line has none that will do (CSS Text 4 §5.5): a break
+            // at a space or an existing opportunity always comes first, so the
+            // word stays one item through the ordinary pass -- a word that
+            // fits its line is never split, and one that would fit after a
+            // break at the last space is moved whole to the next line. Here it
+            // is the first thing on a line and still does not fit, which is the
+            // case the emergency is for: the word becomes one item per
+            // character unit and the breaker's own arithmetic does the rest.
+            // Chromium 158 fills a line that way -- `hello world` at 80px is
+            // two lines and breaks at the space, while `hi` and a twelve-letter
+            // word at 80px is three, the word beginning its own line.
+            if (allow_wrap && current_line.fragments.empty() &&
+                current_x + item_advance > line_capacity && item.style &&
+                item.style->overflow_wrap_anywhere &&
+                item.type == InlineItem::Type::Text && !item.text.empty() &&
+                item.source_box) {
+                std::vector<InlineItem> pieces;
+                split_text_at_code_points(pieces, item, s, /*glue_counts=*/false);
+                if (pieces.size() > 1) {
+                    line_items.erase(line_items.begin() +
+                                     static_cast<std::ptrdiff_t>(item_index));
+                    line_items.insert(line_items.begin() +
+                                          static_cast<std::ptrdiff_t>(item_index),
+                                      std::make_move_iterator(pieces.begin()),
+                                      std::make_move_iterator(pieces.end()));
+                    rebuild_unbroken_width();
+                    // The loop's step lands on the word's first character
+                    // unit, which is where this word's line begins.
+                    item_index = item_index == 0 ? static_cast<std::size_t>(-1)
+                                                 : item_index - 1;
+                    continue;
                 }
             }
 

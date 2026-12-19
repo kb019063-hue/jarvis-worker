@@ -1374,7 +1374,11 @@ void LayoutTree::build_boxes(
         // what inherits from the item -- the font and the colour it is drawn
         // with -- and has the initial value of everything else, the same
         // rule a generated `::before` follows (Phase 215).
-        if (style->is_list_item()) {
+        // Display 3 §2.7: the children of a flex or grid container
+        // blockify, and Chromium 158 grows no marker for a `list-item`
+        // flex/grid item -- the marker belongs to a list's flow, not to an
+        // item the container places on its own.
+        if (style->is_list_item() && parent_style && !parent_style->is_flex() && !parent_style->is_grid()) {
             std::string marker_text;
             switch (style->list_style_type) {
                 case ListStyleType::Disc:   marker_text = "\u2022 "; break;

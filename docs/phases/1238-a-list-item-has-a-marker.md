@@ -75,6 +75,30 @@ the engine itself reads it (`LayoutTree::build`, the `is_marker` children) and
 from the display list. The marker is not script-visible, so this is the only
 way a suite can hold it.
 
+## The review's mend
+
+The landing session's first trial of the pull request (against Chromium 158,
+`p1238_lists`) lost seven layout readings and drew what Chromium does not:
+the marker was a part of the item's intrinsic width — `li_flex1.w`,
+`li_flex2.x`, `li_flex2.w`, `li_float.w`, `li_fit.w`, `ib_wrap.w`,
+`td_wrap.w`, each ~19px wide — and a `list-item` flex or grid item grew a
+marker. Chromium 158 blockifies the children of a flex or grid container
+(Display 3 §2.7) and grows no bullet for them, and the marker hangs outside
+the principal box, so it is no part of anything's intrinsic width — the
+space for it is the list's padding, not the item's content.
+
+Two mends, both held by the suite's own page:
+
+- The intrinsic walk of `min_content_width` and `max_content_width` (seven
+  sites: the flex row, the column of items, the inline walk, the float run
+  of each of the two) skips a `is_marker` child. A floated list's item is
+  laid out at its content's width (28.8984px for three monospace glyphs,
+  not 48.1641 with the bullet), the second flex item stands where the first
+  item's text ends, and a floated `li` is its own glyphs' width.
+- The tree builder grows no marker for a `list-item` whose parent is a flex
+  or grid container. The flow items — a floated list's, a floated item's
+  own, the normal list's — still carry theirs.
+
 ## Mutations
 
 Each was applied, built, and run against the suite; a kill is the suite
@@ -89,8 +113,10 @@ failing.
 | the sheet's `circle` nesting rule dropped | killed — the nested items are discs |
 | the inline-formatting-context skip of the marker dropped | killed — the marker joined the line and carried the item's text right, which the first run of this mutation survived and the suite then grew the assert for: the item's own text paints at its content edge |
 | the `list-style-type` inheritance seed dropped | killed — an `ol`'s items stay `disc` |
+| the flex/grid marker skip dropped | killed — a flex/grid item grew a marker |
+| the intrinsic `is_marker` skips dropped | killed — the floated list item is 48.1641 wide, its bullet beside its text |
 
-Seven applied, seven killed, none survived. (A first draft of the suite
+Nine applied, nine killed, none survived. (A first draft of the suite
 counted only the painted marker texts; the sixth mutation showed a count
 cannot see a marker that leaked into a line, because the leaked fragment
 paints `•` without the trailing space the marker box carries — the content
@@ -124,13 +150,15 @@ the marker suite and, for the matcher's own paths, the `nth-child` suite.
 
 ## Gates
 
-- `reference-diff`: 36 pages, 321 boxes, 0 disagree with Chromium.
+- `reference-diff`: 36 pages, 321 boxes, 0 disagree with Chromium — re-run
+  after the mend, the same corpus.
 - `reftests`: 502 pairs, 366 agree / 136 disagree; the ledger is exactly
   main's 136. (The first run added `background-gradient-subpixel-fills-area`
   to the ledger — its `<ul>` had `list-style: none`, which the layout cascade
   dropped as an unknown shorthand and the item drew a bullet. The `list-style`
   expansion is part of this change, and the pair agrees again.)
-- `make test`: 1099 suites, cross-origin 114 checks, 0 failures.
+- `make test`: 1099 suites, cross-origin 114 checks, 0 failures — run whole
+  again after the review's mend, with the suite's mend page in.
 - js conformance 1154/1158, dom 678/678, url 1188/1188 — the corpora's
   standing numbers, unchanged.
 - `make -j1 asan-suite SUITE=a_list_item_has_a_marker` passed, and with the

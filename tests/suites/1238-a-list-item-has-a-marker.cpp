@@ -239,4 +239,80 @@ TEST(a_list_item_has_a_marker) {
         std::cerr << "list-marker the `none` list's own text did not paint\n";
         assert(false);
     }
+
+    // The mend the review of the first trial asked for, held where the
+    // mutations must find it: a `list-item` that is a flex or grid item
+    // blockifies (Display 3 §2.7, Chromium 158 paints no bullet there), and
+    // no marker is a part of any intrinsic width -- the space for it is the
+    // list's padding, so a floated list, a table cell and a flex row read
+    // the item's content and not the item's content plus the bullet.
+    const std::string mend_html = R"HTML(<!doctype html>
+<style>
+  body { margin: 0; font: 16px/20px monospace; }
+</style>
+<ul id="fl" style="display:flex"><li id="f1">one</li><li id="f2">two</li></ul>
+<ul id="gr" style="display:grid; grid-template-columns: 1fr 1fr"><li id="g1">aa</li></ul>
+<ul id="fu" style="float:left"><li id="w1">fit</li></ul>
+<li id="fw" style="float:left; padding: 0">float li</li>
+<ul id="nu"><li id="w2">normal</li></ul>
+</body></html>)HTML";
+    auto mend_root = build(mend_html);
+    const auto flex_item = box_of(mend_root, "f1");
+    const auto grid_item = box_of(mend_root, "g1");
+    if (!flex_item || !grid_item) {
+        std::cerr << "list-marker no flex or grid item box\n";
+        assert(false);
+    }
+    if (marker_of(flex_item) || marker_of(grid_item)) {
+        std::cerr << "list-marker a flex/grid item grew a marker\n";
+        assert(false);
+    }
+    // The item's own width is its content's. A floated list is laid out at
+    // its own max-content width, so its item's width is the answer the
+    // intrinsic walk gave: `fit` is one word of three monospace glyphs,
+    // 28.8984px, with neither `min-content`'s nor `max-content`'s marker
+    // width (19.2656) added, and the floated item itself is 77.0625px, its
+    // eight glyphs, not the bullet's width beside them.
+    const auto floated_item = box_of(mend_root, "w1");
+    const auto floated_li = box_of(mend_root, "fw");
+    if (!floated_item || !floated_li) {
+        std::cerr << "list-marker no floated item box\n";
+        assert(false);
+    }
+    assert_near(floated_item->dimensions.border_box().width, 28.8984f,
+                "the floated list item's width");
+    assert_near(floated_li->dimensions.border_box().width, 77.0625f,
+                "the floated item's own width");
+    // The flex row lays its items side by side at their own widths: the
+    // second item starts where the first item's text ends, not where a
+    // bullet would have pushed it (68.8984, not 88.1641).
+    const DisplayList mend_list = DisplayList::build(mend_root);
+    int mend_bullets = 0;
+    bool flex_second_at_own_place = false;
+    bool grid_item_at_own_place = false;
+    for (const auto& cmd : mend_list.commands()) {
+        if (!std::holds_alternative<DrawTextCommand>(cmd)) continue;
+        const DrawTextCommand& t = std::get<DrawTextCommand>(cmd);
+        if (t.text == "\u2022 ") ++mend_bullets;
+        if (t.text == "two" && t.position.y == 16.0f) {
+            flex_second_at_own_place = t.position.x > 68.88f && t.position.x < 68.92f;
+        }
+        if (t.text == "aa" && t.position.y == 52.0f) {
+            grid_item_at_own_place = t.position.x == 40.0f;
+        }
+    }
+    // Only the flow items paint a bullet: the floated list's, the floated
+    // item's own, and the normal list's; the flex and grid items paint none.
+    if (mend_bullets != 3) {
+        std::cerr << "list-marker the mend page painted " << mend_bullets << " bullets, want 3\n";
+        assert(false);
+    }
+    if (!flex_second_at_own_place) {
+        std::cerr << "list-marker the second flex item is not where its item's width puts it\n";
+        assert(false);
+    }
+    if (!grid_item_at_own_place) {
+        std::cerr << "list-marker the grid item is not where its cell puts it\n";
+        assert(false);
+    }
 }

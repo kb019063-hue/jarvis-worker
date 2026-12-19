@@ -47,3 +47,19 @@ handling, numeric-string width, wide-gamut/currentColor readback and property
 shape. They are not claimed fixed.
 
 `make -j2 -l1 test` passed 1,087 suites and 114 cross-origin checks.
+
+After the final canonical-colour fast path, the focused ASan/UBSan suite,
+`make conformance` (1,973/1,973), `js-conformance` (1,154/1,158),
+`dom-conformance` (678/678), `url-conformance` (1,188/1,188),
+`xml-conformance` (1,718/1,718), `wpt` (9,570/9,824; all 254 failures
+listed), `diff-trees`, `diff-xml` and `fuzz` passed. The fuzz run requires
+`make asan-build` after the focused sanitizer suite. The full test, focused sanitizer and fuzz passed after the fast path.
+
+`python3 tools/watch/1209-canvas-state-cost.py /tmp/watch/pm/litebird build/litebird`
+ran alone, with nine interleaved measured rounds after warmup. For 40,000
+save/restore cycles on a small offscreen canvas with two canonical opaque
+colours, the base median was 0.0470 s and the candidate 0.0698 s: 48% more,
+about 0.57 microseconds per cycle. The first candidate, which reparsed both
+colours on every save, took 0.1138 s versus 0.0494 s on its base run (130%
+more). The fast path requires the string to match the native colour exactly;
+it does not apply to translucent, unsupported or mismatched values.

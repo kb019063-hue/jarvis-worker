@@ -3078,6 +3078,232 @@
       ],
       "known_failure": "CSS 2.1 \u00a79.2.2 and the Unicode Bidirectional Algorithm require inline atomic boxes in an RTL embedding to paint in visual order (blue, green, red from left to right); Litebird right-aligns them but leaves their logical order unchanged.",
       "note": "Colored inline-blocks make visual run order exactly measurable without relying on font glyph shapes or system font metrics. The independent PNG reader checks the complete box positions with exact equality."
+    },
+    {
+      "name": "collapsed_table_cell_corner_band_survives_the_row_top_band",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}col{width:100px}tr{border-top:6px solid #008000}td{height:60px}td:first-child{border-left:6px solid #ff0000}</style><table><colgroup><col><col></colgroup><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the cell's left band keeps the corner square where it crosses the row's top band"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the corner square is the cell's red, not the row's green"
+        },
+        {
+          "kind": "pixel",
+          "x": 6,
+          "y": 2,
+          "colour": "#008000",
+          "describe": "the row's top band starts at the crossing band's edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#008000",
+          "describe": "the row's top band spans both columns"
+        },
+        {
+          "kind": "rect",
+          "x": 6,
+          "y": 0,
+          "width": 194,
+          "height": 6,
+          "colour": "#008000",
+          "describe": "the row's top band is one 6px band across the table"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 30,
+          "colour": "#ff0000",
+          "describe": "the cell's left band runs down the side"
+        },
+        {
+          "kind": "pixel",
+          "x": 30,
+          "y": 30,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1210: a descendant's band paints after its ancestor's, so the cell's red left band keeps the corner square [0,6]x[0,6] over the row's green top band (Chromium identical, probe p17)."
+    },
+    {
+      "name": "collapsed_table_adjacent_top_bands_meet_at_the_crossing_band",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}td{height:60px}td:first-child{border:6px solid #ff0000}td:last-child{border:6px solid #0000ff}</style><table><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the first cell's top band over its segment"
+        },
+        {
+          "kind": "pixel",
+          "x": 102,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the red top band runs to x=102"
+        },
+        {
+          "kind": "pixel",
+          "x": 103,
+          "y": 2,
+          "colour": "#0000ff",
+          "describe": "the next segment's band starts at the crossing band's far edge, x=103"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#0000ff",
+          "describe": "the second cell's top band over its segment"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 40,
+          "colour": "#ff0000",
+          "describe": "the left band is the first cell's red"
+        },
+        {
+          "kind": "pixel",
+          "x": 100,
+          "y": 40,
+          "colour": "#ff0000",
+          "describe": "the internal line's band: equal width falls to the first cell in tree order"
+        },
+        {
+          "kind": "pixel",
+          "x": 197,
+          "y": 40,
+          "colour": "#0000ff",
+          "describe": "the right band is the second cell's blue"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 40,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1210: adjacent segments on one line share their boundary at the crossing band's far edge (Chromium: red to 103, blue from 103; probe p6)."
+    },
+    {
+      "name": "collapsed_table_uncovered_perimeter_segment_takes_the_table_band",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed;border:6px solid #000000}col{width:100px}col{border-right:6px solid #ff0000}td{height:60px}</style><table><colgroup><col><col></colgroup><tr><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 2,
+          "colour": "#000000",
+          "describe": "the top over the covered segment is the table's band"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#000000",
+          "describe": "the top over the segment no cell touches is the table's band, not a gap"
+        },
+        {
+          "kind": "pixel",
+          "x": 102,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the column's band crosses the top edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 202,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the last column's right band crosses the top edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 40,
+          "colour": "#000000",
+          "describe": "the left band is the table's black"
+        },
+        {
+          "kind": "pixel",
+          "x": 102,
+          "y": 40,
+          "colour": "#ff0000",
+          "describe": "the column boundary band is the column's red"
+        },
+        {
+          "kind": "pixel",
+          "x": 202,
+          "y": 40,
+          "colour": "#ff0000",
+          "describe": "the right band: the column's red outranks the table's black at equal width"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 40,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1210: an uncovered perimeter segment resolves to the candidate standing there — here the table — and its band paints across; the columns rank over the table on the vertical sides (Chromium identical, probe p5)."
+    },
+    {
+      "name": "collapsed_table_row_top_band_covers_the_column_corner",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}col{width:100px}col:first-child{border-left:6px solid #ff0000}tr{border-top:6px solid #008000}td{height:60px}</style><table><colgroup><col><col></colgroup><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 2,
+          "colour": "#008000",
+          "describe": "the row's top band covers the corner: columns paint before rows (CSS 2.1 E.2)"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#008000",
+          "describe": "the row's top band spans the table"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 6,
+          "colour": "#ff0000",
+          "describe": "the column's left band starts below the row's band"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 30,
+          "colour": "#ff0000",
+          "describe": "the column's left band runs down the side"
+        },
+        {
+          "kind": "pixel",
+          "x": 30,
+          "y": 6,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1210: on the corner between a column's band and a row's band the row paints later (columns before rows in the painting order), so the green keeps the square and the column's red begins at y=6 (Chromium identical, probe p9)."
     }
   ]
 }

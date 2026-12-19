@@ -42,6 +42,15 @@ enum class Display : uint8_t {
     Grid,
     None,
     InlineBlock,
+    /// CSS Display 3 §2.1: `inline flex` -- an inline-level flex container.
+    /// It participates in its parent's line as an atomic inline-level box
+    /// (like `inline-block`), while its children lay out as a flex
+    /// formatting context.
+    InlineFlex,
+    /// CSS Display 3 §2.1: `inline grid` -- the inline-level grid
+    /// container, the same atomic participation with a grid formatting
+    /// context inside.
+    InlineGrid,
     Table,
     TableRow,
     TableCell,
@@ -547,10 +556,10 @@ inline constexpr float kNoPercent = -std::numeric_limits<float>::infinity();
 
 struct ComputedStyle {
     Display display{Display::Inline};
-    /// `inline-flex` and `inline-grid`: the engine's `Display` has no value for
-    /// them, so they are `Flex` or `Grid` with this set. Their outside is
-    /// inline, so they are atomic inline boxes in a line (CSS Display 3 §2),
-    /// and `is_inline_block()` answers true for them.
+    /// `inline-flex` and `inline-grid`: set together with `Display::InlineFlex`
+    /// and `Display::InlineGrid` (Phase 1181) — their outside is inline, so
+    /// they are atomic inline boxes in a line (CSS Display 3 §2), and
+    /// `is_inline_block()` answers true for them.
     bool inline_outside{false};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
     /// empty means `normal`/`none` (no box is generated), which is what the
@@ -1014,7 +1023,8 @@ struct ComputedStyle {
     bool is_block() const { return display == Display::Block; }
     bool is_inline_block() const {
         return display == Display::InlineBlock ||
-               (inline_outside && (display == Display::Flex || display == Display::Grid));
+               (inline_outside && (display == Display::Flex || display == Display::Grid ||
+                                   display == Display::InlineFlex || display == Display::InlineGrid));
     }
     bool is_table() const { return display == Display::Table; }
     bool is_table_row() const { return display == Display::TableRow; }
@@ -1029,7 +1039,8 @@ struct ComputedStyle {
     }
     /// True for boxes that participate as block-level boxes in normal flow.
     bool is_block_level() const {
-        if (inline_outside && (display == Display::Flex || display == Display::Grid)) return false;
+        if (inline_outside && (display == Display::Flex || display == Display::Grid ||
+                               display == Display::InlineFlex || display == Display::InlineGrid)) return false;
         return display == Display::Block || display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
                display == Display::TableRow || display == Display::TableCell ||
@@ -1037,8 +1048,20 @@ struct ComputedStyle {
     }
     bool is_floated() const { return float_type != FloatType::None; }
     bool is_inline() const { return display == Display::Inline; }
-    bool is_flex() const { return display == Display::Flex; }
-    bool is_grid() const { return display == Display::Grid; }
+    /// Any flex container, `inline flex` included: what lays out as a flex
+    /// formatting context (the box type follows this in `build_boxes`).
+    bool is_flex() const { return display == Display::Flex || display == Display::InlineFlex; }
+    bool is_grid() const { return display == Display::Grid || display == Display::InlineGrid; }
+    bool is_inline_flex() const { return display == Display::InlineFlex; }
+    bool is_inline_grid() const { return display == Display::InlineGrid; }
+    /// An atomic inline-level box: `inline-block`, `inline flex` or `inline
+    /// grid` (CSS Display 3 §2.1). Whether a box takes part in its parent's
+    /// line as one unbreakable piece asks this, not the box type -- the same
+    /// reason as `is_block_level_box` in `LayoutTree.cpp`.
+    bool is_atomic_inline() const {
+        return display == Display::InlineBlock || display == Display::InlineFlex ||
+               display == Display::InlineGrid;
+    }
     bool is_none() const { return display == Display::None; }
     /// `display: contents` -- no box of its own, children spliced into the
     /// parent. See `Display::Contents`.

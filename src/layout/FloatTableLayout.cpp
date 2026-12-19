@@ -548,15 +548,15 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
 
     // Inline content wraps at word boundaries, so the floor is the widest word.
     // Out-of-flow children contribute nothing to intrinsic sizes; an atomic
-    // inline (inline-block or image) can wrap beside the next atomic inline,
-    // so it raises the floor by `max`, not by `+` the way an unspaced inline
-    // run does.
+    // inline (inline-block, inline flex, inline grid or image) can wrap beside
+    // the next atomic inline, so it raises the floor by `max`, not by `+` the
+    // way an unspaced inline run does.
     for (const auto& child : box.children) {
         if (!child || child->style->is_out_of_flow()) continue;
         if (child->box_type == BoxType::TextNode) {
             has_inline_text = true;
             widest = std::max(widest, longest_word_width(child->text, *child->style));
-        } else if (child->style->is_inline_block() || child->box_type == BoxType::ImageNode) {
+        } else if (child->style->is_atomic_inline() || child->box_type == BoxType::ImageNode) {
             has_inline_text = true;
             const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
                                                              : min_content_width(*child, 0.0f);
@@ -878,7 +878,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
             finish_line();
             return;
         }
-        if (child.box_type == BoxType::ImageNode || child.style->is_inline_block()) {
+        if (child.box_type == BoxType::ImageNode || child.style->is_atomic_inline()) {
             add_atomic_width(max_content_width(child, 0.0f) +
                              child.style->margin.left + child.style->margin.right);
             return;

@@ -1064,9 +1064,10 @@ bool LayoutBox::establishes_ifc() const {
         // Out-of-flow children do not take part in inline flow, and floats are
         // handled by the formatting context itself.
         if (child->style->is_out_of_flow() || child->style->is_floated()) continue;
-        // display: inline-block participates as an atomic inline-level box in
-        // its parent's inline formatting context (CSS 2.1 §9.2.2.1).
-        if (child->style->is_inline_block()) {
+        // An atomic inline-level box (inline-block, inline flex, inline grid)
+        // participates in its parent's inline formatting context (CSS 2.1
+        // §9.2.2.1, CSS Display 3 §2.1).
+        if (child->style->is_atomic_inline()) {
             has_inline_content = true;
             continue;
         }
@@ -1946,14 +1947,29 @@ void LayoutBox::layout_flex(float containing_width) {
         }
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_h_spacing);
-        // An inline-level flex or grid with `width: auto` shrinks to its content,
-        // as an inline-block does (CSS 2.1 §10.3.9; Phase 1158).
-        if (s.is_inline_block()) {
-            const float min_c = std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border);
-            const float max_c = std::max(min_c, max_content_width(*this, 0.0f) - h_padding_border);
-            const float avail = std::max(0.0f, containing_width - total_h_spacing);
-            dimensions.content.width = std::min(max_c, std::max(min_c, avail));
+    }
+
+    // An inline-level flex container with an auto width is shrink-to-fit
+    // (CSS 2.1 §10.3.9): min(max-content, max(min-content, available)). It
+    // sits on its parent's line as an atomic box, so it is as wide as its
+    // content when that fits and no wider than the space beside it. A
+    // block-level flex container (or a width that is declared) keeps the
+    // block equation above, and so does one that is itself a flex or grid
+    // item: the container's algorithm gives items their main size (CSS
+    // Display 3 §2.7 blockifies them).
+    const bool is_item_of_a_container = [&]() {
+        if (auto p = parent.lock()) {
+            return p->box_type == BoxType::FlexNode || p->box_type == BoxType::GridNode;
         }
+        return false;
+    }();
+    if (s.is_atomic_inline() && s.width < 0.0f && !is_item_of_a_container) {
+        const float min_content = std::max(
+            0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+        const float max_content = std::max(
+            min_content, max_content_width(*this, 0.0f) - h_padding_border);
+        const float available = std::max(0.0f, containing_width - total_h_spacing);
+        dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
 
     if (s.min_width >= 0.0f) {
@@ -2608,14 +2624,26 @@ void LayoutBox::layout_grid(float containing_width) {
         }
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_h_spacing);
-        // An inline-level flex or grid with `width: auto` shrinks to its content,
-        // as an inline-block does (CSS 2.1 §10.3.9; Phase 1158).
-        if (s.is_inline_block()) {
-            const float min_c = std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border);
-            const float max_c = std::max(min_c, max_content_width(*this, 0.0f) - h_padding_border);
-            const float avail = std::max(0.0f, containing_width - total_h_spacing);
-            dimensions.content.width = std::min(max_c, std::max(min_c, avail));
+    }
+
+    // An inline-level grid container with an auto width is shrink-to-fit
+    // (CSS 2.1 §10.3.9), the same as `inline flex` in `layout_flex`: an
+    // atomic inline-level box (CSS Display 3 §2.1) is as wide as its
+    // content when that fits -- unless it is itself a flex or grid item,
+    // whose main size the container's algorithm gives it.
+    const bool is_item_of_a_container = [&]() {
+        if (auto p = parent.lock()) {
+            return p->box_type == BoxType::FlexNode || p->box_type == BoxType::GridNode;
         }
+        return false;
+    }();
+    if (s.is_atomic_inline() && s.width < 0.0f && !is_item_of_a_container) {
+        const float min_content = std::max(
+            0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+        const float max_content = std::max(
+            min_content, max_content_width(*this, 0.0f) - h_padding_border);
+        const float available = std::max(0.0f, containing_width - total_h_spacing);
+        dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
 
     if (s.min_width >= 0.0f) {
@@ -3497,8 +3525,8 @@ static void collect_items(
                 auto& inner_cache = override_cache[inline_key];
                 for (size_t idx = initial_count; idx < items.size(); ++idx) {
                     // Do not paint the outer inline span's background/border over
-                    // an atomic inline-block child (its own paint_atom handles it).
-                    if (items[idx].source_box && items[idx].source_box->style->is_inline_block()) {
+                    // an atomic inline child (its own paint_atom handles it).
+                    if (items[idx].source_box && items[idx].source_box->style->is_atomic_inline()) {
                         continue;
                     }
                     // A float's mark is not a fragment and takes no style of
@@ -3617,7 +3645,12 @@ static void collect_items(
         item.style = box->style;
         item.source_box = box;
         items.push_back(std::move(item));
-    } else if (box->style->is_inline_block()) {
+    } else if (box->style->is_atomic_inline()) {
+        // An atomic inline-level box -- inline-block, inline flex, inline
+        // grid -- lays out with the width it is offered and takes one
+        // unbreakable item on the line (CSS 2.1 §9.2.2.1). The flex/grid
+        // box's own layout() dispatches to `layout_flex`/`layout_grid`,
+        // which shrink it to fit when its width is auto.
         box->layout(available_width);
         InlineItem item;
         item.type = InlineItem::Type::Text;
@@ -4095,7 +4128,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         if (fragment.style && fragment.style->vertical_align != VerticalAlign::Baseline) {
             return std::nullopt;
         }
-        if (fragment.box && fragment.box->style && fragment.box->style->is_inline_block()) {
+        if (fragment.box && fragment.box->style && fragment.box->style->is_atomic_inline()) {
             return inline_block_baseline(*fragment.box);
         }
         // A replaced inline-level box has no internal baseline; CSS 2.1 §10.8.1
@@ -4738,7 +4771,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         // moved nothing.
         for (auto& frag : line.fragments) {
             if (!frag.box) continue;
-            const bool atomic_inline = frag.box->style->is_inline_block() ||
+            const bool atomic_inline = frag.box->style->is_atomic_inline() ||
                                        (frag.box->box_type == BoxType::ImageNode &&
                                         !image_is_block_level(*frag.box));
             if (!atomic_inline) continue;

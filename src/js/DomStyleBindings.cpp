@@ -12435,6 +12435,26 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             else if (out == "inline-grid") out = "grid";
             else if (out == "inline-table") out = "table";
         }
+        // An element that is a flex or grid item is blockified the same way:
+        // its parent is the flex or grid container and the element is in
+        // flow -- an out-of-flow or floated child is no item of it (CSS
+        // Flexbox 1 §2; CSS Display 3 §2.7). Chromium 158 answers `flex` for
+        // an `inline-flex` element a flex container lays out as an item, and
+        // `grid` for an `inline-grid` one.
+        if (!block.generated && !out_of_flow && !floated) {
+            std::shared_ptr<Node> keep;
+            if (const Element* parent = parent_element_of(element, keep)) {
+                const Node* root = tree_root_of(*parent);
+                Block parent_block;
+                compute_block(realm, *parent, parent_block, root);
+                const std::string parent_display = ascii_lower(
+                    trim(computed_value(realm, *parent, parent_block, "display", depth + 1)));
+                if (parent_display == "flex" || parent_display == "inline-flex" ||
+                    parent_display == "grid" || parent_display == "inline-grid") {
+                    out = blockified_display(out);
+                }
+            }
+        }
         // A generated box is a child of its originating element (CSS
         // Pseudo-Elements 4 §4.1), so it is a flex or grid item when that
         // element is a flex or grid container, and an item is blockified as

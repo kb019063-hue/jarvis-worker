@@ -6702,6 +6702,17 @@ FontRenderer& FontRenderer::instance() {
     return s_instance;
 }
 
+std::vector<std::string> ordered_face_paths(std::vector<std::string> paths, std::size_t limit) {
+    std::sort(paths.begin(), paths.end());
+    // The roots nest on purpose -- `/usr/share/fonts` is walked so that a host
+    // keeping its faces directly there is found, and `/usr/share/fonts/truetype`
+    // is walked so that one keeping them a directory deeper is -- so the same
+    // file arrives twice, as the same string both times.
+    paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+    if (paths.size() > limit) paths.resize(limit);
+    return paths;
+}
+
 namespace {
 
 // Where a host keeps TrueType faces. Walked once, at construction, and only
@@ -6717,9 +6728,16 @@ const char* const kFontDirectories[] = {
 
 /// Every `.ttf` under the system font directories, in a stable order.
 ///
-/// `limit` bounds the walk, not the answer: a host can hold a thousand faces
-/// and the walk is a `stat` per file. Nothing here loads or parses anything —
-/// the names are read later, and only for the files that are kept.
+/// The host's `readdir` order is not a stable order, and it is not the same on
+/// two machines holding the same fonts: it decides which faces a host with more
+/// faces than `limit` keeps as well as the order they are tried in. So the walk
+/// keeps everything it finds and `ordered_face_paths` sorts before it cuts —
+/// `sans-serif` is the first family the registration meets whose name contains
+/// `sans` (finding 1208), and on a host where that answer came from the walk
+/// one runner laid a line out at 19px and the next at 20px.
+///
+/// Nothing here loads or parses anything — the names are read later, and only
+/// for the files that are kept.
 std::vector<std::string> discover_font_files(std::size_t limit) {
     std::vector<std::string> out;
     std::error_code ec;
@@ -6732,11 +6750,9 @@ std::vector<std::string> discover_font_files(std::size_t limit) {
             const std::string ext = it->path().extension().string();
             if (ext != ".ttf" && ext != ".TTF") continue;
             out.push_back(it->path().string());
-            if (out.size() >= limit) return out;
         }
     }
-    std::sort(out.begin(), out.end());
-    return out;
+    return ordered_face_paths(std::move(out), limit);
 }
 
 /// The discovered files minus the two the primary faces came from — a face is

@@ -354,6 +354,11 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
           <div id="padded" style="width:200px;max-height:0;padding:4px;border:2px solid;overflow:hidden;font:16px/20px monospace">some text</div>
           <div id="blocks" style="width:200px;max-height:0;overflow:hidden"><div style="height:20px"></div><div style="height:20px"></div></div>
           <div id="wide" style="width:10px;height:20px;overflow:hidden"><div style="width:30px;height:10px"></div></div>
+          <div id="visible-padding-overflow" style="width:100px;height:50px;padding:10px;overflow:visible"><div style="width:200px;height:150px"></div></div>
+          <div id="scroll-padding-overflow" style="width:100px;height:50px;padding:10px;overflow:auto"><div style="width:200px;height:150px"></div></div>
+          <div id="box-scale" style="position:absolute;left:0;top:300px;width:200px;height:200px;overflow:auto"><div style="width:20px;height:20px;transform:scale(2)"></div></div>
+          <div id="doc-vis" style="position:absolute;left:240px;top:300px;width:200px;height:200px;overflow:visible"><div style="width:20px;height:20px;transform:scale(2)"></div></div>
+          <div id="origin-zero-percent" style="position:absolute;left:500px;top:300px;width:200px;height:200px;overflow:auto"><div style="margin:180px 0 0 180px;width:20px;height:20px;transform:scale(2);transform-origin:0% 0%"></div></div>
           <div id="outer" style="width:200px;height:10px;overflow:visible"><div id="clip" style="height:10px;overflow:hidden"><div style="height:50px"></div></div></div>
           <div id="left-off" style="width:80px;height:40px;overflow:hidden"><div style="position:relative;left:-50px;width:10px;height:10px"></div></div>
           <div id="top-off" style="width:80px;height:40px;overflow:hidden"><div style="position:relative;top:-50px;width:10px;height:10px"></div></div>
@@ -389,6 +394,15 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
     assert(near(static_cast<float>(scroll_number("document.getElementById('padded').scrollHeight")), 28.0f));
     assert(near(static_cast<float>(scroll_number("document.getElementById('blocks').scrollHeight")), 40.0f));
     assert(near(static_cast<float>(scroll_number("document.getElementById('wide').scrollWidth")), 30.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('visible-padding-overflow').scrollWidth")), 210.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('visible-padding-overflow').scrollHeight")), 160.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('scroll-padding-overflow').scrollWidth")), 220.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('scroll-padding-overflow').scrollHeight")), 170.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('box-scale').scrollWidth")), 200.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('box-scale').scrollHeight")), 200.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('doc-vis').scrollHeight")), 200.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('origin-zero-percent').scrollWidth")), 220.0f));
+    assert(near(static_cast<float>(scroll_number("document.getElementById('origin-zero-percent').scrollHeight")), 220.0f));
     assert(near(static_cast<float>(scroll_number("document.getElementById('outer').scrollHeight")), 10.0f));
     assert(near(static_cast<float>(scroll_number("document.getElementById('clip').scrollHeight")), 50.0f));
 
@@ -413,4 +427,32 @@ TEST(an_out_of_flow_inline_box_takes_its_static_position_in_the_line) {
     assert(near(static_cast<float>(scroll_number("document.getElementById('empty-breaks-hidden').scrollHeight")), 100.0f));
     assert(near(static_cast<float>(scroll_number("document.getElementById('leading-breaks-visible').scrollHeight")), 100.0f));
     assert(near(static_cast<float>(scroll_number("document.getElementById('trailing-breaks-visible').scrollHeight")), 50.0f));
+
+    // Virel's p1041_xform readings: the scaled child is in document space
+    // below a 300px spacer, but its default 50% transform-origin stays attached
+    // to its own border box. The middle flow block preserves the following
+    // visible box's page position; its own painting is unrelated to overflow.
+    TestPage xform_page(TestPage::WithUrl{});
+    JsInterpreter& xform_js = xform_page.load(R"html(
+        <!doctype html>
+        <html><head><style>html, body { margin: 0; padding: 0; }</style></head><body>
+          <div style="height:300px"></div>
+          <div id="box_scale" style="width:200px;height:200px;overflow:auto">
+            <div style="margin:20px;width:20px;height:20px;transform:scale(2)"></div>
+          </div>
+          <div style="height:200px"></div>
+          <div id="doc_vis" style="width:200px;height:200px;overflow:visible">
+            <div style="margin:40px;width:20px;height:20px;transform:scale(1.5)"></div>
+          </div>
+        </body></html>
+    )html");
+    auto xform_scroll_height = [&](const char* expression) {
+        return xform_js.eval(expression).to_number();
+    };
+    assert(near(static_cast<float>(xform_scroll_height(
+                    "document.getElementById('box_scale').scrollHeight")), 200.0f));
+    assert(near(static_cast<float>(xform_scroll_height(
+                    "document.getElementById('doc_vis').scrollHeight")), 200.0f));
+    assert(near(static_cast<float>(xform_scroll_height(
+                    "document.documentElement.scrollHeight")), 940.0f));
 }

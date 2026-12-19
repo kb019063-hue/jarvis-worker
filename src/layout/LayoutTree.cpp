@@ -13,6 +13,7 @@
 #include "litebird/render/SvgRenderer.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <map>
 #include <unordered_map>
 #include <utility>
@@ -1042,6 +1043,155 @@ void split_inline_box_around_blocks(
     }
 }
 
+struct TransformOriginComponents {
+    std::string x{"50%"};
+    std::string y{"50%"};
+};
+
+std::vector<std::string> split_transform_origin(const std::string& value) {
+    std::vector<std::string> components;
+    std::size_t start = 0;
+    int depth = 0;
+    for (std::size_t i = 0; i <= value.size(); ++i) {
+        if (i < value.size() && value[i] == '(') ++depth;
+        else if (i < value.size() && value[i] == ')') depth = std::max(0, depth - 1);
+        if (i == value.size() || (depth == 0 && std::isspace(static_cast<unsigned char>(value[i])))) {
+            if (i > start) components.push_back(value.substr(start, i - start));
+            start = i + 1;
+        }
+    }
+    return components;
+}
+
+std::string ascii_lower(std::string value) {
+    for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return value;
+}
+
+bool is_horizontal_origin_keyword(const std::string& value) {
+    return value == "left" || value == "right";
+}
+
+bool is_vertical_origin_keyword(const std::string& value) {
+    return value == "top" || value == "bottom";
+}
+
+TransformOriginComponents transform_origin_components(const std::string& value) {
+    TransformOriginComponents result;
+    const std::vector<std::string> components = split_transform_origin(value);
+    if (components.empty()) return result;
+
+    if (components.size() == 1) {
+        const std::string first = ascii_lower(components[0]);
+        if (is_vertical_origin_keyword(first)) {
+            result.y = components[0];
+        } else {
+            result.x = components[0];
+        }
+        return result;
+    }
+
+    const std::string first = ascii_lower(components[0]);
+    const std::string second = ascii_lower(components[1]);
+    // CSS accepts the two axis keywords in either order. A length or
+    // percentage paired with an edge keyword belongs to the other axis.
+    if (is_vertical_origin_keyword(first) || is_horizontal_origin_keyword(second)) {
+        result.x = components[1];
+        result.y = components[0];
+    } else {
+        result.x = components[0];
+        result.y = components[1];
+    }
+    return result;
+}
+
+bool resolve_transform_origin_component(const std::string& component, float extent,
+                                        float font_size, bool horizontal, float& result) {
+    const std::string value = ascii_lower(component);
+    if (value == "center") {
+        result = extent * 0.5f;
+        return true;
+    }
+    if (horizontal && value == "left") {
+        result = 0.0f;
+        return true;
+    }
+    if (horizontal && value == "right") {
+        result = extent;
+        return true;
+    }
+    if (!horizontal && value == "top") {
+        result = 0.0f;
+        return true;
+    }
+    if (!horizontal && value == "bottom") {
+        result = extent;
+        return true;
+    }
+
+    std::size_t consumed = 0;
+    float number = 0.0f;
+    try {
+        number = std::stof(value, &consumed);
+    } catch (...) {
+        return false;
+    }
+    if (!std::isfinite(number)) return false;
+
+    std::string unit = value.substr(consumed);
+    while (!unit.empty() && std::isspace(static_cast<unsigned char>(unit.front()))) {
+        unit.erase(unit.begin());
+    }
+    if (unit == "%") {
+        result = extent * number / 100.0f;
+    } else if (unit.empty() || unit == "px") {
+        result = number;
+    } else if (unit == "em") {
+        result = number * font_size;
+    } else if (unit == "ex" || unit == "ch") {
+        result = number * font_size * 0.5f;
+    } else if (unit == "pt") {
+        result = number * 96.0f / 72.0f;
+    } else if (unit == "pc") {
+        result = number * 16.0f;
+    } else if (unit == "in") {
+        result = number * 96.0f;
+    } else if (unit == "cm") {
+        result = number * 96.0f / 2.54f;
+    } else if (unit == "mm") {
+        result = number * 96.0f / 25.4f;
+    } else if (unit == "q") {
+        result = number * 96.0f / 101.6f;
+    } else {
+        return false;
+    }
+    return std::isfinite(result);
+}
+
+TransformMatrix2D transform_matrix_about_origin(const ComputedStyle& style,
+                                                const Rect& border_box) {
+    const TransformOriginComponents components = transform_origin_components(style.transform_origin);
+    float origin_x = border_box.width * 0.5f;
+    float origin_y = border_box.height * 0.5f;
+    if (!resolve_transform_origin_component(components.x, border_box.width, style.font_size,
+                                           true, origin_x)) {
+        origin_x = border_box.width * 0.5f;
+    }
+    if (!resolve_transform_origin_component(components.y, border_box.height, style.font_size,
+                                           false, origin_y)) {
+        origin_y = border_box.height * 0.5f;
+    }
+
+    // The overflow rectangles are already in document coordinates. Transform
+    // around the resolved document-space origin (the CSS origin is relative to
+    // the border box), rather than applying a local matrix to absolute points.
+    const float document_origin_x = border_box.x + origin_x;
+    const float document_origin_y = border_box.y + origin_y;
+    return TransformMatrix2D::translation(document_origin_x, document_origin_y)
+        .multiply(style.transform_matrix)
+        .multiply(TransformMatrix2D::translation(-document_origin_x, -document_origin_y));
+}
+
 /// Bounds of the scrollable content area, including the padding box. CSSOM's
 /// scrollable area starts at the element's scroll origin: negative overflow on
 /// the unreachable side does not enlarge it, and a box wholly beyond that
@@ -1185,19 +1335,21 @@ void synchronize_scrollable_overflow(const std::shared_ptr<LayoutBox>& root) {
         const LayoutBox* box = frame.box;
         if (frame.content.has_bounds) {
             frame.scroll_area = frame.content.rect();
-            const EdgeSizes padding = box->dimensions.padding;
-            // Padding stays attached to the far edge as content overflows.
-            // The origin-side padding is already in the initial padding box;
-            // only extend the far side beyond it. This also keeps a clamped
-            // line's complete scrollHeight visible to panel-sizing scripts.
-            if (frame.rtl && frame.scroll_area.left() < frame.padding_box.left()) {
-                frame.scroll_area.x -= padding.left;
-                frame.scroll_area.width += padding.left;
-            } else if (!frame.rtl && frame.scroll_area.right() > frame.padding_box.right()) {
-                frame.scroll_area.width += padding.right;
-            }
-            if (frame.scroll_area.bottom() > frame.padding_box.bottom()) {
-                frame.scroll_area.height += padding.bottom;
+            // The far-side padding extends the scrollable area for a scroll
+            // container, but overflow-visible boxes expose only their actual
+            // content extent. The origin-side padding is already in the initial
+            // padding box.
+            if (box->style->overflow != Overflow::Visible) {
+                const EdgeSizes padding = box->dimensions.padding;
+                if (frame.rtl && frame.scroll_area.left() < frame.padding_box.left()) {
+                    frame.scroll_area.x -= padding.left;
+                    frame.scroll_area.width += padding.left;
+                } else if (!frame.rtl && frame.scroll_area.right() > frame.padding_box.right()) {
+                    frame.scroll_area.width += padding.right;
+                }
+                if (frame.scroll_area.bottom() > frame.padding_box.bottom()) {
+                    frame.scroll_area.height += padding.bottom;
+                }
             }
             frame.has_scroll_area = true;
         }
@@ -1215,12 +1367,11 @@ void synchronize_scrollable_overflow(const std::shared_ptr<LayoutBox>& root) {
         const bool child_overflow_visible = box->style->overflow == Overflow::Visible;
         const bool child_has_transform = box->style->has_transform &&
                                         !box->style->transform_matrix.is_identity();
-        const Rect ancestor_border_box = child_has_transform
-                                             ? box->style->transform_matrix.map_rect(child_border_box)
-                                             : child_border_box;
-        const Rect ancestor_scroll_area = child_has_transform
-                                              ? box->style->transform_matrix.map_rect(child_scroll_area)
-                                              : child_scroll_area;
+        const TransformMatrix2D child_transform = child_has_transform
+            ? transform_matrix_about_origin(*box->style, child_border_box)
+            : TransformMatrix2D::identity();
+        const Rect ancestor_border_box = child_transform.map_rect(child_border_box);
+        const Rect ancestor_scroll_area = child_transform.map_rect(child_scroll_area);
         stack.pop_back();
         if (!stack.empty() && child_is_in_flow) {
             ScrollableOverflowFrame& parent = stack.back();

@@ -6,6 +6,7 @@
 #include "litebird/dom/Element.hpp"
 #include "litebird/css/StyleSheet.hpp"
 #include "litebird/render/ImageFilter.hpp"
+#include "litebird/render/FontRenderer.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -802,7 +803,14 @@ struct ComputedStyle {
     float effective_line_height() const {
         if (line_height_number >= 0.0f) return line_height_number * font_size;
         if (line_height >= 0.0f) return line_height;
-        return font_size * 1.25f;
+        // `normal` (nothing stated, or the keyword itself) is the face's own
+        // metrics — ascent, descent and line gap, each rounded to a whole
+        // pixel — not a flat 1.25em of the font size: Chromium draws a 16px
+        // DejaVu line 19 high and a 100px one 117, where 1.25em says 20 and
+        // 125 (Phase 1198; the row of `docs/tasks/1070-an-open-dialog-…`).
+        return FontRenderer::instance().normal_line_height(font_size, font_weight,
+                                                           font_family,
+                                                           font_style != FontStyle::Normal);
     }
 
     /// The percentage-free part of a `calc()` length that also carries a

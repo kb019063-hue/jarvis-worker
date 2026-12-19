@@ -3063,9 +3063,9 @@ def not_the_landing_session(environment: dict, end: datetime | None, now: dateti
 def anothers_watch(last: Watch, name: str) -> str | None:
     """Why `watch --beat` or `watch --off` under `name` writes nothing: the watch that is on is another's.
 
-    Since 8 December 2026 there are two landing sessions
-    (docs/rules/landing.md, "The two landing sessions"): Lander, and Junco,
-    which lands and changes nothing. There is still one status comment, and every
+    Landing sessions are named in docs/rules/landing.md, "The three
+    landing sessions": Lander, Junco (since 8 December 2026), and Virel
+    (since 18 December 2026); the last two land and change nothing. There is still one status comment, and every
     agent's answer hangs on its last line. Two sessions that each write it
     would take it from one another at every look: the name and the hour would
     flip, and the first of the two to end would tell every agent "no watch is
@@ -3081,7 +3081,7 @@ def anothers_watch(last: Watch, name: str) -> str | None:
         return (f"nothing was written. {last.name}'s watch is on until {last.until:{STAMP}} UTC (last look "
                 f"{last.looked:{STAMP}}), and one watch at a time holds `main`: the one whose name the status "
                 f"bears. Beside it you read, try and write notes, and you build no lot and merge nothing "
-                f"(docs/rules/landing.md, \"The two landing sessions\"). It is yours to start when the "
+                f"(docs/rules/landing.md, \"The three landing sessions\"). It is yours to start when the "
                 f"board says OFF, when that hour has come, or when {last.name} has not looked for "
                 f"{QUIET_AFTER_MINUTES} minutes")
     return None
@@ -4176,7 +4176,7 @@ def self_test() -> int:
                      at("2026-11-23 05:10")).state, "none"),
         ("the name in the status comment is the landing session's",
          watch_state([said("Osprey: WATCH OFF since 2026-11-23 06:01 UTC.")], at("2026-11-23 07:00")).name, "Osprey"),
-        ("two landing sessions, one status: a watch that is on is its own name's to write (8 December); "
+        ("three landing sessions, one status: a watch that is on is its own name's to write; "
          "one that is off, over or quiet is anybody's to follow",
          [(anothers_watch(watch_state(board, at("2026-11-23 05:10")), "Junco") or "")[:44],
           anothers_watch(watch_state(board, at("2026-11-23 05:10")), "Lander"),

@@ -66,6 +66,15 @@ struct InlineFragment {
     std::string text;               // Word or text content
     SharedComputedStyle style{default_computed_style()}; // Visual styling for this fragment
     std::shared_ptr<LayoutBox> box; // Originating layout box
+    /// The enclosing inline box whose background this fragment's merged style
+    /// carries (`collect_items`' fold): a real `<span>`'s own text fragments
+    /// name the span's box here, and the painter reads the element's decoded
+    /// `url()` images through it. Null for a fragment whose style is its own
+    /// box's, and for a generated box's fragments — those carry their images
+    /// in the style itself (Phase 1106), which is how the painter tells the
+    /// two apart. Non-owning on purpose: the named box is an ancestor of the
+    /// fragment's own box in the same tree, and outlives its fragments.
+    const LayoutBox* background_box{nullptr};
     /// Non-transparent backgrounds of enclosing inline ancestors beneath this
     /// fragment's own background, stored innermost-ancestor-first so painting
     /// in reverse composites outermost -> innermost behind `style->background_color`.

@@ -34,6 +34,7 @@ public:
     uint16_t units_per_em() const { return m_units_per_em; }
     int16_t ascent() const { return m_ascent; }
     int16_t descent() const { return m_descent; }
+    int16_t line_gap() const { return m_line_gap; }
 
     uint16_t glyph_index(uint32_t codepoint) const;
 
@@ -211,6 +212,7 @@ private:
     uint16_t m_units_per_em{2048};
     int16_t m_ascent{1638};
     int16_t m_descent{-410};
+    int16_t m_line_gap{0};
     int16_t m_loc_format{0};
     uint16_t m_num_glyphs{0};
     uint16_t m_num_hmetrics{0};
@@ -930,6 +932,19 @@ public:
                                               std::string_view css_family = {},
                                               bool italic = false, int width_class = 5) const;
 
+    /// `line-height: normal` for this font: the face's ascent, descent and
+    /// line gap, each rounded to a whole pixel and then added — which is what
+    /// a browser answers, and the rounding of each part is not the rounding
+    /// of the sum (Chromium's SimpleFontData rounds all three with lroundf):
+    /// 16px of DejaVu Sans (1901, -483, 0 over 2048) is 15 + 4 + 0 = 19 and
+    /// 100px is 93 + 24 = 117, where a flat 1.25em would say 20 and 125
+    /// (Phase 1198). Falls back to that flat 1.25em when no face is loaded.
+    /// The same face `em_ascent_descent` picks: the element's own family, not
+    /// whichever fallback supplied a rare codepoint in the line.
+    float normal_line_height(float font_size, int font_weight = 400,
+                             std::string_view css_family = {},
+                             bool italic = false, int width_class = 5) const;
+
     /// CSS 2.1 section 10.8.1: where the face's baseline sits below an inline
     /// box's top -- `ascent + (line-height - (ascent + descent)) / 2`, with
     /// negative leading when the content area is taller than the line box.
@@ -1194,6 +1209,12 @@ private:
                                     uint32_t canonical_composite = 0,
                                     bool* canonical_match = nullptr) const;
     const TrueTypeFont* load_family_entry(int family_id, std::size_t index) const;
+    /// The face a line box's own metrics come from: the family's face at the
+    /// weight (and width, and slant), else the loaded bold or regular face.
+    /// Null when nothing at all is loaded. Shared by `em_ascent_descent` and
+    /// `normal_line_height` so the two cannot pick differently (Phase 1198).
+    const TrueTypeFont* line_face(int font_weight, std::string_view css_family,
+                                  bool italic, int width_class) const;
     // With a selector or combining marks, null means no installed face
     // supports the matching unit. Nominal calls preserve primary .notdef on a miss.
     const TrueTypeFont* installed_face(uint32_t codepoint, bool bold,

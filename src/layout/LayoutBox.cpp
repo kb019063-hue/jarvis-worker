@@ -3253,7 +3253,7 @@ void LayoutBox::layout_text(float containing_width) {
     const bool kerning = s.kerning_enabled();
     const uint8_t ligs = s.ligature_flags();
     const float space_advance = font_renderer.measure_text(" ", s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
-    float line_h = s.font_size * 1.25f;
+    float line_h = s.effective_line_height();
 
     if (containing_width <= 0.0f) containing_width = 800.0f;
 
@@ -3316,6 +3316,12 @@ struct InlineItem {
     uint32_t script_context{0};
     SharedComputedStyle style;
     std::shared_ptr<LayoutBox> source_box;
+    // The enclosing inline box whose background this item's (merged) style
+    // carries, set by `collect_items`' fold where the fold applies the box's
+    // background: the painter reads the box's element's decoded `url()` images
+    // through it, which is the path a real inline element's picture lacked.
+    // Non-owning: the named box owns the item's subtree and outlives it.
+    const LayoutBox* background_box{nullptr};
     std::vector<Color> ancestor_backgrounds;
 };
 
@@ -3434,7 +3440,7 @@ static void collect_items(
             box->node->as_element()->tag_name() == "br") {
             InlineItem br;
             br.type = InlineItem::Type::LineBreak;
-            br.height = bs.font_size * 1.25f;
+            br.height = bs.effective_line_height();
             br.style = box->style;
             br.source_box = box;
             items.push_back(std::move(br));
@@ -3502,7 +3508,15 @@ static void collect_items(
                     }
                     const ComputedStyle* item_key = items[idx].style.get();
                     const ComputedStyle& cur = *item_key;
-                    const bool cur_has_bg = !cur.background_color.is_transparent();
+                    // A descendant that carries its own background image (a
+                    // `url()` layer, with a transparent colour) still "has a
+                    // background": the enclosing inline's background must be
+                    // composited behind it via `ancestor_backgrounds`, not
+                    // painted over it. Treating only an opaque colour as a
+                    // background let an outer span's colour overwrite a nested
+                    // span's `url()` layers and `background_box`.
+                    const bool cur_has_bg =
+                        !cur.background_color.is_transparent() || cur.has_background_image;
                     if (has_bg && cur_has_bg) {
                         if (cur.background_color.a < 255) {
                             items[idx].ancestor_backgrounds.push_back(bs.background_color);
@@ -3523,6 +3537,7 @@ static void collect_items(
                     auto it = inner_cache.find(item_key);
                     if (it != inner_cache.end()) {
                         items[idx].style = it->second;
+                        if (apply_bg) items[idx].background_box = box.get();
                     } else {
                         ComputedStyle merged = cur;
                         if (apply_bg) {
@@ -3538,6 +3553,22 @@ static void collect_items(
                             merged.background_layers = bs.background_layers;
                             merged.background_image_layers = bs.background_image_layers;
                             merged.has_background_image = bs.has_background_image;
+                            // The tiler reads the layer's position, size,
+                            // repeat and attachment off the style it is
+                            // handed: the pictures of a positioned span would
+                            // land at the default phase without these.
+                            merged.background_position_x_layers = bs.background_position_x_layers;
+                            merged.background_position_y_layers = bs.background_position_y_layers;
+                            merged.background_size_layers = bs.background_size_layers;
+                            merged.background_repeat_layers = bs.background_repeat_layers;
+                            // The tiler prefers the per-axis fold of the same
+                            // pair when the style carries one: every style
+                            // does (the field defaults to one `repeat repeat`
+                            // entry), so a `no-repeat` that copied only the
+                            // pair above would still tile — the text's own
+                            // default axes would win over the box's pair.
+                            merged.background_repeat_axes_layers = bs.background_repeat_axes_layers;
+                            merged.background_attachment_layers = bs.background_attachment_layers;
                         }
                         if (has_rad) merged.border_radius = bs.border_radius;
                         if (has_dec) merged.copy_text_decoration_from(bs);
@@ -3548,6 +3579,11 @@ static void collect_items(
                         auto shared = std::make_shared<const ComputedStyle>(std::move(merged));
                         inner_cache.emplace(item_key, shared);
                         items[idx].style = std::move(shared);
+                        // The pictures read the element through the box: the
+                        // fold that carries the layers also names the box they
+                        // came from, or the painter would hold layers with no
+                        // decoded pixels to paint them with.
+                        if (apply_bg) items[idx].background_box = box.get();
                     }
                 }
             }
@@ -4342,6 +4378,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             frag.style = std::move(item.style);
             frag.box = std::move(item.source_box);
             frag.ancestor_backgrounds = std::move(item.ancestor_backgrounds);
+            frag.background_box = item.background_box;
             frag.is_text = (item.type == InlineItem::Type::Text);
             frag.is_space = (item.type == InlineItem::Type::Space);
             frag.preserve_space = item.preserve_space;

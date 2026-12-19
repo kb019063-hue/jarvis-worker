@@ -660,6 +660,7 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
 
     m_ascent = read_i16_be(m_data, hhea_off + 4);
     m_descent = read_i16_be(m_data, hhea_off + 6);
+    m_line_gap = read_i16_be(m_data, hhea_off + 8);
     m_num_hmetrics = read_u16_be(m_data, hhea_off + 34);
     m_num_glyphs = read_u16_be(m_data, maxp_off + 4);
     if (m_num_glyphs == 0 || m_num_hmetrics == 0) return false;
@@ -7442,6 +7443,16 @@ std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int fon
                                                         std::string_view css_family,
                                                         bool italic, int width_class) const {
     if (!(font_size > 0.0f)) return {0.0f, 0.0f};
+    const TrueTypeFont* font = line_face(font_weight, css_family, italic, width_class);
+    if (!font) return {font_size * 0.8f, font_size * 0.2f};
+    const float scale = font_size / static_cast<float>(font->units_per_em());
+    const float asc = static_cast<float>(font->ascent()) * scale;
+    const float desc = -static_cast<float>(font->descent()) * scale;
+    return {asc, desc};
+}
+
+const TrueTypeFont* FontRenderer::line_face(int font_weight, std::string_view css_family,
+                                            bool italic, int width_class) const {
     const bool want_bold = font_weight >= 600;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const TrueTypeFont* font = family_face(family_id, font_weight, want_bold, italic, width_class);
@@ -7450,11 +7461,24 @@ std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int fon
                    ? &m_bold
                    : (m_regular.is_loaded() ? &m_regular : nullptr);
     }
-    if (!font) return {font_size * 0.8f, font_size * 0.2f};
+    return font;
+}
+
+float FontRenderer::normal_line_height(float font_size, int font_weight,
+                                       std::string_view css_family, bool italic,
+                                       int width_class) const {
+    if (!(font_size > 0.0f)) return 0.0f;
+    const TrueTypeFont* font = line_face(font_weight, css_family, italic, width_class);
+    if (!font) return font_size * 1.25f;
     const float scale = font_size / static_cast<float>(font->units_per_em());
-    const float asc = static_cast<float>(font->ascent()) * scale;
-    const float desc = -static_cast<float>(font->descent()) * scale;
-    return {asc, desc};
+    // Each component is rounded to a whole pixel before the three are added,
+    // as Chromium's SimpleFontData does with lroundf — so the sum is not the
+    // rounding of the sum: 16px of DejaVu is 15 + 4 + 0 = 19 where the
+    // rounding of 18.625 is also 19, but 100px is 93 + 24 = 117 where the
+    // rounding of 116.4 would say 116 (Phase 1198).
+    return static_cast<float>(std::lround(static_cast<float>(font->ascent()) * scale)) +
+           static_cast<float>(std::lround(-static_cast<float>(font->descent()) * scale)) +
+           static_cast<float>(std::lround(static_cast<float>(font->line_gap()) * scale));
 }
 
 float FontRenderer::css_baseline_offset(float font_size, int font_weight,

@@ -16,11 +16,19 @@ TEST(an_inline_generated_box_takes_its_edges) {
   #margin-before::before, #margin-after::after, #empty-margin-only::before {
     content: ""; display: inline; margin: 0 5px;
   }
-  #line-margin::before, #nested-host::before { content: ""; display: inline; margin: 0 5px; }
+  #between-generated::before, #between-shrink-pseudo::before {
+    content: ""; display: inline; margin: 0 5px;
+  }
+  #line-margin::before, #nested-host::before, #nested-margin-pseudo::before,
+  #empty-nested-margin-pseudo::before, #sibling-pseudo::before, #sibling-after-pseudo::after,
+  #wrap-margin::before { content: ""; display: inline; margin: 0 5px; }
   #line-real span:first-child { margin: 0 5px; }
   #narrow-line { width: 0; }
+  .wrap-lines { width: 60px; }
   #narrow-before, #narrow-control, #narrow-after { display: inline-block; }
-  #narrow-before::before, #narrow-after::after { content: ""; display: inline; margin: 0 5px; }
+  #narrow-before::before, #narrow-after::after {
+    content: ""; display: inline; margin: 0 5px;
+  }
   #real-control span { padding: 4px; border: 1px solid #000; }
 </style>
 <div id="text-edges" class="shrink">host</div>
@@ -32,9 +40,20 @@ TEST(an_inline_generated_box_takes_its_edges) {
 <div id="margin-after" class="shrink">host</div>
 <div id="empty-margin-only" class="shrink"></div>
 <div id="narrow-line"><span id="narrow-before">host</span><span id="narrow-control">host</span><span id="narrow-after">host</span></div>
+<div><span>left</span><span id="between-control-owner"></span><span id="between-control">right</span></div>
+<div><span>left</span><span id="between-generated"></span><span id="between-margin">right</span></div>
+<div id="between-shrink-control" class="shrink">left<span></span>right</div>
+<div id="between-shrink" class="shrink">left<span id="between-shrink-pseudo"></span>right</div>
 <div id="line-margin"><span id="line-margin-text">host</span></div>
 <div id="line-real"><span></span><span id="line-real-text">host</span></div>
+<div id="sibling-line"><span id="sibling-pseudo"></span><span id="sibling-text">host</span></div>
+<div id="sibling-after-line"><span id="sibling-after-pseudo"></span><span id="after-sibling-text">host</span></div>
 <div><span id="nested-host"><span id="nested-text">host</span></span></div>
+<div id="nested-margin-control" class="shrink"><span></span>host</div>
+<div id="nested-margin" class="shrink"><span id="nested-margin-pseudo"></span>host</div>
+<div id="empty-nested-margin" class="shrink"><span id="empty-nested-margin-pseudo"></span></div>
+<div class="wrap-lines"><span id="wrap-control">host</span> <span id="tail-control">x</span></div>
+<div class="wrap-lines"><span id="wrap-margin">host</span> <span id="tail-margin">x</span></div>
 <div id="real-control" class="shrink"><span></span>host</div>
 </body></html>)HTML");
 
@@ -76,9 +95,39 @@ TEST(an_inline_generated_box_takes_its_edges) {
         return static_cast<float>(page.js.eval(
             "document.getElementById('" + std::string(id) + "').getBoundingClientRect().left").to_number());
     };
+    auto top = [&page](const char* id) {
+        return static_cast<float>(page.js.eval(
+            "document.getElementById('" + std::string(id) + "').getBoundingClientRect().top").to_number());
+    };
+    assert_near(width("between-generated"), 10.0f,
+                "empty generated inline owner rect contains its generated margins");
+    assert_near(width("between-control-owner"), 0.0f, "empty inline control owner rect");
+    assert_near(left("between-margin") - left("between-control"), 10.0f,
+                "empty generated inline margins between surrounding text");
+    assert_near(width("between-shrink") - width("between-shrink-control"), 10.0f,
+                "empty generated inline margins add to a shrink-to-fit text line");
     assert_near(left("line-margin-text"), 10.0f, "generated margins before line text");
     assert_near(left("line-real-text"), 10.0f, "real margins before line text");
+    assert_near(left("sibling-text"), 10.0f, "empty inline owner's pseudo margins before sibling text");
+    assert_near(left("after-sibling-text"), 10.0f, "empty inline owner's pseudo margins after sibling text");
     assert_near(left("nested-text"), 10.0f, "generated margins in inline host");
+    assert_near(top("tail-control"), top("wrap-control"), "control words fit on the same line");
+    assert(top("tail-margin") > top("wrap-margin"));
+    assert_near(width("nested-margin") - width("nested-margin-control"), 10.0f,
+                "empty inline owner's pseudo margins in shrink-to-fit host");
+    assert_near(width("empty-nested-margin"), 10.0f,
+                "empty nested inline owner's pseudo margins in shrink-to-fit host");
     // A real empty inline element is the control for the generated box.
     assert_near(width("real-control"), width("empty-edges"), "real inline edge control");
+
+    TestPage body_page(TestPage::Built([](litebird::Document& d) { d.set_url("https://example.test/"); }));
+    body_page.load(R"HTML(<!doctype html>
+<style>
+  body { margin: 0; font: 16px/20px monospace; }
+  body::before { content: ""; display: inline; margin: 0 5px; }
+</style>
+<body><span id="body-text">host</span></body></html>)HTML");
+    const float body_text_left = static_cast<float>(body_page.js.eval(
+        "document.getElementById('body-text').getBoundingClientRect().left").to_number());
+    assert_near(body_text_left, 10.0f, "generated margins on the body line");
 }

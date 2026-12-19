@@ -1849,7 +1849,14 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
         if (!box->line_boxes.empty()) {
             for (const auto& line : box->line_boxes) {
                 for (const auto& frag : line.fragments) {
-                    if (!frag.box || frag.is_space) continue;
+                    // Text spaces have no border box, but positive edge
+                    // spacers from an empty generated inline can be its only
+                    // fragments. Keep those in the geometry walk so the real
+                    // inline owner unions the generated margin run.
+                    const bool generated_inline_edge = frag.is_space && frag.box &&
+                        frag.box->box_type == BoxType::InlineNode && !frag.box->node &&
+                        frag.rect.width > 0.0f;
+                    if (!frag.box || (frag.is_space && !generated_inline_edge)) continue;
                     if (frag.box->box_type == BoxType::ImageNode && frag.box->node && frag.box->node->is_element()) {
                         frag.box->node->as_element()->set_layout_box(frag.rect, frag.box->dimensions.border, frag.box->dimensions.padding);
                     }

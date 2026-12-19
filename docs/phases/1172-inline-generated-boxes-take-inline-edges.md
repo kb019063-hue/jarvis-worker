@@ -26,42 +26,54 @@ background-layer geometry and transform declaration retained; this preserves
 the existing generated-inline image behavior while moving box edges to the
 wrapper.
 
-The min-content walk now carries the edges of empty inline boxes into the
-adjacent unbreakable word (or into the pending edge run when no word is
-present). This matters for shrink-to-fit inline blocks: before the change, a
-zero-width containing block measured a host with `::before { margin: 0 5px }`
-at the word's width alone (40px), omitting both margins. The focused suite
-checks empty `::before` and `::after` margins against a same-word control,
-along with the three Chromium-measured generated widths and a real-span
-control.
+The min-content walk carries the edges of empty inline boxes into an adjacent
+unbreakable word (or into the pending edge run when no word is present). Focused
+probes for empty `::before` and `::after` margins pass in zero-width
+shrink-to-fit hosts, empty and word-bearing inline hosts, body pseudo content,
+and adjacent inline siblings. A paired 60px wrapping fixture also keeps control
+words on one line while generated margins push the tail to the next line.
 
-The focused suite passes after both the inline-item and min-content changes.
-Its numeric Chromium measurements are retained in the comments; the edge
-assertions compare against same-shape controls so font metric rounding does
-not make an otherwise correct contribution fail in the full-suite run. The
-existing generated-box flow, image-painting and empty positioned/floated
-generated-box suites also pass.
+Junco clarified that the watch page was discarded and described the case as an
+empty generated inline with `margin: 0 5px` between text. A minimal
+shrink-to-fit reproduction compares `left<span></span>right` with the same
+line whose empty span has `::before { content: ""; display: inline; margin:
+0 5px }`. Chromium 158 gives the generated span a 10px `getBoundingClientRect`
+width. Before the latest fix, this engine advanced the enclosing shrink-to-fit
+line by 10px too, but reported the empty span itself as 0px wide because the
+geometry synchronizer discarded its margin-only spacer fragments. It now keeps
+positive generated-inline edge fragments in that geometry walk; the empty span
+rect is 10px locally, matching Chromium. The regression asserts both owner
+rects and the enclosing-line width delta. The landing watch still needs to
+remeasure its row before this discrepancy can be considered cleared.
 
-Validation on this head: `make -j2 test` (1,043 engine suites and 114
-cross-origin checks); `make render-conformance` (77/78 reftests, one recorded
-RTL-inline-order difference; 41/41 body-origin pages; 45,016/45,016 Canvas
-checks); `make -j2 conformance` (1,973/1,973), `make js-conformance`
-(1,154/1,158; 90/90 fixed probes), `make dom-conformance` (678/678),
-`make url-conformance` (1,188/1,188), `make xml-conformance` (1,718/1,718),
-`make wpt` (9,570/9,824; 254 listed failures, 0 unlisted), `make diff-trees`
-(6,000 corrected trees), `make diff-xml` (4,000 documents, 0 disagreements;
-3,000 round trips), `make -j2 asan-suite
-SUITE=tests/suites/1172-an-inline-generated-box-takes-its-edges.cpp` (passed),
-`make fuzz` (parser 400, pipeline 400, XML 600 mutations, media 2,400,
-colour 5,009, Brotli 2,000 mutations, network 57 curated + 150 mutations;
-0 findings), `python3 tools/ci/check_suites.py`,
-`python3 tools/ci/check_docs.py --base origin/main`, and `git diff --check`.
+The focused suite passes locally after the inline-item, min-content and
+inline-owner-geometry changes. Its numeric Chromium measurements are retained
+in the comments; the edge assertions compare against same-shape controls so
+font metric rounding does not make an otherwise correct contribution fail in
+the full-suite run. The existing generated-box flow, image-painting and empty
+positioned/floated-box suites also pass.
+
+Earlier implementation validation: `make render-conformance` (77/78
+reftests, one recorded RTL-inline-order difference; 41/41 body-origin pages;
+45,016/45,016 Canvas checks); `make -j2 conformance` (1,973/1,973),
+`make js-conformance` (1,154/1,158; 90/90 fixed probes), `make
+dom-conformance` (678/678), `make url-conformance` (1,188/1,188), `make
+xml-conformance` (1,718/1,718), `make wpt` (9,570/9,824; 254 listed failures,
+0 unlisted), `make diff-trees` (6,000 corrected trees), `make diff-xml` (4,000
+documents, 0 disagreements; 3,000 round trips), focused ASan, `make fuzz`
+(parser 400, pipeline 400, XML 600 mutations, media 2,400, colour 5,009,
+Brotli 2,000 mutations, network 57 curated + 150 mutations; 0 findings).
+
+After the inline-owner geometry fix: the focused suite passes and `make -j2
+test` passes all 1,043 engine suites and 114 cross-origin checks.
 
 ## Still open
 
-Nothing in the horizontal edge cases measured for this task. This phase does
-not change inline layout for flex/grid items, which remains on the existing
-blockification path.
+The browser watch still sees the empty generated box's `margin: 0 5px` as 0px
+of line contribution where Chromium 158 measures 10px, despite the focused
+margin-only and shrink-to-fit probes passing. Reproduce that exact shape before
+closing the task. Inline generated boxes in flex/grid containers remain on
+their existing blockification path and are outside this task's scope.
 
 ## Files
 

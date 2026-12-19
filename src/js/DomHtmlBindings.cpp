@@ -2282,10 +2282,7 @@ void setup_image(Iface& I) {
         return num(image ? static_cast<double>(image->height) : 0.0);
     });
     M.getter("complete", [](Realm&, Element& el) {
-        // Nothing is ever fetched: an image without a source is complete,
-        // one with a source never arrives.
-        const std::string* src = el.attribute("src");
-        return boolean(!src || src->empty());
+        return boolean(image_element_complete(el));
     });
     M.getter("currentSrc", [](Realm&, Element&) { return str(""); });
     M.getter("x", [](Realm&, Element& el) { return num(std::round(el.bounding_box().x)); });

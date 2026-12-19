@@ -988,6 +988,15 @@ void note_iframe_attribute_changed(Realm& realm, Element& iframe, const std::str
 /// HTML §4.12.5.1.1: setting, changing, or removing a `<canvas>` element's
 /// `width` or `height` attribute resizes its bitmap and resets its 2D context.
 void note_canvas_attribute_changed(Realm& realm, Element& canvas);
+/// HTML §4.8.4.3.7 asynchronous `<img>` load state and `complete` attribute.
+void note_image_attribute_changed(Realm& realm, Element& element, const std::string& name);
+void note_image_connected(Element& element);
+void note_image_adopted(Realm& caller_realm, Element& element,
+                        const std::shared_ptr<Document>& old_doc,
+                        const std::shared_ptr<Document>& new_doc);
+void note_image_cloned(Element& element);
+void note_parsed_fragment_images(Node& root);
+bool image_element_complete(const Element& element);
 JsValue iframe_content_window(Realm& caller_realm, Element& iframe);
 JsValue iframe_content_document(Realm& caller_realm, Element& iframe);
 Realm* browsing_realm_of(const Document& document);

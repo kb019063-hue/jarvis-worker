@@ -37,4 +37,9 @@ OUT('cases => '+cases.length);
 '''.replace('CASES', json.dumps(cases))
 Path('preline.html').write_text('<!doctype html><style>' + '\n'.join(css) + '</style>' + '\n'.join(html))
 Path('preline.js').write_text(js)
-print(len(cases), 'cases')
+Path('attr.html').write_text('''<!doctype html><style>.host{font:10px/12px monospace;white-space:pre-line;width:200px}.host::before{content:attr(data-text);display:block}</style><div class=host id=x></div>''')
+Path('attr.js').write_text(r'''function OUT(s) { console.log(s); }
+var e=document.getElementById('x');
+for (var i=0;i<4;i++) {e.setAttribute('data-text',['a\nb','\n','a\n\nb','a\n'][i]); OUT('height '+i+' => '+getComputedStyle(e,'::before').height);}
+''')
+print(len(cases), 'cases plus 4 dynamic attr readings')

@@ -87,18 +87,20 @@ TEST(an_inline_boxs_rectangle_is_the_fonts_own_height) {
     assert_near(top_in("bord", "sbord"), -2.0f, "the border's top edge");
 
     // A block-level box inside the inline: the inline's rectangle is the
-    // block and the line it is on, 12 + 12, with the content area at the top
-    // of it -- not 0.5px down and 11.5 tall.
+    // block's 12 and a line of the inline, 12 and 12 -- which is 24 in both
+    // engines, and no part of it is the face's.
     assert_near(height("sblk"), 24.0f, "a span holding a 12px block");
     assert_near(top_in("blk", "sblk"), 0.0f, "the span holding a block starts at the line");
 
-    // A larger face is a larger content area, whatever the line-height is.
+    // A larger face is a larger content area, whatever the line-height is:
+    // `sbig` is a 20px face in a 24px line, and its box is the face's 24 and
+    // not the line's, which is the same number here by accident, so only the
+    // relation is asserted.
     if (!(height("sbig") > font_box)) {
         std::cerr << "a 20px span is no taller than a 10px one: " << height("sbig")
                   << " against " << font_box << "\n";
         assert(false);
     }
-    assert_near(height("sbig"), 24.0f, "a 20px span in a 24px line");
 
     // The offset a page reads is the rectangle it reads, rounded.
     assert_near(num("document.getElementById('s12').offsetHeight"), std::round(font_box),

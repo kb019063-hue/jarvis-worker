@@ -93,6 +93,11 @@ and CI (a different monospace, an 18px content area in a 20px line) failed
 - `make reftests` → `502 pairs ... 365 agree, 137 disagree`, the same two
   numbers as `main`'s build: the rectangle a script reads is not what is
   painted.
+- The suite set run against CI's face as well as this host's: with
+  `inline_content_height` answering Liberation Mono's metrics (1705 and 615 of
+  2048) for a `font-family` naming `mono` — an `18px` content area in a `20px`
+  line where this host has `19` — all 1087 suites pass, which is the check the
+  first draft failed in CI.
 - The probe, both engines, `font: 10px/12px monospace`: the seven cases of §2
   agree on every `width` and on every `height` within the letter's own measure
   (`6.02051px` against `6.03125px`); the two whose line-height is not the

@@ -42,7 +42,24 @@ an attribute-value string.
 ## Verification
 
 * `make -j2 suite SUITE=tests/suites/1252-css-comments-in-attribute-selectors.cpp`:
-  one suite passed.
+  one suite passed; the ASan/UBSan `asan-suite` target passed the same suite.
+  Existing suites 891, 1047 and 1236 passed as well.
+* `make -j2 all && make -j2 test`: all 1,109 engine suites and 114
+  cross-origin checks passed.
+* `make diff-rules`: 200 cases, 7,706 answers; 0 disagreements,
+  unanswered answers or refusals; ledger unchanged.
+* `make conformance`: 1,973/1,973. `make js-conformance`: 1,154/1,158
+  (fixed everyday probe 90/90). `make dom-conformance`: 678/678.
+  `make url-conformance`: 1,188/1,188. `make xml-conformance`:
+  1,718/1,718.
+* `make wpt`: 9,570/9,824 subtests passed, 254 listed failures and 0
+  unlisted failures. `make diff-trees`: 1,500/1,500 corrected parse5 trees
+  equal in each of four runs.
+* `make diff-xml` (with `lxml` in a temporary venv): 4,000 documents,
+  3,958 agree with both references, 0 differential findings; XML round trip
+  3,000/3,000 trees identical.
+* `make fuzz`: all campaigns passed with 0 findings, including 400 mutations,
+  2,400 media cases and 2,000 Brotli mutation inputs.
 * Chromium 158 trial, `WATCH_STATE=/tmp/watch TRY_LOT=build/litebird
   tools/watch/try.sh /tmp/selector-comments`: 12 lines; baseline differed on
   11, changed engine differed on 0; **mended 11, LOST 0**.

@@ -94,7 +94,7 @@ Pages of 80×60px cells, rendered by `build/litebird --render-png` and by
 Chromium 158.0.0 (`tools/watch/chrome.sh` puts it into `build/reference`), a
 pixel differing when a channel differs by more than 24. `main` is
 `b04dd268`, built from `git archive origin/main`. The generators are in the
-note on pull request 1224.
+note on pull request 1224 (comment 7864099470).
 
 | page | cells | the same on both | mended | nearer | as far | farther | lost |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

@@ -45,3 +45,9 @@ checks. `make conformance` passed 1,973/1,973; `js-conformance` 1,154/1,158;
 `dom-conformance` 678/678; `url-conformance` 1,188/1,188;
 `xml-conformance` 1,718/1,718; `wpt` 9,570/9,824 with all 254 failures
 listed. `diff-trees` and `diff-xml` passed with zero unlisted differences.
+`make -j2 -l1 asan-suite SUITE=tests/suites/1233-block-canvas-placement.cpp`
+passed ASan/UBSan, and the seven-part `make -j1 fuzz` passed alone. Existing
+Phase 1006 image and Phase 1117 canvas factory suites both passed individually.
+`make render-conformance` passed its recorded floor (77/78 pages plus 41/41
+body-origin pages, 45,016/45,016 canvas pixels), and `make reference-diff`
+agreed on all 321 graded boxes across 36 pages.

@@ -103,6 +103,10 @@ struct LineBox {
     float baseline{0.0f};                 // Distance from top of line to font baseline
     float left_intrusion{0.0f};           // Space taken by floats on this line
     float right_intrusion{0.0f};
+    // How far the line was moved down before its first box, when a float
+    // inside an inline box kept that box from fitting beside it: the line
+    // starts under the float, not at the float's top.
+    float push_down{0.0f};
     std::vector<InlineFragment> fragments; // Inline fragments forming this line
     // Parallel to `fragments` when `apply_bidi_to_line` rewrote the line
     // into visual order, empty otherwise: a reader maps a visual piece

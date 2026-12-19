@@ -655,6 +655,15 @@ private:
     uint16_t m_kern_pairs{0};
 };
 
+/// The faces a host holds, in the one order every host gives them: by path,
+/// lexicographically, once each (the search roots nest, so one file is walked
+/// twice), and cut to `limit` **after** the sort. The walk that
+/// feeds it hands paths in the host's `readdir` order, which differs between
+/// two machines with the same fonts and decides which faces a host holding
+/// more than `limit` keeps; `sans-serif` is the first registered family whose
+/// name contains `sans`, so that order is not a detail (finding 1208).
+std::vector<std::string> ordered_face_paths(std::vector<std::string> paths, std::size_t limit);
+
 class FontRenderer {
 public:
     /// How many faces fallback will load at most, however many the host has.

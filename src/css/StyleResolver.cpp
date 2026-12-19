@@ -1458,7 +1458,7 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, (margin_top_auto ? 1u : 0u) | (margin_bottom_auto ? 2u : 0u) |
                         (margin_left_auto ? 4u : 0u) | (margin_right_auto ? 8u : 0u));
     }
-    if (display == Display::Flex || display == Display::Grid ||
+    if (is_flex() || is_grid() ||
         flex_grow != 0.0f || flex_shrink != 1.0f ||
         flex_basis >= 0.0f || gap != 0.0f ||
         align_self != AlignSelf::Auto ||
@@ -4824,9 +4824,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
         else if (val_lower == "inline") style.display = Display::Inline;
         else if (val_lower == "flex") style.display = Display::Flex;
-        else if (val_lower == "inline-flex") { style.display = Display::Flex; style.inline_outside = true; }
+        else if (val_lower == "inline-flex") { style.display = Display::InlineFlex; style.inline_outside = true; }
         else if (val_lower == "grid") style.display = Display::Grid;
-        else if (val_lower == "inline-grid") { style.display = Display::Grid; style.inline_outside = true; }
+        else if (val_lower == "inline-grid") { style.display = Display::InlineGrid; style.inline_outside = true; }
         else if (val_lower == "none") style.display = Display::None;
         else if (val_lower == "inline-block") style.display = Display::InlineBlock;
         else if (val_lower == "table") style.display = Display::Table;
@@ -6898,9 +6898,14 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     // `inline`, and an inline box with no text in it is not generated outside
     // a flex or grid container: such a box had none at all
     // (docs/tasks/1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md).
-    if ((pseudo.is_out_of_flow() || pseudo.is_floated()) &&
-        (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock)) {
-        pseudo.display = Display::Block;
+    if (pseudo.is_out_of_flow() || pseudo.is_floated()) {
+        if (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock) {
+            pseudo.display = Display::Block;
+        } else if (pseudo.display == Display::InlineFlex) {
+            pseudo.display = Display::Flex;
+        } else if (pseudo.display == Display::InlineGrid) {
+            pseudo.display = Display::Grid;
+        }
     }
     if ((pseudo.is_out_of_flow() || pseudo.is_floated()) && pseudo.inline_outside) pseudo.inline_outside = false;
     // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
@@ -8280,16 +8285,26 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // an out-of-flow or floated box is **blockified**, and `inline` computes
     // to `block`. It runs after the whole cascade, when `display` and
     // `position` are both final, because the two declarations may come in
-    // any order. The engine's `Display` enum has no separate `inline-flex`
-    // or `inline-grid`; they are `Flex` and `Grid` with `inline_outside` set,
-    // so the inline forms of box are the ones that change here: without it a
+    // any order. Phase 1181 gives `inline-flex` and `inline-grid` their own
+    // `Display` values; blockified they become `Flex` and `Grid` and the
+    // `inline_outside` set with them is cleared, so the inline forms of box
+    // are the ones that change here: without it a
     // `position: absolute` span stayed `Display::Inline`, `build_boxes`
     // made it an `InlineNode`, and a block child split the span out of the
     // tree -- Chromium 158 reports `display: block` and a real box for the
     // same element (finding 940).
-    if ((style.is_out_of_flow() || style.is_floated()) &&
-        (style.display == Display::Inline || style.display == Display::InlineBlock)) {
-        style.display = Display::Block;
+    if (style.is_out_of_flow() || style.is_floated()) {
+        // CSS Display 3 §2.7: an inline-level box that is blockified becomes
+        // its block-level counterpart -- `inline`/`inline-block` to `block`,
+        // `inline flex` to `flex`, `inline grid` to `grid` (an absolutely
+        // positioned or floated flex/grid container lays out as one).
+        if (style.display == Display::Inline || style.display == Display::InlineBlock) {
+            style.display = Display::Block;
+        } else if (style.display == Display::InlineFlex) {
+            style.display = Display::Flex;
+        } else if (style.display == Display::InlineGrid) {
+            style.display = Display::Grid;
+        }
     }
     // Blockified: `inline-flex` and `inline-grid` become `flex` and `grid`.
     if ((style.is_out_of_flow() || style.is_floated()) && style.inline_outside) {

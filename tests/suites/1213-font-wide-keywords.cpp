@@ -17,8 +17,10 @@ TEST(font_initial_and_revert_restore_the_correct_layout_font) {
       <button id="after" style="font:initial;font-size:22px;font-weight:700;line-height:2">office</button>
       <button id="before" style="font-size:22px;font-weight:700;line-height:2;font:initial">office</button>
       <button id="important" style="font:initial!important;font-size:22px">office</button>
-      <button id="var-initial" style="--f:initial;font:var(--f)">office</button>
-      <button id="var-revert" style="--f:revert;font:var(--f)">office</button>
+      <button id="var-initial" style="font:var(--missing,initial)">office</button>
+      <button id="var-revert" style="font:var(--missing,revert)">office</button>
+      <button id="invalid-var" style="--f:initial;font:var(--f)">office</button>
+      <button id="invalid-var-revert" style="--f:revert;font:var(--f)">office</button>
       <button id="revert-after" style="font:revert;font-size:150%">office</button>
       <button id="initial-after-revert" style="font:revert;font:initial">office</button>
       <button id="revert-after-initial" style="font:initial;font:revert">office</button>
@@ -54,6 +56,12 @@ TEST(font_initial_and_revert_restore_the_correct_layout_font) {
         assert(s.font_variant_ligatures == control.font_variant_ligatures);
         assert(s.font_feature_lig_disable == control.font_feature_lig_disable);
     }
+    for (const char* id : {"invalid-var", "invalid-var-revert"}) {
+        const auto& s = style(id);
+        assert(s.font_size == parent.font_size && s.font_family == parent.font_family);
+        assert(s.font_weight == parent.font_weight && s.font_style == parent.font_style);
+        assert(s.line_height == parent.line_height);
+    }
     const auto& span = style("span");
     assert(span.font_size == parent.font_size && span.font_family == parent.font_family);
     assert(span.font_weight == parent.font_weight && span.font_style == parent.font_style);
@@ -64,4 +72,15 @@ TEST(font_initial_and_revert_restore_the_correct_layout_font) {
     const auto& after = style("after");
     assert(after.font_size == 22 && after.font_weight == 700 && after.line_height_number == 2);
     assert(std::fabs(style("revert-after").font_size - 27) < 0.01f);
+
+    // CSSOM serialises a shorthand followed by a longhand as individual
+    // longhands; the resulting `line-height:revert` must still inherit when
+    // there is no UA value, just as the original shorthand does.
+    TestPage page(TestPage::WithUrl{});
+    page.load(R"HTML(<!doctype html><div style="font:20px/30px monospace">
+      <div id="dynamic">office</div><div id="static" style="font:revert;font-size:12px">office</div>
+    </div>)HTML");
+    page.js.eval("var e=document.getElementById('dynamic'); e.style.setProperty('font','revert'); e.style.setProperty('font-size','12px');");
+    assert(std::fabs(page.js.eval("document.getElementById('dynamic').getBoundingClientRect().height").to_number() - 30) < 0.05);
+    assert(std::fabs(page.js.eval("document.getElementById('static').getBoundingClientRect().height").to_number() - 30) < 0.05);
 }

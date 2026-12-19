@@ -14,7 +14,9 @@ rules = ['font:initial', 'font:revert', 'font:inherit', 'font:unset',
          'font:revert!important;font-size:12px', 'font:initial;font-weight:700',
          'font:revert;font-style:italic', 'font:initial;line-height:25px',
          'font:revert;font-family:monospace', '--f:initial;font:var(--f)',
-         '--f:revert;font:var(--f)', 'font:16px/20px monospace', '']
+         '--f:revert;font:var(--f)', 'font:16px/20px monospace', '',
+         'font:inherit;font-style:italic', 'font:inherit;font-family:monospace',
+         'font:var(--missing,initial)', 'font:var(--missing,revert)']
 cases = []
 html = ['<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0} button{border:0;padding:0;margin:0} h1{margin:0}</style></head><body>']
 for parent in parents:

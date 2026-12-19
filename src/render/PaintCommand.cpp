@@ -24,37 +24,19 @@ std::shared_ptr<AnimatedImage> box_animation(const LayoutBox& box) {
     return node->as_element()->image_animation();
 }
 
-/// Whether a generated box declares a transform of its own. The engine does not move a
-/// generated box by its transform: the pseudo-element's cascade stores the declared value and
-/// never parses it into `transform_matrix`, so `box_has_transform` is false for every generated
-/// box and the box is painted where it would stand without one
-/// (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md). A box that has
-/// one therefore paints no picture, as it painted none before Phase 1106: the picture would
-/// stand where the box does not. `none` and the CSS-wide keywords are no transform; a host's
-/// transform is not the box's own, and is applied by the host's `paint_atom` as for any child.
-bool generated_box_declares_transform(const ComputedStyle& s) {
-    if (!s.has_transform) return false;
-    std::string value;
-    for (char ch : s.transform_str) {
-        if (!std::isspace(static_cast<unsigned char>(ch))) {
-            value.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-        }
-    }
-    return !(value.empty() || value == "none" || value == "initial" || value == "inherit" ||
-             value == "unset" || value == "revert" || value == "revert-layer");
-}
-
 /// The `url()` background images the box paints. An element's are the decoded
 /// pixels it had loaded at layout time (Phase 662), in its Rare slot, one entry
 /// per style layer in the style's order (Phase 808), read through the box's node
 /// so the box carries none of it. A generated box has no node: its own images
 /// are carried by its style (Phase 1106), which is how the painter tells a
-/// generated box's picture from the element's.
+/// generated box's picture from the element's. A generated box that has a
+/// transform paints them like any other box: its cascade parses the declared
+/// `transform` into `transform_matrix` as an element's does (Phase 1224), and
+/// the box is painted where the transform puts it
+/// (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
 const std::vector<std::shared_ptr<ImageData>>& box_background_images(const LayoutBox& box) {
-    static const std::vector<std::shared_ptr<ImageData>> kNone;
     const Node* node = box.node.get();
     if (node && node->is_element()) return node->as_element()->background_images();
-    if (generated_box_declares_transform(*box.style)) return kNone;
     return generated_background_images(box.style);
 }
 
@@ -470,7 +452,16 @@ enum class PaintRole { Block, AtomicBlock, Float, OutOfFlow, Inline };
 
 PaintRole paint_role(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
-    if (box_has_transform(box) || s.is_positioned() || s.opacity < 1.0f) return PaintRole::OutOfFlow;
+    // An inline generated box is a run of text in its host's line: it has no box of its own to
+    // paint, and a box that is not atomic inline-level is not transformable (CSS Transforms 1
+    // §3), so a transform on the run moves nothing (Phase 1224). A transform on it is no
+    // reason to paint it as a stacking context, which would paint the run's background over
+    // the host's whole box -- a text box of an inline formatting context carries its host's
+    // size -- and its text a second time.
+    const bool generated_run = !box.node && box.box_type == BoxType::TextNode;
+    if ((box_has_transform(box) && !generated_run) || s.is_positioned() || s.opacity < 1.0f) {
+        return PaintRole::OutOfFlow;
+    }
     if (s.is_floated()) return PaintRole::Float;
     if (box.box_type == BoxType::TextNode || box.box_type == BoxType::InlineNode) {
         return PaintRole::Inline;
@@ -1382,7 +1373,12 @@ if (!box->line_boxes.empty()) {
         std::vector<std::pair<const LayoutBox*, Rect>> generated_runs;
         for (const auto& frag : line.fragments) {
             if (!frag.box || frag.box->node || !frag.style->has_background_image) continue;
-            if (generated_box_declares_transform(*frag.style)) continue;
+            // A `transform` on an inline generated box changes nothing here: a box that is
+            // not atomic inline-level is not transformable (CSS Transforms 1 §3), so the
+            // browser paints the run's picture where the run stands, as it paints a real
+            // inline element's. Phase 1106 left such a run out, because the box was not
+            // moved by its transform then and the picture would have stood where the box
+            // did not; Phase 1224 moves every box that is transformable.
             // A layer at all, not only a picture: a generated box whose
             // `background` is a gradient alone paints nothing of its own
             // otherwise, and the browser paints its content area with it.

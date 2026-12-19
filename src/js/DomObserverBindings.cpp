@@ -503,6 +503,7 @@ void run_upgrade(Realm& realm, Element& element, const std::shared_ptr<Definitio
         return;
     }
     element.set_custom_state(CustomElementState::Custom);
+    if (auto doc = element.owner_document()) doc->bump_dom_version();
     Node::bump_tree_version();          // `:defined` matches it now
 }
 

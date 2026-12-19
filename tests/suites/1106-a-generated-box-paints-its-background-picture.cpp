@@ -25,12 +25,14 @@
 // here: the engine's line box is 21.078px high where the browser's is 20px
 // (docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md).
 //
-// A generated box that declares a transform of its own paints no picture: the
-// engine does not move a generated box by its transform, so the picture would
-// stand where the box does not
+// A generated box that has a transform of its own is painted where the
+// transform puts it, picture, colour, border and text, since Phase 1224
 // (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
-// `transform: none` is no transform, and a host's transform is not the box's
-// own: the host paints its children inside it.
+// An inline generated box is a run of text in its host's line, and a box that
+// is not atomic inline-level is not transformable (CSS Transforms 1 section
+// 3): a transform on it moves nothing, and its picture is painted where the
+// run stands. `transform: none` is no transform, and a host's transform is
+// not the box's own: the host paints its children inside it.
 //
 // Still open, and not asserted here: a real inline element's `url()` picture
 // is not painted
@@ -163,20 +165,20 @@ TEST(a_generated_box_paints_its_background_picture) {
         assert(bmp.get_pixel(19, 9) == Color(9, 9, 9, 255));
     }
 
-    // A generated box that declares a transform of its own paints no picture:
-    // the engine does not move a generated box by its transform, so the
-    // picture would stand where the box does not. Its colour is where the box
-    // stands, as it was before, and nothing is painted where the transform
-    // would put the box.
+    // A generated box that has a transform of its own is painted where the
+    // transform puts it, picture and colour together (Phase 1224). Before
+    // that the box stood where it would without one and painted no picture.
     {
         const BitmapRenderer bmp = render(
             host + ".h::before{content:\"x\";display:block;width:20px;height:10px;"
                    "background:url(" + uri + ") rgb(9,9,9);transform:translate(10px,8px)}",
             "<div class=h></div>");
-        assert(bmp.get_pixel(0, 0) == Color(9, 9, 9, 255));
-        assert(bmp.get_pixel(19, 9) == Color(9, 9, 9, 255));
-        assert(bmp.get_pixel(10, 8) == Color(9, 9, 9, 255));
-        assert(bmp.get_pixel(25, 14) == page);
+        assert(tiled(bmp, 10, 8, 20, 10, 10, 8));
+        assert(bmp.get_pixel(0, 0) == page);
+        assert(bmp.get_pixel(9, 8) == page);
+        assert(bmp.get_pixel(10, 7) == page);
+        assert(bmp.get_pixel(30, 8) == page);
+        assert(bmp.get_pixel(10, 18) == page);
     }
 
     // `transform: none` is no transform: the picture is painted.
@@ -220,6 +222,7 @@ TEST(a_generated_box_paints_its_background_picture) {
     const int content = static_cast<int>(std::lround(ascent)) + static_cast<int>(std::lround(descent));
     const float word = fonts.measure_text("ab", 16.0f, 400, "monospace", false, true);
     const float gap = fonts.measure_text(" ", 16.0f, 400, "monospace", false, true);
+    const int one_word = static_cast<int>(std::lround(word));
     const int two_words = static_cast<int>(std::lround(2 * word + gap));
     auto top_of = [&](int line_height) { return static_cast<int>(std::floor((line_height - content) / 2.0f)); };
     {
@@ -232,16 +235,21 @@ TEST(a_generated_box_paints_its_background_picture) {
         assert(bmp.get_pixel(0, top + content) == page);
     }
     {
-        // An inline generated box that has a transform paints no picture
-        // either, and nothing where the transform would put it.
+        // An inline generated box that has a transform: the run is not
+        // transformable (CSS Transforms 1 section 3), so the picture is
+        // painted over the run's content area where the run stands, as it is
+        // for a run that has none, and nothing is painted where the transform
+        // would put a box of its own.
         const BitmapRenderer bmp = render(
             host + inline_text +
                 ".h::before{content:\"ab\";display:inline;background:url(" + uri +
                 ");transform:translate(10px,8px)}",
             "<div class=h></div>");
         const int top = top_of(20);
-        assert(bmp.get_pixel(0, top) == page);
-        assert(bmp.get_pixel(10, top + 8) == page);
+        assert(tiled(bmp, 0, top, one_word, content, 0, top));
+        assert(bmp.get_pixel(one_word, top) == page);
+        assert(bmp.get_pixel(0, top + content) == page);
+        assert(bmp.get_pixel(10, top + 8 + content) == page);
     }
     {
         // A line box of 30px: the picture is the content area, and stands in

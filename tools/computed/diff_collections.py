@@ -10,11 +10,11 @@ questions about those objects and grades an answer only where the two references
 agree.
 
     make diff-collections              # the lane, against the ledger
-    make diff-ranges-write        # write the ledger from a run
-    make diff-collections-mutation     # the control: a text node changes, the lane must name it
+    make diff-collections-write        # write the ledger from a run
+    make diff-collections-mutation     # token and toggle controls, both must be named
     python3 tools/computed/diff_collections.py --self-test
 
-The corpus is `tools/computed/ranges.py`; the grading, the ledger and the report
+The corpus is `tools/computed/collection_objects.py`; the grading, the ledger and the report
 are `tools/computed/grading.py`, shared with the four CSSOM lanes so that what
 "the two references agree" means is written down once.
 """
@@ -22,6 +22,7 @@ are `tools/computed/grading.py`, shared with the four CSSOM lanes so that what
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import tempfile
@@ -85,7 +86,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit:
         cases = cases[:args.limit]
     if args.mutation:
-        return mutation(args, cases)
+        print("class-token control:", flush=True)
+        if mutation(args, cases):
+            return 1
+        print("toggleAttribute control:", flush=True)
+        return mutation(args, toggle_mutations(cases))
     tally, raws = run(args, cases)
     # A question that throws in *all three* implementations measures nothing: it is
     # a question the corpus asked wrongly — a helper it does not have, a call that
@@ -117,8 +122,18 @@ def main(argv: list[str] | None = None) -> int:
     return grading.report(tally, ledger, args.verbose)
 
 
+def toggle_mutations(cases: list[dict]) -> list[dict]:
+    """Force the first toggle to be a no-op on the engine's page only."""
+    return [dict(case, perturb={
+        "field": "code",
+        "old": "var a = e.toggleAttribute('data-flag');",
+        "new": "var a = e.toggleAttribute('data-flag', false);",
+        "asks": [["col", "read:toggle-cycle"]],
+    }) for case in cases]
+
+
 def mutation(args: argparse.Namespace, cases: list[dict]) -> int:
-    """Change one comment node on the page the engine alone reads.
+    """Perturb a token or a toggle call on the page the engine alone reads.
 
     The references read the page as written and the engine reads the page with
     one element carrying another list of the same group (a second value its
@@ -215,8 +230,7 @@ def mutation(args: argparse.Namespace, cases: list[dict]) -> int:
 
 
 def self_test() -> int:
-    """Five judgements about this lane's own corpus; the grading is Phases 806
-    and 814's, and their controls cover it."""
+    """The corpus, its isolation and controls; grading is shared with Phase 814."""
     failures = 0
 
     def check(number: int, what: str, ok: bool) -> None:
@@ -269,7 +283,50 @@ def self_test() -> int:
                           grading.Tally(), collection_objects.CANARY)
     check(5, "three answers that agree, canaries included, are graded and clean",
           tally.graded == 1 and not tally.disagreements and not tally.refusals)
-    print(f"self-test: {5 - failures} of 5 controls passed")
+    toggle_keys = {f"col:read:{name}" for name, _ in collection_objects.TOGGLE_READS}
+    toggle_keys.update(f"col:err:{name}" for name, _ in collection_objects.TOGGLE_ERRORS)
+    check(6, "all toggle questions appear exactly once in every page and in the vocabulary",
+          all(toggle_keys <= {f"{e}:{p}" for e, p in case["asks"]}
+              and len(case["asks"]) == len({tuple(ask) for ask in case["asks"]})
+              for case in cases)
+          and {key.split(":", 2)[2] for key in toggle_keys}
+          <= {entry["text"] for entry in collection_objects.vocabulary()})
+
+    # Golden digest of the original 200 cases at seed 1, on main 82135bd.
+    # Remove only the appended follow-ups: all old HTML, code, questions and
+    # mutation scopes must stay byte-for-byte the same, not just keep a count.
+    legacy = []
+    for case in collection_objects.make_cases(200, 1):
+        old = dict(case)
+        old["asks"] = [[e, p] for e, p in case["asks"] if f"{e}:{p}" not in toggle_keys]
+        old["decl"] = {k: v for k, v in case["decl"].items() if k not in toggle_keys}
+        old["code"] = "\n".join(line for line in case["code"].splitlines()
+                                  if not any(line.startswith(f"OUT('{key} | hits=")
+                                             for key in toggle_keys)) + "\n"
+        legacy.append(old)
+    digest = hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
+    check(7, "the original 200 seeded programmes, fixtures and mutation scopes are unchanged",
+          digest == "da3d4a4fca8b08edd5b690b0f180b5be25628151e0750e4a9a8f163be47cd87e")
+
+    moved = toggle_mutations(cases)
+    check(8, "the toggle control changes one call and scopes only its answer",
+          all(case["code"].count(case["perturb"]["old"]) == 1
+              and case["perturb"]["asks"] == [["col", "read:toggle-cycle"]]
+              for case in moved))
+    toggle_case = {"name": "toggle-control", "asks": [["col", "read:toggle-cycle"]],
+                   "decl": {"col:read:toggle-cycle": "toggle-cycle"}}
+    good_toggle = answer({**canaries, "col:read:toggle-cycle": 'true|""|false|null'})
+    bad_toggle = answer({**canaries, "col:read:toggle-cycle": 'false|null|true|'})
+    tally = grading.grade([toggle_case], {"toggle-control": bad_toggle},
+                          {"toggle-control": good_toggle}, {"toggle-control": good_toggle},
+                          grading.Tally(), collection_objects.CANARY)
+    check(9, "a wrong toggle result is reported as a disagreement",
+          tally.keys == ["toggle-control :: col:read:toggle-cycle"])
+    throwing = {"toggle-control": answer({**canaries, "col:read:toggle-cycle": "!TypeError"})}
+    check(10, "a toggle read that throws everywhere is refused as vacuous",
+          grading.vacuous([toggle_case], throwing, throwing, throwing)
+          == ["toggle-control :: col:read:toggle-cycle"])
+    print(f"self-test: {10 - failures} of 10 controls passed")
     if failures:
         print(f"FAIL: {failures} control(s) failed")
         return 1

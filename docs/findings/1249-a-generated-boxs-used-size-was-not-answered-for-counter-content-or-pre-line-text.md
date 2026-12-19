@@ -34,5 +34,6 @@ newline, and the newline that ends the text opens no line. The phase is
 
 **Measured:** against Chromium 158.0.0 on 19 December 2026, beside `main`'s
 binary of `66cf073b`, on the suite's page of 48 hosts. On the head 48 of 48
-rows answer as Chromium; on `main` MAIN_COUNT. `make -j2 test` is
-SUITE_COUNT suites with the cross-origin suite's 114 checks.
+rows answer as Chromium; on `main` 38 of the 48 rows
+differ from Chromium and are mended, 10 are the same, and none is lost. `make -j2 test`
+is 1109 suites with the cross-origin suite's 114 checks.

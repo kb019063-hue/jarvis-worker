@@ -98,7 +98,7 @@ generated size: 48 of 48 rows answered as Chromium 158
 PASSED
 ```
 
-`make -j2 test` is 1106 suites with the cross-origin suite's 114 checks, 0
+`make -j2 test` is 1109 suites with the cross-origin suite's 114 checks, 0
 failures. `make -j2 asan-suite SUITE=tests/suites/1249-a-generated-boxs-used-size-is-answered-for-counter-content-and-pre-line-text.cpp`,
 run alone after a push, ends with `one_suite: 1 suite(s) passed, each alone`
 and no sanitizer report.

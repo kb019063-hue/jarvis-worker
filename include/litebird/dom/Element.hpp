@@ -153,6 +153,7 @@ public:
             m_rare->layout_border = EdgeSizes();
             m_rare->layout_padding = EdgeSizes();
             m_rare->has_used_insets = false;
+            m_rare->has_scrollable_overflow = false;
         }
     }
     void set_layout_box(const Rect& border_box, const EdgeSizes& border = EdgeSizes(),
@@ -200,6 +201,40 @@ public:
             std::max(0.0f, m_bounding_box.width - b.left - b.right),
             std::max(0.0f, m_bounding_box.height - b.top - b.bottom)
         );
+    }
+
+    /// CSSOM View's scrollable area can extend past the used padding box even
+    /// when `height` or `max-height` clips the layout box. Layout supplies the
+    /// dimensions when it sees that overflow; boxes with no overflow keep the
+    /// padding-box fallback and do not allocate this rare data.
+    void set_scrollable_overflow_size(float width, float height) {
+        const Rect padding = padding_box();
+        width = std::max(width, padding.width);
+        height = std::max(height, padding.height);
+        if (width <= padding.width + 0.0001f && height <= padding.height + 0.0001f) {
+            return;
+        }
+        auto& data = rare();
+        if (!data.has_scrollable_overflow) {
+            data.scrollable_overflow_width = width;
+            data.scrollable_overflow_height = height;
+            data.has_scrollable_overflow = true;
+        } else {
+            data.scrollable_overflow_width = std::max(data.scrollable_overflow_width, width);
+            data.scrollable_overflow_height = std::max(data.scrollable_overflow_height, height);
+        }
+    }
+    float scrollable_overflow_width() const {
+        const float padding_width = padding_box().width;
+        return m_rare && m_rare->has_scrollable_overflow
+                   ? std::max(padding_width, m_rare->scrollable_overflow_width)
+                   : padding_width;
+    }
+    float scrollable_overflow_height() const {
+        const float padding_height = padding_box().height;
+        return m_rare && m_rare->has_scrollable_overflow
+                   ? std::max(padding_height, m_rare->scrollable_overflow_height)
+                   : padding_height;
     }
 
     bool has_attribute(const std::string& name) const {
@@ -525,6 +560,11 @@ public:
         /// Layout border widths (stored only when non-zero so Element pays 0 bytes).
         EdgeSizes layout_border;
         EdgeSizes layout_padding;
+        /// CSSOM scrollable overflow is kept only when it exceeds the padding
+        /// box; ordinary elements keep answering from their box dimensions.
+        float scrollable_overflow_width{0.0f};
+        float scrollable_overflow_height{0.0f};
+        bool has_scrollable_overflow{false};
         /// Weak reference to nested browsing context Document for `<iframe>` layout/paint.
         std::weak_ptr<Document> content_document;
         /// The `<img>` element's decoded animation, when its source is one.

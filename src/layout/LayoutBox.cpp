@@ -1061,9 +1061,18 @@ bool LayoutBox::establishes_ifc() const {
     if (children.empty()) return false;
     bool has_inline_content = false;
     for (const auto& child : children) {
-        // Out-of-flow children do not take part in inline flow, and floats are
-        // handled by the formatting context itself.
-        if (child->style->is_out_of_flow() || child->style->is_floated()) continue;
+        // Out-of-flow children do not take part in line breaking, but an
+        // inline-level one still needs an inline formatting context to locate
+        // its hypothetical line position (including any float intrusion), even
+        // when it is the only inline child. Floats are handled by the context
+        // itself; a block-level out-of-flow child alone does not make an IFC.
+        if (child->style->is_out_of_flow()) {
+            if (child->style->out_of_flow_was_inline_level) {
+                has_inline_content = true;
+            }
+            continue;
+        }
+        if (child->style->is_floated()) continue;
         // display: inline-block participates as an atomic inline-level box in
         // its parent's inline formatting context (CSS 2.1 §9.2.2.1).
         if (child->style->is_inline_block()) {
@@ -1269,6 +1278,30 @@ void LayoutBox::layout_block(float containing_width) {
 
     if (establishes_ifc()) {
         layout_inline_formatting_context(containing_width);
+
+        // Inline formatting contexts return before the ordinary block-height
+        // path below. Apply its min/max constraints here too, including when
+        // the only child is an empty inline box or an out-of-flow marker and
+        // the inline pass produced no line boxes. Otherwise `min-height` is
+        // silently lost and the following block moves up by that amount.
+        const float ifc_v_padding_border = dimensions.border.top + dimensions.border.bottom +
+                                           dimensions.padding.top + dimensions.padding.bottom;
+        // The minimum wins if the specified minimum exceeds the maximum.
+        // Clamp to max-height first, then min-height, matching the ordinary
+        // block path and CSS's over-constrained min/max rule.
+        if (s.max_height >= 0.0f) {
+            const float max_h = (s.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, s.max_height - ifc_v_padding_border)
+                                    : s.max_height;
+            dimensions.content.height = std::min(dimensions.content.height, max_h);
+        }
+        if (s.min_height >= 0.0f) {
+            const float min_h = (s.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, s.min_height - ifc_v_padding_border)
+                                    : s.min_height;
+            dimensions.content.height = std::max(dimensions.content.height, min_h);
+        }
+
         // An element with only empty inline children that produce no line boxes
         // (e.g. `<div><span></span></div>`) still self-collapses per CSS 2.1 §8.3.1.
         if (can_self_collapse_base && line_boxes.empty() && dimensions.content.height <= 0.0f) {
@@ -1460,6 +1493,7 @@ void LayoutBox::layout_block(float containing_width) {
             // origin because a box inside an absolutely positioned box is placed
             // before that box's own children are laid out, so the parent moves
             // after the record is made.
+            child->static_offset_x = 0.0f;
             child->static_offset_y = y_cursor + pending_margin.value();
             continue; // Handled in out-of-flow pass
         }
@@ -1584,8 +1618,8 @@ void LayoutBox::layout_block(float containing_width) {
             est_border_top = clear_to;
         }
         child->inherited_bands_offset_y =
-            (has_floats ? 0.0f : inherited_bands_offset_y) + est_border_top +
-            cs.border_width.top + cs.padding.top;
+            ((has_floats || s.is_out_of_flow()) ? 0.0f : inherited_bands_offset_y) +
+            est_border_top + cs.border_width.top + cs.padding.top;
 
         child->layout(dimensions.content.width, definite_height);
 
@@ -1913,6 +1947,102 @@ JustifyContent flip_justify_for_reverse(JustifyContent mode) {
     if (mode == JustifyContent::FlexStart) return JustifyContent::FlexEnd;
     if (mode == JustifyContent::FlexEnd) return JustifyContent::FlexStart;
     return mode;
+}
+
+// A flex item's final main size changes the containing size seen by all of its
+// descendants. Re-run that subtree at the allocated size; changing only the
+// item's dimensions leaves tables, line boxes, and nested layout at the
+// hypothetical size the first pass measured.
+void mark_layout_subtree(LayoutBox& root) {
+    std::vector<LayoutBox*> pending{&root};
+    while (!pending.empty()) {
+        LayoutBox* box = pending.back();
+        pending.pop_back();
+        box->needs_layout = true;
+        box->child_needs_layout = true;
+        for (const auto& child : box->children) {
+            if (child) pending.push_back(child.get());
+        }
+    }
+}
+
+bool has_direct_vertical_percentage_dependency(const LayoutBox& box) {
+    // Percentage heights on direct children use this item's definite height.
+    // A deeper percentage below an auto-height block has no definite basis of
+    // its own and does not depend on the flex item's allocated height.
+    for (const auto& child : box.children) {
+        if (!child || !child->style) continue;
+        const ComputedStyle& style = *child->style;
+        if (style.height_percent != kNoPercent ||
+            style.min_height_percent != kNoPercent ||
+            style.max_height_percent != kNoPercent ||
+            (style.has_top && style.inset_percent.top != 0.0f) ||
+            (style.has_bottom && style.inset_percent.bottom != 0.0f)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool flex_item_needs_main_size_reflow(const LayoutBox& item, bool horizontal) {
+    if (horizontal) {
+        // A changed inline size can rewrap text or re-size any child. Images
+        // also recompute their intrinsic height when their width changes.
+        return !item.children.empty() || item.box_type == BoxType::ImageNode ||
+               item.box_type == BoxType::TextNode;
+    }
+    // These formatting contexts use the flexed size to lay out their own
+    // contents. Ordinary block descendants keep the same size/position when
+    // only their parent's height changes, unless a percentage height or inset
+    // makes that size a containing-block input.
+    return item.box_type == BoxType::FlexNode || item.box_type == BoxType::GridNode ||
+           item.box_type == BoxType::TableNode || has_direct_vertical_percentage_dependency(item);
+}
+
+void relayout_flex_item(LayoutBox& item, bool horizontal, float content_size,
+                        float containing_width, float width_basis = -1.0f) {
+    const float previous_size = horizontal ? item.dimensions.content.width
+                                           : item.dimensions.content.height;
+    if (std::abs(previous_size - content_size) <= 1e-4f) return;
+    if (!flex_item_needs_main_size_reflow(item, horizontal)) {
+        if (horizontal) item.dimensions.content.width = content_size;
+        else item.dimensions.content.height = content_size;
+        return;
+    }
+
+    const SharedComputedStyle original_style = item.style;
+    const float original_width_basis = item.width_basis_override;
+    ComputedStyle allocated = *original_style;
+    if (horizontal) {
+        const float edges = item.dimensions.border.left + item.dimensions.border.right +
+                            item.dimensions.padding.left + item.dimensions.padding.right;
+        allocated.width = content_size +
+            (allocated.box_sizing == BoxSizing::BorderBox ? edges : 0.0f);
+        allocated.width_percent = kNoPercent;
+        // The flex algorithm has already applied these constraints when it
+        // chose `content_size`; they must not clamp the assigned size again
+        // during this content reflow (min-size wins when min exceeds max).
+        allocated.min_width = -1.0f;
+        allocated.max_width = -1.0f;
+        allocated.min_width_percent = kNoPercent;
+        allocated.max_width_percent = kNoPercent;
+    } else {
+        const float edges = item.dimensions.border.top + item.dimensions.border.bottom +
+                            item.dimensions.padding.top + item.dimensions.padding.bottom;
+        allocated.height = content_size +
+            (allocated.box_sizing == BoxSizing::BorderBox ? edges : 0.0f);
+        allocated.height_percent = kNoPercent;
+        allocated.min_height = -1.0f;
+        allocated.max_height = -1.0f;
+        allocated.min_height_percent = kNoPercent;
+        allocated.max_height_percent = kNoPercent;
+    }
+    item.style = std::make_shared<const ComputedStyle>(std::move(allocated));
+    if (width_basis >= 0.0f) item.width_basis_override = width_basis;
+    mark_layout_subtree(item);
+    item.layout(containing_width);
+    item.style = original_style;
+    item.width_basis_override = original_width_basis;
 }
 
 // The cross size a flex parent stretched its item to, carried to the one
@@ -2246,21 +2376,11 @@ void LayoutBox::layout_flex(float containing_width) {
             }
 
             for (size_t i = 0; i < n; ++i) {
-                auto& child = line.items[i];
-                child->dimensions.content.width = final_w[i];
-                // `layout_image` ran at the flex base size before shrink was
-                // resolved. Recompute a ratio-answered height from the final
-                // content width before this item's contribution sizes the
-                // line's cross axis (the auto minimum above may have frozen it
-                // at intrinsic width).
-                if (child->box_type == BoxType::ImageNode && child->image &&
-                    child->image->width > 0 && child->image->height > 0 &&
-                    child->style->height < 0.0f &&
-                    (child->style->width >= 0.0f || child->style->width_percent >= 0.0f)) {
-                    child->dimensions.content.height =
-                        final_w[i] * static_cast<float>(child->image->height) /
-                        static_cast<float>(child->image->width);
-                }
+                // Reflow at the allocated main size before this item's cross-axis
+                // contribution is measured. Descendants see the final width, and
+                // replaced elements recompute ratio-sized heights from it.
+                relayout_flex_item(*line.items[i], true, final_w[i], dimensions.content.width,
+                                   dimensions.content.width);
             }
 
             float total_used_w = 0.0f;
@@ -2410,29 +2530,64 @@ void LayoutBox::layout_flex(float containing_width) {
         dimensions.content.height = (container_inner_h >= 0.0f) ? container_inner_h : max_y_extent;
     } else {
         // Column layout: main axis is vertical (Y), cross axis is horizontal (X).
+        struct ColumnFlexItemSize {
+            float base{0.0f};
+            float hypo{0.0f};
+            float outer{0.0f};
+            float min_size{0.0f};
+            float max_size{-1.0f};
+        };
         struct ColumnFlexLine {
             std::vector<std::shared_ptr<LayoutBox>> items;
+            std::vector<ColumnFlexItemSize> item_sizes;
             float line_items_height{0.0f};
             float total_grow{0.0f};
             float max_width{0.0f};
         };
 
         float container_cross = dimensions.content.width;
+        auto item_size = [](const std::shared_ptr<LayoutBox>& child) {
+            const ComputedStyle& cs = *child->style;
+            const auto& dim = child->dimensions;
+            const float v_pb = dim.border.top + dim.border.bottom +
+                               dim.padding.top + dim.padding.bottom;
+            const float v_margin = dim.margin.top + dim.margin.bottom;
+            float base = std::max(0.0f, dim.content.height);
+            if (cs.flex_basis >= 0.0f || cs.height >= 0.0f) {
+                const float declared = cs.flex_basis >= 0.0f ? cs.flex_basis : cs.height;
+                base = (cs.box_sizing == BoxSizing::BorderBox)
+                           ? std::max(0.0f, declared - v_pb)
+                           : declared;
+            }
+            float min_size = 0.0f;
+            float max_size = -1.0f;
+            if (cs.min_height >= 0.0f) {
+                min_size = (cs.box_sizing == BoxSizing::BorderBox)
+                               ? std::max(0.0f, cs.min_height - v_pb)
+                               : cs.min_height;
+            }
+            if (cs.max_height >= 0.0f) {
+                max_size = (cs.box_sizing == BoxSizing::BorderBox)
+                               ? std::max(0.0f, cs.max_height - v_pb)
+                               : cs.max_height;
+            }
+            if (max_size >= 0.0f) max_size = std::max(max_size, min_size);
+            float hypo = std::max(base, min_size);
+            if (max_size >= 0.0f) hypo = std::min(hypo, max_size);
+            return ColumnFlexItemSize{base, hypo, hypo + v_pb + v_margin,
+                                      min_size, max_size};
+        };
+
         std::vector<ColumnFlexLine> lines;
         if (is_multi_line && container_inner_h >= 0.0f) {
             ColumnFlexLine cur_line;
             for (auto& child : in_flow) {
                 child->layout(container_cross);
-                const ComputedStyle& cs = *child->style;
-                if (cs.flex_basis >= 0.0f && cs.height < 0.0f) {
-                    child->dimensions.content.height = cs.flex_basis;
-                }
-                float item_h = child->dimensions.margin_box().height;
-                float item_w = child->dimensions.margin_box().width;
-
-                float test_h = cur_line.items.empty()
-                                   ? item_h
-                                   : (cur_line.line_items_height + (cur_line.items.size() * row_gap) + item_h);
+                const ColumnFlexItemSize size = item_size(child);
+                const float item_w = child->dimensions.margin_box().width;
+                const float test_h = cur_line.items.empty()
+                    ? size.outer
+                    : (cur_line.line_items_height + cur_line.items.size() * row_gap + size.outer);
 
                 if (!cur_line.items.empty() && test_h > container_inner_h) {
                     lines.push_back(std::move(cur_line));
@@ -2440,8 +2595,9 @@ void LayoutBox::layout_flex(float containing_width) {
                 }
 
                 cur_line.items.push_back(child);
-                cur_line.line_items_height += item_h;
-                cur_line.total_grow += cs.flex_grow;
+                cur_line.item_sizes.push_back(size);
+                cur_line.line_items_height += size.outer;
+                cur_line.total_grow += std::max(0.0f, child->style->flex_grow);
                 cur_line.max_width = std::max(cur_line.max_width, item_w);
             }
             if (!cur_line.items.empty()) {
@@ -2451,35 +2607,85 @@ void LayoutBox::layout_flex(float containing_width) {
             ColumnFlexLine single;
             for (auto& child : in_flow) {
                 child->layout(container_cross);
-                const ComputedStyle& cs = *child->style;
-                if (cs.flex_basis >= 0.0f && cs.height < 0.0f) {
-                    child->dimensions.content.height = cs.flex_basis;
-                }
+                const ColumnFlexItemSize size = item_size(child);
                 single.items.push_back(child);
-                single.line_items_height += child->dimensions.margin_box().height;
-                single.total_grow += cs.flex_grow;
-                single.max_width = std::max(single.max_width, child->dimensions.margin_box().width);
+                single.item_sizes.push_back(size);
+                single.line_items_height += size.outer;
+                single.total_grow += std::max(0.0f, child->style->flex_grow);
+                single.max_width = std::max(single.max_width,
+                                            child->dimensions.margin_box().width);
             }
             lines.push_back(std::move(single));
         }
 
-        // Resolve vertical flex-grow per column line and compute main-axis
-        // remaining height and hypothetical cross widths.
+        // Resolve the column's main-axis flexible lengths. As in the row
+        // algorithm, flex-shrink is weighted by each item's flex base size;
+        // margins, padding and borders remain fixed while the content box
+        // shrinks. The row path treats unspecified min-width as zero; keep
+        // column behavior consistent while honoring explicit min-height.
         std::vector<float> line_cross(lines.size(), 0.0f);
         std::vector<float> line_remaining_h(lines.size(), 0.0f);
         for (size_t li = 0; li < lines.size(); ++li) {
             auto& line = lines[li];
-            float total_gaps = (line.items.size() > 1) ? (line.items.size() - 1) * row_gap : 0.0f;
-            if (container_inner_h >= 0.0f && line.total_grow > 0.0f) {
-                float free_h = container_inner_h - (line.line_items_height + total_gaps);
-                if (free_h > 0.0f) {
-                    for (auto& child : line.items) {
-                        if (child->style->flex_grow > 0.0f) {
-                            float extra = (child->style->flex_grow / line.total_grow) * free_h;
-                            child->dimensions.content.height += extra;
+            const size_t n = line.items.size();
+            const float total_gaps = (n > 1) ? (n - 1) * row_gap : 0.0f;
+            std::vector<float> final_h(n, 0.0f);
+            for (size_t i = 0; i < n; ++i) final_h[i] = line.item_sizes[i].hypo;
+
+            if (container_inner_h >= 0.0f) {
+                const float free_h = container_inner_h - (line.line_items_height + total_gaps);
+                if (free_h > 0.0f && line.total_grow > 0.0f) {
+                    for (size_t i = 0; i < n; ++i) {
+                        const auto& size = line.item_sizes[i];
+                        const float grow = std::max(0.0f, line.items[i]->style->flex_grow);
+                        if (grow <= 0.0f) continue;
+                        float target = size.hypo + (grow / line.total_grow) * free_h;
+                        if (size.max_size >= 0.0f) target = std::min(target, size.max_size);
+                        final_h[i] = std::max(size.min_size, target);
+                    }
+                } else if (free_h < 0.0f) {
+                    float unmet = -free_h;
+                    std::vector<float> given(n, 0.0f);
+                    std::vector<bool> frozen(n, false);
+                    for (size_t round = 0; round <= n && unmet > 1e-4f; ++round) {
+                        float weight = 0.0f;
+                        for (size_t i = 0; i < n; ++i) {
+                            if (!frozen[i]) {
+                                weight += std::max(0.0f, line.items[i]->style->flex_shrink) *
+                                          line.item_sizes[i].base;
+                            }
                         }
+                        if (weight <= 0.0f) break;
+                        const float round_deficit = unmet;
+                        bool gave = false;
+                        for (size_t i = 0; i < n; ++i) {
+                            if (frozen[i]) continue;
+                            const auto& size = line.item_sizes[i];
+                            const float share =
+                                (std::max(0.0f, line.items[i]->style->flex_shrink) * size.base) /
+                                weight * round_deficit;
+                            const float room = std::max(0.0f, size.hypo - size.min_size - given[i]);
+                            const float took = std::min(share, room);
+                            if (took > 0.0f) {
+                                given[i] += took;
+                                unmet -= took;
+                                gave = true;
+                            }
+                            if (given[i] >= room - 1e-6f) frozen[i] = true;
+                        }
+                        if (!gave) break;
+                    }
+                    for (size_t i = 0; i < n; ++i) {
+                        final_h[i] = std::max(0.0f, line.item_sizes[i].hypo - given[i]);
                     }
                 }
+            }
+
+            // Apply the allocated size to the whole item subtree. The first
+            // pass only measured its hypothetical size; tables and other
+            // containers must reflow their descendants to the flexed size.
+            for (size_t i = 0; i < n; ++i) {
+                relayout_flex_item(*line.items[i], false, final_h[i], container_cross);
             }
 
             float total_used_h = 0.0f;
@@ -3298,7 +3504,7 @@ void LayoutBox::layout_text(float containing_width) {
 }
 
 struct InlineItem {
-    enum class Type { Text, Space, LineBreak };
+    enum class Type { Text, Space, LineBreak, OutOfFlow, BlockOutOfFlow };
     Type type{Type::Text};
     std::string text;
     float width{0.0f};
@@ -3320,6 +3526,11 @@ struct InlineItem {
     std::vector<Color> ancestor_backgrounds;
 };
 
+static bool is_out_of_flow_item(const InlineItem& item) {
+    return item.type == InlineItem::Type::OutOfFlow ||
+           item.type == InlineItem::Type::BlockOutOfFlow;
+}
+
 using InlineOverrideCache = std::unordered_map<
     const ComputedStyle*,
     std::unordered_map<const ComputedStyle*, SharedComputedStyle>>;
@@ -3334,7 +3545,21 @@ static void collect_items(
 ) {
     if (!box) return;
     if (stack_is_exhausted()) return;   // inline boxes nested too deeply to follow
-    if (box->style->is_out_of_flow() || box->style->is_floated()) return;
+    if (box->style->is_floated()) return;
+    if (box->style->is_out_of_flow()) {
+        // Keep both outside levels as zero-width markers so whitespace
+        // collapsing and the inline run see the original source order. An
+        // inline-level box uses the aligned line pen; a block-level box uses
+        // the block-start edge and, when inline content precedes it on this
+        // line, the line's block-end for its static point.
+        InlineItem marker;
+        marker.type = box->style->out_of_flow_was_inline_level
+                          ? InlineItem::Type::OutOfFlow
+                          : InlineItem::Type::BlockOutOfFlow;
+        marker.source_box = box;
+        items.push_back(std::move(marker));
+        return;
+    }
 
     if (box->box_type == BoxType::TextNode) {
         const SharedComputedStyle& effective_style = box->style;
@@ -3386,8 +3611,13 @@ static void collect_items(
                            (!preserve_newlines || (str[i] != '\n' && str[i] != '\r'))) {
                         ++i;
                     }
-                    if (!items.empty() && items.back().type == InlineItem::Type::Space &&
-                        !items.back().preserve_space) {
+                    const auto previous_in_flow = std::find_if(
+                        items.rbegin(), items.rend(), [](const InlineItem& candidate) {
+                            return !is_out_of_flow_item(candidate);
+                        });
+                    if (previous_in_flow != items.rend() &&
+                        previous_in_flow->type == InlineItem::Type::Space &&
+                        !previous_in_flow->preserve_space) {
                         continue;
                     }
                     InlineItem item;
@@ -3463,8 +3693,17 @@ static void collect_items(
             collect_items(ch, items, override_cache, available_width, para_style,
                           containing_height);
         }
+        const auto first_new_item = items.begin() + initial_count;
+        const bool has_in_flow_content = std::any_of(
+            first_new_item, items.end(), [](const InlineItem& item) {
+                return !is_out_of_flow_item(item);
+            });
+        const bool has_out_of_flow_markers = std::any_of(
+            first_new_item, items.end(), [](const InlineItem& item) {
+                return is_out_of_flow_item(item);
+            });
 
-        if (items.size() > initial_count) {
+        if (has_in_flow_content) {
             // An enclosing inline box (including an inline `<body>`, whose
             // background Chromium paints on its line fragments in addition to
             // propagating it to the canvas) paints BEHIND any descendant inline
@@ -3476,6 +3715,7 @@ static void collect_items(
                 const ComputedStyle* inline_key = box->style.get();
                 auto& inner_cache = override_cache[inline_key];
                 for (size_t idx = initial_count; idx < items.size(); ++idx) {
+                    if (is_out_of_flow_item(items[idx])) continue;
                     // Do not paint the outer inline span's background/border over
                     // an atomic inline-block child (its own paint_atom handles it).
                     if (items[idx].source_box && items[idx].source_box->style->is_inline_block()) {
@@ -3566,7 +3806,19 @@ static void collect_items(
             push_spacer(margin_right, false);
         } else if (margin_left <= 0.0f && pad_bdr_left <= 0.0f &&
                    pad_bdr_right <= 0.0f && margin_right <= 0.0f) {
-            items.resize(before_left);
+            if (has_out_of_flow_markers) {
+                std::vector<InlineItem> markers;
+                markers.reserve(items.size() - initial_count);
+                for (size_t idx = initial_count; idx < items.size(); ++idx) {
+                    if (is_out_of_flow_item(items[idx])) {
+                        markers.push_back(std::move(items[idx]));
+                    }
+                }
+                items.resize(before_left);
+                for (auto& marker : markers) items.push_back(std::move(marker));
+            } else {
+                items.resize(before_left);
+            }
         } else {
             push_spacer(pad_bdr_right, has_bg || has_bdr);
             push_spacer(margin_right, false);
@@ -3895,7 +4147,8 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
 
     // 3. Line Breaking, wrapping around any floats in scope
     const std::vector<FloatBand>* bands = has_floats ? &float_bands : inherited_bands;
-    const float bands_offset = has_floats ? 0.0f : inherited_bands_offset_y;
+    const float bands_offset = (has_floats || s.is_out_of_flow())
+                                   ? 0.0f : inherited_bands_offset_y;
     auto measure_band = [&](float y, float& left, float& right) -> float {
         if (!bands) {
             left = 0.0f;
@@ -4083,11 +4336,33 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         return std::nullopt;
     };
 
+    struct PendingStaticPosition {
+        std::shared_ptr<LayoutBox> box;
+        size_t line_index{0};
+        float inline_x{0.0f};
+        float line_top{0.0f};
+        float line_left{0.0f};
+        bool block_level{false};
+        bool has_in_flow_before{false};
+    };
+    std::vector<PendingStaticPosition> pending_static_positions;
+
     auto finish_line = [&](LineBox& line, float width) {
+        const float width_before_trim = width;
         while (!line.fragments.empty() && line.fragments.back().is_space &&
                !line.fragments.back().preserve_space) {
             width -= line.fragments.back().rect.width;
             line.fragments.pop_back();
+        }
+        if (width < width_before_trim) {
+            const float trimmed_width = width_before_trim - width;
+            const size_t finishing_line_index = line_boxes.size();
+            for (PendingStaticPosition& pending : pending_static_positions) {
+                if (pending.line_index == finishing_line_index &&
+                    pending.inline_x >= width_before_trim - 0.001f) {
+                    pending.inline_x -= trimmed_width;
+                }
+            }
         }
         if (!line.fragments.empty()) {
             line.rect.width = width;
@@ -4165,6 +4440,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             current_x = 0.0f;
             line_top += line_boxes.empty() ? estimated_line_height : line_boxes.back().rect.height;
             line_capacity = measure_band(line_top, line_left, line_right);
+            continue;
+        }
+
+        if (is_out_of_flow_item(item)) {
+            pending_static_positions.push_back(PendingStaticPosition{
+                item.source_box, line_boxes.size(), current_x, line_top, line_left,
+                item.type == InlineItem::Type::BlockOutOfFlow,
+                !current_line.fragments.empty()});
             continue;
         }
 
@@ -4433,6 +4716,58 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         y_cursor += line.rect.height;
     }
 
+    for (const PendingStaticPosition& pending : pending_static_positions) {
+        if (!pending.box) continue;
+        auto static_parent = pending.box->parent.lock();
+        if (!static_parent) continue;
+
+        float static_x;
+        float static_y;
+        if (pending.block_level) {
+            // A block-level positioned child in an IFC has no inline pen for
+            // its static x: it uses the block-start edge. Its hypothetical
+            // block position is at this line's start unless in-flow inline
+            // content precedes it, in which case that line would finish above
+            // the block. The actual anonymous inline run stays unbroken.
+            static_x = dimensions.content.x;
+            static_y = dimensions.content.y;
+            const size_t completed = std::min(pending.line_index, line_boxes.size());
+            for (size_t i = 0; i < completed; ++i) {
+                static_y += line_boxes[i].rect.height;
+            }
+            if (pending.line_index < line_boxes.size()) {
+                const LineBox& line = line_boxes[pending.line_index];
+                static_y = line.rect.y + (pending.has_in_flow_before ? line.rect.height : 0.0f);
+            }
+        } else if (pending.line_index < line_boxes.size()) {
+            const LineBox& line = line_boxes[pending.line_index];
+            // `inline_x` is the pen in the line's logical item stream. The
+            // line's final origin includes text alignment and float intrusion.
+            static_x = line.rect.x + pending.inline_x;
+            static_y = line.rect.y;
+        } else {
+            // An out-of-flow child alone does not create a line box. Its y is
+            // the sum of the completed lines before this line, including a
+            // taller line ended by <br>; `line_top` is only the estimate used
+            // for float-band queries while line heights are still unknown.
+            static_x = dimensions.content.x + pending.line_left + pending.inline_x;
+            static_y = dimensions.content.y;
+            for (size_t i = 0; i < pending.line_index && i < line_boxes.size(); ++i) {
+                static_y += line_boxes[i].rect.height;
+            }
+        }
+
+        // Inline boxes have no single fragment origin. Give this one the IFC
+        // owner's origin so the offset stays relative when an ancestor moves;
+        // the static point itself retains the fragment's actual line position.
+        if (static_parent->box_type == BoxType::InlineNode) {
+            static_parent->dimensions.content.x = dimensions.content.x;
+            static_parent->dimensions.content.y = dimensions.content.y;
+        }
+        pending.box->static_offset_x = static_x - static_parent->dimensions.content.x;
+        pending.box->static_offset_y = static_y - static_parent->dimensions.content.y;
+    }
+
     dimensions.content.height = content_height_from(y_cursor);
 
     // 5. Populate child TextNodes for backward-compatibility & inspection
@@ -4644,7 +4979,7 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                 } else if (writing_mode == "vertical-lr") {
                     x = cb.x + margin_left + d.border.left + d.padding.left;
                 } else {
-                    x = static_parent->dimensions.content.x + margin_left +
+                    x = static_parent->dimensions.content.x + box->static_offset_x + margin_left +
                         d.border.left + d.padding.left;
                 }
             }

@@ -11,7 +11,9 @@
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/render/SvgRenderer.hpp"
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <map>
 #include <unordered_map>
 #include <utility>
@@ -502,13 +504,12 @@ void normalize_block_children(
         box->box_type != BoxType::TableCellNode) return;
     if (box->children.empty()) return;
 
-    // An out-of-flow box is not part of the flow: it neither joins an inline
-    // run nor splits one (finding 940). `establishes_ifc` skips such children
-    // the same way, so a blockified `position: absolute` span among text
-    // leaves the paragraph one line -- Chromium 158 keeps `abcd efgh` on a
-    // single line with the span at (100,120) above it. Counting it as a
-    // block here would wrap each side of it into its own anonymous block and
-    // break the line in two.
+    // Out-of-flow boxes never split an inline run (finding 940). Keep an
+    // originally inline-level box in the adjacent anonymous run as a zero-
+    // width marker so its line can record the static point. A box originally
+    // block-level stays a sibling for layout_block's block-flow cursor, while
+    // current_anon remains intact so inline content on both sides still shares
+    // one line. Neither kind contributes to line breaking or creates a fragment.
     auto in_flow = [](const std::shared_ptr<LayoutBox>& ch) {
         return !(ch && ch->style && ch->style->is_out_of_flow());
     };
@@ -531,36 +532,67 @@ void normalize_block_children(
     std::shared_ptr<LayoutBox> current_anon = nullptr;
     SharedComputedStyle anon_style;
 
-    for (const auto& ch : box->children) {
-        if (!in_flow(ch) || (ch && ch->style && ch->style->is_floated())) {
-            // Kept where it is, between the runs: the box is out of the flow
-            // and the inline formatting context skips it when it lays the
-            // runs out (finding 940). A float is out of the flow as well
-            // (CSS 2.1 §9.5): it is shifted to the left or right of the
-            // current line box, and the line is laid out around it, so it
-            // does not end the run either. Chromium 158 keeps an
-            // `inline-block`, a float and a word on one line of 20px in a
-            // 300px block, where a run split at the float put the word on a
-            // second line and the block stood 40px tall. `layout_block`
-            // places a float that follows a run on the run's last line when
-            // it fits there and lays the run out again around it.
+    auto ensure_inline_run = [&]() {
+        if (!current_anon) {
+            if (!anon_style) {
+                anon_style = pool.inherited_only(parent_style, Display::Block);
+            }
+            current_anon = LayoutBox::create_anonymous(anon_style);
+            normalized.push_back(current_anon);
+        }
+    };
+
+    for (size_t i = 0; i < box->children.size(); ++i) {
+        const auto& ch = box->children[i];
+        if (ch && ch->style && ch->style->is_floated()) {
+            // Keep floats as siblings without ending the current inline run:
+            // layout_block places a float on its line and lays the run out
+            // around it. Splitting here put the following word on a second
+            // line instead of Chromium's 20px one-line block.
             normalized.push_back(ch);
             continue;
         }
-        bool is_block_level = is_block_level_box(*ch);
-        if (is_block_level) {
+        if (!in_flow(ch)) {
+            // Keep a block-level positioned box outside the anonymous run so
+            // it cannot split the in-flow line. A block parent records its
+            // block cursor; an IFC's collector keeps a distinct zero-width
+            // marker to locate the hypothetical block position without using
+            // inline alignment or indentation. Do not reset current_anon here:
+            // following inline content still joins the same run. Inline-level
+            // markers join that run to use its aligned line insertion point.
+            if (!ch->style->out_of_flow_was_inline_level) {
+                normalized.push_back(ch);
+                continue;
+            }
+            // If a block precedes an inline-level marker, look ahead past
+            // out-of-flow and collapsible whitespace children so it joins the
+            // next inline run rather than sitting between block children.
+            bool belongs_to_inline_run = static_cast<bool>(current_anon);
+            if (!belongs_to_inline_run) {
+                for (size_t j = i + 1; j < box->children.size(); ++j) {
+                    if (!in_flow(box->children[j]) ||
+                        is_whitespace_text_box(*box->children[j])) {
+                        continue;
+                    }
+                    belongs_to_inline_run = !is_block_level_box(*box->children[j]);
+                    break;
+                }
+            }
+            if (belongs_to_inline_run) {
+                ensure_inline_run();
+                current_anon->append_child(ch);
+            } else {
+                normalized.push_back(ch);
+            }
+            continue;
+        }
+        if (is_block_level_box(*ch)) {
             current_anon = nullptr;
             normalized.push_back(ch);
         } else {
             // Whitespace that survived drop_collapsible_whitespace stands
             // between two inline children, so it stays in their group.
-            if (!current_anon) {
-                if (!anon_style) {
-                    anon_style = pool.inherited_only(parent_style, Display::Block);
-                }
-                current_anon = LayoutBox::create_anonymous(anon_style);
-                normalized.push_back(current_anon);
-            }
+            ensure_inline_run();
             current_anon->append_child(ch);
         }
     }
@@ -1007,6 +1039,378 @@ void split_inline_box_around_blocks(
                 out.push_back(current_inline);
             }
             current_inline->append_child(ch);
+        }
+    }
+}
+
+struct TransformOriginComponents {
+    std::string x{"50%"};
+    std::string y{"50%"};
+};
+
+std::vector<std::string> split_transform_origin(const std::string& value) {
+    std::vector<std::string> components;
+    std::size_t start = 0;
+    int depth = 0;
+    for (std::size_t i = 0; i <= value.size(); ++i) {
+        if (i < value.size() && value[i] == '(') ++depth;
+        else if (i < value.size() && value[i] == ')') depth = std::max(0, depth - 1);
+        if (i == value.size() || (depth == 0 && std::isspace(static_cast<unsigned char>(value[i])))) {
+            if (i > start) components.push_back(value.substr(start, i - start));
+            start = i + 1;
+        }
+    }
+    return components;
+}
+
+std::string ascii_lower(std::string value) {
+    for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return value;
+}
+
+bool is_horizontal_origin_keyword(const std::string& value) {
+    return value == "left" || value == "right";
+}
+
+bool is_vertical_origin_keyword(const std::string& value) {
+    return value == "top" || value == "bottom";
+}
+
+TransformOriginComponents transform_origin_components(const std::string& value) {
+    TransformOriginComponents result;
+    const std::vector<std::string> components = split_transform_origin(value);
+    if (components.empty()) return result;
+
+    if (components.size() == 1) {
+        const std::string first = ascii_lower(components[0]);
+        if (is_vertical_origin_keyword(first)) {
+            result.y = components[0];
+        } else {
+            result.x = components[0];
+        }
+        return result;
+    }
+
+    const std::string first = ascii_lower(components[0]);
+    const std::string second = ascii_lower(components[1]);
+    // CSS accepts the two axis keywords in either order. A length or
+    // percentage paired with an edge keyword belongs to the other axis.
+    if (is_vertical_origin_keyword(first) || is_horizontal_origin_keyword(second)) {
+        result.x = components[1];
+        result.y = components[0];
+    } else {
+        result.x = components[0];
+        result.y = components[1];
+    }
+    return result;
+}
+
+bool resolve_transform_origin_component(const std::string& component, float extent,
+                                        float font_size, bool horizontal, float& result) {
+    const std::string value = ascii_lower(component);
+    if (value == "center") {
+        result = extent * 0.5f;
+        return true;
+    }
+    if (horizontal && value == "left") {
+        result = 0.0f;
+        return true;
+    }
+    if (horizontal && value == "right") {
+        result = extent;
+        return true;
+    }
+    if (!horizontal && value == "top") {
+        result = 0.0f;
+        return true;
+    }
+    if (!horizontal && value == "bottom") {
+        result = extent;
+        return true;
+    }
+
+    std::size_t consumed = 0;
+    float number = 0.0f;
+    try {
+        number = std::stof(value, &consumed);
+    } catch (...) {
+        return false;
+    }
+    if (!std::isfinite(number)) return false;
+
+    std::string unit = value.substr(consumed);
+    while (!unit.empty() && std::isspace(static_cast<unsigned char>(unit.front()))) {
+        unit.erase(unit.begin());
+    }
+    if (unit == "%") {
+        result = extent * number / 100.0f;
+    } else if (unit.empty() || unit == "px") {
+        result = number;
+    } else if (unit == "em") {
+        result = number * font_size;
+    } else if (unit == "ex" || unit == "ch") {
+        result = number * font_size * 0.5f;
+    } else if (unit == "pt") {
+        result = number * 96.0f / 72.0f;
+    } else if (unit == "pc") {
+        result = number * 16.0f;
+    } else if (unit == "in") {
+        result = number * 96.0f;
+    } else if (unit == "cm") {
+        result = number * 96.0f / 2.54f;
+    } else if (unit == "mm") {
+        result = number * 96.0f / 25.4f;
+    } else if (unit == "q") {
+        result = number * 96.0f / 101.6f;
+    } else {
+        return false;
+    }
+    return std::isfinite(result);
+}
+
+TransformMatrix2D transform_matrix_about_origin(const ComputedStyle& style,
+                                                const Rect& border_box) {
+    const TransformOriginComponents components = transform_origin_components(style.transform_origin);
+    float origin_x = border_box.width * 0.5f;
+    float origin_y = border_box.height * 0.5f;
+    if (!resolve_transform_origin_component(components.x, border_box.width, style.font_size,
+                                           true, origin_x)) {
+        origin_x = border_box.width * 0.5f;
+    }
+    if (!resolve_transform_origin_component(components.y, border_box.height, style.font_size,
+                                           false, origin_y)) {
+        origin_y = border_box.height * 0.5f;
+    }
+
+    // The overflow rectangles are already in document coordinates. Transform
+    // around the resolved document-space origin (the CSS origin is relative to
+    // the border box), rather than applying a local matrix to absolute points.
+    const float document_origin_x = border_box.x + origin_x;
+    const float document_origin_y = border_box.y + origin_y;
+    return TransformMatrix2D::translation(document_origin_x, document_origin_y)
+        .multiply(style.transform_matrix)
+        .multiply(TransformMatrix2D::translation(-document_origin_x, -document_origin_y));
+}
+
+/// Bounds of the scrollable content area, including the padding box. CSSOM's
+/// scrollable area starts at the element's scroll origin: negative overflow on
+/// the unreachable side does not enlarge it, and a box wholly beyond that
+/// origin cannot make overflow in the other axis reachable either. The
+/// bottom-up walk lets visible descendants contribute without rescanning
+/// subtrees.
+struct ScrollableContentBounds {
+    bool has_bounds{false};
+    float left{0.0f};
+    float top{0.0f};
+    float right{0.0f};
+    float bottom{0.0f};
+
+    void include(const Rect& rect, bool include_empty = false) {
+        if (!include_empty && rect.width <= 0.0f && rect.height <= 0.0f) return;
+        const float x1 = rect.x;
+        const float x2 = rect.x + std::max(0.0f, rect.width);
+        const float y1 = rect.y;
+        const float y2 = rect.y + std::max(0.0f, rect.height);
+        if (!has_bounds) {
+            left = x1;
+            top = y1;
+            right = x2;
+            bottom = y2;
+            has_bounds = true;
+            return;
+        }
+        left = std::min(left, x1);
+        top = std::min(top, y1);
+        right = std::max(right, x2);
+        bottom = std::max(bottom, y2);
+    }
+
+    void include_reachable(const Rect& rect, const Rect& padding_box, bool rtl,
+                           bool independent_axes = false) {
+        const float width = std::max(0.0f, rect.width);
+        const float height = std::max(0.0f, rect.height);
+        const float x1 = rect.x;
+        const float x2 = x1 + width;
+        const float y1 = rect.y;
+        const float y2 = y1 + height;
+
+        // A zero-width line (notably one made by <br>) can still extend the
+        // scrollHeight. Keep it when its point lies on the reachable side of
+        // the horizontal origin; similarly, a zero-height box may extend the
+        // scrollWidth.
+        const bool reaches_x = rtl ? (width > 0.0f ? x1 < padding_box.right()
+                                                   : x1 <= padding_box.right())
+                                   : (width > 0.0f ? x2 > padding_box.left()
+                                                   : x1 >= padding_box.left());
+        const bool reaches_y = height > 0.0f ? y2 > padding_box.top()
+                                              : y1 >= padding_box.top();
+        if (!independent_axes && (!reaches_x || !reaches_y)) return;
+
+        // The horizontal scroll origin is at the left padding edge in LTR and
+        // at the right padding edge in RTL. Vertical scrolling always starts
+        // at the top padding edge. Clip only the unreachable-side part; the
+        // opposite side remains real overflow (including a float that spans
+        // the origin while extending behind it).
+        const float reachable_left = rtl ? x1 : std::max(x1, padding_box.left());
+        const float reachable_right = rtl ? std::min(x2, padding_box.right()) : x2;
+        const float reachable_top = std::max(y1, padding_box.top());
+        const float reachable_bottom = y2;
+        const bool valid_x = reachable_right >= reachable_left;
+        const bool valid_y = reachable_bottom >= reachable_top;
+        if (!independent_axes && (!valid_x || !valid_y)) return;
+        if (!has_bounds) {
+            // Inline and text boxes have no padding-box baseline; their first
+            // actual fragment has to reach both origins before it can seed a
+            // rectangular area.
+            if (!reaches_x || !reaches_y || !valid_x || !valid_y) return;
+            include(Rect(reachable_left, reachable_top,
+                         reachable_right - reachable_left,
+                         reachable_bottom - reachable_top), true);
+            return;
+        }
+        if (reaches_x && valid_x) {
+            left = std::min(left, reachable_left);
+            right = std::max(right, reachable_right);
+        }
+        if (reaches_y && valid_y) {
+            top = std::min(top, reachable_top);
+            bottom = std::max(bottom, reachable_bottom);
+        }
+    }
+
+    Rect rect() const {
+        return has_bounds ? Rect(left, top, std::max(0.0f, right - left),
+                                 std::max(0.0f, bottom - top))
+                          : Rect();
+    }
+};
+
+struct ScrollableOverflowFrame {
+    const LayoutBox* box{nullptr};
+    size_t next_child{0};
+    ScrollableContentBounds content;
+    Rect padding_box;
+    Rect scroll_area;
+    bool rtl{false};
+    bool has_scroll_area{false};
+};
+
+ScrollableOverflowFrame begin_scrollable_overflow_frame(const LayoutBox* box) {
+    ScrollableOverflowFrame frame;
+    frame.box = box;
+    frame.padding_box = box->dimensions.padding_box();
+    frame.rtl = box->style->direction == Direction::Rtl;
+    // Inline and text boxes have no single border or content box. Their actual
+    // fragments are in the owning IFC's line boxes; treating their default
+    // (0,0,0,0) dimensions as geometry would create false overflow at origin.
+    if (box->box_type != BoxType::InlineNode && box->box_type != BoxType::TextNode) {
+        frame.content.include(frame.padding_box, true);
+    }
+    for (const LineBox& line : box->line_boxes) {
+        // Chromium lets a scroll container expose its empty <br>-only lines,
+        // but an overflow-visible box's trailing empty lines are not part of
+        // its scrollable area. A later non-empty line still contributes its
+        // full position, so leading empty lines before text remain counted.
+        if (line.fragments.empty() && box->style->overflow == Overflow::Visible) continue;
+        frame.content.include_reachable(line.rect, frame.padding_box, frame.rtl);
+        for (const InlineFragment& fragment : line.fragments) {
+            frame.content.include_reachable(fragment.rect, frame.padding_box, frame.rtl);
+        }
+    }
+    return frame;
+}
+
+void synchronize_scrollable_overflow(const std::shared_ptr<LayoutBox>& root) {
+    if (!root) return;
+    std::vector<ScrollableOverflowFrame> stack;
+    stack.push_back(begin_scrollable_overflow_frame(root.get()));
+    while (!stack.empty()) {
+        ScrollableOverflowFrame& frame = stack.back();
+        if (frame.next_child < frame.box->children.size()) {
+            const auto& child = frame.box->children[frame.next_child++];
+            if (child) stack.push_back(begin_scrollable_overflow_frame(child.get()));
+            continue;
+        }
+
+        const LayoutBox* box = frame.box;
+        if (frame.content.has_bounds) {
+            frame.scroll_area = frame.content.rect();
+            // The far-side padding extends the scrollable area for a scroll
+            // container, but overflow-visible boxes expose only their actual
+            // content extent. The origin-side padding is already in the initial
+            // padding box.
+            if (box->style->overflow != Overflow::Visible) {
+                const EdgeSizes padding = box->dimensions.padding;
+                if (frame.rtl && frame.scroll_area.left() < frame.padding_box.left()) {
+                    frame.scroll_area.x -= padding.left;
+                    frame.scroll_area.width += padding.left;
+                } else if (!frame.rtl && frame.scroll_area.right() > frame.padding_box.right()) {
+                    frame.scroll_area.width += padding.right;
+                }
+                if (frame.scroll_area.bottom() > frame.padding_box.bottom()) {
+                    frame.scroll_area.height += padding.bottom;
+                }
+            }
+            frame.has_scroll_area = true;
+        }
+        if (box->box_type != BoxType::InlineNode && box->node && box->node->is_element() &&
+            frame.has_scroll_area) {
+            box->node->as_element()->set_scrollable_overflow_size(frame.scroll_area.width,
+                                                                   frame.scroll_area.height);
+        }
+
+        const Rect child_border_box = box->dimensions.border_box();
+        const Rect child_scroll_area = frame.scroll_area;
+        const bool child_has_scroll_area = frame.has_scroll_area;
+        const bool child_is_inline = box->box_type == BoxType::InlineNode;
+        const bool child_is_in_flow = !box->style->is_out_of_flow();
+        const bool child_overflow_visible = box->style->overflow == Overflow::Visible;
+        const bool child_has_transform = box->style->has_transform &&
+                                        !box->style->transform_matrix.is_identity();
+        const TransformMatrix2D child_transform = child_has_transform
+            ? transform_matrix_about_origin(*box->style, child_border_box)
+            : TransformMatrix2D::identity();
+        const Rect ancestor_border_box = child_transform.map_rect(child_border_box);
+        const Rect ancestor_scroll_area = child_transform.map_rect(child_scroll_area);
+        stack.pop_back();
+        if (!stack.empty() && child_is_in_flow) {
+            ScrollableOverflowFrame& parent = stack.back();
+            const bool parent_is_scroll_container =
+                parent.box->style->overflow != Overflow::Visible;
+            // In a scroll container, layout overflow remains part of the area
+            // alongside a transformed descendant's painted overflow. In an
+            // overflow-visible ancestor, only the transformed bounds contribute.
+            // The latter can extend one axis while lying beyond the origin in
+            // the other; scroll containers discard that transformed rectangle
+            // unless it is reachable from both origins.
+            const bool include_layout_bounds =
+                !child_has_transform || parent_is_scroll_container;
+            if (!child_is_inline && box->box_type != BoxType::TextNode) {
+                if (include_layout_bounds) {
+                    parent.content.include_reachable(child_border_box, parent.padding_box,
+                                                     parent.rtl);
+                }
+                if (child_has_transform) {
+                    parent.content.include_reachable(ancestor_border_box, parent.padding_box,
+                                                     parent.rtl, !parent_is_scroll_container);
+                }
+            }
+            // A non-visible overflow box clips its contents from the ancestor's
+            // scrollable area, but its own scrollHeight/scrollWidth still see
+            // those contents. Inline overflow does not establish this clip.
+            // Out-of-flow boxes keep their own scroll metrics but do not grow
+            // an ancestor's scroll area; their static-position geometry is a
+            // separate layout result and is not a flow-content extent.
+            if (child_has_scroll_area && (child_is_inline || child_overflow_visible)) {
+                if (include_layout_bounds) {
+                    parent.content.include_reachable(child_scroll_area, parent.padding_box,
+                                                     parent.rtl);
+                }
+                if (child_has_transform) {
+                    parent.content.include_reachable(ancestor_scroll_area, parent.padding_box,
+                                                     parent.rtl, !parent_is_scroll_container);
+                }
+            }
         }
     }
 }
@@ -2079,6 +2483,13 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             it->first->union_layout_box(lifted);
         }
     }
+
+    // CSSOM's scrollHeight/scrollWidth describe the scrollable overflow, not
+    // just the final (possibly height-clamped) padding box. Compute those
+    // bounds bottom-up from line fragments and descendant boxes after every
+    // position has settled, once per layout instead of rescanning subtrees in
+    // each property getter.
+    synchronize_scrollable_overflow(root_box);
 
     if (root_node && root_node->is_document()) {
         auto doc = std::static_pointer_cast<Document>(root_node);

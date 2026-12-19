@@ -58,10 +58,11 @@ one helper above it:
   element's font size, each `std::lround`ed and then added, which is
   `normal_line_height`'s rounding without the line gap.
 - In the fragment walk, an `InlineNode`'s fragment becomes its content area:
-  `y = floor(frag.y + (frag.height - content) / 2)`, `height = content`. The
-  vertical padding and border are then added on top of that — for every
-  painted inline and not only for a bare one, which is how a bordered span
-  keeps its edges now that the fragment is no longer the line.
+  `height = content`. The vertical padding and border are then added on top of
+  that — for every painted inline and not only for a bare one, which is how a
+  bordered span keeps its edges now that the fragment is no longer the line.
+  Where the box *stands* in the leading is left where the line put it; §5 says
+  why that is a row of its own.
 
 `src/layout/LayoutBox.cpp` was named in the task's file and did not need to
 change: the fragment's place in the line is the line's business, and this row
@@ -69,16 +70,23 @@ is about the rectangle the element reports.
 
 One landed suite held the old height for a case it was not about: #1175's
 spans in `font: 16px/20px monospace` expected `20` (the line box) where
-Chromium says `19` (15 + 4). Six expectations there are now `19`, and the
-suite's own case `floatNeighbour` measures `40 0 38.53 19` in both engines.
+Chromium says `19` (15 + 4). Six expectations there are now the span's height
+*measured at run time* — `var spanHt = box(spanIn(block(), '', 'x')).height;`
+beside the advance the suite already measured — and not the literal `19`,
+because the face is the host's: CI's monospace is not this sandbox's, and a
+number written down here fails there. That is what the first draft of this
+phase got wrong: it also moved the box's `y` to the middle of the leading,
+which made every landed suite that pins an inline's position read the face,
+and CI (a different monospace, an 18px content area in a 20px line) failed
+`1156-an-absolutely-positioned-box-has-no-float` on `b.top - w.top == 0`.
 
 ## 4. Verified
 
 - `make test` → `All 1087 engine test suites passed successfully!`, the new
-  suite `an_inline_boxs_rectangle_is_the_fonts_own_height` among them. Six of
+  suite `an_inline_boxs_rectangle_is_the_fonts_own_height` among them. Five of
   its checks fail on `main`: the height of a span is not less than its line's,
-  `line-height: 30px` does not keep it, the top of the box is not where the
-  leading puts it, and a bordered span loses its edges.
+  `line-height: 30px` and `line-height: 8px` do not keep it, and a padded or
+  bordered span does not add its edges to it.
 - `python3 tools/reference/diff_reference.py --binary build/litebird` →
   `36 pages measured, 321 boxes graded: 36 pages agree with Chromium, 0 boxes
   disagree` — the same pages and boxes as `main`.
@@ -86,11 +94,23 @@ suite's own case `floatNeighbour` measures `40 0 38.53 19` in both engines.
   numbers as `main`'s build: the rectangle a script reads is not what is
   painted.
 - The probe, both engines, `font: 10px/12px monospace`: the seven cases of §2
-  agree on every `y` and every `height`, and on every `width` within the
-  letter's own measure (`6.02051px` against `6.03125px`).
+  agree on every `width` and on every `height` within the letter's own measure
+  (`6.02051px` against `6.03125px`); the two whose line-height is not the
+  face's box (12 and 8, against a content area of 11) agree on `height` and
+  not on `y`, which is the row §5 leaves open.
 
 ## 5. Still open
 
+- Where the content area *stands* in the leading. Chromium centres it: a span
+  in a 30px line is at `y=21`, this engine puts it at the line's top, `12`.
+  The change is four lines — `y = floor(y + (h - content) / 2)` — and it is
+  not here because it makes every inline's `y` read the host's face, and the
+  suites that pin one (`1156`'s `b.top - w.top`, `1175`'s spans, and whatever
+  else measures a span's place) are landed ones whose numbers are this
+  sandbox's. CI runs a different monospace: an 18px content area in a 20px
+  line, where this sandbox has 19, so the box moves a pixel and the suites
+  fail. That draft was built, tested and withdrawn; the row it belongs to is
+  the one that makes the suites measure the face, as `1175` now does.
 - A line of two font sizes: `<span style="font: 20px/24px monospace">A</span><span>one</span>`
   puts the small span's top at `39` where Chromium has `40`. The engine's line
   baseline for the `20px` fragment is fractional (`39.46`), and making it a

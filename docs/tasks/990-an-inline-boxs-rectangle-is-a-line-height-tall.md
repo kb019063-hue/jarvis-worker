@@ -15,12 +15,20 @@ which Chromium measures at the font's own height.
 **Done in Phase 1212**
 (`docs/phases/1212-an-inline-boxs-rectangle-is-the-fonts-own-height.md`,
 finding 1212): the fragment an inline element reports is its content area —
-the face's ascent and descent, each rounded to a whole pixel — placed where
-the leading leaves it and floored to a whole pixel, which is where Chromium's
-inline rectangles stand. `line-height` now moves the box and does not resize
-it: `12px`, `30px` and `8px` lines all report `11px`, a padded or bordered
-inline reports its edges outside that area (`17px`), and a span holding a
-`12px` block reports `24px` in both engines.
+the face's ascent and descent, each rounded to a whole pixel. `line-height` no
+longer resizes it: `12px`, `30px` and `8px` lines all report `11px`, a padded
+or bordered inline reports its edges outside that area (`17px`), and a span
+holding a `12px` block reports `24px` in both engines.
+
+**Still open:** where the content area *stands* in the leading. Chromium puts
+it in the middle of the half-leading — a span in a `30px` line is at `y=21`,
+this engine leaves it at the line's top, `12`. Doing it is four lines; it is
+not done because the face is the host's and the place follows the face's
+ascent, so the landed suites that pin an inline's `y` (1156's `b.top - w.top`
+among them) read a different number on a host with another monospace — CI's
+content area is `18` where this sandbox's is `19` at `font: 16px/20px
+monospace` — and one that is not asserted is one that cannot regress. The row
+that does it makes those suites measure the face first, as 1175 now does.
 
 **Still open:** the rectangle of an inline on a line of two font sizes. With
 `<span style="font: 20px/24px monospace">A</span><span>one</span>`, the small

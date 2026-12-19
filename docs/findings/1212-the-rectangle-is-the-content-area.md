@@ -9,19 +9,24 @@ area — the face's ascent and descent, each rounded to a whole pixel — and CS
 2.1 §10.8.1 puts half of the leading above that area and half below it, so
 `line-height` moves the box without resizing it.
 
-Two things follow that the row did not say. The vertical padding and border
-stand outside the content area, so a bordered inline reports `17px` and not
-`12px`; and the area's top is a whole pixel, floored — `9.5` is `9`, `4.5` is
-`4` — which is what a landed suite of #1150's already held, since its
-`padding-block: 4px` case puts a span's top at `4` with the content area `0.5`
-into the line. The engine's letters are its face's (`6.02051px` against
-Chromium's `6.03125px`), and so is this height: the suite pins the relations
-— three line-heights, the padded box, the bordered box, the inline that holds a
-block — and not the pixels, because CI's monospace is not this sandbox's.
+One thing follows that the row did not say: the vertical padding and border
+stand outside the content area and are *painted* ones' too, so a bordered inline
+reports `17px` and not `12px` — on `main` the edges of a painted inline were
+lost when the fragment stopped being the line.
 
-What is left of the row: on a line of two font sizes the smaller span's top is
-`39` where Chromium has `40`, the inline formatting context's fractional
-baseline for a `20px` fragment; and `Range.getClientRects()` still answers
-nothing. The painted band of an inline's background is still the line box
+The engine's letters are its face's (`6.02051px` against Chromium's
+`6.03125px`), and so is this height, so the suite pins the relations — three
+line-heights, the padded box, the bordered box, the inline that holds a block —
+and not the pixels: CI's monospace is not this sandbox's. Chromium also *puts*
+the content area in the middle of the leading, and this engine leaves it at the
+line's top. That is a row of its own and not a corner of this one: making `y`
+read the ascent makes every inline's place read the host's face, and CI, whose
+content area is `18` where this sandbox's is `19` at `font: 16px/20px
+monospace`, moves the box a pixel and breaks the landed suites that pin one.
+
+What is left of the row: where the box stands in the leading, above; on a line
+of two font sizes the smaller span's top is `39` where Chromium has `40`, the
+inline formatting context's fractional baseline for a `20px` fragment; and
+`Range.getClientRects()` still answers nothing. The painted band of an inline's background is still the line box
 (row 135), which this phase did not touch: `make reftests` is `365 agree, 137
 disagree` on both builds.

@@ -17,8 +17,10 @@
 // The height is the face's and not the layout's, so nothing below writes one
 // down where a relation says it: the three line-heights must give the same
 // height, and the padded and bordered boxes are that height plus their edges.
-// The numbers themselves are pinned by `tests/reference/corpus/`, which lays
-// the same page out in Chromium 158 (`inline-box-content-area.html`).
+// The numbers themselves are pinned by the probe of Phase 1212 §2, which lays
+// the same page out in Chromium 158 (`build/reference/measure2.cjs`): a corpus
+// page cannot grade an inline element, `--dump-layout` printing an `InlineBox`
+// as `w=0 h=0`.
 //
 // What `main` said before this phase: 12 for the first, 30 for the second, 8
 // for the third, 12 for the bordered one -- the line box, and the padding and
@@ -69,12 +71,13 @@ TEST(an_inline_boxs_rectangle_is_the_fonts_own_height) {
         assert(false);
     }
 
-    // `line-height` moves the content area and does not resize it.
+    // `line-height` does not resize the content area. Where it *stands* in the
+    // leading is not asserted: Chromium centres it (`y=21` here) and this
+    // engine still puts it at the line's top (`y=12`), which is a row of its
+    // own -- the face is the host's, and a rectangle that moves with the face's
+    // ascent moves the rectangles landed suites pin (Phase 1212 §5).
     assert_near(height("s30"), font_box, "a span with line-height: 30px");
     assert_near(height("s8"), font_box, "a span with line-height: 8px");
-    // ... and it puts it in the middle of the leading it was given.
-    assert_near(top_in("l30", "s30"), std::floor((30.0f - font_box) * 0.5f),
-                "the span's top in a 30px line");
 
     // The vertical padding and border stand outside the content area, painted
     // spacer or not: 3 above and below, and 2 and 4 from the borders.

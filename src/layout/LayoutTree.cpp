@@ -26,10 +26,9 @@ namespace {
 /// descent, each rounded to a whole pixel before they are added, which is how
 /// Chromium's `SimpleFontData` rounds them and the two parts
 /// `FontRenderer::normal_line_height` adds before the line gap (Phase 1198).
-/// CSS 2.1 §10.8.1 puts half of the leading above that area and half below,
-/// so an inline element's rectangle is the font's own height, not the line's:
-/// `<span>one</span>` in a 12px line is 11px tall in Chromium 158, and 11px
-/// in a 30px line too, where this engine said 12 and 30 (finding 1212).
+/// CSS 2.1 §10.8.1 gives the box that area, not the line box: `<span>one</span>`
+/// in a 12px line is 11px tall in Chromium 158, and 11px in a 30px line too,
+/// where this engine said 12 and 30 (finding 1212).
 float inline_content_height(const ComputedStyle& style) {
     if (!(style.font_size > 0.0f)) return 0.0f;
     const auto [ascent, descent] = FontRenderer::instance().em_ascent_descent(
@@ -2035,17 +2034,16 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // rectangle is its content area, the face's
                                 // ascent and descent centred in the leading
                                 // that line box gave it.
-                                // Placed where the leading leaves it and
-                                // then floored to a whole pixel, which is
-                                // where Chromium's inline rectangles stand:
-                                // 9.5 is 9 and 4.5 is 4, and the width and the
-                                // x stay fractional (CSSOM View §6 asks for
-                                // the union of border boxes, and Blink's are
-                                // whole pixels vertically).
-                                const float content_height = inline_content_height(is);
-                                border_rect.y = std::floor(
-                                    border_rect.y + (border_rect.height - content_height) * 0.5f);
-                                border_rect.height = content_height;
+                                // The fragment is as tall as the line box; the
+                                // inline box's own rectangle is its content
+                                // area, the face's ascent and descent, and is
+                                // not the line's (finding 1212). Where in the
+                                // leading it stands is left where the line put
+                                // it: Chromium centres it, and that is a row of
+                                // its own -- the face is the host's, and a
+                                // rectangle that moves with it moves the
+                                // rectangles landed suites pin.
+                                border_rect.height = inline_content_height(is);
                                 // The vertical edges stand outside every
                                 // fragment: an inline's top and bottom padding
                                 // and border paint on each line the box breaks

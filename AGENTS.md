@@ -678,7 +678,7 @@ was when the last watch ended.
 | | | | |
 | **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |
-| **A Range, named by two boundary points, by three implementations** ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
+| ~~**A Range, named by two boundary points, by three implementations**~~ **Done in Phase 1223** ([phase](docs/phases/1223-range-attr-boundaries-were-already-fixed.md), [finding](docs/findings/1223-the-completed-range-task-still-looked-open.md)) ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
 | | | | |
 | **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
@@ -731,7 +731,7 @@ was when the last watch ended.
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
 | | | | |
-| **Array destructuring reads the places since Phase 137** ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
+| ~~**Array destructuring reads the places since Phase 137**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
@@ -749,9 +749,9 @@ was when the last watch ended.
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
-| **Object-produced Symbol property keys have broad regression coverage in Phase 538** ([task](docs/tasks/object-produced-symbol-property-keys-have-broad-regression.md)) | | | |
+| ~~**Object-produced Symbol property keys have broad regression coverage in Phase 538**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/object-produced-symbol-property-keys-have-broad-regression.md)) | | | |
 | | | | |
-| **Symbol wrappers lacked Symbol.prototype[Symbol.toPrimitive] until Phase 570** ([task](docs/tasks/symbol-wrappers-lacked-symbol-prototype-symbol-toprimitive.md)) | | | |
+| ~~**Symbol wrappers lacked Symbol.prototype[Symbol.toPrimitive] until Phase 570**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/symbol-wrappers-lacked-symbol-prototype-symbol-toprimitive.md)) | | | |
 | | | | |
 | ~~**Date.prototype[Symbol.toPrimitive] exists since Phase 518**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-prototype-symbol-toprimitive-exists-since-phase-518.md)) | | | |
 | | | | |
@@ -770,6 +770,8 @@ was when the last watch ended.
 | | | | |
 | **Legacy Date time fields are bounded since Phase 584** ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
 | | | | |
+| **A legacy `GMT` offset of more than four digits is a date where the browser answers `NaN`: `GMT+999999`, `GMT+12345`, `UTC+01000` and `GMT+01:00:00` all parse** ([task](docs/tasks/1225-a-legacy-gmt-offset-takes-more-digits-than-the-browser.md)) | | | |
+| | | | |
 | **Date month normalization avoids an unsafe cast since Phase 594** ([task](docs/tasks/date-month-normalization-avoids-an-unsafe-cast-since-phase.md)) | | | |
 | | | | |
 | **A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615** ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
@@ -780,13 +782,13 @@ was when the last watch ended.
 | | | | |
 | ~~**The default constructor of a subclass no longer iterates its arguments**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
 | | | | |
-| **`Object.values` and `Object.entries` are told a key is still there** ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
+| ~~**`Object.values` and `Object.entries` are told a key is still there**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
 | | | | |
-| **An Error made without a message has no own `message` property** ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
+| ~~**An Error made without a message has no own `message` property**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
 | | | | |
-| **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
+| ~~**A duplicate lexical declaration is a SyntaxError, since Phase 747**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
 | | | | |
-| **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
+| ~~**A `delete` of a super property is a ReferenceError, since Phase 772**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |

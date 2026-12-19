@@ -1743,7 +1743,9 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         th { font-weight: 700; text-align: center; }
 
         html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, li,
-        section, article, header, footer, nav, main, pre, blockquote, details, summary {
+        section, article, header, footer, nav, main, pre, blockquote, details, summary,
+        form, aside, figure, figcaption, fieldset, legend, dl, dt, dd, address,
+        center, hgroup, menu, dir, search, listing, hr {
             display: block;
         }
         span, a, strong, b, em, i, code {

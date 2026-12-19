@@ -23,7 +23,7 @@ TEST(date_legacy_numeric_fields_are_bounded) {
             for (var z = 0; z < zeros.length; ++z) {
                 add("Mar 5 2024 10:" + zeros[z] + ":00 GMT", base);
                 add("Mar 5 2024 10:00:" + zeros[z] + " GMT", base);
-                add("Mar 5 2024 10:00:00 GMT+" + zeros[z], base);
+                add("Mar 5 2024 10:00:00 GMT+" + zeros[z], z == 0 ? base : NaN);
             }
             // Unseparated legacy offsets have at most four digits.
             add("Mar 5 2024 10:00:00 GMT+2147483647", NaN);

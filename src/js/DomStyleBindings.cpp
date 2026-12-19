@@ -13522,6 +13522,54 @@ bool cascade_keeps_box_out_of_flow(Realm& realm, const Element& element) {
 /// The used `left`, `top`, `right` and `bottom` of an element the layout
 /// placed out of flow. `false` when it has no such box: a box still in the
 /// flow keeps CSSOM's computed `auto`, which is what a browser reads too.
+// The used horizontal margin of a picture whose margin is `auto` (CSS 2.1
+// §10.3.2 and §10.3.3): a browser reports the length, where the computed value
+// is the keyword `auto` (row 92, Phase 1227). An inline or floated picture
+// reports 0. A block picture in normal flow reports what its block container
+// gave it, and its parent must be a block container with a layout box of its
+// own. A flex or grid item, an absolutely positioned picture, and a block box
+// that is not a picture keep the computed keyword; those are the open part of
+// the row.
+bool used_auto_margin_of_image(Realm& realm, const Element& element, const Block& block,
+                               bool left, float& out) {
+    if (block.orphan || block.generated) return false;
+    if (element.tag_name() != "img") return false;
+    if (!element.is_connected() || element.is_foreign()) return false;
+    if (auto document = element.owner_document()) document->ensure_layout();
+    if (!element.has_layout_box()) return false;
+    // The computed values, not the declared text: an unset `display` or
+    // `float` is its initial value, which the declared text does not hold.
+    const std::string display = ascii_lower(computed_longhand(realm, element, block, "display", 1));
+    const std::string position = ascii_lower(computed_longhand(realm, element, block, "position", 1));
+    const std::string floated = ascii_lower(computed_longhand(realm, element, block, "float", 1));
+    if (display == "none") return false;
+    if (position == "absolute" || position == "fixed") return false;   // open: row 92
+    // An auto margin of an inline box, and of a float, is 0 (CSS 2.1 §10.3.2
+    // and §10.3.5): a browser reports `0px` for it, not the keyword.
+    if (display == "inline" || floated != "none") {
+        out = 0.0f;
+        return true;
+    }
+    if (display != "block") return false;
+    std::shared_ptr<Node> keep;
+    const Element* parent = parent_element_of(element, keep);
+    if (!parent || !parent->has_layout_box()) return false;
+    const Node* root = tree_root_of(element);
+    Block parent_block;
+    compute_block(realm, *parent, parent_block, root);
+    const std::string parent_display =
+        ascii_lower(computed_longhand(realm, *parent, parent_block, "display", 1));
+    if (parent_display != "block" && parent_display != "flow-root") return false;
+    const Rect border = element.bounding_box();
+    const Rect outer = parent->bounding_box();
+    const EdgeSizes parent_border = parent->layout_border();
+    const EdgeSizes parent_padding = parent->layout_padding();
+    const float content_left = outer.x + parent_border.left + parent_padding.left;
+    const float content_right = outer.x + outer.width - parent_border.right - parent_padding.right;
+    out = left ? border.x - content_left : content_right - (border.x + border.width);
+    return true;
+}
+
 bool used_insets_of(Realm& realm, const Element& element, const Block& block,
                     std::array<float, 4>& out) {
     // A pseudo-element's box is not the element's box. `::backdrop`, `::before`
@@ -13573,7 +13621,11 @@ bool used_content_size(Realm& realm, const Element& element, const Block& block,
     // inline *replaced* element (an `img`, an `inline-block`) is atomic and
     // has a used width of its own; the engine's own layout box says which is
     // which: a non-replaced inline element's box is assembled from fragments.
-    if (display == "inline" && element.layout_box_from_fragments()) return false;
+    // An `img` is the exception: it is atomic whatever its display, and the
+    // line that holds it assembles its box from a fragment too, so the rule
+    // above would say an inline picture has no used size (row 92, Phase 1227):
+    // a `width: 50%` picture of 40 by 20 reads `100px` in the browser.
+    if (display == "inline" && element.layout_box_from_fragments() && element.tag_name() != "img") return false;
     const Rect border_box = element.bounding_box();
     // What the used `width` measures depends on `box-sizing`, and the answer is
     // the box `width` controls: the content box under `content-box` (the
@@ -13648,6 +13700,17 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         // No layout placed the box: CSSOM keeps the computed value, and for an
         // inset that is `auto` unless one was written.
         return computed_longhand(realm, element, block, name, depth + 1);
+    }
+    // A picture's `auto` horizontal margin reads back as the used length
+    // (row 92): the browser reports what the block gave it, not the keyword.
+    if (depth == 0 && (name == "margin-left" || name == "margin-right")) {
+        const std::string computed = computed_longhand(realm, element, block, name, depth + 1);
+        float used = 0.0f;
+        if (ascii_lower(computed) == "auto" &&
+            used_auto_margin_of_image(realm, element, block, name == "margin-left", used)) {
+            return px_text(used);
+        }
+        return computed;
     }
     // CSSOM exposes the same resolved side through its logical spelling.
     // Map on the element's own writing mode (not the containing block's),

@@ -273,8 +273,9 @@ private:
     bool m_parsed_under_default_namespace{false};
 };
 
-/// Serialize attribute values and forgiving `:is()`/`:where()` selector lists
-/// for CSSStyleRule without changing the stored selector.
+/// Serialize recognized attribute values and forgiving `:is()`/`:where()`
+/// selector lists for CSSStyleRule after CSS Syntax preprocessing, without
+/// changing the stored selector.
 std::string serialize_selector_attribute_values(std::string_view text,
                                               const SelectorNamespaces* namespaces = nullptr);
 

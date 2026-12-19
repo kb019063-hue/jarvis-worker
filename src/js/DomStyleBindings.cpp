@@ -12824,10 +12824,9 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // `calc(-0.5)` to 0, reads `z-index: calc(2147483648)` as 2147483647, and
     // gives `column-count` at least one column). The declared text still
     // carries the `calc()`, which is what `element.style` answers.
-    if (!computed.empty()) {
+    if (computed.find("calc(") != std::string::npos) {
         const auto rule = property_rules().find(name);
-        if (rule != property_rules().end() && rule->second.kind == ValueKind::Integer &&
-            ascii_lower(computed).find("calc(") != std::string::npos) {
+        if (rule != property_rules().end() && rule->second.kind == ValueKind::Integer) {
             // An `env()` this engine has no answer for leaves the calculation
             // unresolved, and an unresolved calculation is invalid at
             // computed-value time: Chromium 158 answers the initial value

@@ -678,8 +678,6 @@ was when the last watch ended.
 | | | | |
 | **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |
-| ~~**A Range, named by two boundary points, by three implementations**~~ **Done in Phase 1223** ([phase](docs/phases/1223-range-attr-boundaries-were-already-fixed.md), [finding](docs/findings/1223-the-completed-range-task-still-looked-open.md)) ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
-| | | | |
 | **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
@@ -697,7 +695,7 @@ was when the last watch ended.
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
-| **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
+| ~~**`calc()` terms keep the order they were written**~~ **Done in Phase 1219** ([phase](docs/phases/1219-calc-terms-already-canonical.md), [finding](docs/findings/1219-calc-terms-already-canonical.md)) ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
@@ -731,8 +729,6 @@ was when the last watch ended.
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
 | | | | |
-| ~~**Array destructuring reads the places since Phase 137**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
-| | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
 | **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) — done in [Phase 1094](docs/phases/1094-a-refused-delete-names-its-object.md) | | | |
@@ -748,10 +744,6 @@ was when the last watch ended.
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
-| | | | |
-| ~~**Object-produced Symbol property keys have broad regression coverage in Phase 538**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/object-produced-symbol-property-keys-have-broad-regression.md)) | | | |
-| | | | |
-| ~~**Symbol wrappers lacked Symbol.prototype[Symbol.toPrimitive] until Phase 570**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/symbol-wrappers-lacked-symbol-prototype-symbol-toprimitive.md)) | | | |
 | | | | |
 | ~~**Date.prototype[Symbol.toPrimitive] exists since Phase 518**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-prototype-symbol-toprimitive-exists-since-phase-518.md)) | | | |
 | | | | |
@@ -781,14 +773,6 @@ was when the last watch ended.
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
 | ~~**The default constructor of a subclass no longer iterates its arguments**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
-| | | | |
-| ~~**`Object.values` and `Object.entries` are told a key is still there**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
-| | | | |
-| ~~**An Error made without a message has no own `message` property**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
-| | | | |
-| ~~**A duplicate lexical declaration is a SyntaxError, since Phase 747**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
-| | | | |
-| ~~**A `delete` of a super property is a ReferenceError, since Phase 772**~~ **Done in Phase 1225** ([phase](docs/phases/1225-rows-done-again.md), [finding](docs/findings/1225-rows-done-again.md)) ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
@@ -932,8 +916,6 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| ~~**A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition**~~ **No longer so: Phase 870 is reverted (#923)** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
-| | | | |
 | ~~**A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`**~~ **Done in Phase 1234** ([phase](docs/phases/1234-a-media-query-that-does-not-parse-is-not-all.md), [finding](docs/findings/1234-a-media-query-that-does-not-parse-was-read-matched-and-serialised-as-it-stood.md)) ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
 | | | | |
 | ~~**`getComputedStyle` does not apply a `:host` rule to the host**~~ **Done in Phase 1018** ([phase](docs/phases/1018-getcomputedstyle-applies-a-host-rule-to-the-host.md), [finding](docs/findings/1018-the-host-rule-was-dropped-before-any-cascade-could-see-it.md), the row struck by [#1018](https://github.com/kb019063-hue/jarvis-worker/pull/1018)) ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
@@ -986,9 +968,5 @@ was when the last watch ended.
 | | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
-| ~~**White space alone that `white-space: pre` keeps is a flex or grid item**~~ **Done in Phase 1157** ([phase](docs/phases/1157-white-space-in-flex-and-grid-containers.md), [finding](docs/findings/1157-preserved-whitespace-became-a-flex-or-grid-item.md)) ([task](docs/tasks/1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item.md)) | | | |
-| | | | |
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
-| | | | |
-| ~~**`[...element.style]` throws: a `CSSStyleDeclaration` has no `@@iterator`**~~ **Done in Phase 1159** ([phase](docs/phases/1159-a-cssstyledeclaration-is-iterable.md), [finding](docs/findings/1159-a-cssstyledeclaration-is-not-iterable.md)) ([task](docs/tasks/1159-a-cssstyledeclaration-is-not-iterable.md)) | | | |
 | | | | |

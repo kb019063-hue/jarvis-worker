@@ -36,7 +36,7 @@ array's element deque empty; its second case crosses the byte threshold with
 ```text
 make -j2 suite SUITE=tests/suites/1214-array-storage-overhead-gc.cpp  passed
 make -j2 suite SUITE=tests/suites/1091-array-storage-gc.cpp            passed
-make -j2 test                                                        1089 engine suites passed; 114 cross-origin checks, 0 failures
+make -j2 test                                                        1090 engine suites passed; 114 cross-origin checks, 0 failures
 ```
 
 These tests prove requests are armed, not that RSS is capped or allocator

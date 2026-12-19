@@ -43,7 +43,8 @@ bookkeeping. Both assertions exercise a local heap and its automatic request.
 ```text
 make -j2 suite SUITE=tests/suites/1214-array-storage-overhead-gc.cpp  passed
 make -j2 suite SUITE=tests/suites/1091-array-storage-gc.cpp            passed
-make -j2 test                                                        1089 engine suites passed; 114 cross-origin checks, 0 failures
+make -j2 test                                                        1090 engine suites passed; 114 cross-origin checks, 0 failures
+python3 tests/array/1091-memory-churn.py --iterations 30                0.169 s, 66,748 KiB peak; 10 automatic collections, result f 100001
 ```
 
 ## What remains open

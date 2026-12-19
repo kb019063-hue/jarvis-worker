@@ -7,11 +7,13 @@
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/ResourceLoader.hpp"
 #include "litebird/render/BitmapRenderer.hpp"
+#include "litebird/render/FontRenderer.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/render/SvgRenderer.hpp"
 #include <cctype>
+#include <cmath>
 #include <map>
 #include <unordered_map>
 #include <utility>
@@ -19,6 +21,22 @@
 namespace litebird {
 
 namespace {
+
+/// The height of an inline box's content area: the face's ascent and its
+/// descent, each rounded to a whole pixel before they are added, which is how
+/// Chromium's `SimpleFontData` rounds them and the two parts
+/// `FontRenderer::normal_line_height` adds before the line gap (Phase 1198).
+/// CSS 2.1 §10.8.1 puts half of the leading above that area and half below,
+/// so an inline element's rectangle is the font's own height, not the line's:
+/// `<span>one</span>` in a 12px line is 11px tall in Chromium 158, and 11px
+/// in a 30px line too, where this engine said 12 and 30 (finding 1212).
+float inline_content_height(const ComputedStyle& style) {
+    if (!(style.font_size > 0.0f)) return 0.0f;
+    const auto [ascent, descent] = FontRenderer::instance().em_ascent_descent(
+        style.font_size, style.font_weight, style.font_family,
+        style.font_style != FontStyle::Normal, 5);
+    return static_cast<float>(std::lround(ascent) + std::lround(descent));
+}
 
 struct CounterContext {
     std::unordered_map<std::string, std::vector<int>> stacks;
@@ -2012,18 +2030,37 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 Rect border_rect = frag.rect;
                                 border_rect.x -= descendant_shift_x;
                                 border_rect.y -= descendant_shift_y;
+                                // The fragment stands in the line box, which
+                                // is as tall as the line; the inline box's own
+                                // rectangle is its content area, the face's
+                                // ascent and descent centred in the leading
+                                // that line box gave it.
+                                // Placed where the leading leaves it and
+                                // then floored to a whole pixel, which is
+                                // where Chromium's inline rectangles stand:
+                                // 9.5 is 9 and 4.5 is 4, and the width and the
+                                // x stay fractional (CSSOM View §6 asks for
+                                // the union of border boxes, and Blink's are
+                                // whole pixels vertically).
+                                const float content_height = inline_content_height(is);
+                                border_rect.y = std::floor(
+                                    border_rect.y + (border_rect.height - content_height) * 0.5f);
+                                border_rect.height = content_height;
+                                // The vertical edges stand outside every
+                                // fragment: an inline's top and bottom padding
+                                // and border paint on each line the box breaks
+                                // over, painted spacer or not. The horizontal
+                                // edges are the ones a painted spacer already
+                                // carries.
+                                border_rect.y -= is.border_width.top + is.padding.top;
+                                border_rect.height += is.border_width.top + is.border_width.bottom +
+                                                      is.padding.top + is.padding.bottom;
                                 if (!spacer_painted) {
-                                    // The vertical edges stand outside every
-                                    // fragment: an inline's top and bottom
-                                    // padding and border paint on each line
-                                    // the box breaks over. The horizontal
-                                    // edges do not -- finding 1191: the left
-                                    // ones belong to the first fragment and
-                                    // the right ones to the last -- so they
-                                    // wait for the flush below.
-                                    border_rect.y -= is.border_width.top + is.padding.top;
-                                    border_rect.height += is.border_width.top + is.border_width.bottom +
-                                                          is.padding.top + is.padding.bottom;
+                                    // The horizontal edges do not stand
+                                    // outside every fragment -- finding 1191:
+                                    // the left ones belong to the first
+                                    // fragment and the right ones to the last
+                                    // -- so they wait for the flush below.
                                     PendingEdgeRect entry;
                                     entry.rect = border_rect;
                                     entry.grow_left = is.border_width.left + is.padding.left;

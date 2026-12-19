@@ -695,7 +695,7 @@ was when the last watch ended.
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
-| **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
+| ~~**`calc()` terms keep the order they were written**~~ **Done in Phase 1219** ([phase](docs/phases/1219-calc-terms-already-canonical.md), [finding](docs/findings/1219-calc-terms-already-canonical.md)) ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |

@@ -7081,6 +7081,14 @@ struct SheetRule {
     std::string selector_text;
     /// A style rule: its declaration block.
     std::vector<RawDeclaration> declarations;
+    /// A style rule: the declarations written after its first nested rule. They
+    /// apply to the rule, as the browser's nested declarations do, and are not
+    /// in `declarations`, which is what its `style` reads.
+    std::vector<RawDeclaration> late_declarations;
+    /// A style rule: the style rules nested in it. They style the page, each on
+    /// its own selector, and are not rules of the sheet's list: `cssRules` does
+    /// not count them, and no index of it moves for them.
+    std::vector<SheetRulePtr> nested;
     /// A `CSSMediaRule`: its query, as written, and the rules inside it.
     /// The cascade applies those only when the query matches the window.
     std::string media_text;
@@ -7421,10 +7429,54 @@ SelectorNamespaces scan_namespaces(const std::string& css) {
     return ns;
 }
 
-// A `@container` condition the references keep the at-rule for: its query's
-// parentheses close. An unclosed one — `@container (min-width: 1px { … }` —
-// makes the whole at-rule invalid, and an invalid at-rule is not in the sheet
-// at all (the eof2c sheets, #1007).
+// CSS Nesting: a style rule's block may hold style rules, each selecting within
+// the rule that holds it (the same resolution the layout parser makes). What
+// the block declares before its first nested rule goes to `before`, what it
+// declares after it to `after`, and the nested rules, each with its own
+// blocks, to `nested`.
+struct NestedBlock {
+    std::string before;
+    std::string after;
+    std::vector<SheetRulePtr> nested;
+};
+
+void split_nested_style_rules(const std::string& body, const std::string& parent,
+                              const SelectorNamespaces* ns, bool block_shield, NestedBlock& out) {
+    bool seen_nested = false;
+    std::size_t decl_start = 0;
+    while (decl_start < body.size()) {
+        const std::size_t open = nested_rule_open_brace(body, decl_start);
+        if (open == std::string::npos) {
+            const std::size_t end = declaration_end(body, decl_start);
+            (seen_nested ? out.after : out.before).append(body, decl_start, end - decl_start);
+            decl_start = end;
+            continue;
+        }
+        seen_nested = true;
+        const std::size_t close = matching_close_brace(body, open);
+        const std::size_t inner_end = close == std::string::npos ? body.size() : close;
+        std::string prelude = body.substr(decl_start, open - decl_start);
+        while (!prelude.empty() && std::isspace(static_cast<unsigned char>(prelude.back()))) prelude.pop_back();
+        std::size_t lead = 0;
+        while (lead < prelude.size() && std::isspace(static_cast<unsigned char>(prelude[lead]))) ++lead;
+        prelude.erase(0, lead);
+        const std::string inner = body.substr(open + 1, inner_end - open - 1);
+        decl_start = close == std::string::npos ? body.size() : close + 1;
+        const std::string resolved = resolve_nested_selector_list(parent, prelude);
+        auto rule = std::make_shared<SheetRule>();
+        if (resolved.empty() || !SelectorList::parse(resolved, rule->selector, ns)) continue;
+        rule->selector_text = resolved;
+        NestedBlock inner_block;
+        split_nested_style_rules(inner, resolved, ns, block_shield, inner_block);
+        rule->declarations = parse_declarations(inner_block.before, false, false, block_shield);
+        rule->late_declarations = parse_declarations(inner_block.after, false, false, block_shield);
+        filter_invalid_keyword_declarations(rule->declarations);
+        filter_invalid_keyword_declarations(rule->late_declarations);
+        rule->nested = std::move(inner_block.nested);
+        out.nested.push_back(std::move(rule));
+    }
+}
+
 bool container_condition_valid(const std::string& text) {
     int depth = 0;
     char quote = 0;
@@ -7771,8 +7823,13 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         auto rule = std::make_shared<SheetRule>();
         if (!SelectorList::parse(code, rule->selector, ns)) continue;
         rule->selector_text = code;
-        rule->declarations = parse_declarations(body, stray_brace, !closed, block_shield);
+        NestedBlock block;
+        split_nested_style_rules(body, code, ns, block_shield, block);
+        rule->declarations = parse_declarations(block.before, stray_brace, !closed, block_shield);
+        rule->late_declarations = parse_declarations(block.after, false, false, block_shield);
         filter_invalid_keyword_declarations(rule->declarations);
+        filter_invalid_keyword_declarations(rule->late_declarations);
+        rule->nested = std::move(block.nested);
         out.push_back(std::move(rule));
     }
 }
@@ -9475,6 +9532,31 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // window, or a `@supports` block whose condition holds, the rules inside
     // it: the block is not flattened into the sheet, so the cascade is where
     // the query and the condition are asked.
+    // A style rule's own declarations, then those after its first nested rule,
+    // then the rules nested in it. A nested rule matches on its own selector, so
+    // it is considered whether or not the rule that holds it matches.
+    // A generic lambda that calls itself, not a std::function: this runs once
+    // per rule of every sheet for every element, and the indirection of a
+    // std::function was most of what the cascade cost over a flat sheet.
+    auto consider_style = [&](auto& self, const SheetRule& rule, int layer) -> void {
+        // A pseudo-element's cascade takes only the selectors whose subject
+        // names it, and matches the originating element by the rest.
+        const long specificity = pseudo_element.empty()
+                                     ? rule.selector.matching_specificity(element, nullptr, tree_host, true)
+                                     : rule.selector.matching_specificity_for_pseudo(element, pseudo_element,
+                                                                                     nullptr, tree_host, true);
+        if (specificity >= 0) {
+            for (const auto& declaration : rule.declarations) {
+                matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
+            }
+            for (const auto& declaration : rule.late_declarations) {
+                matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
+            }
+        }
+        for (const auto& nested : rule.nested) {
+            if (nested) self(self, *nested, layer);
+        }
+    };
     std::vector<const ParsedSheet*> import_stack;
     std::function<void(const std::vector<SheetRulePtr>&, int)> walk =
         [&](const std::vector<SheetRulePtr>& rules, int layer) {
@@ -9521,17 +9603,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // are the animation engine's and the CSSOM's, and matching an
                 // element against them would be matching it against nothing.
                 if (!rule->is_style_or_media()) continue;
-                // A pseudo-element's cascade takes only the selectors whose
-                // subject names it, and matches the originating element by
-                // the rest.
-                const long specificity = pseudo_element.empty()
-                                             ? rule->selector.matching_specificity(element, nullptr, tree_host, true)
-                                             : rule->selector.matching_specificity_for_pseudo(element, pseudo_element,
-                                                                                              nullptr, tree_host, true);
-                if (specificity < 0) continue;
-                for (const auto& declaration : rule->declarations) {
-                    matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
-                }
+                consider_style(consider_style, *rule, layer);
             }
         };
     auto collect = [&](const ParsedSheet& sheet, int layer) { walk(sheet.rules, layer); };
@@ -9643,6 +9715,21 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // ones of their own.
     if (pseudo_element.empty() && !element.is_foreign()) {
         if (const auto& shadow = element.shadow_root()) {
+            // The host-selector variant of `consider_style` above.
+            auto consider_host = [&](auto& self, const SheetRule& rule) -> void {
+                const long specificity = rule.selector.matching_specificity_for_host(element);
+                if (specificity >= 0) {
+                    for (const auto& declaration : rule.declarations) {
+                        matched.push_back({declaration.important ? 5 : 1, specificity, &declaration, true});
+                    }
+                    for (const auto& declaration : rule.late_declarations) {
+                        matched.push_back({declaration.important ? 5 : 1, specificity, &declaration, true});
+                    }
+                }
+                for (const auto& nested : rule.nested) {
+                    if (nested) self(self, *nested);
+                }
+            };
             std::function<void(const std::vector<SheetRulePtr>&, int)> walk_host =
                 [&](const std::vector<SheetRulePtr>& rules, int layer) {
                     for (const auto& rule : rules) {
@@ -9660,11 +9747,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                             continue;
                         }
                         if (!rule->is_style_or_media()) continue;
-                        const long specificity = rule->selector.matching_specificity_for_host(element);
-                        if (specificity < 0) continue;
-                        for (const auto& declaration : rule->declarations) {
-                            matched.push_back({declaration.important ? 5 : 1, specificity, &declaration, true});
-                        }
+                        consider_host(consider_host, *rule);
                     }
                 };
             for_each_descendant(*shadow, [&](Node& node) {

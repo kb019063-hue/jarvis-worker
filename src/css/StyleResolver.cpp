@@ -2180,8 +2180,21 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
     // Match pseudo-classes
     if (!sel.pseudo_classes.empty()) {
         auto parent = element->parent();
+        // The element's siblings are read only by the structural pseudo-classes
+        // below. Building them for `:is()` or `:not()` copied every sibling of
+        // the element, on every match, for an answer that never reads them.
+        bool structural = false;
+        for (const auto& pc : sel.pseudo_classes) {
+            const std::string& n = pc.name;
+            if (n == "first-child" || n == "last-child" || n == "only-child" || n == "nth-child" ||
+                n == "nth-last-child" || n == "first-of-type" || n == "last-of-type" || n == "only-of-type" ||
+                n == "nth-of-type" || n == "nth-last-of-type") {
+                structural = true;
+                break;
+            }
+        }
         std::vector<std::shared_ptr<Element>> sibling_elements;
-        if (parent) {
+        if (parent && structural) {
             for (const auto& child : parent->children()) {
                 if (auto el_child = std::dynamic_pointer_cast<Element>(child)) {
                     sibling_elements.push_back(el_child);

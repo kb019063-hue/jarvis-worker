@@ -1466,6 +1466,22 @@ struct SelectorMatcher {
         return SelectorList::host_question_compound(compound, element, names) == 2 && names;
     }
 
+    // Whether a `:host`-family part (`:host`, `:host-context`) stands anywhere in
+    // the list or in an argument of any of its pseudo-classes. Only such a part asks the matcher
+    // about the host (`compound_answers_host`), so a list without one answers
+    // the same with no host, and need not walk the element's tree for one.
+    static bool list_may_name_host(const SelectorList& list) {
+        for (const auto& complex : list.m_selectors) {
+            for (const auto& compound : complex.compounds) {
+                for (const auto& pseudo : compound.pseudos) {
+                    if (pseudo.kind == Pseudo::Host || pseudo.kind == Pseudo::HostContext) return true;
+                    if (pseudo.list && list_may_name_host(*pseudo.list)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
     bool match_list(const SelectorList& list, const Element& element) const {
         for (const auto& complex : list.m_selectors) {
             if (match_complex(complex, complex.compounds.size() - 1, element, nullptr)) return true;
@@ -1647,7 +1663,18 @@ struct SelectorMatcher {
                 return index > 0 && nth_matches(part.a, part.b, index);
             }
             case Pseudo::Not: return !match_list(*part.list, element);
-            case Pseudo::Is: return match_list(*part.list, element);
+            case Pseudo::Is: {
+                // `:is(.a)` with one plain compound is that compound: the walk
+                // of match_list and match_complex, with no combinator and no
+                // anchor, does nothing but match it. Taking it directly saves
+                // the calls, and the answer is the same.
+                const SelectorList& list = *part.list;
+                if (list.m_selectors.size() == 1 && list.m_selectors[0].compounds.size() == 1 &&
+                    list.m_selectors[0].compounds[0].pseudo_element.empty()) {
+                    return match_compound(list.m_selectors[0].compounds[0], element);
+                }
+                return match_list(list, element);
+            }
             case Pseudo::Has:
                 // A `:has()` on the tree host asks the shadow tree only
                 // where it stands bare beside a top-level `:host` or
@@ -1834,7 +1861,12 @@ struct SelectorMatcher {
 
 bool SelectorList::matches(const Element& element, const Node* scope, const Element* tree_host,
                            bool tree_host_known) const {
-    return SelectorMatcher{scope, tree_host_known ? tree_host : tree_host_of(element)}.match_list(*this, element);
+    if (tree_host_known) return SelectorMatcher{scope, tree_host}.match_list(*this, element);
+    // A list that names no host never reads the host, so the walk to the
+    // root is not made: `:is(.a)` inside a compound is matched once per
+    // ancestor, and the walk was the cost of each of those matches.
+    if (!SelectorMatcher::list_may_name_host(*this)) return SelectorMatcher{scope, nullptr}.match_list(*this, element);
+    return SelectorMatcher{scope, tree_host_of(element)}.match_list(*this, element);
 }
 
 // Specificity (Selectors 4, section 17). :is(), :not() and :has() count as

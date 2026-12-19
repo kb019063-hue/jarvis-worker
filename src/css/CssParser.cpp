@@ -2295,23 +2295,217 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
         }
 
         Rule rule = parse_rule();
-        if (emit_rules && !rule.selectors.empty() && !rule.declarations.empty()) {
-            rule.layer_name = current_layer;
+        // The rule, then the rules nested in it, in source order, each under
+        // the same layer and queries as the rule that holds it.
+        std::vector<Rule> group;
+        group.push_back(std::move(rule));
+        for (Rule& nested : m_nested_rules) group.push_back(std::move(nested));
+        m_nested_rules.clear();
+        for (Rule& r : group) {
+            if (!(emit_rules && !r.selectors.empty() && !r.declarations.empty())) continue;
+            r.layer_name = current_layer;
             if (!active_media.empty()) {
-                rule.media_queries = active_media;
+                r.media_queries = active_media;
             }
             if (!active_container.empty()) {
-                rule.container_queries = active_container;
+                r.container_queries = active_container;
             }
-            sheet.rules.push_back(std::move(rule));
+            sheet.rules.push_back(std::move(r));
         }
     }
 
     while (frames.size() > 1) pop_frame();
 }
 
+namespace {
+
+// Skips a quoted string or comment that starts at `i`, returning the index of
+// its last character, or `i` when there is none.
+std::size_t skip_string_or_comment(std::string_view text, std::size_t i) {
+    const char c = text[i];
+    if (c == '"' || c == '\'') {
+        for (std::size_t j = i + 1; j < text.size(); ++j) {
+            if (text[j] == '\\') { ++j; continue; }
+            if (text[j] == c) return j;
+        }
+        return text.size() - 1;
+    }
+    if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+        const std::size_t end = text.find("*/", i + 2);
+        return end == std::string_view::npos ? text.size() - 1 : end + 1;
+    }
+    return i;
+}
+
+} // namespace
+
+std::size_t nested_rule_open_brace(std::string_view text, std::size_t from) {
+    // White space and comments before the first token are not part of it.
+    std::size_t start = from;
+    while (start < text.size()) {
+        if (std::isspace(static_cast<unsigned char>(text[start]))) { ++start; continue; }
+        if (text[start] == '/' && start + 1 < text.size() && text[start + 1] == '*') {
+            const std::size_t end = text.find("*/", start + 2);
+            if (end == std::string_view::npos) return std::string_view::npos;
+            start = end + 2;
+            continue;
+        }
+        break;
+    }
+    if (start >= text.size()) return std::string_view::npos;
+    // A custom property's value may hold braces: `--x: { a }` is a declaration.
+    if (text.compare(start, 2, "--") == 0) return std::string_view::npos;
+    from = start;
+    int depth = 0;
+    for (std::size_t i = from; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '"' || c == '\'' || c == '/') {
+            const std::size_t last = skip_string_or_comment(text, i);
+            if (last != i) { i = last; continue; }
+        }
+        if (c == '(' || c == '[') { ++depth; continue; }
+        if (c == ')' || c == ']') { if (depth > 0) --depth; continue; }
+        if (depth > 0) continue;
+        if (c == ';' || c == '}') return std::string_view::npos;
+        if (c == '{') return i;
+    }
+    return std::string_view::npos;
+}
+
+std::size_t matching_close_brace(std::string_view text, std::size_t open) {
+    int depth = 0;
+    for (std::size_t i = open; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '"' || c == '\'' || c == '/') {
+            const std::size_t last = skip_string_or_comment(text, i);
+            if (last != i) { i = last; continue; }
+        }
+        if (c == '{') ++depth;
+        else if (c == '}' && --depth == 0) return i;
+    }
+    return std::string_view::npos;
+}
+
+std::string resolve_nested_selector_list(std::string_view parent, std::string_view prelude) {
+    if (css_trim_view(parent).empty()) return {};
+    // `:is(X)` matches what X matches and has X's specificity (Selectors 4 §17),
+    // so a parent that is one plain compound is written as itself. The nested
+    // rule matches the same elements, and each `:is()` check it would cost on
+    // every candidate element is saved.
+    const std::string parent_text(css_trim_view(parent));
+    const bool plain = std::all_of(parent_text.begin(), parent_text.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == '#' || c == '*';
+    });
+    // The parent is pasted as itself only where that is the same selector. A
+    // raw type name or `*` pasted after another simple selector runs into it
+    // (`.x&` with `div` is `.xdiv`), so there `&` is `:is(parent)`, which keeps
+    // the parent's meaning and specificity.
+    const std::string as_is = plain ? parent_text : ":is(" + parent_text + ")";
+    const std::string wrapped = ":is(" + parent_text + ")";
+    const bool class_or_id_first = plain && !parent_text.empty() && (parent_text[0] == '.' || parent_text[0] == '#');
+    std::string out;
+    for (std::string_view part : split_top_level(prelude, ',')) {
+        const std::string child(css_trim_view(part));
+        if (child.empty()) return {};
+        std::string one;
+        if (child.find('&') != std::string::npos) {
+            for (std::size_t i = 0; i < child.size(); ++i) {
+                const char c = child[i];
+                if (c != '&') {
+                    one += c;
+                    continue;
+                }
+                const char prev = i > 0 ? child[i - 1] : ' ';
+                const char next = i + 1 < child.size() ? child[i + 1] : ' ';
+                const bool at_compound_start = std::isspace(static_cast<unsigned char>(prev)) || prev == '>' || prev == '+' || prev == '~' || prev == ',' || prev == '(';
+                const bool name_follows = std::isalnum(static_cast<unsigned char>(next)) || next == '-' || next == '_';
+                const bool raw_ok = plain && !name_follows && (at_compound_start || class_or_id_first);
+                one += raw_ok ? as_is : wrapped;
+            }
+        } else {
+            one = as_is + " " + child;
+        }
+        if (!out.empty()) out += ", ";
+        out += one;
+    }
+    return out;
+}
+
+std::size_t declaration_end(std::string_view text, std::size_t from) {
+    int depth = 0;
+    for (std::size_t i = from; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '"' || c == '\'' || c == '/') {
+            const std::size_t last = skip_string_or_comment(text, i);
+            if (last != i) { i = last; continue; }
+        }
+        if (c == '(' || c == '[' || c == '{') ++depth;
+        else if (c == ')' || c == ']' || c == '}') { if (depth > 0) --depth; }
+        else if (c == ';' && depth == 0) return i + 1;
+    }
+    return text.size();
+}
+
+bool CssParser::nested_rule_follows() const {
+    return nested_rule_open_brace(m_css, m_cursor) != std::string_view::npos;
+}
+
+std::string CssParser::resolve_nested_selectors(std::string_view prelude) const {
+    // Outside a rule there is nothing to nest in: a rule inside an invalid one
+    // is dropped with it.
+    return resolve_nested_selector_list(m_parent_selector_text, prelude);
+}
+
+void CssParser::parse_rule_body(Rule& rule) {
+    while (m_cursor < m_css.size()) {
+        consume_whitespace_and_comments();
+        if (peek() == '}' || m_cursor >= m_css.size()) {
+            if (peek() == '}') advance();
+            break;
+        }
+        if (nested_rule_follows()) {
+            std::string prelude = read_prelude_before_brace_or_semicolon();
+            // The prelude stops at the `{`, which is still to be read.
+            const std::size_t open = m_cursor;
+            if (!match('{')) break;
+            if (m_nested_rule_depth >= kMaxNestedRuleDepth) {
+                // Too deep to resolve: its block is skipped as a whole.
+                const std::size_t close = matching_close_brace(m_css, open);
+                m_cursor = close == std::string_view::npos ? m_css.size() : close + 1;
+                continue;
+            }
+            const std::string resolved = resolve_nested_selectors(prelude);
+            Rule nested;
+            if (!resolved.empty()) {
+                const std::string probe = resolved + " {}";
+                CssParser sub(probe);
+                nested = sub.parse_rule();
+            }
+            // The nested block's own rules see this rule as their parent. Its
+            // slot is taken before its body is read, so it comes before them.
+            const size_t slot = m_nested_rules.size();
+            const std::string saved_parent = m_parent_selector_text;
+            m_parent_selector_text = nested.selectors.empty() ? std::string() : resolved;
+            ++m_nested_rule_depth;
+            parse_rule_body(nested);
+            --m_nested_rule_depth;
+            m_parent_selector_text = saved_parent;
+            if (!nested.selectors.empty()) {
+                m_nested_rules.insert(m_nested_rules.begin() + static_cast<std::ptrdiff_t>(slot), std::move(nested));
+            }
+            continue;
+        }
+        Declaration d = parse_declaration();
+        if (!d.property.empty() && css_keyword_value_is_valid(d.property, d.value)) {
+            rule.declarations.push_back(std::move(d));
+        }
+    }
+}
+
 Rule CssParser::parse_rule() {
     Rule rule;
+    size_t sel_begin = m_cursor;
+    size_t sel_end = m_cursor;
 
     // Parse selector list (separated by top-level comma)
     while (m_cursor < m_css.size()) {
@@ -2328,6 +2522,7 @@ Rule CssParser::parse_rule() {
             continue;
         }
         if (peek() == '{') {
+            sel_end = m_cursor;
             advance();
             break;
         }
@@ -2338,18 +2533,10 @@ Rule CssParser::parse_rule() {
         }
     }
 
-    // Parse declarations
-    while (m_cursor < m_css.size()) {
-        consume_whitespace_and_comments();
-        if (peek() == '}' || m_cursor >= m_css.size()) {
-            if (peek() == '}') advance();
-            break;
-        }
-        Declaration d = parse_declaration();
-        if (!d.property.empty() && css_keyword_value_is_valid(d.property, d.value)) {
-            rule.declarations.push_back(std::move(d));
-        }
-    }
+    // The selector list as written: the parent of any rule nested in the block.
+    m_parent_selector_text = std::string(css_trim_view(std::string_view(m_css).substr(sel_begin, sel_end - sel_begin)));
+    parse_rule_body(rule);
+    m_parent_selector_text.clear();
 
     return rule;
 }

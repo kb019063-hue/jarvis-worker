@@ -37,6 +37,9 @@ applied style rule.
   and 114 cross-origin checks passed.
 * `make diff-rules`: 200 cases, 7,706 answers graded, 0 excluded,
   disagreements, unanswered answers or refusals; ledger unchanged.
+* A Chromium trial of an escaped CRLF in an attribute-value string: 4 output
+  lines; the baseline differed on 3, this change differed on 0, mended 3,
+  LOST 0 (`tools/watch/try.sh /tmp/selector-newline-trial`).
 
 ## What remains open
 

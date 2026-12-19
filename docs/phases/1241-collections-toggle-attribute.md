@@ -71,3 +71,23 @@ The parent row stays open: `HTMLCollection` iteration, `CSSStyleDeclaration` as 
 collection, and `FormData`/`FileList`/`DOMRectList` remain lane follow-ups. The
 fixed toggle questions cover the behaviours listed above, not the whole DOM
 attribute model (such as custom-element reaction timing).
+
+## Wider validation
+
+The unchanged engine also passes `make -j2 test` (1,099 suites and 114
+cross-origin checks), `make conformance` (1,973/1,973), `make js-conformance`
+(1,154/1,158, with the existing four failures), `make dom-conformance`
+(678/678), `make url-conformance` (1,188/1,188), `make xml-conformance`
+(1,718/1,718) and `make wpt` (9,570/9,824; only the 254 listed failures).
+`make diff-trees` passes all four 1,500-page runs. With lxml installed in an
+isolated environment, `make diff-xml` passes 4,000 differential documents with
+zero differences and 3,000 round trips with zero losses.
+
+A separate attached-HTML/SVG page, run by `tools/watch/try.sh` against Chromium,
+main and this PR, gives **20 lines, main 0 differences, with it 0 differences,
+mended 0, LOST 0**. Both engine slots use the binary built from base `82135bd`:
+there are no engine/build-source changes in this PR. The page checks held
+attribute/dataset/token-list objects, order after a no-op, live collection
+state, SVG name case, force conversion and validation before a no-op.
+Sanitizer/deep/fuzz runs are left to CI's landing lot, not claimed as local
+results; no sanitizer build was made for this Python/corpus-only change.

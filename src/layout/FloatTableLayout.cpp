@@ -2034,6 +2034,73 @@ void LayoutBox::layout_table(float containing_width) {
             collapsed_bands.push_back(LayoutBox::CollapsedBand{
                 rect, band.color, band.style, band.width, band.vertical});
         }
+        // Chromium runs the wider of two crossing borders continuously
+        // through the junction: a strictly narrower band is clipped where a
+        // wider perpendicular band crosses it (the 6px table side stays
+        // whole through a 2px interior row border at a T-junction — the 24
+        // pixels the landing session sent back). Equal widths keep their
+        // overlap and the origin order decides the corner, which p4, p10 and
+        // p17 hold.
+        const auto bands_overlap = [](const Rect& a, const Rect& b) {
+            return a.x < b.x + b.width && b.x < a.x + a.width &&
+                   a.y < b.y + b.height && b.y < a.y + a.height;
+        };
+        const std::vector<LayoutBox::CollapsedBand> original = collapsed_bands;
+        std::vector<LayoutBox::CollapsedBand> uncut;
+        uncut.reserve(original.size());
+        for (std::size_t i = 0; i < original.size(); ++i) {
+            const auto& band = original[i];
+            // The spans along the band's long axis that a strictly wider
+            // perpendicular band takes out of it.
+            std::vector<std::pair<float, float>> cuts;
+            for (std::size_t j = 0; j < original.size(); ++j) {
+                if (i == j) continue;
+                const auto& other = original[j];
+                if (band.vertical == other.vertical) continue;
+                if (other.width <= band.width) continue;
+                if (!bands_overlap(band.rect, other.rect)) continue;
+                if (!band.vertical) {
+                    cuts.push_back({other.rect.x,
+                                    other.rect.x + other.rect.width});
+                } else {
+                    cuts.push_back({other.rect.y,
+                                    other.rect.y + other.rect.height});
+                }
+            }
+            if (cuts.empty()) {
+                uncut.push_back(band);
+                continue;
+            }
+            std::sort(cuts.begin(), cuts.end());
+            float pos = band.vertical ? band.rect.y : band.rect.x;
+            const float end = band.vertical
+                ? band.rect.y + band.rect.height
+                : band.rect.x + band.rect.width;
+            std::vector<std::pair<float, float>> pieces;
+            for (const auto& cut : cuts) {
+                if (cut.first > pos) {
+                    pieces.push_back({pos, std::min(cut.first, end)});
+                }
+                pos = std::max(pos, cut.second);
+                if (pos >= end) break;
+            }
+            if (pos < end) pieces.push_back({pos, end});
+            for (const auto& piece : pieces) {
+                const float length = piece.second - piece.first;
+                if (length <= 0.0f) continue;
+                Rect rect = band.rect;
+                if (!band.vertical) {
+                    rect.x = piece.first;
+                    rect.width = length;
+                } else {
+                    rect.y = piece.first;
+                    rect.height = length;
+                }
+                uncut.push_back(LayoutBox::CollapsedBand{
+                    rect, band.color, band.style, band.width, band.vertical});
+            }
+        }
+        collapsed_bands = std::move(uncut);
         LayoutBox::set_collapsed_bands(this, std::move(collapsed_bands));
     }
 

@@ -3304,6 +3304,56 @@
         }
       ],
       "note": "Phase 1210: on the corner between a column's band and a row's band the row paints later (columns before rows in the painting order), so the green keeps the square and the column's red begins at y=6 (Chromium identical, probe p9)."
+    },
+    {
+      "name": "collapsed_table_narrow_row_band_is_clipped_at_the_wider_table_side",
+      "title": "A 2px interior row border meets the 6px table side: the wider side runs whole through the T-junction and the narrower line is clipped at it",
+      "html": "<!doctype html><html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  table { border-collapse: collapse; margin: 16px; border: 6px solid #2244aa; }\n  td { width: 40px; height: 24px; padding: 0; border: 2px solid #cc2222; background: #ffee88; }\n</style></head>\n<body>\n<table><tr><td></td><td></td></tr><tr><td></td><td></td></tr></table>\n</body></html>\n",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 18,
+          "y": 47,
+          "colour": "#2244aa",
+          "describe": "the table's side runs whole through the T-junction on the left"
+        },
+        {
+          "kind": "pixel",
+          "x": 106,
+          "y": 47,
+          "colour": "#2244aa",
+          "describe": "the table's side runs whole through the T-junction on the right"
+        },
+        {
+          "kind": "pixel",
+          "x": 24,
+          "y": 47,
+          "colour": "#cc2222",
+          "describe": "the interior row band starts where the table's side ends"
+        },
+        {
+          "kind": "pixel",
+          "x": 103,
+          "y": 47,
+          "colour": "#cc2222",
+          "describe": "the interior row band ends where the table's side begins"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 47,
+          "colour": "#cc2222",
+          "describe": "the interior row band runs between the junctions"
+        },
+        {
+          "kind": "pixel",
+          "x": 16,
+          "y": 30,
+          "colour": "#2244aa",
+          "describe": "the table's side below the junction keeps its own 2px of the interior band's line"
+        }
+      ],
+      "note": "Phase 1210: Chromium keeps the 6px table side whole where the 2px interior row border meets it (2x2x6 = 24 pixels the border used to take); the narrower band is clipped at the wider one, and the landing session measured this on its own browser."
     }
   ]
 }

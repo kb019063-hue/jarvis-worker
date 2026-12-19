@@ -1213,9 +1213,16 @@ public:
     /// Counter-aware evaluation: `counter()` and `counters()` are resolved
     /// against `counters` (each counter is a stack of ints for nesting).
     /// When `counters` is null, counter items are skipped (Phase 364 compat).
+    /// `plain`, when given, is set to false when the list holds anything but
+    /// the text components -- strings, `attr()`, `counter()`, `counters()` and
+    /// the quote keywords: an unknown ident or function, a `url()`, a `var()`
+    /// that was not substituted, or a stray character. The text is still
+    /// evaluated as before; a reader that cannot stand behind a list it does
+    /// not understand asks for this (Phase 1249).
     std::string evaluate_content(const std::string& raw, const Element* element,
                                  const std::unordered_map<std::string, std::string>& vars,
-                                 const std::unordered_map<std::string, std::vector<int>>* counters) const;
+                                 const std::unordered_map<std::string, std::vector<int>>* counters,
+                                 bool* plain = nullptr) const;
     /// Parse `counter-*` properties into `ComputedStyle` (Phase 379).
     static std::vector<CounterOp> parse_counter_ops(const std::string& raw, int default_value);
 

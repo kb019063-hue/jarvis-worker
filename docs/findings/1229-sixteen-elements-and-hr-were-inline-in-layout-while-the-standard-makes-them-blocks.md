@@ -1,4 +1,4 @@
-# Finding 1221 — sixteen elements and `hr` were inline in layout while the standard makes them blocks
+# Finding 1229 — sixteen elements and `hr` were inline in layout while the standard makes them blocks
 
 The layout user-agent sheet's block rule
 (`default_user_agent_stylesheet`, `src/css/StyleResolver.cpp`) did not name
@@ -11,7 +11,7 @@ standard's sheet that `getComputedStyle` reads (`kElementDefaults`,
 was told every one of those elements is a block; an `hr` had no box at all, its
 rect all zero.
 
-Phase 1221 adds the sixteen elements and `hr` to the layout sheet's block rule.
+Phase 1229 adds the sixteen elements and `hr` to the layout sheet's block rule.
 Two of the same element after each other now stand one line apart, the way the
 row's own recipe says a block does, and every expectation is Chromium 158's.
 No margin, padding, marker or border came with them — the remaining deltas to

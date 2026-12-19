@@ -51,7 +51,7 @@ Neither sheet has two things the standard's has: `center` does not centre
 
 1. ~~the elements that are blocks in the standard are blocks in layout (`form`,
    `aside`, `figure`, `fieldset`, `dl`, `dt`, `dd`, `address`, `hr` and the
-   rest of the second and third rows of the table)~~ — **done in Phase 1221**;
+   rest of the second and third rows of the table)~~ — **done in Phase 1229**;
 2. the margins, the padding and the type sizes of the standard, for headings,
    `p`, `blockquote`, `pre`, lists, `dd`, `small` and the others. Every page
    of the corpora that has a heading or a paragraph moves with this one, so
@@ -109,10 +109,10 @@ would is one page asked both ways, as above.
 
 **Done in Phase 1146:** `blockquote` has its 16px vertical margin and 40px side margins in layout, and `pre` has its 16px vertical margin (see [phase 1146](../phases/1146-a-blockquote-and-a-pre-have-the-standards-margins.md)). Still open: the headings' layout sizes, `dl`, `dd`, `small` and the others of step 2, the markers, and step 1.
 
-**Done in Phase 1221:** step 1: `form`, `aside`, `figure`, `figcaption`,
+**Done in Phase 1229:** step 1: `form`, `aside`, `figure`, `figcaption`,
 `fieldset`, `legend`, `dl`, `dt`, `dd`, `address`, `center`, `hgroup`, `menu`,
 `dir`, `search`, `listing` and `hr` are blocks in layout — two of the same
 element after each other stand one line apart, `dt` stands above `dd`, and `hr`
-has a box in the flow (see [phase 1221](../phases/1221-the-elements-the-standard-makes-blocks-are-blocks-in-layout.md)).
+has a box in the flow (see [phase 1229](../phases/1229-the-elements-the-standard-makes-blocks-are-blocks-in-layout.md)).
 Still open: their margins and padding and the rest of step 2, the markers, and
 steps 3, 4 and 5.

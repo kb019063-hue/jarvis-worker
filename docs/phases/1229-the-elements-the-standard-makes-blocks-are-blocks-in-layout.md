@@ -1,4 +1,4 @@
-# Phase 1221 — the elements the standard makes blocks are blocks in layout
+# Phase 1229 — the elements the standard makes blocks are blocks in layout
 
 Row "Layout has a user-agent sheet of its own" (task 873, row 27), step 1: the
 elements that are blocks in the standard are blocks in layout. The row stays open
@@ -53,7 +53,7 @@ Chromium does.
 
 ## Suite
 
-`tests/suites/1221-the-elements-the-standard-makes-blocks-are-blocks-in-layout.cpp`:
+`tests/suites/1229-the-elements-the-standard-makes-blocks-are-blocks-in-layout.cpp`:
 one page, thirteen pairs of the same element, a `dl`, and an `hr` between two
 paragraphs; one eval gathers every rect and every computed `display` at one
 layout state. The discriminator is the row's own recipe: two of the element after
@@ -87,5 +87,5 @@ Six applied, six killed, none survived.
 - `make test`: 1090 suites, cross-origin 114 checks, 0 failures.
 - js conformance 1154/1158, dom 678/678, url 1188/1188 — the corpora's standing
   numbers, unchanged.
-- `make -j1 asan-suite SUITE=tests/suites/1221-the-elements-the-standard-makes-blocks-are-blocks-in-layout.cpp`
+- `make -j1 asan-suite SUITE=tests/suites/1229-the-elements-the-standard-makes-blocks-are-blocks-in-layout.cpp`
   passed; `build-asan` removed after.

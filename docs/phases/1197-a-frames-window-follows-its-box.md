@@ -102,7 +102,7 @@ make -j2 all
 make -j2 suite SUITE=tests/suites/1197-a-frames-window-follows-its-box.cpp
   one_suite: 1 suite(s) passed: a_frames_window_follows_its_box
 make -j2 test
-  All 1,099 engine test suites passed; 114 cross-origin checks, 0 failure(s)
+  All 1,100 engine test suites passed; 114 cross-origin checks, 0 failure(s)
 make conformance
   DOM tree-construction conformance: 1973/1973 (100.0%) [PASS on 62 files]
 make js-conformance

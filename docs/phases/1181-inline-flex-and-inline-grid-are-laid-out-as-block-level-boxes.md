@@ -4,13 +4,16 @@
 table (`docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md`),
 branch `arena/663ed2c6-jarvis-worker`, base `ad47f92`.
 
-The row is left open in the table with this write-up linked from the task's
-file instead of struck through: `AGENTS.md` is over its 80,000-byte budget
-on the base (80,447 bytes), and striking the row — the format point 5
-requires — adds to it, which `tools/ci/check_docs.py` fails a pull request
-for while the file is over. The task's file opens with `**Done in Phase
-1181**` and keeps one honest `**Still open:**` of the row's subject (below,
-"Not asked"), so the row and its file agree.
+The row was first left open in the table with this write-up linked from the
+task's file instead of struck through: `AGENTS.md` was over its 80,000-byte
+budget on that base (80,447 bytes), and striking the row — the format point
+5 requires — adds to it, which `tools/ci/check_docs.py` fails a pull request
+for while the file is over. When Virel's trial asked for the strike on
+19 December the file had room again (79,595 of 80,000 on main `9cdd652`),
+so the row is struck with this write-up linked, as point 5 says. The task's
+file still opens with `**Done in Phase 1181**` and keeps one honest
+`**Still open:**` of what is not this row's to close (below, "Not asked") —
+a struck row is not gated on it.
 
 ## What was measured
 

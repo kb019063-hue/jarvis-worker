@@ -69,6 +69,24 @@ from, and rolls back only to a strictly lower one. The first attempt did not, an
 row 8 — which had been right — went wrong; the row's own table caught it before
 the suite did.
 
+## The same keyword, where the colour is
+
+The painting cascade knew the layers and answered `revert` in its own loop, so
+rows 8 and 9 were the other disagreement, the other way round: `#p { color: A }
+#p { color: revert-layer }` and `#p { color: A } .p { color: revert!important }`
+were painted `A` where the browser paints black. The reason was not the loop but
+where `color` is settled: `color` and `color-scheme` are resolved above the loop,
+by a pass that applied each declaration in order, so a keyword among them was
+applied as a value and the declaration before it stood.
+
+Walking them where `apply_reverted` and the layer ranks are in reach is the
+whole fix, with one condition: the last declaration applied must rank *strictly*
+below the keyword's, or the rollback passes out of the author origin. The style
+attribute is the author origin's top tier and the sheet's layers are below it,
+which is why row 7 rolls back to `A` and row 8 does not roll back at all. Applying
+the keyword unconditionally is the obvious fix and it breaks rows 6 and 7 —
+measured, not guessed.
+
 ## The rule this leaves
 
 What is painted and what is computed are two implementations of one cascade,

@@ -7613,12 +7613,6 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         return a.spec < b.spec;
     });
 
-    auto apply_all = [&](const std::vector<const Declaration*>& declarations) {
-        for (const auto* declaration : declarations) {
-            apply_declaration(style, declaration->property, declaration->value);
-        }
-    };
-
     std::vector<const Declaration*> normal_author;
     std::vector<const Declaration*> important_author;
     // Parallel to the two above: whether that declaration came from the
@@ -7795,8 +7789,6 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     }
     m_em_base = style.font_size;
     const bool inherited_dark_color_scheme = style.dark_color_scheme;
-    apply_all(scheme_decls);
-    apply_all(color_decls);
     // ...and then the block in source order, once, with the size left out of it
     // because it has just been settled above. Everything else about a `font`
     // shorthand travels with it, so the shorthand lands where it was written
@@ -7865,6 +7857,61 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
         return keyword;
     };
+
+    // `color` and `color-scheme` are settled before the block, so a `revert` or
+    // a `revert-layer` written among them is answered here rather than in the
+    // loop below: the keyword rolls the property back to the user-agent
+    // sheet's answer, or to its initial value when that sheet has none — for
+    // `color`, black, which is what Chromium 158 paints for a sheet that wrote
+    // the colour and then reverted it (rows 8 and 9 of task 999's table).
+    // Where each declaration stands in the cascade, so a `revert-layer` can tell
+    // whether the value already applied came from below it: the tier the sort
+    // above gave it (0 the user-agent sheet, 1 a layer, 2 no layer, 4 and 5 the
+    // same two for `!important`) and its place in the layer order, reversed for
+    // `!important`. A declaration of the style attribute is in no sheet — it is
+    // a step of its own above every declaration of the sheets for normal, and
+    // the highest of the author origin's for `!important` (CSS Cascade 5 §6.1) —
+    // and no rule of a sheet takes those two numbers.
+    constexpr int kInlineNormal = 3;
+    constexpr int kInlineImportant = 6;
+    std::unordered_map<const Declaration*, std::pair<int, int>> settled_rank;
+    for (const auto& m : matched) settled_rank[m.decl] = {m.tier, m.layer_key};
+    const auto rank_of = [&](const Declaration* declaration) {
+        const auto found = settled_rank.find(declaration);
+        if (found != settled_rank.end()) return found->second;
+        return std::pair<int, int>{declaration->important ? kInlineImportant : kInlineNormal, 0};
+    };
+    // Whether `a` stands below `b` in the order the sort above put them in.
+    const auto ranks_below = [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
+        return a.first < b.first || (a.first == b.first && a.second < b.second);
+    };
+    const auto settle_settled = [&](const std::vector<const Declaration*>& declarations) {
+        const Declaration* lower_normal = nullptr;
+        const Declaration* lower_important = nullptr;
+        for (const auto* declaration : declarations) {
+            const std::string keyword = keyword_of(declaration->value);
+            const Declaration*& lower = declaration->important ? lower_important : lower_normal;
+            if (keyword == "revert-layer") {
+                // Rolls back to the value of the layer below, which is the one
+                // already applied -- but only when that value really is below
+                // this declaration: two rules of no layer at all roll past the
+                // author origin, and so does a declaration with nothing under
+                // it.
+                const auto here = rank_of(declaration);
+                const bool has_below = lower && ranks_below(rank_of(lower), here);
+                if (!has_below) apply_reverted(declaration->property.c_str());
+                continue;
+            }
+            if (keyword == "revert") {
+                apply_reverted(declaration->property.c_str());
+                continue;
+            }
+            apply_declaration(style, declaration->property, declaration->value);
+            lower = declaration;
+        }
+    };
+    settle_settled(scheme_decls);
+    settle_settled(color_decls);
 
     auto reapply_after = [&](const Declaration* at, const char* name) {
         bool seen = false;

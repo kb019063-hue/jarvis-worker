@@ -55,14 +55,12 @@ build/litebird --dump-paint /tmp/l.html | grep q1x    # Color: #0a0200, as Chrom
 gives `getComputedStyle` the layers and their order: the document's layers are
 ranked in the order they first appear, a layered declaration below an unlayered
 one of the same origin (above it for `!important`), an earlier layer below a
-later one, and a layer's own declarations above the layers nested in it. Rows 1,
-2, 3, 4, 5, 6, 7 and 10 of the table above are Chromium's answer in what is
-computed now — rows 1, 2, 3, 4, 5 and 10 in both cascades — and rows 8 and 9 are
-where they were. The two cascades still differ, in three rows:
+later one, and a layer's own declarations above the layers nested in it — and
+it answers `revert` and `revert-layer` where the painting cascade settles
+`color`, so that rows 8 and 9 roll back out of the author origin there too.
+Ten of the eleven rows above are Chromium's answer in both cascades now: rows 1,
+2, 3, 4, 5, 6, 7, 8, 9 and 10. One remains.
 
-**Still open:** one cascade for what is painted and what is computed:
-`revert-layer` where there is no layer of one, and `revert` with `!important`,
-in what is painted (rows 8 and 9 — the earlier author declaration is applied
-where the browser rolls back to the user-agent sheet, and `color` is settled
-above the cascade's own loop, so the keyword has to be answered there); and the
-value of an animation that is paused, in both (row 11).
+**Still open:** the value of an animation that is paused, in both (row 11): an
+animation paused at its start has applied its keyframe's value, and neither
+cascade consults the animation's effect stack at all.

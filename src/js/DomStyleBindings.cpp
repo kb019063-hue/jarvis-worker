@@ -7851,8 +7851,22 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         // The prelude: up to "{", ";" or the "}" that ends the block we are in.
         std::string prelude;
         bool opened = false;
+        char prelude_quote = 0;
         while (at < css.size()) {
             const char c = css[at];
+            if (prelude_quote) {
+                prelude += c;
+                ++at;
+                if (c == '\\' && at < css.size()) prelude += css[at++];
+                else if (c == prelude_quote) prelude_quote = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                prelude_quote = c;
+                prelude += c;
+                ++at;
+                continue;
+            }
             if (c == '/' && at + 1 < css.size() && css[at + 1] == '*') {
                 // The comment stays in the prelude as it was written:
                 // `conditionText` of a `@supports` rule reads it back as
@@ -8181,8 +8195,8 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         // a rule. In particular a comment is not whitespace for calc's +/−.
         if (!closed) body = css.substr(body_start, at - body_start);
         auto rule = std::make_shared<SheetRule>();
-        if (!SelectorList::parse(code, rule->selector, ns)) continue;
-        rule->selector_text = code;
+        if (!SelectorList::parse(prelude, rule->selector, ns)) continue;
+        rule->selector_text = prelude;
         rule->declarations = parse_declarations(body, stray_brace, !closed, block_shield);
         filter_invalid_keyword_declarations(rule->declarations);
         out.push_back(std::move(rule));
@@ -8435,8 +8449,8 @@ const std::vector<RawDeclaration>* rule_declarations(const RuleState& state) {
 
 std::string rule_selector_text(const RuleState& state) {
     if (!state.rule) return std::string();
-    return serialize_selector_attribute_values(
-        state.rule->selector_text, state.sheet ? &state.sheet->namespaces : nullptr);
+    return trim(serialize_selector_attribute_values(
+        state.rule->selector_text, state.sheet ? &state.sheet->namespaces : nullptr));
 }
 
 JsValue make_sheet(Realm& realm, std::shared_ptr<ParsedSheet> sheet, std::shared_ptr<Element> owner,

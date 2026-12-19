@@ -8257,7 +8257,6 @@ std::string serialize_selector_list(const SelectorList& list);
 std::string serialize_declarations(const std::vector<RawDeclaration>& declarations);
 std::string rule_block_text(RuleState& state);
 std::vector<std::string> media_alternatives(const std::string& query);
-std::string serialise_media_query(const std::string& raw);
 bool media_text_matches(const std::string& text);
 
 /// Parses `text` as one rule for `insertRule`: a style rule, or an `@media`
@@ -9240,65 +9239,16 @@ struct Matched {
 /// The parts of a media query list: its comma-separated alternatives, each
 /// trimmed, with the empty ones dropped. A query written with a function
 /// (`(width > 100px)` has none here) is split on the top-level commas only.
-/// One alternative as a browser serialises it (Phase 864): trimmed,
-/// lowercased, runs of whitespace collapsed to one space, and the media
-/// feature's colon written `feature: value` — jsdom 31 and Chromium 158 both
-/// answer `  SCREEN ,  print and (orientation:landscape)  ` as
-/// `screen, print and (orientation: landscape)`.
-std::string serialise_media_query(const std::string& raw) {
-    std::string text = ascii_lower(strip_ascii_space(raw));
-    std::string collapsed;
-    bool space = false;
-    for (const char c : text) {
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-            space = !collapsed.empty();
-            continue;
-        }
-        if (space) {
-            collapsed += ' ';
-            space = false;
-        }
-        collapsed += c;
-    }
-    (void)space;
-    std::string out;
-    std::size_t i = 0;
-    while (i < collapsed.size()) {
-        const char c = collapsed[i];
-        if (c == ':') {
-            // The feature's colon reads `feature: value`: no space before it,
-            // exactly one after, whatever the source wrote.
-            while (!out.empty() && out.back() == ' ') out.pop_back();
-            out += ": ";
-            ++i;
-            while (i < collapsed.size() && (collapsed[i] == ' ' || collapsed[i] == '\t' ||
-                                            collapsed[i] == '\n' || collapsed[i] == '\r' ||
-                                            collapsed[i] == '\f')) {
-                ++i;
-            }
-            continue;
-        }
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-            if (!out.empty() && out.back() != ' ') out += ' ';
-            ++i;
-            continue;
-        }
-        out += c;
-        ++i;
-    }
-    while (!out.empty() && out.back() == ' ') out.pop_back();
-    return out;
-}
-
+/// This is the splitter matching uses; the one the text reads back through is
+/// in DomBindings.cpp, beside the evaluator, and it keeps an empty alternative
+/// because a browser writes one as `not all` and counts it.
+///
 /// The list's text as it reads back: the alternatives serialised, joined with
-/// `", "`.
+/// `", "`, by that canonicaliser — Chromium 158 and jsdom 31 both answer
+/// `  SCREEN ,  print and (orientation:landscape)  ` as
+/// `screen, print and (orientation: landscape)`.
 std::string serialise_media_text(const std::string& raw) {
-    std::string out;
-    for (const std::string& alternative : media_alternatives(raw)) {
-        if (!out.empty()) out += ", ";
-        out += serialise_media_query(alternative);
-    }
-    return out;
+    return serialize_media_query_list(raw);
 }
 
 /// Whether the list's text matches at all: a media query list matches when
@@ -14788,7 +14738,11 @@ std::string rule_css_text(RuleState& state, bool for_adoption) {
         inner += "  " + rule_css_text(child_state, for_adoption) + "\n";
     }
     std::string prelude;
-    if (state.rule->is_media()) prelude = "@media " + state.rule->media_text;
+    // A `@media` rule's prelude reads back as the list it holds serialises, and
+    // not as it was written: `@media SCREEN and (MIN-WIDTH:100px)` is
+    // `@media screen and (min-width: 100px)`, and a query the grammar does not
+    // take is `not all` in both places (Chromium 158).
+    if (state.rule->is_media()) prelude = "@media " + serialize_media_query_list(state.rule->media_text);
     else if (state.rule->is_container()) prelude = "@container " + state.rule->container_text;
     else if (state.rule->is_supports()) prelude = "@supports " + state.rule->supports_text;
     // `@layer { … }` and `@layer base { … }` both, with one space after the
@@ -15379,13 +15333,14 @@ void AdoptedSheetListState::keys(JsObject*, std::vector<std::string>& out) {
 }
 
 /// A media query list as the parts a browser counts: `media.length` is the
-/// number of alternatives, and each reads back serialised (Phase 864).
+/// number of alternatives, and each reads back serialised (Phase 864). The
+/// serialisation is the evaluator's own neighbour in DomBindings.cpp, so what
+/// the list counts is the list `mediaText` writes: an empty alternative and
+/// one that does not parse are both `not all` and both count (Phase 1212's
+/// sibling row; Chromium 158 answers `screen, not all, print` for
+/// `screen,,print`, and 2 for `,`).
 std::vector<std::string> media_list_items(const MediaListState& state) {
-    std::vector<std::string> out;
-    for (const std::string& alternative : media_alternatives(state.text())) {
-        out.push_back(serialise_media_query(alternative));
-    }
-    return out;
+    return serialize_media_query_list_items(state.text());
 }
 
 bool MediaListState::get(JsObject*, const std::string& name, JsValue& out) {
@@ -15911,8 +15866,12 @@ void setup_media_list(Iface& I) {
         const std::string medium = trim(to_str(args[0]));
         if (medium.empty()) return undefined();
         std::vector<std::string> items = media_list_items(state);
-        const std::string candidate = serialise_media_query(medium);
-        if (candidate.empty()) return undefined();
+        // The argument is one medium and not a list: Chromium 158 appends
+        // nothing for `screen, print`, and `not all` for a query that does not
+        // parse.
+        const std::vector<std::string> wanted = serialize_media_query_list_items(medium);
+        if (wanted.size() != 1) return undefined();
+        const std::string candidate = wanted.front();
         for (const auto& item : items) {
             if (item == candidate) return undefined();
         }
@@ -15931,7 +15890,8 @@ void setup_media_list(Iface& I) {
         if (!state.rule && !state.sheet) return undefined();
         const std::string medium = trim(to_str(args[0]));
         std::vector<std::string> items = media_list_items(state);
-        const std::string candidate = serialise_media_query(medium);
+        const std::vector<std::string> wanted = serialize_media_query_list_items(medium);
+        const std::string candidate = wanted.size() == 1 ? wanted.front() : std::string();
         std::vector<std::string> kept;
         bool found = false;
         for (const auto& item : items) {

@@ -1980,8 +1980,14 @@ void setup_window(Iface& I) {
         require_window(r);
         require_args(args, 1, "Window.matchMedia");
         auto state = std::make_shared<MediaQueryState>();
-        state->media = to_str(args[0]);
-        state->matches = evaluate_media_query(state->media);
+        const std::string asked = to_str(args[0]);
+        // What is matched is what was asked; what reads back is the list as
+        // CSSOM serialises it, which is what `media` answers in Chromium 158:
+        // `matchMedia('SCREEN , (MIN-WIDTH:1px)').media` is
+        // `screen, (min-width: 1px)`, and a query that does not parse is
+        // `not all` (`matchMedia('screen or print').media`).
+        state->matches = evaluate_media_query(asked);
+        state->media = serialize_media_query_list(asked);
         return r.make("MediaQueryList", state);
     });
     I.method("getSelection", 0, [](Realm& r, Args) {

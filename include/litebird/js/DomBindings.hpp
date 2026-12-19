@@ -75,7 +75,7 @@ class Iface;
 /// window is a 1024x768 screen in light mode with a mouse. One evaluator for
 /// every reader — `window.matchMedia`, a `@media` rule, and a stylesheet's
 /// `media` list — so the three cannot drift apart (Phase 857).
-bool evaluate_media_query(const std::string& query);
+bool evaluate_media_query(const std::string& query, const Document* doc = nullptr, bool hover_is_none = false);
 
 /// A media query list as CSSOM §4.2 serialises it, which is what a `MediaList`'s
 /// `mediaText`, `matchMedia`'s `media` and a `@media` rule's prelude read back

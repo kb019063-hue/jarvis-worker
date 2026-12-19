@@ -188,6 +188,7 @@ void define_validation(Iface& I) {
         require_args(args, 1,
                      (std::string(html_interface_for_tag(el.tag_name())) + ".setCustomValidity").c_str());
         el.ensure_form_state().custom_validity = to_str(args[0]);
+        if (auto doc = el.owner_document()) doc->bump_dom_version();
         Node::bump_tree_version();
         return undefined();
     });

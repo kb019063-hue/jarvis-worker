@@ -25,9 +25,9 @@ the evaluator, which `MediaList` (text, length, items, `appendMedium`,
 `deleteMedium`), a `@media` rule's prelude and `matchMedia().media` all read
 through. Matching still reads the text the page asked.
 
-88 cases were asked of Chromium 158 and this engine through one script
+96 cases were asked of Chromium 158 and this engine through one script
 (`build/reference/media.cjs` for the reference browser, `--run-script` here):
-86 agree, and the 2 that do not are one case — an `@media` rule whose query
+95 agree, and the 2 answers that do not are one case — an `@media` rule whose query
 ends inside a group, which the browser's CSS parser refuses outright and this
 engine keeps, with its list properly `not all`. That is the parser's row and
 not the list's.

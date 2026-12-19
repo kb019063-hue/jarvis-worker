@@ -1,46 +1,50 @@
 # A generated box that has a transform paints no picture
 
-**Still open:** `<div class="h"></div>` with
-`.h { margin: 6px; width: 62px; height: 44px }` and
-`.h::before { content: ""; display: block; width: 40px; height: 24px;
-background: url(tile); transform: translate(10px, 8px) }`. Chromium 158.0.0
-paints the picture from (16, 14) to (55, 37), where the transform puts the
-box. The engine paints no picture, and the box's colour and border where the
-box would stand without the transform, from (6, 6) to (45, 29). Measured on 13
-December 2026 by the landing session, alone on `main` `84b312a` and on this
-pull request's head `c898ef3`: 960 pixels of the cell differ from the browser
-on `main` and 1,184 with that head, which painted the picture where `main`
-paints the rest of the box (comment 7676098453 on pull request 1106; the cell
-is row 1, column 9 of the page `gen2` there).
+**Done in Phase 1224**
+([phase](../phases/1224-a-generated-box-that-has-a-transform-is-painted-where-the-transform-puts-it.md),
+[finding](../findings/1224-a-generated-box-that-has-a-transform-painted-no-picture.md)):
+`cascade_pseudo_element` parses the declared `transform` into
+`transform_matrix` where the cascade ends, as `resolve_style` does for an
+element, so a block, an atomic inline, a flex or grid item, a float and an
+absolutely positioned generated box are painted where the transform puts
+them: picture, colour, border and text. The row's cell, a 40×24 box 6px in
+with `background: url(tile)` and `transform: translate(10px, 8px)`, is 960
+pixels of its 80×60 cell from Chromium 158.0.0 on `main` and none on the
+head. An inline generated box is a run of text in its host's line, and a box
+that is not atomic inline-level is not transformable (CSS Transforms 1 §3):
+a transform on it moves nothing, and its picture is painted over the run's
+content area where the run stands, as a real inline element's is.
 
-Phase 1106 paints the picture of a generated box
-([phase](../phases/1106-a-generated-box-paints-its-background-picture.md)),
-and does not for one that declares a transform of its own, as `main` does
-not: the picture would stand where the box does not. `transform: none` and
-the CSS-wide keywords are no transform, and a host's transform is not the
-box's own — the box is painted inside it.
+**Still open:** nothing of this row. What the phase found and did not do is
+what the engine does for an element as for a generated box:
+`transform-origin` is not honoured, so a `scale`, `rotate` or `skew` is
+applied about the page's top-left corner; `transform: inherit` is not taken
+from the host; and a `transform` that is no value is kept and takes the
+place of the declaration before it. The phase write-up has the counts, and a
+control that shows each on `main`.
 
 ## Files
 
-`src/css/StyleResolver.cpp` (`cascade_pseudo_element`, which stores the
-declared `transform` and does not parse it into `transform_matrix` as
-`resolve_style` does for an element), `src/render/PaintCommand.cpp`
-(`box_has_transform`, `paint_atom`, `generated_box_declares_transform`,
-`box_background_images`), `src/layout/LayoutTree.cpp` (`generated_box`),
-`tests/suites/`
+`src/css/StyleResolver.cpp` (`cascade_pseudo_element`),
+`src/render/PaintCommand.cpp` (`box_has_transform`, `paint_role`,
+`paint_atom`, `box_background_images`, `paint_inline_contents`),
+`src/layout/LayoutTree.cpp` (`generated_box`), `tests/suites/`
 
 ## Described in
 
 CSS Transforms 1 §3 (a transform other than `none` paints the box
-transformed, about its `transform-origin`); CSS Pseudo-Elements 4 §2;
-`docs/phases/1106-a-generated-box-paints-its-background-picture.md`
+transformed, about its `transform-origin`; a box that is not atomic
+inline-level is not transformable), CSS Pseudo-Elements 4 §2;
+`docs/phases/1106-a-generated-box-paints-its-background-picture.md`,
+`docs/phases/1224-a-generated-box-that-has-a-transform-is-painted-where-the-transform-puts-it.md`
 
 ## Note
 
-`cascade_pseudo_element` ends with the declarations applied and returns the
-style; the two lines that turn `transform_str` into `transform_matrix` are in
-`resolve_style`, after the percentage border radius. Parsing it for a
-pseudo-element would move a block-level generated box's picture, colour,
-border and text by its transform. An inline generated box is a run of text
-in its host's line, which the painter does not transform, and the engine
-takes no notice of `transform-origin`.
+How it was: `cascade_pseudo_element` ended with the declarations applied and
+returned the style; the two lines that turn `transform_str` into
+`transform_matrix` are in `resolve_style`, after the percentage border
+radius. Phase 1106 read the declared value in the painter
+(`generated_box_declares_transform`) and left the picture out of a box that
+declared a transform, because the box was not moved by it. Phase 1224 parses
+it for a pseudo-element, and the painter paints every transformable
+generated box inside its transform.

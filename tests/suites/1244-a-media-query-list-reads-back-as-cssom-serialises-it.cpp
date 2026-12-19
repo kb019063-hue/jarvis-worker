@@ -10,9 +10,12 @@
 // a `<style>` element's `sheet.media` and a `@media` rule's own list in
 // `build/reference` (the harness `build/reference/media.cjs` runs a script in
 // the reference browser; the same script runs in this engine through
-// `--run-script`). 88 cases were asked of both and these are the ones that
-// disagree with `main`: 52 of `matchMedia(...).media`, the sheet table's 19,
-// the rule table's 4, and the 10 of `appendMedium`/`deleteMedium`.
+// `--run-script`). 96 cases were asked of both and these are the ones that
+// disagree with `main`: 60 of `matchMedia(...).media`, the sheet table's 19,
+// the rule table's 4, and the 10 of `appendMedium`/`deleteMedium`. 95 of the
+// 96 agree; the one that does not is an `@media` rule whose query ends inside
+// a group, which Chromium's CSS parser refuses and this engine keeps, with the
+// list properly `not all` — the parser's row, not this list's.
 //
 // What serialisation is: each alternative lowercased, one space where
 // whitespace stands, a feature's colon written `feature: value` (Phase 864
@@ -98,6 +101,17 @@ TEST(a_media_query_list_reads_back_as_cssom_serialises_it) {
             // A group left open is closed where the text ends.
             {"screen and (min-width: 100px", "screen and (min-width: 100px)"},
             {"((width)", "((width))"},
+            // A CSS comment is whitespace, wherever it stands and whether or
+            // not the text ends inside it; a list that is only a comment is
+            // the empty list.
+            {"(color) /* c */", "(color)"},
+            {"/* c */ (color)", "(color)"},
+            {"(color) /* c", "(color)"},
+            {"(/* c */color)", "(color)"},
+            {"screen /* c */ and (color)", "screen and (color)"},
+            {"SCREEN/*c*/, print", "screen, print"},
+            {"(width)/*x*/,", "(width), not all"},
+            {"/*x*/", ""},
         };
         for (const auto& c : cases) {
             const std::string got = ask(std::string("matchMedia('") + c.q + "').media");

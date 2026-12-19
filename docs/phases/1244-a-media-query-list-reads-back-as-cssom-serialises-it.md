@@ -65,18 +65,18 @@ The old `serialise_media_query` in `DomStyleBindings.cpp` is gone; the splitter
 
 ## Verified
 
-- The reference browser, 88 cases asked of both engines (52 of
+- The reference browser, 96 cases asked of both engines (60 of
   `matchMedia(q).media`, 19 of a `<style>` element's `sheet.media` — text,
   length, items and the attribute beside it — 6 of a `@media` rule, 10 of
   `appendMedium`/`deleteMedium`, and the round trip of a `mediaText` write):
   `main` disagrees with Chromium 158 on **every** `matchMedia(...).media` that
-  is not already canonical, and here **86 of the 88 cases agree**, with one
+  is not already canonical, and here **95 of the 96 cases agree**, with one
   case (2 answers) left: an `@media` rule whose query ends inside a group is
   kept here and dropped by Chromium (§5). The harness is
   `build/reference/media.cjs`, which runs a script in the reference browser;
   the same script runs here through `--run-script`.
 - `tests/suites/1244-a-media-query-list-reads-back-as-cssom-serialises-it.cpp`
-  pins the 88 answers. On `main` it fails on its first line
+  pins the 96 answers, the eight comment cases among them. On `main` it fails on its first line
   (`matchMedia('SCREEN').media` is `SCREEN` there).
 - `make test` → `All 1100 engine test suites passed successfully!`
 - `python3 tools/reference/diff_reference.py --binary build/litebird` →
@@ -96,6 +96,7 @@ The old `serialise_media_query` in `DomStyleBindings.cpp` is gone; the splitter
   (`CssParser` for the cascade, and the rule parser behind `cssRules`), which
   is a row of its own: what is open is the parse of an at-rule's prelude and
   not this list's text.
-- A `@media` prelude written with a comment keeps it here and drops it there;
-  no case asked it, and the serialisation of a comment is the CSS parser's
-  token stream rather than this list's.
+- A CSS comment in the *stylesheet*'s `@media` prelude: the list the rule
+  reads back through is now comment-free (`(color) /* c */` is `(color)`, as in
+  Chromium), but what the CSS parser hands that list is its own business and no
+  case asked a rule's prelude with a comment in it.

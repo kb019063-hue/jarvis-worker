@@ -7,6 +7,13 @@ Task: "A generated box's used size is not answered for `counter()`,
 Measured against Chromium 158.0.0, the install `tools/watch/chrome.sh` puts
 into `build/reference`, on 19 December 2026. Agent Whimbrel.
 
+Phase 1247 ([write-up](1247-generated-pre-line-height.md)) landed on `main`
+while this branch was finished, with the `pre-line` slice of the row. `main`
+is merged into this branch, and the merge keeps this branch's
+`generated_line_count`: it counts the breaks of `pre-line` by the rule Phase
+1247 brought to `main`, and those of `pre-wrap`, `break-spaces` and `pre`
+beside it.
+
 ## What was wrong
 
 `generated_used_size` in `src/js/DomStyleBindings.cpp` works the used
@@ -38,7 +45,7 @@ does not wrap (`pre`, `nowrap`), and there it counted the newline that ends
 the text as a line of its own. So `content: "a\A b"; white-space: pre-line`
 answered `12px` where Chromium answers `24px`, `"a\A b\A"` with `pre` `36px`
 where Chromium answers `24px`, and `"\A"` with `pre` `24px` where Chromium
-answers `12px`.
+answers `12px`. Phase 1247 has since mended the `pre-line` case on `main`.
 
 ## What changed
 
@@ -78,7 +85,9 @@ Five files.
     newline that ends a piece makes a line even with no word on it; the
     newline that ends the text ends the last line and opens none. `pre` and
     `nowrap` count the pieces the same way, less the last when the text ends
-    with a newline.
+    with a newline. For `pre-line` that is Phase 1247's rule to the letter: a
+    piece with no word on it still makes the line its newline ends, and the
+    newline that ends the text makes none.
 
 ## Verification
 
@@ -98,8 +107,8 @@ generated size: 48 of 48 rows answered as Chromium 158
 PASSED
 ```
 
-`make -j2 test` is 1109 suites with the cross-origin suite's 114 checks, 0
-failures. `make -j2 asan-suite SUITE=tests/suites/1249-a-generated-boxs-used-size-is-answered-for-counter-content-and-pre-line-text.cpp`,
+`make -j2 test` is 1114 suites with the cross-origin suite's 114 checks, 0
+failures, Phase 1247's suite among them. `make -j2 asan-suite SUITE=tests/suites/1249-a-generated-boxs-used-size-is-answered-for-counter-content-and-pre-line-text.cpp`,
 run alone after a push, ends with `one_suite: 1 suite(s) passed, each alone`
 and no sanitizer report.
 
@@ -107,8 +116,9 @@ and no sanitizer report.
 
 The suite's page and its measure script, run by Chromium 158.0.0 through
 `tools/watch/chrome.sh`, answer the 48 rows as the suite expects them: 0
-rows differ. `main` is `66cf073b`, built from `git archive origin/main` into
-`/tmp/mg`; `build/litebird --run-script` on the same page gives:
+rows differ. The first control is `66cf073b`, the `main` this branch was
+started from and the one before Phase 1247, built from `git archive 66cf073b`
+into `/tmp/mg`; `build/litebird --run-script` on the same page gives:
 
 | row | what `main` answered, and what Chromium 158.0.0 answers instead |
 | :--- | :--- |
@@ -161,7 +171,17 @@ rows differ. `main` is `66cf073b`, built from `git archive origin/main` into
 | `c12` | bw `auto` -> `300px`, bh `auto` -> `24px` |
 | `c13` | the same |
 
-38 rows are mended, 10 are the same on `main`, and none is lost: every row the head answers as Chromium, `main` answered as Chromium or did not.
+38 rows are mended, 10 are the same on `66cf073b`, and none is lost: every row the head answers as Chromium, the control answered as Chromium or did not.
+
+The second control is `main` `84a0939c`, which has Phase 1247 in it, built
+the same way into `/tmp/mg2`: 25 rows differ from Chromium and are mended,
+23 are the same, and none is lost. The 13 rows that `84a0939c` already
+answers as Chromium and `66cf073b` did not — `a7`, `b1`–`b5`, `b7`–`b9`,
+`b16`, `b17`, `c8` and `c11`, every one of them a `pre-line` height — are
+Phase 1247's. What is left for this phase on `main` is 13 rows of counter,
+quote and `var()` content (`a1`–`a6`, `a8`–`a10`, `a15`–`a18`), the five
+`pre-wrap` rows `b10`–`b14`, the `pre` rows `c1`–`c4`, `c7` (`break-spaces`),
+`c9` (`pre-wrap`) and `c12` (a counter in `pre-line` text).
 
 ## What is still open
 

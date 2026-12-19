@@ -27,6 +27,15 @@ Eleven of 32 cascades asked; the other 21 (specificity, order, `!important`,
 rule, a layered `!important` against an inline one) are painted and
 computed as Chromium has them.
 
+**Re-measured on `9cdd652`**, twenty-five days after the table above, with
+`build/litebird --run-script` for the computed colour and `--dump-paint` for the
+painted one: nine of these eleven rows are still wrong, and not the same nine.
+Computed is wrong on rows 1, 2, 3, 4, 5, 6, 7, 10 and 11; painted is wrong on
+rows 8, 9 and 11. Row 10 (`@layer a{@layer c{…} .p{…}}`) now paints as
+Chromium does, and rows 8 and 9 now compute as Chromium does — but no row whose
+answer the layers decide has moved: every one of them is still right on one
+side and wrong on the other, or wrong on both.
+
 So the two do not run one cascade. What is painted knows the layers and
 their order, and does not know `revert-layer` in a sheet with no layer nor
 `revert` with `!important`. What is computed knows those two, and in these

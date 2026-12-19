@@ -10,7 +10,8 @@ the live `childNodes` `NodeList` and the static one `querySelectorAll` returns.
 Every question owns a host of its own, so nothing one question does is visible to
 another — the rule the declaration lanes run on, one family of objects over. The
 fixed toggleAttribute and HTMLCollection iteration follow-ups use fresh
-detached elements after the seeded questions. Every question is wrapped, so a throw is an answer.
+detached elements after the seeded questions. Every question is wrapped, so a
+throw is an answer.
 """
 
 from __future__ import annotations

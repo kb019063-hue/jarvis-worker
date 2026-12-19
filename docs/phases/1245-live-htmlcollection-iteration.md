@@ -76,3 +76,25 @@ The parent task remains open for `CSSStyleDeclaration` as a collection and
 `FormData`/`FileList`/`DOMRectList`. These questions measure ordinary
 `HTMLCollection` objects, not every derived interface, cross-realm iterator
 borrowing, or custom-element reaction timing.
+
+## Wider validation
+
+On the unchanged engine built from `66cf073`:
+
+- `make -j2 test`: **1,105 suites**, plus **114 cross-origin checks**, all pass.
+- `make conformance`: **1,973/1,973**; `make js-conformance`: **1,154/1,158**,
+  with its four existing failures; `make dom-conformance`: **678/678**.
+- `make url-conformance`: **1,188/1,188**; `make xml-conformance`:
+  **1,718/1,718**; `make wpt`: **9,570/9,824**, only the 254 listed failures.
+- `make diff-trees`: all four **1,500-page** runs pass.
+- `make diff-xml` with lxml in an isolated environment: **4,000** documents,
+  zero differences; **3,000** round trips, zero losses.
+- Documentation, suite-shape, row and published-number checks pass.
+
+An independent attached-list page run by `tools/watch/try.sh` gives **16 lines;
+main 0 browser differences, with this PR 0; mended 0, LOST 0**. It holds two
+iterators over `children` and class membership, removes/reclassifies/appends,
+reorders before a cursor, resumes after a break, and appends to a previously
+exhausted empty collection. Both engine slots use the base `66cf073` binary:
+this PR changes no engine or build source. Sanitizer/deep/fuzz checks remain the
+landing lot's CI jobs, not claimed local runs.

@@ -35,6 +35,9 @@ longhand under `font:20px/1.5 monospace` (cases 452 and 458). Equivalent
 `font:inherit` controls (473 and 476) give 30px on main and this change,
 24px in Chromium: an existing inline rectangle/line-height defect exposed by
 restoring the inherited line height, not a reason to retain the wrong font.
+After merging main `0d0dd910bef7e63e81801f11764db25151562704`, which includes
+Phase 1212's inline rectangle fix, the same 8,281 readings against that main
+and Chromium give 304 mended and **zero lost**.
 
 The prior phase's three generators and the same command on `DIR/fonts`,
 `DIR/neighbours` and `DIR/relative` report respectively 0 mended/0 lost

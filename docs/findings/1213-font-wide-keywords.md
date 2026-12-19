@@ -8,6 +8,6 @@ computed-style reader did not reliably reveal the layout font.
 Phase 1213 ([phase](../phases/1213-font-wide-keywords.md)) handles those
 keywords in layout's font-size prepass and declaration order, including
 CSSOM-written longhands and variable fallbacks. Its focused suite passes;
-its 8,281-reading browser trial mends 295 and shows two losses reproduced on
-main through inherited-font controls. The phase records the controls and the
-remaining independent cascade, rectangle and font-subproperty gaps.
+its 8,281-reading browser trial mends 304 and loses none against main with
+Phase 1212. Two prior losses were reproduced on the old main through
+inherited-font controls. The phase records the controls and remaining gaps.

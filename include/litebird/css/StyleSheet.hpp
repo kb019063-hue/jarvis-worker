@@ -179,6 +179,26 @@ struct Declaration {
     bool important{false};
 };
 
+/// Whether a media query list holds for a window: the one evaluator every
+/// reader asks — `matchMedia`, a sheet's `media` list, an `@media` rule in
+/// the cascade that paints and the one behind `getComputedStyle` (Media
+/// Queries 4 §3). Defined in CssParser.cpp beside the query's parser;
+/// `evaluate_media_query` in DomBindings.cpp is the realm wrapper that
+/// supplies the page's own window.
+bool media_query_text_matches(const std::string& query, double viewport_w, double viewport_h,
+                              const std::string& device_type = "screen");
+
+/// The canonical text of a media query list (CSSOM §4.2, serialising): a
+/// query that does not parse reads `not all`, a type lowercases and `all`
+/// drops where features follow, a feature the parser knows re-serialises
+/// name and value (`(COLOR: 8)` reads `(color: 8)`, `(aspect-ratio: 4/3)`
+/// reads `(aspect-ratio: 4 / 3)`, `(width>=768px)` reads
+/// `(width >= 768px)`), and a feature the parser does not know — an unknown
+/// name, a value its grammar refuses, a `==` where one `=` stands — is kept
+/// as the source wrote it, spaces and capitals and all. Defined in
+/// CssParser.cpp.
+std::string canonical_media_text(const std::string& query);
+
 struct MediaQuery {
     float max_width{-1.0f};
     float min_width{-1.0f};
@@ -192,6 +212,21 @@ struct MediaQuery {
     bool negated{false};
     bool always_false{false};
     int orientation{0}; // 0 = any, 1 = portrait, 2 = landscape
+    /// The query this was parsed from, as written — the text the one
+    /// evaluator answers, so an `@media` rule reads the same grammar
+    /// `matchMedia` does (Phase 1234: the numeric fields below model a
+    /// fraction of the features a query carries, and a rule whose query
+    /// named one of the rest matched whatever the fields left).
+    std::string text;
+    /// The answer the text was last given, and the window it was given for:
+    /// a rule's query is asked about by every element the cascade computes,
+    /// and the answer does not change between them (the same one-window
+    /// memo the CSSOM cascade keeps on a `@media` rule).
+    mutable bool answer_known{false};
+    mutable double answer_w{0.0};
+    mutable double answer_h{0.0};
+    mutable std::string answer_type;
+    mutable bool answer{false};
     std::vector<MediaQuery> alternatives;
 
     bool matches_single(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
@@ -208,9 +243,26 @@ struct MediaQuery {
     }
 
     bool matches(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
+        // The query as written, through the one evaluator: the grammar's
+        // three answers (a feature the engine does not know is unknown, not
+        // false), the range forms, and a query that does not parse is
+        // `not all`. Asked once per window, then remembered.
+        if (!text.empty()) {
+            if (answer_known && answer_w == viewport_w && answer_h == viewport_h &&
+                answer_type == type) {
+                return answer;
+            }
+            const bool now = media_query_text_matches(text, viewport_w, viewport_h, type);
+            answer_known = true;
+            answer_w = viewport_w;
+            answer_h = viewport_h;
+            answer_type = type;
+            answer = now;
+            return now;
+        }
         if (!alternatives.empty()) {
             for (const auto& alt : alternatives) {
-                if (alt.matches_single(viewport_w, viewport_h, type)) return true;
+                if (alt.matches(viewport_w, viewport_h, type)) return true;
             }
             return false;
         }

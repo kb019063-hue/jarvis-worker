@@ -3808,6 +3808,102 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         }
     }
 
+    // 2a-bis. A soft wrap opportunity inside a word.
+    //
+    // CSS Text 3 §5.5: `word-break: break-all`, and `overflow-wrap: anywhere`
+    // by §5.5 of CSS Text 4, give every code point a soft wrap opportunity, so
+    // a word longer than its line breaks between its characters instead of
+    // overflowing the box. Chromium 158 gives a 50px block holding
+    // `abcdefghij` two lines under either and one under `normal`; this engine
+    // gave all three one line, because an item is a word and the breaker only
+    // breaks between items (finding 1216).
+    //
+    // An item becomes one item per code point, each measured as its own run,
+    // so the room the breaker reads is the room that character takes. A
+    // character measured alone is not exactly its share of a shaped word --
+    // kerning and ligatures across the boundary are lost -- which is the same
+    // approximation `longest_word_width` makes for the min-content width of a
+    // word that may break inside itself.
+    {
+        std::vector<InlineItem> split;
+        for (auto& item : items) {
+            const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
+                              item.style != nullptr && item.source_box != nullptr;
+            if (!text) {
+                split.push_back(std::move(item));
+                continue;
+            }
+            const ComputedStyle& es = *item.style;
+            const bool wrapping = es.white_space != WhiteSpace::Nowrap &&
+                                  es.white_space != WhiteSpace::Pre;
+            if (!wrapping || !(es.word_break_all || es.overflow_wrap_anywhere)) {
+                split.push_back(std::move(item));
+                continue;
+            }
+            const std::string word = item.text;
+            // A fragment ends between two code points only where a break is
+            // allowed: a no-break character glues its neighbours to itself,
+            // which is why Chromium 158 lays `a\u00a0b\u00a0c` in a 20px
+            // block on one line under `word-break: break-all` and breaks it
+            // into three under `overflow-wrap: anywhere`, which allows a
+            // break at every typographic character unit.
+            const bool glue_counts = !es.overflow_wrap_anywhere;
+            auto code_point_at = [&](std::size_t at, std::size_t& len) {
+                const unsigned char b0 = static_cast<unsigned char>(word[at]);
+                uint32_t cp = b0;
+                len = 1;
+                if (b0 >= 0x80u) {
+                    if ((b0 & 0xe0u) == 0xc0u) { len = 2; cp = b0 & 0x1fu; }
+                    else if ((b0 & 0xf0u) == 0xe0u) { len = 3; cp = b0 & 0x0fu; }
+                    else if ((b0 & 0xf8u) == 0xf0u) { len = 4; cp = b0 & 0x07u; }
+                    for (std::size_t k = 1; k < len && at + k < word.size(); ++k) {
+                        cp = (cp << 6) | (static_cast<unsigned char>(word[at + k]) & 0x3fu);
+                    }
+                }
+                return cp;
+            };
+            auto is_glue = [](uint32_t cp) {
+                return cp == 0x00a0u || cp == 0x202fu || cp == 0x2060u || cp == 0xfeffu;
+            };
+            // The same code point has the same room every time it comes round,
+            // and a long unbroken string repeats a few of them many times, so
+            // each distinct fragment is measured once for this item.
+            std::map<std::string, float> measured;
+            auto push_fragment = [&](std::size_t from, std::size_t to) {
+                InlineItem piece = item;
+                piece.text = word.substr(from, to - from);
+                auto seen = measured.find(piece.text);
+                if (seen == measured.end()) {
+                    seen = measured.emplace(piece.text, measure_text_word_for_bidi(
+                                                            piece.text, piece.style, s,
+                                                            es.kerning_enabled(),
+                                                            piece.script_context))
+                               .first;
+                }
+                piece.width = seen->second;
+                piece.advance = 0.0f;
+                split.push_back(std::move(piece));
+            };
+            std::size_t fragment_start = 0;
+            std::size_t at = 0;
+            uint32_t previous = 0;
+            bool first = true;
+            while (at < word.size()) {
+                std::size_t len = 1;
+                const uint32_t cp = code_point_at(at, len);
+                if (!first && (!glue_counts || (!is_glue(previous) && !is_glue(cp)))) {
+                    push_fragment(fragment_start, at);
+                    fragment_start = at;
+                }
+                previous = cp;
+                first = false;
+                at += len;
+            }
+            push_fragment(fragment_start, word.size());
+        }
+        items = std::move(split);
+    }
+
     // 2b. Floats that share this formatting context are placed first, so the
     //     line boxes can wrap around them.
     //

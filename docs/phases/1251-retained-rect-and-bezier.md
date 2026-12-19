@@ -51,3 +51,18 @@ false, both main and this phase say true. They are recorded in the continuing
 [task](../tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md),
 not waived. Other retained operations and rendering differences are not claimed
 fixed.
+
+### Cost
+
+Run alone, one warmup and 11 interleaved measurements on one core:
+`python3 tests/canvas/cost_1251.py --main MAIN_BINARY --candidate build/litebird`.
+For 80000 rect/bezier pairs across both interfaces (short paths, GC between
+batches), measured candidate source commit `9c877b2d1`: main median 0.104497s,
+byte-identical main-copy 0.106432s (+1.85%), candidate 0.122895s (+17.61%).
+Median RSS was 35444 KiB for all three; checksums were 80000. The added binding
+cost is about 0.23 microseconds per pair including both conversions and receiver
+checks; this is a workload measurement, not a claim of zero overhead.
+
+Local validation also passed `make test` (1109 suites), conformance, JS, DOM,
+URL and XML conformance, WPT, `diff-trees`, `diff-xml`, `make fuzz`, and the
+single `make -j2 asan-suite SUITE=tests/suites/1251-retained-rect.cpp`.

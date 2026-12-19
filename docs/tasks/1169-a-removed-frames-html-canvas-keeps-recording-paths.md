@@ -24,7 +24,8 @@ consulted, including removal inside `valueOf`.
 The original 17 questions are retained and must have **zero LOST**, with no
 landing-rule exception; all 113 expanded lifetime questions must match the
 browser. Other retained-object/operation faults, including task 1111, are not
-claimed fixed. Phase 1251 repairs the former `rect` control; the other path controls above keep this broader task open.
+claimed fixed. Phase 1251 repairs the former `rect` control; the other path
+controls above keep this broader task open.
 
 ## Historical fault
 
@@ -79,7 +80,8 @@ two-mechanism lifecycle mapping.
 
 ## Note
 
-This task records remaining open faults, **not a landing exemption**. Lander's return is
+This task records remaining open faults, **not a landing exemption**. Lander's
+return is
 https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793541177;
 his full independent comparison is
 https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793544702

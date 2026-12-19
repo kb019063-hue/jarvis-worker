@@ -39,4 +39,9 @@ TEST(css_comments_inside_attribute_selectors_are_ignored) {
     assert(js.eval("style.sheet.cssRules[0].cssText").to_string() ==
            "[data-x=\"v\"] { color: rgb(11, 12, 13); }");
     assert(js.eval("getComputedStyle(document.querySelector('#target')).color").to_string() == "rgb(11, 12, 13)");
+
+    js.eval("style.textContent = '/* prefix */ [data-x/**/=\"v\"] /* suffix */ { color: rgb(11, 12, 13); }';");
+    assert(js.eval("style.sheet.cssRules[0].selectorText").to_string() == "[data-x=\"v\"]");
+    assert(js.eval("style.sheet.cssRules[0].cssText").to_string() ==
+           "[data-x=\"v\"] { color: rgb(11, 12, 13); }");
 }

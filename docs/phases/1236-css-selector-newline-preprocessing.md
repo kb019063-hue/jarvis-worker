@@ -33,6 +33,10 @@ applied style rule.
   one suite passed.
 * `make -j2 suite SUITE=tests/suites/1047-an-attribute-selector-keeps-its-spacing.cpp`:
   one suite passed.
+* `make -j2 all && make -j2 test`: build passed; all 1,099 engine suites
+  and 114 cross-origin checks passed.
+* `make diff-rules`: 200 cases, 7,706 answers graded, 0 excluded,
+  disagreements, unanswered answers or refusals; ledger unchanged.
 
 ## What remains open
 
@@ -40,5 +44,5 @@ Task 853 still covers canonicalization beyond preprocessing: comments within
 attribute selectors and namespace resolution / empty-prefix serialization.
 Attribute-name case is not a known divergence (Phase 1047 measured that the
 engine preserves it, as CSSOM does). The existing spacing and quoted-value
-passes are unchanged. This phase does not claim a complete selector serializer
-or a full differential rerun of the rule-list corpus.
+passes are unchanged. This phase does not claim a complete selector serializer; the rule-list
+corpus run recorded above has no disagreements on its current questions.

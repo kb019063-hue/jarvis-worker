@@ -45,7 +45,7 @@ Additional gaps on the same path:
   `MediaQuery` (`StyleSheet.hpp` / `CssParser.cpp`) with MQ4 three-valued
   evaluation and `device-*` / `aspect-ratio` rules.
 - Verified with `tests/suites/1197-a-frames-window-follows-its-box.cpp`
-  (Chromium 158.0.0 readings at `800x600`), full `make -j2 test` (1,090 suites +
+  (Chromium 158.0.0 readings at `800x600`), full `make -j2 test` (1,093 suites +
   114 cross-origin checks), conformance suites, and ASan/UBSan (`asan-suite`).
 
 ## Still open

@@ -93,7 +93,7 @@ make -j2 all
 make -j2 suite SUITE=tests/suites/1197-a-frames-window-follows-its-box.cpp
   one_suite: 1 suite(s) passed: a_frames_window_follows_its_box
 make -j2 test
-  All 1,090 engine test suites passed; 114 cross-origin checks, 0 failure(s)
+  All 1,093 engine test suites passed; 114 cross-origin checks, 0 failure(s)
 make conformance
   DOM tree-construction conformance: 1973/1973 (100.0%) [PASS on 62 files]
 make js-conformance
@@ -115,7 +115,7 @@ python3 tools/ci/check_suites.py
 python3 tools/ci/check_docs.py --base origin/main
   0 failure(s)
 make -j2 asan-suite SUITE=tests/suites/1197-a-frames-window-follows-its-box.cpp
-  (run right after final push to verify ASan/UBSan)
+  one_suite: 1 suite(s) passed under ASan+UBSan (and 8 related suites: 1181, 1196, 1208, 857, 864, 949, 1006, 1182)
 ```
 
 `tests/suites/1197-a-frames-window-follows-its-box.cpp` captures Chromium 158.0.0
@@ -125,9 +125,9 @@ CSS/attribute sizing edge cases (`50%`, invalid attributes, `0x0`, `box-sizing`,
 navigation preserving frame size, held live `getComputedStyle` across wrapper
 resizes, `<style media>`, `@media`, shadow `:host`, `adoptedStyleSheets`,
 `device-*`, `0/1` and `1/0` `aspect-ratio`, detached `matchMedia`, and MQ3/4/5
-grammar cases. Before the final merge with `main` (at base `e310ba642`), a
-direct Chromium 158 comparison on the task's `mqd` page (from `#924` comment
-`7664731878`, via `tools/watch/try.sh`) passed with `mended 846, LOST 0`.
+grammar cases. Before the merge with `main` `8e5b25a1` / `b04dd268` (at base
+`e310ba642`), a direct Chromium 158 comparison on the task's `mqd` page (from
+`#924` comment `7664731878`, via `tools/watch/try.sh`) passed with `mended 846, LOST 0`.
 
 ## What is still open
 

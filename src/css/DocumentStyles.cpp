@@ -755,9 +755,13 @@ StyleResolver DocumentStyles::build_resolver(
 
     const ResourceRequestContext base_ctx = request_context(doc, RequestMode::NoCors, false);
     const std::string doc_policy = base_ctx.referrer_policy;
-    std::size_t sheet_count = 0;
     std::size_t font_face_count = 0;
-    static constexpr std::size_t kMaxTotalSheets = 256;
+    // A document may have any number of stylesheets, and the walk reads them
+    // all, as Chromium does. The 256-sheet bound that stood here since
+    // Phase 36 dropped every sheet after the 256th, so a page of 300 `<style>`
+    // elements had no rule, and no generated box, after its 255th (row 113).
+    // The script-facing cascade (`DomStyleBindings.cpp`) never had the bound,
+    // so the two cascades disagreed about a page of this shape.
 
     auto add_chunks = [&](std::vector<SheetChunk>& chunks, const std::string& wrapped_media) {
         for (SheetChunk& chunk : chunks) {
@@ -777,8 +781,6 @@ StyleResolver DocumentStyles::build_resolver(
     };
 
     for_each_descendant(doc, [&](const Node& node) {
-        if (sheet_count >= kMaxTotalSheets) return false;
-
         if (node.is_processing_instruction()) {
             const auto& pi = static_cast<const ProcessingInstruction&>(node);
             if (pi.target() == "xml-stylesheet") {
@@ -807,7 +809,6 @@ StyleResolver DocumentStyles::build_resolver(
                         collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
                                            origin, sheet_cs, cache, visited, 0, chunks);
                         add_chunks(chunks, wrapped_media);
-                        ++sheet_count;
                     }
                 }
             }
@@ -835,7 +836,6 @@ StyleResolver DocumentStyles::build_resolver(
             collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
                                origin, doc.character_set(), cache, visited, 0, chunks);
             add_chunks(chunks, wrapped_media);
-            ++sheet_count;
             return true;
         }
 
@@ -879,7 +879,6 @@ StyleResolver DocumentStyles::build_resolver(
                 collect_css_chunks(css_text, link_ctx.document_url, doc_policy,
                                    origin, sheet_cs, cache, visited, 0, chunks);
                 add_chunks(chunks, wrapped_media);
-                ++sheet_count;
             }
             return true;
         }
@@ -899,12 +898,10 @@ StyleResolver DocumentStyles::build_resolver(
     // `@media` rule inside it needs no wrapper: `add_stylesheet` reads the
     // media rules the parser found.
     for (const auto& adopted : doc.adopted_sheets()) {
-        if (sheet_count >= kMaxTotalSheets) break;
         if (!adopted || adopted->text.empty()) continue;
         const StyleSheet parsed = CssParser::parse(adopted->text);
         resolver.add_stylesheet(parsed);
         register_font_faces(parsed, doc.url(), base_ctx, font_face_count);
-        ++sheet_count;
     }
 
     return resolver;

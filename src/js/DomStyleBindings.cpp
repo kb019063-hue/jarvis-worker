@@ -10063,15 +10063,52 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // answer or the initial one.
     // What the block holds, and where it came from: the origin it was stored
     // at and the layer path of the declaration that stored it.
-    std::map<std::string, std::pair<int, std::vector<int>>> placed;
+    // What each property has held, in cascade order, and where each value came
+    // from: the origin it was stored at and the layer path of the declaration
+    // that stored it. One place per property is not enough: `@layer a { #p {
+    // color: A } } @layer b { #p { color: B } #p { color: revert-layer } }`
+    // rolls the keyword back past `B`, to `A`, and `B` is gone from the block
+    // by then.
+    struct Placed {
+        int origin{0};
+        std::vector<int> css_layer;
+        std::string name;
+        std::string value;
+        bool important{false};
+    };
+    std::map<std::string, std::vector<Placed>> placed;
+    // Whether a value stored earlier stands below the declaration the keyword
+    // is in. An `!important` declaration rolls back among the important ones
+    // only, so a normal value is not below it whatever its layer.
+    const auto place_is_below = [&](const Placed& held, const Matched& entry) {
+        if (held.important != entry.declaration->important) return false;
+        if (held.origin < entry.layer) return true;   // a lower origin
+        if (held.origin != entry.layer) return false; // the same origin's group, nothing lower
+        return layer_below(held.css_layer, entry.css_layer);
+    };
+    // A stored declaration put back the way the loop below applies one.
+    const auto apply_stored = [&](const Placed& held) {
+        Parts parts;
+        if (take_apart(held.name, held.value, parts)) {
+            for (const auto& [name, value] : parts) block.set(name, value, held.important);
+        } else if (held.value.empty()) {
+            block.store(held.name, held.value, held.important, true);
+        } else {
+            block.set(held.name, held.value, held.important);
+        }
+    };
     const auto rolls_back_to_a_layer_below = [&](const std::string& name, const std::string& value,
                                                  const Matched& entry) {
         if (ascii_lower(trim(value)) != "revert-layer") return false;
         const auto held = placed.find(name);
         if (held == placed.end()) return false;
-        if (held->second.first < entry.layer) return true;   // a lower origin
-        if (held->second.first != entry.layer) return false; // the same origin's group, nothing lower
-        return layer_below(held->second.second, entry.css_layer);
+        auto& kept = held->second;
+        // Everything at or above the keyword's own place rolls back with it;
+        // what is left is the nearest value strictly below, if there is one.
+        while (!kept.empty() && !place_is_below(kept.back(), entry)) kept.pop_back();
+        if (kept.empty()) return false;
+        apply_stored(kept.back());
+        return true;
     };
     for (const auto& entry : matched) {
         if (inline_may_revert_layer && entry.from_inline) {
@@ -10215,7 +10252,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // reads the reset `normal`, not a parent's number).
                 if (value.empty()) block.store(name, value, declaration.important, true);
                 else block.set(name, value, declaration.important);
-                placed[name] = {entry.layer, entry.css_layer};
+                placed[name].push_back({entry.layer, entry.css_layer, name, value, declaration.important});
             }
             // An earlier one that was kept whole has been replaced.
             block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
@@ -10225,7 +10262,8 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
         if (rolls_back_to_a_layer_below(declaration.name, declaration.value, entry)) continue;
         if (!block.set(declaration.name, declaration.value, declaration.important)) continue;
-        placed[declaration.name] = {entry.layer, entry.css_layer};
+        placed[declaration.name].push_back(
+            {entry.layer, entry.css_layer, declaration.name, declaration.value, declaration.important});
         block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
                                            [&](const Entry& kept) { return !kept.implicit && covered_by(declaration.name, kept.name); }),
                             block.entries.end());

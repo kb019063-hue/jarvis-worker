@@ -7885,29 +7885,62 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const auto ranks_below = [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
         return a.first < b.first || (a.first == b.first && a.second < b.second);
     };
+    // The value the property has when a rollback leaves the author origin.
+    // CSS Cascade 5 §7.3.1: where the earlier origin says nothing the property
+    // is `unset`, and both of these are inherited, so it is the parent's value
+    // -- which `apply_longhand`'s `inherit` no longer finds once a declaration
+    // of this block has been applied over it (finding 893's trap, again: a
+    // span under a parent whose colour is not the body's read black).
+    const auto revert_settled = [&](const std::string& property) {
+        const auto found = ua_values.find(property);
+        if (found != ua_values.end()) {
+            apply_declaration(style, property, found->second);
+        } else if (property == "color") {
+            style.color = inherited_color;
+        } else if (property == "color-scheme") {
+            style.dark_color_scheme = inherited_dark_color_scheme;
+        }
+    };
     const auto settle_settled = [&](const std::vector<const Declaration*>& declarations) {
-        const Declaration* lower_normal = nullptr;
-        const Declaration* lower_important = nullptr;
+        // What this pass has applied, in cascade order and one list per
+        // importance, so that `revert-layer` can put back the value *below* it
+        // rather than only look at the last one: `@layer b { #p { color: red }
+        // #p { color: revert-layer } }` rolls the second rule back past the
+        // first, to `@layer a`'s colour. An important declaration rolls back
+        // among important declarations only; the normal ones it outranks are
+        // not what it lands on.
+        struct Applied {
+            std::pair<int, int> rank;
+            const Declaration* declaration;
+        };
+        std::vector<Applied> applied_normal, applied_important;
         for (const auto* declaration : declarations) {
+            std::vector<Applied>& applied = declaration->important ? applied_important : applied_normal;
             const std::string keyword = keyword_of(declaration->value);
-            const Declaration*& lower = declaration->important ? lower_important : lower_normal;
             if (keyword == "revert-layer") {
-                // Rolls back to the value of the layer below, which is the one
-                // already applied -- but only when that value really is below
-                // this declaration: two rules of no layer at all roll past the
-                // author origin, and so does a declaration with nothing under
-                // it.
+                // Everything at or above this declaration's own place rolls
+                // back with it -- the keyword's layer, and its own tier -- and
+                // what is left is the nearest value strictly below, if any.
+                // Two rules of no layer at all leave nothing, and so does a
+                // declaration with nothing under it: they roll past the author
+                // origin to what the parent has.
                 const auto here = rank_of(declaration);
-                const bool has_below = lower && ranks_below(rank_of(lower), here);
-                if (!has_below) apply_reverted(declaration->property.c_str());
+                while (!applied.empty() && !ranks_below(applied.back().rank, here)) applied.pop_back();
+                if (applied.empty()) {
+                    revert_settled(declaration->property);
+                } else {
+                    const auto& below = *applied.back().declaration;
+                    apply_declaration(style, below.property, below.value);
+                }
                 continue;
             }
             if (keyword == "revert") {
-                apply_reverted(declaration->property.c_str());
+                revert_settled(declaration->property);
+                applied.clear();
                 continue;
             }
             apply_declaration(style, declaration->property, declaration->value);
-            lower = declaration;
+            applied.push_back({rank_of(declaration), declaration});
         }
     };
     settle_settled(scheme_decls);

@@ -86,6 +86,26 @@ above its loop, in a pass of their own:
   the main loop never saw the declaration, so the keyword never reached
   `apply_reverted`.
 
+The landing session's first look at this head found two things wrong with that
+cut, both of them measured against Chromium 158 and both in `color`:
+
+- **`color` is inherited, and a rollback out of the author origin is `unset`**
+  (CSS Cascade 5 §7.3.1), which for `color` is the parent's. `apply_reverted`
+  answers `initial` where the user-agent sheet says nothing, so three spans
+  under a parent whose colour is not the body's read black where the browser
+  paints the parent's. The settlement restores the inherited copy
+  (`inherited_color`, `inherited_dark_color_scheme`) instead — the same trap
+  finding 893 recorded for `all: revert`, met again.
+- **`revert-layer` rolls back past the whole layer,** not only past the last
+  declaration applied: in `@layer a { #p { color: A } } @layer b { #p { color: B }
+  #p { color: revert-layer } }` the keyword's own layer holds `B`, and the
+  answer is `A`. Keeping one place per property was not enough, so both
+  cascades now keep the values they have stored, in cascade order — the painted
+  one in `settle_settled`'s `Applied` lists (one per importance, since an
+  `!important` declaration does not roll back onto a normal one), the computed
+  one in `placed` as a list of `Placed` — and the keyword discards everything at
+  or above its own place before it lands.
+
 ## Measurements
 
 The row's eleven cascades, asked of this engine with
@@ -126,6 +146,10 @@ is a second walk of the same declarations, and the assertions are there so that
 neither walk can be made right by breaking the other — which is exactly what the
 first attempt at the painted half did, leaving rows 6 and 7 right where they
 read and wrong where they are painted.
+
+The landing session's five cases are in the suite too: the same layer's earlier
+rule (`t5`), and the parent's colour under `revert` and `revert-layer`, in a
+layer and in the style attribute (`t6`), each read and painted.
 
 ## Still open
 

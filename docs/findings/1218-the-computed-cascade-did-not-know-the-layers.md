@@ -87,6 +87,29 @@ which is why row 7 rolls back to `A` and row 8 does not roll back at all. Applyi
 the keyword unconditionally is the obvious fix and it breaks rows 6 and 7 —
 measured, not guessed.
 
+### Two things the landing session found
+
+The first look at this head measured five cases the row's table does not have,
+and two of them were wrong in both walks:
+
+- **`color` is inherited, and what a rollback lands on out of the author origin
+  is `unset`.** Three spans under `<div style="color: rgb(160, 40, 180)">` —
+  one with `color: revert-layer` inside a layer, one with `color: revert`, one
+  with `color: revert-layer` in the style attribute — read and painted black
+  here and the parent's colour in Chromium. `apply_reverted` answers `initial`
+  when the user-agent sheet says nothing, which is right for `display` and wrong
+  for every inherited property; it is finding 893's trap, met a second time from
+  a new direction.
+- **`revert-layer` rolls back past a whole layer, not past one declaration.**
+  `@layer a { #p { color: A } } @layer b { #p { color: B } #p { color:
+  revert-layer } }` answers `A`: the keyword's own layer holds `B`, and `B`
+  rolls back with it. Both cascades were keeping one place per property, so the
+  keyword saw `B` as the value below and rolled past the author origin instead.
+  Each now keeps the values it has stored for the property, in cascade order,
+  and a rollback discards everything at or above the keyword's own place — in
+  the painted cascade one list per importance, because an `!important`
+  declaration does not land on a normal one.
+
 ## The rule this leaves
 
 What is painted and what is computed are two implementations of one cascade,

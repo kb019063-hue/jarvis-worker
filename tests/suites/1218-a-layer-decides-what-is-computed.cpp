@@ -17,16 +17,19 @@ TEST(a_layer_decides_what_is_computed) {
         return "<!doctype html><style>body{color:rgb(0,0,0)}" + sheet + "</style><p id=p class=p" +
                attribute + ">Q</p>";
     };
-    const auto computed = [&](const std::string& sheet, const std::string& attribute = "") {
+    const auto computed_in = [](const std::string& html) {
         TestPage page(TestPage::WithUrl{});
-        JsInterpreter& js = page.load(document(sheet, attribute));
+        JsInterpreter& js = page.load(html);
         return js.eval("getComputedStyle(document.getElementById('p')).color").to_string();
+    };
+    const auto computed = [&](const std::string& sheet, const std::string& attribute = "") {
+        return computed_in(document(sheet, attribute));
     };
     // What the letter is painted in: the painting cascade is a second walk of
     // the same declarations, and this phase changed it too, so the colour the
     // display list carries is asserted beside the colour the script reads.
-    const auto painted = [&](const std::string& sheet, const std::string& attribute = "") {
-        auto doc = HtmlParser::parse(document(sheet, attribute));
+    const auto painted_in = [](const std::string& html) {
+        auto doc = HtmlParser::parse(html);
         StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 400.0f, 300.0f);
         auto root = LayoutTree::build(doc, resolver, 400.0f, 300.0f);
         assert(root);
@@ -37,6 +40,9 @@ TEST(a_layer_decides_what_is_computed) {
         }
         assert(false && "the letter is painted");
         return Color{};
+    };
+    const auto painted = [&](const std::string& sheet, const std::string& attribute = "") {
+        return painted_in(document(sheet, attribute));
     };
     const Color red(255, 0, 0), blue(0, 0, 255), black(0, 0, 0);
 
@@ -82,4 +88,31 @@ TEST(a_layer_decides_what_is_computed) {
     assert(painted("@layer a{.p{color:" + A + "!important}} #p{color:" + B + "!important}") == red);
     assert(painted("@layer a{#p{color:" + A + "}} @layer b{#p{color:revert-layer}}") == red);
     assert(painted("@layer a{@layer c{#p{color:" + A + "}} .p{color:" + B + "}}") == blue);
+
+    // A `revert-layer` rolls back past the whole layer it stands in, not only
+    // past the last declaration applied: `b`'s second rule puts back `a`'s
+    // colour, which `b`'s first rule had already replaced (the landing
+    // session's `t5`).
+    const std::string same_layer =
+        "@layer a{#p{color:" + A + "}} @layer b{#p{color:" + B + "} #p{color:revert-layer}}";
+    assert(computed(same_layer) == A);
+    assert(painted(same_layer) == red);
+
+    // Where a rollback leaves the author origin, the property is `unset`, and
+    // `color` is inherited: the parent's colour, not black -- the other half of
+    // finding 893's trap, which the first cut of this phase re-introduced (the
+    // landing session's `t6`, three ways).
+    const Color purple(160, 40, 180);
+    const std::string purple_page = " style=\"color:rgb(160, 40, 180)\"";
+    const auto inherited = [&](const std::string& sheet, const std::string& attribute) {
+        return "<!doctype html><style>" + sheet + "</style><div" + purple_page + ">" +
+               "<span id=p class=p" + attribute + ">Q</span></div>";
+    };
+    const std::string layered = "@layer a{#p{color:revert-layer}}";
+    assert(computed_in(inherited(layered, "")) == "rgb(160, 40, 180)");
+    assert(painted_in(inherited(layered, "")) == purple);
+    assert(computed_in(inherited("", " style=\"color:revert\"")) == "rgb(160, 40, 180)");
+    assert(painted_in(inherited("", " style=\"color:revert\"")) == purple);
+    assert(computed_in(inherited("", " style=\"color:revert-layer\"")) == "rgb(160, 40, 180)");
+    assert(painted_in(inherited("", " style=\"color:revert-layer\"")) == purple);
 }

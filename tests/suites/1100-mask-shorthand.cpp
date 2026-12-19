@@ -141,12 +141,24 @@ TEST(a_mask_shorthand_sets_its_longhands_and_resets_them) {
     assert(declared("mask-repeat") == "repeat, repeat");
     assert(computed("mask-image") == "none");
     assert(computed("mask-repeat") == "repeat");
-    // `mask` still reads the list it was written with, while the text is the
-    // two longhands: Chromium 158 writes `mask: none, none;` here and computes
-    // `mask-image` as `none` -- its text drops a longhand it keeps -- and this
-    // engine writes what it can read again (Phase 1100).
-    assert(js.eval("c.style.cssText").to_string() == "mask-image: none; mask-repeat: repeat, repeat;");
-    assert(js.eval("c.getAttribute('style')").to_string() == "mask-image: none; mask-repeat: repeat, repeat;");
+    // `mask` still reads the list it was written with. Chromium 158 writes
+    // `mask: none, none;` here and computes `mask-image` as `none` -- its text
+    // drops a longhand it keeps -- which an attribute that *is* the
+    // declaration set cannot afford: a copy made from it would compute
+    // `mask-image: none, none`. So the text is the shorthand and, after it, the
+    // longhand that differs, which reads back into the same two longhands and
+    // the mark (Phase 1100 wrote the two longhands alone; Phase 1200 wrote the
+    // shorthand beside them, and a copy reads `mask` as the browser does).
+    assert(js.eval("c.style.cssText").to_string() == "mask: none, none; mask-image: none;");
+    assert(js.eval("c.getAttribute('style')").to_string() == "mask: none, none; mask-image: none;");
+    // A copy made from that text knows a `mask` was written, and computes the
+    // same two longhands as the element it was copied from.
+    js.eval("var k=c.cloneNode(false);document.body.appendChild(k)");
+    assert(declared("mask") == "none, none");
+    assert(js.eval("k.style.mask").to_string() == "none, none");
+    assert(js.eval("getComputedStyle(k).getPropertyValue('mask-image')").to_string() == "none");
+    assert(js.eval("getComputedStyle(k).getPropertyValue('mask-repeat')").to_string() == "repeat");
+    assert(js.eval("k.style.length").to_string() == "2");
 
     // Two longhands set one at a time are two declarations, not a `mask`:
     // `cssText` writes them, and the shorthand reads `""` -- Chromium 158's

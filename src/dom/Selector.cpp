@@ -1252,6 +1252,10 @@ std::string serialize_selector_text_impl(std::string_view text, const SelectorNa
 std::string serialize_selector_attribute_values(std::string_view text,
                                               const SelectorNamespaces* namespaces) {
     const std::string preprocessed = preprocess_selector_text(text);
+    if (preprocessed.find("/*") != std::string::npos) {
+        SelectorList parsed;
+        if (!SelectorList::parse(preprocessed, parsed, namespaces)) return preprocessed;
+    }
     return serialize_selector_text_impl(preprocessed, namespaces, false);
 }
 

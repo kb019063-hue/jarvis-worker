@@ -8,8 +8,9 @@ questions about the objects those hand out: `classList` (a `DOMTokenList`),
 the live `childNodes` `NodeList` and the static one `querySelectorAll` returns.
 
 Every question owns a host of its own, so nothing one question does is visible to
-another — the rule the declaration lanes run on, one family of objects over. And
-every question is wrapped, so a throw is an answer.
+another — the rule the declaration lanes run on, one family of objects over. The
+fixed toggleAttribute follow-ups use fresh detached elements after the seeded
+questions. Every question is wrapped, so a throw is an answer.
 """
 
 from __future__ import annotations
@@ -202,13 +203,81 @@ ERRORS: list[tuple[str, str]] = [
 ]
 
 
+# These fixed follow-ups run after the original seeded programme, on fresh,
+# detached elements. They neither change the RNG stream nor any host queried by
+# the original lane. Holding an attributes/dataset/classList object *before* a
+# toggle asks whether that object observes the change, not just a fresh getter.
+TOGGLE_READS: list[tuple[str, str]] = [
+    ("toggle-cycle", "var a = e.toggleAttribute('data-flag');"
+                     " var value = e.getAttribute('data-flag');"
+                     " var b = e.toggleAttribute('data-flag');"
+                     " return [a, JSON.stringify(value), b,"
+                     " String(e.getAttribute('data-flag'))].join('|');"),
+    ("toggle-preserve-value", "e.setAttribute('data-flag', 'kept');"
+                              " var a = e.toggleAttribute('data-flag', true);"
+                              " return a + '|' + e.getAttribute('data-flag');"),
+    ("toggle-force-absent", "var a = e.toggleAttribute('data-flag', false);"
+                            " return a + '|' + e.hasAttribute('data-flag') + '|'"
+                            " + e.attributes.length;"),
+    ("toggle-force-conversion", "var forces = [undefined, null, false, 0, '', NaN,"
+                                " true, 1, 'x', {}, []]; var out = [];"
+                                " for (var i = 0; i < forces.length; i++) {"
+                                " e.removeAttribute('data-flag');"
+                                " var a = e.toggleAttribute('data-flag', forces[i]);"
+                                " e.setAttribute('data-flag', 'kept');"
+                                " var b = e.toggleAttribute('data-flag', forces[i]);"
+                                " out.push(a + ':' + b + ':'"
+                                " + e.getAttribute('data-flag')); }"
+                                " return out.join('|');"),
+    ("toggle-html-case", "var a = e.toggleAttribute('DATA-X');"
+                         " var name = e.attributes[0].name;"
+                         " var b = e.toggleAttribute('data-x');"
+                         " return [a, name, b, e.attributes.length].join('|');"),
+    ("toggle-foreign-case", "e = document.createElementNS('http://www.w3.org/2000/svg', 'g');"
+                            " var a = e.toggleAttribute('DATA-X');"
+                            " var b = e.toggleAttribute('data-x');"
+                            " return [a, b, e.attributes.length, e.attributes[0].name,"
+                            " e.attributes[1].name].join('|');"),
+    ("toggle-name-conversion", "var calls = 0; var name = {toString: function () {"
+                               " calls++; return 'DATA-X'; }};"
+                               " var a = e.toggleAttribute(name);"
+                               " return [a, calls, e.attributes[0].name].join('|');"),
+    ("toggle-map-live", "var map = e.attributes;"
+                        " e.toggleAttribute('data-x'); var attr = map.getNamedItem('data-x');"
+                        " attr.value = 'kept'; e.toggleAttribute('data-x', true);"
+                        " var same = map.getNamedItem('data-x') === attr;"
+                        " var value = attr.value; e.toggleAttribute('data-x', false);"
+                        " return [same, value, map.length,"
+                        " String(attr.ownerElement), String(map.getNamedItem('data-x'))].join('|');"),
+    ("toggle-dataset-live", "var data = e.dataset; e.toggleAttribute('data-foo-bar');"
+                            " var added = JSON.stringify(data.fooBar);"
+                            " e.toggleAttribute('data-foo-bar');"
+                            " return added + '|' + String(data.fooBar) + '|'"
+                            " + Object.keys(data).length;"),
+    ("toggle-tokens-live", "e.setAttribute('class', 'a b'); var list = e.classList;"
+                           " e.toggleAttribute('class', true); var kept = list.value;"
+                           " e.toggleAttribute('class'); var removed = list.length;"
+                           " e.toggleAttribute('class');"
+                           " return [kept, removed, list.length,"
+                           " JSON.stringify(e.getAttribute('class'))].join('|');"),
+]
+
+TOGGLE_ERRORS: list[tuple[str, str]] = [
+    ("toggle-missing-name", "e.toggleAttribute(); return 'ok';"),
+    ("toggle-empty-name", "e.toggleAttribute(''); return 'ok';"),
+    ("toggle-space-name", "e.toggleAttribute('bad name'); return 'ok';"),
+    # Validation precedes even the no-op false/absent branch.
+    ("toggle-invalid-name-false", "e.toggleAttribute('bad/name', false); return 'ok';"),
+]
+
+
 def vocabulary() -> list[dict]:
     entries: list[dict] = []
-    for name, _ in READS:
+    for name, _ in READS + TOGGLE_READS:
         entries.append({"group": "read", "kind": "read", "text": name})
     for name, _ in MUTATIONS:
         entries.append({"group": "mutation", "kind": "mutation", "text": name})
-    for name, _ in ERRORS:
+    for name, _ in ERRORS + TOGGLE_ERRORS:
         entries.append({"group": "error", "kind": "error", "text": name})
     return entries
 
@@ -235,6 +304,13 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
         asks.append(["col", f"err:{name}"])
         decl[f"col:err:{name}"] = name
 
+    for kind, questions in (("read", TOGGLE_READS), ("err", TOGGLE_ERRORS)):
+        for name, body in questions:
+            lines.append(f"OUT('col:{kind}:{name} | hits=' + safe(function () {{ "
+                         f"var e = document.createElement('div'); {body} }}));")
+            asks.append(["col", f"{kind}:{name}"])
+            decl[f"col:{kind}:{name}"] = name
+
     for element, suffix, _ in CANARY:
         asks.append([element, suffix])
         decl[f"{element}:{suffix}"] = "the canary"
@@ -252,7 +328,8 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
     if html.count(old) == 1:
         perturb = {"field": "html", "old": old, "new": new,
                    "asks": [[element, key] for element, key in asks
-                            if element == "col" and key.startswith("read:")]}
+                            if element == "col" and key.startswith("read:")
+                            and not key.startswith("read:toggle-")]}
 
     return {"name": f"case-{index:04d}", "html": html, "code": "\n".join(lines) + "\n",
             "asks": asks, "decl": decl, "perturb": perturb}

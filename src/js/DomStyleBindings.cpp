@@ -465,6 +465,94 @@ EofMath recover_eof_length_math(const std::string& text, const std::string& prop
     return EofMath::Accepted;
 }
 
+// Every `calc()`/`min()`/`max()`/`clamp()` a value holds is written back in the
+// folded, sorted form both references give it (Phase 1211). The property
+// normalisers that take a value apart and put it back together again — a grid
+// track list, a transform function, `translate`/`rotate`, a border spacing, a
+// border image's lengths, the logical sizes — hand their text's math functions
+// back as they were written, where Chromium 158 and jsdom 31 fold each one they
+// accept. One pass at the store door covers every normaliser there is and every
+// one added later; a function the form does not cover (a `var()` not yet
+// substituted, a type the property cannot take, a division by zero) keeps the
+// text it had, which is what both references do with the ones they keep too.
+std::string fold_math_functions(const std::string& property, const std::string& value) {
+    if (is_custom_property(property)) return value;
+    const std::string lower = ascii_lower(value);
+    if (lower.find("calc(") == std::string::npos && lower.find("min(") == std::string::npos &&
+        lower.find("max(") == std::string::npos && lower.find("clamp(") == std::string::npos) {
+        return value;
+    }
+    auto is_ident = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+               c == '-' || c == '_';
+    };
+    std::string out;
+    for (std::size_t i = 0; i < value.size();) {
+        const char c = value[i];
+        if (c == '"' || c == '\'') {
+            const char q = c;
+            out += value[i++];
+            while (i < value.size()) {
+                out += value[i];
+                if (value[i] == '\\' && i + 1 < value.size()) {
+                    out += value[i + 1];
+                    i += 2;
+                    continue;
+                }
+                if (value[i++] == q) break;
+            }
+            continue;
+        }
+        if (!is_ident(c)) {
+            out += c;
+            ++i;
+            continue;
+        }
+        std::size_t end = i;
+        while (end < value.size() && is_ident(value[end])) ++end;
+        const std::string name = ascii_lower(value.substr(i, end - i));
+        // A function's name is followed by "(" with no space.
+        if (end < value.size() && value[end] == '(' &&
+            (name == "calc" || name == "min" || name == "max" || name == "clamp" || name == "url")) {
+            int depth = 0;
+            std::size_t close = end;
+            bool quoted = false;
+            char quote = 0;
+            for (; close < value.size(); ++close) {
+                const char d = value[close];
+                if (quoted) {
+                    if (d == '\\') { ++close; continue; }
+                    if (d == quote) quoted = false;
+                    continue;
+                }
+                if (d == '"' || d == '\'') { quoted = true; quote = d; continue; }
+                if (d == '(') ++depth;
+                else if (d == ')' && --depth == 0) break;
+            }
+            if (close >= value.size()) {
+                out += value.substr(i);
+                break;
+            }
+            // The arguments first, so that a nested function is folded before
+            // the one that holds it, and the call as it stands is rebuilt.
+            const std::string args = value.substr(end + 1, close - end - 1);
+            const std::string call = value.substr(i, end + 1 - i) +
+                                     (name == "url" ? args : fold_math_functions(std::string(), args)) + ")";
+            std::string folded;
+            if (name != "url" && litebird::canonicalize_calc_folded(ascii_lower(call), folded)) {
+                out += folded;
+            } else {
+                out += call;
+            }
+            i = close + 1;
+            continue;
+        }
+        out += value.substr(i, end - i);
+        i = end;
+    }
+    return out;
+}
+
 // A length or percentage. "0" becomes "0px"; any other bare number is not one.
 bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
@@ -6328,14 +6416,15 @@ private:
    public:
     void store(const std::string& name, const std::string& value, bool important, bool implicit) {
         const std::size_t cascade_order = next_cascade_order++;
+        const std::string folded = fold_math_functions(name, value);
         if (Entry* existing = find(name)) {
-            existing->value = value;
+            existing->value = folded;
             existing->important = important;
             existing->implicit = implicit;
             existing->cascade_order = cascade_order;
             return;
         }
-        entries.push_back({name, value, important, implicit, cascade_order});
+        entries.push_back({name, folded, important, implicit, cascade_order});
     }
 
    private:

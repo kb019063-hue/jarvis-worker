@@ -2013,7 +2013,13 @@ void setup_window(Iface& I) {
         }
         if (wr.document) wr.document->ensure_parent_layout();
         auto state = std::make_shared<MediaQueryState>();
-        state->media = to_str(args[0]);
+        // What reads back is the list as CSSOM serialises it, which is what
+        // `media` answers in Chromium 158: `matchMedia('SCREEN , (MIN-WIDTH:1px)')
+        // is `screen, (min-width: 1px)`, and a query that does not parse is
+        // `not all` (`matchMedia('screen or print')`). `matches` is asked of
+        // the same text and answers what the raw text did -- a canonical
+        // `not all` matches nothing, as its raw form matched nothing.
+        state->media = serialize_media_query_list(to_str(args[0]));
         state->doc = wr.document;
         state->realm_id = wr.id;
         return wr.make("MediaQueryList", state);

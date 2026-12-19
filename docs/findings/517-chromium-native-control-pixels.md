@@ -597,3 +597,59 @@ Fonttools 4.69.1 produced SHA-256 `eed6b358b33793e905155ab85f737b87b0be334bb95c3
 for the aligned font and `d20cdadf5820e716f4877aba38bfd25c5484a2e523a10acce40e79df82a0c060`
 for the altered one. The script prints the full per-group rows and mended/lost
 counts. Strict H3 full-RGBA equality remains the final target and is unmet.
+
+## Rejected simple-glyph sidebearing candidate
+
+On baseline `e310ba642ff41031f347f11c4ff087b82ca85621` a candidate read
+signed left sidebearings from long and compact hmtx metrics, shifted simple
+glyf outlines by `(lsb - xMin) * scale`, and left empty, CFF and composite
+glyphs alone. It preserved the loader's existing behavior for incomplete
+trailing metrics. An Ahem test modifying a glyph's lsb by ±1/8 em passed for
+both long and compact metric encodings: at 16px the bearing moved ±2px with
+unchanged dimensions, coverage and advance. On #1174's synthetic U rectangle,
+compared directly to FreeType, both ±2px cases improved from 68 to 19 unequal
+bytes, 49 mended and 0 lost; the unchanged control remained 19 unequal bytes.
+
+This was **not sufficient**. For three actual simple glyphs from DejaVu Sans
+whose hmtx lsb differs from xMin, the unmodified font's masks from the actual
+engine were compared in baseline coordinates against Chromium 131. To capture
+them in the existing canvas matrix, only three cmap mappings of a copy of the
+font were changed to point `U`, `p`, `d` to the respective glyphs. The source
+font and glyph data were otherwise unchanged. The selected Chromium masks
+also matched unhinted FreeType 2.13.2 exactly. The table counts exact per-glyph
+coverage bytes, including zeros, not page pixels:
+
+| Glyph | Size | main differs | candidate differs | mended | LOST |
+|---|---:|---:|---:|---:|---:|
+| U+0EB1 | 13px | 24 | 25 | 1 | 2 |
+| U+20D0 | 13px | 9 | 8 | 1 | 0 |
+| U+20D0 | 16px | 12 | 12 | 0 | 0 |
+| U+2422 | 13px | 50 | 42 | 10 | 2 |
+| U+2422 | 16px | 68 | 67 | 5 | 4 |
+
+LOST means a byte that main matched exactly and the candidate did not. The
+candidate is **rejected** despite improved totals in two rows: strict tests
+do not allow any of those losses. U+0EB1 at 16px exceeds the existing matrix
+cell and was deliberately excluded, not silently clipped. Separately, a
+composite test showed `USE_MY_METRICS` makes FreeType ignore the outer hmtx
+perturbation in that example; blindly shifting all composites would be wrong.
+The candidate was already restricted to simple glyphs for the table. Full
+composite phantom-point behavior, fractional positioning and exact scan
+conversion remain future work. No production renderer change is retained, and
+these masks do not establish a change to H3 or prove its mismatch is solved.
+
+Reproduce the actual Chromium comparison and saved rejected candidate:
+
+```sh
+make -j2 all
+python3 -m pip install --target build/python-deps fonttools freetype-py Pillow
+# Install the pinned Chromium 131 runtime using the earlier matrix recipe.
+PYTHONPATH=build/python-deps python3 tools/real_pages/holdout-01/sidebearing_candidate_check.py
+```
+
+The tool copies engine source into `build/`, applies
+`rejected_simple_sidebearing.patch` only there, builds both glyph probes,
+generates the remapped font and measures the exact Chromium bytes. It exits 1
+for any lost matching byte (expected for the rejected candidate), and fails
+if the patch cannot apply or any ink exceeds its tile. These isolated cases are not a substitute for the
+strict full-RGBA H3 acceptance gate, which remains unmet.

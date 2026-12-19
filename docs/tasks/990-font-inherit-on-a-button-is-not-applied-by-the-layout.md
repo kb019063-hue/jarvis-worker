@@ -1,6 +1,17 @@
 # `font: inherit` on a `button` is not applied by the layout: the user-agent font stays
 
-**Still open:** `<button style="padding:0;border:0;font:inherit">host</button>`
+**Done in Phase 1193** ([phase](../phases/1193-inherited-font-values.md),
+[finding](../findings/1193-inherited-font-values.md)): explicit inherited
+font values now replace the layout's lower-tier user-agent font. The focused
+suite checks shorthand and longhands, order, importance and unitless line-height.
+The phase records unrelated remaining shorthand and input-sizing limitations.
+
+**Still open:** other CSS-wide values of the layout's `font` shorthand,
+including `initial` and `revert`, are not fully implemented. For example a
+button with `font:initial` in an italic 18px parent remains 15px high here
+where Chromium gives 19px. These are not covered by the inherited-font fix.
+
+Before the fix, `<button style="padding:0;border:0;font:inherit">host</button>`
 in `font: 16px/20px monospace` is `29.33px` by `15px`, `2.59px` from the top,
 in the engine, and `38.53px` by `20px` at the top in Chromium 158.0.8127.0; in
 a `20px/30px serif` parent, `29.33px` by `15px` against `43.23px` by `30px`.

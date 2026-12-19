@@ -1,5 +1,6 @@
 #include "litebird/js/JsString.hpp"
 
+#include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
 
 #include <cstring>
@@ -202,6 +203,12 @@ JsString::Buffer* JsString::allocate(size_t capacity_units, bool is_utf16) {
     capacity_units = round_capacity_units(capacity_units, is_utf16);
     const size_t elem_size = is_utf16 ? sizeof(char16_t) : sizeof(char);
     void* memory = ::operator new(sizeof(Buffer) + capacity_units * elem_size);
+    // A string's text is not a cell: the collector sees the `JsValue` that
+    // holds it and nothing of the buffer behind it, so a page that throws away
+    // several hundred megabytes of long strings used to be collected never.
+    // Phase 1182 accounts the buffer to the page's byte budget, as a property
+    // map's entries are (Phase 1165) and an array's places are (Phase 1091).
+    heap_account_spill(sizeof(Buffer) + capacity_units * elem_size);
     auto* buffer = new (memory) Buffer;
     buffer->sole_thread.store(current_thread_tag(), std::memory_order_relaxed);
     buffer->capacity = static_cast<uint32_t>(capacity_units);

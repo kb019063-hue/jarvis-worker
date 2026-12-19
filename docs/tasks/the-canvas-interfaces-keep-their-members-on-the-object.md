@@ -81,6 +81,27 @@ unchanged-main shared `measureText` as control in both interfaces: these cases
 require landing-session classification/record before landing. Other members
 and native path gaps remain open.
 
+**Shared coordinates in Phase 1169**
+([phase](../phases/1169-both-contexts-move-and-line.md),
+[finding](../findings/1169-coordinate-operations-kept-a-captured-context.md))
+puts `moveTo` and `lineTo` on both branded context prototypes, validates the
+actual receiver, and converts two required unrestricted-double coordinates in
+order. Native precision/geometry/rendering and the standalone bridge are
+unchanged. The own269-reading page mends156 with zero LOST and zero remaining
+wrong;92 primitive numeric/state controls are unchanged. A separate17-reading
+removed-frame control originally mended7 and lost3. Lander returned it, and
+Junco rejected the docs-only response. The source follow-up instead requires
+zero losses: numeric operations remain callable after their function realm
+ends, while receiver-owned HTML coordinate drawing state is lost at its current
+document's disposal/navigation. Conversions still run before the loss check;
+OffscreenCanvas is independent, and a traced error prototype preserves the
+originating TypeError realm. A new113-question lifetime page and unchanged
+17-question control measure the repair without any row waiver. The separate
+[retained-HTML-path task](1169-a-removed-frames-html-canvas-keeps-recording-paths.md)
+remains open for other operations (`rect` control unchanged); task1111's
+generic retained-object faults are not claimed fixed. The broader task and
+other operations remain open.
+
 **Still open:** all other context/canvas/Path2D/worker/broadcast/shared-worker
 interface members, unsupported pattern source kinds (including video/loaded SVG image),
 general pattern-taint handling, singular/noninvertible and non-repeating sampling

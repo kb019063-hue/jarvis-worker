@@ -87,6 +87,11 @@ TEST(a_relative_floated_or_inline_box_is_moved_by_its_insets) {
         // hosts this suite runs on do not agree on it (finding 1212). Here it
         // is 19 -- 15 and 4 -- where the line box is 20.
         var spanHt = box(spanIn(block(), '', 'x')).height;
+        // And where that content area stands in the 20px line: half the
+        // leading above it (CSS 2.1 §10.8.1), floored, which Chromium 158 does
+        // and this engine does since Phase 1253. An 18px area (CI's monospace)
+        // stands 1 down the line, a 19px one at its top.
+        var spanOff = Math.floor((20 - spanHt) / 2);
         var wordCount = 10;   // `aaaa bbbb ...` in the wrapped cases
 
         function movedBlock() {
@@ -194,7 +199,7 @@ TEST(a_relative_floated_or_inline_box_is_moved_by_its_insets) {
         // which face that is, is the host's, so `spanHt` is measured.
         {"the word beside a moved float stays at the float's flow edge",
          "floatNeighbour()",
-         "[40, 0, four, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
+         "[40, spanOff, four, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
         // A float that floats right is put at the right edge (400 - 40) and
         // `right: 50px` moves it 50 in from there; `bottom: 4px` moves it up
         // from the top of its band.
@@ -209,20 +214,20 @@ TEST(a_relative_floated_or_inline_box_is_moved_by_its_insets) {
         // 1212), which is `spanHt`.
         {"an inline box moved by left/top",
          "movedInline('left:300px;top:40px')",
-         "[300, 40, three, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
+         "[300, 40 + spanOff, three, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
         {"the word after a moved inline box stays where the line put it",
          "inlineNeighbour()",
-         "[three, 0, four, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
+         "[three, spanOff, four, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
         // `right` and `bottom` move an inline box out of its line box: 20 left
         // and 4 up from the place the line gave it.
         {"an inline box moved by right/bottom",
          "movedInline('right:20px;bottom:4px')",
-         "[-20, -4, three, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
+         "[-20, -4 + spanOff, three, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
         // A percentage inset is a share of the containing block's width: 10%
         // of 400px.
         {"an inline box moved by a percentage left",
          "movedInline('left:10%')",
-         "[40, 0, three, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
+         "[40, spanOff, three, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
         {"a float moved by a percentage left",
          "movedFloat('left:10%;top:0px;')",
          "[40, 0, 40, 30].map(function (n) { return n.toFixed(2); }).join(' ')"},
@@ -231,10 +236,10 @@ TEST(a_relative_floated_or_inline_box_is_moved_by_its_insets) {
         // descendant's, which paints outside it.
         {"a span inside a moved span moves twice",
          "nestedInner()",
-         "[30, 8, four, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
+         "[30, 8 + spanOff, four, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
         {"a span around a moved span keeps its own offset",
          "nestedOuter()",
-         "[10, 5, four, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
+         "[10, 5 + spanOff, four, spanHt].map(function (n) { return n.toFixed(2); }).join(' ')"},
         // What is inside a moved inline box moves with it, an inline-block
         // included (it takes its place from the moved fragment).
         {"an inline-block inside a moved inline box moves with it",

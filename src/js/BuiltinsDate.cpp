@@ -360,7 +360,7 @@ bool parse_legacy(const std::string& s, double& out) {
             for (char& ch : word) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
             if (word == "am") { am = true; continue; }
             if (word == "pm") { pm = true; continue; }
-            if (word == "gmt" || word == "utc" || word == "z") { has_offset = true; continue; }
+            if (word == "gmt" || word == "utc" || word == "ut" || word == "z") { has_offset = true; continue; }
             bool matched = false;
             if (word.size() >= 3) {
                 for (int m = 0; m < 12; ++m) {
@@ -409,21 +409,54 @@ bool parse_legacy(const std::string& s, double& out) {
             continue;
         }
         if ((c == '+' || c == '-') && has_offset && i + 1 < s.size() && std::isdigit(static_cast<unsigned char>(s[i + 1]))) {
-            // GMT+0100 / UTC-05:00
+            // Unseparated GMT+0100 offsets have at most four digits. With a
+            // colon, the first field is hours and a one- or two-digit minute
+            // field follows (GMT+0100:00 is a 100-hour offset in Chromium).
             int sign = c == '-' ? -1 : 1;
             ++i;
             size_t digits = 0;
             int value = 0;
-            while (i < s.size() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == ':')) {
-                if (s[i] != ':') {
-                    if (!append_legacy_digit(value, s[i])) return false;
-                    ++digits;
-                }
+            while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                if (!append_legacy_digit(value, s[i])) return false;
+                ++digits;
                 ++i;
             }
-            int oh = digits <= 2 ? value : value / 100;
-            int om = digits <= 2 ? 0 : value % 100;
-            offset_minutes = sign * (oh * 60 + om);
+
+            int oh = 0;
+            int om = 0;
+            if (i < s.size() && s[i] == ':') {
+                ++i;
+                bool empty_minute_separator = false;
+                if (i < s.size() && s[i] == ':') {
+                    // Chromium skips one empty field here: GMT+01::00 is the
+                    // same one-hour offset as GMT+01:00.
+                    ++i;
+                    empty_minute_separator = true;
+                }
+                if (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                    size_t minute_digits = 0;
+                    int minute_value = 0;
+                    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                        if (minute_digits < 2 && !append_legacy_digit(minute_value, s[i])) return false;
+                        ++minute_digits;
+                        ++i;
+                    }
+                    // Chromium ignores a minute field with more than two
+                    // digits or a value outside 0..59.
+                    if (minute_digits <= 2 && minute_value <= 59) om = minute_value;
+                } else if (empty_minute_separator) {
+                    return false;
+                }
+                // A third field (or a trailing colon) is not this offset
+                // syntax: GMT+01:00:00 is NaN in the reference browser.
+                if (i < s.size() && s[i] == ':') return false;
+                oh = value;
+            } else {
+                if (digits > 4) return false;
+                oh = digits <= 2 ? value : value / 100;
+                om = digits <= 2 ? 0 : value % 100;
+            }
+            offset_minutes = sign * (static_cast<double>(oh) * 60.0 + om);
             continue;
         }
         if (c == '(') {

@@ -6,7 +6,7 @@ import json
 texts = ['a\nb', 'a\n', '\na', '\n', '\n\n', 'a\n\nb', 'a  b\nc  d',
          'a b c d\ne f g h', '  \n  ', 'a\tb\nc\td', 'ab cd', '']
 whitespaces = ['normal', 'nowrap', 'pre', 'pre-wrap', 'pre-line']
-widths = ['20px', '50px', '200px']
+widths = ['auto', '20px', '50px', '200px']
 displays = ['block', 'inline-block']
 
 def css_string(text):

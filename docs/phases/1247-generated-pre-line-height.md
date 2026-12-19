@@ -16,7 +16,13 @@ inline-block boxes, and supported string and `attr()` content share this path.
 `make -j1 suite SUITE=tests/suites/1247-generated-pre-line-used-height.cpp`
 passes one suite: leading, trailing and consecutive breaks, whitespace-only
 segments, wrapping, empty text, both pseudo-elements, block and inline-block,
-auto width, `attr()`, inherited and dynamically changed white-space.
+auto width, `attr()`, inherited and dynamically changed white-space. The same
+suite passes `make -j2 asan-suite SUITE=tests/suites/1247-generated-pre-line-used-height.cpp`.
+`make -j2 test` passes 1,106 engine suites and 114 cross-origin checks. HTML,
+JS, DOM, URL and XML conformance, WPT, `diff-trees`, `diff-xml` and serial
+`make -j1 fuzz` all pass their floors; WPT reports 9,570/9,824 with 254 listed
+failures, and XML differential reports zero differences in 4,000 documents
+and 3,000 round trips.
 
 Generate the browser pages by running
 `python3 tools/computed/1247-generated-pre-line.py` in a scratch directory.

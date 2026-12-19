@@ -9246,59 +9246,18 @@ struct Matched {
 /// answer `  SCREEN ,  print and (orientation:landscape)  ` as
 /// `screen, print and (orientation: landscape)`.
 std::string serialise_media_query(const std::string& raw) {
-    std::string text = ascii_lower(strip_ascii_space(raw));
-    std::string collapsed;
-    bool space = false;
-    for (const char c : text) {
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-            space = !collapsed.empty();
-            continue;
-        }
-        if (space) {
-            collapsed += ' ';
-            space = false;
-        }
-        collapsed += c;
-    }
-    (void)space;
-    std::string out;
-    std::size_t i = 0;
-    while (i < collapsed.size()) {
-        const char c = collapsed[i];
-        if (c == ':') {
-            // The feature's colon reads `feature: value`: no space before it,
-            // exactly one after, whatever the source wrote.
-            while (!out.empty() && out.back() == ' ') out.pop_back();
-            out += ": ";
-            ++i;
-            while (i < collapsed.size() && (collapsed[i] == ' ' || collapsed[i] == '\t' ||
-                                            collapsed[i] == '\n' || collapsed[i] == '\r' ||
-                                            collapsed[i] == '\f')) {
-                ++i;
-            }
-            continue;
-        }
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-            if (!out.empty() && out.back() != ' ') out += ' ';
-            ++i;
-            continue;
-        }
-        out += c;
-        ++i;
-    }
-    while (!out.empty() && out.back() == ' ') out.pop_back();
-    return out;
+    // The canonical query (Phase 1234): a query that does not parse reads
+    // `not all`, a type lowercases, a known feature re-serialises its name
+    // and value, and a feature the parser does not know is kept as the
+    // source wrote it — the whole law in CssParser.cpp, beside the parser.
+    return canonical_media_text(raw);
 }
 
-/// The list's text as it reads back: the alternatives serialised, joined with
-/// `", "`.
+/// The list's text as it reads back: the alternatives serialised, joined
+/// with `", "` — and an alternative that does not parse reads `not all`
+/// where it stood (`screen, , print` reads `screen, not all, print`).
 std::string serialise_media_text(const std::string& raw) {
-    std::string out;
-    for (const std::string& alternative : media_alternatives(raw)) {
-        if (!out.empty()) out += ", ";
-        out += serialise_media_query(alternative);
-    }
-    return out;
+    return canonical_media_text(raw);
 }
 
 /// Whether the list's text matches at all: a media query list matches when
@@ -9344,197 +9303,6 @@ std::vector<std::string> media_alternatives(const std::string& query) {
     return out;
 }
 
-/// The terms of one alternative, split on the top-level ` and `.
-std::vector<std::string> media_terms(const std::string& alternative) {
-    std::vector<std::string> out;
-    std::string current;
-    int depth = 0;
-    std::size_t i = 0;
-    while (i < alternative.size()) {
-        const char c = alternative[i];
-        if (c == '(') {
-            ++depth;
-            current += c;
-            ++i;
-            continue;
-        }
-        if (c == ')') {
-            if (depth > 0) --depth;
-            current += c;
-            ++i;
-            continue;
-        }
-        if (depth == 0 && is_ascii_space(c)) {
-            std::size_t word_start = i;
-            while (word_start < alternative.size() && is_ascii_space(alternative[word_start])) ++word_start;
-            std::size_t word_end = word_start;
-            while (word_end < alternative.size() && !is_ascii_space(alternative[word_end]) &&
-                   alternative[word_end] != '(') {
-                ++word_end;
-            }
-            if (ascii_lower(alternative.substr(word_start, word_end - word_start)) == "and") {
-                const std::string part = trim(current);
-                if (!part.empty()) out.push_back(part);
-                current.clear();
-                i = word_end;
-                continue;
-            }
-            current += alternative.substr(i, word_end - i);
-            i = word_end;
-            continue;
-        }
-        current += c;
-        ++i;
-    }
-    const std::string part = trim(current);
-    if (!part.empty()) out.push_back(part);
-    return out;
-}
-
-/// A length as the window counts it: `px`, `em`/`rem` at 16px, and a bare
-/// number, which a media query takes for px. False when it is not a length.
-bool media_length(const std::string& text, double& out) {
-    const std::string value = trim(text);
-    if (value.empty()) return false;
-    char* end = nullptr;
-    const double number = std::strtod(value.c_str(), &end);
-    if (end == value.c_str()) return false;
-    std::string unit = ascii_lower(trim(std::string(end)));
-    if (unit.empty() || unit == "px") out = number;
-    else if (unit == "em" || unit == "rem") out = number * 16.0;
-    else if (unit == "pt") out = number * (96.0 / 72.0);
-    else if (unit == "in") out = number * 96.0;
-    else return false;
-    return true;
-}
-
-/// One parenthesised feature: `(min-width: 600px)`, `(orientation: landscape)`,
-/// `(hover)`. False when this engine does not know it, which the standard
-/// says is the same answer as a feature that does not match.
-bool media_feature_matches(const std::string& feature, float viewport_width, float viewport_height) {
-    std::string name = feature;
-    std::string value;
-    const auto colon = feature.find(':');
-    if (colon != std::string::npos) {
-        name = feature.substr(0, colon);
-        value = trim(feature.substr(colon + 1));
-        if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) {
-            value = value.substr(1, value.size() - 2);
-        }
-    }
-    name = ascii_lower(trim(name));
-    const std::string lower_value = ascii_lower(value);
-
-    if (name == "min-width" || name == "max-width" || name == "width" ||
-        name == "min-inline-size" || name == "max-inline-size" || name == "inline-size") {
-        double wanted = 0;
-        if (!media_length(value, wanted)) return false;
-        const double actual = viewport_width;
-        if (name == "width" || name == "inline-size") return std::abs(actual - wanted) < 1e-6;
-        return (name == "min-width" || name == "min-inline-size") ? actual >= wanted - 1e-6 : actual <= wanted + 1e-6;
-    }
-    if (name == "min-height" || name == "max-height" || name == "height") {
-        double wanted = 0;
-        if (!media_length(value, wanted)) return false;
-        const double actual = viewport_height;
-        if (name == "height") return std::abs(actual - wanted) < 1e-6;
-        return name == "min-height" ? actual >= wanted - 1e-6 : actual <= wanted + 1e-6;
-    }
-    if (name == "orientation") {
-        const bool landscape = viewport_width >= viewport_height;
-        if (lower_value == "landscape") return landscape;
-        if (lower_value == "portrait") return !landscape;
-        return false;
-    }
-    if (name == "resolution" || name == "min-resolution" || name == "max-resolution") {
-        // The window is a 96 dpi screen, which is 1dppx.
-        double wanted = 0;
-        const std::string trimmed = trim(lower_value);
-        char* end = nullptr;
-        const double number = std::strtod(trimmed.c_str(), &end);
-        if (end == trimmed.c_str()) return false;
-        const std::string unit = trim(std::string(end));
-        if (unit == "dpi") wanted = number / 96.0;
-        else if (unit == "dpcm") wanted = number * (2.54 / 96.0);
-        else if (unit == "dppx" || unit == "x") wanted = number;
-        else return false;
-        if (name == "resolution") return std::abs(wanted - 1.0) < 1e-6;
-        return name == "min-resolution" ? 1.0 >= wanted - 1e-6 : 1.0 <= wanted + 1e-6;
-    }
-    if (name == "prefers-color-scheme") return lower_value == "light";
-    if (name == "prefers-reduced-motion") return lower_value == "no-preference";
-    if (name == "prefers-contrast") return lower_value == "no-preference";
-    if (name == "hover" || name == "any-hover") return lower_value == "hover" || value.empty();
-    if (name == "pointer" || name == "any-pointer") {
-        return lower_value == "fine" || (value.empty() && name == "pointer");
-    }
-    if (name == "scripting") return lower_value == "enabled" || (value.empty());
-    if (name == "color") {
-        double wanted = 0;
-        if (value.empty()) return true; // `(color)`: a colour screen, and it is one
-        if (!media_length(value, wanted)) {
-            char* end = nullptr;
-            wanted = std::strtod(value.c_str(), &end);
-            if (end == value.c_str()) return false;
-        }
-        return wanted >= 8;
-    }
-    return false;
-}
-
-/// Whether a media query list matches this window. The features are the ones
-/// this engine can answer for: the media type, width and height with `min-`
-/// and `max-`, orientation, resolution (a 96 dpi screen, so `1dppx`), the
-/// user preferences the window already answers `matchMedia` with, and
-/// `(color)`. An unknown feature does not match, as the standard has it, and
-/// an empty query matches everything.
-bool media_query_matches(const std::string& query, float viewport_width, float viewport_height) {
-    const std::vector<std::string> alternatives = media_alternatives(query);
-    if (alternatives.empty()) return true;
-    for (const auto& alternative : alternatives) {
-        std::vector<std::string> terms = media_terms(alternative);
-        if (terms.empty()) continue;
-        bool negated = false;
-        const std::string first = ascii_lower(terms.front());
-        if (first.compare(0, 4, "not ") == 0) {
-            negated = true;
-            terms.front() = trim(terms.front().substr(4));
-        } else if (first.compare(0, 5, "only ") == 0) {
-            terms.front() = trim(terms.front().substr(5));
-        }
-        bool matches = true;
-        for (const auto& term : terms) {
-            const std::string text = trim(term);
-            if (text.empty()) continue;
-            if (text.front() == '(') {
-                std::string inside = trim(text.substr(1, text.back() == ')' ? text.size() - 2 : text.size() - 1));
-                if (inside.empty()) {
-                    matches = false;
-                    break;
-                }
-                if (inside.front() == '(') {
-                    // `((min-width: 600px))` is the same question.
-                    inside = trim(inside.substr(1, inside.back() == ')' ? inside.size() - 2 : inside.size() - 1));
-                }
-                if (!media_feature_matches(inside, viewport_width, viewport_height)) {
-                    matches = false;
-                    break;
-                }
-                continue;
-            }
-            // A media type.
-            const std::string type = ascii_lower(text);
-            if (type != "all" && type != "screen") {
-                matches = false;
-                break;
-            }
-        }
-        if (negated) matches = !matches;
-        if (matches) return true;
-    }
-    return false;
-}
-
 /// Whether a `@media` rule's query holds for this window, read once per
 /// window: a sheet's block is asked about by every element the cascade
 /// computes, and its text does not change between them.
@@ -9545,6 +9313,16 @@ bool length_px(Realm& realm, const Element& from, const std::string& lower, doub
 const Element* parent_element_of(const Element& el, std::shared_ptr<Node>& keep);
 const Element* parent_element_of(const Node& n, std::shared_ptr<Node>& keep);
 const Node* tree_root_of(const Node& n);
+/// Whether a media query list matches this window: the one evaluator every
+/// reader asks — the same grammar and answers `matchMedia` gives, so an
+/// `@media` rule the object model reads cannot hold where the cascade that
+/// paints refuses it, nor the reverse (Phase 1234: this list used to be
+/// read through a term-splitter of its own, which knew neither the range
+/// form nor a query that does not parse).
+bool media_query_matches(const std::string& query, float viewport_width, float viewport_height) {
+    return media_query_text_matches(query, viewport_width, viewport_height);
+}
+
 bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewport_height) {
     if (rule.cached_match < 0 || rule.cached_width != viewport_width || rule.cached_height != viewport_height) {
         rule.cached_match = media_query_matches(rule.media_text, viewport_width, viewport_height) ? 1 : 0;
@@ -15383,7 +15161,7 @@ void AdoptedSheetListState::keys(JsObject*, std::vector<std::string>& out) {
 std::vector<std::string> media_list_items(const MediaListState& state) {
     std::vector<std::string> out;
     for (const std::string& alternative : media_alternatives(state.text())) {
-        out.push_back(serialise_media_query(alternative));
+        out.push_back(canonical_media_text(alternative));
     }
     return out;
 }

@@ -1980,7 +1980,10 @@ void setup_window(Iface& I) {
         require_window(r);
         require_args(args, 1, "Window.matchMedia");
         auto state = std::make_shared<MediaQueryState>();
-        state->media = to_str(args[0]);
+        // The canonical text the browser answers (Phase 1234): `SCREEN`
+        // reads `screen`, `screen and` reads `not all` — the query matches
+        // the same either way, and `.media` is the text a browser writes.
+        state->media = canonical_media_text(to_str(args[0]));
         state->matches = evaluate_media_query(state->media);
         return r.make("MediaQueryList", state);
     });

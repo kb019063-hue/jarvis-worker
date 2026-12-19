@@ -2706,6 +2706,15 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         return true;
     }
     if (value.empty()) return false;
+    // CSS Variables 1 §3.1: a declaration whose value carries a `var()` is
+    // valid when it is parsed -- the grammar is the one after substitution.
+    // Chromium 158 keeps `color: url("x") var(--x)`, and a theme's token may
+    // well stand beside a word of the property's own; the declared value is
+    // the text as written, as it is for a bare `var()`.
+    if (css_holds_var_function(value) && css_is_declaration_value(value)) {
+        out = value;
+        return true;
+    }
     const std::string lower = ascii_lower(value);
     if (is_grid_property(property)) {
         if (is_global_keyword(lower)) {
@@ -7141,6 +7150,15 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
         unmatched = false;
         stray_brace = false;
     };
+    // Whether `current` ends in the function name `url`, an ident of its own:
+    // a comment inside that function's parentheses is the url token's text.
+    int url_depth = 0;
+    const auto current_ends_with_url = [&current] {
+        const std::size_t size = current.size();
+        if (size < 3) return false;
+        if (ascii_lower(current.substr(size - 3)) != "url") return false;
+        return size == 3 || !css_is_ident_char(current[size - 4]);
+    };
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
         if (quote) {
@@ -7165,6 +7183,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             if (c == '\n' || c == '\r' || c == '\f') {
                 if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
                 current.clear();
+                url_depth = 0;
                 quote = 0;   // the newline closed the string, as a bad string
                 unmatched = false;
                 stray_brace = false;
@@ -7219,7 +7238,14 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // An unfinished rule retains source for calc validation, but the
             // rest of its declarations must see the same comment separator
             // the rule scanner supplied before EOF recovery was added.
-            if (rule_comments_as_space) current += ' ';
+            // A comment inside an unquoted `url(` is that token's text, not a
+            // separator: `url(a/*q*/b)` is one url token whose text is
+            // `a/*q*/b`, which is what Chromium 158 reads back.
+            if (url_depth > 0) {
+                current.append(text, i, (end == std::string::npos ? text.size() : end + 2) - i);
+            } else if (rule_comments_as_space) {
+                current += ' ';
+            }
             if (end == std::string::npos) break;
             i = end + 1;
             continue;
@@ -7235,10 +7261,12 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             current += text[++i];
         } else if (c == '(') {
             open.push_back('(');
+            if (current_ends_with_url()) ++url_depth;
             current += c;
         } else if (c == ')') {
             if (!open.empty() && open.back() == '(') open.pop_back();
             else if (block_shield) unmatched = true;
+            if (url_depth > 0) --url_depth;
             current += c;
         } else if (block_shield && c == '[') {
             open.push_back('[');
@@ -7258,6 +7286,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             } else if (open.empty()) {
                 // The declaration's own closer, without it.
                 finish(false, i);
+                url_depth = 0;
                 segment_start = i + 1;
             } else {
                 // Inside an open function or bracket block: a stray token,
@@ -7268,6 +7297,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             }
         } else if (c == ';' && open.empty()) {
             finish(false, i);
+            url_depth = 0;
             segment_start = i + 1;
         } else {
             current += c;
@@ -7978,6 +8008,15 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         bool closed = false;
         bool stray_brace = false;
         char quote = 0;
+        // An unquoted `url(`'s text is one token: a comment inside it is the
+        // token's own text, not whitespace (`url(a/*q*/b)` is the url
+        // `a/*q*/b`, Chromium 158), so it is kept as written.
+        int url_depth = 0;
+        const auto body_ends_with_url = [&body] {
+            if (body.size() < 3) return false;
+            if (ascii_lower(body.substr(body.size() - 3)) != "url") return false;
+            return body.size() == 3 || !css_is_ident_char(body[body.size() - 4]);
+        };
         while (at < css.size()) {
             const char c = css[at++];
             if (quote) {
@@ -7986,7 +8025,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 else if (c == quote) quote = 0;
             } else if (c == '/' && at < css.size() && css[at] == '*') {
                 const auto end = css.find("*/", at + 1);
-                body += ' ';
+                if (url_depth > 0) {
+                    if (end == std::string::npos) { body.append(css, at - 1, css.size() - (at - 1)); at = css.size(); break; }
+                    body.append(css, at - 1, end + 2 - (at - 1));
+                } else {
+                    body += ' ';
+                }
                 if (end == std::string::npos) { at = css.size(); break; }
                 at = end + 2;
             } else if (c == '\"' || c == '\'') {
@@ -8000,12 +8044,14 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 body += c;
             } else if (c == '(') {
                 open.push_back('(');
+                if (body_ends_with_url()) ++url_depth;
                 body += c;
             } else if (c == '[') {
                 open.push_back('[');
                 body += c;
             } else if (c == ')') {
                 if (!open.empty() && open.back() == '(') open.pop_back();
+                if (url_depth > 0) --url_depth;
                 body += c;
             } else if (c == ']') {
                 if (!open.empty() && open.back() == '[') open.pop_back();

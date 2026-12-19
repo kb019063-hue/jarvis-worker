@@ -593,7 +593,7 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
             return true;
         }
-        if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+        if (css_holds_var_function(value) && css_is_declaration_value(value)) return true;
         if (lower == "normal" || lower == "none") return true;
         bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
         std::size_t i = 0, count = 0;
@@ -632,7 +632,13 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
         return true;
     }
-    if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+    // CSS Variables 1 §3.1: a value that holds a `var()` function is valid
+    // at parse time whatever the property's grammar says, so `display:
+    // var(--x) nonsense` is kept by Chromium 158 -- the grammar is the one
+    // after substitution, at computed-value time. The whole value still has
+    // to be a `<declaration-value>`: `var(--c); extra` and `var(--c) ]` are
+    // refused by both references.
+    if (css_holds_var_function(value) && css_is_declaration_value(value)) return true;
     // `cursor` (CSS UI 4 §5.7): every entry but the last is an image, a
     // `url()` and an optional hot spot of two numbers, and the last is a
     // keyword of the table. The image's own text is not checked here.
@@ -771,11 +777,49 @@ bool CssParser::supports_declaration_text(std::string_view decl) {
     return parser.supports_declaration(text);
 }
 
+// Whether the raw text's brackets pair with their own closers, an escape
+// keeping the character after it from being a bracket and a quoted string
+// keeping its own insides to itself. The condition is decoded before it is
+// read -- `supports_clean_condition` turns `\\)` into `)` -- so a `)` that was
+// escaped away would otherwise close a function it does not close:
+// `CSS.supports('(color: var(--x\\) extra)')` is false in Chromium 158,
+// where the decoded text would read a complete `var(--x)` and answer true.
+bool supports_raw_balanced(std::string_view text) {
+    int paren = 0, square = 0, curly = 0;
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        // A comment holds no bracket of the condition's own: `(color: red)
+        // /* ( */` is a condition, and both references answer it true.
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            ++i;
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
+        if (c == '(') ++paren;
+        else if (c == ')') { if (--paren < 0) return false; }
+        else if (c == '[') ++square;
+        else if (c == ']') { if (--square < 0) return false; }
+        else if (c == '{') ++curly;
+        else if (c == '}') { if (--curly < 0) return false; }
+    }
+    return paren == 0 && square == 0 && curly == 0 && quote == '\0';
+}
+
 bool CssParser::supports_condition(std::string_view condition) {
     return supports_condition_holds(condition);
 }
 
 bool CssParser::supports_condition_holds(std::string_view cond) {
+    if (!supports_raw_balanced(cond)) return false;
     if (!supports_condition_valid(cond)) return false;
     // The condition is read against the engine's own feature knowledge, not
     // against any sheet, so an empty sheet is the parser this asks.
@@ -900,6 +944,11 @@ bool supports_unit_valid(std::string_view s, int depth) {
                 continue;
             }
             if (c == '\'' || c == '"') { quote = c; continue; }
+            // An escape keeps the character after it from being a bracket:
+            // `(color: var(--x\\) extra)` has no closing paren of its own, so
+            // it is not a condition and keeps no block, as Chromium 158
+            // answers it.
+            if (c == '\\' && i + 1 < s.size()) { ++i; continue; }
             if (c == '(') ++paren;
             else if (c == ')') { if (--paren < 0) return false; }
             else if (c == '[') ++square;
@@ -1274,6 +1323,12 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         return std::string_view::npos;
     };
     if (const auto bang = top_level_bang(val); bang != std::string_view::npos) {
+        // What follows a top-level `!` has to be the priority itself: a `!` at
+        // the top level is no part of a `<declaration-value>`, so
+        // `var(--c) !bogus` and `var(--c) !` are no declaration at all, as
+        // Chromium 158 answers them.
+        std::string rest(ascii_lower(css_trim_view(std::string_view(val).substr(bang + 1))));
+        if (rest != "important") return false;
         val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
     }
     if (prop.empty()) return false;
@@ -2857,7 +2912,19 @@ Declaration CssParser::parse_declaration() {
 
     int paren_depth = 0;
     int bracket_depth = 0;
+    int url_depth = 0;
     char quote = '\0';
+    // Whether the text so far ends in the function name `url`, an ident of its
+    // own: `url(`'s text is one token, and a comment inside it is part of that
+    // text rather than whitespace the value reads (`url(a/*q*/b)` is a url
+    // token whose text is `a/*q*/b`, and Chromium 158 keeps the declaration).
+    const auto ends_with_url = [&] {
+        const std::size_t size = decl.value.size();
+        if (size < 3) return false;
+        const std::string tail = ascii_lower(decl.value.substr(size - 3));
+        if (tail != "url") return false;
+        return size == 3 || !css_is_ident_char(decl.value[size - 4]);
+    };
     while (m_cursor < m_css.size()) {
         char c = peek();
         if (quote) {
@@ -2875,14 +2942,32 @@ Declaration CssParser::parse_declaration() {
             continue;
         }
         if (c == '/' && peek(1) == '*') {
+            const bool in_url = url_depth > 0;
+            if (in_url) decl.value += "/*";
             advance(); advance();
-            while (m_cursor < m_css.size() && !(peek() == '*' && peek(1) == '/')) advance();
-            if (m_cursor < m_css.size()) { advance(); advance(); }
-            if (!decl.value.empty() && !css_is_space(decl.value.back())) decl.value += ' ';
+            while (m_cursor < m_css.size() && !(peek() == '*' && peek(1) == '/')) {
+                if (in_url) decl.value += advance();
+                else advance();
+            }
+            if (m_cursor < m_css.size()) {
+                if (in_url) decl.value += "*/";
+                advance(); advance();
+            }
+            if (!in_url && !decl.value.empty() && !css_is_space(decl.value.back())) decl.value += ' ';
             continue;
         }
-        if (c == '(') { ++paren_depth; decl.value += advance(); continue; }
-        if (c == ')' && paren_depth > 0) { --paren_depth; decl.value += advance(); continue; }
+        if (c == '(') {
+            ++paren_depth;
+            if (ends_with_url()) ++url_depth;
+            decl.value += advance();
+            continue;
+        }
+        if (c == ')' && paren_depth > 0) {
+            --paren_depth;
+            if (url_depth > 0) --url_depth;
+            decl.value += advance();
+            continue;
+        }
         if (c == '[') { ++bracket_depth; decl.value += advance(); continue; }
         if (c == ']' && bracket_depth > 0) { --bracket_depth; decl.value += advance(); continue; }
         if (paren_depth == 0 && bracket_depth == 0 && (c == ';' || c == '}')) break;

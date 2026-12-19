@@ -47,6 +47,19 @@ in `include/litebird/js/DomBindings.hpp`).
   `(min-width: 1px)`), and a group the text left open closed where the text
   ends (`((width)` is `((width))`; `screen and (min-width: 100px` is
   `screen and (min-width: 100px)`).
+- A group's *content* is read the same way, recursively, so a condition's
+  nested features are spaced too: `((min-width:100px) and (max-width:900px))`
+  is `((min-width: 100px) and (max-width: 900px))`, and `(not (color:8))` is
+  `(not (color: 8))`. A CSS comment is whitespace wherever it stands, and one
+  the text ends inside is whitespace to the end (`(color) /* c` is `(color)`;
+  a list that is only a comment is the empty list).
+- A group holding something that is not a feature this engine knows is
+  Chromium's `<general-enclosed>`: it reads back **as the text it was written
+  as** — `(bogus)`, `(bogus-feature: 1)`, `(foo:"a:b")`, `( foo : "a:b" )`,
+  `((min-width:100px)and(max-width:900px))` — and the query around it matches
+  nothing. `and(` with no space before the parenthesis is one *function* token
+  and not the keyword, so `(min-width:100px)and(max-width:900px)` is no query
+  at all and reads `not all`.
 - `serialize_media_query_list_items` is what `MediaList.length`, `item(i)` and
   the indexed reads count, so the list's items and its text cannot disagree.
 - `MediaListState`'s items, its `mediaText`/`toString`, the `@media` rule's
@@ -65,20 +78,23 @@ The old `serialise_media_query` in `DomStyleBindings.cpp` is gone; the splitter
 
 ## Verified
 
-- The reference browser, 96 cases asked of both engines (60 of
-  `matchMedia(q).media`, 19 of a `<style>` element's `sheet.media` — text,
+- The reference browser, 132 cases asked of both engines (96 of
+  `matchMedia(q).media`, 20 of a `<style>` element's `sheet.media` — text,
   length, items and the attribute beside it — 6 of a `@media` rule, 10 of
   `appendMedium`/`deleteMedium`, and the round trip of a `mediaText` write):
   `main` disagrees with Chromium 158 on **every** `matchMedia(...).media` that
-  is not already canonical, and here **95 of the 96 cases agree**, with one
+  is not already canonical, and here **131 of the 132 cases agree**, with one
   case (2 answers) left: an `@media` rule whose query ends inside a group is
   kept here and dropped by Chromium (§5). The harness is
   `build/reference/media.cjs`, which runs a script in the reference browser;
   the same script runs here through `--run-script`.
 - `tests/suites/1244-a-media-query-list-reads-back-as-cssom-serialises-it.cpp`
-  pins the 96 answers, the eight comment cases among them. On `main` it fails on its first line
+  pins the 132 answers, the eight comment cases and the `<general-enclosed>`
+  ones among them. On `main` it fails on its first line
   (`matchMedia('SCREEN').media` is `SCREEN` there).
-- `make test` → `All 1100 engine test suites passed successfully!`
+- `make test` → `All 1106 engine test suites passed successfully!` (after
+  `main` was merged in for the conflict with #1241); `make asan-suite` on the
+  new suite → passed.
 - `python3 tools/reference/diff_reference.py --binary build/litebird` →
   `36 pages measured, 321 boxes graded: 36 pages agree with Chromium, 0 boxes
   disagree`.

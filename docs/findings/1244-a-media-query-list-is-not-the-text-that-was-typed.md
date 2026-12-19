@@ -25,9 +25,16 @@ the evaluator, which `MediaList` (text, length, items, `appendMedium`,
 `deleteMedium`), a `@media` rule's prelude and `matchMedia().media` all read
 through. Matching still reads the text the page asked.
 
-96 cases were asked of Chromium 158 and this engine through one script
+132 cases were asked of Chromium 158 and this engine through one script
 (`build/reference/media.cjs` for the reference browser, `--run-script` here):
-95 agree, and the 2 answers that do not are one case — an `@media` rule whose query
+131 agree, and the 2 answers that do not are one case — an `@media` rule whose query
 ends inside a group, which the browser's CSS parser refuses outright and this
 engine keeps, with its list properly `not all`. That is the parser's row and
 not the list's.
+
+The same reading — what a group's own text is — found a second shape the text
+hides: a group that holds something the browser cannot read as a feature is
+`<general-enclosed>` and is written back **as typed**, while a feature is
+rewritten (`(bogus)` stays `(bogus)`, `(min-width : 1px)` becomes
+`(min-width: 1px)`); and `and(` with no space is a function token, so
+`(min-width:1px)and(max-width:9px)` is no query at all — `not all`.

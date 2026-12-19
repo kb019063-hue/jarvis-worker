@@ -968,15 +968,154 @@ bool media_query_parses(const std::vector<MediaToken>& tokens) {
     return true;
 }
 
+/// Whether `raw_name` is a media feature this engine evaluates. A group
+/// holding anything else is `<general-enclosed>` to Chromium, and is read back
+/// as the text it was written as (`(bogus)`, `(foo:"a:b")`, `( foo : x )`).
+bool media_feature_known(const std::string& raw_name) {
+    std::string name = ascii_lower(strip_ascii_space(raw_name));
+    if (name.rfind("-webkit-", 0) == 0) name = name.substr(8);
+    if (name.rfind("min-", 0) == 0 || name.rfind("max-", 0) == 0) name = name.substr(4);
+    for (const char* known :
+         {"any-hover", "any-pointer", "aspect-ratio", "block-size", "color", "color-gamut", "color-index",
+          "device-aspect-ratio", "device-height", "device-pixel-ratio", "device-width", "display-mode",
+          "dynamic-range", "environment-blending", "forced-colors", "grid", "height", "hover", "inline-size",
+          "inverted-colors", "monochrome", "orientation", "overflow-block", "overflow-inline", "pointer",
+          "prefers-color-scheme", "prefers-contrast", "prefers-reduced-motion",
+          "prefers-reduced-transparency", "resolution", "scan", "scripting", "update", "video-dynamic-range",
+          "width"}) {
+        if (name == known) return true;
+    }
+    return false;
+}
+
+/// The text of a group Chromium holds as `<general-enclosed>`: one that opens
+/// with a name this engine does not know as a feature.
+bool media_group_general_enclosed(const std::string& text) {
+    const std::string trimmed = strip_ascii_space(text);
+    if (trimmed.empty() || trimmed.find('(') != std::string::npos) return false;
+    const auto colon = trimmed.find(':');
+    const std::string name = strip_ascii_space(colon == std::string::npos ? trimmed : trimmed.substr(0, colon));
+    return !name.empty() && !media_feature_known(name);
+}
+
+/// Whether `text` writes a keyword as a function — `and(`, `or(`, `not(`,
+/// `only(` with no space before the parenthesis. CSS holds that as one function
+/// token and not the keyword, so the query around it is no query:
+/// `(min-width:1px)and(max-width:9px)` is `not all` in Chromium 158, while a
+/// group that holds one is `<general-enclosed>` and keeps its text. With
+/// `top_level` only the text outside any group is looked at.
+bool media_text_has_keyword_function(const std::string& text, bool top_level) {
+    int depth = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '(') {
+            ++depth;
+            continue;
+        }
+        if (c == ')') {
+            if (depth > 0) --depth;
+            continue;
+        }
+        if (top_level && depth > 0) continue;
+        if (i + 1 >= text.size() || text[i + 1] != '(') continue;
+        std::size_t start = i;
+        const auto word_char = [](char w) {
+            return (w >= 'a' && w <= 'z') || (w >= 'A' && w <= 'Z') || (w >= '0' && w <= '9') || w == '-' || w == '_';
+        };
+        while (start > 0 && word_char(text[start - 1])) --start;
+        const std::string word = ascii_lower(text.substr(start, i - start + 1));
+        if (word == "and" || word == "or" || word == "not" || word == "only") return true;
+    }
+    return false;
+}
+
+/// `text` lowercased, with one space wherever whitespace stands and none at
+/// either end.
+std::string media_collapsed(const std::string& text) {
+    std::string out;
+    bool space = false;
+    for (const char c : text) {
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+            space = !out.empty();
+            continue;
+        }
+        if (space) {
+            out += ' ';
+            space = false;
+        }
+        out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+/// Every colon a feature is written with is spaced on one side, nested groups'
+/// included: `((min-width:100px) and (max-width:900px))` is
+/// `((min-width: 100px) and (max-width: 900px))`. A colon inside a string is
+/// the string's.
+std::string media_space_colons(const std::string& text) {
+    std::string out;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            out += c;
+            if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            quote = c;
+            out += c;
+            continue;
+        }
+        if (c != ':') {
+            out += c;
+            continue;
+        }
+        while (!out.empty() && out.back() == ' ') out.pop_back();
+        out += ": ";
+        while (i + 1 < text.size() && text[i + 1] == ' ') ++i;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+std::string media_group_content(const std::string& text);
+
+/// One token as a browser writes it back.
+std::string media_token_text(const MediaToken& token) {
+    if (!token.group) return ascii_lower(token.text);
+    return "(" + media_group_content(token.text) + ")";
+}
+
+/// What stands between a group's parentheses as a browser writes it back: a
+/// feature, with its colon spaced; a condition, its groups read the same way
+/// and one space between them; or, for a group Chromium cannot read, the text
+/// as it was written.
+std::string media_group_content(const std::string& text) {
+    if (media_group_general_enclosed(text) || media_text_has_keyword_function(text, false)) return text;
+    if (text.find('(') == std::string::npos) return media_space_colons(media_collapsed(text));
+    std::vector<MediaToken> tokens;
+    if (!media_query_tokens(text, tokens) || tokens.empty()) return media_space_colons(media_collapsed(text));
+    std::string out;
+    for (const MediaToken& token : tokens) {
+        if (!out.empty()) out += ' ';
+        out += media_token_text(token);
+    }
+    return out;
+}
+
 /// One alternative as a browser writes it back: lowercased, one space where
 /// whitespace stands, a feature's colon written `feature: value` (Chromium 158
 /// and jsdom 31 answer `  SCREEN ,  print and (orientation:landscape)  ` as
 /// `screen, print and (orientation: landscape)`), a media type of `all` left
 /// out when a condition follows it (`all and (min-width: 1px)` is
-/// `(min-width: 1px)`), and the `(` a group's text left open closed at the end.
+/// `(min-width: 1px)`), a group left open closed where the text ends
+/// (`((width)` is `((width))`), and a query the grammar does not take written
+/// `not all`.
 std::string serialize_media_query_alternative(const std::string& raw) {
     std::vector<MediaToken> tokens;
     if (!media_query_tokens(raw, tokens) || !media_query_parses(tokens)) return "not all";
+    if (media_text_has_keyword_function(raw, true)) return "not all";
 
     // `all` before a condition says nothing and is not written.
     std::size_t first = 0;
@@ -985,42 +1124,10 @@ std::string serialize_media_query_alternative(const std::string& raw) {
         first = 2;
     }
     std::string out;
-    int open = 0;
     for (std::size_t i = first; i < tokens.size(); ++i) {
-        const MediaToken& token = tokens[i];
         if (!out.empty()) out += ' ';
-        if (!token.group) {
-            out += ascii_lower(token.text);
-            continue;
-        }
-        // The group's own text is collapsed and lowercased the same way, with
-        // the colon a feature is written with spaced on one side.
-        std::string inside;
-        bool space = false;
-        for (const char c : token.text) {
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-                space = !inside.empty();
-                continue;
-            }
-            if (space) {
-                inside += ' ';
-                space = false;
-            }
-            inside += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        }
-        if (const auto colon = inside.find(':'); colon != std::string::npos) {
-            std::string name = inside.substr(0, colon);
-            while (!name.empty() && name.back() == ' ') name.pop_back();
-            std::string value = inside.substr(colon + 1);
-            while (!value.empty() && value.front() == ' ') value.erase(value.begin());
-            inside = name + ": " + value;
-        }
-        out += "(" + inside + ")";
-        open = token.open;
+        out += media_token_text(tokens[i]);
     }
-    // The group was wrapped in its own `(` and `)`, so what is still open is
-    // one less than the depth the text ended at: `((width)` is `((width))`.
-    for (int i = 1; i < open; ++i) out += ')';
     return out;
 }
 

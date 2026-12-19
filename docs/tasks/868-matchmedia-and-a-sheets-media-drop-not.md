@@ -40,8 +40,12 @@ not parse are `not all` and still count (`screen,,print` is
 `screen, not all, print`, length 3; `,` is two `not all`s), a CSS comment
 is whitespace wherever it stands, a group left open is closed where the text
 ends (`((width)` is `((width))`), `all` before a condition is not written, and
-the list that is all whitespace is empty with a length of 0. 95 of 96 cases
-agree with Chromium 158.
+the list that is all whitespace is empty with a length of 0. A group's own
+content is read the same way (`((min-width:100px) and (max-width:900px))` is
+`((min-width: 100px) and (max-width: 900px))`), a group Chromium cannot read is
+`<general-enclosed>` and reads back as typed, and `and(` with no space is a
+function token, so `(min-width:1px)and(max-width:9px)` is `not all`. 131 of 132
+cases agree with Chromium 158.
 
 **Still open:** an `@media` rule whose query ends inside a group — `@media
 screen and (min-width: 100px { p { color: red } }` — is a rule here and no

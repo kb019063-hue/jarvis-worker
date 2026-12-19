@@ -10,10 +10,10 @@
 // a `<style>` element's `sheet.media` and a `@media` rule's own list in
 // `build/reference` (the harness `build/reference/media.cjs` runs a script in
 // the reference browser; the same script runs in this engine through
-// `--run-script`). 96 cases were asked of both and these are the ones that
-// disagree with `main`: 60 of `matchMedia(...).media`, the sheet table's 19,
-// the rule table's 4, and the 10 of `appendMedium`/`deleteMedium`. 95 of the
-// 96 agree; the one that does not is an `@media` rule whose query ends inside
+// `--run-script`). 132 cases were asked of both and these are the ones that
+// disagree with `main`: 96 of `matchMedia(...).media`, the sheet table's 19,
+// the rule table's 4, and the 10 of `appendMedium`/`deleteMedium`. 131 of the
+// 132 agree; the one that does not is an `@media` rule whose query ends inside
 // a group, which Chromium's CSS parser refuses and this engine keeps, with the
 // list properly `not all` — the parser's row, not this list's.
 //
@@ -112,6 +112,34 @@ TEST(a_media_query_list_reads_back_as_cssom_serialises_it) {
             {"SCREEN/*c*/, print", "screen, print"},
             {"(width)/*x*/,", "(width), not all"},
             {"/*x*/", ""},
+            // A condition's groups are read the same way the alternative's
+            // own are, and the colon inside each one is spaced: a nested
+            // `max-width:900px` is `max-width: 900px` too.
+            {"((min-width:100px) and (max-width:900px))", "((min-width: 100px) and (max-width: 900px))"},
+            {"(not (color:8))", "(not (color: 8))"},
+            {"(min-width:100px)and (max-width:900px)", "(min-width: 100px) and (max-width: 900px)"},
+            {"(min-width : 100px)", "(min-width: 100px)"},
+            {"(min-width:  100px)", "(min-width: 100px)"},
+            {"(color:8 )", "(color: 8)"},
+            {"(min-width:100px) and ((max-width:900px) or (color:8))",
+             "(min-width: 100px) and ((max-width: 900px) or (color: 8))"},
+            {"screen and ((min-width:100px) and (max-width:900px))",
+             "screen and ((min-width: 100px) and (max-width: 900px))"},
+            {"(min-width:1px) and (max-width:9px) and (color)", "(min-width: 1px) and (max-width: 9px) and (color)"},
+            {"(not (color:8)) and (min-width:1px)", "(not (color: 8)) and (min-width: 1px)"},
+            {"((color))", "((color))"},
+            // A group holding more than a feature this engine knows is
+            // `<general-enclosed>`: it reads back as the text it was written
+            // as, and the query around it matches nothing.
+            {"(bogus)", "(bogus)"},
+            {"(bogus-feature: 1)", "(bogus-feature: 1)"},
+            {"(foo:\"a:b\")", "(foo:\"a:b\")"},
+            {"( foo : \"a:b\" )", "( foo : \"a:b\" )"},
+            {"((foo))", "((foo))"},
+            {"((min-width:100px)and(max-width:900px))", "((min-width:100px)and(max-width:900px))"},
+            {"((MIN-WIDTH:100px)and(max-width:900px))", "((MIN-WIDTH:100px)and(max-width:900px))"},
+            // `and(` with no space is a function token, not the keyword.
+            {"(min-width:100px)and(max-width:900px)", "not all"},
         };
         for (const auto& c : cases) {
             const std::string got = ask(std::string("matchMedia('") + c.q + "').media");
@@ -148,6 +176,9 @@ TEST(a_media_query_list_reads_back_as_cssom_serialises_it) {
             {"(min-width: 100px)", "(min-width: 100px)", "(min-width: 100px)"},
             {"screen and (min-width: 100px", "screen and (min-width: 100px)",
              "screen and (min-width: 100px)"},
+            {"((min-width:100px) and (max-width:900px)), PRINT",
+             "((min-width: 100px) and (max-width: 900px)), print",
+             "((min-width: 100px) and (max-width: 900px))|print"},
         };
         for (const auto& c : cases) {
             const std::string got = ask(std::string("(function(){var s=document.createElement('style');") +

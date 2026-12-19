@@ -426,29 +426,6 @@ std::string collapse_unquoted_space(std::string_view text) {
     return out;
 }
 
-float parse_media_length(std::string_view raw) {
-    std::string_view sv = css_trim_view(raw);
-    if (sv.empty()) return -1.0f;
-    std::string s(sv);
-    std::size_t consumed = 0;
-    float number = 0.0f;
-    try {
-        number = std::stof(s, &consumed);
-    } catch (...) {
-        return -1.0f;
-    }
-    std::string unit = ascii_lower(css_trim_view(std::string_view(s).substr(consumed)));
-    if (unit.empty() || unit == "px") return number;
-    if (unit == "em" || unit == "rem") return number * 16.0f;
-    if (unit == "pt") return number * (96.0f / 72.0f);
-    if (unit == "pc") return number * 16.0f;
-    if (unit == "in") return number * 96.0f;
-    if (unit == "cm") return number * (96.0f / 2.54f);
-    if (unit == "mm") return number * (96.0f / 25.4f);
-    if (unit == "q") return number * (96.0f / 101.6f);
-    return number;
-}
-
 std::vector<std::string_view> split_top_level(std::string_view text, char sep) {
     std::vector<std::string_view> parts;
     int depth = 0;
@@ -2971,11 +2948,13 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
     std::string s = ascii_lower(css_trim_view(str));
     if (s.empty()) return mq;
 
+    bool had_only = false;
     // Leading "not " / "only "
-    if (s.rfind("not ", 0) == 0 || s.rfind("not(", 0) == 0) {
+    if (s.size() >= 4 && s.rfind("not", 0) == 0 && (css_is_space(s[3]) || s[3] == '(')) {
         mq.negated = true;
         s = std::string(css_trim_view(std::string_view(s).substr(3)));
-    } else if (s.rfind("only ", 0) == 0) {
+    } else if (s.size() >= 5 && s.rfind("only", 0) == 0 && css_is_space(s[4])) {
+        had_only = true;
         s = std::string(css_trim_view(std::string_view(s).substr(4)));
     }
 
@@ -2983,15 +2962,58 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
     size_t paren_start = s.find('(');
     std::string prefix = std::string(css_trim_view(
         paren_start == std::string::npos ? std::string_view(s) : std::string_view(s).substr(0, paren_start)));
+    if (had_only && prefix.empty()) {
+        mq.has_unknown = true;
+    }
     if (!prefix.empty()) {
         // Take first word
-        size_t sp = prefix.find_first_of(" \t\r\n");
+        size_t sp = prefix.find_first_of(" \t\r\n\f");
         std::string first_word = sp == std::string::npos ? prefix : prefix.substr(0, sp);
         if (first_word == "screen" || first_word == "print" || first_word == "all") {
             mq.media_type = first_word;
+        } else if (first_word == "not" || first_word == "only" || first_word == "or") {
+            mq.has_unknown = true;
         } else if (first_word != "and") {
             // Unknown media types like "speech" or "aural" do not match screen
             mq.always_false = true;
+        } else if (mq.negated || had_only) {
+            mq.has_unknown = true;
+        }
+    }
+
+    // Split top-level ` or ` in media conditions (no media type)
+    if (prefix.empty() && !s.empty() && s.front() == '(') {
+        std::vector<std::string_view> or_parts;
+        int depth = 0;
+        size_t start = 0;
+        for (size_t k = 0; k < s.size(); ++k) {
+            if (s[k] == '(') ++depth;
+            else if (s[k] == ')' && depth > 0) --depth;
+            else if (depth == 0 && k > start && (css_is_space(s[k - 1]) || s[k - 1] == ')') &&
+                     k + 2 < s.size() && s[k] == 'o' && s[k + 1] == 'r' &&
+                     (css_is_space(s[k + 2]) || s[k + 2] == '(')) {
+                or_parts.push_back(css_trim_view(std::string_view(s).substr(start, k - start)));
+                start = k + 2;
+                ++k;
+            }
+        }
+        if (!or_parts.empty()) {
+            or_parts.push_back(css_trim_view(std::string_view(s).substr(start)));
+            MediaQuery inner;
+            for (size_t pi = 0; pi < or_parts.size(); ++pi) {
+                std::string_view part = or_parts[pi];
+                if (part.empty() || (pi > 0 && part.rfind("not", 0) == 0 && part.size() > 3 &&
+                                     (css_is_space(part[3]) || part[3] == '('))) {
+                    mq.has_unknown = true;
+                    return mq;
+                }
+                inner.alternatives.push_back(parse_single_media_query(part));
+            }
+            if (mq.negated) {
+                mq.conjunctive.push_back(std::move(inner));
+                return mq;
+            }
+            return inner;
         }
     }
 
@@ -3024,8 +3046,122 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
         }
     };
 
+    auto parse_length_atom = [&](std::string_view raw, MediaQuery::Bound& out) -> bool {
+        const std::string_view sv = css_trim_view(raw);
+        if (sv.empty()) return false;
+        const std::string s_num(sv);
+        char* end = nullptr;
+        const float number = std::strtof(s_num.c_str(), &end);
+        if (end == s_num.c_str() || !std::isfinite(number) || number < 0.0f) return false;
+        const std::string unit = ascii_lower(css_trim_view(std::string_view(s_num).substr(
+            static_cast<std::size_t>(end - s_num.c_str()))));
+        out = MediaQuery::Bound{};
+        if (unit.empty() || unit == "px") out.value = number;
+        else if (unit == "em" || unit == "rem" || unit == "pc") out.value = number * 16.0f;
+        else if (unit == "pt") out.value = number * (96.0f / 72.0f);
+        else if (unit == "in") out.value = number * 96.0f;
+        else if (unit == "cm") out.value = number * (96.0f / 2.54f);
+        else if (unit == "mm") out.value = number * (96.0f / 25.4f);
+        else if (unit == "q") out.value = number * (96.0f / 101.6f);
+        else if (unit == "vw" || unit == "vi") out.vw = number;
+        else if (unit == "vh" || unit == "vb") out.vh = number;
+        else if (unit == "vmin") out.vmin = number;
+        else if (unit == "vmax") out.vmax = number;
+        else return false;
+        return true;
+    };
+    std::function<bool(std::string_view, MediaQuery::Bound&)> parse_length_bound =
+        [&](std::string_view raw, MediaQuery::Bound& out) -> bool {
+        const std::string_view sv = css_trim_view(raw);
+        if (sv.size() > 5 && ascii_lower(sv.substr(0, 5)) == "calc(" && sv.back() == ')') {
+            std::string_view inner = css_trim_view(sv.substr(5, sv.size() - 6));
+            if (inner.empty()) return false;
+            out = MediaQuery::Bound{};
+            float sign = 1.0f;
+            std::size_t pos = 0;
+            while (pos < inner.size()) {
+                std::size_t next = pos;
+                int depth = 0;
+                while (next < inner.size()) {
+                    if (inner[next] == '(') ++depth;
+                    else if (inner[next] == ')' && depth > 0) --depth;
+                    else if (depth == 0 && next > pos && css_is_space(inner[next - 1]) &&
+                             (inner[next] == '+' || inner[next] == '-') &&
+                             next + 1 < inner.size() && css_is_space(inner[next + 1])) {
+                        break;
+                    }
+                    ++next;
+                }
+                MediaQuery::Bound term;
+                if (!parse_length_bound(inner.substr(pos, next - pos), term)) return false;
+                out.value += sign * term.value;
+                out.vw += sign * term.vw;
+                out.vh += sign * term.vh;
+                out.vmin += sign * term.vmin;
+                out.vmax += sign * term.vmax;
+                if (next >= inner.size()) break;
+                sign = (inner[next] == '-') ? -1.0f : 1.0f;
+                pos = next + 1;
+            }
+            return true;
+        }
+        return parse_length_atom(sv, out);
+    };
+    auto parse_resolution_val = [&](std::string_view raw, float& out) -> bool {
+        const std::string_view sv = css_trim_view(raw);
+        if (sv.empty()) return false;
+        const std::string s_num(sv);
+        char* end = nullptr;
+        const float n = std::strtof(s_num.c_str(), &end);
+        if (end == s_num.c_str() || !std::isfinite(n) || n < 0.0f) return false;
+        const std::string unit = ascii_lower(css_trim_view(std::string_view(s_num).substr(
+            static_cast<std::size_t>(end - s_num.c_str()))));
+        if (unit == "dpi") out = n / 96.0f;
+        else if (unit == "dpcm") out = n * (2.54f / 96.0f);
+        else if (unit == "dppx" || unit == "x") out = n;
+        else return false;
+        return true;
+    };
+    auto parse_color_val = [&](std::string_view raw, float& out) -> bool {
+        const std::string_view sv = css_trim_view(raw);
+        if (sv.empty()) return false;
+        const std::string s_num(sv);
+        char* end = nullptr;
+        const float n = std::strtof(s_num.c_str(), &end);
+        if (end != s_num.c_str() + s_num.size() || !std::isfinite(n) || n < 0.0f) return false;
+        out = n;
+        return true;
+    };
+    auto parse_ratio_val = [&](std::string_view raw, float& out) -> bool {
+        const std::string_view sv = css_trim_view(raw);
+        if (sv.empty()) return false;
+        const std::size_t slash = sv.find('/');
+        if (slash == std::string_view::npos) {
+            const std::string s_num(sv);
+            char* end = nullptr;
+            const float n = std::strtof(s_num.c_str(), &end);
+            if (end != s_num.c_str() + s_num.size() || !std::isfinite(n) || n <= 0.0f) return false;
+            out = n;
+            return true;
+        }
+        const std::string lhs(css_trim_view(sv.substr(0, slash)));
+        const std::string rhs(css_trim_view(sv.substr(slash + 1)));
+        char* end1 = nullptr;
+        char* end2 = nullptr;
+        const float w = std::strtof(lhs.c_str(), &end1);
+        const float h = std::strtof(rhs.c_str(), &end2);
+        if (end1 != lhs.c_str() + lhs.size() || end2 != rhs.c_str() + rhs.size()) return false;
+        if (!std::isfinite(w) || !std::isfinite(h) || w < 0.0f || h < 0.0f ||
+            (w == 0.0f && h == 0.0f)) {
+            return false;
+        }
+        out = (h == 0.0f) ? std::numeric_limits<float>::infinity() : (w / h);
+        return true;
+    };
+
     // Parse every "(...)" feature expression
     size_t pos = 0;
+    size_t group_count = 0;
     while (pos < s.size()) {
         size_t open = s.find('(', pos);
         if (open == std::string::npos) break;
@@ -3036,36 +3172,216 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
             else if (s[i] == ')') --depth;
         }
         if (depth != 0) break;
+        ++group_count;
+        if (mq.negated && prefix.empty() && group_count > 1) {
+            mq.has_unknown = true;
+            break;
+        }
         std::string_view expr = css_trim_view(std::string_view(s).substr(open + 1, (i - 1) - (open + 1)));
         pos = i;
+
+        bool expr_negated = false;
+        while (!expr.empty()) {
+            if ((expr.rfind("not ", 0) == 0 || expr.rfind("not\t", 0) == 0 || expr.rfind("not(", 0) == 0)) {
+                std::string_view rest = css_trim_view(expr.substr(3));
+                if (rest.size() >= 2 && rest.front() == '(' && rest.back() == ')') {
+                    expr_negated = !expr_negated;
+                    expr = css_trim_view(rest.substr(1, rest.size() - 2));
+                    continue;
+                }
+            }
+            if (expr.size() >= 2 && expr.front() == '(' && expr.back() == ')') {
+                int nd = 0;
+                bool wraps_whole = true;
+                for (size_t k = 0; k + 1 < expr.size(); ++k) {
+                    if (expr[k] == '(') ++nd;
+                    else if (expr[k] == ')') {
+                        --nd;
+                        if (nd == 0) { wraps_whole = false; break; }
+                    }
+                }
+                if (wraps_whole) {
+                    expr = css_trim_view(expr.substr(1, expr.size() - 2));
+                    continue;
+                }
+            }
+            break;
+        }
+
+        if (!expr.empty() && expr.front() == '(') {
+            MediaQuery sub = parse_single_media_query(expr);
+            if (expr_negated) sub.negated = !sub.negated;
+            mq.conjunctive.push_back(std::move(sub));
+            continue;
+        }
 
         auto colon = expr.find(':');
         if (colon != std::string_view::npos) {
             std::string_view name = css_trim_view(expr.substr(0, colon));
             std::string_view val = css_trim_view(expr.substr(colon + 1));
-            if (name == "max-width" || name == "max-inline-size") apply_width_bound(false, false, parse_media_length(val));
-            else if (name == "min-width" || name == "min-inline-size") apply_width_bound(true, false, parse_media_length(val));
-            else if (name == "width" || name == "inline-size") {
-                float px = parse_media_length(val);
-                apply_width_bound(true, false, px);
-                apply_width_bound(false, false, px);
-            } else if (name == "max-height") apply_height_bound(false, false, parse_media_length(val));
-            else if (name == "min-height") apply_height_bound(true, false, parse_media_length(val));
-            else if (name == "height") {
-                float px = parse_media_length(val);
-                apply_height_bound(true, false, px);
-                apply_height_bound(false, false, px);
+            auto add_length_feature = [&](MediaQuery::BoundAxis axis, bool has_min, bool has_max) {
+                MediaQuery::Bound b;
+                if (!parse_length_bound(val, b)) {
+                    mq.has_unknown = true;
+                    return;
+                }
+                const bool pure_px = (b.vw == 0.0f && b.vh == 0.0f && b.vmin == 0.0f && b.vmax == 0.0f);
+                if (!expr_negated && pure_px && axis == MediaQuery::BoundAxis::Width) {
+                    if (has_min) apply_width_bound(true, false, b.value);
+                    if (has_max) apply_width_bound(false, false, b.value);
+                } else if (!expr_negated && pure_px && axis == MediaQuery::BoundAxis::Height) {
+                    if (has_min) apply_height_bound(true, false, b.value);
+                    if (has_max) apply_height_bound(false, false, b.value);
+                } else {
+                    b.axis = axis;
+                    b.is_exact = has_min && has_max;
+                    b.is_min = has_min && !has_max;
+                    b.negated = expr_negated;
+                    mq.bounds.push_back(b);
+                }
+            };
+            auto add_ratio_feature = [&](MediaQuery::BoundAxis axis, bool has_min, bool has_max) {
+                float ratio = 0.0f;
+                if (!parse_ratio_val(val, ratio)) {
+                    mq.has_unknown = true;
+                    return;
+                }
+                MediaQuery::Bound b;
+                b.axis = axis;
+                b.value = ratio;
+                b.is_exact = has_min && has_max;
+                b.is_min = has_min && !has_max;
+                b.negated = expr_negated;
+                mq.bounds.push_back(b);
+            };
+            auto add_scalar_feature = [&](MediaQuery::BoundAxis axis, bool has_min, bool has_max, float v) {
+                MediaQuery::Bound b;
+                b.axis = axis;
+                b.value = v;
+                b.is_exact = has_min && has_max;
+                b.is_min = has_min && !has_max;
+                b.negated = expr_negated;
+                mq.bounds.push_back(b);
+            };
+            if (name == "max-width" || name == "max-inline-size") add_length_feature(MediaQuery::BoundAxis::Width, false, true);
+            else if (name == "min-width" || name == "min-inline-size") add_length_feature(MediaQuery::BoundAxis::Width, true, false);
+            else if (name == "width" || name == "inline-size") add_length_feature(MediaQuery::BoundAxis::Width, true, true);
+            else if (name == "max-height" || name == "max-block-size") add_length_feature(MediaQuery::BoundAxis::Height, false, true);
+            else if (name == "min-height" || name == "min-block-size") add_length_feature(MediaQuery::BoundAxis::Height, true, false);
+            else if (name == "height" || name == "block-size") add_length_feature(MediaQuery::BoundAxis::Height, true, true);
+            else if (name == "max-device-width") add_length_feature(MediaQuery::BoundAxis::DeviceWidth, false, true);
+            else if (name == "min-device-width") add_length_feature(MediaQuery::BoundAxis::DeviceWidth, true, false);
+            else if (name == "device-width") add_length_feature(MediaQuery::BoundAxis::DeviceWidth, true, true);
+            else if (name == "max-device-height") add_length_feature(MediaQuery::BoundAxis::DeviceHeight, false, true);
+            else if (name == "min-device-height") add_length_feature(MediaQuery::BoundAxis::DeviceHeight, true, false);
+            else if (name == "device-height") add_length_feature(MediaQuery::BoundAxis::DeviceHeight, true, true);
+            else if (name == "max-aspect-ratio") add_ratio_feature(MediaQuery::BoundAxis::AspectRatio, false, true);
+            else if (name == "min-aspect-ratio") add_ratio_feature(MediaQuery::BoundAxis::AspectRatio, true, false);
+            else if (name == "aspect-ratio") add_ratio_feature(MediaQuery::BoundAxis::AspectRatio, true, true);
+            else if (name == "max-device-aspect-ratio") add_ratio_feature(MediaQuery::BoundAxis::DeviceAspectRatio, false, true);
+            else if (name == "min-device-aspect-ratio") add_ratio_feature(MediaQuery::BoundAxis::DeviceAspectRatio, true, false);
+            else if (name == "device-aspect-ratio") add_ratio_feature(MediaQuery::BoundAxis::DeviceAspectRatio, true, true);
+            else if (name == "max-resolution" || name == "min-resolution" || name == "resolution") {
+                float res = 0.0f;
+                if (!parse_resolution_val(val, res)) { mq.has_unknown = true; }
+                else add_scalar_feature(MediaQuery::BoundAxis::Resolution, name != "max-resolution", name != "min-resolution", res);
+            } else if (name == "max-device-pixel-ratio" || name == "min-device-pixel-ratio" ||
+                       name == "device-pixel-ratio" || name == "-webkit-max-device-pixel-ratio" ||
+                       name == "-webkit-min-device-pixel-ratio" || name == "-webkit-device-pixel-ratio") {
+                float dpr = 0.0f;
+                if (!parse_color_val(val, dpr)) { mq.has_unknown = true; }
+                else {
+                    const bool has_min = (name != "max-device-pixel-ratio" && name != "-webkit-max-device-pixel-ratio");
+                    const bool has_max = (name != "min-device-pixel-ratio" && name != "-webkit-min-device-pixel-ratio");
+                    add_scalar_feature(MediaQuery::BoundAxis::Resolution, has_min, has_max, dpr);
+                }
+            } else if (name == "max-color" || name == "min-color" || name == "color") {
+                float bits = 0.0f;
+                if (!parse_color_val(val, bits)) { mq.has_unknown = true; }
+                else add_scalar_feature(MediaQuery::BoundAxis::Color, name != "max-color", name != "min-color", bits);
+            } else if (name == "max-color-index" || name == "min-color-index" || name == "color-index") {
+                float v = 0.0f;
+                if (!parse_color_val(val, v)) { mq.has_unknown = true; }
+                else add_scalar_feature(MediaQuery::BoundAxis::Zero, name != "max-color-index", name != "min-color-index", v);
+            } else if (name == "max-monochrome" || name == "min-monochrome" || name == "monochrome") {
+                float v = 0.0f;
+                if (!parse_color_val(val, v)) { mq.has_unknown = true; }
+                else add_scalar_feature(MediaQuery::BoundAxis::Zero, name != "max-monochrome", name != "min-monochrome", v);
+            } else if (name == "grid") {
+                float v = 0.0f;
+                if (!parse_color_val(val, v)) { mq.has_unknown = true; }
+                else if (v == 0.0f) { if (expr_negated) mq.always_false = true; }
+                else if (v == 1.0f) { if (!expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
             } else if (name == "prefers-color-scheme") {
-                if (val == "dark") mq.always_false = true;
+                if (val == "dark") { if (!expr_negated) mq.always_false = true; }
+                else if (val == "light") { if (expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
             } else if (name == "prefers-reduced-motion") {
-                if (val == "reduce") mq.always_false = true;
+                if (val == "reduce") { if (!expr_negated) mq.always_false = true; }
+                else if (val == "no-preference") { if (expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "prefers-reduced-transparency") {
+                if (val == "no-preference") { if (expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "prefers-contrast") {
+                if (val == "no-preference") { if (expr_negated) mq.always_false = true; }
+                else if (val == "more" || val == "less" || val == "custom") { if (!expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "inverted-colors") {
+                if (val == "none") { if (expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "forced-colors") {
+                if (val == "none") { if (expr_negated) mq.always_false = true; }
+                else if (val == "active") { if (!expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "dynamic-range") {
+                if (val == "standard") { if (expr_negated) mq.always_false = true; }
+                else if (val == "high") { if (!expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "display-mode") {
+                if (val == "browser") { if (expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "scripting") {
+                if (val == "enabled") { if (expr_negated) mq.always_false = true; }
+                else if (val == "none" || val == "initial-only") { if (!expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "color-gamut") {
+                if (val == "srgb") { if (expr_negated) mq.always_false = true; }
+                else if (val == "p3" || val == "rec2020") { if (!expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "update") {
+                if (val == "fast") { if (expr_negated) mq.always_false = true; }
+                else if (val == "slow" || val == "none") { if (!expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "overflow-block" || name == "overflow-inline") {
+                if (val == "scroll") { if (expr_negated) mq.always_false = true; }
+                else if (val == "visible" || val == "none" || val == "clip") { if (!expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "scan") {
+                if (val == "progressive") { if (expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "environment-blending") {
+                if (val == "opaque") { if (expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
+            } else if (name == "video-dynamic-range") {
+                mq.has_unknown = true;
             } else if (name == "pointer" || name == "any-pointer") {
-                if (val == "coarse" || val == "none") mq.always_false = true;
+                if (val == "coarse" || val == "fine") { if (!expr_negated) mq.always_false = true; }
+                else if (val == "none") { if (expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
             } else if (name == "hover" || name == "any-hover") {
-                if (val == "none") mq.always_false = true;
+                if (val == "hover") { if (!expr_negated) mq.always_false = true; }
+                else if (val == "none") { if (expr_negated) mq.always_false = true; }
+                else mq.has_unknown = true;
             } else if (name == "orientation") {
-                if (val == "portrait") mq.orientation = 1;
-                else if (val == "landscape") mq.orientation = 2;
+                if (!expr_negated && val == "portrait") mq.orientation = 1;
+                else if (!expr_negated && val == "landscape") mq.orientation = 2;
+                else if (expr_negated && val == "portrait") mq.orientation = 2;
+                else if (expr_negated && val == "landscape") mq.orientation = 1;
+                else mq.has_unknown = true;
+            } else {
+                mq.has_unknown = true;
             }
             continue;
         }
@@ -3078,7 +3394,7 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
             if (ti >= es.size()) break;
             if (es[ti] == '<' || es[ti] == '>' || es[ti] == '=') {
                 std::string op(1, es[ti++]);
-                if (ti < es.size() && es[ti] == '=') op += es[ti++];
+                if (ti < es.size() && (es[ti] == '=' || es[ti] == '<' || es[ti] == '>')) op += es[ti++];
                 tokens.push_back(std::move(op));
             } else {
                 size_t start = ti;
@@ -3086,19 +3402,78 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
                 tokens.push_back(es.substr(start, ti - start));
             }
         }
+        auto axis_of = [](const std::string& dim, MediaQuery::BoundAxis& axis) -> bool {
+            if (dim == "width" || dim == "inline-size") { axis = MediaQuery::BoundAxis::Width; return true; }
+            if (dim == "height" || dim == "block-size") { axis = MediaQuery::BoundAxis::Height; return true; }
+            if (dim == "device-width") { axis = MediaQuery::BoundAxis::DeviceWidth; return true; }
+            if (dim == "device-height") { axis = MediaQuery::BoundAxis::DeviceHeight; return true; }
+            if (dim == "aspect-ratio") { axis = MediaQuery::BoundAxis::AspectRatio; return true; }
+            if (dim == "device-aspect-ratio") { axis = MediaQuery::BoundAxis::DeviceAspectRatio; return true; }
+            if (dim == "resolution" || dim == "device-pixel-ratio" || dim == "-webkit-device-pixel-ratio") {
+                axis = MediaQuery::BoundAxis::Resolution; return true;
+            }
+            if (dim == "color") { axis = MediaQuery::BoundAxis::Color; return true; }
+            if (dim == "color-index" || dim == "monochrome") { axis = MediaQuery::BoundAxis::Zero; return true; }
+            return false;
+        };
+        auto is_valid_op = [](const std::string& op) {
+            return op == "=" || op == "<" || op == "<=" || op == ">" || op == ">=";
+        };
         auto apply_range = [&](const std::string& dim, const std::string& op, const std::string& val_tok) {
-            float px = parse_media_length(val_tok);
-            if (px < 0.0f) return;
-            bool is_w = (dim == "width" || dim == "inline-size");
-            bool is_h = (dim == "height");
-            if (!is_w && !is_h) return;
-            auto set_bound = [&](bool is_min, bool excl) {
-                if (is_w) apply_width_bound(is_min, excl, px);
-                else apply_height_bound(is_min, excl, px);
-            };
-            if (op == ">=" || op == ">") set_bound(true, op == ">");
-            else if (op == "<=" || op == "<") set_bound(false, op == "<");
-            else if (op == "=") { set_bound(true, false); set_bound(false, false); }
+            if (!is_valid_op(op)) { mq.has_unknown = true; return; }
+            MediaQuery::BoundAxis axis = MediaQuery::BoundAxis::Width;
+            if (!axis_of(dim, axis)) { mq.has_unknown = true; return; }
+            if (axis == MediaQuery::BoundAxis::AspectRatio || axis == MediaQuery::BoundAxis::DeviceAspectRatio) {
+                float ratio = 0.0f;
+                if (!parse_ratio_val(val_tok, ratio)) { mq.has_unknown = true; return; }
+                MediaQuery::Bound b;
+                b.axis = axis;
+                b.value = ratio;
+                b.negated = expr_negated;
+                if (op == "=") b.is_exact = true;
+                else if (op == ">=" || op == ">") { b.is_min = true; b.exclusive = (op == ">"); }
+                else { b.is_min = false; b.exclusive = (op == "<"); }
+                mq.bounds.push_back(b);
+                return;
+            }
+            if (axis == MediaQuery::BoundAxis::Resolution || axis == MediaQuery::BoundAxis::Color ||
+                axis == MediaQuery::BoundAxis::Zero) {
+                float val = 0.0f;
+                const bool ok_val = (dim == "resolution")
+                                        ? parse_resolution_val(val_tok, val)
+                                        : parse_color_val(val_tok, val);
+                if (!ok_val) { mq.has_unknown = true; return; }
+                MediaQuery::Bound b;
+                b.axis = axis;
+                b.value = val;
+                b.negated = expr_negated;
+                if (op == "=") b.is_exact = true;
+                else if (op == ">=" || op == ">") { b.is_min = true; b.exclusive = (op == ">"); }
+                else { b.is_min = false; b.exclusive = (op == "<"); }
+                mq.bounds.push_back(b);
+                return;
+            }
+            MediaQuery::Bound b;
+            if (!parse_length_bound(val_tok, b)) { mq.has_unknown = true; return; }
+            const bool pure_px = (b.vw == 0.0f && b.vh == 0.0f && b.vmin == 0.0f && b.vmax == 0.0f);
+            if (!expr_negated && pure_px && axis == MediaQuery::BoundAxis::Width) {
+                if (op == ">=" || op == ">") apply_width_bound(true, op == ">", b.value);
+                else if (op == "<=" || op == "<") apply_width_bound(false, op == "<", b.value);
+                else { apply_width_bound(true, false, b.value); apply_width_bound(false, false, b.value); }
+                return;
+            }
+            if (!expr_negated && pure_px && axis == MediaQuery::BoundAxis::Height) {
+                if (op == ">=" || op == ">") apply_height_bound(true, op == ">", b.value);
+                else if (op == "<=" || op == "<") apply_height_bound(false, op == "<", b.value);
+                else { apply_height_bound(true, false, b.value); apply_height_bound(false, false, b.value); }
+                return;
+            }
+            b.axis = axis;
+            b.negated = expr_negated;
+            if (op == "=") b.is_exact = true;
+            else if (op == ">=" || op == ">") { b.is_min = true; b.exclusive = (op == ">"); }
+            else { b.is_min = false; b.exclusive = (op == "<"); }
+            mq.bounds.push_back(b);
         };
         auto invert_op = [](const std::string& op) -> std::string {
             if (op == "<=") return ">=";
@@ -3107,12 +3482,46 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
             if (op == ">") return "<";
             return op;
         };
-        if (tokens.size() == 3) {
-            if (tokens[0] == "width" || tokens[0] == "height" || tokens[0] == "inline-size") apply_range(tokens[0], tokens[1], tokens[2]);
-            else if (tokens[2] == "width" || tokens[2] == "height" || tokens[2] == "inline-size") apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
-        } else if (tokens.size() == 5 && (tokens[2] == "width" || tokens[2] == "height" || tokens[2] == "inline-size")) {
+        MediaQuery::BoundAxis unused_axis = MediaQuery::BoundAxis::Width;
+        if (tokens.size() == 1) {
+            if (axis_of(tokens[0], unused_axis)) {
+                if (unused_axis != MediaQuery::BoundAxis::AspectRatio &&
+                    unused_axis != MediaQuery::BoundAxis::DeviceAspectRatio) {
+                    MediaQuery::Bound b;
+                    b.axis = unused_axis;
+                    b.is_min = true;
+                    b.exclusive = true;
+                    b.value = 0.0f;
+                    b.negated = expr_negated;
+                    mq.bounds.push_back(b);
+                } else if (expr_negated) {
+                    mq.always_false = true;
+                }
+            } else if (tokens[0] == "hover" || tokens[0] == "any-hover" || tokens[0] == "monochrome" ||
+                       tokens[0] == "color-index" || tokens[0] == "prefers-contrast" ||
+                       tokens[0] == "forced-colors" || tokens[0] == "prefers-reduced-motion" ||
+                       tokens[0] == "prefers-reduced-transparency" || tokens[0] == "inverted-colors") {
+                if (!expr_negated) mq.always_false = true;
+            } else if (tokens[0] == "pointer" || tokens[0] == "any-pointer" ||
+                       tokens[0] == "prefers-color-scheme" || tokens[0] == "orientation" ||
+                       tokens[0] == "scripting" || tokens[0] == "dynamic-range" ||
+                       tokens[0] == "color-gamut" || tokens[0] == "display-mode" ||
+                       tokens[0] == "update" || tokens[0] == "overflow-block" ||
+                       tokens[0] == "overflow-inline" || tokens[0] == "scan" ||
+                       tokens[0] == "environment-blending") {
+                if (expr_negated) mq.always_false = true;
+            } else {
+                mq.has_unknown = true;
+            }
+        } else if (tokens.size() == 3) {
+            if (axis_of(tokens[0], unused_axis)) apply_range(tokens[0], tokens[1], tokens[2]);
+            else if (axis_of(tokens[2], unused_axis)) apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
+            else mq.has_unknown = true;
+        } else if (tokens.size() == 5 && axis_of(tokens[2], unused_axis)) {
             apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
             apply_range(tokens[2], tokens[3], tokens[4]);
+        } else if (tokens.size() > 1 || expr_negated) {
+            mq.has_unknown = true;
         }
     }
 

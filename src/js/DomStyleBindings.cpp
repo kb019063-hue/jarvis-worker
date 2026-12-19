@@ -7113,6 +7113,8 @@ struct SheetRule {
     mutable int cached_match{-1};
     mutable float cached_width{0.0f};
     mutable float cached_height{0.0f};
+    mutable float cached_device_width{0.0f};
+    mutable float cached_device_height{0.0f};
     /// The answer `supports_text` was last given: a condition is a fact of
     /// the engine, not of the window, so it is asked once per rule and kept.
     /// -1 is "not asked yet".
@@ -7145,6 +7147,8 @@ struct SheetRule {
         cached_match = -1;
         cached_width = 0.0f;
         cached_height = 0.0f;
+        cached_device_width = 0.0f;
+        cached_device_height = 0.0f;
     }
 };
 
@@ -7966,7 +7970,7 @@ std::string serialize_declarations(const std::vector<RawDeclaration>& declaratio
 std::string rule_block_text(RuleState& state);
 std::vector<std::string> media_alternatives(const std::string& query);
 std::string serialise_media_query(const std::string& raw);
-bool media_text_matches(const std::string& text);
+bool media_text_matches(const std::string& text, const Document* doc = nullptr);
 
 /// Parses `text` as one rule for `insertRule`: a style rule, or an `@media`
 /// rule and the rules in its block. False when it is not one.
@@ -8057,13 +8061,15 @@ std::shared_ptr<ParsedSheet> sheet_for(Realm& realm, const std::string& css) {
 
 /// Whether the cascade reads an element's sheet: it is in a document, and its
 /// `media` is not print.
-bool sheet_is_applied(Element& element) {
+bool sheet_is_applied(Realm& realm, Element& element) {
     if (!element.is_connected()) return false;
+    auto doc = element.owner_document();
+    if (doc && !doc->in_layout_update()) doc->ensure_parent_layout();
     // The sheet's own media list decides (Phase 857), through the one
     // evaluator `matchMedia` answers with — with the attribute's change fed
     // into the list first (Phase 864): a set, a reflected `style.media`
     // write or a removal overwrites the list, as both references answer.
-    StylePart& part = current_realm().part<StylePart>();
+    StylePart& part = realm.part<StylePart>();
     auto found = part.sheet_objects.find(&element);
     if (found != part.sheet_objects.end() && found->second.sheet) {
         const std::string attr = element.get_attribute("media");
@@ -8071,9 +8077,9 @@ bool sheet_is_applied(Element& element) {
             found->second.sheet->media_text = attr;
             found->second.media_attr_seen = attr;
         }
-        return media_text_matches(found->second.sheet->media_text);
+        return media_text_matches(found->second.sheet->media_text, doc.get());
     }
-    return evaluate_media_query(std::string());
+    return evaluate_media_query(std::string(), doc.get());
 }
 
 // The sheet one element has at this state of the tree: unchanged source keeps
@@ -8170,7 +8176,7 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
         }
         entry.sheet->media_text = element.get_attribute("media");
         entry.media_attr_seen = entry.sheet->media_text;
-        entry.applied = sheet_is_applied(element);
+        entry.applied = sheet_is_applied(realm, element);
         entry.version = Node::tree_version();
         entry.source = text;
     }
@@ -8185,12 +8191,12 @@ JsValue sheet_object(Realm& realm, Element& element) {
     auto found = part.sheet_objects.find(&element);
     if (found != part.sheet_objects.end() && found->second.object.is_object()) {
         if (found->second.version != Node::tree_version()) {
-            found->second.applied = sheet_is_applied(element);
+            found->second.applied = sheet_is_applied(realm, element);
             found->second.version = Node::tree_version();
         }
         return found->second.object;
     }
-    const bool applied = sheet_is_applied(element);
+    const bool applied = sheet_is_applied(realm, element);
     // A `<link>` sheet's `href` is the address it was loaded from, after any
     // redirect (Chromium 158 answers the sheet's own URL); an inline sheet has
     // none, its rules being the element's text.
@@ -9012,11 +9018,11 @@ std::string serialise_media_text(const std::string& raw) {
 /// Whether the list's text matches at all: a media query list matches when
 /// ANY of its alternatives matches (both references apply a sheet whose list
 /// is `screen, print` on this engine's screen).
-bool media_text_matches(const std::string& text) {
+bool media_text_matches(const std::string& text, const Document* doc) {
     const std::vector<std::string> alternatives = media_alternatives(text);
-    if (alternatives.empty()) return evaluate_media_query(text);
+    if (alternatives.empty()) return evaluate_media_query(text, doc);
     for (const std::string& alternative : alternatives) {
-        if (evaluate_media_query(alternative)) return true;
+        if (evaluate_media_query(alternative, doc)) return true;
     }
     return false;
 }
@@ -9052,197 +9058,6 @@ std::vector<std::string> media_alternatives(const std::string& query) {
     return out;
 }
 
-/// The terms of one alternative, split on the top-level ` and `.
-std::vector<std::string> media_terms(const std::string& alternative) {
-    std::vector<std::string> out;
-    std::string current;
-    int depth = 0;
-    std::size_t i = 0;
-    while (i < alternative.size()) {
-        const char c = alternative[i];
-        if (c == '(') {
-            ++depth;
-            current += c;
-            ++i;
-            continue;
-        }
-        if (c == ')') {
-            if (depth > 0) --depth;
-            current += c;
-            ++i;
-            continue;
-        }
-        if (depth == 0 && is_ascii_space(c)) {
-            std::size_t word_start = i;
-            while (word_start < alternative.size() && is_ascii_space(alternative[word_start])) ++word_start;
-            std::size_t word_end = word_start;
-            while (word_end < alternative.size() && !is_ascii_space(alternative[word_end]) &&
-                   alternative[word_end] != '(') {
-                ++word_end;
-            }
-            if (ascii_lower(alternative.substr(word_start, word_end - word_start)) == "and") {
-                const std::string part = trim(current);
-                if (!part.empty()) out.push_back(part);
-                current.clear();
-                i = word_end;
-                continue;
-            }
-            current += alternative.substr(i, word_end - i);
-            i = word_end;
-            continue;
-        }
-        current += c;
-        ++i;
-    }
-    const std::string part = trim(current);
-    if (!part.empty()) out.push_back(part);
-    return out;
-}
-
-/// A length as the window counts it: `px`, `em`/`rem` at 16px, and a bare
-/// number, which a media query takes for px. False when it is not a length.
-bool media_length(const std::string& text, double& out) {
-    const std::string value = trim(text);
-    if (value.empty()) return false;
-    char* end = nullptr;
-    const double number = std::strtod(value.c_str(), &end);
-    if (end == value.c_str()) return false;
-    std::string unit = ascii_lower(trim(std::string(end)));
-    if (unit.empty() || unit == "px") out = number;
-    else if (unit == "em" || unit == "rem") out = number * 16.0;
-    else if (unit == "pt") out = number * (96.0 / 72.0);
-    else if (unit == "in") out = number * 96.0;
-    else return false;
-    return true;
-}
-
-/// One parenthesised feature: `(min-width: 600px)`, `(orientation: landscape)`,
-/// `(hover)`. False when this engine does not know it, which the standard
-/// says is the same answer as a feature that does not match.
-bool media_feature_matches(const std::string& feature, float viewport_width, float viewport_height) {
-    std::string name = feature;
-    std::string value;
-    const auto colon = feature.find(':');
-    if (colon != std::string::npos) {
-        name = feature.substr(0, colon);
-        value = trim(feature.substr(colon + 1));
-        if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) {
-            value = value.substr(1, value.size() - 2);
-        }
-    }
-    name = ascii_lower(trim(name));
-    const std::string lower_value = ascii_lower(value);
-
-    if (name == "min-width" || name == "max-width" || name == "width" ||
-        name == "min-inline-size" || name == "max-inline-size" || name == "inline-size") {
-        double wanted = 0;
-        if (!media_length(value, wanted)) return false;
-        const double actual = viewport_width;
-        if (name == "width" || name == "inline-size") return std::abs(actual - wanted) < 1e-6;
-        return (name == "min-width" || name == "min-inline-size") ? actual >= wanted - 1e-6 : actual <= wanted + 1e-6;
-    }
-    if (name == "min-height" || name == "max-height" || name == "height") {
-        double wanted = 0;
-        if (!media_length(value, wanted)) return false;
-        const double actual = viewport_height;
-        if (name == "height") return std::abs(actual - wanted) < 1e-6;
-        return name == "min-height" ? actual >= wanted - 1e-6 : actual <= wanted + 1e-6;
-    }
-    if (name == "orientation") {
-        const bool landscape = viewport_width >= viewport_height;
-        if (lower_value == "landscape") return landscape;
-        if (lower_value == "portrait") return !landscape;
-        return false;
-    }
-    if (name == "resolution" || name == "min-resolution" || name == "max-resolution") {
-        // The window is a 96 dpi screen, which is 1dppx.
-        double wanted = 0;
-        const std::string trimmed = trim(lower_value);
-        char* end = nullptr;
-        const double number = std::strtod(trimmed.c_str(), &end);
-        if (end == trimmed.c_str()) return false;
-        const std::string unit = trim(std::string(end));
-        if (unit == "dpi") wanted = number / 96.0;
-        else if (unit == "dpcm") wanted = number * (2.54 / 96.0);
-        else if (unit == "dppx" || unit == "x") wanted = number;
-        else return false;
-        if (name == "resolution") return std::abs(wanted - 1.0) < 1e-6;
-        return name == "min-resolution" ? 1.0 >= wanted - 1e-6 : 1.0 <= wanted + 1e-6;
-    }
-    if (name == "prefers-color-scheme") return lower_value == "light";
-    if (name == "prefers-reduced-motion") return lower_value == "no-preference";
-    if (name == "prefers-contrast") return lower_value == "no-preference";
-    if (name == "hover" || name == "any-hover") return lower_value == "hover" || value.empty();
-    if (name == "pointer" || name == "any-pointer") {
-        return lower_value == "fine" || (value.empty() && name == "pointer");
-    }
-    if (name == "scripting") return lower_value == "enabled" || (value.empty());
-    if (name == "color") {
-        double wanted = 0;
-        if (value.empty()) return true; // `(color)`: a colour screen, and it is one
-        if (!media_length(value, wanted)) {
-            char* end = nullptr;
-            wanted = std::strtod(value.c_str(), &end);
-            if (end == value.c_str()) return false;
-        }
-        return wanted >= 8;
-    }
-    return false;
-}
-
-/// Whether a media query list matches this window. The features are the ones
-/// this engine can answer for: the media type, width and height with `min-`
-/// and `max-`, orientation, resolution (a 96 dpi screen, so `1dppx`), the
-/// user preferences the window already answers `matchMedia` with, and
-/// `(color)`. An unknown feature does not match, as the standard has it, and
-/// an empty query matches everything.
-bool media_query_matches(const std::string& query, float viewport_width, float viewport_height) {
-    const std::vector<std::string> alternatives = media_alternatives(query);
-    if (alternatives.empty()) return true;
-    for (const auto& alternative : alternatives) {
-        std::vector<std::string> terms = media_terms(alternative);
-        if (terms.empty()) continue;
-        bool negated = false;
-        const std::string first = ascii_lower(terms.front());
-        if (first.compare(0, 4, "not ") == 0) {
-            negated = true;
-            terms.front() = trim(terms.front().substr(4));
-        } else if (first.compare(0, 5, "only ") == 0) {
-            terms.front() = trim(terms.front().substr(5));
-        }
-        bool matches = true;
-        for (const auto& term : terms) {
-            const std::string text = trim(term);
-            if (text.empty()) continue;
-            if (text.front() == '(') {
-                std::string inside = trim(text.substr(1, text.back() == ')' ? text.size() - 2 : text.size() - 1));
-                if (inside.empty()) {
-                    matches = false;
-                    break;
-                }
-                if (inside.front() == '(') {
-                    // `((min-width: 600px))` is the same question.
-                    inside = trim(inside.substr(1, inside.back() == ')' ? inside.size() - 2 : inside.size() - 1));
-                }
-                if (!media_feature_matches(inside, viewport_width, viewport_height)) {
-                    matches = false;
-                    break;
-                }
-                continue;
-            }
-            // A media type.
-            const std::string type = ascii_lower(text);
-            if (type != "all" && type != "screen") {
-                matches = false;
-                break;
-            }
-        }
-        if (negated) matches = !matches;
-        if (matches) return true;
-    }
-    return false;
-}
-
 /// Whether a `@media` rule's query holds for this window, read once per
 /// window: a sheet's block is asked about by every element the cascade
 /// computes, and its text does not change between them.
@@ -9253,11 +9068,17 @@ bool length_px(Realm& realm, const Element& from, const std::string& lower, doub
 const Element* parent_element_of(const Element& el, std::shared_ptr<Node>& keep);
 const Element* parent_element_of(const Node& n, std::shared_ptr<Node>& keep);
 const Node* tree_root_of(const Node& n);
-bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewport_height) {
-    if (rule.cached_match < 0 || rule.cached_width != viewport_width || rule.cached_height != viewport_height) {
-        rule.cached_match = media_query_matches(rule.media_text, viewport_width, viewport_height) ? 1 : 0;
+bool media_rule_matches(const SheetRule& rule, const Document* doc,
+                        float viewport_width, float viewport_height,
+                        float device_width, float device_height) {
+    if (rule.cached_match < 0 || rule.cached_width != viewport_width ||
+        rule.cached_height != viewport_height || rule.cached_device_width != device_width ||
+        rule.cached_device_height != device_height) {
+        rule.cached_match = evaluate_media_query(rule.media_text, doc, true) ? 1 : 0;
         rule.cached_width = viewport_width;
         rule.cached_height = viewport_height;
+        rule.cached_device_width = device_width;
+        rule.cached_device_height = device_height;
     }
     return rule.cached_match == 1;
 }
@@ -9388,9 +9209,16 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     block.orphan = !pseudo_element.empty() && !block.generated;
     float viewport_width = 1024.0f;
     float viewport_height = 768.0f;
-    if (auto document = element.owner_document()) {
-        viewport_width = document->viewport_width();
-        viewport_height = document->viewport_height();
+    float device_width = 1024.0f;
+    float device_height = 768.0f;
+    std::shared_ptr<Document> keep_doc = element.owner_document();
+    const Document* owner_doc = keep_doc.get();
+    if (keep_doc) {
+        if (!keep_doc->in_layout_update()) keep_doc->ensure_parent_layout();
+        viewport_width = keep_doc->viewport_width();
+        viewport_height = keep_doc->viewport_height();
+        device_width = keep_doc->device_width();
+        device_height = keep_doc->device_height();
     }
     std::vector<Matched> matched;
     if (!pseudo_element.empty()) {
@@ -9453,7 +9281,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // walking forever.
                 if (rule->is_import()) {
                     const ParsedSheet* loaded = rule->import_sheet.get();
-                    if (loaded && (rule->import_media.empty() || media_text_matches(rule->import_media)) &&
+                    if (loaded && (rule->import_media.empty() || media_text_matches(rule->import_media, owner_doc)) &&
                         std::find(import_stack.begin(), import_stack.end(), loaded) == import_stack.end()) {
                         import_stack.push_back(loaded);
                         walk(loaded->rules, layer);
@@ -9462,7 +9290,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     continue;
                 }
                 if (rule->is_media()) {
-                    if (media_rule_matches(*rule, viewport_width, viewport_height)) walk(rule->children, layer);
+                    if (media_rule_matches(*rule, owner_doc, viewport_width, viewport_height, device_width,
+                                           device_height)) {
+                        walk(rule->children, layer);
+                    }
                     continue;
                 }
                 if (rule->is_supports()) {
@@ -9542,7 +9373,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 auto found = part.sheet_objects.find(owner);
                 if (found != part.sheet_objects.end() && found->second.object.is_object() &&
                     found->second.version != Node::tree_version()) {
-                    found->second.applied = sheet_is_applied(*part.style_elements[i]);
+                    found->second.applied = sheet_is_applied(realm, *part.style_elements[i]);
                     found->second.version = Node::tree_version();
                 }
                 if (part.is_disabled(part.style_sheets[i].get())) continue;
@@ -9562,7 +9393,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     }
                 }
             }
-            if (!media_text_matches(part.style_sheets[i]->media_text)) continue;
+            if (!media_text_matches(part.style_sheets[i]->media_text, owner_doc)) continue;
             collect(*part.style_sheets[i], 1);
         }
     }
@@ -9614,7 +9445,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     for (const auto& rule : rules) {
                         if (!rule) continue;
                         if (rule->is_media()) {
-                            if (media_rule_matches(*rule, viewport_width, viewport_height)) walk_host(rule->children, layer);
+                            if (media_rule_matches(*rule, owner_doc, viewport_width, viewport_height,
+                                                   device_width, device_height)) {
+                                walk_host(rule->children, layer);
+                            }
                             continue;
                         }
                         if (rule->is_container()) {
@@ -9656,7 +9490,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                         found->second.media_attr_seen = attr;
                     }
                 }
-                if (!media_text_matches(sheet->media_text)) return true;
+                if (!media_text_matches(sheet->media_text, owner_doc)) return true;
                 walk_host(sheet->rules, 1);
                 return true;
             });
@@ -13874,6 +13708,10 @@ struct StyleState : JsExotic {
     uint64_t version{0};
     /// Computed: the style generation it was computed at.
     uint64_t style_version{0};
+    float cached_vw{-1.0f};
+    float cached_vh{-1.0f};
+    float cached_dw{-1.0f};
+    float cached_dh{-1.0f};
     /// The previous computed read had no browsing context or connection.
     bool computed_unavailable{false};
 
@@ -13929,8 +13767,21 @@ struct StyleState : JsExotic {
                 computed_unavailable = true;
                 return;
             }
+            float cur_vw = 1024.0f;
+            float cur_vh = 768.0f;
+            float cur_dw = 1024.0f;
+            float cur_dh = 768.0f;
+            if (auto doc = element->owner_document()) {
+                if (!doc->in_layout_update()) doc->ensure_parent_layout();
+                cur_vw = doc->viewport_width();
+                cur_vh = doc->viewport_height();
+                cur_dw = doc->device_width();
+                cur_dh = doc->device_height();
+            }
             if (!computed_unavailable && version == Node::tree_version() &&
-                style_version == style_generation() && realm->alive) return;
+                style_version == style_generation() && realm->alive &&
+                cached_vw == cur_vw && cached_vh == cur_vh &&
+                cached_dw == cur_dw && cached_dh == cur_dh) return;
             if (realm->alive) {
                 compute_block(*realm, *element, block, pseudo_element.empty() ? nullptr : tree_root_of(*element),
                               pseudo_element);
@@ -13938,6 +13789,17 @@ struct StyleState : JsExotic {
             }
             version = Node::tree_version();
             style_version = style_generation();
+            if (auto doc = element->owner_document()) {
+                cached_vw = doc->viewport_width();
+                cached_vh = doc->viewport_height();
+                cached_dw = doc->device_width();
+                cached_dh = doc->device_height();
+            } else {
+                cached_vw = cur_vw;
+                cached_vh = cur_vh;
+                cached_dw = cur_dw;
+                cached_dh = cur_dh;
+            }
             return;
         }
         const std::string* attribute = element->attribute("style");

@@ -112,9 +112,21 @@ Realm& root_keeper_realm(Realm& start) {
 
 void detach_child_frame_entry(Realm& keeper, ChildFrameEntry& entry) {
     ++entry.navigation_generation;
-    if (auto el = entry.element.lock()) el->set_content_document(nullptr);
+    if (auto el = entry.element.lock()) {
+        if (auto doc = el->content_document()) {
+            doc->set_viewport_size(0.0f, 0.0f);
+            doc->set_frame_box_missing(true);
+            doc->set_parent_document(nullptr);
+        }
+        el->set_content_document(nullptr);
+    }
     if (!entry.interpreter) return;
     Realm& child_realm = entry.interpreter->dom_realm();
+    if (child_realm.document) {
+        child_realm.document->set_viewport_size(0.0f, 0.0f);
+        child_realm.document->set_frame_box_missing(true);
+        child_realm.document->set_parent_document(nullptr);
+    }
     if (child_realm.alive) {
         if (WindowPart* child_part = child_realm.find_part<WindowPart>()) {
             child_part->detached = true;
@@ -1146,12 +1158,26 @@ JsValue storage_object(Realm& realm, const char* slot_name, Storage& storage) {
 
 struct MediaQueryState : JsExotic {
     std::string media;
-    bool matches{false};
+    std::weak_ptr<Document> doc;
+    uint64_t realm_id{0};
 };
 
 void setup_media_query_list(Iface& I) {
     I.getter("media", [](Realm&) { return str(this_state<MediaQueryState>("MediaQueryList").media); });
-    I.getter("matches", [](Realm&) { return boolean(this_state<MediaQueryState>("MediaQueryList").matches); });
+    I.getter("matches", [](Realm& r) {
+        auto& st = this_state<MediaQueryState>("MediaQueryList");
+        if (st.realm_id != 0) {
+            Realm* owner = find_realm(st.realm_id);
+            if (!owner || !owner->alive) return boolean(false);
+            if (const WindowPart* wp = owner->find_part<WindowPart>(); wp && wp->detached) {
+                return boolean(false);
+            }
+        }
+        auto doc = st.doc.lock();
+        if (!doc) doc = r.document;
+        if (doc) doc->ensure_parent_layout();
+        return boolean(evaluate_media_query(st.media, doc.get()));
+    });
     I.accessor("onchange",
         [](Realm& r) { return get_event_handler(r, JsValue::current_this(), "change"); },
         [](Realm& r, const JsValue& value) { set_event_handler(r, JsValue::current_this(), "change", value); });
@@ -1924,12 +1950,14 @@ void setup_window(Iface& I) {
         return current_event(r);
     });
     auto viewport_w_getter = [](Realm& r) {
-        require_window(r);
-        return num(r.document ? std::round(r.document->viewport_width()) : 1024.0);
+        Realm& wr = resolve_window_realm(r);
+        if (wr.document) wr.document->ensure_parent_layout();
+        return num(wr.document ? std::round(wr.document->viewport_width()) : 1024.0);
     };
     auto viewport_h_getter = [](Realm& r) {
-        require_window(r);
-        return num(r.document ? std::round(r.document->viewport_height()) : 768.0);
+        Realm& wr = resolve_window_realm(r);
+        if (wr.document) wr.document->ensure_parent_layout();
+        return num(wr.document ? std::round(wr.document->viewport_height()) : 768.0);
     };
     I.getter("innerWidth", viewport_w_getter);
     I.getter("outerWidth", viewport_w_getter);
@@ -1943,7 +1971,8 @@ void setup_window(Iface& I) {
         I.getter(entry.first, [value](Realm&) { return num(value); });
     }
     auto scroll_getter = [](Realm& r, const char* name) {
-        if (auto doc = r.document) {
+        Realm& wr = resolve_window_realm(r);
+        if (auto doc = wr.document) {
             if (std::string(name) == "scrollX" || std::string(name) == "pageXOffset") return num(std::round(doc->scroll_x()));
             if (std::string(name) == "scrollY" || std::string(name) == "pageYOffset") return num(std::round(doc->scroll_y()));
         }
@@ -1977,12 +2006,17 @@ void setup_window(Iface& I) {
         return computed_style(r, static_cast<Element&>(*node), pseudo_element);
     });
     I.method("matchMedia", 1, [](Realm& r, Args args) {
-        require_window(r);
+        Realm& wr = resolve_window_realm(r);
         require_args(args, 1, "Window.matchMedia");
+        if (const WindowPart* wp = wr.find_part<WindowPart>(); wp && wp->detached) {
+            return null();
+        }
+        if (wr.document) wr.document->ensure_parent_layout();
         auto state = std::make_shared<MediaQueryState>();
         state->media = to_str(args[0]);
-        state->matches = evaluate_media_query(state->media);
-        return r.make("MediaQueryList", state);
+        state->doc = wr.document;
+        state->realm_id = wr.id;
+        return wr.make("MediaQueryList", state);
     });
     I.method("getSelection", 0, [](Realm& r, Args) {
         require_window(r);
@@ -3061,15 +3095,15 @@ IframeSandboxFlags parse_iframe_sandbox(const Element& iframe) {
     return flags;
 }
 
-void init_iframe_document_context(Realm& parent_realm, const Element& iframe, Document& child_doc,
+void init_iframe_document_context(Realm& parent_realm, Element& iframe, Document& child_doc,
                                   const IframeSandboxFlags& sandbox) {
     float vw = 300.0f;
     float vh = 150.0f;
     long parsed_dim = 0;
-    if (const std::string* w = iframe.attribute("width"); w && parse_html_integer(*w, parsed_dim) && parsed_dim > 0) {
+    if (const std::string* w = iframe.attribute("width"); w && parse_html_integer(*w, parsed_dim) && parsed_dim >= 0) {
         vw = static_cast<float>(parsed_dim);
     }
-    if (const std::string* h = iframe.attribute("height"); h && parse_html_integer(*h, parsed_dim) && parsed_dim > 0) {
+    if (const std::string* h = iframe.attribute("height"); h && parse_html_integer(*h, parsed_dim) && parsed_dim >= 0) {
         vh = static_cast<float>(parsed_dim);
     }
     child_doc.set_viewport_size(vw, vh);
@@ -3078,6 +3112,10 @@ void init_iframe_document_context(Realm& parent_realm, const Element& iframe, Do
         child_doc.set_opaque_origin(true);
     }
     if (parent_realm.document) {
+        child_doc.set_parent_document(parent_realm.document);
+        if (auto frame_el = std::dynamic_pointer_cast<Element>(iframe.weak_from_this().lock())) {
+            parent_realm.document->register_frame_element(frame_el);
+        }
         const std::string& pu = parent_realm.document->url();
         const std::string origin_src =
             ((pu == "about:blank" || pu == "about:srcdoc" || pu.rfind("data:", 0) == 0) &&
@@ -3094,7 +3132,7 @@ void init_iframe_document_context(Realm& parent_realm, const Element& iframe, Do
     }
 }
 
-std::shared_ptr<Document> create_blank_frame_document(Realm& parent_realm, const Element& iframe,
+std::shared_ptr<Document> create_blank_frame_document(Realm& parent_realm, Element& iframe,
                                                       const IframeSandboxFlags& sandbox,
                                                       const std::string& blank_url = "about:blank") {
     auto doc = std::make_shared<Document>();

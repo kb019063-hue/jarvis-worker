@@ -478,10 +478,7 @@ public:
     std::shared_ptr<Document> content_document() const {
         return m_rare ? m_rare->content_document.lock() : nullptr;
     }
-    void set_content_document(const std::shared_ptr<Document>& doc) {
-        if (!doc && !m_rare) return;
-        rare().content_document = doc;
-    }
+    void set_content_document(const std::shared_ptr<Document>& doc);
 
 protected:
     void dump_open(std::ostream& os, const std::string& indent, bool has_content) const override;

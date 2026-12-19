@@ -751,6 +751,7 @@ StyleResolver DocumentStyles::build_resolver(
 ) {
     StyleResolver resolver;
     resolver.set_viewport(viewport_width, viewport_height);
+    resolver.set_device_viewport(doc.device_width(), doc.device_height());
 
     const ResourceRequestContext base_ctx = request_context(doc, RequestMode::NoCors, false);
     const std::string doc_policy = base_ctx.referrer_policy;

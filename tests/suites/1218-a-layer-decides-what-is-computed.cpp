@@ -33,7 +33,10 @@ TEST(a_layer_decides_what_is_computed) {
         StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 400.0f, 300.0f);
         auto root = LayoutTree::build(doc, resolver, 400.0f, 300.0f);
         assert(root);
-        for (const auto& command : DisplayList::build(root).commands()) {
+        // Named, not iterated from a temporary (the sanitizer job's
+        // stack-use-after-scope).
+        const DisplayList list = DisplayList::build(root);
+        for (const auto& command : list.commands()) {
             if (const auto* text = std::get_if<DrawTextCommand>(&command)) {
                 if (text->text == "Q") return text->color;
             }

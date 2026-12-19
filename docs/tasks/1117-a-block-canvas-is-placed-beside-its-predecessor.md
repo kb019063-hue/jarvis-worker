@@ -17,7 +17,7 @@ for(var id of ['a','b']) {
 </script>
 ```
 
-**Still open:** honor block placement for canvas replaced elements without
+**Reported follow-up:** honor block placement for canvas replaced elements without
 changing intrinsic dimensions, inline canvas layout or bitmap coordinates.
 Use a two-binary actual-PNG/rectangle trial and existing replaced-element,
 body-origin and canvas controls; do not patch factory code to offset its ink.
@@ -38,3 +38,11 @@ building the separate HTML/offscreen prototype-factory pixel witness.
 
 This is an open follow-up, not part of the gradient-factory repair. Check the
 active replaced-element claim before taking it; the symptom may share its root.
+
+**Done in Phase 1006, verified in Phase 1233**
+([phase](../phases/1233-block-canvas-already-stacks.md),
+[finding](../findings/1233-block-canvas-was-already-blockified.md)). The two
+120×40 block canvases now stack at (0,0) and (0,40), matching Chromium, and
+all 480,000 screenshot pixels agree. A canvas-specific suite pins the
+rectangles, inline positioning and painted pixels. The inline replaced-element
+line-height discrepancy measured by the control remains separate.

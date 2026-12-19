@@ -1,6 +1,6 @@
 # Phase 1237: A `calc()` that makes an integer
 
-Row `docs/tasks/847-calc-terms-keep-their-written-order.md`, [finding 1237](../findings/1237-the-integer-slot-refused-the-whole-declaration.md).
+Row `docs/tasks/1237-a-calc-that-makes-an-integer.md` (found while working the `calc()` row, struck in Phase 1219), [finding 1237](../findings/1237-the-integer-slot-refused-the-whole-declaration.md).
 
 ## What was wrong
 

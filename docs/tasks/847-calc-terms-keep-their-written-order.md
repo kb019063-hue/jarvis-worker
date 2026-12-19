@@ -33,24 +33,10 @@ folder refuses it (`cd`: mended 10, LOST 0; `ce`, the guards: mended 2, LOST 0).
 
 **The row is done; its title is struck in Phase 1219** ([phase](../phases/1219-calc-terms-already-canonical.md), [finding](../findings/1219-calc-terms-already-canonical.md)): `AGENTS.md` on `main` had since fallen to 79,332 / 80,000, so the strike passes `check_docs.py`; the row's move to `docs/tasks-done.md` remains the landing session's.
 
-**The third door, mended in Phase 1237**
-([phase](../phases/1237-a-calc-that-makes-an-integer.md),
-[finding](../findings/1237-the-integer-slot-refused-the-whole-declaration.md), suite
-`tests/suites/1237-a-calc-that-makes-an-integer.cpp`): an `<integer>` property —
-`z-index`, `order`, `column-count` — refused a math function outright, so
-`z-index: calc(1 + 2)` was *no declaration* (`""`, computed `auto`) where
-Chromium 158 keeps `calc(3)` and computes `3`. `ValueKind::Integer` now takes one,
-the computed value is the integer it makes rounded half up and clamped
-(`z-index` at 2147483647, `column-count` at one column), and the resolver reads
-the same number into the style it lays out with. 41 readings over four pages:
-34 differed on `main`, 0 with it.
-
 **Still open:** a value model rather than a stored string for `calc()`; a call whose whole value is
 a number (`scale: calc(1 + 0.5)`, `calc(1.5)` in the browser, refused by the folder here); and the
 second component Chromium fills into a one-component position or size (`background-position: 10px`
-is `10px center` there), which is a fill and not a fold. Phase 1237 leaves two more: the number
-Chromium prints to seven digits above 2^31 (`calc(2.14748e+09)`), and `orphans`/`widows`, which
-have no grammar entry here at all, so a `calc()` in them is still unfolded.
+is `10px center` there), which is a fill and not a fold.
 
 ## Files
 

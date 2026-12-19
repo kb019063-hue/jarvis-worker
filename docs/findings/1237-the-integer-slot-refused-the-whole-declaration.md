@@ -1,7 +1,9 @@
 # Finding 1237 — the declaration was refused, not unfolded
 
-The `calc()` row (`docs/tasks/847-calc-terms-keep-their-written-order.md`) had
-been read twice as a question about text: which order the terms keep, and where
+Row `docs/tasks/1237-a-calc-that-makes-an-integer.md`.
+
+The `calc()` row (`docs/tasks/847-calc-terms-keep-their-written-order.md`, now
+struck) had been read twice as a question about text: which order the terms keep, and where
 in a value the fold reaches. This is the other half of the same row, and it is
 not about the fold at all: for the three properties whose value is an
 `<integer>` — `z-index`, `order` and `column-count` — a math function was **no

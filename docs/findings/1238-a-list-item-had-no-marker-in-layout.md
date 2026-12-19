@@ -24,3 +24,11 @@ is its own; the agreement is the anchor, the content and the colour.
 Still open beside it, in row 873: the margins, the padding and the type sizes
 of the standard (step 2), the lines and colours of `u`, `ins`, `s`, `del`,
 `mark`, `a[href]` and `code` (step 4), and `hr`'s border (step 5).
+
+Beside the layout work, the sheet's nesting rules were the first sheet rules
+whose compound carries a pseudo-class, and they found the cascade building
+every element's whole sibling list before it read any pseudo-class — a
+quadratic that 40,000 elements under one parent turned into a CI timeout.
+The sibling list is now built only when the pseudo-class being judged reads
+it (the same list, the same cast, later); the phase document holds the
+measurements.

@@ -2187,30 +2187,48 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
     // Match pseudo-classes
     if (!sel.pseudo_classes.empty()) {
         auto parent = element->parent();
+        // The sibling list is materialized only when a pseudo-class asks for
+        // it. Building it eagerly cost one walk of the parent's children per
+        // rule per element: a page whose elements share one parent of 120,000
+        // children paid that walk for the sheet's own `:is()` rules, and the
+        // cascade was quadratic in the page's element count (Phase 1238: the
+        // list-nesting rules were the first sheet rules with a
+        // pseudo-class). What a branch reads below is what it read before.
         std::vector<std::shared_ptr<Element>> sibling_elements;
-        if (parent) {
-            for (const auto& child : parent->children()) {
-                if (auto el_child = std::dynamic_pointer_cast<Element>(child)) {
-                    sibling_elements.push_back(el_child);
+        bool sibling_elements_ready = false;
+        auto the_sibling_elements = [&]() -> const std::vector<std::shared_ptr<Element>>& {
+            if (!sibling_elements_ready) {
+                if (parent) {
+                    for (const auto& child : parent->children()) {
+                        if (auto el_child = std::dynamic_pointer_cast<Element>(child)) {
+                            sibling_elements.push_back(el_child);
+                        }
+                    }
                 }
+                sibling_elements_ready = true;
             }
-        }
+            return sibling_elements;
+        };
 
         for (const auto& pc : sel.pseudo_classes) {
             const std::string& name = pc.name;
             const std::string& arg = pc.argument;
 
             if (name == "first-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.empty() || sibling_elements.front() != element) return false;
             } else if (name == "last-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.empty() || sibling_elements.back() != element) return false;
             } else if (name == "only-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.size() != 1 || sibling_elements.front() != element) return false;
             } else if (name == "nth-child" || name == "nth-last-child") {
                 if (pc.compiled_arg) {
                     if (!pc.compiled_arg->matches(*element)) return false;
                     continue;
                 }
+                const auto& sibling_elements = the_sibling_elements();
                 int idx = 1;
                 bool found = false;
                 for (size_t i = 0; i < sibling_elements.size(); ++i) {
@@ -2225,20 +2243,20 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (!found || !match_nth_formula(idx, arg)) return false;
             } else if (name == "first-of-type") {
                 std::shared_ptr<Element> first;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) { first = sib; break; }
                 }
                 if (first != element) return false;
             } else if (name == "last-of-type") {
                 std::shared_ptr<Element> last;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) last = sib;
                 }
                 if (last != element) return false;
             } else if (name == "only-of-type") {
                 int count = 0;
                 bool mine = false;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) {
                         ++count;
                         if (sib == element) mine = true;
@@ -2247,7 +2265,7 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (!mine || count != 1) return false;
             } else if (name == "nth-of-type" || name == "nth-last-of-type") {
                 std::vector<std::shared_ptr<Element>> of_type;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) of_type.push_back(sib);
                 }
                 int idx = 1;

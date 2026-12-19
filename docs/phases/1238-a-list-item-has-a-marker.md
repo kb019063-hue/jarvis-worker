@@ -96,6 +96,32 @@ cannot see a marker that leaked into a line, because the leaked fragment
 paints `•` without the trailing space the marker box carries — the content
 edge assert is what sees it.)
 
+## What else the sheet's first pseudo-class rules found
+
+The nesting rules are the first rules of the layout sheet whose compound
+carries a pseudo-class, and matching them found a cost the cascade had been
+carrying unseen: `matches_simple_selector` built the element's whole sibling
+list — one dynamic cast per child of the parent — before it read any
+pseudo-class, so an element under a parent of N children paid N for every
+rule with a pseudo-class, whether or not that rule's pseudo-class reads
+siblings. The sheet's own two `:is()` rules were the first to pay it on every
+element of every page. Measured against a page of 40,000 runs under one
+`<p>` (the page `inline_children_know_their_lines_in_a_paragraph_of_any_length`
+builds): the render took 2.2 s at 2,000 runs, 10.3 s at 4,000, 41.8 s at
+8,000 and 186.7 s at 16,000 — quadratic in the element count — and CI's
+"Engine test suites" step was stopped at its 30-minute limit twice, both runs
+at the same place, while main's own run of the same step takes 4 minutes 44
+seconds.
+
+The sibling list is now built only when the pseudo-class being judged reads
+it (`first-child` and its siblings, the `nth-*` of children and of types):
+what a branch reads is what it read before, and the same page now renders in
+0.5 s at 8,000 runs, 1.0 s at 16,000 and 2.4 s at 40,000 — linear. This is a
+change to shared matching code whose witness is the scaling above and the
+selector suites, not a mutation: the suite cannot see time. The gates were
+run again whole after the fix and stand as listed below; the asan gate runs
+the marker suite and, for the matcher's own paths, the `nth-child` suite.
+
 ## Gates
 
 - `reference-diff`: 36 pages, 321 boxes, 0 disagree with Chromium.
@@ -107,5 +133,7 @@ edge assert is what sees it.)
 - `make test`: 1099 suites, cross-origin 114 checks, 0 failures.
 - js conformance 1154/1158, dom 678/678, url 1188/1188 — the corpora's
   standing numbers, unchanged.
-- `make -j1 asan-suite SUITE=tests/suites/1238-a-list-item-has-a-marker.cpp`
-  passed; `build-asan` removed after.
+- `make -j1 asan-suite SUITE=a_list_item_has_a_marker` passed, and with the
+  matcher's own paths under the sanitizer,
+  `make -j1 asan-suite SUITE=nth_child_formula_parsing` passed;
+  `build-asan` removed after.

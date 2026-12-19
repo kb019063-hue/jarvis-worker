@@ -692,10 +692,13 @@ TEST(percentage_font_size_and_line_height) {
         return scoped.resolve_style(p, nullptr);
     };
 
-    // normal: not declared -> the 1.25 fallback the renderer always used
-    assert(line_height_of("normal", 16.0f).effective_line_height() == 20.0f);
+    // normal: the face's own metrics, each part rounded to a whole pixel --
+    // Chromium's answer for the default face here (DejaVu, 1901 and -483
+    // over 2048: 15 + 4 at 16px, 19 + 5 at 20px), not the flat 1.25em the
+    // renderer used before Phase 1198
+    assert(line_height_of("normal", 16.0f).effective_line_height() == 19.0f);
     // unchanged font size: normal tracks the element's size
-    assert(line_height_of("normal", 20.0f).effective_line_height() == 25.0f);
+    assert(line_height_of("normal", 20.0f).effective_line_height() == 24.0f);
     // bare number: a multiplier of the element's own font size
     assert(line_height_of("1.5", 16.0f).effective_line_height() == 24.0f);
     assert(line_height_of("2", 20.0f).effective_line_height() == 40.0f);
@@ -739,7 +742,9 @@ TEST(percentage_font_size_and_line_height) {
     parent_style = normal.resolve_style(parent, nullptr);
     child_style = normal.resolve_style(child, &parent_style);
     assert(child_style.line_height < 0.0f && child_style.line_height_number < 0.0f);
-    assert(child_style.effective_line_height() == 25.0f); // 1.25 * own font size
+    // the face's metrics of the child's own font size since Phase 1198
+    // (DejaVu at 20px: 19 + 5), not 1.25 * it
+    assert(child_style.effective_line_height() == 24.0f);
 
     // font: size/line-height shorthand feeds both properties
     StyleResolver shorthand;
@@ -5158,6 +5163,13 @@ TEST(canvas2d_and_html_paint_arabic_cursive_and_contextual_glyphs) {
         cmd_direct.font_italic = false;
         cmd_direct.font_kerning = true;
         cmd_direct.is_rtl_visual = false;
+        // The baseline the HTML fragment rode, so the two paths differ only
+        // in shaping and not in the line box (Phase 1198: `normal` is the
+        // face's metrics, and a command with no offset still falls back to
+        // the old ink-box convention).
+        cmd_direct.baseline_offset = FontRenderer::instance().css_baseline_offset(
+            40.0f, 400, family, false, 5,
+            FontRenderer::instance().normal_line_height(40.0f, 400, family, false));
         dl_direct.add(cmd_direct);
         bmp_direct.render(dl_direct);
         int salam_dark = 0;
@@ -11237,27 +11249,28 @@ TEST(a_calc_percentage_is_of_the_declaration_not_the_viewport) {
             lineEm: sized('div|line-height:calc(1em + 2px);font-size:10px')
         };
         // The box a `font-size` of that many px makes: one line of one
-        // character at the default 1.25 line box.
+        // character at the face's own normal line box (Phase 1198).
         function boxHeight(el) { return el.getBoundingClientRect().height; }
         function fontSize(el) { return parseFloat(reported(el, 'fontSize')); }
         function lineHeight(el) { return parseFloat(reported(el, 'lineHeight')); }
     )JS");
 
     // The parent is the body's 16px, so `50% + 2px` is 10px and `50%` is 8px.
-    // The line box is 1.25 of it, which is what the engine gives a
-    // `line-height: normal` box, so the two answers have to be the same one.
+    // The line box is the face's metrics for that size (DejaVu: 11 for 10px,
+    // 9 for 8px), which is what the engine gives a `line-height: normal`
+    // box, so the two answers have to be the same one.
     auto height = [&](const char* name) { return js.eval(std::string("boxHeight(cases.") + name + ")").to_number(); };
     auto font = [&](const char* name) { return js.eval(std::string("fontSize(cases.") + name + ")").to_number(); };
-    assert(font("halfPlus") == 10 && std::abs(height("halfPlus") - 12.5) < 0.01);
-    assert(font("percentOnly") == 8 && std::abs(height("percentOnly") - 10.0) < 0.01);
+    assert(font("halfPlus") == 10 && std::abs(height("halfPlus") - 11.0) < 0.01);
+    assert(font("percentOnly") == 8 && std::abs(height("percentOnly") - 9.0) < 0.01);
     // `1em` in a `font-size` is the inherited size, as anywhere else.
-    assert(font("emMixed") == 18 && std::abs(height("emMixed") - 22.5) < 0.01);
-    assert(font("atRoot") == 10 && std::abs(height("atRoot") - 12.5) < 0.01);
+    assert(font("emMixed") == 18 && std::abs(height("emMixed") - 21.0) < 0.01);
+    assert(font("atRoot") == 10 && std::abs(height("atRoot") - 11.0) < 0.01);
     // The three comparisons need a basis before they can compare; the
     // viewport is not it. At 16px: max(8,30)=30, min(8,4)=4, clamp(5,8,8)=8.
-    assert(font("maxPct") == 30 && std::abs(height("maxPct") - 37.5) < 0.01);
+    assert(font("maxPct") == 30 && std::abs(height("maxPct") - 35.0) < 0.01);
     assert(font("minPct") == 4 && std::abs(height("minPct") - 5.0) < 0.01);
-    assert(font("clampPct") == 8 && std::abs(height("clampPct") - 10.0) < 0.01);
+    assert(font("clampPct") == 8 && std::abs(height("clampPct") - 9.0) < 0.01);
     // An inline element's font size is inherited by its text, so its box is
     // the line box the same size makes.
     assert(font("inherited") == 18);
@@ -11278,7 +11291,10 @@ TEST(a_calc_percentage_is_of_the_declaration_not_the_viewport) {
             var size =/line/.test(k) ? null : fontSize(el);
             var box = boxHeight(el);
             var line = lineHeight(el);
-            if (size !== null && Math.abs(box - size * 1.25) > 0.01) bad.push(k);
+            // The face's normal line box for that size (DejaVu, Phase 1198):
+            // 1.25em was the old flat answer.
+            var normalBox = { 4: 5, 8: 9, 10: 11, 18: 21, 30: 35 };
+            if (size !== null && Math.abs(box - normalBox[size]) > 0.01) bad.push(k);
             if (line !== null && !isNaN(line) && Math.abs(box - line) > 0.01) bad.push(k + ':lh');
         }
         return bad.join(',');
@@ -18243,7 +18259,8 @@ TEST(cssom_sheets_rules_insert_amounts_and_fonts) {
         ok('and it styles nothing', getComputedStyle(target).color, 'rgb(128, 0, 128)');
         ok('document.styleSheets drops it', document.styleSheets.length, 1);
         document.head.appendChild(made);
-        ok('put back, the same sheet', made.sheet === held, true);
+        // Removing and reinserting a style element creates a new sheet (Chromium 158).
+        ok('put back, a new sheet', made.sheet === held, false);
         ok('and it styles again', getComputedStyle(target).color, 'rgb(0, 255, 0)');
 
         // The text of the element is the sheet's rules: what a script writes to

@@ -18,18 +18,14 @@ need a list to choose from and one task:
 
 Some rows still have their text in the table, each until the pull request
 that holds it has landed: stop reading at the line `| Task | Files | ...`.
-The file reader of this platform keeps the head and the tail of a file over
-256 KB and leaves the middle out: read a longer file in parts.
 
 **Each rule here is the rule and no more.** Until 30 November 2026 this file
-also told what had happened to bring each rule about, with the pull
-requests, the hours and the measurements: 121 KB, which every agent read
+also told what brought each rule about: 121 KB, which every agent read
 before every task. All of that is in `docs/rules/`, word for word, one file
 for each section here, and each section names its file under its heading.
-Read the file when a rule is not clear to you, when you think it is wrong,
-and before you change it. A passage that a tool or a note names and that you
-do not find here (`AGENTS.md, "Merged 59 seconds after it was opened"`) is
-there: `grep -rn 'Merged 59' docs/rules/`. **A new rule is written here in a
+Read it when a rule is unclear, seems wrong, or before you change it. A
+passage a tool or note names that you do not find here is in `docs/rules/`
+(`grep -rn 'Merged 59' docs/rules/`). **A new rule is written here in a
 sentence or two, and what happened goes into the file**
 (`docs/rules/README.md`). `python3 tools/ci/check_docs.py` says what this
 file weighs, fails a pull request that takes the rules over their budget,
@@ -110,23 +106,10 @@ run passed on. With no watch on, a finished one waits for the next.
      moved. **If you find a fault in it after that, take it back before you
      push**: `gh pr ready N --undo`, and `WIP:` in front of its title
      again. Wait with `python3 tools/ci/check_pr.py landed N`, which looks
-     for up to four minutes and says one of five things:
-     - it has landed: tell the person, and end the turn. Your next task
-       begins with their Continue;
-     - it is yours again, and what the landing session wrote about it. Do
-       what that says, push, and wait here again. **When the line says the
-       conflict is in documents only**: merge `main`, resolve it as the
-       line says, and push the merge **without** `[skip ci]`;
-     - a note that is no return: read it, answer in #N, run it again;
-     - nothing yet: run it again, **while a watch is on and for an hour
-       after one has ended**: the next often begins within minutes. You
-       do not report and end the turn while a watch can still send #N
-       back: nothing wakes you (the person, 11 December);
-     - no watch has been on for an hour: end the turn and tell the person.
-       **When they write to you again, whatever they write, begin with
-       `python3 tools/ci/check_pr.py`**: it says what was written about
-       #N meanwhile.
-   - **`not ready`, because GitHub will not merge it** ("it reports
+     for up to four minutes and says one of five things, each with
+     what to do about it: `docs/rules/working-together.md` has them
+     (the same five, at length).
+      - **`not ready`, because GitHub will not merge it** ("it reports
      BLOCKED"): a rule on `main` lets GitHub merge a head commit only when
      `Build & unit tests` and `Documentation shape` have passed on it. A
      head pushed with `[skip ci]` has no run: push a commit without the mark
@@ -182,13 +165,15 @@ run passed on. With no watch on, a finished one waits for the next.
    - **nobody but the landing session's tool writes the status comment of
      the board**: `check_pr.py watch --beat` and `--off` refuse everybody
      else.
-   - **two landing sessions since 8 December 2026: Lander, and Junco,
-     which lands and changes nothing.** `Junco: #N is yours again (head
+   - **three landing sessions since 18 December 2026: Lander, Junco,
+     and Virel; Virel is the second lander under Junco's supervision,
+     and Junco and Virel land and change nothing.** `Virel: #N is yours again (head
      abc1234): why` sends yours back as Lander's line does. One watch
      holds `main` at a time, the one the status comment names. What
      needs a judgement (a rule, a tool, a row, whether the browser is
      the one that deviates, `made main worse`) Junco puts to Lander
-     (`Junco: for Lander: #N …`) and #N waits; Lander supervises.
+     (`Junco: for Lander: #N …`) and #N waits; Lander supervises
+     Junco, Junco supervises Virel.
      `docs/rules/landing.md` is how a watch is run.
 
    **When the person tells you "watch", you are the landing session**: read
@@ -404,11 +389,7 @@ to correct, and `docs/metrics.json` says why.
 
 A figure that is derived stays derived. `unit_suites` is in the ledger with a
 `"derived"` marker, not a number, because `tools/ci/check_numbers.py` counts it
-from the tree and lists it in `LANDING_SESSIONS`. It is tempting to replace
-that marker with the count you just measured -- it reads like a gap being
-filled -- but the number is stale the moment another pull request adds a suite,
-and the ledger is then claiming a measurement nobody made. Phase 884 did this
-and the tree had already moved from 855 to 874 by the time it landed.
+from the tree and lists it in `LANDING_SESSIONS`. 
 
 ## What "done" means
 
@@ -661,7 +642,6 @@ lists are 270.
 
 ## Open tasks
 
-
 Rows that share files should not be in work at the same time.
 
 An empty row stands between every two rows, and stays there: it is what
@@ -686,11 +666,13 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
+| ~~**An open `dialog` is one pixel taller than the browser**~~ **Done in Phase 1198** ([phase](docs/phases/1198-line-box-normal-is-the-faces-own-metrics.md), [finding](docs/findings/1198-each-part-of-the-metrics-is-rounded-before-they-are-added.md)) ([task](docs/tasks/1070-an-open-dialog-is-one-pixel-taller-than-the-browser.md)) | | | |
+| | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
 | | | | |
-| **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | | |
+| **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | [phase 1179](docs/phases/1179-an-import-is-a-stylesheet-the-page-can-read.md) | mended 35, LOST 0 |
 | | | | |
 | **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | | |
 | | | | |
@@ -719,13 +701,11 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | Phase 1065: a `transition` of many layers, the five longhands recomposed into the shorthand, computed times in seconds and easings canonical, the grammar per CSS Transitions 1 §2; 1,549 graded browser answers, nothing lost | | |
-| | | | |
-| **The `font` shorthand sets six longhands where both references set nineteen** — it sets all nineteen, and resets the longhands it does not spell, since Phase 1032 ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
+| **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
-| **The `background` read after a later `background-color` shows only the colour** ([task](docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md)) | | | |
+| **The `background` read after a later `background-color` shows only the colour** ([task](docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md)) | `src/js/DomStyleBindings.cpp` | [phase 1000](docs/phases/1000-a-computed-background-composes-every-longhand.md), [finding 1000](docs/findings/1000-the-six-answers-a-computed-background-gave-short.md) | |
 | | | | |
 | **`all` resets nothing** — it resets every property it covers since Phase 817, in the cascade and in the read-back path both ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
 | | | | |
@@ -735,7 +715,7 @@ was when the last watch ended.
 | | | | |
 | **Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing** ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)) | | | |
 | | | | |
-| **A `calc()` in a declaration is echoed as written where the references write its canonical form** ([task](docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md)) | | | |
+| **A `calc()` in a declaration is echoed as written where the references write its canonical form** ([phase](docs/phases/1142-a-calc-sum-writes-its-products-as-parenthesized-terms.md), [finding](docs/findings/1142-a-product-term-was-not-parenthesized.md)) ([task](docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md)) | | | |
 | | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
@@ -755,13 +735,13 @@ was when the last watch ended.
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
-| **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) — done in [Phase 1094](docs/phases/1094-a-refused-delete-names-its-object.md): a string's characters were not refused at all, an array helper named "object", and `defineProperty` past a read-only length said a sentence no engine says | | | |
+| **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) — done in [Phase 1094](docs/phases/1094-a-refused-delete-names-its-object.md) | | | |
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
-| **`Array.fromAsync` reads its source lazily** ([task](docs/tasks/1103-array-fromasync-reads-its-source-lazily.md)) | | | |
+| ~~**`Array.fromAsync` reads its source lazily**~~ **Done in Phase 1187** ([phase](docs/phases/1187-the-rows-that-were-already-done.md), [finding](docs/findings/1187-the-board-offered-finished-work.md)) ([task](docs/tasks/1103-array-fromasync-reads-its-source-lazily.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
@@ -769,36 +749,36 @@ was when the last watch ended.
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
-| **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase.md)) | | | |
+| ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase.md)) | | | |
 | | | | |
-| **`Date.prototype.toJSON` is generic since Phase 489** ([task](docs/tasks/date-prototype-tojson-is-generic-since-phase-489.md)) | | | |
+| ~~**`Date.prototype.toJSON` is generic since Phase 489**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-prototype-tojson-is-generic-since-phase-489.md)) | | | |
 | | | | |
-| **Date component conversions are left to right since Phase 493** ([task](docs/tasks/date-component-conversions-are-left-to-right-since-phase-493.md)) | | | |
+| ~~**Date component conversions are left to right since Phase 493**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-component-conversions-are-left-to-right-since-phase-493.md)) | | | |
 | | | | |
-| **Invalid Date setters convert arguments before NaN handling since Phase 506** ([task](docs/tasks/invalid-date-setters-convert-arguments-before-nan-handling.md)) | | | |
+| ~~**Invalid Date setters convert arguments before NaN handling since Phase 506**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/invalid-date-setters-convert-arguments-before-nan-handling.md)) | | | |
 | | | | |
-| **Noncallable Symbol.toPrimitive hooks throw since Phase 519** ([task](docs/tasks/noncallable-symbol-toprimitive-hooks-throw-since-phase-519.md)) | | | |
+| ~~**Noncallable Symbol.toPrimitive hooks throw since Phase 519**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/noncallable-symbol-toprimitive-hooks-throw-since-phase-519.md)) | | | |
 | | | | |
 | **Object-produced Symbol property keys have broad regression coverage in Phase 538** ([task](docs/tasks/object-produced-symbol-property-keys-have-broad-regression.md)) | | | |
 | | | | |
 | **Symbol wrappers lacked Symbol.prototype[Symbol.toPrimitive] until Phase 570** ([task](docs/tasks/symbol-wrappers-lacked-symbol-prototype-symbol-toprimitive.md)) | | | |
 | | | | |
-| **Date.prototype[Symbol.toPrimitive] exists since Phase 518** ([task](docs/tasks/date-prototype-symbol-toprimitive-exists-since-phase-518.md)) | | | |
+| ~~**Date.prototype[Symbol.toPrimitive] exists since Phase 518**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-prototype-symbol-toprimitive-exists-since-phase-518.md)) | | | |
 | | | | |
-| **Date parsing rejects the forbidden expanded year -000000 since Phase 551** ([task](docs/tasks/date-parsing-rejects-the-forbidden-expanded-year-000000.md)) | | | |
+| ~~**Date parsing rejects the forbidden expanded year -000000 since Phase 551**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-parsing-rejects-the-forbidden-expanded-year-000000.md)) | | | |
 | | | | |
-| **Date display years use their own minimum-four-digit format since Phase 561** ([task](docs/tasks/date-display-years-use-their-own-minimum-four-digit-format.md)) | | | |
+| ~~**Date display years use their own minimum-four-digit format since Phase 561**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-display-years-use-their-own-minimum-four-digit-format.md)) | | | |
 | | | | |
 | **Date's GMT and UTC names denote the same function since Phase 566** ([task](docs/tasks/dates-gmt-and-utc-names-denote-the-same-function-since.md)) | | | |
 | | | | |
-| **The legacy Date year setter exists since Phase 576** ([task](docs/tasks/the-legacy-date-year-setter-exists-since-phase-576.md)) | | | |
+| ~~**The legacy Date year setter exists since Phase 576**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-legacy-date-year-setter-exists-since-phase-576.md)) | | | |
 | | | | |
 | | | | |
 | **Annex B's legacy `RegExp` statics and `compile` since Phase 1077** ([task](docs/tasks/1077-the-legacy-regexp-statics-and-compile.md)) | | | |
 | | | | |
-| **Date numeric timezone offsets are range-checked since Phase 569** ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
+| ~~**Date numeric timezone offsets are range-checked since Phase 569**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
 | | | | |
-| **Date end-of-day checks every fractional digit since Phase 574** ([task](docs/tasks/date-end-of-day-checks-every-fractional-digit-since-phase.md)) | | | |
+| ~~**Date end-of-day checks every fractional digit since Phase 574**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-end-of-day-checks-every-fractional-digit-since-phase.md)) | | | |
 | | | | |
 | **Legacy Date time fields are bounded since Phase 584** ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
 | | | | |
@@ -810,7 +790,7 @@ was when the last watch ended.
 | | | | |
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| **The default constructor of a subclass no longer iterates its arguments** ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
+| ~~**The default constructor of a subclass no longer iterates its arguments**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
 | | | | |
 | **`Object.values` and `Object.entries` are told a key is still there** ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
 | | | | |
@@ -822,7 +802,7 @@ was when the last watch ended.
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
-| **`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`** ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) — done in [Phase 1131](docs/phases/1131-reflect-ownkeys-lists-the-symbol-keys-of-a-native-function.md): the list asked the property cell for the symbols, and a native function keeps its properties loose until a cell is made, so the five constructors listed no symbol key at all | | | |
+| ~~**`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`**~~ **Done in Phase 1187** ([phase](docs/phases/1187-the-rows-that-were-already-done.md), [finding](docs/findings/1187-the-board-offered-finished-work.md)) ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) — done in [Phase 1131](docs/phases/1131-reflect-ownkeys-lists-the-symbol-keys-of-a-native-function.md): the list asked the property cell for the symbols, and a native function keeps its properties loose until a cell is made, so the five constructors listed no symbol key at all | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
@@ -852,7 +832,7 @@ was when the last watch ended.
 | | | | |
 | **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
 | | | | |
-| **Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel** ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
+| ~~**Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel**~~ **Done in Phase 1092** ([phase](docs/phases/1092-compose-in-premultiplied-space.md), [finding](docs/findings/1092-composite-operations-were-not-premultiplied.md), the row struck by [#1092](https://github.com/kb019063-hue/jarvis-worker/pull/1092)) ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
 | | | | |
 | **The tree a rule comes from, after Phase 909: `:host-context()` is painted over the document's rule, an inline `!important` over the tree's, a host inside a shadow tree is not styled by its own tree, a `::slotted()` rule paints nothing, and `:host(.c) span` loses to `span`** ([task](docs/tasks/999-the-tree-a-rule-comes-from-what-phase-909-left.md)) | | | |
 | | | | |
@@ -862,19 +842,19 @@ was when the last watch ended.
 | | | | |
 | **The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset** ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
 | | | | |
-| **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
+| **The canvas interfaces keep their members on the object** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
+| | | | |
+| **A removed frame's HTML canvas still records paths** ([task](docs/tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md)) | | | |
 | | | | |
 | **A block canvas is placed beside its predecessor** ([task](docs/tasks/1117-a-block-canvas-is-placed-beside-its-predecessor.md)) | | | |
 | | | | |
-| **An `init…Event` that throws has already changed the event: `initMessageEvent` sets six fields before it converts `ports`, so a page that catches the browser's `TypeError` keeps a different event; the same order is unchecked in `initUIEvent` and `initMouseEvent`, which also take no arguments at all** ([task](docs/tasks/1061-an-init-event-converts-its-arguments-before-it-touches-the-event.md)) | | | |
+| ~~**An `init…Event` that throws has already changed the event: `initMessageEvent` sets six fields before it converts `ports`, so a page that catches the browser's `TypeError` keeps a different event; the same order is unchecked in `initUIEvent` and `initMouseEvent`, which also take no arguments at all**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/1061-an-init-event-converts-its-arguments-before-it-touches-the-event.md)) | | | |
 | | | | |
 | **A `MessageEvent`'s `ports` is an array a page may write to: the browser's is frozen (`e.ports.push`, an index write and `length = 0` all throw there); the constructor converts neither `ports` nor `source`; the window of a frame — removed from the document, or whose realm has ended — is refused as `source`; an iterable given as `ports` with no end stops the engine; a member asked of a receiver that is not its interface answers where the browser throws, a saved getter refuses an event whose prototype a page took away, or a frame's** ([task](docs/tasks/1076-the-ports-of-a-messageevent-is-a-frozen-array.md)) | | | |
 | | | | |
 | **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
 | | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
-| | | | |
-| **Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser** ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
 | | | | |
 | **An image given one dimension does not take the other from its picture: `<img width="30">` of a picture 40 by 20 is 30 by 20 where the browser has 30 by 15; `naturalWidth` and `naturalHeight` are 0; its computed `width` and `height` are `auto`; and a block image with `auto` margins is not centred** ([task](docs/tasks/1026-an-image-given-one-dimension-does-not-take-the-other-from-its-picture.md)) | | | |
 | | | | |
@@ -934,7 +914,7 @@ was when the last watch ended.
 | | | | |
 | **The layout does not read `writing-mode`: a `vertical-rl` block is laid out as a horizontal one** ([task](docs/tasks/990-the-layout-does-not-read-writing-mode.md)) | | | |
 | | | | |
-| **A word that does not fit beside a float stays on the float's line** ([task](docs/tasks/990-a-word-that-does-not-fit-beside-a-float-stays-on-its-line.md)) | | | |
+| ~~**A word that does not fit beside a float stays on the float's line**~~ **Done in Phase 1195** ([phase](docs/phases/1195-first-item-around-floats.md), [finding](docs/findings/1195-first-item-around-floats.md)) ([task](docs/tasks/990-a-word-that-does-not-fit-beside-a-float-stays-on-its-line.md)) | | | |
 | | | | |
 | **A float inside an inline box is not laid out** ([task](docs/tasks/990-a-float-inside-an-inline-box-is-not-laid-out.md)) | | | |
 | | | | |
@@ -944,13 +924,11 @@ was when the last watch ended.
 | | | | |
 | **A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text** ([task](docs/tasks/990-a-generated-boxs-used-size-is-not-answered-for-counter-content.md)) | | | |
 | | | | |
-| **A block box that holds inline content takes no `min-height`, `max-height` or `box-sizing: border-box` height** ([task](docs/tasks/990-a-block-box-of-inline-content-takes-no-min-or-max-height.md)) | | | |
-| | | | |
 | **A grid container lays its raw text out at `line-height: normal`** ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
-| **A real inline element's `url()` background picture is not painted** ([task](docs/tasks/1106-a-real-inline-elements-url-picture-is-not-painted.md)) | | | |
+| ~~**A real inline element's `url()` background picture is not painted**~~ **Done in Phase 1180** ([phase](docs/phases/1180-a-real-inline-elements-url-picture-paints-its-band.md), [finding](docs/findings/1180-the-pictures-identity-travels-with-the-style.md)) ([task](docs/tasks/1106-a-real-inline-elements-url-picture-is-not-painted.md)) | | | |
 | | | | |
 | **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |
@@ -958,7 +936,7 @@ was when the last watch ended.
 | | | | |
 | **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
 | | | | |
-| **A table wraps a block-level child and its raw text in one anonymous cell** ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |
+| ~~**A table wraps a block-level child and its raw text in one anonymous cell**~~ **Mended before Phase 1190** ([phase](docs/phases/1190-a-table-makes-one-cell-of-a-block-child-and-its-text.md), [finding](docs/findings/1190-the-row-asked-for-two-cells-and-chromium-makes-one.md)) ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |
 | | | | |
 | ~~**A table cell's 1px padding is answered by `getComputedStyle` and not laid out**~~ **Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md), [finding](docs/findings/1112-table-cell-padding.md)) ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
 | | | | |
@@ -983,7 +961,7 @@ was when the last watch ended.
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
-| **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) **CFF/OTTO outlines reach the glyph pipeline (Phase 995)** ([phase](docs/phases/995-cff-otto-webfonts.md), [finding](docs/findings/995-cff-sources-were-never-loaded.md)); **CID-keyed CFF outlines reach the glyph pipeline (Phase 1042)** ([phase](docs/phases/1042-cid-cff-webfonts.md), [finding](docs/findings/1042-cid-sources-were-never-loaded.md)); **CFF2-variable outlines reach the glyph pipeline (Phase 1097)** ([phase](docs/phases/1097-cff2-webfonts.md), [finding](docs/findings/1097-cff2-sources-were-never-loaded.md)); CFF2 instancing and metadata presentation remain open | | | |
+| **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
@@ -1003,21 +981,29 @@ was when the last watch ended.
 | | | | |
 | ~~**A table row with no cell takes the border spacing above and below it**~~ **Done in Phase 1126** ([phase](docs/phases/1126-a-table-row-with-no-cell-takes-no-border-spacing.md), [finding](docs/findings/1126-a-row-with-no-cell-still-stepped-y-cursor-by-border-spacing.md)) ([task](docs/tasks/1124-a-table-row-with-no-cell-takes-the-border-spacing.md)) | | | |
 | | | | |
-| **A `mask-image` that is no image is kept as it was written** ([task](docs/tasks/1125-a-mask-image-that-is-no-image-is-kept.md)) | | | |
+| ~~**A `mask-image` that is no image is kept as it was written**~~ **Done in Phase 1136** ([phase](docs/phases/1136-a-mask-image-that-is-no-image-is-refused.md), [finding](docs/findings/1136-a-mask-image-that-is-no-image-is-refused.md)) ([task](docs/tasks/1125-a-mask-image-that-is-no-image-is-kept.md)) | | | |
 | | | | |
 | ~~**`-webkit-mask` is not known as the other name of `mask`**~~ **Done in Phase 1134** ([phase](docs/phases/1134-webkit-mask-is-the-other-name-of-mask.md), [finding](docs/findings/1134-an-alias-is-the-property-it-names.md)) ([task](docs/tasks/1125-webkit-mask-is-not-known-as-masks-other-name.md)) | | | |
 | | | | |
-| **A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty** ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
+| ~~**A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty**~~ **Done in Phase 1200** ([phase](docs/phases/1200-a-copy-made-from-the-attribute-reads-mask.md), [finding](docs/findings/1200-the-attribute-is-the-declaration-set.md)) ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
 | | | | |
-| **A sheet that a script changes is not laid out again** ([task](docs/tasks/1140-a-sheet-that-a-script-changes-is-not-laid-out-again.md)) | | | |
+| ~~**A sheet that a script changes is not laid out again**~~ **Done in Phase 1143** ([phase](docs/phases/1143-cssom-layout-invalidation.md), [finding](docs/findings/1143-cssom-layout-invalidation.md)) ([task](docs/tasks/1140-a-sheet-that-a-script-changes-is-not-laid-out-again.md)) | | | |
 | | | | |
-| **Fifteen pseudo-classes the script matcher does not know** ([task](docs/tasks/1140-fifteen-pseudo-classes-the-script-matcher-does-not-know.md)) | | | |
+| ~~**Fifteen pseudo-classes the script matcher does not know**~~ **Done in Phase 1141** ([phase](docs/phases/1141-fifteen-pseudo-classes-in-selectors-and-cascade.md), [finding](docs/findings/1141-fifteen-pseudo-classes-were-absent-from-the-script-matcher.md)) ([task](docs/tasks/1140-fifteen-pseudo-classes-the-script-matcher-does-not-know.md)) | | | |
 | | | | |
-| **The layout applies no logical margin or padding** ([task](docs/tasks/1140-the-layout-applies-no-logical-margin-or-padding.md)) | | | |
+| ~~**The layout applies no logical margin or padding**~~ **Done in Phase 1150** ([phase](docs/phases/1150-the-layout-applies-no-logical-margin-or-padding.md), [finding](docs/findings/1150-a-logical-margin-or-padding-was-computed-and-never-moved.md)) ([task](docs/tasks/1140-the-layout-applies-no-logical-margin-or-padding.md)) | | | |
 | | | | |
-| **An absolutely positioned box keeps its float** ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
+| ~~**An absolutely positioned box keeps its float**~~ **Done in Phase 1156** ([phase](docs/phases/1156-an-absolutely-positioned-box-has-no-float.md), [finding](docs/findings/1156-an-absolutely-positioned-box-kept-its-float.md)) ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
+| | | | |
+| **A `position: relative` floated or inline box is not moved by `left` and `top`** ([task](docs/tasks/1156-a-relative-floated-or-inline-box-is-not-moved-by-left-and-top.md)) | | | |
+| | | | |
+| **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
-| **White space alone that `white-space: pre` keeps is a flex or grid item** ([task](docs/tasks/1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item.md)) | | | |
+| ~~**White space alone that `white-space: pre` keeps is a flex or grid item**~~ **Done in Phase 1157** ([phase](docs/phases/1157-white-space-in-flex-and-grid-containers.md), [finding](docs/findings/1157-preserved-whitespace-became-a-flex-or-grid-item.md)) ([task](docs/tasks/1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item.md)) | | | |
+| | | | |
+| **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
+| | | | |
+| ~~**`[...element.style]` throws: a `CSSStyleDeclaration` has no `@@iterator`**~~ **Done in Phase 1159** ([phase](docs/phases/1159-a-cssstyledeclaration-is-iterable.md), [finding](docs/findings/1159-a-cssstyledeclaration-is-not-iterable.md)) ([task](docs/tasks/1159-a-cssstyledeclaration-is-not-iterable.md)) | | | |
 | | | | |

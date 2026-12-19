@@ -66,6 +66,15 @@ struct InlineFragment {
     std::string text;               // Word or text content
     SharedComputedStyle style{default_computed_style()}; // Visual styling for this fragment
     std::shared_ptr<LayoutBox> box; // Originating layout box
+    /// The enclosing inline box whose background this fragment's merged style
+    /// carries (`collect_items`' fold): a real `<span>`'s own text fragments
+    /// name the span's box here, and the painter reads the element's decoded
+    /// `url()` images through it. Null for a fragment whose style is its own
+    /// box's, and for a generated box's fragments — those carry their images
+    /// in the style itself (Phase 1106), which is how the painter tells the
+    /// two apart. Non-owning on purpose: the named box is an ancestor of the
+    /// fragment's own box in the same tree, and outlives its fragments.
+    const LayoutBox* background_box{nullptr};
     /// Non-transparent backgrounds of enclosing inline ancestors beneath this
     /// fragment's own background, stored innermost-ancestor-first so painting
     /// in reverse composites outermost -> innermost behind `style->background_color`.
@@ -257,7 +266,12 @@ public:
 
     /// Horizontal intrusions at content-relative `y`.
     static void band_at(const std::vector<FloatBand>& bands, float y, float& left, float& right);
-    void layout(float containing_width, float containing_height = 0.0f);
+    // A **negative** containing height means "not known", so a definite zero
+    // (`height: 0` on the containing block) can be told apart from a caller
+    // that did not pass one: a child's `height: 10%` of a real zero is 0,
+    // which is what Chromium 158 and `main` do, and of an unknown height is
+    // `auto`. The default was `0.0f`, which made the two the same.
+    void layout(float containing_width, float containing_height = -1.0f);
     void dump(std::ostream& os, int indent = 0) const;
     void shift_position(float dx, float dy);
 
@@ -302,6 +316,24 @@ public:
 
     static void resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& root, float viewport_w, float viewport_h);
 
+    /// Lays out an atomic inline-level box (a replaced element, an
+    /// `inline-block`) as one item of a line in a formatting context above it:
+    /// its percentages are shares of that context's content width, its edges
+    /// come from its style, and its own `layout()` runs against the same
+    /// width. The caller reads `dimensions.margin_box()`, which is what the
+    /// line advances over (CSS 2.1 §10.3.2, §10.3.9).
+    void layout_as_inline_item(float containing_width, float containing_height = -1.0f) {
+        // A **share of height** is resolved against the containing block's
+        // definite height, the same as any other box: `height: 50%` on a
+        // picture in an `inline-block` of `height: 200px` is 100. This was
+        // `-1.0f` whatever the caller knew, so the share never resolved and
+        // the picture kept its own 20 (40 by 20 where Chromium 158 has 180 by
+        // 90 for that share with `box-sizing: border-box`).
+        resolve_percentages(containing_width, containing_height);
+        apply_style_edges();
+        layout(containing_width, containing_height);
+    }
+
 private:
     /// Turns percentage lengths into pixels against this box's containing
     /// block. The percentage fields are kept, so a relayout at a different
@@ -319,16 +351,24 @@ private:
     void layout_table_row(float containing_width);
     void layout_table_cell(float containing_width);
     /// Lays a floated child out with a shrink-to-fit width.
-    void layout_float(float containing_width);
+    // `containing_height` is the same sentinel `layout()` takes: a negative
+    // value means the containing block has no definite height, so a
+    // percentage height on the float is `auto`. A definite zero from a
+    // `height: 0` containing block is passed through, because that zero is
+    // what makes the float's `height: 10%` resolve to 0.
+    void layout_float(float containing_width, float containing_height = -1.0f);
     /// Largest unbreakable inline content width, used as a table column floor.
     static float min_content_width(const LayoutBox& box, float fallback, bool ignore_width = false);
     /// Unwrapped preferred width, used by fit-content and shrink-to-fit sizing.
-    static float max_content_width(const LayoutBox& box, float fallback);
+    static float max_content_width(const LayoutBox& box, float fallback, float containing = 0.0f);
     void layout_flex(float containing_width);
     void layout_grid(float containing_width);
     void layout_image(float containing_width);
     void layout_inline(float containing_width);
     void layout_text(float containing_width);
+    // Whether this `inline-block` has to be measured before its children are
+    // laid out (a share or a float needs the block's width first).
+    bool needs_measure_before_children() const;
     void layout_inline_formatting_context(float containing_width);
 };
 

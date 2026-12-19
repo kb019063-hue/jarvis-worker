@@ -78,6 +78,9 @@ struct ThreadStackBase {
     std::uintptr_t top{0};    ///< highest address the stack can grow to
     std::size_t limit{0};     ///< size of the usable stack region in bytes
     bool active{false};
+    /// Set when the platform probe has been tried and answered nothing; the
+    /// walkers then keep their fixed depth caps and do not ask again.
+    bool probe_failed{false};
 };
 
 inline ThreadStackBase& thread_stack_base() {
@@ -139,6 +142,10 @@ inline bool init_from_rlimit(std::uintptr_t origin, ThreadStackBase& state) {
 inline bool init_thread_stack_base() {
     ThreadStackBase& state = thread_stack_base();
     if (state.active) return true;
+    // A platform where the probe fails would otherwise re-run the pthread
+    // query on every check, for the same false answer each time.
+    if (state.probe_failed) return false;
+    state.probe_failed = true;
 
     // The frame address: any real stack bound we are handed has to contain it,
     // which is how a bad pthread result gets caught instead of trusted.
@@ -180,10 +187,8 @@ inline bool init_thread_stack_base() {
 /// Lowest stack address the recursive walkers may descend to. Relies on the
 /// stack growing downwards, which holds on every target this engine builds for
 /// (x86-64 and AArch64 under Linux and macOS).
-inline std::uintptr_t stack_floor() {
-    const detail::ThreadStackBase& state = detail::thread_stack_base();
-    if (state.limit == 0) return 0;
-
+/// The floor `state` implies. Pure arithmetic over the thread's stack bounds.
+inline std::uintptr_t stack_floor_for(const detail::ThreadStackBase& state) {
     // Leave kStackReserveBytes untouched at the bottom of the region; cap how
     // much of the rest the walkers may claim on very large thread stacks.
     std::size_t offset;
@@ -199,6 +204,30 @@ inline std::uintptr_t stack_floor() {
     return state.top - (state.limit - offset);
 }
 
+/// The floor, remembered. The bounds it derives from are fixed the moment the
+/// thread's probe answers, so the arithmetic runs once per thread —
+/// `stack_is_exhausted` runs once per expression, and recomputing the same
+/// number every time showed in profiles (row 110: about 2% of the call
+/// benchmark). The snapshots guard the cache should the bounds ever change.
+inline std::uintptr_t stack_floor() {
+    const detail::ThreadStackBase& state = detail::thread_stack_base();
+    if (state.limit == 0) return 0;
+
+    thread_local struct FloorCache {
+        std::uintptr_t value{0};
+        std::uintptr_t top{0};
+        std::size_t limit{0};
+        bool valid{false};
+    } cache;
+    if (!cache.valid || cache.top != state.top || cache.limit != state.limit) {
+        cache.value = stack_floor_for(state);
+        cache.top = state.top;
+        cache.limit = state.limit;
+        cache.valid = true;
+    }
+    return cache.value;
+}
+
 /// True when the calling thread has run out of its recursion budget and the
 /// recursive walkers must stop descending.
 ///
@@ -209,7 +238,17 @@ inline bool stack_is_exhausted() {
     if (!state.active) {
         if (!detail::init_thread_stack_base()) return false;
     }
+    // The frame address is read here rather than through `current_stack_pointer`:
+    // that wrapper is `noinline` so a folded probe does not measure *some
+    // other* frame, but `__builtin_frame_address(0)` inlined into the walker
+    // reads the walker's own frame — exactly the one the next recursion level
+    // is added to — and saves the call per checked level (row 110: the check
+    // runs once per expression).
+#if defined(__GNUC__) || defined(__clang__)
+    return reinterpret_cast<std::uintptr_t>(__builtin_frame_address(0)) <= stack_floor();
+#else
     return detail::current_stack_pointer() <= stack_floor();
+#endif
 }
 
 } // namespace litebird

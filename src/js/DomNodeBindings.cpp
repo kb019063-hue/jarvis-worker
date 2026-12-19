@@ -328,6 +328,34 @@ void after_insertion(Realm& realm, const NodeVector& inserted) {
     }
 }
 
+// Put `node` before `reference` in `parent`, adopting what actually enters
+// `parent`: a fragment's children move and are adopted, while the fragment
+// itself stays in its own document. Returns the nodes that entered `parent`.
+NodeVector adopt_and_insert(Realm& realm, Node& parent, const std::shared_ptr<Node>& node,
+                            const std::shared_ptr<Node>& reference) {
+    const auto to = document_of(realm, parent);
+    auto adopt_one = [&](Node& item) {
+        if (auto from = item.owner_document(); to && from && from != to) {
+            adopt_node(realm, item, to);
+        }
+    };
+    auto place_one = [&](const std::shared_ptr<Node>& item) {
+        if (reference) parent.insert_before(item, reference);
+        else parent.append_child(item);
+    };
+    if (node->is_document_fragment()) {
+        NodeVector inserted = node->take_children();
+        for (const auto& child : inserted) {
+            adopt_one(*child);
+            place_one(child);
+        }
+        return inserted;
+    }
+    adopt_one(*node);
+    place_one(node);
+    return {node};
+}
+
 // The insertion itself, after the checks.
 void insert_node(Realm& realm, Node& parent, const std::shared_ptr<Node>& node, std::shared_ptr<Node> reference) {
     if (node->is_document_type()) {
@@ -356,25 +384,16 @@ void insert_node(Realm& realm, Node& parent, const std::shared_ptr<Node>& node, 
         reference = index < parent.children().size() ? parent.children()[index] : nullptr;
     }
     const std::size_t children_before = parent.children().size();
-    // A node from another document belongs to this one from now on.
-    if (auto to = document_of(realm, parent)) {
-        auto from = node->owner_document();
-        if (from && from != to) adopt_node(realm, *node, to);
-    }
     NodeVector inserted;
     if (node->is_document_fragment()) {
         // The children of a fragment arrive as one change: one record.
-        inserted = node->children();
-        if (inserted.empty()) return;
+        if (node->children().empty()) return;
         auto previous = reference ? reference->previous_sibling() : parent.last_child();
         ChildListBatch batch(realm, parent);
-        if (reference) parent.insert_before(node, reference);
-        else parent.append_child(node);
+        inserted = adopt_and_insert(realm, parent, node, reference);
         batch.commit(inserted, {}, previous, reference);
     } else {
-        inserted.push_back(node);
-        if (reference) parent.insert_before(node, reference);
-        else parent.append_child(node);
+        inserted = adopt_and_insert(realm, parent, node, reference);
     }
     if (before_doctype && parent.children().size() > children_before) {
         static_cast<Document&>(parent).move_doctype_after(parent.children().size() - children_before);
@@ -448,6 +467,17 @@ void set_text_content(Node& node, const std::string& text) {
     Realm& realm = realm_for_node(node);
     NodeVector nodes;
     if (!text.empty()) nodes.push_back(text_node_for(realm, node, text));
+    // Replacing a <style>'s textContent with the same characters keeps its
+    // sheet in Chromium. Still perform the child replacement and notifications;
+    // suppress only the intermediate empty/filled sheet invalidations.
+    Element* style = node.is_element() ? &static_cast<Element&>(node) : nullptr;
+    const bool unchanged_style = style && style->tag_name() == "style" && node.text_content() == text;
+    struct SheetMutationGuard {
+        Element* element;
+        bool previous;
+        ~SheetMutationGuard() { if (element) element->suppress_sheet_children(previous); }
+    } guard{unchanged_style ? style : nullptr, unchanged_style && style->sheet_children_suppressed()};
+    if (guard.element) guard.element->suppress_sheet_children(true);
     replace_all_children(realm, node, nodes);
 }
 
@@ -462,7 +492,7 @@ void replace_all_children(Realm& realm, Node& parent, const NodeVector& nodes) {
     {
         ChildListBatch batch(realm, parent);
         parent.take_children();
-        for (const auto& node : nodes) parent.append_child(node);
+        for (const auto& node : nodes) adopt_and_insert(realm, parent, node, nullptr);
         batch.commit(added, removed, nullptr, nullptr);
     }
     after_insertion(realm, added);
@@ -572,9 +602,7 @@ std::shared_ptr<Node> nodes_from_arguments(Realm& realm, Node& context, Args arg
     auto fragment = std::make_shared<Node>(NodeType::DocumentFragment);
     if (auto document = document_of(realm, context)) fragment->set_owner_document(document);
     for (const auto& node : nodes) {
-        // The same checks an insertion into the fragment would make.
-        ensure_pre_insert_validity(realm, *fragment, *node, nullptr);
-        fragment->append_child(node);
+        pre_insert(realm, *fragment, node, nullptr);
     }
     return fragment;
 }
@@ -595,6 +623,7 @@ std::shared_ptr<Node> clone_node(Realm& realm, const Node& node, bool deep, cons
                 element->set_prefix(from.prefix());
                 element->set_other_namespace_uri(from.other_namespace_uri());
                 element->m_attributes = from.m_attributes;
+                element->init_media_attributes();
                 if (const FormControlState* state = from.form_state()) {
                     // What a control holds is cloned with it.
                     FormControlState& made = element->ensure_form_state();
@@ -736,16 +765,16 @@ void define_child_node(Iface& I, bool (*accepts)(const Node&)) {
         if (script_parent(self) == parent) {
             // Still in place: one replacement.
             ensure_pre_insert_validity(r, *parent, *node, viable.get());
-            NodeVector added;
-            if (node->is_document_fragment()) added = node->children();
-            else added.push_back(node);
             auto previous = script_sibling(self, -1);
-            {
+            NodeVector added;
+            if (node.get() != &self) {
                 ChildListBatch batch(r, *parent);
-                if (viable) parent->insert_before(node, viable);
-                else parent->append_child(node);
-                if (self.parent() == parent && !in_list(added, &self)) parent->remove_child(keep);
+                if (node->parent()) remove_node(r, *node);
+                if (self.parent() == parent) parent->remove_child(keep);
+                added = adopt_and_insert(r, *parent, node, viable);
                 batch.commit(added, {keep}, previous, viable);
+            } else {
+                added.push_back(node);
             }
             after_insertion(r, added);
         } else {
@@ -820,11 +849,18 @@ void define_parent_node(Iface& I, bool (*accepts)(const Node&)) {
         return undefined();
     });
     I.node_method(accepts, "querySelector", 1, [](Realm& r, Node& self, Args args) {
-        require_args(args, 1, "querySelector");
+        // The sentence names the interface the receiver actually is
+        // (`on 'Document'`, `on 'Element'`, `on 'DocumentFragment'` — a
+        // shadow root answers the fragment's, Chromium 158, #1178).
+        const char* iface = self.is_document() ? "Document"
+                            : self.is_document_fragment() ? "DocumentFragment" : "Element";
+        require_args(args, 1, (std::string(iface) + ".querySelector").c_str());
         return wrap(r, query_first(r, self, to_str(args[0])));
     });
     I.node_method(accepts, "querySelectorAll", 1, [](Realm& r, Node& self, Args args) {
-        require_args(args, 1, "querySelectorAll");
+        const char* iface = self.is_document() ? "Document"
+                            : self.is_document_fragment() ? "DocumentFragment" : "Element";
+        require_args(args, 1, (std::string(iface) + ".querySelectorAll").c_str());
         return make_static_list(r, query_all(r, self, to_str(args[0])));
     });
 }
@@ -1011,14 +1047,14 @@ void setup_node(Iface& I) {
         if (reference == keep_node) reference = node.next_sibling();
         auto previous = child.previous_sibling();
         NodeVector added;
-        if (node.is_document_fragment()) added = node.children();
-        else added.push_back(keep_node);
         if (&node != &child) {
             ChildListBatch batch(r, self);
+            if (keep_node->parent()) remove_node(r, *keep_node);
             self.remove_child(keep_child);
-            if (reference) self.insert_before(keep_node, reference);
-            else self.append_child(keep_node);
+            added = adopt_and_insert(r, self, keep_node, reference);
             batch.commit(added, {keep_child}, previous, reference);
+        } else {
+            added.push_back(keep_node);
         }
         after_insertion(r, added);
         return args[1];

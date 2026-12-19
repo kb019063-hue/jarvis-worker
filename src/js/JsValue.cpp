@@ -243,6 +243,10 @@ PropertyMap::Entry& PropertyMap::entry(const std::string& key) {
     }
     m_entries.emplace_back();
     m_entries.back().first = key;
+    // An entry is not a cell: the object that owns this map is one, and its
+    // map can be thousands of bytes. Phase 1158 accounts it to the agent's
+    // byte budget, as an array's places are accounted (`account_spill`).
+    heap_account_spill(sizeof(Entry) + key.size());
     auto back = std::prev(m_entries.end());
     if (m_entries.size() > kIndexThreshold && !m_index_built) build_index();
     else if (m_index_built) m_index.emplace(back->first, back);
@@ -2560,7 +2564,7 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         } else if (name == "lineWidth") {
             canvas_context()->line_width = static_cast<float>(val.to_number());
         } else if (name == "globalCompositeOperation") {
-            canvas_context()->global_composite_operation = val.to_string();
+            canvas_context()->set_global_composite_operation(val.to_string());
         }
     }
 

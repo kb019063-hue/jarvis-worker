@@ -16,12 +16,13 @@
 // `question => outcome | before -> after`, so a method that changes the event
 // and then throws is a line whose two halves differ.
 //
-// Two sentences are this engine's and not the browser's, both older than this
-// phase and unchanged by it: `require_args` says
+// Two sentences were this engine's and not the browser's, both older than
+// this phase and unchanged by it: `require_args` said
 // `Failed to execute 'MessageEvent.initMessageEvent': 1 argument required…`
 // where Chromium says `Failed to execute 'initMessageEvent' on 'MessageEvent':
 // …` (`DomBindings.cpp` writes that sentence for every method in the file), so
 // the lines that ask about a missing argument print the error's name only.
+// Phase 1178 made the sentence the browser's (its suite holds it).
 TEST(an_init_event_converts_every_argument_before_it_sets_one) {
     using namespace litebird;
 

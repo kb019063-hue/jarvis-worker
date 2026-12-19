@@ -749,16 +749,6 @@ was when the last watch ended.
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
-| ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase.md)) | | | |
-| | | | |
-| ~~**`Date.prototype.toJSON` is generic since Phase 489**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-prototype-tojson-is-generic-since-phase-489.md)) | | | |
-| | | | |
-| ~~**Date component conversions are left to right since Phase 493**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-component-conversions-are-left-to-right-since-phase-493.md)) | | | |
-| | | | |
-| ~~**Invalid Date setters convert arguments before NaN handling since Phase 506**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/invalid-date-setters-convert-arguments-before-nan-handling.md)) | | | |
-| | | | |
-| ~~**Noncallable Symbol.toPrimitive hooks throw since Phase 519**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/noncallable-symbol-toprimitive-hooks-throw-since-phase-519.md)) | | | |
-| | | | |
 | **Object-produced Symbol property keys have broad regression coverage in Phase 538** ([task](docs/tasks/object-produced-symbol-property-keys-have-broad-regression.md)) | | | |
 | | | | |
 | **Symbol wrappers lacked Symbol.prototype[Symbol.toPrimitive] until Phase 570** ([task](docs/tasks/symbol-wrappers-lacked-symbol-prototype-symbol-toprimitive.md)) | | | |
@@ -777,8 +767,6 @@ was when the last watch ended.
 | **Annex B's legacy `RegExp` statics and `compile` since Phase 1077** ([task](docs/tasks/1077-the-legacy-regexp-statics-and-compile.md)) | | | |
 | | | | |
 | ~~**Date numeric timezone offsets are range-checked since Phase 569**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
-| | | | |
-| ~~**Date end-of-day checks every fractional digit since Phase 574**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-end-of-day-checks-every-fractional-digit-since-phase.md)) | | | |
 | | | | |
 | **Legacy Date time fields are bounded since Phase 584** ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
 | | | | |

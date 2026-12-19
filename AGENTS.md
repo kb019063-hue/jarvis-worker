@@ -678,7 +678,7 @@ was when the last watch ended.
 | | | | |
 | **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |
-| **A Range, named by two boundary points, by three implementations** ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
+| ~~**A Range, named by two boundary points, by three implementations**~~ **Done in Phase 1223** ([phase](docs/phases/1223-range-attr-boundaries-were-already-fixed.md), [finding](docs/findings/1223-the-completed-range-task-still-looked-open.md)) ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
 | | | | |
 | **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |

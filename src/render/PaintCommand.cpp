@@ -1074,8 +1074,17 @@ if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left
         cmd.edge_colors = box->border_paint_override.colors;
         cmd.styles = box->border_paint_override.styles;
     }
+    // A collapsed table's edges paint as bands in the table's chrome; the
+    // box keeps its resolved command (tests/test_suite.cpp's table
+    // completeness reads its edge colors) but with every style None, so it
+    // draws no pixels over the straddled band rectangles.
+    if (box->collapsed_border_owned) {
+        cmd.styles = EdgeStyles(BorderStyle::None, BorderStyle::None,
+                                BorderStyle::None, BorderStyle::None);
+    }
     list.add(cmd);
 }
+
 
 // A closed native select paints its disclosure chevron as part of the control,
 // not as page text. Keep it in the display list so a modal backdrop and paint
@@ -1137,6 +1146,7 @@ struct TopLayer {
 };
 
 void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top);
+void emit_collapsed_bands(const std::shared_ptr<LayoutBox>& box, DisplayList& list);
 void paint_phases(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top);
 
 namespace {
@@ -1862,6 +1872,10 @@ void paint_block_backgrounds(const std::shared_ptr<LayoutBox>& box, DisplayList&
                 break;
         }
     }
+    // A collapsed table's resolved border bands are its borders: CSS paints
+    // every background before every border, so they go up once this subtree's
+    // backgrounds are all down — before step 7 paints any content over them.
+    emit_collapsed_bands(box, list);
 }
 
 // Step 5: the floats of this stacking context, in document order, each painted
@@ -1952,6 +1966,34 @@ void paint_phases(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopL
     paint_floats(box, list, top);                            // step 5
     paint_inline_contents(box, list, top);                   // step 7
     paint_stacking_contexts(box, list, /*negative=*/false, top);   // steps 8 and 9
+}
+
+// Collapsed-table container bands (Phase 1210): the resolved row, row-group,
+// column, column-group and table edges as explicit rectangles, already in
+// paint order (lowest origin first). CSS paints a box's background before its
+// borders and a table's collapsed borders after every background they can
+// cover, so `paint_atom` emits these after the children — inside the box's
+// transform, outside its content clip, which wraps contents, not chrome
+// (CSS 2.1 11.1.1).
+void emit_collapsed_bands(const std::shared_ptr<LayoutBox>& box,
+                          DisplayList& list) {
+    const auto bands = LayoutBox::collapsed_bands_of(box.get());
+    if (!bands || bands->empty()) return;
+    for (const auto& band : *bands) {
+        DrawBorderCommand band_cmd;
+        band_cmd.rect = band.rect;
+        band_cmd.color = band.color;
+        if (band.vertical) {
+            band_cmd.width = EdgeSizes(0.0f, 0.0f, 0.0f, band.width);
+            band_cmd.styles = EdgeStyles(BorderStyle::None, BorderStyle::None,
+                                         BorderStyle::None, band.style);
+        } else {
+            band_cmd.width = EdgeSizes(band.width, 0.0f, 0.0f, 0.0f);
+            band_cmd.styles = EdgeStyles(band.style, BorderStyle::None,
+                                         BorderStyle::None, BorderStyle::None);
+        }
+        list.add(band_cmd);
+    }
 }
 
 // One box painted as a unit: its own chrome and ink, then its children in

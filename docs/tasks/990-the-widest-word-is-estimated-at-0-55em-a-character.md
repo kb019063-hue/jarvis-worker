@@ -13,14 +13,17 @@ boundaries and spacing need work.
 **Phase 1216** ([phase](../phases/1216-break-all-and-anywhere-break-a-word-inside-itself.md),
 [finding](../findings/1216-the-breaker-had-no-opportunity-inside-a-word.md))
 mends the line breaker's half of `break-all` and `anywhere`: a text item under
-either value becomes one item per code point, so the breaker — which breaks
-between items and nothing else — now has the opportunity the standard gives
-it. A 50px block holding `abcdefghij` is two lines under both, as Chromium 158
+`word-break: break-all` becomes one item per code point before the breaker, and
+one under `overflow-wrap: anywhere` is split only as the emergency CSS Text 4
+§5.5 makes it — where the word is first on a line and still does not fit, so a
+word that fits, or that fits after a break at the space before it, is never cut.
+A 50px block holding `abcdefghij` is two lines under both, as Chromium 158
 paints it; a no-break character still glues under `break-all` and does not
 under `anywhere`, and `nowrap` still has no opportunity. An independent
-216-case page loses nothing and mends 37 lines (finding 1216).
+216-case page loses nothing and mends 35 lines (finding 1216).
 
-What that leaves here: `overflow-wrap: break-word` still does not break,
+What that leaves here: `overflow-wrap: break-word` still does not break
+(it is the same emergency as `anywhere` once the value is kept),
 because the computed style keeps neither `normal` nor `break-word`; a hyphen
 and a CJK ideograph are still not opportunities for the breaker, though
 `longest_word_width` reads both; and the row's own zero-width float is still
@@ -31,8 +34,8 @@ fits and nothing breaks.
 ## Files
 
 `src/layout/FloatTableLayout.cpp` (`char_width`, `longest_word_width`,
-`min_content_width`), `src/layout/LayoutBox.cpp` (the inline formatting
-context's break opportunities, Phase 1216), `tests/suites/`
+`min_content_width`), `src/layout/LayoutBox.cpp` (`split_text_at_code_points` and the
+line breaker's opportunities, Phase 1216), `tests/suites/`
 
 ## Described in
 

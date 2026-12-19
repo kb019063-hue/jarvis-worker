@@ -1,9 +1,9 @@
-// Phase 1216, finding 1216: `word-break: break-all` and
-// `overflow-wrap: anywhere` give every typographic character unit a soft wrap
-// opportunity, so a word longer than its line breaks between its characters
-// instead of overflowing the box. An item was a word and the breaker broke
-// only between items, so neither value covered anything, and the two were
-// dead ends in the cascade.
+// Phase 1216, finding 1216: `word-break: break-all` gives every typographic
+// character unit a soft wrap opportunity, and `overflow-wrap: anywhere` gives
+// the same opportunities as an emergency -- used only where the line has none
+// that will do, so a break at a space always comes first. An item was a word
+// and the breaker broke only between items, so neither value covered anything,
+// and the two were dead ends in the cascade.
 //
 // The ten numbers below are Chromium 158's answers for this page, read through
 // `tools/watch/chrome.sh` line for line (the engine's line height for a 16px
@@ -86,4 +86,23 @@ TEST(break_all_and_anywhere_break_a_word_inside_itself) {
     // Two words and a space in 50px: five characters, five more, then `klm` on
     // a third line -- the opportunity after the space decides the second end.
     assert(height_of("words") == 57.0f);
+
+    // The emergency is an emergency. `overflow-wrap: anywhere` breaks inside a
+    // word only when the line has no other opportunity that will do, so the
+    // same page with words and spaces wraps at the spaces (and not one
+    // character further), and a word that would fit on a line of its own is
+    // moved to one whole. Chromium 158 on this block: 60, 40, 60, 40, 40.
+    const auto emergency = boxes_of(
+        "<!doctype html><style>html,body{margin:0}div{font:16px/20px monospace}</style>"
+        "<div id=p1 style=\"width:75px; overflow-wrap:anywhere\">aaaa bbbb cccc</div>"
+        "<div id=p2 style=\"width:80px; overflow-wrap:anywhere\">hello <span id=w2>world</span></div>"
+        "<div id=p4 style=\"width:80px; overflow-wrap:anywhere\">hi <span id=w4>abcdefghijkl</span></div>"
+        "<div id=p7 style=\"width:60px; overflow-wrap:anywhere\">abcdefghijkl</div>"
+        "<div id=p8 style=\"width:80px; overflow-wrap:anywhere\">hello world</div>");
+    auto emergency_height = [&](const char* id) { return emergency.at(id).second; };
+    assert(emergency_height("p1") == 60.0f);   // three words, no break inside one
+    assert(emergency_height("p2") == 40.0f);   // `world` moves whole
+    assert(emergency_height("p4") == 60.0f);   // the word starts its own line
+    assert(emergency_height("p7") == 40.0f);   // six characters and six
+    assert(emergency_height("p8") == 40.0f);   // the space is the opportunity
 }

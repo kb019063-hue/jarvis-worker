@@ -7,10 +7,12 @@ Row `docs/tasks/990-the-widest-word-is-estimated-at-0-55em-a-character.md`
 
 CSS Text 3 §5.5 gives `word-break: break-all` a soft wrap opportunity between
 every typographic character unit, and CSS Text 4 §5.5 gives
-`overflow-wrap: anywhere` the same. The engine's inline formatting context had
-one item per word and broke a line only *between* items, so neither value could
-ever produce a break: a 50px block holding `abcdefghij` was one line in every
-case, overflowing its box by 46px, where Chromium 158 makes two lines of five.
+`overflow-wrap: anywhere` the same opportunity as an **emergency**: it is used
+only where the line has none that will do, so a break at a space always comes
+first. The engine's inline formatting context had one item per word and broke a
+line only *between* items, so neither value could ever produce a break: a 50px
+block holding `abcdefghij` was one line in every case, overflowing its box by
+46px, where Chromium 158 makes two lines of five.
 
 Both values were already in the cascade (`ComputedStyle::word_break_all`,
 `overflow_wrap_anywhere`), and the min-content width already read them
@@ -19,23 +21,24 @@ while every line a page painted did not. Nothing implemented the breaking.
 
 ## What changed (`src/layout/LayoutBox.cpp`)
 
-Step 2a-bis of `layout_inline_formatting_context`, between the measurement pass
-and the line breaking: a text item whose style carries `word-break: break-all`
-or `overflow-wrap: anywhere`, in a wrapping white-space, becomes one item per
-code point, each measured with the item's own font and shaping options. The
-breaker then does what it already did — it breaks between items — and the
-opportunities are there.
+A text item under either value becomes one item per code point, measured with
+the item's own font and shaping options, so the breaker — which breaks between
+items and nothing else — has the opportunities CSS Text gives it. Where that
+splitting happens is what tells the two values apart:
 
-- A UTF-8 code point is the unit, so a two-byte `é` or a four-byte emoji is
-  never cut in half: the boundary is read from the lead byte's length.
-- A no-break character — U+00A0, U+202F, U+2060, U+FEFF — glues its neighbours
-  to itself, so `word-break: break-all` finds no opportunity in
-  `a&nbsp;b&nbsp;c` and the browser's one line is kept. `overflow-wrap:
-  anywhere` allows a break at every typographic character unit, glue included,
-  and Chromium 158 makes three lines of the same text, so the glue rule is
-  applied only where the value is not `anywhere`.
-- `white-space: nowrap` and `pre` still have no soft wrap opportunity, and the
-  two values create none.
+- **`word-break: break-all`**, eagerly, in step 2a-bis before the breaker: the
+  opportunities are on every line and the greedy breaker takes them.
+- **`overflow-wrap: anywhere`**, as an emergency, inside the breaker: the word
+  stays one item through the ordinary pass, so a word that fits is never split
+  and one that would fit after a break at the space before it is moved whole to
+  the next line; it is split at its characters only where it is the first thing
+  on a line and still does not fit.
+
+Both share one splitter, so a UTF-8 code point is the unit — a two-byte `é` or
+a four-byte emoji is never cut in half — and a no-break character (U+00A0,
+U+202F, U+2060, U+FEFF) glues its neighbours to itself under `break-all`, while
+the emergency break of `anywhere` may land on one. `white-space: nowrap` and
+`pre` still have no soft wrap opportunity, and the two values create none.
 
 The widths are the room each code point takes, so a character measured alone is
 not exactly its share of a shaped word — kerning and ligatures across the
@@ -49,6 +52,18 @@ Each distinct fragment is measured once for its item — a long random string
 repeats a few dozen of them — and the rest is the items themselves. No suite's
 time moved by a second, and the page the row is about is 100 characters.
 
+## The first head was wrong, and the send-back named it
+
+The first head split both values eagerly, in step 2a-bis. Virel's trial at
+`50c11dc` showed what that costs — `overflow-wrap: anywhere` then broke
+mid-word exactly like `break-all`, with `LOST 2` on a page of multi-word text:
+`aaaa bbbb cccc` in 75px came out 40px high against Chromium's 60 (`aaaa bb` on
+the first line), and `hello <span>world</span>` in 80px put `wo` beside
+`hello`. Eager opportunities are not what §5.5 of CSS Text 4 gives `anywhere`:
+they are the emergency. The mending head splits `anywhere` only where it is an
+emergency, and the five cases of that page are now Chromium's line for line:
+`60, 40, 60, 40, 40`, with the two spans where the browser puts them.
+
 ## What it mends
 
 An independent page of **216 cases** — four widths (20, 50, 120, 300px), six
@@ -58,30 +73,32 @@ styles (`normal`, `word-break: break-all`, `overflow-wrap: anywhere`,
 with spaces, hyphens, accents, CJK, an emoji, a tab, no-break spaces, thirty
 `a`s) — each read as the box's width and height, run here by
 `build/litebird --run-script` and in **Chromium 158** by
-`tools/watch/chrome.sh`, with `main` `8e5b25a` built beside this head:
+`tools/watch/chrome.sh`, with `main` `d00f973` built beside this head:
 
 | | cases |
 | :--- | ---: |
-| `main` right, this head right | 159 |
-| `main` wrong, this head right (**mended**) | **37** |
+| `main` right, this head right | 160 |
+| `main` wrong, this head right (**mended**) | **35** |
 | `main` right, this head wrong (**LOST**) | **0** |
-| wrong on both | 20 |
+| wrong on both | 21 |
 
-The 20 that are still wrong are all wrong on `main` too, and are named in
+The 21 that are still wrong are all wrong on `main` too, and are named in
 "What is still open" below. The ten-line page the suite holds is Chromium's
 line for line: `breakall 50 38`, `anywhere 50 38`, `normal 50 19`,
 `spaces 50 38`, `narrow 120 19`, `glue 20 19`, `glueany 20 57`,
-`accent 50 38`, `nowrap 50 19`, `words 50 57`.
+`accent 50 38`, `nowrap 50 19`, `words 50 57`; the five case emergency page is
+`60, 40, 60, 40, 40`.
 
 ## What is still open
 
-- **`overflow-wrap: break-word`** (13 of the 20) does not break: the computed
+- **`overflow-wrap: break-word`** (13 of the 21) does not break: the computed
   style keeps neither `normal` nor `break-word` — both are
   `overflow_wrap_anywhere == false` — so the breaker cannot tell a word that
   may break when it does not fit from one that may not break at all. Mending it
   needs the value kept in `ComputedStyle` and in the style cache key, in
-  `src/css/StyleResolver.cpp`.
-- **A hyphen and a CJK ideograph** (6) are not opportunities for the breaker
+  `src/css/StyleResolver.cpp`. It is the same emergency as `anywhere` once it
+  is there, minus the min-content effect.
+- **A hyphen and a CJK ideograph** (8) are not opportunities for the breaker
   yet, which is the other half of row 129; `longest_word_width` already reads
   both for the min-content width.
 - **A zero-width block** lays its lines out in an 800px fallback
@@ -93,14 +110,15 @@ line for line: `breakall 50 38`, `anywhere 50 38`, `normal 50 19`,
 
 ## Files
 
-`src/layout/LayoutBox.cpp` (`layout_inline_formatting_context`, step 2a-bis),
+`src/layout/LayoutBox.cpp` (`split_text_at_code_points`; step 2a-bis and the
+emergency branch of `break_lines` in `layout_inline_formatting_context`),
 `tests/suites/1216-break-all-and-anywhere-break-a-word-inside-itself.cpp`,
 `docs/tasks/990-the-widest-word-is-estimated-at-0-55em-a-character.md`
 
 ## Gates
 
 ```text
-make test              all 1,090 engine suites passed; cross-origin suite 114 checks, 0 failures
+make test              all 1,099 engine suites passed; cross-origin suite 114 checks, 0 failures
 make suite (this one)  passed
 make -j2 asan-suite    passed (ASan + UBSan), this suite alone
 make js-conformance    1,154/1,158, 0 crashes, 0 timeouts

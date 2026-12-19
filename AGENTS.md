@@ -820,7 +820,7 @@ was when the last watch ended.
 | | | | |
 | **A removed frame's HTML canvas still records paths** ([task](docs/tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md)) | | | |
 | | | | |
-| **A block canvas is placed beside its predecessor** ([task](docs/tasks/1117-a-block-canvas-is-placed-beside-its-predecessor.md)) | | | |
+| ~~**A block canvas is placed beside its predecessor**~~ **Done in Phase 1006; verified in 1233** ([task](docs/tasks/1117-a-block-canvas-is-placed-beside-its-predecessor.md)) ([phase](docs/phases/1233-block-canvas-already-stacks.md), [finding](docs/findings/1233-block-canvas-was-already-blockified.md)) | | | |
 | | | | |
 | ~~**An `init…Event` that throws has already changed the event: `initMessageEvent` sets six fields before it converts `ports`, so a page that catches the browser's `TypeError` keeps a different event; the same order is unchecked in `initUIEvent` and `initMouseEvent`, which also take no arguments at all**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/1061-an-init-event-converts-its-arguments-before-it-touches-the-event.md)) | | | |
 | | | | |

@@ -20,9 +20,12 @@
 // 3), which paints above a later in-flow block as any transformed box does
 // (Phase 135).
 //
-// Still open, and not asserted here: an inline generated box is a run of text
-// in its host's line, which the painter does not transform, so one that has a
-// transform paints no picture; and the engine takes no notice of
+// An inline generated box is a run of text in its host's line, and a box that
+// is not atomic inline-level is not transformable (CSS Transforms 1 section
+// 3): a transform on it moves nothing, and the run's picture is painted where
+// the run stands, as a real inline element's is. The last cell asserts it.
+//
+// Still open, and not asserted here: the engine takes no notice of
 // `transform-origin`, for a generated box as for an element.
 TEST(a_generated_box_that_has_a_transform_is_painted_where_the_transform_puts_it) {
     using namespace litebird;
@@ -246,19 +249,25 @@ TEST(a_generated_box_that_has_a_transform_is_painted_where_the_transform_puts_it
         assert(bmp.get_pixel(12, 20) == blue);
     }
 
-    // An inline generated box is a run of text in its host's line, which the
-    // painter does not transform: it paints no picture, and nothing where the
-    // transform would put it.
+    // An inline generated box is a run of text in its host's line, and a box
+    // that is not atomic inline-level is not transformable (CSS Transforms 1
+    // section 3): the transform moves nothing, the run's picture is painted
+    // over its content area where the run stands, and nothing is painted where
+    // the transform would put a box of its own.
     {
         const BitmapRenderer bmp = render(
             host + inline_text +
                 ".h::before{content:\"ab\";display:inline;background:url(" + uri +
                 ");transform:translate(10px,8px)}",
             "<div class=h></div>");
-        const auto [ascent, descent] = FontRenderer::instance().em_ascent_descent(16.0f, 400, "monospace", false, 5);
+        FontRenderer& fonts = FontRenderer::instance();
+        const auto [ascent, descent] = fonts.em_ascent_descent(16.0f, 400, "monospace", false, 5);
         const int content = static_cast<int>(std::lround(ascent)) + static_cast<int>(std::lround(descent));
+        const int word = static_cast<int>(std::lround(fonts.measure_text("ab", 16.0f, 400, "monospace", false, true)));
         const int top = static_cast<int>(std::floor((20 - content) / 2.0f));
-        assert(all_equal(bmp, 0, top, 40, content, page));
-        assert(all_equal(bmp, 10, top + 8, 40, content, page));
+        assert(tiled(bmp, 0, top, word, content, 0, top));
+        assert(bmp.get_pixel(word, top) == page);
+        assert(bmp.get_pixel(0, top + content) == page);
+        assert(all_equal(bmp, word + 1, top + 8, 40, content, page));
     }
 }

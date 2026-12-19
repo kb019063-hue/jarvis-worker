@@ -24,28 +24,17 @@ std::shared_ptr<AnimatedImage> box_animation(const LayoutBox& box) {
     return node->as_element()->image_animation();
 }
 
-/// Whether a generated box has a transform of its own that moves it. A pseudo-element's cascade
-/// parses its declared `transform` into `transform_matrix` as an element's does (Phase 1224),
-/// so a box of its own -- block, atomic inline, a flex or grid item, a float, an absolutely
-/// positioned box -- is painted where the transform puts it, picture, colour, border and text.
-/// An inline generated box is a run of text in its host's line, which the painter does not
-/// transform: a run that has one paints no picture, as it painted none before Phase 1106, for
-/// the picture would stand where the box does not
-/// (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md). `none`, the
-/// CSS-wide keywords and a list that moves nothing are no transform; a host's transform is not
-/// the box's own, and is applied by the host's `paint_atom` as for any child.
-bool generated_box_declares_transform(const ComputedStyle& s) {
-    return s.has_transform && !s.transform_matrix.is_identity();
-}
-
 /// The `url()` background images the box paints. An element's are the decoded
 /// pixels it had loaded at layout time (Phase 662), in its Rare slot, one entry
 /// per style layer in the style's order (Phase 808), read through the box's node
 /// so the box carries none of it. A generated box has no node: its own images
 /// are carried by its style (Phase 1106), which is how the painter tells a
-/// generated box's picture from the element's.
+/// generated box's picture from the element's. A generated box that has a
+/// transform paints them like any other box: its cascade parses the declared
+/// `transform` into `transform_matrix` as an element's does (Phase 1224), and
+/// the box is painted where the transform puts it
+/// (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
 const std::vector<std::shared_ptr<ImageData>>& box_background_images(const LayoutBox& box) {
-    static const std::vector<std::shared_ptr<ImageData>> kNone;
     const Node* node = box.node.get();
     if (node && node->is_element()) return node->as_element()->background_images();
     return generated_background_images(box.style);
@@ -464,7 +453,8 @@ enum class PaintRole { Block, AtomicBlock, Float, OutOfFlow, Inline };
 PaintRole paint_role(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
     // An inline generated box is a run of text in its host's line: it has no box of its own to
-    // paint, and the painter does not transform a run (Phase 1224). A transform on it is no
+    // paint, and a box that is not atomic inline-level is not transformable (CSS Transforms 1
+    // §3), so a transform on the run moves nothing (Phase 1224). A transform on it is no
     // reason to paint it as a stacking context, which would paint the run's background over
     // the host's whole box -- a text box of an inline formatting context carries its host's
     // size -- and its text a second time.
@@ -1383,7 +1373,12 @@ if (!box->line_boxes.empty()) {
         std::vector<std::pair<const LayoutBox*, Rect>> generated_runs;
         for (const auto& frag : line.fragments) {
             if (!frag.box || frag.box->node || !frag.style->has_background_image) continue;
-            if (generated_box_declares_transform(*frag.style)) continue;
+            // A `transform` on an inline generated box changes nothing here: a box that is
+            // not atomic inline-level is not transformable (CSS Transforms 1 §3), so the
+            // browser paints the run's picture where the run stands, as it paints a real
+            // inline element's. Phase 1106 left such a run out, because the box was not
+            // moved by its transform then and the picture would have stood where the box
+            // did not; Phase 1224 moves every box that is transformable.
             // A layer at all, not only a picture: a generated box whose
             // `background` is a gradient alone paints nothing of its own
             // otherwise, and the browser paints its content area with it.

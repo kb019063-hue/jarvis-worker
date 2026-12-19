@@ -2935,7 +2935,19 @@ Declaration CssParser::parse_declaration() {
 
     int paren_depth = 0;
     int bracket_depth = 0;
+    int url_depth = 0;
     char quote = '\0';
+    // Whether the text so far ends in the function name `url`, an ident of its
+    // own: `url(`'s text is one token, and a comment inside it is part of that
+    // text rather than whitespace the value reads (`url(a/*q*/b)` is a url
+    // token whose text is `a/*q*/b`, and Chromium 158 keeps the declaration).
+    const auto ends_with_url = [&] {
+        const std::size_t size = decl.value.size();
+        if (size < 3) return false;
+        const std::string tail = ascii_lower(decl.value.substr(size - 3));
+        if (tail != "url") return false;
+        return size == 3 || !css_is_ident_char(decl.value[size - 4]);
+    };
     while (m_cursor < m_css.size()) {
         char c = peek();
         if (quote) {
@@ -2953,14 +2965,32 @@ Declaration CssParser::parse_declaration() {
             continue;
         }
         if (c == '/' && peek(1) == '*') {
+            const bool in_url = url_depth > 0;
+            if (in_url) decl.value += "/*";
             advance(); advance();
-            while (m_cursor < m_css.size() && !(peek() == '*' && peek(1) == '/')) advance();
-            if (m_cursor < m_css.size()) { advance(); advance(); }
-            if (!decl.value.empty() && !css_is_space(decl.value.back())) decl.value += ' ';
+            while (m_cursor < m_css.size() && !(peek() == '*' && peek(1) == '/')) {
+                if (in_url) decl.value += advance();
+                else advance();
+            }
+            if (m_cursor < m_css.size()) {
+                if (in_url) decl.value += "*/";
+                advance(); advance();
+            }
+            if (!in_url && !decl.value.empty() && !css_is_space(decl.value.back())) decl.value += ' ';
             continue;
         }
-        if (c == '(') { ++paren_depth; decl.value += advance(); continue; }
-        if (c == ')' && paren_depth > 0) { --paren_depth; decl.value += advance(); continue; }
+        if (c == '(') {
+            ++paren_depth;
+            if (ends_with_url()) ++url_depth;
+            decl.value += advance();
+            continue;
+        }
+        if (c == ')' && paren_depth > 0) {
+            --paren_depth;
+            if (url_depth > 0) --url_depth;
+            decl.value += advance();
+            continue;
+        }
         if (c == '[') { ++bracket_depth; decl.value += advance(); continue; }
         if (c == ']' && bracket_depth > 0) { --bracket_depth; decl.value += advance(); continue; }
         if (paren_depth == 0 && bracket_depth == 0 && (c == ';' || c == '}')) break;

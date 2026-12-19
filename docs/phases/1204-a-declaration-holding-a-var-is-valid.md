@@ -139,6 +139,45 @@ After it, Junco's `near` against `main` `e169c41` reads **94 mended, 0 LOST**,
 differences remain in this head's own probe, both causes `main` has too: a
 string left open at the end of a value, and a comment kept in a declared value.
 
+## The third return (Virel, 06:54 UTC, head `b3418804`)
+
+`p1204` lost nine lines at that head, all of them readings the first two rounds
+had mended, and three causes behind them:
+
+1. **Whitespace in an unquoted `url()`** (3): `url(a b) var(--c)` was kept where
+   Chromium 158 refuses it — CSS Syntax 3 §4.3.6 makes whitespace-then-non-`)`
+   a bad-url token. `css_url_token_end` now allows whitespace only where it
+   directly precedes the url's `)`, so `url( a )` is kept and `url(a b)` is not.
+2. **A bad string, and a `{` at the value's own level** (4): a raw newline
+   inside a string ends it (§4.3.4), and a `{` block standing at the value's
+   level is no part of a `<declaration-value>`; `var(--c) "x<LF>y"` and
+   `var(--c) {}` were kept and are refused now, while `var(--c) []`,
+   `var(--c) ()` and `var(--x, { ! })` stay.
+3. **A comment inside an unquoted `url()`** (2): `url(a/*q*/b)` is one url
+   token whose text is `a/*q*/b`, and Chromium 158 reads the declaration back
+   with the comment in it. Three readers had turned that comment into a space,
+   which made the url bad and dropped the declaration: the rule scanner's body
+   (`src/js/DomStyleBindings.cpp`), the declaration list's own scan of it, and
+   `parse_declaration`'s value loop (`src/css/CssParser.cpp`). Each now keeps a
+   comment verbatim while it stands inside an unquoted `url(`.
+
+Measured after all three, Junco's `near` against `main` `8e5b25a`:
+
+```
+near: 3457 answers; main wrong 951, this head wrong 839; mended 112, LOST 0
+make -j2 test                       All 1090 engine test suites passed
+make diff-declarations / -values / -rules / -style-api / -computed
+                                    0 disagreements, ledger exact
+tests/suites/1204-a-declaration-whose-value-holds-a-var.cpp   PASSED
+```
+
+This head's own probe reads one difference from Chromium, a cause `main` has
+too: a string left open inside a `var()` fallback is kept by the browser and
+refused here. Two readings stay wrong in both: `var(--x, url(a b))` (a url token
+inside a fallback, where the browser refuses the declaration and the rule scan
+does not reach) and `setProperty('color', 'var(--x) !important')`, whose
+priority the setter keeps in the value.
+
 ## The row, and the table's budget
 
 `AGENTS.md` weighs 80,017 bytes on `main` `8e5b25a`, over the 80,000 the gate

@@ -240,7 +240,17 @@ inline std::size_t css_url_token_end(std::string_view text, std::size_t at, bool
     while (k < text.size() && text[k] != ')') {
         const char c = text[k];
         if (c == '\\' && k + 1 < text.size()) { k += 2; continue; }
-        if (c == '"' || c == '\'' || c == '(' || c == '\n' || c == '\r' || c == '\f') bad = true;
+        if (c == '"' || c == '\'' || c == '(') { bad = true; ++k; continue; }
+        if (css_is_space(c)) {
+            // Whitespace is allowed only before the `)`: skip it, and the next
+            // character has to be the url's own close, else the token is bad
+            // (`url(a b)` and `url(a b) var(--c)` are refused, CSS Syntax 3
+            // §4.3.6's whitespace-then-non-`)`).
+            while (k < text.size() && css_is_space(text[k])) ++k;
+            if (k < text.size() && text[k] == ')') break;
+            bad = true;
+            continue;
+        }
         ++k;
     }
     if (k < text.size()) ++k;
@@ -258,6 +268,9 @@ inline bool css_is_declaration_value(std::string_view text) {
     for (std::size_t i = 0; i < text.size();) {
         const char c = text[i];
         if (quote) {
+            // A newline in a string is a `<bad-string-token>` (CSS Syntax 3
+            // §4.3.4), which a `<declaration-value>` does not hold.
+            if (c == '\n' || c == '\r' || c == '\f') return false;
             if (c == '\\' && i + 1 < text.size()) ++i;
             else if (c == quote) quote = '\0';
             ++i;
@@ -330,6 +343,10 @@ inline bool css_is_declaration_value(std::string_view text) {
             skip_trivia();
             return word == "important" && k == text.size();
         }
+        // A top-level `{…}` block is no part of a non-custom property's value
+        // (CSS Nesting, CSS Syntax 3 §5.4.1): `color: var(--c) {}` is refused
+        // by Chromium 158, where `var(--c) []` and `var(--c) ()` are kept.
+        if (c == '{' && paren == 0 && square == 0 && curly == 0) return false;
         if (c == '(') ++paren;
         else if (c == ')') { if (--paren < 0) return false; }
         else if (c == '[') ++square;

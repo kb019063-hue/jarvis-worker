@@ -14,7 +14,7 @@
 // condition `(color: var(--x\) extra)`, whose `)` that escape took away.
 //
 // Measured on Junco's escaped-token page (`near`, 3,457 answers, Chromium
-// 158): 94 readings mended, 0 lost. The property that is neither a longhand
+// 158): 112 readings mended, 0 lost. The property that is neither a longhand
 // nor in the keyword table (`counter-set`) is still refused -- a declaration
 // for a property the style object does not know is a cause of its own and is
 // not mended here.
@@ -186,4 +186,46 @@ TEST(a_declaration_whose_value_holds_a_var_is_valid_when_it_is_parsed) {
     assert(supports_one("(display: var(--x) nonsense)"));
     assert(supports_one("(color: url(\"x\") var(--x))"));
     assert(!supports_two("color", "var(--x\\) extra"));
+
+    // 5. The tokenizer's own exclusions, found on the same page after the
+    //    watch's third return (Virel, 06:54 UTC, head `b3418804`), where nine
+    //    lines this pull request had mended were lost again.
+    //
+    // 5a. An unquoted `url()`'s text is the token's own: a comment inside it
+    //     is that text and not a separator, so `url(a/*q*/b)` is one url token
+    //     and Chromium 158 reads the value back with the comment in it. Both
+    //     readers turned the comment into a space, which made a bad-url token
+    //     of it and dropped the declaration.
+    assert(rule_keeps("display", "var(--x, url(a/*q*/b))"));
+    assert(rule_value("display", "var(--x, url(a/*q*/b))") == "var(--x, url(a/*q*/b))");
+    assert(set_keeps("display", "var(--x, url(a/*q*/b))"));
+    assert(set_value("display", "var(--x, url(a/*q*/b))") == "var(--x, url(a/*q*/b))");
+    assert(supports_two("display", "var(--x, url(a/*q*/b))"));
+    assert(supports_one("(display: var(--x, url(a/*q*/b)))"));
+    // A custom property keeps the comment where the url holds it, as written.
+    assert(rule_value("--x", "url(/*x*/a)") == "url(/*x*/a)");
+    assert(rule_value("--x", "var(--x, url(a/*q*/b))") == "var(--x, url(a/*q*/b))");
+
+    // 5b. Whitespace in an unquoted url is allowed before its `)` and nowhere
+    //     else: `url(a b)` is a bad-url token, so a value that holds one beside
+    //     a `var()` is refused, where `url( a )` is kept.
+    assert(!rule_keeps("color", "url(a b) var(--c)"));
+    assert(rule_keeps("color", "url( a ) var(--c)"));
+
+    // 5c. A `<declaration-value>` holds no bad string and no `{` block at its
+    //     own level -- a raw newline ends a string (§4.3.4) -- while a `[` or
+    //     `(` block and a `{` under a function's parens are fine.
+    assert(!rule_keeps("color", "var(--c) {}"));
+    assert(!supports_two("color", "{ a: 1 }"));
+    assert(rule_keeps("color", "var(--c) []"));
+    assert(rule_keeps("color", "var(--c) ()"));
+    assert(rule_keeps("display", "var(--x, { ! })"));
+    // The newline is built in the page, so the CSS text holds one and the
+    // JavaScript source does not (a raw one in a literal is a syntax error).
+    assert(js.eval("(function () { var s = document.createElement('style');"
+                   "s.textContent = '#a{color:var(--c) \"x' + String.fromCharCode(10) + 'y\"}';"
+                   "document.head.appendChild(s);"
+                   "var k = s.sheet.cssRules.length > 0 && s.sheet.cssRules[0].style.length > 0;"
+                   "document.head.removeChild(s); return 'kept:' + k; })()")
+               .to_string() == "kept:false");
 }

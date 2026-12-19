@@ -3476,15 +3476,16 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
                 if (own == properties.end() || mirrors->author_defined[i] ||
                     own->flags != PropertyMap::Default) continue;
                 if (i < 2) {
-                    Color parsed;
+                    CssColor parsed;
                     if (own->second.type == JsType::String &&
-                        Color::try_parse(own->second.to_string(), parsed))
+                        CssColor::parse(own->second.to_string(), parsed) &&
+                        parsed.legacy_srgb && !parsed.is_currentcolor)
                         frame[i] = HtmlPaintMirrors::colour(i == 0 ? context->fill_style : context->stroke_style);
                 } else if (i == 2 && own->second.type == JsType::Number) {
                     double width = own->second.to_number();
                     if (std::isfinite(width) && width > 0 && std::isfinite(context->line_width) && context->line_width > 0)
                         frame[i] = num(context->line_width);
-                } else if (own->second.type == JsType::String) {
+                } else if (i == 3 && own->second.type == JsType::String) {
                     static const std::array<const char*, 26> operations = {
                         "source-over", "source-in", "source-out", "source-atop",
                         "destination-over", "destination-in", "destination-out", "destination-atop",

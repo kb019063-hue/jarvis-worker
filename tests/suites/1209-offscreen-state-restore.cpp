@@ -36,6 +36,15 @@ TEST(offscreen_state_restore_preserves_mirrors_and_shadows) {
     assert(js.eval("x.lineWidth").to_number() == 1);
     js.eval("x.globalCompositeOperation='invalid';x.save();x.globalCompositeOperation='source-over';x.restore();");
     assert(js.eval("x.globalCompositeOperation").to_string() == "source-over");
+    // Numeric conversion and wide-gamut readback had browser-correct answers
+    // by coincidence before this repair; don't replace them with an unrelated
+    // composite value or a narrowed sRGB serialization.
+    js.eval("x=fresh();x.lineWidth='3';x.save();x.lineWidth='3';x.restore();");
+    assert(js.eval("x.lineWidth").to_string() == "3");
+    js.eval("x=fresh();x.fillStyle='color(display-p3 1 0 0)';x.save();x.fillStyle='color(display-p3 1 0 0)';x.restore();");
+    assert(js.eval("x.fillStyle").to_string() == "color(display-p3 1 0 0)");
+    js.eval("x=fresh();x.lineWidth=0.1;x.save();x.lineWidth=3;x.restore();");
+    assert(js.eval("x.lineWidth").to_number() == static_cast<double>(static_cast<float>(0.1)));
     js.eval("var a=fresh(),b=fresh();a.fillStyle='#ff0000';b.fillStyle='#00ff00';a.save();b.save();a.fillStyle='#000000';b.fillStyle='#000000';a.restore.call(b);");
     assert(js.eval("a.fillStyle").to_string() == "#000000");
     assert(js.eval("b.fillStyle").to_string() == "#00ff00");

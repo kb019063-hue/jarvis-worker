@@ -964,7 +964,7 @@ was when the last watch ended.
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
-| **A frame's window does not follow its box: sized by CSS, hidden or resized it is 300 by 150, and its `device-width` is its own width** ([task](docs/tasks/a-frames-window-does-not-follow-its-box.md)) | | | |
+| ~~**A frame's window does not follow its box: sized by CSS, hidden or resized it is 300 by 150, and its `device-width` is its own width**~~ **Done in Phase 1197** ([phase](docs/phases/1197-a-frames-window-follows-its-box.md), [finding](docs/findings/1197-a-frames-window-follows-its-box.md)) ([task](docs/tasks/a-frames-window-does-not-follow-its-box.md)) | | | |
 | | | | |
 | **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
 | | | | |

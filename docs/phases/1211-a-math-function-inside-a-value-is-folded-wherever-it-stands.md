@@ -30,6 +30,14 @@ their text's math functions back as written, so the same `calc()` is folded on
 2. **`Block::store`** calls it once, so the pass covers every normaliser there
    is and every one added later — the list of normalisers that needed it is
    the reason the gap existed at all.
+3. **A declaration that holds an unsubstituted `var()` or `env()` is left
+   whole** (CSS Variables 1 §3.1: its text is not parsed until the
+   substitution), so a `calc()` beside the token is not folded either.
+   Virel's trial page `p1211` (108 lines) found the six lines this costs —
+   `margin: calc(10px + 2em) var(--MyVar)`, a `transform` and a `border` of
+   the same shape, in inline style and in a stylesheet's CSSOM — and sent the
+   pull request back on 19 December; the guard is the fix, and page `ch` is
+   those four lines plus one plain track list.
 
 No property lost an answer: the second page's readings (`var()`, a custom
 property, a string, a URL, a nested `calc()`, a `min()` list, an already-folded
@@ -51,6 +59,7 @@ and this head compared with `tools/watch/try.sh`:
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `cd`, 52 properties that take a length, an angle, a time or a number | 52 | 19 | 9 | 10 | 0 |
 | `ce`, the guards: `var()`, a custom property, a string, a URL, a nested `calc()`, a `min()` list, a folded sum, a refused one | 9 | 2 | 0 | 2 | 0 |
+| `ch`, the send-back: a `calc()` beside an unsubstituted `var()` or `env()` in `margin`, `transform`, `border` and `width`, and one plain track list | 5 | 1 | 0 | 1 | 0 |
 
 By case: `cd` main 33 of 52 as the browser has them, with it 43, LOST 0.
 

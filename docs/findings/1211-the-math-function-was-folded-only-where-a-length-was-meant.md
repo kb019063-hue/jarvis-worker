@@ -42,6 +42,15 @@ main 33 of 52 as the browser has them, with it 43). The page `ce` (9 readings โ€
 from **main 2 wrong to 0, mended 2, LOST 0**, which is the guard: nothing that
 kept its text on `main` loses it here.
 
+One thing the first head got wrong, found by Virel's independent trial (page
+`p1211`, 108 lines: `main 52 -> with it 24; mended 34, LOST 6`) and mended
+before the pull request went back to the queue: a declaration that holds an
+unsubstituted `var()` or `env()` is kept **whole** as written, because its text
+is not parsed until the substitution (CSS Variables 1 ยง3.1), so the `calc()`
+beside the token must not be folded either. The pass now returns such a value
+untouched, and the page `ch` (four `var()`/`env()` declarations and one plain
+track list) answers `main 1 wrong, with it 0; mended 1, LOST 0`.
+
 The nine lines of `cd` still differing are not this phase's, and three of them
 are on `main` as they are here: `scale: calc(1 + 0.5)` (the folder refuses a
 call that is only a number, where the browser writes `calc(1.5)`), the

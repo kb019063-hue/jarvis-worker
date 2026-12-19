@@ -5,7 +5,7 @@
 // `rotate`, `border-spacing`, `border-image-width`, the logical sizes — handed
 // their text's math functions back as they were written, where Chromium 158
 // folds each one. The strings below are Chromium 158's answers (`/tmp/ca`, the
-// pages `cd` and `ce`), read whole; the store door now folds every function a
+// pages `cd`, `ce` and `ch`), read whole; the store door now folds every function a
 // value holds and leaves the ones the form does not cover as they were.
 TEST(a_math_function_inside_a_value_is_folded_wherever_it_stands) {
     using namespace litebird;
@@ -64,6 +64,21 @@ TEST(a_math_function_inside_a_value_is_folded_wherever_it_stands) {
                    " return out.join('|');") ==
                "calc(2em + 10px)|calc(2em + 10px)|calc(2em + 10px)|calc(0.75)|calc(1.1s)|"
                "calc(var(--x) + 1px)|var(--x)|\"calc(10px + 2em)\"||calc(10px + 2em)");
+    }
+    {
+        // A declaration that holds an unsubstituted `var()` or `env()` is kept
+        // as it was written, whole (CSS Variables 1 §3.1), so a `calc()` beside
+        // the token is not folded either — Virel's page `p1211` lost six lines
+        // to that on 19 December, and both references keep all four.
+        assert(ask(decl +
+                   "return at('margin', 'calc(10px + 2em) var(--MyVar)') + '|' +"
+                   " at('transform', 'translateX(calc(10px + 2em)) var(--t)') + '|' +"
+                   " at('border', 'calc(1px + 2px) solid var(--c)') + '|' +"
+                   " at('width', 'calc(10px + 2em) env(safe-area-inset-left)') + '|' +"
+                   " at('grid-template-columns', 'calc(10px + 2em) 1fr');") ==
+               "calc(10px + 2em) var(--MyVar)|translateX(calc(10px + 2em)) var(--t)|"
+               "calc(1px + 2px) solid var(--c)|calc(10px + 2em) env(safe-area-inset-left)|"
+               "calc(2em + 10px) 1fr");
     }
     {
         // A `min()` in a grid track list, and a nested `calc()` inside a

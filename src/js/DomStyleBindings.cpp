@@ -478,6 +478,13 @@ EofMath recover_eof_length_math(const std::string& text, const std::string& prop
 std::string fold_math_functions(const std::string& property, const std::string& value) {
     if (is_custom_property(property)) return value;
     const std::string lower = ascii_lower(value);
+    // A declaration that holds a `var()` or an `env()` is kept as it was
+    // written, whole (CSS Variables 1 §3.1): its text is not parsed until the
+    // substitution, so a `calc()` beside the token is not this pass's either —
+    // `margin: calc(10px + 2em) var(--m)` reads back as it was written in
+    // Chromium 158 and in jsdom 31 (Virel's `p1211`, 6 LOST lines, sent back
+    // on 19 December).
+    if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) return value;
     if (lower.find("calc(") == std::string::npos && lower.find("min(") == std::string::npos &&
         lower.find("max(") == std::string::npos && lower.find("clamp(") == std::string::npos) {
         return value;

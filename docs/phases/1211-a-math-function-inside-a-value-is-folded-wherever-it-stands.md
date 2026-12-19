@@ -35,6 +35,13 @@ No property lost an answer: the second page's readings (`var()`, a custom
 property, a string, a URL, a nested `calc()`, a `min()` list, an already-folded
 sum, and the sum both references refuse) go from two wrong on `main` to none.
 
+The row's title is not struck in this pull request: `AGENTS.md` is 80,017 bytes
+on `main` without the rows that are still inline — 17 over the 80,000 it may
+weigh — so any strike of a row that has a file grows it, and `check_docs.py`
+fails a pull request that grows the file while it is over. The row's file says
+it is done, and the strike (and the move to `docs/tasks-done.md`) is the landing
+session's at the end of the watch.
+
 ## What it was measured with
 
 Two pages, Chromium 158 read whole with `tools/watch/chrome.sh`, `main` `9cdd652`

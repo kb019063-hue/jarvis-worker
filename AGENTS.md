@@ -697,7 +697,7 @@ was when the last watch ended.
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
-| ~~**`calc()` terms keep the order they were written**~~ **Done in Phase 1211** — folded and sorted where a length normaliser sees it since Phase 932, and now folded inside every value at the store door ([phase](docs/phases/1211-a-math-function-inside-a-value-is-folded-wherever-it-stands.md), [finding](docs/findings/1211-the-math-function-was-folded-only-where-a-length-was-meant.md)) ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
+| **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |

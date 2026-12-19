@@ -30,6 +30,12 @@ the typed normalisers' only, so a grid track list, `translate`, `rotate`, `borde
 `calc()`/`min()`/`max()`/`clamp()` a value holds, innermost first, and keeps the text where the
 folder refuses it (`cd`: mended 10, LOST 0; `ce`, the guards: mended 2, LOST 0).
 
+**The row is done; its title is not struck in Phase 1211's pull request**
+because `AGENTS.md` is 17 bytes over its 80,000-byte budget on `main` (80,017
+without the rows still inline) and a strike of a row that has a file grows it,
+which `check_docs.py` fails. The strike, and the row's move to
+`docs/tasks-done.md`, is the landing session's.
+
 **Still open:** a value model rather than a stored string for `calc()`; a call whose whole value is
 a number (`scale: calc(1 + 0.5)`, `calc(1.5)` in the browser, refused by the folder here); and the
 second component Chromium fills into a one-component position or size (`background-position: 10px`

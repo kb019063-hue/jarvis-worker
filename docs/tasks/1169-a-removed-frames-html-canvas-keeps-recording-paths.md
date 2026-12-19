@@ -1,12 +1,13 @@
 # A removed frame's HTML canvas still records paths
 
-**Still open beyond the coordinate slice:** an HTML canvas context retained
-after its iframe is removed still changes its native path through the
-unchanged saved `rect` operation. `tests/canvas/1169-retained-rect-control.js`
-measures `html saved rect path`: Chromium 158 false, main true; offscreen true
-on both, with an end sentinel. Phase 1169 does not alter `rect` or other legacy
-path operations. The original move/line lifecycle losses below are historical:
-the source follow-up repairs them rather than asking this row to carry them.
+**Still open beyond Phase 1251:** saved `arc` and `quadraticCurveTo`
+on an HTML context retained after its frame is removed still record paths.
+`tests/canvas/1251-other-path-control.js` measures both: Chromium 158 false,
+main and Phase 1251 true; offscreen true on both, with an end sentinel. Other
+legacy path operations have not been surveyed. Phase 1251 repairs `rect` and
+`bezierCurveTo` drawing lifetime, but does not claim a general retained-path
+repair. See [Phase 1251](../phases/1251-retained-rect-and-bezier.md) and
+[Finding 1251](../findings/1251-retained-path-operations.md).
 
 ## Coordinate repair after the second return
 
@@ -23,7 +24,7 @@ consulted, including removal inside `valueOf`.
 The original 17 questions are retained and must have **zero LOST**, with no
 landing-rule exception; all 113 expanded lifetime questions must match the
 browser. Other retained-object/operation faults, including task 1111, are not
-claimed fixed. The remaining `rect` control above keeps this broader task open.
+claimed fixed. Phase 1251 repairs the former `rect` control; the other path controls above keep this broader task open.
 
 ## Historical fault
 
@@ -78,8 +79,7 @@ two-mechanism lifecycle mapping.
 
 ## Note
 
-This task records an open fault and its measured main controls, **not a
-landing exemption or a repair**. Lander's return is
+This task records remaining open faults, **not a landing exemption**. Lander's return is
 https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793541177;
 his full independent comparison is
 https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793544702

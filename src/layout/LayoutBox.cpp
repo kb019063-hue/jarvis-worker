@@ -3459,6 +3459,19 @@ static void collect_items(
                 item.height = line_h;
                 item.style = effective_style;
                 item.source_box = box;
+                // Two words with nothing breakable between them are one
+                // word (CSS Text 3 §5.1: an inline box's end is not a soft
+                // wrap opportunity; finding 1240). The end of a generated
+                // run or of an inline element used to stand as a break
+                // between its last word and the text after it, so `ghxy`
+                // broke to `gh` / `xy`. The word that continues the
+                // previous one is `glue`d to it, and `break_lines` wraps
+                // the run as a whole from its first word.
+                if (!items.empty() && items.back().type == InlineItem::Type::Text &&
+                    !items.back().text.empty() && items.back().source_box &&
+                    items.back().source_box->box_type == BoxType::TextNode) {
+                    item.glue = true;
+                }
                 items.push_back(std::move(item));
             }
         }
@@ -4263,7 +4276,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                               item.source_box && item.source_box->box_type == BoxType::TextNode;
             if (!text) continue;
             unbroken_width[i] = item.width;
-            if (i + 1 < line_items.size()) unbroken_width[i] += unbroken_width[i + 1];
+            // Only a word glued to this one continues the run — `glue` is
+            // what says a word has no breakable point before it. A word that
+            // may break (a plain next word, or `word-break: break-all`'s
+            // per-code-point pieces) is its own unit (Virel's trial of
+            // #1216's pieces, 19 December).
+            if (i + 1 < line_items.size() && line_items[i + 1].glue) {
+                unbroken_width[i] += unbroken_width[i + 1];
+            }
         }
         auto next_line_top = [&](float finished_height, bool pushed) {
             if (record && pushed) first_pass_tops.push_back(line_top);
@@ -4314,6 +4334,17 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             const bool allow_wrap = (item_ws != WhiteSpace::Nowrap && item_ws != WhiteSpace::Pre);
 
             const float item_advance = item.advance > 0.0f ? item.advance : item.width;
+            // A word that continues across an item boundary wraps with its
+            // run's first word as one unit (finding 1240): a run start is
+            // measured for the break by its whole unbroken width, the same
+            // measure the float band asks below, and the words after it are
+            // `glue`d and never break away from it. Whitespace and atomic
+            // inlines delimit the run, as the suffix table above says.
+            const bool word_item = item.type == InlineItem::Type::Text && !item.text.empty() &&
+                                   item.source_box &&
+                                   item.source_box->box_type == BoxType::TextNode;
+            const float break_width = word_item ? std::max(item_advance, unbroken_width[item_index])
+                                                : item_advance;
             // Padding at the start of an inline box is not a break opportunity
             // before its only atomic child. In particular, a 100%-wide replaced
             // child in a padded span begins after that padding and overflows the
@@ -4338,7 +4369,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                         return is_inline_edge(fragment) || is_atomic_image(fragment);
                     });
             if (allow_wrap && !item.glue && !inline_edge_before_atomic && !inline_edge_after_atomic &&
-                !current_line.fragments.empty() && (current_x + item_advance > line_capacity)) {
+                !current_line.fragments.empty() && (current_x + break_width > line_capacity)) {
                 // Line break: the next line may have a different float shape.
                 const float finished = finish_line(current_line, current_x);
                 next_line_top(finished, finished > 0.0f);

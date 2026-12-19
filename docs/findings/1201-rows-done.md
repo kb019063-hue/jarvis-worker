@@ -56,13 +56,47 @@ failure(s)**, `AGENTS.md` **79,327 / 80,000 (673 left)** on the branch and
 **79,773 / 80,000 (227 left)** merged onto `main` `03dbc40`. No engine source
 changed.
 
+## A correction: the `initMouseEvent` lead, withdrawn (19 December 2026)
+
+This finding used to end with a lead: that
+`new MouseEvent('c', { clientX: 5 }).initMouseEvent('c', true, true)` "does not
+throw in litebird and leaves `clientX` at 5, where Chromium refuses the call
+with `TypeError` — the legacy initialiser has fifteen required arguments." Both
+halves are wrong, and neither was measured when they were written.
+
+**The arguments are not required.** Blink's
+`third_party/blink/renderer/core/events/mouse_event.idl` declares
+
+```webidl
+void initMouseEvent(DOMString type, optional boolean bubbles = false, …,
+                    optional EventTarget? relatedTarget = null);
+```
+
+— one required argument and fourteen `optional` ones with defaults, exactly the
+shape `initUIEvent` has. Chromium's `TypeError` is for the *zero*-argument call
+(*1 argument required, but only 0 present*), which Phase 1061 measured and which
+this engine answers the same way (`require_args(args, 1, …)`). A three-argument
+call throws nothing in the browser.
+
+**The event is not left at 5.** The defaults are written: measured on the engine
+at `8cff402`,
+
+```js
+var e = new MouseEvent('c', { clientX: 5, detail: 3 });
+e.initMouseEvent('c', true, true);   // e.clientX, detail, type, bubbles, button
+```
+
+reads `0 0 c true 0` — `clientX`, `detail` and `button` take the IDL defaults and
+`bubbles` takes the argument, which is what the browser's bindings do with the
+same IDL. Row 187 is about an argument the event *refuses*, and it was struck on
+the refused-argument case alone; this was never a second row.
+
+What the correction says about the method, beyond the two measurements: a lead
+written from memory of a spec is not evidence, and this one named a *count* of
+required arguments that the IDL file settles in one line.
+
 ## What is still open
 
-- **a lead, not a strike**: `new MouseEvent('c', { clientX: 5 }).initMouseEvent('c', true, true)`
-  does not throw in litebird and leaves `clientX` at 5, where Chromium refuses the
-  call with `TypeError` — the legacy initialiser has fifteen required arguments.
-  Row 187 is about an argument the event *refuses*, not one it is missing, so this
-  is a row of its own when the table has room for one;
 - row 189, which needs 73 bytes off its title;
 - rows 72 and 102, verified and waiting for 112 bytes each;
 - the 313 rows still open, six of which this phase's filter found and left

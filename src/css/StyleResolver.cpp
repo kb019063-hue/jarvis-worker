@@ -1297,6 +1297,7 @@ bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uin
 
 std::size_t ComputedStyle::hash() const {
     std::size_t h = static_cast<std::size_t>(display);
+    h = h * 7u + static_cast<std::size_t>(list_style_type);
     hash_color(h, color);
     hash_color(h, background_color);
     hash_combine(h, dark_color_scheme ? 1u : 0u);
@@ -1742,12 +1743,16 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         td, th { display: table-cell; }
         th { font-weight: 700; text-align: center; }
 
-        html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, li,
+        html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol,
         section, article, header, footer, nav, main, pre, blockquote, details, summary,
         form, aside, figure, figcaption, fieldset, legend, dl, dt, dd, address,
         center, hgroup, menu, dir, search, listing, hr {
             display: block;
         }
+        li { display: list-item; }
+        ol { list-style-type: decimal; }
+        :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: circle; }
+        :is(ol, ul, menu, dir) :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: square; }
         span, a, strong, b, em, i, code {
             display: inline;
         }
@@ -2182,30 +2187,48 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
     // Match pseudo-classes
     if (!sel.pseudo_classes.empty()) {
         auto parent = element->parent();
+        // The sibling list is materialized only when a pseudo-class asks for
+        // it. Building it eagerly cost one walk of the parent's children per
+        // rule per element: a page whose elements share one parent of 120,000
+        // children paid that walk for the sheet's own `:is()` rules, and the
+        // cascade was quadratic in the page's element count (Phase 1238: the
+        // list-nesting rules were the first sheet rules with a
+        // pseudo-class). What a branch reads below is what it read before.
         std::vector<std::shared_ptr<Element>> sibling_elements;
-        if (parent) {
-            for (const auto& child : parent->children()) {
-                if (auto el_child = std::dynamic_pointer_cast<Element>(child)) {
-                    sibling_elements.push_back(el_child);
+        bool sibling_elements_ready = false;
+        auto the_sibling_elements = [&]() -> const std::vector<std::shared_ptr<Element>>& {
+            if (!sibling_elements_ready) {
+                if (parent) {
+                    for (const auto& child : parent->children()) {
+                        if (auto el_child = std::dynamic_pointer_cast<Element>(child)) {
+                            sibling_elements.push_back(el_child);
+                        }
+                    }
                 }
+                sibling_elements_ready = true;
             }
-        }
+            return sibling_elements;
+        };
 
         for (const auto& pc : sel.pseudo_classes) {
             const std::string& name = pc.name;
             const std::string& arg = pc.argument;
 
             if (name == "first-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.empty() || sibling_elements.front() != element) return false;
             } else if (name == "last-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.empty() || sibling_elements.back() != element) return false;
             } else if (name == "only-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.size() != 1 || sibling_elements.front() != element) return false;
             } else if (name == "nth-child" || name == "nth-last-child") {
                 if (pc.compiled_arg) {
                     if (!pc.compiled_arg->matches(*element)) return false;
                     continue;
                 }
+                const auto& sibling_elements = the_sibling_elements();
                 int idx = 1;
                 bool found = false;
                 for (size_t i = 0; i < sibling_elements.size(); ++i) {
@@ -2220,20 +2243,20 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (!found || !match_nth_formula(idx, arg)) return false;
             } else if (name == "first-of-type") {
                 std::shared_ptr<Element> first;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) { first = sib; break; }
                 }
                 if (first != element) return false;
             } else if (name == "last-of-type") {
                 std::shared_ptr<Element> last;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) last = sib;
                 }
                 if (last != element) return false;
             } else if (name == "only-of-type") {
                 int count = 0;
                 bool mine = false;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) {
                         ++count;
                         if (sib == element) mine = true;
@@ -2242,7 +2265,7 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (!mine || count != 1) return false;
             } else if (name == "nth-of-type" || name == "nth-last-of-type") {
                 std::vector<std::shared_ptr<Element>> of_type;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) of_type.push_back(sib);
                 }
                 int idx = 1;
@@ -3429,6 +3452,44 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
     auto is_color_token = [](const std::string& token) {
         return Color::looks_like_color(token);
     };
+
+    // CSS Lists 3 §3: `list-style` is `<'list-style-position'> ||
+    // <'list-style-image'> || <'list-style-type'>`, in any order, any of the
+    // three omitted. `none` alone sets the image and the type both to `none`
+    // (CSS Lists 3 §3: "if one `none` is present, it sets both"). The layout
+    // draws the type, so the expansion reaches `list-style-type` at least;
+    // the position and the image are set from what the value named so an
+    // author declaration cannot leave them at the initial by accident.
+    if (prop == "list-style") {
+        const auto tokens = split_tokens(val);
+        std::string type, image, position;
+        int nones = 0;
+        for (const auto& token : tokens) {
+            std::string low = token;
+            for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (low == "inside" || low == "outside") {
+                position = low;
+            } else if (low.rfind("url(", 0) == 0 || low == "none") {
+                // A `url()` names the image; a bare `none` is kept for the
+                // both-of-them rule below.
+                if (low.rfind("url(", 0) == 0) image = token;
+                else ++nones;
+            } else {
+                type = token;
+            }
+        }
+        if (nones > 0 && type.empty() && image.empty()) {
+            type = "none";
+            image = "none";
+        } else if (nones > 0) {
+            // `none url(x)` or `none disc`: the `none` is the image's.
+            if (image.empty()) image = "none";
+        }
+        out.emplace_back("list-style-type", type.empty() ? (nones > 0 ? "none" : "disc") : type);
+        out.emplace_back("list-style-image", image.empty() ? "none" : image);
+        out.emplace_back("list-style-position", position.empty() ? "outside" : position);
+        return true;
+    }
 
     // One-to-four value box shorthands: top, right, bottom, left.
     if (prop == "margin" || prop == "padding" || prop == "border-width" || prop == "border-color" ||
@@ -4823,7 +4884,8 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.display = Display::Block;
         } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
             style.display = Display::Inline;
-        } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
+        } else if (val_lower == "block") style.display = Display::Block;
+        else if (val_lower == "list-item") style.display = Display::ListItem;
         else if (val_lower == "inline") style.display = Display::Inline;
         else if (val_lower == "flex") style.display = Display::Flex;
         else if (val_lower == "inline-flex") { style.display = Display::InlineFlex; style.inline_outside = true; }
@@ -6125,6 +6187,28 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.text_underline_offset_kind = kind;
                 style.text_underline_offset = value;
             }
+        }
+    } else if (prop == "list-style-type") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.list_style_type =
+                m_inherit_parent ? m_inherit_parent->list_style_type : ListStyleType::Disc;
+        } else if (val_lower == "initial") {
+            style.list_style_type = ListStyleType::Disc;
+        } else if (val_lower == "disc") {
+            style.list_style_type = ListStyleType::Disc;
+        } else if (val_lower == "circle") {
+            style.list_style_type = ListStyleType::Circle;
+        } else if (val_lower == "square") {
+            style.list_style_type = ListStyleType::Square;
+        } else if (val_lower == "decimal") {
+            style.list_style_type = ListStyleType::Decimal;
+        } else if (val_lower == "none") {
+            style.list_style_type = ListStyleType::None;
+        } else {
+            // A keyword whose glyph is its own text (the alphabets, the CJK
+            // styles) is recognised by the computed style's sheet but is not
+            // drawn here: this change covers the four the row names.
+            style.list_style_type = ListStyleType::Other;
         }
     } else if (prop == "white-space") {
         if (val_lower == "initial") {
@@ -7472,6 +7556,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         style.text_align = parent_style->text_align;
+        // `list-style-type` inherits (CSS Lists 3): an `ol` carries `decimal`
+        // from the sheet and its items carry it from the `ol`.
+        style.list_style_type = parent_style->list_style_type;
         style.text_indent = parent_style->text_indent;
         style.text_indent_percent = parent_style->text_indent_percent;
         style.text_indent_calc = parent_style->text_indent_calc;

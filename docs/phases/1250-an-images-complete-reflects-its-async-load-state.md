@@ -38,10 +38,15 @@ active document, or when an element was cloned or adopted:
   **`src/js/DomObserverBindings.cpp`**,
   **`src/js/DomNodeBindings.cpp`**,
   **`src/js/DomElementBindings.cpp`**,
-  **`src/js/DomWindowBindings.cpp`**:
+  **`src/js/DomWindowBindings.cpp`**,
+  **`src/layout/LayoutTree.cpp`**:
   - Wired `HTMLImageElement.prototype.complete` to `image_element_complete(el)`,
     which returns `true` for windowless or non-active documents and otherwise
     checks `el.image_load_state() != ImageLoadState::Loading`.
+  - Kept `Document::m_animation_cache` populated and returned on subsequent
+    `load_image_and_animation_for_element` calls when a prior `load_image_for_element`
+    call (async image load or canvas `drawImage`) fetched a file/HTTP multi-frame
+    GIF first (`verify-gif-animation`).
   - Tracked per-realm `WindowPart::available_images` (keyed by `"data|" + raw`
     for `data:` URLs and `cors_prefix + resolved_url` otherwise) and
     `WindowPart::delaying_image_loads` (traced by `WindowExotic::trace` and
@@ -83,10 +88,9 @@ active document, or when an element was cloned or adopted:
 - `make -j2 suite SUITE=tests/suites/1250-an-images-complete-reflects-its-async-load-state.cpp`
   and `make asan-suite SUITE=tests/suites/1250-an-images-complete-reflects-its-async-load-state.cpp`
   passed.
-- `make -j2 test`, `make dom-conformance` (`678/678`), `make wpt`
-  (`9570/9824`, `0` unlisted), and `make verify-gc-stress` (`31/31` + `678/678`,
-  `0` diffs) passed; final pre-push conformance checks re-run on the merged
-  head below.
+- `make -j2 test`, `make verify-gif-animation` (`42 checks, 0 failures`),
+  `make dom-conformance` (`678/678`), `make wpt` (`9570/9824`, `0` unlisted),
+  and `make verify-gc-stress` (`31/31` + `678/678`, `0` diffs) passed.
 
 ## Still open
 

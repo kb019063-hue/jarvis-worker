@@ -6,6 +6,7 @@
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/ImageBitmap.hpp"
+#include "litebird/render/AnimatedImage.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/dom/Selector.hpp"
@@ -3840,8 +3841,15 @@ std::shared_ptr<ImageData> decode_image_url_for_element(Document& doc, const Ele
     ResourceResponse resp = ResourceLoader::load_for_page(raw, ctx);
     std::shared_ptr<ImageData> decoded = nullptr;
     if (resp.success && !resp.body.empty()) {
-        decoded = ImageDecoder::decode_bytes(
-            reinterpret_cast<const std::uint8_t*>(resp.body.data()), resp.body.size(), resp.content_type);
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(resp.body.data());
+        decoded = ImageDecoder::decode_bytes(bytes, resp.body.size(), resp.content_type);
+        bool animation_cached = false;
+        (void)doc.find_cached_animation(resolved, animation_cached);
+        if (!animation_cached) {
+            if (auto anim = ImageDecoder::decode_animation(bytes, resp.body.size(), resp.content_type)) {
+                doc.store_cached_animation(resolved, std::move(anim));
+            }
+        }
         element.set_image_source_cross_origin(resp.cross_origin);
     }
     doc.store_cached_image(resolved, decoded);

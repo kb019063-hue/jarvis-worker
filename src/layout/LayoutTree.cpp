@@ -1175,7 +1175,13 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
     if (doc) {
         bool in_cache = false;
         auto cached = doc->find_cached_image(resolved, in_cache);
-        if (in_cache) return cached;
+        if (in_cache) {
+            if (out_animation) {
+                bool animation_cached = false;
+                *out_animation = doc->find_cached_animation(resolved, animation_cached);
+            }
+            return cached;
+        }
         if (!doc->allow_external_image_fetch()) return nullptr;
     }
 
@@ -1184,16 +1190,18 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
     if (resp.success && !resp.body.empty()) {
         const uint8_t* body_data = reinterpret_cast<const uint8_t*>(resp.body.data());
         decoded = ImageDecoder::decode_bytes(body_data, resp.body.size(), resp.content_type);
-        if (out_animation) {
+        if (out_animation || doc) {
             // The animation of the URL's own bytes, cached beside the pixels:
             // two `<img>` of one URL share one AnimatedImage and animate in
             // phase, as one download does.
             bool animation_cached = false;
-            *out_animation = doc ? doc->find_cached_animation(resolved, animation_cached) : nullptr;
+            std::shared_ptr<AnimatedImage> cached_anim =
+                doc ? doc->find_cached_animation(resolved, animation_cached) : nullptr;
             if (!animation_cached) {
-                *out_animation = ImageDecoder::decode_animation(body_data, resp.body.size(), resp.content_type);
-                if (doc && *out_animation) doc->store_cached_animation(resolved, *out_animation);
+                cached_anim = ImageDecoder::decode_animation(body_data, resp.body.size(), resp.content_type);
+                if (doc && cached_anim) doc->store_cached_animation(resolved, cached_anim);
             }
+            if (out_animation) *out_animation = std::move(cached_anim);
         }
         // Whether these pixels may be read back by a script is decided here,
         // once, and carried on the element: a fetch that was not

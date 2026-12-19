@@ -32,4 +32,13 @@ elements:
      insertion decode inline `data:` URLs synchronously before async `load`
      dispatch so inline `<script>` and `DOMContentLoaded` see `complete === true`.
 
+3. **`load_image_and_animation_for_element` dropped GIF animations on non-`data:` cache hits**:
+   When an async image load (`load_image_for_element`, passing
+   `out_animation = nullptr`) fetched a `file://` or `http://` GIF before layout,
+   `LayoutTree.cpp:1175` cached only the still pixels and later returned early on
+   `doc->find_cached_image` without populating `*out_animation` from
+   `doc->find_cached_animation`. Caching the animation on fetch when `doc` is
+   present and filling `*out_animation` on cache hits preserves multi-frame GIF
+   playback when an image is decoded asynchronously before layout.
+
 Resolved in [Phase 1250](../phases/1250-an-images-complete-reflects-its-async-load-state.md).

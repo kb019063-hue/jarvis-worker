@@ -1297,6 +1297,7 @@ bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uin
 
 std::size_t ComputedStyle::hash() const {
     std::size_t h = static_cast<std::size_t>(display);
+    h = h * 7u + static_cast<std::size_t>(list_style_type);
     hash_color(h, color);
     hash_color(h, background_color);
     hash_combine(h, dark_color_scheme ? 1u : 0u);
@@ -1742,12 +1743,16 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         td, th { display: table-cell; }
         th { font-weight: 700; text-align: center; }
 
-        html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, li,
+        html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol,
         section, article, header, footer, nav, main, pre, blockquote, details, summary,
         form, aside, figure, figcaption, fieldset, legend, dl, dt, dd, address,
         center, hgroup, menu, dir, search, listing, hr {
             display: block;
         }
+        li { display: list-item; }
+        ol { list-style-type: decimal; }
+        :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: circle; }
+        :is(ol, ul, menu, dir) :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: square; }
         span, a, strong, b, em, i, code {
             display: inline;
         }
@@ -3430,6 +3435,44 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         return Color::looks_like_color(token);
     };
 
+    // CSS Lists 3 §3: `list-style` is `<'list-style-position'> ||
+    // <'list-style-image'> || <'list-style-type'>`, in any order, any of the
+    // three omitted. `none` alone sets the image and the type both to `none`
+    // (CSS Lists 3 §3: "if one `none` is present, it sets both"). The layout
+    // draws the type, so the expansion reaches `list-style-type` at least;
+    // the position and the image are set from what the value named so an
+    // author declaration cannot leave them at the initial by accident.
+    if (prop == "list-style") {
+        const auto tokens = split_tokens(val);
+        std::string type, image, position;
+        int nones = 0;
+        for (const auto& token : tokens) {
+            std::string low = token;
+            for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (low == "inside" || low == "outside") {
+                position = low;
+            } else if (low.rfind("url(", 0) == 0 || low == "none") {
+                // A `url()` names the image; a bare `none` is kept for the
+                // both-of-them rule below.
+                if (low.rfind("url(", 0) == 0) image = token;
+                else ++nones;
+            } else {
+                type = token;
+            }
+        }
+        if (nones > 0 && type.empty() && image.empty()) {
+            type = "none";
+            image = "none";
+        } else if (nones > 0) {
+            // `none url(x)` or `none disc`: the `none` is the image's.
+            if (image.empty()) image = "none";
+        }
+        out.emplace_back("list-style-type", type.empty() ? (nones > 0 ? "none" : "disc") : type);
+        out.emplace_back("list-style-image", image.empty() ? "none" : image);
+        out.emplace_back("list-style-position", position.empty() ? "outside" : position);
+        return true;
+    }
+
     // One-to-four value box shorthands: top, right, bottom, left.
     if (prop == "margin" || prop == "padding" || prop == "border-width" || prop == "border-color" ||
         prop == "border-style" || prop == "inset") {
@@ -4823,7 +4866,8 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.display = Display::Block;
         } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
             style.display = Display::Inline;
-        } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
+        } else if (val_lower == "block") style.display = Display::Block;
+        else if (val_lower == "list-item") style.display = Display::ListItem;
         else if (val_lower == "inline") style.display = Display::Inline;
         else if (val_lower == "flex") style.display = Display::Flex;
         else if (val_lower == "inline-flex") { style.display = Display::InlineFlex; style.inline_outside = true; }
@@ -6106,6 +6150,28 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.text_underline_offset_kind = kind;
                 style.text_underline_offset = value;
             }
+        }
+    } else if (prop == "list-style-type") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.list_style_type =
+                m_inherit_parent ? m_inherit_parent->list_style_type : ListStyleType::Disc;
+        } else if (val_lower == "initial") {
+            style.list_style_type = ListStyleType::Disc;
+        } else if (val_lower == "disc") {
+            style.list_style_type = ListStyleType::Disc;
+        } else if (val_lower == "circle") {
+            style.list_style_type = ListStyleType::Circle;
+        } else if (val_lower == "square") {
+            style.list_style_type = ListStyleType::Square;
+        } else if (val_lower == "decimal") {
+            style.list_style_type = ListStyleType::Decimal;
+        } else if (val_lower == "none") {
+            style.list_style_type = ListStyleType::None;
+        } else {
+            // A keyword whose glyph is its own text (the alphabets, the CJK
+            // styles) is recognised by the computed style's sheet but is not
+            // drawn here: this change covers the four the row names.
+            style.list_style_type = ListStyleType::Other;
         }
     } else if (prop == "white-space") {
         if (val_lower == "initial") {
@@ -7443,6 +7509,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         style.text_align = parent_style->text_align;
+        // `list-style-type` inherits (CSS Lists 3): an `ol` carries `decimal`
+        // from the sheet and its items carry it from the `ol`.
+        style.list_style_type = parent_style->list_style_type;
         style.text_indent = parent_style->text_indent;
         style.text_indent_percent = parent_style->text_indent_percent;
         style.text_indent_calc = parent_style->text_indent_calc;

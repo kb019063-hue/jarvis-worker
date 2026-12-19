@@ -101,3 +101,9 @@ suite's own case `floatNeighbour` measures `40 0 38.53 19` in both engines.
 - The painted band of an inline's background is still the line box
   (row 135), untouched here: this phase changed what the element *reports*,
   and `make reftests` shows the pixels are where they were.
+
+The row of the table stays open, and the first of those is why: it is a corner
+of the rectangle this phase set and not a corner of another task, and the file
+says so. Its strike would also put `AGENTS.md` over the 80,000 it may weigh —
+`80,192` on the merge with `main`, of which its 175 bytes are this pull
+request's — so it waits for room, as row 161's does.

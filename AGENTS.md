@@ -926,7 +926,7 @@ was when the last watch ended.
 | | | | |
 | **A grid container lays its raw text out at `line-height: normal`** ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
 | | | | |
-| ~~**An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height**~~ **Done in Phase 1212** ([phase](docs/phases/1212-an-inline-boxs-rectangle-is-the-fonts-own-height.md), [finding](docs/findings/1212-the-rectangle-is-the-content-area.md)) ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
+| **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
 | ~~**A real inline element's `url()` background picture is not painted**~~ **Done in Phase 1180** ([phase](docs/phases/1180-a-real-inline-elements-url-picture-paints-its-band.md), [finding](docs/findings/1180-the-pictures-identity-travels-with-the-style.md)) ([task](docs/tasks/1106-a-real-inline-elements-url-picture-is-not-painted.md)) | | | |
 | | | | |

@@ -22,15 +22,27 @@ it: `12px`, `30px` and `8px` lines all report `11px`, a padded or bordered
 inline reports its edges outside that area (`17px`), and a span holding a
 `12px` block reports `24px` in both engines.
 
-**Still open, as rows of their own:** on a line of two font sizes the smaller
-span's top is `39` where Chromium has `40` — the engine's line baseline for a
-`20px` fragment in a `24px` line is fractional, and rounding it is the inline
-formatting context's business. `Range.getClientRects()` still answers an
-empty list where Chromium answers the text's rects. And a corpus page cannot
-grade an inline element at all: `--dump-layout` prints an `InlineBox` as
-`w=0 h=0`, so `make reference-diff` would compare nothing with Chromium's
-`18.06 by 11` — the phase measured with a probe and pinned relations in suite
-1212 instead.
+**Still open:** the rectangle of an inline on a line of two font sizes. With
+`<span style="font: 20px/24px monospace">A</span><span>one</span>`, the small
+span's rectangle begins at `39` where Chromium has `40`: the line's baseline is
+the `20px` fragment's exact `18.92`, and the small span's top is that less its
+own `9.28` ascent, `9.64`, floored to `9`. Chromium's is a whole-pixel
+baseline. Rounding that is the inline formatting context's (Phase 1212 leaves
+it as it finds it), and it is a row of its own rather than a corner of this
+one.
+
+The strike of this row waits for room: its four words and two links are 175
+bytes, and `AGENTS.md` on the merge with `main` would weigh 80,192 of the
+80,000 it may, so the row stays open, as row 161's does.
+
+A corpus page cannot grade an inline element at all: `--dump-layout` prints an
+`InlineBox` as `w=0 h=0`, so `make reference-diff` compares nothing with
+Chromium's `18.0625 by 11`. The page was written, `7 of 15 boxes` read wrong,
+and it was taken out; the numbers are pinned by relations in suite 1212 and by
+the probe of the phase file.
+
+`Range.getClientRects()` still answers an empty list where Chromium answers
+the text's rects — a row of its own.
 
 ## Files
 

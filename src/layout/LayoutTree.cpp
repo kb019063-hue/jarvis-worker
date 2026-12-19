@@ -1473,8 +1473,26 @@ void LayoutTree::build_boxes(
                     // host's line, and the painter tiles its picture behind
                     // the run's fragments. Either way its style carries the
                     // images.
+                    // The run's text is laid out as a text node of an
+                    // element is: `white-space: pre` and `pre-wrap` keep the
+                    // spaces and the newlines, `pre-line` keeps the newlines,
+                    // anything else collapses (finding 1217). The block-level
+                    // box below is the pattern — Phase 990 gave it these
+                    // three cases and left this branch sending every
+                    // generated inline's text through `collapse_whitespace`,
+                    // whatever its `white-space` says.
+                    std::string text;
+                    if (pseudo.preserves_spaces()) {
+                        text = normalize_preserved_newlines(final_content);
+                    } else if (pseudo.preserves_newlines() &&
+                               (final_content.find('\n') != std::string::npos ||
+                                final_content.find('\r') != std::string::npos)) {
+                        text = collapse_spaces_preserve_newlines(final_content);
+                    } else {
+                        text = collapse_whitespace(final_content);
+                    }
                     SharedComputedStyle run_style = own_style(pseudo);
-                    return LayoutBox::create_text(nullptr, collapse_whitespace(final_content),
+                    return LayoutBox::create_text(nullptr, std::move(text),
                                                   std::move(run_style));
                 }
                 if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;

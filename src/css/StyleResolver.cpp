@@ -3849,9 +3849,9 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
     if (prop == "font") {
         std::string whole(trim(val));
         for (char& c : whole) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (whole == "inherit" || whole == "unset") {
-            // All of these longhands inherit. Expand the keyword rather than
-            // treating it as a malformed font or resetting shaping properties.
+        if (whole == "inherit" || whole == "unset" || whole == "initial") {
+            // Expand a CSS-wide value to each implemented font longhand. The
+            // cascade handles `revert` separately because it needs the UA tier.
             for (const char* name : {"font-size", "line-height", "font-family", "font-weight",
                                      "font-style", "font-kerning", "font-variant-ligatures",
                                      "font-feature-settings"}) {
@@ -5857,7 +5857,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "inherit" || val_lower == "unset") {
             style.line_height = m_inherit_parent ? m_inherit_parent->line_height : -1.0f;
             style.line_height_number = m_inherit_parent ? m_inherit_parent->line_height_number : -1.0f;
-        } else if (val_lower == "normal") {
+        } else if (val_lower == "normal" || val_lower == "initial") {
             style.line_height = -1.0f;
             style.line_height_number = -1.0f;
         } else if (is_percentage_value(text)) {
@@ -5888,7 +5888,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val_lower == "bolder") style.font_weight = relative_font_weight(style.font_weight, true);
         else if (val_lower == "lighter") style.font_weight = relative_font_weight(style.font_weight, false);
         else if (val_lower == "bold") style.font_weight = 700;
-        else if (val_lower == "normal") style.font_weight = 400;
+        else if (val_lower == "normal" || val_lower == "initial") style.font_weight = 400;
         else {
             // CSS Fonts 4: the scale is 1..1000 and a number outside it is
             // clamped to it, not taken as written.
@@ -5913,7 +5913,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.font_kerning = m_inherit_parent ? m_inherit_parent->font_kerning : FontKerning::Auto;
         else if (val_lower == "none") style.font_kerning = FontKerning::None;
         else if (val_lower == "normal") style.font_kerning = FontKerning::Normal;
-        else if (val_lower == "auto") style.font_kerning = FontKerning::Auto;
+        else if (val_lower == "auto" || val_lower == "initial") style.font_kerning = FontKerning::Auto;
     } else if (prop == "font-variant-ligatures") {
         if (val_lower == "inherit" || val_lower == "unset") {
             style.font_variant_ligatures = m_inherit_parent ? m_inherit_parent->font_variant_ligatures : FontVariantLigatures::Normal;
@@ -7769,10 +7769,25 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
     const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
     const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
+    // Reverting an inherited font property with no UA declaration inherits
+    // from the parent; `initial` would instead discard that inherited value.
+    auto revert_font_longhand = [&](const char* name) {
+        const auto found = ua_values.find(name);
+        apply_longhand(style, name, found == ua_values.end() ? "inherit" : found->second);
+    };
+    auto is_font_revert = [](const std::string& raw) {
+        std::string value(css_trim_view(raw));
+        for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return value == "revert";
+    };
     for (const auto* declaration : font_decls) {
         std::string value = declaration->value;
         if (value.find("var(") != std::string::npos) {
             value = resolve_var_functions(value, style.custom_properties);
+        }
+        if (is_font_revert(value)) {
+            revert_font_longhand("font-size");
+            continue;
         }
         std::vector<std::pair<std::string, std::string>> longhands;
         if (expand_shorthand(declaration->property, value, longhands)) {
@@ -7908,6 +7923,10 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 if (!std::isspace(static_cast<unsigned char>(ch))) {
                     keyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
                 }
+            }
+            if (keyword == "revert") {
+                revert_font_longhand("font-size");
+                continue;
             }
             if (name == "font-size") {
                 if (is_revert(keyword)) {
@@ -8142,6 +8161,14 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             std::string value = declaration->value;
             if (value.find("var(") != std::string::npos) {
                 value = resolve_var_functions(value, style.custom_properties);
+            }
+            if (is_font_revert(value)) {
+                for (const char* name : {"line-height", "font-family", "font-weight", "font-style",
+                                         "font-kerning", "font-variant-ligatures", "font-feature-settings"}) {
+                    revert_font_longhand(name);
+                }
+                reapply_font_size_after(declaration);
+                continue;
             }
             std::vector<std::pair<std::string, std::string>> longhands;
             if (expand_shorthand(prop, value, longhands)) {

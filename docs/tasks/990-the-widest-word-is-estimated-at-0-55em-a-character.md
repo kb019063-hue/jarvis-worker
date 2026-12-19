@@ -8,15 +8,34 @@ The phase and finding document browser comparisons and regressions avoided.
 
 **Still open:** the minimum is not a full line-breaking implementation.
 Unicode opportunities, grapheme clusters, nowrap/pre whitespace, style
-boundaries and spacing need work; `break-all`, `anywhere` and common hyphens
-can affect the min-content width but the line breaker does not yet wrap at
-those opportunities. For example a zero-width float containing `host` with
-`overflow-wrap:anywhere` is 20px high here against Chromium's 80px.
+boundaries and spacing need work.
+
+**Phase 1216** ([phase](../phases/1216-break-all-and-anywhere-break-a-word-inside-itself.md),
+[finding](../findings/1216-the-breaker-had-no-opportunity-inside-a-word.md))
+mends the line breaker's half of `break-all` and `anywhere`: a text item under
+`word-break: break-all` becomes one item per code point before the breaker, and
+one under `overflow-wrap: anywhere` is split only as the emergency CSS Text 4
+§5.5 makes it — where the word is first on a line and still does not fit, so a
+word that fits, or that fits after a break at the space before it, is never cut.
+A 50px block holding `abcdefghij` is two lines under both, as Chromium 158
+paints it; a no-break character still glues under `break-all` and does not
+under `anywhere`, and `nowrap` still has no opportunity. An independent
+216-case page loses nothing and mends 35 lines (finding 1216).
+
+What that leaves here: `overflow-wrap: break-word` still does not break
+(it is the same emergency as `anywhere` once the value is kept),
+because the computed style keeps neither `normal` nor `break-word`; a hyphen
+and a CJK ideograph are still not opportunities for the breaker, though
+`longest_word_width` reads both; and the row's own zero-width float is still
+19px against Chromium's 80px for a different reason — a zero-width block lays
+its lines out in an 800px fallback (`available_width <= 0.0f`), so the word
+fits and nothing breaks.
 
 ## Files
 
 `src/layout/FloatTableLayout.cpp` (`char_width`, `longest_word_width`,
-`min_content_width`), `tests/suites/`
+`min_content_width`), `src/layout/LayoutBox.cpp` (`split_text_at_code_points` and the
+line breaker's opportunities, Phase 1216), `tests/suites/`
 
 ## Described in
 

@@ -1173,6 +1173,9 @@ public:
     void set_viewport(float w, float h) { m_viewport_width = w; m_viewport_height = h; }
     float viewport_width() const { return m_viewport_width; }
     float viewport_height() const { return m_viewport_height; }
+    void set_device_viewport(float w, float h) { m_device_width = w; m_device_height = h; }
+    float device_width() const { return m_device_width >= 0.0f ? m_device_width : m_viewport_width; }
+    float device_height() const { return m_device_height >= 0.0f ? m_device_height : m_viewport_height; }
 
     /// `flat_parent`, when given, is the computed style of the element's parent
     /// in the flat tree where that parent makes no box of its own (a
@@ -1328,6 +1331,8 @@ private:
     std::size_t m_next_author_selector_order{0};
     float m_viewport_width{800.0f};
     float m_viewport_height{600.0f};
+    float m_device_width{-1.0f};
+    float m_device_height{-1.0f};
     // Font size used to resolve em/ex/ch units for the element being resolved.
     mutable float m_em_base{16.0f};
     // The style `inherit` takes a value from while the element is cascaded:

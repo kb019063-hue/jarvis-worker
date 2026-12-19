@@ -34,6 +34,13 @@ enum class CustomElementState : uint8_t {
     FailedUpgrade
 };
 
+/// Asynchronous image request state for an HTML `<img>` element (HTML §4.8.4.3).
+enum class ImageLoadState : uint8_t {
+    Unset = 0,
+    Loading = 1,
+    Complete = 2,
+};
+
 /// Namespace of an element, per the WHATWG DOM standard.
 enum class ElementNamespace {
     HTML,
@@ -450,6 +457,11 @@ public:
     bool image_intrinsic_size_written() const { return m_image_intrinsic_size_written; }
     void set_image_intrinsic_size_written(bool written) const { m_image_intrinsic_size_written = written; }
 
+    ImageLoadState image_load_state() const { return m_image_load_state; }
+    void set_image_load_state(ImageLoadState state) { m_image_load_state = state; }
+    uint64_t image_load_generation() const { return m_rare ? m_rare->image_load_generation : 0; }
+    uint64_t bump_image_load_generation() { return ++rare().image_load_generation; }
+
     /// The element's animation, when its image source decoded as one (today
     /// only an animated GIF). Kept in Rare — almost no `<img>` animates — and
     /// read by the layout box's paint through the element, so LayoutBox pays
@@ -478,10 +490,7 @@ public:
     std::shared_ptr<Document> content_document() const {
         return m_rare ? m_rare->content_document.lock() : nullptr;
     }
-    void set_content_document(const std::shared_ptr<Document>& doc) {
-        if (!doc && !m_rare) return;
-        rare().content_document = doc;
-    }
+    void set_content_document(const std::shared_ptr<Document>& doc);
 
 protected:
     void dump_open(std::ostream& os, const std::string& indent, bool has_content) const override;
@@ -512,12 +521,14 @@ public:
     /// taints the destination canvas.
     mutable bool m_image_source_cross_origin{false};
     mutable bool m_image_intrinsic_size_written{false};
+    ImageLoadState m_image_load_state{ImageLoadState::Unset};
     std::shared_ptr<ShadowRoot> m_shadow_root;
     CustomElementState m_custom_state{CustomElementState::Uncustomized};
     /// What almost no element has, kept out of the element itself: a page of
     /// 800,000 elements should not pay for three empty strings each.
     struct Rare {
         uint64_t sheet_connection_epoch{0};
+        uint64_t image_load_generation{0};
         bool suppress_sheet_children{false};
         std::string is_value;
         std::string prefix;

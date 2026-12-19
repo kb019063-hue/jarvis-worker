@@ -451,6 +451,11 @@ void Node::mark_needs_layout() {
         }
     }
     m_needs_layout = true;
+    if (is_document()) {
+        static_cast<Document*>(this)->bump_dom_version();
+    } else if (auto doc = owner_document()) {
+        doc->bump_dom_version();
+    }
     auto curr = parent();
     while (curr) {
         if (curr->m_child_needs_layout) break;

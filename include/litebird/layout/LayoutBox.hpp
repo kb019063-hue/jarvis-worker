@@ -199,6 +199,10 @@ public:
     /// it contains its own floats (CSS 2.1 section 9.4.1).
     bool establishes_bfc() const;
 
+    bool is_iframe_node() const;
+    float iframe_intrinsic_width() const;
+    float iframe_intrinsic_height() const;
+
     /// Used border widths for one box, or empty to use style.border_width.
     /// Collapsed tables resolve each shared edge by width, then style, and
     /// hand the winner to every cell it touches; the half-paint model stays.
@@ -212,6 +216,30 @@ public:
     // `border_override` is the presence flag; keeping this payload inline avoids
     // a second optional discriminator on every layout box.
     BorderPaintOverride border_paint_override{};
+    /// One collapsed-table container band: a resolved row, row-group, column,
+    /// column-group or table edge as a ready-to-paint rectangle (Phase 1210).
+    /// The table box owns the list in paint order — lowest origin first — and
+    /// PaintCommand draws it before the cells, so a cell's own resolution
+    /// covers the segments it owns.
+    struct CollapsedBand {
+        Rect rect;
+        Color color;
+        BorderStyle style;
+        float width{0.0f};
+        bool vertical{false};  // a vertical strip; false: a horizontal one
+    };
+    /// The collapsed-table border bands live beside the box tree in a registry
+    /// keyed by box, not on the box: tests/suites/423 caps LayoutBox under 400
+    /// bytes and the vector would spend 24 of them on every box. The paint
+    /// reads them through `collapsed_bands_of`, `set_collapsed_bands` writes
+    /// them (an empty vector erases the entry), `shift_position` moves the
+    /// rectangles with their box, and `LayoutTree::build` clears the registry
+    /// so a table that left the tree leaves no entry behind.
+    static std::shared_ptr<std::vector<CollapsedBand>> collapsed_bands_of(
+        const LayoutBox* box);
+    static void set_collapsed_bands(const LayoutBox* box,
+                                    std::vector<CollapsedBand> bands);
+    static void clear_collapsed_bands();
     /// The background layers the canvas took over (CSS Backgrounds 3 §2.14.2,
     /// Phase 808): the whole stack of the html or body element the canvas
     /// paints for, bottom of the vector first at paint time. The box that
@@ -303,6 +331,12 @@ public:
     /// it is outside the principal box -- and `resolve_list_markers` gives it
     /// its place and size after the layout has been placed.
     bool is_marker : 1 {false};
+    /// A collapsed table already paints this box's edges as bands in the
+    /// table's chrome: the box keeps its resolved border widths and styles
+    /// (tests/suites/543 reads them) but its own DrawBorder is skipped, so
+    /// a row's box band cannot eat a cell's corner (p17) and the cell's box
+    /// edges cannot overwrite the straddled band rectangles (p6).
+    bool collapsed_border_owned : 1 {false};
 
     void mark_needs_layout() {
         needs_layout = true;

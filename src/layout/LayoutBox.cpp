@@ -1077,7 +1077,8 @@ bool LayoutBox::establishes_ifc() const {
             child->box_type == BoxType::AnonymousBlock ||
             child->box_type == BoxType::TableNode ||
             child->box_type == BoxType::TableRowNode ||
-            child->box_type == BoxType::TableCellNode) {
+            child->box_type == BoxType::TableCellNode ||
+            (child->is_iframe_node() && child->style->is_block_level() && !child->style->is_inline_block())) {
             return false;
         }
         // A replaced element is blockified when its `display` says block
@@ -2047,7 +2048,7 @@ void LayoutBox::layout_flex(float containing_width) {
             // content width because `width_basis_override` is not inherited.
             const float saved_width_basis = child->width_basis_override;
             child->width_basis_override = dimensions.content.width;
-            child->layout(child_avail_w);
+            child->layout(child_avail_w, container_inner_h >= 0.0f ? container_inner_h : -1.0f);
             child->width_basis_override = saved_width_basis;
         }
 
@@ -2083,16 +2084,27 @@ void LayoutBox::layout_flex(float containing_width) {
             if (cs.min_width >= 0.0f) {
                 min_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.min_width - h_pb)
                                                                    : cs.min_width;
-            } else if (child->box_type == BoxType::ImageNode && child->image &&
-                       child->image->width > 0) {
+            } else if (child->box_type == BoxType::ImageNode &&
+                       (child->is_iframe_node() || (child->image && child->image->width > 0))) {
                 // The automatic minimum of a replaced flex item is its
                 // min-content width (the intrinsic width), capped by a
                 // definite preferred width. Eight 50%-wide pictures in a
                 // 300px row therefore remain 40px each; a declared 30px width
-                // still wins over a 40px intrinsic size.
-                const float intrinsic = static_cast<float>(child->image->width);
-                const float preferred = cs.width >= 0.0f ? cs.width : intrinsic;
-                min_size = std::max(0.0f, std::min(intrinsic, preferred) - h_pb);
+                // still wins over a 40px intrinsic size. An iframe's image is
+                // rasterized after layout, so read its intrinsic width here.
+                if (child->is_iframe_node()) {
+                    const float intrinsic = child->iframe_intrinsic_width();
+                    const float preferred = (cs.width >= 0.0f)
+                                                ? ((cs.box_sizing == BoxSizing::BorderBox)
+                                                       ? std::max(0.0f, cs.width - h_pb)
+                                                       : cs.width)
+                                                : intrinsic;
+                    min_size = std::min(intrinsic, preferred);
+                } else {
+                    const float intrinsic = static_cast<float>(child->image->width);
+                    const float preferred = cs.width >= 0.0f ? cs.width : intrinsic;
+                    min_size = std::max(0.0f, std::min(intrinsic, preferred) - h_pb);
+                }
                 image_auto_min = true;
             }
             if (cs.max_width >= 0.0f) {
@@ -3047,7 +3059,28 @@ void LayoutBox::layout_grid(float containing_width) {
         // contributes without it, which is how the loop between row and item
         // is broken (Chromium does the same). The share is answered below,
         // against the finished `area_h`, in the block-axis stretch case.
-        in_flow[i]->layout(item_w);
+        // An iframe with definite fixed template rows takes that track height
+        // immediately so its 150px intrinsic height does not expand a fixed
+        // row (e.g. `grid-template-rows: 120px` with `height: 100%`).
+        float item_avail_h = -1.0f;
+        if (in_flow[i]->is_iframe_node() && placements[i].r_end <= s.grid_template_rows.size()) {
+            float sum = 0.0f;
+            bool all_fixed = true;
+            for (size_t r = placements[i].r_start; r < placements[i].r_end; ++r) {
+                if (s.grid_template_rows[r] < 0.0f) {
+                    all_fixed = false;
+                    break;
+                }
+                sum += s.grid_template_rows[r];
+            }
+            if (all_fixed) {
+                if (placements[i].r_end > placements[i].r_start + 1) {
+                    sum += row_gap * static_cast<float>(placements[i].r_end - placements[i].r_start - 1);
+                }
+                item_avail_h = sum;
+            }
+        }
+        in_flow[i]->layout(item_w, item_avail_h);
         float item_h = in_flow[i]->dimensions.margin_box().height;
         size_t rs = std::min(placements[i].r_start, num_rows - 1);
         size_t span = std::max(size_t(1), placements[i].r_end - rs);
@@ -3150,7 +3183,9 @@ void LayoutBox::layout_grid(float containing_width) {
                 // here because the intrinsic size is no longer written into
                 // the style (see `populate_special_element_box`), which is what
                 // this test used to rely on.
-                if (item_cs.width < 0.0f && child->box_type != BoxType::ImageNode) {
+                if (item_cs.width < 0.0f &&
+                    (child->box_type != BoxType::ImageNode ||
+                     (child->is_iframe_node() && item_cs.justify_self == AlignSelf::Stretch))) {
                     float item_h_extra = child->dimensions.margin.left + child->dimensions.margin.right +
                                          child->dimensions.border.left + child->dimensions.border.right +
                                          child->dimensions.padding.left + child->dimensions.padding.right;
@@ -3205,9 +3240,10 @@ void LayoutBox::layout_grid(float containing_width) {
                 // auto` is left alone by the inline-axis case above and still
                 // takes the row here, which is what the rest of the page wants.
                 const bool ratio_answers_height =
-                    child->box_type == BoxType::ImageNode &&
+                    child->box_type == BoxType::ImageNode && !child->is_iframe_node() &&
                     (item_cs.width >= 0.0f || item_cs.width_percent >= 0.0f);
-                if (item_cs.height < 0.0f && !ratio_answers_height) {
+                if (item_cs.height < 0.0f && !ratio_answers_height &&
+                    (!child->is_iframe_node() || item_cs.align_self == AlignSelf::Stretch)) {
                     float item_v_extra = child->dimensions.margin.top + child->dimensions.margin.bottom +
                                          child->dimensions.border.top + child->dimensions.border.bottom +
                                          child->dimensions.padding.top + child->dimensions.padding.bottom;
@@ -4917,7 +4953,12 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             // this reduced available width.
             float layout_width = std::max(0.0f, cb.width - (bs.has_left ? inset.left : 0.0f) -
                                                          (bs.has_right ? inset.right : 0.0f));
-            const bool width_is_auto = bs.width < 0.0f && !bs.width_fit_content;
+            // CSS 2.1 §10.3.8: an absolutely positioned replaced element
+            // resolves `width` to its intrinsic/ratio/declared size first rather
+            // than solving `cb.width - left - right`, so `margin: auto`
+            // absorbs remaining horizontal space between `left` and `right`.
+            const bool is_replaced = box->box_type == BoxType::ImageNode;
+            const bool width_is_auto = !is_replaced && bs.width < 0.0f && !bs.width_fit_content;
             if (width_is_auto && !(bs.has_left && bs.has_right)) {
                 const float ml = bs.margin_left_auto ? 0.0f : box->dimensions.margin.left;
                 const float mr = bs.margin_right_auto ? 0.0f : box->dimensions.margin.right;
@@ -4928,8 +4969,11 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                 layout_width = content_width + ml + mr + h_edges;
             }
 
+            // CSS 2.1 §10.6.5 Step 1: a replaced element's auto height resolves
+            // via §10.3.2 (`layout_image`), never by stretching to
+            // `cb.height - top - bottom`.
             bool solved_height = false;
-            if (bs.has_top && bs.has_bottom && bs.height < 0.0f && !bs.height_fit_content) {
+            if (!is_replaced && bs.has_top && bs.has_bottom && bs.height < 0.0f && !bs.height_fit_content) {
                 box->dimensions.content.height = std::max(0.0f, cb.height - inset.top - inset.bottom - v_edges);
                 solved_height = true;
             }
@@ -5088,6 +5132,45 @@ void LayoutBox::shift_position(float dx, float dy) {
     }
 }
 
+namespace {
+
+float parse_iframe_attr_dim(const Element& el, const char* name, float fallback) {
+    const std::string* raw = el.attribute(name);
+    if (!raw) return fallback;
+    std::size_t start = 0;
+    while (start < raw->size() && std::isspace(static_cast<unsigned char>((*raw)[start]))) ++start;
+    std::size_t end_ws = raw->size();
+    while (end_ws > start && std::isspace(static_cast<unsigned char>((*raw)[end_ws - 1]))) --end_ws;
+    if (start >= end_ws) return fallback;
+    const std::string trimmed = raw->substr(start, end_ws - start);
+    char* end = nullptr;
+    const float val = std::strtof(trimmed.c_str(), &end);
+    if (end == trimmed.c_str() || !std::isfinite(val) || val < 0.0f) return fallback;
+    std::string unit = trimmed.substr(static_cast<std::size_t>(end - trimmed.c_str()));
+    for (char& c : unit) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (unit.empty() || unit == "px") return val;
+    return fallback;
+}
+
+} // namespace
+
+bool LayoutBox::is_iframe_node() const {
+    return box_type == BoxType::ImageNode && node && node->is_element() &&
+           !node->as_element()->is_foreign() && node->as_element()->tag_name() == "iframe";
+}
+
+float LayoutBox::iframe_intrinsic_width() const {
+    if (!node || !node->is_element()) return 300.0f;
+    return parse_iframe_attr_dim(*node->as_element(), "width", 300.0f);
+}
+
+float LayoutBox::iframe_intrinsic_height() const {
+    if (!node || !node->is_element()) return 150.0f;
+    return parse_iframe_attr_dim(*node->as_element(), "height", 150.0f);
+}
+
 // A replaced element's used size: CSS 2.1 §10.3.2 (inline, in a line) and
 // §10.4 (block-level). The specified width is the first of `width`, the
 // intrinsic size and 300px that applies; a percentage width is a share of the
@@ -5107,6 +5190,46 @@ void LayoutBox::layout_image(float containing_width) {
                  dimensions.padding.left + dimensions.padding.right;
     float v_pb = dimensions.border.top + dimensions.border.bottom +
                  dimensions.padding.top + dimensions.padding.bottom;
+
+    if (is_iframe_node()) {
+        float w = (s.width >= 0.0f)
+                      ? ((s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.width - h_pb) : s.width)
+                      : iframe_intrinsic_width();
+        float h = (s.height >= 0.0f)
+                      ? ((s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.height - v_pb) : s.height)
+                      : iframe_intrinsic_height();
+        if (s.max_width >= 0.0f) {
+            const float max_w = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.max_width - h_pb) : s.max_width;
+            w = std::min(w, max_w);
+        }
+        if (s.min_width >= 0.0f) {
+            const float min_w = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.min_width - h_pb) : s.min_width;
+            w = std::max(w, min_w);
+        }
+        if (s.max_height >= 0.0f) {
+            const float max_h = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.max_height - v_pb) : s.max_height;
+            h = std::min(h, max_h);
+        }
+        if (s.min_height >= 0.0f) {
+            const float min_h = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.min_height - v_pb) : s.min_height;
+            h = std::max(h, min_h);
+        }
+        if (s.is_block_level() && !s.is_inline_block() && !s.is_out_of_flow() && !s.is_floated()) {
+            const float outer_w = w + h_pb;
+            if (s.margin_left_auto && s.margin_right_auto) {
+                const float rem = std::max(0.0f, containing_width - outer_w);
+                dimensions.margin.left = rem * 0.5f;
+                dimensions.margin.right = rem * 0.5f;
+            } else if (s.margin_left_auto) {
+                dimensions.margin.left = std::max(0.0f, containing_width - outer_w - dimensions.margin.right);
+            } else if (s.margin_right_auto) {
+                dimensions.margin.right = std::max(0.0f, containing_width - outer_w - dimensions.margin.left);
+            }
+        }
+        dimensions.content.width = w;
+        dimensions.content.height = h;
+        return;
+    }
 
     // The **declared** numbers, before `box-sizing` takes any edge out of
     // them: the ratio of a replaced element is taken from what the page wrote

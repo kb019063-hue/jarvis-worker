@@ -134,7 +134,7 @@ are now right in what is painted too, and rows 1, 3, 6, 7 and 10 are also right
 in what is painted. Only row 11 — the paused animation's value — is still the
 engine's own answer on either side.
 
-- `make test`: **1,099 suites, all passed**, cross-origin 114 checks, 0
+- `make test`: **1,106 suites, all passed**, cross-origin 114 checks, 0
   failures.
 - `make diff-values` 200 cases / 5,626 answers; `diff-computed` 2,646 (36
   excluded); `diff-rules` 7,706; `diff-style-api` 4,340 (73 excluded) — no

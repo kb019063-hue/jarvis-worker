@@ -1334,6 +1334,23 @@ inline bool operator_spacing_ok(const std::string& text) {
 
 } // namespace calc_detail
 
+// The computed value of a math function in an `<integer>` slot (CSS Values 4
+// §10.1: a math function stands wherever a number or an integer may, and an
+// `<integer>` is resolved at computed-value time). Chromium 158 rounds half up
+// — `calc(2.5)` computes to 3, `calc(-0.5)` to 0, `calc(-2.5)` to -2 — and the
+// property then clamps the number to its own range, which is the caller's.
+// False when `text` is not a calculation this engine can read: one whose `+` or
+// `-` has no spaces (Chromium 158 refuses `calc( 1+2 )`), one that makes a
+// length, and one waiting on a `var()` or an `env()`.
+inline bool calc_integer_round(const std::string& text, double& out) {
+    if (!calc_detail::operator_spacing_ok(text)) return false;
+    CalcTriple value;
+    if (!calc_eval_text(text, CalcContext{}, value)) return false;
+    if (value.dimension) return false;
+    out = std::floor(value.number + 0.5);
+    return std::isfinite(out);
+}
+
 // The folded canonical form of `text` (a calc(), or a min(), max() or clamp()
 // that is the whole value), when it is one the folded form covers; see the
 // header above. Returns false, and leaves `out` alone, for anything else.

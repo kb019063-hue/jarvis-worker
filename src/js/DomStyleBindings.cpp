@@ -2707,6 +2707,15 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         return true;
     }
     if (value.empty()) return false;
+    // CSS Variables 1 §3.1: a declaration whose value carries a `var()` is
+    // valid when it is parsed -- the grammar is the one after substitution.
+    // Chromium 158 keeps `color: url("x") var(--x)`, and a theme's token may
+    // well stand beside a word of the property's own; the declared value is
+    // the text as written, as it is for a bare `var()`.
+    if (css_holds_var_function(value) && css_is_declaration_value(value)) {
+        out = value;
+        return true;
+    }
     const std::string lower = ascii_lower(value);
     if (is_grid_property(property)) {
         if (is_global_keyword(lower)) {
@@ -3097,9 +3106,42 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         case ValueKind::Integer: {
             std::size_t at = 0;
             double number = 0;
-            if (!parse_css_number(lower, at, number) || at != lower.size() || number != std::floor(number)) return false;
-            out = format_number(number);
-            return true;
+            if (parse_css_number(lower, at, number) && at == lower.size() && number == std::floor(number)) {
+                out = format_number(number);
+                return true;
+            }
+            // A math function is an `<integer>` too (CSS Values 4 §10.1), and a
+            // static one is written back folded inside `calc(...)` where the
+            // browser writes it: `calc(1 + 2)` reads `calc(3)`, `max(1, 2)`
+            // reads `calc(2)`, and a fraction keeps its text (`calc(1.5)`).
+            // One that makes a length is no integer and is refused
+            // (`calc(1px)`, `calc(1 + 2%)`), and so is a bad calculation
+            // (`calc( 1+2 )`, `calc()`). A calculation waiting on a `var()` or
+            // an `env()` is kept as it was written, as Chromium 158 keeps it —
+            // it is invalid at computed-value time and the property then takes
+            // its initial value.
+            if (!litebird::grid_calc_family(lower).empty()) {
+                const std::string math = ascii_lower(value);
+                litebird::CalcTriple triple;
+                if (litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) {
+                    // A `+` or a `-` with no space on each side is no operator
+                    // (CSS Values 4 §10.1), so `calc( 1+2 )` is refused — the
+                    // parser here is willing where the browser is not.
+                    if (triple.dimension || !litebird::calc_detail::operator_spacing_ok(math)) return false;
+                    out = "calc(" + litebird::calc_num_text(triple.number) + ")";
+                    return true;
+                }
+                // A calculation waiting on a `var()` or an `env()` is kept as
+                // it was written, as Chromium 158 keeps it: it is invalid at
+                // computed-value time, and the property then takes its initial
+                // value. Anything else that will not resolve is no integer.
+                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
+                    out = value;
+                    return true;
+                }
+                return false;
+            }
+            return false;
         }
     }
     return false;
@@ -7142,6 +7184,15 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
         unmatched = false;
         stray_brace = false;
     };
+    // Whether `current` ends in the function name `url`, an ident of its own:
+    // a comment inside that function's parentheses is the url token's text.
+    int url_depth = 0;
+    const auto current_ends_with_url = [&current] {
+        const std::size_t size = current.size();
+        if (size < 3) return false;
+        if (ascii_lower(current.substr(size - 3)) != "url") return false;
+        return size == 3 || !css_is_ident_char(current[size - 4]);
+    };
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
         if (quote) {
@@ -7166,6 +7217,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             if (c == '\n' || c == '\r' || c == '\f') {
                 if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
                 current.clear();
+                url_depth = 0;
                 quote = 0;   // the newline closed the string, as a bad string
                 unmatched = false;
                 stray_brace = false;
@@ -7220,7 +7272,14 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // An unfinished rule retains source for calc validation, but the
             // rest of its declarations must see the same comment separator
             // the rule scanner supplied before EOF recovery was added.
-            if (rule_comments_as_space) current += ' ';
+            // A comment inside an unquoted `url(` is that token's text, not a
+            // separator: `url(a/*q*/b)` is one url token whose text is
+            // `a/*q*/b`, which is what Chromium 158 reads back.
+            if (url_depth > 0) {
+                current.append(text, i, (end == std::string::npos ? text.size() : end + 2) - i);
+            } else if (rule_comments_as_space) {
+                current += ' ';
+            }
             if (end == std::string::npos) break;
             i = end + 1;
             continue;
@@ -7236,10 +7295,12 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             current += text[++i];
         } else if (c == '(') {
             open.push_back('(');
+            if (current_ends_with_url()) ++url_depth;
             current += c;
         } else if (c == ')') {
             if (!open.empty() && open.back() == '(') open.pop_back();
             else if (block_shield) unmatched = true;
+            if (url_depth > 0) --url_depth;
             current += c;
         } else if (block_shield && c == '[') {
             open.push_back('[');
@@ -7259,6 +7320,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             } else if (open.empty()) {
                 // The declaration's own closer, without it.
                 finish(false, i);
+                url_depth = 0;
                 segment_start = i + 1;
             } else {
                 // Inside an open function or bracket block: a stray token,
@@ -7269,6 +7331,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             }
         } else if (c == ';' && open.empty()) {
             finish(false, i);
+            url_depth = 0;
             segment_start = i + 1;
         } else {
             current += c;
@@ -7406,6 +7469,8 @@ struct SheetRule {
     mutable int cached_match{-1};
     mutable float cached_width{0.0f};
     mutable float cached_height{0.0f};
+    mutable float cached_device_width{0.0f};
+    mutable float cached_device_height{0.0f};
     /// The answer `supports_text` was last given: a condition is a fact of
     /// the engine, not of the window, so it is asked once per rule and kept.
     /// -1 is "not asked yet".
@@ -7438,6 +7503,8 @@ struct SheetRule {
         cached_match = -1;
         cached_width = 0.0f;
         cached_height = 0.0f;
+        cached_device_width = 0.0f;
+        cached_device_height = 0.0f;
     }
 };
 
@@ -7975,6 +8042,15 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         bool closed = false;
         bool stray_brace = false;
         char quote = 0;
+        // An unquoted `url(`'s text is one token: a comment inside it is the
+        // token's own text, not whitespace (`url(a/*q*/b)` is the url
+        // `a/*q*/b`, Chromium 158), so it is kept as written.
+        int url_depth = 0;
+        const auto body_ends_with_url = [&body] {
+            if (body.size() < 3) return false;
+            if (ascii_lower(body.substr(body.size() - 3)) != "url") return false;
+            return body.size() == 3 || !css_is_ident_char(body[body.size() - 4]);
+        };
         while (at < css.size()) {
             const char c = css[at++];
             if (quote) {
@@ -7983,7 +8059,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 else if (c == quote) quote = 0;
             } else if (c == '/' && at < css.size() && css[at] == '*') {
                 const auto end = css.find("*/", at + 1);
-                body += ' ';
+                if (url_depth > 0) {
+                    if (end == std::string::npos) { body.append(css, at - 1, css.size() - (at - 1)); at = css.size(); break; }
+                    body.append(css, at - 1, end + 2 - (at - 1));
+                } else {
+                    body += ' ';
+                }
                 if (end == std::string::npos) { at = css.size(); break; }
                 at = end + 2;
             } else if (c == '\"' || c == '\'') {
@@ -7997,12 +8078,14 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 body += c;
             } else if (c == '(') {
                 open.push_back('(');
+                if (body_ends_with_url()) ++url_depth;
                 body += c;
             } else if (c == '[') {
                 open.push_back('[');
                 body += c;
             } else if (c == ')') {
                 if (!open.empty() && open.back() == '(') open.pop_back();
+                if (url_depth > 0) --url_depth;
                 body += c;
             } else if (c == ']') {
                 if (!open.empty() && open.back() == '[') open.pop_back();
@@ -8259,7 +8342,7 @@ std::string serialize_declarations(const std::vector<RawDeclaration>& declaratio
 std::string rule_block_text(RuleState& state);
 std::vector<std::string> media_alternatives(const std::string& query);
 std::string serialise_media_query(const std::string& raw);
-bool media_text_matches(const std::string& text);
+bool media_text_matches(const std::string& text, const Document* doc = nullptr);
 
 /// Parses `text` as one rule for `insertRule`: a style rule, or an `@media`
 /// rule and the rules in its block. False when it is not one.
@@ -8350,13 +8433,15 @@ std::shared_ptr<ParsedSheet> sheet_for(Realm& realm, const std::string& css) {
 
 /// Whether the cascade reads an element's sheet: it is in a document, and its
 /// `media` is not print.
-bool sheet_is_applied(Element& element) {
+bool sheet_is_applied(Realm& realm, Element& element) {
     if (!element.is_connected()) return false;
+    auto doc = element.owner_document();
+    if (doc && !doc->in_layout_update()) doc->ensure_parent_layout();
     // The sheet's own media list decides (Phase 857), through the one
     // evaluator `matchMedia` answers with — with the attribute's change fed
     // into the list first (Phase 864): a set, a reflected `style.media`
     // write or a removal overwrites the list, as both references answer.
-    StylePart& part = current_realm().part<StylePart>();
+    StylePart& part = realm.part<StylePart>();
     auto found = part.sheet_objects.find(&element);
     if (found != part.sheet_objects.end() && found->second.sheet) {
         const std::string attr = element.get_attribute("media");
@@ -8364,9 +8449,9 @@ bool sheet_is_applied(Element& element) {
             found->second.sheet->media_text = attr;
             found->second.media_attr_seen = attr;
         }
-        return media_text_matches(found->second.sheet->media_text);
+        return media_text_matches(found->second.sheet->media_text, doc.get());
     }
-    return evaluate_media_query(std::string());
+    return evaluate_media_query(std::string(), doc.get());
 }
 
 // The sheet one element has at this state of the tree: unchanged source keeps
@@ -8463,7 +8548,7 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
         }
         entry.sheet->media_text = element.get_attribute("media");
         entry.media_attr_seen = entry.sheet->media_text;
-        entry.applied = sheet_is_applied(element);
+        entry.applied = sheet_is_applied(realm, element);
         entry.version = Node::tree_version();
         entry.source = text;
     }
@@ -8478,12 +8563,12 @@ JsValue sheet_object(Realm& realm, Element& element) {
     auto found = part.sheet_objects.find(&element);
     if (found != part.sheet_objects.end() && found->second.object.is_object()) {
         if (found->second.version != Node::tree_version()) {
-            found->second.applied = sheet_is_applied(element);
+            found->second.applied = sheet_is_applied(realm, element);
             found->second.version = Node::tree_version();
         }
         return found->second.object;
     }
-    const bool applied = sheet_is_applied(element);
+    const bool applied = sheet_is_applied(realm, element);
     // A `<link>` sheet's `href` is the address it was loaded from, after any
     // redirect (Chromium 158 answers the sheet's own URL); an inline sheet has
     // none, its rules being the element's text.
@@ -9313,11 +9398,11 @@ std::string serialise_media_text(const std::string& raw) {
 /// Whether the list's text matches at all: a media query list matches when
 /// ANY of its alternatives matches (both references apply a sheet whose list
 /// is `screen, print` on this engine's screen).
-bool media_text_matches(const std::string& text) {
+bool media_text_matches(const std::string& text, const Document* doc) {
     const std::vector<std::string> alternatives = media_alternatives(text);
-    if (alternatives.empty()) return evaluate_media_query(text);
+    if (alternatives.empty()) return evaluate_media_query(text, doc);
     for (const std::string& alternative : alternatives) {
-        if (evaluate_media_query(alternative)) return true;
+        if (evaluate_media_query(alternative, doc)) return true;
     }
     return false;
 }
@@ -9353,197 +9438,6 @@ std::vector<std::string> media_alternatives(const std::string& query) {
     return out;
 }
 
-/// The terms of one alternative, split on the top-level ` and `.
-std::vector<std::string> media_terms(const std::string& alternative) {
-    std::vector<std::string> out;
-    std::string current;
-    int depth = 0;
-    std::size_t i = 0;
-    while (i < alternative.size()) {
-        const char c = alternative[i];
-        if (c == '(') {
-            ++depth;
-            current += c;
-            ++i;
-            continue;
-        }
-        if (c == ')') {
-            if (depth > 0) --depth;
-            current += c;
-            ++i;
-            continue;
-        }
-        if (depth == 0 && is_ascii_space(c)) {
-            std::size_t word_start = i;
-            while (word_start < alternative.size() && is_ascii_space(alternative[word_start])) ++word_start;
-            std::size_t word_end = word_start;
-            while (word_end < alternative.size() && !is_ascii_space(alternative[word_end]) &&
-                   alternative[word_end] != '(') {
-                ++word_end;
-            }
-            if (ascii_lower(alternative.substr(word_start, word_end - word_start)) == "and") {
-                const std::string part = trim(current);
-                if (!part.empty()) out.push_back(part);
-                current.clear();
-                i = word_end;
-                continue;
-            }
-            current += alternative.substr(i, word_end - i);
-            i = word_end;
-            continue;
-        }
-        current += c;
-        ++i;
-    }
-    const std::string part = trim(current);
-    if (!part.empty()) out.push_back(part);
-    return out;
-}
-
-/// A length as the window counts it: `px`, `em`/`rem` at 16px, and a bare
-/// number, which a media query takes for px. False when it is not a length.
-bool media_length(const std::string& text, double& out) {
-    const std::string value = trim(text);
-    if (value.empty()) return false;
-    char* end = nullptr;
-    const double number = std::strtod(value.c_str(), &end);
-    if (end == value.c_str()) return false;
-    std::string unit = ascii_lower(trim(std::string(end)));
-    if (unit.empty() || unit == "px") out = number;
-    else if (unit == "em" || unit == "rem") out = number * 16.0;
-    else if (unit == "pt") out = number * (96.0 / 72.0);
-    else if (unit == "in") out = number * 96.0;
-    else return false;
-    return true;
-}
-
-/// One parenthesised feature: `(min-width: 600px)`, `(orientation: landscape)`,
-/// `(hover)`. False when this engine does not know it, which the standard
-/// says is the same answer as a feature that does not match.
-bool media_feature_matches(const std::string& feature, float viewport_width, float viewport_height) {
-    std::string name = feature;
-    std::string value;
-    const auto colon = feature.find(':');
-    if (colon != std::string::npos) {
-        name = feature.substr(0, colon);
-        value = trim(feature.substr(colon + 1));
-        if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) {
-            value = value.substr(1, value.size() - 2);
-        }
-    }
-    name = ascii_lower(trim(name));
-    const std::string lower_value = ascii_lower(value);
-
-    if (name == "min-width" || name == "max-width" || name == "width" ||
-        name == "min-inline-size" || name == "max-inline-size" || name == "inline-size") {
-        double wanted = 0;
-        if (!media_length(value, wanted)) return false;
-        const double actual = viewport_width;
-        if (name == "width" || name == "inline-size") return std::abs(actual - wanted) < 1e-6;
-        return (name == "min-width" || name == "min-inline-size") ? actual >= wanted - 1e-6 : actual <= wanted + 1e-6;
-    }
-    if (name == "min-height" || name == "max-height" || name == "height") {
-        double wanted = 0;
-        if (!media_length(value, wanted)) return false;
-        const double actual = viewport_height;
-        if (name == "height") return std::abs(actual - wanted) < 1e-6;
-        return name == "min-height" ? actual >= wanted - 1e-6 : actual <= wanted + 1e-6;
-    }
-    if (name == "orientation") {
-        const bool landscape = viewport_width >= viewport_height;
-        if (lower_value == "landscape") return landscape;
-        if (lower_value == "portrait") return !landscape;
-        return false;
-    }
-    if (name == "resolution" || name == "min-resolution" || name == "max-resolution") {
-        // The window is a 96 dpi screen, which is 1dppx.
-        double wanted = 0;
-        const std::string trimmed = trim(lower_value);
-        char* end = nullptr;
-        const double number = std::strtod(trimmed.c_str(), &end);
-        if (end == trimmed.c_str()) return false;
-        const std::string unit = trim(std::string(end));
-        if (unit == "dpi") wanted = number / 96.0;
-        else if (unit == "dpcm") wanted = number * (2.54 / 96.0);
-        else if (unit == "dppx" || unit == "x") wanted = number;
-        else return false;
-        if (name == "resolution") return std::abs(wanted - 1.0) < 1e-6;
-        return name == "min-resolution" ? 1.0 >= wanted - 1e-6 : 1.0 <= wanted + 1e-6;
-    }
-    if (name == "prefers-color-scheme") return lower_value == "light";
-    if (name == "prefers-reduced-motion") return lower_value == "no-preference";
-    if (name == "prefers-contrast") return lower_value == "no-preference";
-    if (name == "hover" || name == "any-hover") return lower_value == "hover" || value.empty();
-    if (name == "pointer" || name == "any-pointer") {
-        return lower_value == "fine" || (value.empty() && name == "pointer");
-    }
-    if (name == "scripting") return lower_value == "enabled" || (value.empty());
-    if (name == "color") {
-        double wanted = 0;
-        if (value.empty()) return true; // `(color)`: a colour screen, and it is one
-        if (!media_length(value, wanted)) {
-            char* end = nullptr;
-            wanted = std::strtod(value.c_str(), &end);
-            if (end == value.c_str()) return false;
-        }
-        return wanted >= 8;
-    }
-    return false;
-}
-
-/// Whether a media query list matches this window. The features are the ones
-/// this engine can answer for: the media type, width and height with `min-`
-/// and `max-`, orientation, resolution (a 96 dpi screen, so `1dppx`), the
-/// user preferences the window already answers `matchMedia` with, and
-/// `(color)`. An unknown feature does not match, as the standard has it, and
-/// an empty query matches everything.
-bool media_query_matches(const std::string& query, float viewport_width, float viewport_height) {
-    const std::vector<std::string> alternatives = media_alternatives(query);
-    if (alternatives.empty()) return true;
-    for (const auto& alternative : alternatives) {
-        std::vector<std::string> terms = media_terms(alternative);
-        if (terms.empty()) continue;
-        bool negated = false;
-        const std::string first = ascii_lower(terms.front());
-        if (first.compare(0, 4, "not ") == 0) {
-            negated = true;
-            terms.front() = trim(terms.front().substr(4));
-        } else if (first.compare(0, 5, "only ") == 0) {
-            terms.front() = trim(terms.front().substr(5));
-        }
-        bool matches = true;
-        for (const auto& term : terms) {
-            const std::string text = trim(term);
-            if (text.empty()) continue;
-            if (text.front() == '(') {
-                std::string inside = trim(text.substr(1, text.back() == ')' ? text.size() - 2 : text.size() - 1));
-                if (inside.empty()) {
-                    matches = false;
-                    break;
-                }
-                if (inside.front() == '(') {
-                    // `((min-width: 600px))` is the same question.
-                    inside = trim(inside.substr(1, inside.back() == ')' ? inside.size() - 2 : inside.size() - 1));
-                }
-                if (!media_feature_matches(inside, viewport_width, viewport_height)) {
-                    matches = false;
-                    break;
-                }
-                continue;
-            }
-            // A media type.
-            const std::string type = ascii_lower(text);
-            if (type != "all" && type != "screen") {
-                matches = false;
-                break;
-            }
-        }
-        if (negated) matches = !matches;
-        if (matches) return true;
-    }
-    return false;
-}
-
 /// Whether a `@media` rule's query holds for this window, read once per
 /// window: a sheet's block is asked about by every element the cascade
 /// computes, and its text does not change between them.
@@ -9554,11 +9448,17 @@ bool length_px(Realm& realm, const Element& from, const std::string& lower, doub
 const Element* parent_element_of(const Element& el, std::shared_ptr<Node>& keep);
 const Element* parent_element_of(const Node& n, std::shared_ptr<Node>& keep);
 const Node* tree_root_of(const Node& n);
-bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewport_height) {
-    if (rule.cached_match < 0 || rule.cached_width != viewport_width || rule.cached_height != viewport_height) {
-        rule.cached_match = media_query_matches(rule.media_text, viewport_width, viewport_height) ? 1 : 0;
+bool media_rule_matches(const SheetRule& rule, const Document* doc,
+                        float viewport_width, float viewport_height,
+                        float device_width, float device_height) {
+    if (rule.cached_match < 0 || rule.cached_width != viewport_width ||
+        rule.cached_height != viewport_height || rule.cached_device_width != device_width ||
+        rule.cached_device_height != device_height) {
+        rule.cached_match = evaluate_media_query(rule.media_text, doc, true) ? 1 : 0;
         rule.cached_width = viewport_width;
         rule.cached_height = viewport_height;
+        rule.cached_device_width = device_width;
+        rule.cached_device_height = device_height;
     }
     return rule.cached_match == 1;
 }
@@ -9689,9 +9589,16 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     block.orphan = !pseudo_element.empty() && !block.generated;
     float viewport_width = 1024.0f;
     float viewport_height = 768.0f;
-    if (auto document = element.owner_document()) {
-        viewport_width = document->viewport_width();
-        viewport_height = document->viewport_height();
+    float device_width = 1024.0f;
+    float device_height = 768.0f;
+    std::shared_ptr<Document> keep_doc = element.owner_document();
+    const Document* owner_doc = keep_doc.get();
+    if (keep_doc) {
+        if (!keep_doc->in_layout_update()) keep_doc->ensure_parent_layout();
+        viewport_width = keep_doc->viewport_width();
+        viewport_height = keep_doc->viewport_height();
+        device_width = keep_doc->device_width();
+        device_height = keep_doc->device_height();
     }
     std::vector<Matched> matched;
     if (!pseudo_element.empty()) {
@@ -9772,7 +9679,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // walking forever.
                 if (rule->is_import()) {
                     const ParsedSheet* loaded = rule->import_sheet.get();
-                    if (loaded && (rule->import_media.empty() || media_text_matches(rule->import_media)) &&
+                    if (loaded && (rule->import_media.empty() || media_text_matches(rule->import_media, owner_doc)) &&
                         std::find(import_stack.begin(), import_stack.end(), loaded) == import_stack.end()) {
                         import_stack.push_back(loaded);
                         walk(loaded->rules, layer, css_layer);
@@ -9781,8 +9688,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     continue;
                 }
                 if (rule->is_media()) {
-                    if (media_rule_matches(*rule, viewport_width, viewport_height))
+                    if (media_rule_matches(*rule, owner_doc, viewport_width, viewport_height, device_width,
+                                           device_height)) {
                         walk(rule->children, layer, css_layer);
+                    }
                     continue;
                 }
                 if (rule->is_supports()) {
@@ -9881,7 +9790,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 auto found = part.sheet_objects.find(owner);
                 if (found != part.sheet_objects.end() && found->second.object.is_object() &&
                     found->second.version != Node::tree_version()) {
-                    found->second.applied = sheet_is_applied(*part.style_elements[i]);
+                    found->second.applied = sheet_is_applied(realm, *part.style_elements[i]);
                     found->second.version = Node::tree_version();
                 }
                 if (part.is_disabled(part.style_sheets[i].get())) continue;
@@ -9901,7 +9810,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     }
                 }
             }
-            if (!media_text_matches(part.style_sheets[i]->media_text)) continue;
+            if (!media_text_matches(part.style_sheets[i]->media_text, owner_doc)) continue;
             collect(*part.style_sheets[i], 1);
         }
     }
@@ -9953,7 +9862,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     for (const auto& rule : rules) {
                         if (!rule) continue;
                         if (rule->is_media()) {
-                            if (media_rule_matches(*rule, viewport_width, viewport_height)) walk_host(rule->children, layer);
+                            if (media_rule_matches(*rule, owner_doc, viewport_width, viewport_height,
+                                                   device_width, device_height)) {
+                                walk_host(rule->children, layer);
+                            }
                             continue;
                         }
                         if (rule->is_container()) {
@@ -9995,7 +9907,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                         found->second.media_attr_seen = attr;
                     }
                 }
-                if (!media_text_matches(sheet->media_text)) return true;
+                if (!media_text_matches(sheet->media_text, owner_doc)) return true;
                 walk_host(sheet->rules, 1);
                 return true;
             });
@@ -12917,6 +12829,30 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         }
         return out;
     }
+    // An `<integer>` property's math function computes to the integer it
+    // makes, rounded half up and then clamped to the range the property allows
+    // (CSS Values 4 §10.1; Chromium 158 rounds `calc(2.5)` to 3 and
+    // `calc(-0.5)` to 0, reads `z-index: calc(2147483648)` as 2147483647, and
+    // gives `column-count` at least one column). The declared text still
+    // carries the `calc()`, which is what `element.style` answers.
+    if (computed.find("calc(") != std::string::npos) {
+        const auto rule = property_rules().find(name);
+        if (rule != property_rules().end() && rule->second.kind == ValueKind::Integer) {
+            // An `env()` this engine has no answer for leaves the calculation
+            // unresolved, and an unresolved calculation is invalid at
+            // computed-value time: Chromium 158 answers the initial value
+            // (`z-index` `auto`, `order` `0`) where the declaration keeps its
+            // text. An integer property is not inherited, so the initial value
+            // is the whole rule.
+            if (ascii_lower(computed).find("env(") != std::string::npos) return initial_value(name);
+            double number = 0;
+            if (litebird::calc_integer_round(ascii_lower(computed), number)) {
+                if (name == "z-index") number = std::min(std::max(number, -2147483648.0), 2147483647.0);
+                if (name == "column-count") number = std::max(number, 1.0);
+                computed = litebird::calc_num_text(number);
+            }
+        }
+    }
     return computed;
 }
 
@@ -13820,6 +13756,54 @@ bool cascade_keeps_box_out_of_flow(Realm& realm, const Element& element) {
 /// The used `left`, `top`, `right` and `bottom` of an element the layout
 /// placed out of flow. `false` when it has no such box: a box still in the
 /// flow keeps CSSOM's computed `auto`, which is what a browser reads too.
+// The used horizontal margin of a picture whose margin is `auto` (CSS 2.1
+// §10.3.2 and §10.3.3): a browser reports the length, where the computed value
+// is the keyword `auto` (row 92, Phase 1227). An inline or floated picture
+// reports 0. A block picture in normal flow reports what its block container
+// gave it, and its parent must be a block container with a layout box of its
+// own. A flex or grid item, an absolutely positioned picture, and a block box
+// that is not a picture keep the computed keyword; those are the open part of
+// the row.
+bool used_auto_margin_of_image(Realm& realm, const Element& element, const Block& block,
+                               bool left, float& out) {
+    if (block.orphan || block.generated) return false;
+    if (element.tag_name() != "img") return false;
+    if (!element.is_connected() || element.is_foreign()) return false;
+    if (auto document = element.owner_document()) document->ensure_layout();
+    if (!element.has_layout_box()) return false;
+    // The computed values, not the declared text: an unset `display` or
+    // `float` is its initial value, which the declared text does not hold.
+    const std::string display = ascii_lower(computed_longhand(realm, element, block, "display", 1));
+    const std::string position = ascii_lower(computed_longhand(realm, element, block, "position", 1));
+    const std::string floated = ascii_lower(computed_longhand(realm, element, block, "float", 1));
+    if (display == "none") return false;
+    if (position == "absolute" || position == "fixed") return false;   // open: row 92
+    // An auto margin of an inline box, and of a float, is 0 (CSS 2.1 §10.3.2
+    // and §10.3.5): a browser reports `0px` for it, not the keyword.
+    if (display == "inline" || floated != "none") {
+        out = 0.0f;
+        return true;
+    }
+    if (display != "block") return false;
+    std::shared_ptr<Node> keep;
+    const Element* parent = parent_element_of(element, keep);
+    if (!parent || !parent->has_layout_box()) return false;
+    const Node* root = tree_root_of(element);
+    Block parent_block;
+    compute_block(realm, *parent, parent_block, root);
+    const std::string parent_display =
+        ascii_lower(computed_longhand(realm, *parent, parent_block, "display", 1));
+    if (parent_display != "block" && parent_display != "flow-root") return false;
+    const Rect border = element.bounding_box();
+    const Rect outer = parent->bounding_box();
+    const EdgeSizes parent_border = parent->layout_border();
+    const EdgeSizes parent_padding = parent->layout_padding();
+    const float content_left = outer.x + parent_border.left + parent_padding.left;
+    const float content_right = outer.x + outer.width - parent_border.right - parent_padding.right;
+    out = left ? border.x - content_left : content_right - (border.x + border.width);
+    return true;
+}
+
 bool used_insets_of(Realm& realm, const Element& element, const Block& block,
                     std::array<float, 4>& out) {
     // A pseudo-element's box is not the element's box. `::backdrop`, `::before`
@@ -13871,7 +13855,11 @@ bool used_content_size(Realm& realm, const Element& element, const Block& block,
     // inline *replaced* element (an `img`, an `inline-block`) is atomic and
     // has a used width of its own; the engine's own layout box says which is
     // which: a non-replaced inline element's box is assembled from fragments.
-    if (display == "inline" && element.layout_box_from_fragments()) return false;
+    // An `img` is the exception: it is atomic whatever its display, and the
+    // line that holds it assembles its box from a fragment too, so the rule
+    // above would say an inline picture has no used size (row 92, Phase 1227):
+    // a `width: 50%` picture of 40 by 20 reads `100px` in the browser.
+    if (display == "inline" && element.layout_box_from_fragments() && element.tag_name() != "img") return false;
     const Rect border_box = element.bounding_box();
     // What the used `width` measures depends on `box-sizing`, and the answer is
     // the box `width` controls: the content box under `content-box` (the
@@ -13946,6 +13934,17 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         // No layout placed the box: CSSOM keeps the computed value, and for an
         // inset that is `auto` unless one was written.
         return computed_longhand(realm, element, block, name, depth + 1);
+    }
+    // A picture's `auto` horizontal margin reads back as the used length
+    // (row 92): the browser reports what the block gave it, not the keyword.
+    if (depth == 0 && (name == "margin-left" || name == "margin-right")) {
+        const std::string computed = computed_longhand(realm, element, block, name, depth + 1);
+        float used = 0.0f;
+        if (ascii_lower(computed) == "auto" &&
+            used_auto_margin_of_image(realm, element, block, name == "margin-left", used)) {
+            return px_text(used);
+        }
+        return computed;
     }
     // CSSOM exposes the same resolved side through its logical spelling.
     // Map on the element's own writing mode (not the containing block's),
@@ -14378,6 +14377,10 @@ struct StyleState : JsExotic {
     uint64_t version{0};
     /// Computed: the style generation it was computed at.
     uint64_t style_version{0};
+    float cached_vw{-1.0f};
+    float cached_vh{-1.0f};
+    float cached_dw{-1.0f};
+    float cached_dh{-1.0f};
     /// The previous computed read had no browsing context or connection.
     bool computed_unavailable{false};
 
@@ -14433,8 +14436,21 @@ struct StyleState : JsExotic {
                 computed_unavailable = true;
                 return;
             }
+            float cur_vw = 1024.0f;
+            float cur_vh = 768.0f;
+            float cur_dw = 1024.0f;
+            float cur_dh = 768.0f;
+            if (auto doc = element->owner_document()) {
+                if (!doc->in_layout_update()) doc->ensure_parent_layout();
+                cur_vw = doc->viewport_width();
+                cur_vh = doc->viewport_height();
+                cur_dw = doc->device_width();
+                cur_dh = doc->device_height();
+            }
             if (!computed_unavailable && version == Node::tree_version() &&
-                style_version == style_generation() && realm->alive) return;
+                style_version == style_generation() && realm->alive &&
+                cached_vw == cur_vw && cached_vh == cur_vh &&
+                cached_dw == cur_dw && cached_dh == cur_dh) return;
             if (realm->alive) {
                 compute_block(*realm, *element, block, pseudo_element.empty() ? nullptr : tree_root_of(*element),
                               pseudo_element);
@@ -14442,6 +14458,17 @@ struct StyleState : JsExotic {
             }
             version = Node::tree_version();
             style_version = style_generation();
+            if (auto doc = element->owner_document()) {
+                cached_vw = doc->viewport_width();
+                cached_vh = doc->viewport_height();
+                cached_dw = doc->device_width();
+                cached_dh = doc->device_height();
+            } else {
+                cached_vw = cur_vw;
+                cached_vh = cur_vh;
+                cached_dw = cur_dw;
+                cached_dh = cur_dh;
+            }
             return;
         }
         const std::string* attribute = element->attribute("style");

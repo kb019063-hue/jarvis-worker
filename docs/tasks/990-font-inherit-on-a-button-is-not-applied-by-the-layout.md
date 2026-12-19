@@ -6,10 +6,15 @@ font values now replace the layout's lower-tier user-agent font. The focused
 suite checks shorthand and longhands, order, importance and unitless line-height.
 The phase records unrelated remaining shorthand and input-sizing limitations.
 
-**Still open:** other CSS-wide values of the layout's `font` shorthand,
-including `initial` and `revert`, are not fully implemented. For example a
-button with `font:initial` in an italic 18px parent remains 15px high here
-where Chromium gives 19px. These are not covered by the inherited-font fix.
+**Also done in Phase 1213** ([phase](../phases/1213-font-wide-keywords.md),
+[finding](../findings/1213-font-wide-keywords.md)): layout applies
+`font:initial` and `font:revert` to the implemented longhands, restoring UA
+values or inheritance as appropriate. The phase records browser controls.
+
+**Still open:** other font subproperties and `revert-layer` cascade semantics
+are not fully implemented, and the independent computed-style cascade does
+not consistently reflect the UA font. Input sizing, button baselines and
+inline rectangle line-height differences are separate layout gaps.
 
 Before the fix, `<button style="padding:0;border:0;font:inherit">host</button>`
 in `font: 16px/20px monospace` is `29.33px` by `15px`, `2.59px` from the top,

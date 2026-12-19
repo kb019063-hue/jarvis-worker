@@ -124,8 +124,16 @@ TEST(a_declaration_whose_value_holds_a_var_is_valid_when_it_is_parsed) {
     //     refused; a `url()` is one token whose text is opaque, so
     //     `url(var(--c))` holds no `var()` even though the letters are there;
     //     and a comment's text is no token of the value's own.
-    assert(rule_keeps("color", "--x(--c)"));
-    assert(rule_value("color", "--x(--c)") == "--x(--c)");
+    // A function whose name is a dashed ident is a substitution of the page's
+    // own making (CSS Functions & Mixins): Chromium 158 keeps
+    // `color: --x(--c)` and computes it as the colour it had, `rgb(0, 0, 0)`.
+    // This engine has no such substitution yet, so it refuses the declaration
+    // as `main` does -- the same answer a page reads from the computed value,
+    // and the reason the parse-time acceptance is not taken further.
+    assert(!rule_keeps("color", "--x(--c)"));
+    assert(js.eval("(function () { var e = document.getElementById('a'); e.setAttribute('style', 'color: --x(--c)');"
+                   "var c = getComputedStyle(e).color; e.removeAttribute('style'); return c; })()")
+               .to_string() == "rgb(0, 0, 0)");
     assert(!rule_keeps("color", "-var(--c)"));
     assert(!set_keeps("color", "-var(--c)"));
     assert(!rule_keeps("color", "url(var(--c))"));
@@ -133,6 +141,24 @@ TEST(a_declaration_whose_value_holds_a_var_is_valid_when_it_is_parsed) {
     assert(!rule_keeps("color", "url(http://example.com/var(--c))"));
     assert(!rule_keeps("color", "12px /* var(--c) */"));
     assert(!set_keeps("display", "bogus /* var(--d) */"));
+
+    // 3a'. A `url()` is one token, quoted or not: a quoted one holds its `)`
+    //      inside its string (`url("a)var(--c)")` has no function of the
+    //      value's own), and an unquoted one that holds a `(` is a bad-url
+    //      token, which a `<declaration-value>` excludes.
+    assert(!rule_keeps("color", "url(\"a)var(--c)\")"));
+    assert(!set_keeps("color", "url(\"a)var(--c)\")"));
+    assert(!rule_keeps("color", "url(var(--u)) var(--c)"));
+    assert(!set_keeps("color", "url(var(--u)) var(--c)"));
+
+    // 3b'. A top-level `!` is a priority only when the rest spells one: a
+    //      `!` that spells anything else is no part of a value.
+    assert(!rule_keeps("color", "var(--c) !bogus"));
+    assert(!rule_keeps("color", "var(--c) !"));
+    assert(!set_keeps("color", "var(--c) !bogus"));
+    assert(!set_keeps("color", "var(--c) !"));
+    assert(!supports_two("color", "var(--c) !bogus"));
+    assert(!supports_one("(color: var(--c) !)"));
 
     // 3b. The value is still a `<declaration-value>`: no `;` at the top level,
     //     no bracket closing before it opens.

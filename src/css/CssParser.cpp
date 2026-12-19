@@ -1346,6 +1346,12 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         return std::string_view::npos;
     };
     if (const auto bang = top_level_bang(val); bang != std::string_view::npos) {
+        // What follows a top-level `!` has to be the priority itself: a `!` at
+        // the top level is no part of a `<declaration-value>`, so
+        // `var(--c) !bogus` and `var(--c) !` are no declaration at all, as
+        // Chromium 158 answers them.
+        std::string rest(ascii_lower(css_trim_view(std::string_view(val).substr(bang + 1))));
+        if (rest != "important") return false;
         val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
     }
     if (prop.empty()) return false;

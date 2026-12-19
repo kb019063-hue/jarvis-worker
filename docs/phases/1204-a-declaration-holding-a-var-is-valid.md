@@ -108,3 +108,33 @@ except two the page records as this engine's older causes (an unterminated
 string at the end of a value, and a comment kept in a declared value), which
 `main` has too; and Junco's `near` is unchanged at **94 mended, 0 LOST**.
 `make -j2 test` 1,084 suites, the five declaration lanes exact.
+
+## The second return (Virel, 18:59 UTC, head `5c9e8b8`)
+
+`p1204` then lost 14 lines, all four in the new readers, and each is the
+tokenizer's own exclusion:
+
+1. **A quoted `url()` holds its `)` in its string** (5): `url("a)var(--c)")`
+   scanned to the `)` inside the quotes and read the `var(--c)` there. The scan
+   now skips a `url(` token whole (`css_url_token_end`), quoted or not.
+2. **A bad-url token is in no `<declaration-value>`** (4): `url(var(--u))`
+   holds a `(` unquoted, so the token is bad, and
+   `url(var(--u)) var(--c)` is refused. `css_is_declaration_value` reads url
+   tokens and refuses a bad one.
+3. **A top-level `!` is a priority or nothing** (4): `var(--c) !bogus` and
+   `var(--c) !` are refused by both doors and by `CSS.supports`, and
+   `var(--c) !important` keeps its priority. `css_is_declaration_value` reads
+   the `!`'s rest as `important`, and `supports_declaration` no longer cuts a
+   value at a `!` that spells something else.
+4. **`--var(--c)` and the computed value** (1): Chromium 158 keeps the
+   declaration (a substitution of the page's own making, CSS Functions &
+   Mixins) and *computes* it as though it were not there — `rgb(0, 0, 0)` for a
+   colour. This engine has no such substitution, so keeping the declaration
+   only leaked `--var(--c)` into `getComputedStyle`. The parse-time acceptance
+   is therefore held to `var(` alone: the declaration is refused as `main`
+   refuses it, and the computed value is the same answer the browser gives.
+
+After it, Junco's `near` against `main` `e169c41` reads **94 mended, 0 LOST**,
+`make -j2 test` 1,084 suites, and the five declaration lanes exact. Two
+differences remain in this head's own probe, both causes `main` has too: a
+string left open at the end of a value, and a comment kept in a declared value.

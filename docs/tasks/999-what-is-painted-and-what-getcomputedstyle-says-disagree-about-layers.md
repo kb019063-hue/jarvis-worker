@@ -56,14 +56,13 @@ gives `getComputedStyle` the layers and their order: the document's layers are
 ranked in the order they first appear, a layered declaration below an unlayered
 one of the same origin (above it for `!important`), an earlier layer below a
 later one, and a layer's own declarations above the layers nested in it. Rows 1,
-2, 3, 4, 5 and 10 of the table above are Chromium's answer in both cascades now,
-and rows 8 and 9 are where they were. The two cascades still differ, in five
-rows:
+2, 3, 4, 5, 6, 7 and 10 of the table above are Chromium's answer in what is
+computed now — rows 1, 2, 3, 4, 5 and 10 in both cascades — and rows 8 and 9 are
+where they were. The two cascades still differ, in three rows:
 
 **Still open:** one cascade for what is painted and what is computed:
-`revert-layer` in what is computed (rows 6 and 7 — it is read as `unset`, so a
-layer's rollback gives the initial value instead of the value below it);
 `revert-layer` where there is no layer of one, and `revert` with `!important`,
 in what is painted (rows 8 and 9 — the earlier author declaration is applied
-where the browser rolls back to the user-agent sheet); and the value of an
-animation that is paused, in both (row 11).
+where the browser rolls back to the user-agent sheet, and `color` is settled
+above the cascade's own loop, so the keyword has to be answered there); and the
+value of an animation that is paused, in both (row 11).

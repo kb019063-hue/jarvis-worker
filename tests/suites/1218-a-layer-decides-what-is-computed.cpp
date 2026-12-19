@@ -36,6 +36,18 @@ TEST(a_layer_decides_what_is_computed) {
     // Row 10. A layer nested inside another: the parent's own declarations
     // are ranked above the layers nested in it, so `.p`'s `B` wins.
     assert(computed("@layer a{@layer c{#p{color:" + A + "}} .p{color:" + B + "}}") == B);
+    // Row 6. `revert-layer` rolls the property back to the layer below the
+    // one the declaration is in — `a`'s `A` — where it used to give the
+    // initial value.
+    assert(computed("@layer a{#p{color:" + A + "}} @layer b{#p{color:revert-layer}}") == A);
+    // Row 7. The same rollback from the style attribute, which is its own
+    // origin: it lands on the author sheet's `A`.
+    {
+        TestPage page(TestPage::WithUrl{});
+        JsInterpreter& js = page.load("<!doctype html><style>body{color:rgb(0,0,0)}#p{color:" + A +
+                                      "}</style><p id=p class=p style=\"color:revert-layer\">Q</p>");
+        assert(js.eval("getComputedStyle(document.getElementById('p')).color").to_string() == A);
+    }
     // Rows 8 and 9 computed right before this phase, with `revert-layer` and
     // `revert` reaching nothing to revert to; they are here so that a change
     // to the ordering cannot quietly take them away.

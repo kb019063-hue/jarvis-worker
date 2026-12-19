@@ -50,6 +50,25 @@ colour and read as another.
   order the cascade takes the sheets: an `@import` at the import's place, a
   `<style>` in tree order, then `document.adoptedStyleSheets`.
 
+## `revert-layer` follows from it
+
+A cascade that does not know the layers cannot answer `revert-layer` either, and
+this one answered it as `unset`: row 6, `@layer a { #p { color: A } } @layer b {
+#p { color: revert-layer } }`, read `rgb(0, 0, 0)` where the browser reads `A`,
+and row 7, the same keyword in a style attribute, read black where the browser
+reads the sheet's `A`.
+
+What it cost to get right is the *identity* of the value being rolled back to.
+Applying the layers in their order means the value below is the one the block
+already holds — except that the block holds the user-agent defaults too, and
+holds values from earlier origins, and `revert-layer` on a declaration of no
+layer must not roll back to another declaration of no layer (row 8: two
+unlayered rules, and the browser rolls past the author origin to black). So the
+loop keeps, for every property it stores, the origin and the layer path it came
+from, and rolls back only to a strictly lower one. The first attempt did not, and
+row 8 — which had been right — went wrong; the row's own table caught it before
+the suite did.
+
 ## The rule this leaves
 
 What is painted and what is computed are two implementations of one cascade,

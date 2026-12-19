@@ -18,7 +18,8 @@ of the row's eleven cascades were still wrong — the layers on the computed sid
 9), and the paused animation on both (row 11).
 
 This phase does the first of those: the layers, and their order, in
-`getComputedStyle`.
+`getComputedStyle` — and, with them, `revert-layer`, which only means anything
+once there are layers to roll back through.
 
 ## What changed
 
@@ -50,6 +51,15 @@ always matched. It now carries the layer a rule stands in with the declaration:
   `a.c`, which is what Chromium 158 answers and what first-appearance order does
   not give by itself, so the comparison treats a path as ending below its own
   children.
+- **`revert-layer` rolls a property back to the layer below the declaration's**
+  (rows 6 and 7). It was read as `unset`, so a layer's rollback gave the initial
+  value instead of the value of the layer below it. The layers are applied in
+  their order, so what the block already holds for the property *is* the value
+  below — but only when it came from a lower layer of the same origin, or from a
+  lower origin, which is why the loop remembers where each value it stores came
+  from (`placed`: the origin and the layer path). A property with nothing below
+  keeps the keyword, and `unset` answers it, which is the rollback past the
+  author origin.
 
 ## Measurements
 
@@ -66,14 +76,15 @@ is the body's:
 | 4 | `@layer a,b; @layer b{.p{color:A}} @layer a{#p{color:B}}` | A | **B** | A | A |
 | 5 | `@supports (color:red){@layer s{#p{color:A}}} p.p{color:B}` | B | **A** | B | B |
 | 10 | `@layer a{@layer c{#p{color:A}} .p{color:B}}` | B | **A** | B | B |
-| 6 | `@layer a{#p{color:A}} @layer b{#p{color:revert-layer}}` | A | **black** | **black** | A |
-| 7 | `#p{color:A}`, `style="color:revert-layer"` | A | **black** | **black** | A |
+| 6 | `@layer a{#p{color:A}} @layer b{#p{color:revert-layer}}` | A | **black** | A | A |
+| 7 | `#p{color:A}`, `style="color:revert-layer"` | A | **black** | A | A |
 | 8 | `#p{color:A} #p{color:revert-layer}` | black | black | black | **A** |
 | 9 | `#p{color:A} .p{color:revert!important}` | black | black | black | **A** |
 | 11 | `@keyframes k{from{color:A} to{color:A}} #p{animation:k 100s paused; color:B}` | A | **B** | **B** | **B** |
 
-Six rows moved, none lost: rows 1, 2, 3, 4, 5 and 10 are now the browser's
-answer, and rows 8 and 9, which were right before, are still right.
+Eight rows moved, none lost: rows 1, 2, 3, 4, 5, 6, 7 and 10 are now the
+browser's answer in what is computed, and rows 8 and 9, which were right before,
+are still right.
 
 - `make test`: **1,087 suites, all passed**, cross-origin 114 checks, 0
   failures.
@@ -83,13 +94,11 @@ answer, and rows 8 and 9, which were right before, are still right.
 
 ## Still open
 
-- **`revert-layer` in what is computed** (rows 6 and 7): it is still read as
-  `unset`, so a layer's `revert-layer` gives the initial value instead of the
-  value of the layer below it.
 - **`revert-layer` where there is no layer of one, and `revert` with
   `!important`, in what is painted** (rows 8 and 9): the painting cascade
   applies the earlier author declaration where the browser rolls back to the
-  user-agent sheet.
+  user-agent sheet. `color` is settled above that cascade's own loop, so the
+  keyword has to be answered where the colour is, not where the block is.
 - **The paused animation's value, in both** (row 11).
 - A layer declared inside a `@media` whose query does not match gets no place in
   the order here, because the block is only walked when the query matches. Not

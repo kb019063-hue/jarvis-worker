@@ -900,7 +900,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A generated box that has a transform paints no picture**~~ **Done in Phase 1224** ([phase](docs/phases/1224-a-generated-box-that-has-a-transform-is-painted-where-the-transform-puts-it.md), [finding](docs/findings/1224-a-generated-box-that-has-a-transform-painted-no-picture.md)) ([task](docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md)) | | | |
 | | | | |
-| **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
+| ~~**A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own**~~ **Done in Phase 1263** ([phase](docs/phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md), [finding](docs/findings/1263-the-line-box-kept-the-faces-fractional-baseline.md)) ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
 | | | | |
 | ~~**A table wraps a block-level child and its raw text in one anonymous cell**~~ **Mended before Phase 1190** ([phase](docs/phases/1190-a-table-makes-one-cell-of-a-block-child-and-its-text.md), [finding](docs/findings/1190-the-row-asked-for-two-cells-and-chromium-makes-one.md)) ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |
 | | | | |

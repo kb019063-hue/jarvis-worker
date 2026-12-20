@@ -9,8 +9,8 @@ the live `childNodes` `NodeList` and the static one `querySelectorAll` returns.
 
 Every question owns a host of its own, so nothing one question does is visible to
 another — the rule the declaration lanes run on, one family of objects over. The
-fixed toggleAttribute and HTMLCollection iteration follow-ups use fresh
-detached elements after the seeded questions. Every question is wrapped, so a
+fixed toggleAttribute, HTMLCollection iteration and CSSStyleDeclaration follow-ups
+use fresh detached elements after the seeded questions. Every question is wrapped, so a
 throw is an answer.
 """
 
@@ -372,8 +372,9 @@ STYLE_READS: list[tuple[str, str]] = [
                                " style.removeProperty('width');"
                                " return [before, Object.keys(style).filter(numeric).join(','),"
                                " '0' in style, '2' in style, style.hasOwnProperty('1')].join('|');"),
-    ("csd-iterator-protocol", "return [style[Symbol.iterator] === Array.prototype.values,"
-                               " style[Symbol.iterator]()[Symbol.iterator]() instanceof Object,"
+    ("csd-iterator-protocol", "var it = style[Symbol.iterator]();"
+                               " return [style[Symbol.iterator] === Array.prototype.values,"
+                               " it[Symbol.iterator]() === it,"
                                " typeof style.values, typeof style.keys, typeof style.entries,"
                                " typeof style.forEach].join('|');"),
     ("csd-append-before-next", "var styleIt = style[Symbol.iterator]();"

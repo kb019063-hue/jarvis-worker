@@ -23,14 +23,26 @@ class/tag membership changes, `for...of` resumption and `Array.from` during an a
 0 disagreements**. A third mutation control snapshots one collection before an append on the
 engine's page only; all 200 changed answers are reported. No engine fix was needed.
 
-**Still open:** nothing found in the engine by these measurements. The lane's own gaps remain
-`CSSStyleDeclaration` as a collection (asked by 814 and 853 from their side), and
-`FormData`/`FileList`/`DOMRectList`. The task stays open for those gaps; these iteration questions
-measure ordinary HTML collections, not all subclasses, cross-realm calls or reaction timing.
+**Measured further in Phase 1256** ([phase](../phases/1256-a-rule-keeps-its-style-collection.md),
+[finding](../findings/1256-style-collections-and-a-rules-same-object.md)): seventeen questions now
+ask `CSSStyleDeclaration` as an indexed collection, on fresh elements and a simple style rule.
+They check `length`/`item`/indices, index enumeration and order across writes/removals, held style
+objects after attribute replacement, custom-property name case, iterator identity/liveness and
+completion. The probe found `CSSStyleRule.style` returning a different object on each read;
+its getter now caches the object on its owning rule, as CSSOM's `[SameObject]` requires. The
+expanded lane grades **14,012 answers, 0 excluded, 0 disagreements**, preserving all earlier
+10,612 answers; its base-engine run differs on the rule identity question on all 200 pages.
+Twenty self-controls and four mutation controls pass. Duplicate declaration parsing order was
+found separately and remains [an open task](1256-duplicate-declarations-keep-their-first-index.md).
+
+**Still open:** `FormData`/`FileList`/`DOMRectList` remain lane gaps, and the duplicate parse-order
+case is tracked separately. This CSSStyleDeclaration coverage is for simple inline longhands and
+a style rule, not computed-style property inventories, shorthand expansion, all rule subclasses,
+cross-realm calls or reaction timing. The parent task stays open.
 
 ## Files
 
-`tools/computed/collection_objects.py`, `tools/computed/diff_collections.py`, `tests/computed/collections-ledger.txt`, `Makefile`, `.github/workflows/ci.yml`
+`src/js/DomStyleBindings.cpp`, `tools/computed/collection_objects.py`, `tools/computed/diff_collections.py`, `tests/computed/collections-ledger.txt`, `Makefile`, `.github/workflows/ci.yml`
 
 ## Described in
 
@@ -38,4 +50,4 @@ DOM §7.1 (`DOMTokenList`), §4.9 (`NamedNodeMap` and `Attr`), §7.3 (`DOMString
 
 ## Note
 
-`make diff-collections` is the lane against its (empty) ledger; `python3 tools/computed/diff_collections.py --verbose` prints every graded answer with the question that produced it. The corpus is 200 cases at seed 1, with fourteen fixed `toggleAttribute` and seventeen fixed `HTMLCollection` iteration follow-ups per case on fresh detached trees after the seeded questions. `grading.vacuous()` fails the run on a non-error question that throws in all three implementations. `--self-test` checks that the original seeded programmes, fixtures and mutation scopes stay unchanged; `--mutation` runs the token, toggle and iterator controls.
+`make diff-collections` is the lane against its (empty) ledger; `python3 tools/computed/diff_collections.py --verbose` prints every graded answer with the question that produced it. The corpus is 200 cases at seed 1, with fourteen fixed `toggleAttribute`, seventeen fixed `HTMLCollection` iteration and seventeen fixed `CSSStyleDeclaration` follow-ups per case on fresh detached elements/trees (plus one short-lived sheet) after the seeded questions. `grading.vacuous()` fails the run on a non-error question that throws in all three implementations. `--self-test` checks that the original seeded programmes, fixtures and mutation scopes stay unchanged; `--mutation` runs the token, toggle, HTML iterator and style iterator controls.

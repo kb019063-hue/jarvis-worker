@@ -91,6 +91,12 @@ deferred width keeps the viewport answer: without that fallback the first column
 collapsed to 12px and every line of the second moved. With it the column is 402
 and `LOST` is 0.
 
+`/tmp/pr4/edge` (10 lines) is the comparison's edges: a 300px and a 1000px
+block (so the basis decides which operand wins), `clamp`'s lower and upper
+limits, a negative share (`min(-50%, 400px)` is -300, which a width clamps to
+0), a `border-box` width with 100px of padding, and `margin-left:
+max(50%, 400px)`. Six differ on `main`, none with the change, `LOST` 0.
+
 `tests/suites/1270-min-max-clamp-compare-against-the-containing-block.cpp` holds
 the width family (both operand orders, `clamp`, a `calc()` sum around a `min()`,
 a `min()` of two lengths), the height family (definite and indefinite, and the

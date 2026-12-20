@@ -72,6 +72,17 @@ TEST(a_min_max_clamp_percentage_compares_against_the_containing_block) {
     // A `calc()` sum with a comparison inside it takes the same basis:
     // 10px + min(50%, 400px) is 10 + 300.
     assert(width_of("width:calc(10px + min(50%, 400px));height:10px", "") == 310);
+    // The basis decides which operand wins: half of 300 is 150, and half of
+    // 1000 is 500.
+    assert(width_of("width:min(50%, 400px);height:10px", "width:300px") == 150);
+    assert(width_of("width:max(50%, 400px);height:10px", "width:1000px") == 500);
+    // `clamp`'s limits are answered too: half of 1000 is 500, so the upper
+    // limit 400 wins; half of 100 is 50, so the lower limit 100 wins.
+    assert(width_of("width:clamp(100px, 50%, 400px);height:10px", "width:1000px") == 400);
+    assert(width_of("width:clamp(100px, 50%, 400px);height:10px", "width:100px") == 100);
+    // A negative share is a magnitude like any other, and a width is clamped
+    // at zero where it is used: `min(-50%, 400px)` is -300, which is 0.
+    assert(width_of("width:min(-50%, 400px);height:10px", "") == 0);
 
     // --- The height, against a block of a height the case names. ---------
     //

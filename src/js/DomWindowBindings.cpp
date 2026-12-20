@@ -2009,13 +2009,20 @@ void setup_window(Iface& I) {
         // legacy single-colon spellings (Selectors 4 §3.6.1), as this
         // engine's own selector parser does.
         std::string pseudo_element;
+        bool empty_declaration = false;
         if (args.size() > 1 && !args[1].is_nullish() && args[1].type == JsType::String) {
             const std::string text = ascii_lower(to_str(args[1]));
             if (text == "::backdrop") pseudo_element = "backdrop";
             else if (text == "::before" || text == ":before") pseudo_element = "before";
             else if (text == "::after" || text == ":after") pseudo_element = "after";
+            // CSSOM explicitly excludes ::part() and ::slotted(). Even a
+            // malformed argument beginning with either function cannot
+            // name a computable pseudo-element. Do not turn it into the
+            // originating element's style. Other pseudo syntax is separate.
+            else if (text.rfind("::part(", 0) == 0 || text.rfind("::slotted(", 0) == 0)
+                empty_declaration = true;
         }
-        return computed_style(r, static_cast<Element&>(*node), pseudo_element);
+        return computed_style(r, static_cast<Element&>(*node), pseudo_element, empty_declaration);
     });
     I.method("matchMedia", 1, [](Realm& r, Args args) {
         Realm& wr = resolve_window_realm(r);

@@ -827,7 +827,8 @@ JsValue inline_style(Realm& realm, Element& element);
 /// `getComputedStyle(element, pseudoElt)`: the element's own computed style,
 /// or -- `pseudo_element` being "backdrop" -- the computed style of its
 /// `::backdrop` pseudo-element (CSS Positioned Layout 4 §7.2).
-JsValue computed_style(Realm& realm, Element& element, std::string_view pseudo_element = {});
+JsValue computed_style(Realm& realm, Element& element, std::string_view pseudo_element = {},
+                       bool empty_declaration = false);
 /// `element.style = text`: the text becomes the style attribute's list.
 void set_inline_css_text(Realm& realm, Element& element, const std::string& text);
 

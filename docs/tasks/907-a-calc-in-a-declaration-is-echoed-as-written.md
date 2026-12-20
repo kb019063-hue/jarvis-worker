@@ -89,11 +89,25 @@ measured against jsdom 31.0.0 and Chromium 158.0:
   with an unparseable value. Phase 1142 refuses each of them, and the type
   refusals beside them (`calc(2)`, `calc(1s)`, `calc(1px * 2em)`, `min(1,
   2px)`, `clamp(1px, 2px)`); nothing of that list is left.
-- **`abs()` and `sign()`** fold in both references — `calc(abs(1px))` is
+- ~~**`abs()` and `sign()`** fold in both references — `calc(abs(1px))` is
   `calc(1px)`, `calc(abs(1px - 3px))` is `calc(2px)`, `calc(abs(4em))` is
   `abs(4em)`, `calc(sign(1px) * 2em)` is `calc(2em)`, and `calc(sign(-1) +
-  1px)` is refused — measured in Phase 1142 and not in this row's list.
-  Left as written; this is the row that wants them next.
+  1px)` is refused — measured in Phase 1142 and not in this row's list.~~
+  **Done in Phase 1289** ([phase](../phases/1289-abs-and-sign-fold-in-a-calculation.md),
+  [finding](../findings/1289-abs-and-sign-were-echoed-as-written.md)): a fold
+  over an absolute value (`abs(1px)` is `calc(1px)`), a kept call at the top
+  written without its `calc()` (`abs(4em)`, `sign(50%)`), a kept `sign()` as a
+  factor written after the length (`calc(2em * sign(1em))`), the type errors
+  refused, and `abs(`/`sign(` taken where a length stands (`margin-left:
+  abs(-4em)`). Its 75 readings are in the finding; the 20 that still differ
+  there are a percentage's, `width`/`height`'s, and the next bullet's.
+- **A number-slot property echoes the folded number where the browser keeps
+  the call.** `opacity: calc(sign(-4em))` reads `calc(-1)` here and
+  `sign(-4em)` in Chromium 158, which computes `0`; `opacity:
+  calc(sign(50%))` reads `sign(50%)` in both, but this engine computes the
+  text where the browser computes `1`. The number path evaluates a `calc()`
+  instead of folding it, so the two disagree on every kept `abs()`/`sign()`
+  there — 7 of Phase 1289's readings. This row's question, still open.
 
 Phase 932's suite pins the rest.
 

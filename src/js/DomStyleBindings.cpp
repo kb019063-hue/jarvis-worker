@@ -565,7 +565,7 @@ std::string fold_math_functions(const std::string& property, const std::string& 
 bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
     if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
-        is_function_value(lower, "clamp")) {
+        is_function_value(lower, "clamp") || is_function_value(lower, "abs") || is_function_value(lower, "sign")) {
         // The echo is the folded, sorted form both references write (Phase 932,
         // include/litebird/css/Calc.hpp), with the products of a sum and the
         // forms both refuse (Phase 1142). A form that form does not cover keeps
@@ -577,7 +577,7 @@ bool normalize_length(const std::string& text, std::string& out) {
             // var() or env() not yet replaced (the `-` of a custom property's
             // name is no sign, so the check waits for the substituted text, the
             // computed value is checked by), a division by zero (Phase 1057), a
-            // number an exponent would write, abs() — the text is kept as it was
+            // number an exponent would write — the text is kept as it was
             // written. (Depth is not asked here: a calc() nested past the
             // parser's limit keeps its text.)
             const bool unresolved = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
@@ -12557,7 +12557,26 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     // A calc() of lengths is a length. With a percentage in it there is
     // nothing more to do without layout, and it is written the short way.
     std::string text = lower;
-    if (is_function_value(lower, "calc")) {
+    // A min(), max(), clamp(), abs() or sign() at the top of a length is a
+    // length too (CSS Values 4 §10), and both references resolve it at
+    // computed-value time: `min(1px, 2em)` is `1px`, `clamp(1px, 2em, 3px)`
+    // is `3px` and `abs(-4em)` is `64px`. One that holds a percentage needs
+    // the containing block and keeps its text, as a `calc()` holding one does.
+    bool is_math_call = false;
+    for (const char* fn : {"min", "max", "clamp", "abs", "sign"}) {
+        if (is_function_value(lower, fn)) { is_math_call = true; break; }
+    }
+    if (is_math_call) {
+        // What this can resolve here it resolves; what it cannot — a number
+        // where a length is wanted, a percentage waiting for the containing
+        // block — is left to the rest of this function, which knows the
+        // bases a `line-height` has and the pieces of a length.
+        litebird::CalcTriple triple;
+        if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple) && triple.dimension &&
+            triple.percent == 0) {
+            text = (name == "flex-basis" && triple.px < 0) ? "0px" : px_text(triple.px);
+        }
+    } else if (is_function_value(lower, "calc")) {
         // A calc() of a length is a computed length; resolve it against what
         // the tree knows (fonts, the query container). A number-typed calc
         // stays as written — the plain-number paths handle those.

@@ -974,4 +974,8 @@ was when the last watch ended.
 | | | | |
 | | | | |
 | **A cross-realm `RegExp` constructor is accepted by the legacy getters, where B.2.5.2 asks for this realm's `%RegExp%`: the six `this-cross-realm-constructor.js` tests fail with "Expected a TypeError to be thrown but no exception was thrown at all"** ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
+| **A percentage in a computed length is left as a calculation where Chromium resolves it against the containing block: `calc(50% + 1px)` reads back as itself, `min(1px, 10%)` too** ([task](docs/tasks/1289-a-percentage-in-a-computed-length-is-left-as-a-calculation.md)) | | | |
+| | | | |
+| **A math function in `width` or `height` is not resolved to a length, and a negative width is not clamped to zero** ([task](docs/tasks/1289-a-math-function-in-width-or-height-is-not-resolved.md)) | | | |
+| | | | |
 | | | | |

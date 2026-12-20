@@ -1316,15 +1316,20 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
 
-    if (s.min_width >= 0.0f) {
-        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
-        dimensions.content.width = std::max(dimensions.content.width, min_w);
-    }
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
+    // flex algorithm's own clamps already do: Chromium 158 gives
+    // `min-width: 160px; max-width: 80px` 160, and the second layout of a
+    // flex item (row 106) must keep the width the flex algorithm gave it.
     if (s.max_width >= 0.0f) {
         float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
+    }
+    if (s.min_width >= 0.0f) {
+        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
+            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
+        dimensions.content.width = std::max(dimensions.content.width, min_w);
     }
 
     // Resolve the horizontal block equation for in-flow block-level boxes
@@ -1925,6 +1930,18 @@ JustifyContent flip_justify_for_reverse(JustifyContent mode) {
 // own document on its own thread.
 thread_local float g_stretched_cross = -1.0f;
 
+// An item of a flex container is laid out once at the probe width of pass 1
+// (so that its margins, borders, padding and heights are known) and has to be
+// laid out again at the size the flex algorithm gives it: `layout()` asks each
+// box it reaches whether it is dirty, and the probe pass left every box under
+// the item clean, so a block child of the item would keep the container's
+// width it was given then (row 106). The whole subtree under the item is
+// marked before that second layout runs over it.
+void mark_subtree_needs_layout(const std::shared_ptr<LayoutBox>& box) {
+    box->needs_layout = true;
+    for (const auto& child : box->children) mark_subtree_needs_layout(child);
+}
+
 } // namespace
 
 void LayoutBox::layout_flex(float containing_width) {
@@ -1940,7 +1957,12 @@ void LayoutBox::layout_flex(float containing_width) {
                             dimensions.padding.top + dimensions.padding.bottom;
     float total_h_spacing = dimensions.margin.left + dimensions.margin.right + h_padding_border;
 
-    if (s.width >= 0.0f) {
+    // `ignore_own_width` is the box outside saying what its width is: a
+    // table's cell in fixed layout, and an item of a flex container whose
+    // own `width` the flex algorithm has settled (row 106's second layout).
+    // The used width wins over the declared one there, as it does in
+    // `layout_block`.
+    if (s.width >= 0.0f && !ignore_own_width) {
         if (s.box_sizing == BoxSizing::BorderBox) {
             dimensions.content.width = std::max(0.0f, s.width - h_padding_border);
         } else {
@@ -1973,15 +1995,20 @@ void LayoutBox::layout_flex(float containing_width) {
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
 
-    if (s.min_width >= 0.0f) {
-        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
-        dimensions.content.width = std::max(dimensions.content.width, min_w);
-    }
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
+    // flex algorithm's own clamps already do: Chromium 158 gives
+    // `min-width: 160px; max-width: 80px` 160, and the second layout of a
+    // flex item (row 106) must keep the width the flex algorithm gave it.
     if (s.max_width >= 0.0f) {
         float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
+    }
+    if (s.min_width >= 0.0f) {
+        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
+            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
+        dimensions.content.width = std::max(dimensions.content.width, min_w);
     }
 
     // Filter in-flow children
@@ -2275,7 +2302,49 @@ void LayoutBox::layout_flex(float containing_width) {
 
             for (size_t i = 0; i < n; ++i) {
                 auto& child = line.items[i];
+                const float probe_w = child->dimensions.content.width;
                 child->dimensions.content.width = final_w[i];
+                // Pass 1 laid this item out at a probe width, so everything
+                // under it is still laid out for that width: a block child of
+                // the item took the flex container's width, and a percentage
+                // inside the item resolved against it (row 106). At the final
+                // main size the item's contents are laid out again, and the
+                // line's cross size under this loop reads the heights that
+                // gives. An image item keeps the ratio answer below — its
+                // height is its own picture's — and a table computes its width
+                // from its columns, so for those two the width set above is
+                // the whole answer, as it was before.
+                const bool relayout = std::fabs(final_w[i] - probe_w) > 0.01f &&
+                                      child->box_type != BoxType::ImageNode &&
+                                      child->box_type != BoxType::TableNode;
+                if (relayout) {
+                    mark_subtree_needs_layout(child);
+                    const float saved_width_basis = child->width_basis_override;
+                    const bool saved_ignore_own_width = child->ignore_own_width;
+                    // `layout()` reads `containing_width` as the space the
+                    // margin box may take (the stretch re-flow of row 89 does
+                    // the same), so the item's own edges come back onto the
+                    // content width the flex algorithm gave it. Its own
+                    // percentage margins, paddings and widths keep resolving
+                    // against the flex container's inner width, as pass 1
+                    // resolved them (Flexbox §4.1, Box Alignment 3 §8.3).
+                    child->width_basis_override = dimensions.content.width;
+                    // And the flex algorithm has settled this item's width:
+                    // a `width: 150px` item shrunk to 116.67 lays its
+                    // contents out at 116.67, where its own declared width
+                    // would take the box back to 150.
+                    child->ignore_own_width = true;
+                    child->layout(final_w[i] +
+                                      child->dimensions.margin.left +
+                                      child->dimensions.margin.right +
+                                      child->dimensions.border.left +
+                                      child->dimensions.border.right +
+                                      child->dimensions.padding.left +
+                                      child->dimensions.padding.right,
+                                  container_inner_h >= 0.0f ? container_inner_h : -1.0f);
+                    child->ignore_own_width = saved_ignore_own_width;
+                    child->width_basis_override = saved_width_basis;
+                }
                 // `layout_image` ran at the flex base size before shrink was
                 // resolved. Recompute a ratio-answered height from the final
                 // content width before this item's contribution sizes the
@@ -2628,7 +2697,11 @@ void LayoutBox::layout_grid(float containing_width) {
                             dimensions.padding.top + dimensions.padding.bottom;
     float total_h_spacing = dimensions.margin.left + dimensions.margin.right + h_padding_border;
 
-    if (s.width >= 0.0f) {
+    // `ignore_own_width`: the box outside has settled this box's width (a
+    // grid item whose `width` the grid algorithm gave it, in the second
+    // layout of row 106's flex items). The used width wins over the declared
+    // one, as it does in `layout_block`.
+    if (s.width >= 0.0f && !ignore_own_width) {
         if (s.box_sizing == BoxSizing::BorderBox) {
             dimensions.content.width = std::max(0.0f, s.width - h_padding_border);
         } else {
@@ -2658,15 +2731,20 @@ void LayoutBox::layout_grid(float containing_width) {
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
 
-    if (s.min_width >= 0.0f) {
-        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
-        dimensions.content.width = std::max(dimensions.content.width, min_w);
-    }
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
+    // flex algorithm's own clamps already do: Chromium 158 gives
+    // `min-width: 160px; max-width: 80px` 160, and the second layout of a
+    // flex item (row 106) must keep the width the flex algorithm gave it.
     if (s.max_width >= 0.0f) {
         float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
+    }
+    if (s.min_width >= 0.0f) {
+        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
+            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
+        dimensions.content.width = std::max(dimensions.content.width, min_w);
     }
 
     // Filter in-flow children
@@ -3879,17 +3957,22 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
-    if (s.min_width >= 0.0f) {
-        float min_w = (s.box_sizing == BoxSizing::BorderBox)
-                          ? std::max(0.0f, s.min_width - h_padding_border)
-                          : s.min_width;
-        dimensions.content.width = std::max(dimensions.content.width, min_w);
-    }
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
+    // flex algorithm's own clamps already do: Chromium 158 gives
+    // `min-width: 160px; max-width: 80px` 160, and the second layout of a
+    // flex item (row 106) must keep the width the flex algorithm gave it.
     if (s.max_width >= 0.0f) {
         float max_w = (s.box_sizing == BoxSizing::BorderBox)
                           ? std::max(0.0f, s.max_width - h_padding_border)
                           : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
+    }
+    if (s.min_width >= 0.0f) {
+        float min_w = (s.box_sizing == BoxSizing::BorderBox)
+                          ? std::max(0.0f, s.min_width - h_padding_border)
+                          : s.min_width;
+        dimensions.content.width = std::max(dimensions.content.width, min_w);
     }
 
     float available_width = dimensions.content.width;
@@ -4850,17 +4933,22 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             max_content, std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border));
         dimensions.content.width =
             std::min(max_content, std::max(min_content, available_width));
-        if (s.min_width >= 0.0f) {
-            float min_w = (s.box_sizing == BoxSizing::BorderBox)
-                              ? std::max(0.0f, s.min_width - h_padding_border)
-                              : s.min_width;
-            dimensions.content.width = std::max(dimensions.content.width, min_w);
-        }
+        // The maximum is applied before the minimum so that an over-constrained
+        // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
+        // flex algorithm's own clamps already do: Chromium 158 gives
+        // `min-width: 160px; max-width: 80px` 160, and the second layout of a
+        // flex item (row 106) must keep the width the flex algorithm gave it.
         if (s.max_width >= 0.0f) {
             float max_w = (s.box_sizing == BoxSizing::BorderBox)
                               ? std::max(0.0f, s.max_width - h_padding_border)
                               : s.max_width;
             dimensions.content.width = std::min(dimensions.content.width, max_w);
+        }
+        if (s.min_width >= 0.0f) {
+            float min_w = (s.box_sizing == BoxSizing::BorderBox)
+                              ? std::max(0.0f, s.min_width - h_padding_border)
+                              : s.min_width;
+            dimensions.content.width = std::max(dimensions.content.width, min_w);
         }
         available_width = dimensions.content.width;
 

@@ -54,15 +54,18 @@ TEST(every_text_decoration_line_is_painted_at_the_faces_own_ink) {
     const Rect u_box = box_of("u"), l_box = box_of("l"), o_box = box_of("o");
     const Rect none_box = box_of("n");
 
-    // The face's baseline inside the line box, the same arithmetic
-    // `FontRenderer::draw_text` does, so these are the y the text uses.
+    // The face's baseline inside the line box, asked of the function layout
+    // and the painter both read, so these are the y the text uses. (It is
+    // `css_baseline_offset` since Phase 1263: the baseline is a whole pixel
+    // below the top of the line box, as Chromium's face metrics are whole
+    // pixels, and a formula written out here would be the fractional one.)
     // The line box is `normal`, which since Phase 1198 is the face's own
     // metrics rounded per part (40px serif on this machine), not 1.25em.
     FontRenderer& fonts = FontRenderer::instance();
     const float fs = 40.0f;
-    const auto [ascent, descent] = fonts.em_ascent_descent(fs, 400, "serif", false);
+    const float descent = fonts.em_ascent_descent(fs, 400, "serif", false).second;
     const float line_height = fonts.normal_line_height(fs, 400, "serif", false);
-    const float baseline = ascent + (line_height - (ascent + descent)) * 0.5f;
+    const float baseline = fonts.css_baseline_offset(fs, 400, "serif", false, 5, line_height);
 
     const auto u = line_in(u_box);
     assert(u.has_value());

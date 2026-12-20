@@ -1,12 +1,13 @@
 # A removed frame's HTML canvas still records paths
 
-**Still open beyond the coordinate slice:** an HTML canvas context retained
-after its iframe is removed still changes its native path through the
-unchanged saved `rect` operation. `tests/canvas/1169-retained-rect-control.js`
-measures `html saved rect path`: Chromium 158 false, main true; offscreen true
-on both, with an end sentinel. Phase 1169 does not alter `rect` or other legacy
-path operations. The original move/line lifecycle losses below are historical:
-the source follow-up repairs them rather than asking this row to carry them.
+**Still open beyond Phase 1272:** saved `arcTo`, `ellipse` and `roundRect`
+on an HTML canvas retained after frame removal still record paths. The
+independent `tests/canvas/1272-other-path-control.js` measures each: Chromium
+158 false, main and Phase 1272 true; offscreen true on both. Other legacy path
+operations have not been surveyed. Phase 1272 repairs `arc`, Phase 1258
+`quadraticCurveTo`, and Phase 1251 `rect` and `bezierCurveTo`; none claims a
+general retained-path repair. See [Phase 1272](../phases/1272-retained-canvas-arc.md)
+and [Finding 1272](../findings/1272-arc-on-a-discarded-canvas.md).
 
 ## Coordinate repair after the second return
 
@@ -23,7 +24,8 @@ consulted, including removal inside `valueOf`.
 The original 17 questions are retained and must have **zero LOST**, with no
 landing-rule exception; all 113 expanded lifetime questions must match the
 browser. Other retained-object/operation faults, including task 1111, are not
-claimed fixed. The remaining `rect` control above keeps this broader task open.
+claimed fixed. Phases 1251, 1258 and 1272 repair the former `rect`, `quadraticCurveTo` and
+`arc` controls; the additional path controls above keep this broader task open.
 
 ## Historical fault
 
@@ -78,8 +80,8 @@ two-mechanism lifecycle mapping.
 
 ## Note
 
-This task records an open fault and its measured main controls, **not a
-landing exemption or a repair**. Lander's return is
+This task records remaining open faults, **not a landing exemption**. Lander's
+return is
 https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793541177;
 his full independent comparison is
 https://github.com/kb019063-hue/jarvis-worker/pull/1169#issuecomment-7793544702

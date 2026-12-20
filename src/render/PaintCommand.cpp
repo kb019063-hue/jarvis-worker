@@ -779,7 +779,7 @@ void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
     }
     const bool native_button_chrome = native_button &&
         s.background_color == Color(239, 239, 239) &&
-        s.border_color == Color(118, 118, 118) &&
+        s.border_color == EdgeColors(Color(118, 118, 118)) &&
         s.border_style == EdgeStyles(BorderStyle::Solid) &&
         s.border_radius == 2.0f && !style_has_gradient_image &&
         border.top == 2.0f && border.right == 2.0f &&
@@ -1067,7 +1067,8 @@ if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left
     DrawBorderCommand cmd;
     cmd.rect = box->dimensions.border_box();
     cmd.width = native_button_chrome ? EdgeSizes(1.0f) : bw;
-    cmd.color = s.border_color;
+    cmd.color = s.border_color.top;
+    if (!s.border_color.is_uniform()) cmd.edge_colors = s.border_color;
     cmd.border_radius = s.border_radius;
     cmd.styles = s.border_style;
     if (box->border_override) {
@@ -1754,7 +1755,8 @@ if (!box->line_boxes.empty()) {
                 DrawBorderCommand b_cmd;
                 b_cmd.rect = frag.rect;
                 b_cmd.width = fbw;
-                b_cmd.color = fs.border_color;
+                b_cmd.color = fs.border_color.top;
+                if (!fs.border_color.is_uniform()) b_cmd.edge_colors = fs.border_color;
                 b_cmd.border_radius = fs.border_radius;
                 b_cmd.styles = fs.border_style;
                 list.add(b_cmd);

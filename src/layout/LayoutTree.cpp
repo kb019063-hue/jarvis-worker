@@ -1276,6 +1276,9 @@ void LayoutTree::build_boxes(
 
     if (node->is_element()) {
         auto element = std::static_pointer_cast<Element>(node);
+        // What the last layout put in this element's generated boxes is not
+        // what this one puts there; each visit forgets it (Phase 1249).
+        element->clear_generated_text();
         const std::string& tag = element->tag_name();
         if (tag == "noscript" && !element->is_foreign()) {
             auto doc = element->owner_document();
@@ -1484,10 +1487,15 @@ void LayoutTree::build_boxes(
                 if (pseudo.is_none() || pseudo.is_contents()) return nullptr;
                 std::string final_content;
                 if (!pseudo.content_raw.empty()) {
+                    // `plain` says the list held nothing but the text
+                    // components; it is kept with the text below, for the
+                    // reader of the box's used size (Phase 1249).
+                    bool plain = true;
                     if (t_counter_ctx)
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks, &plain);
                     else
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, nullptr, &plain);
+                    if (!final_content.empty()) element->set_generated_text(which == 1 ? 0 : 1, final_content, plain);
                 } else {
                     final_content = pseudo.content;
                 }
@@ -2073,18 +2081,21 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // The fragment stands in the line box, which
                                 // is as tall as the line; the inline box's own
                                 // rectangle is its content area, the face's
-                                // ascent and descent centred in the leading
-                                // that line box gave it.
-                                // The fragment is as tall as the line box; the
-                                // inline box's own rectangle is its content
-                                // area, the face's ascent and descent, and is
-                                // not the line's (finding 1212). Where in the
-                                // leading it stands is left where the line put
-                                // it: Chromium centres it, and that is a row of
-                                // its own -- the face is the host's, and a
-                                // rectangle that moves with it moves the
-                                // rectangles landed suites pin.
-                                border_rect.height = inline_content_height(is);
+                                // ascent and descent, and is not the line's
+                                // (finding 1212).
+                                const float content = inline_content_height(is);
+                                // CSS 2.1 §10.8.1: half of the leading stands
+                                // above the content area, half below it, so a
+                                // box in a 30px line stands 5.5px down its line
+                                // and not at the line's top. Chromium 158 puts
+                                // it there and floors the edge: a span in a
+                                // 30px line at `font: 16px monospace` is at
+                                // y=5 within the line, `line-height: 8px` at
+                                // y=-6, and `line-height: 12px` at y=-4
+                                // (finding 1253).
+                                border_rect.y = std::floor(
+                                    border_rect.y + (line.rect.height - content) / 2.0f);
+                                border_rect.height = content;
                                 // The vertical edges stand outside every
                                 // fragment: an inline's top and bottom padding
                                 // and border paint on each line the box breaks

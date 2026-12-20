@@ -2697,6 +2697,118 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
 // Defined below, beside the parser of a declaration list.
 std::string trim_declaration_value(const std::string& text);
 
+// The `content` grammar, as far as a declaration is checked here (CSS
+// Generated Content 3 §2): strings, functions (whose arguments are another
+// grammar, read where they are used), the quote keywords, `normal` and
+// `none` alone, and one `/` that gives the alternative text. A bare word
+// (`\"a\" b`, `a`) or any other character at the top level makes the
+// declaration invalid, and Chromium 158 drops it (task 972). Quoted strings
+// and parentheses are skipped whole.
+std::size_t content_skip_string(const std::string& value, std::size_t i) {
+    const char quote = value[i++];
+    while (i < value.size() && value[i] != quote) {
+        if (value[i] == '\\' && i + 1 < value.size()) ++i;
+        ++i;
+    }
+    return i < value.size() ? i + 1 : i;
+}
+
+// `i` is at the `(` of a function: the index after its closing parenthesis.
+std::size_t content_skip_parens(const std::string& value, std::size_t i) {
+    int depth = 0;
+    while (i < value.size()) {
+        const char c = value[i];
+        if (c == '"' || c == '\'') {
+            i = content_skip_string(value, i);
+            continue;
+        }
+        ++i;
+        if (c == '(') ++depth;
+        else if (c == ')' && --depth == 0) break;
+    }
+    return i;
+}
+
+// The index of the one top-level `/` of a `content` value, or npos.
+std::size_t content_top_level_slash(const std::string& value) {
+    std::size_t i = 0;
+    while (i < value.size()) {
+        const char c = value[i];
+        if (c == '"' || c == '\'') {
+            i = content_skip_string(value, i);
+        } else if (c == '(') {
+            i = content_skip_parens(value, i);
+        } else if (c == '/') {
+            return i;
+        } else {
+            ++i;
+        }
+    }
+    return std::string::npos;
+}
+
+bool content_is_valid(const std::string& value) {
+    std::size_t i = 0, tokens = 0, slashes = 0;
+    bool keyword_alone = false;   // `normal` or `none`: no other token may stand beside it
+    while (i < value.size()) {
+        const char c = value[i];
+        if (is_ascii_space(c)) {
+            ++i;
+            continue;
+        }
+        ++tokens;
+        if (c == '"' || c == '\'') {
+            i = content_skip_string(value, i);
+            continue;
+        }
+        if (c == '/') {
+            if (++slashes > 1) return false;
+            ++i;
+            continue;
+        }
+        const auto word_char = [](char x) {
+            return (x >= 'a' && x <= 'z') || (x >= 'A' && x <= 'Z') || (x >= '0' && x <= '9') || x == '-' ||
+                   x == '_' || static_cast<unsigned char>(x) >= 0x80;
+        };
+        if (!word_char(c) || (c >= '0' && c <= '9')) return false;
+        const std::size_t begin = i;
+        while (i < value.size() && word_char(value[i])) ++i;
+        if (i < value.size() && value[i] == '(') {
+            i = content_skip_parens(value, i);
+            continue;
+        }
+        const std::string word = ascii_lower(value.substr(begin, i - begin));
+        if (word == "normal" || word == "none") {
+            keyword_alone = true;
+            continue;
+        }
+        if (word == "open-quote" || word == "close-quote" || word == "no-open-quote" || word == "no-close-quote") {
+            continue;
+        }
+        return false;
+    }
+    if (tokens == 0 || (keyword_alone && tokens > 1)) return false;
+    // A slash needs a value on each side: `\"a\" /` is no content.
+    if (slashes == 1) {
+        const std::size_t at = content_top_level_slash(value);
+        if (trim(value.substr(0, at)).empty() || trim(value.substr(at + 1)).empty()) return false;
+    }
+    return true;
+}
+
+// `\"a\"/\"alt\"` is written `\"a\" / \"alt\"`: each side as its strings are
+// written, and a side that is no string list (a counter, an attr(), a url())
+// as it is. The value is only re-spaced here; the checks that follow in
+// normalize_value still see all of it.
+std::string content_with_spaced_slash(const std::string& value) {
+    const std::size_t at = content_top_level_slash(value);
+    if (at == std::string::npos) return value;
+    std::string l = trim(value.substr(0, at)), r = trim(value.substr(at + 1)), canonical;
+    if (canonical_content_strings(l, canonical)) l = canonical;
+    if (canonical_content_strings(r, canonical)) r = canonical;
+    return l + " / " + r;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped. EOF recovery is
 // only for a declaration's original input, not text produced by later var()
@@ -2751,6 +2863,11 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (is_function_value(lower, "var")) {
         out = value;
         return true;
+    }
+    if (property == "content") {
+        if (!content_is_valid(value)) return false;
+        const std::string spaced = content_with_spaced_slash(value);
+        if (spaced != value) return normalize_value(property, spaced, out, inline_mode, at_declaration_eof);
     }
     if (property == "background-position") {
         // The store keeps what the declaration wrote, with each entry in the

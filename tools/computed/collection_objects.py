@@ -339,9 +339,76 @@ ITERATION_READS: list[tuple[str, str]] = [
 ]
 
 
+# Collection questions use simple longhands, not shorthand expansion or computed
+# property inventories (which are different questions in the CSSOM lanes).
+# Each owns its element and held style object, after every earlier programme.
+STYLE_SETUP = (
+    "var e = document.createElement('div'); var style = e.style;"
+    " style.cssText = 'color: red; width: 10px; height: 20px;';"
+    " function names() { var out = []; for (var i = 0; i < style.length; i++)"
+    " out.push(style.item(i)); return out.join(','); }"
+)
+
+STYLE_READS: list[tuple[str, str]] = [
+    ("csd-empty", "style.cssText = ''; return [style.length, JSON.stringify(style.item(0)),"
+                   " String(style[0]), Array.from(style).length].join('|');"),
+    ("csd-index-item", "return [style.length, style[0], style.item(0), style[1],"
+                        " style.item(1), style[2], style.item(2), JSON.stringify(style.item(3)),"
+                        " String(style[3])].join('|');"),
+    ("csd-update-order", "style.width = '30px'; style.setProperty('color', 'blue', 'important');"
+                          " return names() + '|' + style.length + '|' + style.getPropertyPriority('color');"),
+    ("csd-remove-readd", "var old = style.removeProperty('width');"
+                          " var before = names(); style.setProperty('width', '40px');"
+                          " return [old, before, names(), style.length].join('|');"),
+    ("csd-cssText-reset", "style.cssText = 'height: 7px; color: blue;';"
+                           " return [style === e.style, style.length, names(), String(style[2])].join('|');"),
+    ("csd-attribute-replace", "e.setAttribute('style', 'height: 7px; color: blue;');"
+                               " return [style === e.style, style.length, names(), String(style[2])].join('|');"),
+    ("csd-attribute-remove", "e.removeAttribute('style');"
+                              " return [style.length, names(), JSON.stringify(style.item(0)),"
+                              " String(style[0])].join('|');"),
+    ("csd-index-enumeration", "function numeric(k) { return /^(0|[1-9][0-9]*)$/.test(k); }"
+                               " var before = Object.keys(style).filter(numeric).join(',');"
+                               " style.removeProperty('width');"
+                               " return [before, Object.keys(style).filter(numeric).join(','),"
+                               " '0' in style, '2' in style, style.hasOwnProperty('1')].join('|');"),
+    ("csd-iterator-protocol", "return [style[Symbol.iterator] === Array.prototype.values,"
+                               " style[Symbol.iterator]()[Symbol.iterator]() instanceof Object,"
+                               " typeof style.values, typeof style.keys, typeof style.entries,"
+                               " typeof style.forEach].join('|');"),
+    ("csd-append-before-next", "var styleIt = style[Symbol.iterator]();"
+                                " style.setProperty('opacity', '0.5'); return Array.from(styleIt).join(',');"),
+    ("csd-remove-consumed", "var it = style[Symbol.iterator](); var first = it.next().value;"
+                             " style.removeProperty(first); return first + '|' + Array.from(it).join(',');"),
+    ("csd-exhaustion", "var it = style[Symbol.iterator](); var before = Array.from(it).join(',');"
+                        " style.setProperty('opacity', '0.5'); var r = it.next();"
+                        " return [before, style.length, r.done, String(r.value)].join('|');"),
+    ("csd-custom-case", "style.setProperty('--a', 'one'); style.setProperty('--A', 'two');"
+                         " return [names(), style.length, style.getPropertyValue('--a'),"
+                         " style.getPropertyValue('--A')].join('|');"),
+    ("csd-item-conversion", "return [style.item('1'), style.item(1.9), style.item(null),"
+                             " style.item(undefined), style.item(4294967296),"
+                             " JSON.stringify(style.item(-1))].join('|');"),
+    ("csd-array-from-live", "return Array.from(style, function (name, index) {"
+                             " if (index === 0) style.setProperty('opacity', '0.5');"
+                             " return index + ':' + name; }).join('|');"),
+    ("csd-clear-refill", "var it = style[Symbol.iterator](); var first = it.next().value;"
+                          " style.cssText = 'opacity: 0.5; width: 8px;';"
+                          " return first + '|' + Array.from(it).join(',');"),
+    ("csd-rule-collection", "var sheetElement = document.createElement('style');"
+                             " sheetElement.textContent = '.collection-probe { color: red; width: 10px; }';"
+                             " document.head.appendChild(sheetElement);"
+                             " var rule = sheetElement.sheet.cssRules[0]; style = rule.style;"
+                             " var before = names(); style.setProperty('height', '20px');"
+                             " var out = [before, style === rule.style, style.length,"
+                             " Array.from(style).join(',')].join('|');"
+                             " sheetElement.remove(); return out;"),
+]
+
+
 def vocabulary() -> list[dict]:
     entries: list[dict] = []
-    for name, _ in READS + TOGGLE_READS + ITERATION_READS:
+    for name, _ in READS + TOGGLE_READS + ITERATION_READS + STYLE_READS:
         entries.append({"group": "read", "kind": "read", "text": name})
     for name, _ in MUTATIONS:
         entries.append({"group": "mutation", "kind": "mutation", "text": name})
@@ -385,6 +452,12 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
         asks.append(["col", f"read:{name}"])
         decl[f"col:read:{name}"] = name
 
+    for name, body in STYLE_READS:
+        lines.append(f"OUT('col:read:{name} | hits=' + safe(function () {{ "
+                     f"{STYLE_SETUP} {body} }}));")
+        asks.append(["col", f"read:{name}"])
+        decl[f"col:read:{name}"] = name
+
     for element, suffix, _ in CANARY:
         asks.append([element, suffix])
         decl[f"{element}:{suffix}"] = "the canary"
@@ -403,7 +476,7 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
         perturb = {"field": "html", "old": old, "new": new,
                    "asks": [[element, key] for element, key in asks
                             if element == "col" and key.startswith("read:")
-                            and not key.startswith(("read:toggle-", "read:hc-"))]}
+                            and not key.startswith(("read:toggle-", "read:hc-", "read:csd-"))]}
 
     return {"name": f"case-{index:04d}", "html": html, "code": "\n".join(lines) + "\n",
             "asks": asks, "decl": decl, "perturb": perturb}

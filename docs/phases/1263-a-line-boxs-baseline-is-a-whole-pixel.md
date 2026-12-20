@@ -30,28 +30,44 @@ numbers, and so are the decoration lines, which are placed from them.
 
 ## Measurements
 
-`build/litebird --run-script`, reading `getBoundingClientRect().height` of each
-host, on `aaa30ff` and on this head; the browser's answers are the row's, which
-the landing session measured on `86fbc10e3`:
+One page, seven hosts, read two ways: `tools/reference/reference_boxes.cjs`
+against Chromium 158.0.8127.0 (the browser is already installed under
+`build/reference`, so this needs no network), and `build/litebird
+--run-script` reading `getBoundingClientRect()`. Each cell is
+`height@y` — a host that keeps its height and moves its neighbour is a
+failure too.
 
 | the host | Chromium 158 | before | now |
-| :--- | ---: | ---: | ---: |
-| `16px/20px`, `x<span style="display:inline-block;height:20px">` | 25 | **24.4609** | 25 |
-| the same block behind `overflow: hidden`, holding a block | 25 | **24.4609** | 25 |
-| `overflow: hidden`, the block holding text of its own | 25 | **24.4609** | 25 |
-| `10px/12px`, `x<span style="display:inline-block;height:10px">` | 13 | **12.5381** | 13 |
-| an inline-block with text of its own, no `overflow` | 20 | 20 | 20 |
-| a line of text alone | 20 | 20 | 20 |
+| :--- | :--- | :--- | :--- |
+| `16px/20px`, `x<span style="display:inline-block;height:20px">` | `25@0` | **`24.4609@0`** | `25@0` |
+| the same at `line-height: 21px` | `25@25` | **`24.9609@25`** | `25@25` |
+| the same at `line-height: 19px` | `24@50` | **`23.9609@50`** | `24@50` |
+| the same at `line-height: normal` (19px) | `24@74` | **`23.9609@74`** | `24@74` |
+| `10px/12px`, `x<span style="display:inline-block;height:10px">` | `13@98` | **`12.5381@98`** | `13@98` |
+| an inline-block with text of its own | `20@111` | `20@111` | `20@111` |
+| `overflow: hidden` on an inline-block with text | `25@131` | **`24.4609@131`** | `25@131` |
 
-The suite asserts the six heights and the painter's
-`DrawTextCommand::baseline_offset`, which is `15.0` for the `16px/20px`
-monospace line where it was `15.5391`.
+`line-height: normal` is 19px for this face (phase 1198), so it is the 19px row
+again; the browser agrees on both. The suite asserts all fourteen numbers.
+
+The four line-heights are what chose the fix: at `21px` the browser's line is
+still 25 (so the descent is `line-height` less a whole-pixel baseline), which a
+baseline carried at the face's `15.54 + 0.5` would have made 25.46.
+
+The painter's `DrawTextCommand::baseline_offset` for the `16px/20px` monospace
+line is `15.0` where it was `15.5391`; the suite asserts that as well, since
+layout and paint must not disagree about where the baseline is.
 
 - `make test`: **1,122 suites, all passed**, cross-origin 114 checks, 0
-  failures.
+  failures, on the commit before this one.
 - `make diff-values` 200 cases / 5,626 answers; `diff-computed` 2,646 (36
   excluded); `diff-rules` 7,706; `diff-style-api` 4,340 (73 excluded) — no
   disagreement, no new exclusion, every ledger exact.
+- `make reftests`: 101 pairs painted apart, every one of them on the ledger;
+  exit 0. `make render-conformance`: 82/83 and 41/41 pages match, 45,016
+  canvas checks agree.
+- `make -j2 asan-suite SUITE=tests/suites/1263-…`: the suite alone in the
+  sanitizer build.
 - One suite of an earlier phase asked the baseline with its own copy of the
   arithmetic (`tests/suites/217-text-decoration-lines.cpp`); it asks
   `css_baseline_offset` now, which is the number the paint uses.

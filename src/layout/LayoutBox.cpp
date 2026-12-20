@@ -1335,8 +1335,14 @@ void LayoutBox::layout_block(float containing_width) {
     // CSS 2.1 §10.3.9) is min(max-content, max(min-content, available)). Measure
     // before placing the children, because this is the width they are placed in.
     // The min/max-width constraints below still win over the keyword.
-    if (s.width_fit_content ||
-        (s.is_inline_block() && s.width < 0.0f && !ignore_own_width && !is_flex_or_grid_item)) {
+    // `ignore_own_width` skips the whole branch: an item of a flex container
+    // whose second layout (row 106) runs here has its width from the flex
+    // algorithm already, and the formula would take it back to its content's
+    // shrink-to-fit — a `width: fit-content; flex: 1` item of a 400px row
+    // answered 16 where Chromium 158 answers 400 (trial of #1273).
+    if (!ignore_own_width &&
+        (s.width_fit_content ||
+         (s.is_inline_block() && s.width < 0.0f && !is_flex_or_grid_item))) {
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
         const float max_content = std::max(
@@ -2001,8 +2007,17 @@ thread_local float g_stretched_cross = -1.0f;
 // width it was given then (row 106). The whole subtree under the item is
 // marked before that second layout runs over it.
 void mark_subtree_needs_layout(const std::shared_ptr<LayoutBox>& box) {
-    box->needs_layout = true;
-    for (const auto& child : box->children) mark_subtree_needs_layout(child);
+    // A worklist, not call-stack recursion: a subtree can be as deep as the
+    // parser let the tree be, and Phase 1226's marking of the same shape is
+    // iterative for that reason (Virel's trial note on #1273).
+    std::vector<std::shared_ptr<LayoutBox>> work{box};
+    while (!work.empty()) {
+        auto current = std::move(work.back());
+        work.pop_back();
+        if (!current) continue;
+        current->needs_layout = true;
+        work.insert(work.end(), current->children.begin(), current->children.end());
+    }
 }
 
 } // namespace
@@ -4045,7 +4060,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     // This is the inline-content counterpart to the fit-content sizing in
     // `layout_block`; both use CSS Sizing's min(max-content,
     // max(min-content, available)) formula before laying out their children.
-    if (s.width_fit_content) {
+    // Skipped when `ignore_own_width` says the width is the outside's answer
+    // (a flex item's second layout, row 106): the `else` above has already
+    // taken the width it was given, and the formula would take it back.
+    if (s.width_fit_content && !ignore_own_width) {
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
         const float max_content = std::max(

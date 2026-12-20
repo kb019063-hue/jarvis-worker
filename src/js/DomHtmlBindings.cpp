@@ -4787,17 +4787,18 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
-    for (const char* name : {"moveTo", "lineTo", "rect", "bezierCurveTo"}) {
+    for (const char* name : {"moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo"}) {
         const bool move = std::string_view(name) == "moveTo";
         const bool rect = std::string_view(name) == "rect";
         const bool bezier = std::string_view(name) == "bezierCurveTo";
-        const int count = bezier ? 6 : rect ? 4 : 2;
+        const bool quadratic = std::string_view(name) == "quadraticCurveTo";
+        const int count = bezier ? 6 : (rect || quadratic) ? 4 : 2;
         // Numeric CanvasPath operations need no native Realm. In particular a
         // saved function remains callable after its originating frame ends;
         // receiver validation/conversion and OffscreenCanvas drawing still run.
         // Retain no interpreter pointer and use the usual method descriptors.
         JsValue operation = js_make_method(name, count,
-            [owner_slot, interface_name, name, move, rect, bezier, count, offscreen](Args args) {
+            [owner_slot, interface_name, name, move, rect, bezier, quadratic, count, offscreen](Args args) {
             const JsValue receiver = JsValue::current_this();
             // This JS edge is traced with the function, including after realm
             // shutdown. Never capture a raw interpreter or an entire context.
@@ -4828,6 +4829,8 @@ void setup_canvas_2d_context(Iface& I) {
             if (bezier) context->bezier_curve_to(static_cast<float>(values[0]), static_cast<float>(values[1]),
                                                static_cast<float>(values[2]), static_cast<float>(values[3]),
                                                static_cast<float>(values[4]), static_cast<float>(values[5]));
+            else if (quadratic) context->quadratic_curve_to(static_cast<float>(values[0]), static_cast<float>(values[1]),
+                                                        static_cast<float>(values[2]), static_cast<float>(values[3]));
             else if (rect) context->rect(static_cast<float>(values[0]), static_cast<float>(values[1]),
                                     static_cast<float>(values[2]), static_cast<float>(values[3]));
             else if (move) context->move_to(static_cast<float>(values[0]), static_cast<float>(values[1]));
@@ -4902,7 +4905,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo"})
         context.property_cell()->properties.erase(name);
 }
 

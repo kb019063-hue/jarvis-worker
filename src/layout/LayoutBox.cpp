@@ -4961,6 +4961,18 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                 frag.box->dimensions.padding.top;
             frag.box->shift_position(target_x - frag.box->dimensions.content.x,
                                      target_y - frag.box->dimensions.content.y);
+            // CSS 2.1 §9.4.3, as the float and the inline box have it: an
+            // atomic inline-level box keeps the place the line gives it and is
+            // moved by its own insets. Its place is set here, and the loop
+            // above moves only the spans the fragment sits in, so without
+            // this an `inline-block` with `position: relative; left: 50px`
+            // read 0 where Chromium 158 reads 50 (finding 148).
+            if (frag.box->style->position == Position::Relative) {
+                const auto [rdx, rdy] = relative_insets(*frag.box->style, dimensions.content.width, 0.0f);
+                frag.box->shift_position(rdx, rdy);
+                frag.box->relative_offset_x = rdx;
+                frag.box->relative_offset_y = rdy;
+            }
         }
 
         y_cursor += line.rect.height;

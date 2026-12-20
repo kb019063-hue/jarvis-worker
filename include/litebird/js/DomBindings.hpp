@@ -278,6 +278,8 @@ void collect_by_qualified_name(Node& root, const std::string& name, std::vector<
 // ---------------------------------------------------------------------------
 
 JsValue make_dom_exception(Realm& realm, const std::string& name, const std::string& message);
+// Create with a traced, already-captured realm prototype (no live Realm required).
+JsValue make_dom_exception_with_prototype(JsObject* prototype, const std::string& name, const std::string& message);
 [[noreturn]] void throw_dom(Realm& realm, const char* name, const std::string& message);
 [[noreturn]] void throw_illegal_invocation(const char* iface);
 /// TypeError unless at least `count` arguments were passed.

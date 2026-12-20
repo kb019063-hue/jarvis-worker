@@ -975,5 +975,5 @@ was when the last watch ended.
 | | | | |
 | **A cross-realm `RegExp` constructor is accepted by the legacy getters, where B.2.5.2 asks for this realm's `%RegExp%`: the six `this-cross-realm-constructor.js` tests fail with "Expected a TypeError to be thrown but no exception was thrown at all"** ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
 | | | | |
-| **A `<number>` property's computed value is the calculation's text: `opacity: calc(1/3)` computes `calc(0.333333)` where the browser answers `0.333333`** ([task](docs/tasks/1284-a-number-property-computes-the-calculations-text.md)) | | | |
+| **A `<number>` property's computed value is the calculation's text** ([task](docs/tasks/1284-a-number-property-computes-the-calculations-text.md)) | | | |
 | | | | |

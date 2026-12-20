@@ -31,9 +31,9 @@ runs an endless chain as a bound control.
   and printed `finite channel => done 800001`.
 - A saved binary of `main` at the pre-change commit stopped at 750,000
   callbacks in 3.483 s; it printed the setup line but no completion line.
-- This phase's binary printed the same completion line in 3.948 s.
+- This phase's binary printed the same completion line in 3.941 s.
 - The endless `MessageChannel` control stopped at the new 1,000,000-callback
-  ceiling in 4.515 s, before the 10-second wall limit, with the cutoff
+  ceiling in 4.559 s, before the 10-second wall limit, with the cutoff
   diagnostic. The increased count therefore still bounds the stream without
   making it run to the wall limit in this build.
 - `make -j2 all` passed.
@@ -41,6 +41,17 @@ runs an endless chain as a bound control.
   passed.
 - `make -j2 test`: all 1,122 engine suites passed; the cross-origin
   Window/Location and MessageChannel suite had 114 checks and 0 failures.
+- `make -j2 asan-suite SUITE=tests/suites/1261-an-800001-callback-page-settles-before-the-count-limit.cpp`:
+  passed.
+- `make conformance` 1973/1973; `make js-conformance` 1154/1158 (0 crashes,
+  0 timeouts); `make dom-conformance` 678/678; `make url-conformance`
+  1188/1188; `make xml-conformance` 1718/1718.
+- `make wpt` 9570/9824, with 254 listed failures and none unlisted;
+  `make diff-trees` found 0 corrected-tree differences in its four 1,500-page
+  sets; `make diff-xml` found 0 differences in 4,000 documents and 3,000/3,000
+  round-trips unchanged; `make fuzz` reported 0 findings.
+- `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py --base origin/main`
+  and `git diff --check` passed.
 - `NODE_PATH=build/reference/node_modules LD_LIBRARY_PATH=build/reference/lib/lib node tests/dom/1261-measure-message-channel-settlement.cjs build/litebird`
   matched the finite browser result and stopped the endless control at the
   count limit.

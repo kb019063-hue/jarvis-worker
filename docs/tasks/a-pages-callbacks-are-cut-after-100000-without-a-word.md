@@ -84,8 +84,8 @@ suite `tests/suites/1261-an-800001-callback-page-settles-before-the-count-limit.
 the ceiling is now 1,000,000. A finite 800,001-message `MessageChannel` page
 was cut at 750,000 on the previous build; Chromium 158 and this phase both
 print `finite channel => done 800001`. Here the previous build cut it in
-3.483 s, this phase completes it in 3.948 s, and an endless channel stops at
-the new count in 4.515 s, before the unchanged 10-second wall limit. The
+3.483 s, this phase completes it in 3.941 s, and an endless channel stops at
+the new count in 4.559 s, before the unchanged 10-second wall limit. The
 trade-off remains; finite pages that need more than one million callbacks are
 still open.
 

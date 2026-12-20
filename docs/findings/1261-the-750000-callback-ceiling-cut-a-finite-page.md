@@ -23,14 +23,21 @@ finish while keeping a count backstop for an endless channel.
 - Chromium `HeadlessChrome/158.0.8127.0`: `finite channel => done 800001`.
 - The pre-change `main` binary: stopped after 750,000 callbacks in 3.483 s,
   with no completion line.
-- The phase binary: same `done 800001` in 3.948 s.
-- The endless control: stopped at 1,000,000 callbacks in 4.515 s, before the
+- The phase binary: same `done 800001` in 3.941 s.
+- The endless control: stopped at 1,000,000 callbacks in 4.559 s, before the
   10-second wall limit, and printed the count-cutoff diagnostic.
 - `make -j2 all`: passed.
 - `make -j2 suite SUITE=tests/suites/1261-an-800001-callback-page-settles-before-the-count-limit.cpp`:
   passed.
 - `make -j2 test`: all 1,122 engine suites passed; the cross-origin
   Window/Location and MessageChannel suite had 114 checks and 0 failures.
+- `make -j2 asan-suite SUITE=tests/suites/1261-an-800001-callback-page-settles-before-the-count-limit.cpp`:
+  passed.
+- `make conformance` 1973/1973; JS 1154/1158 (0 crashes/timeouts); DOM
+  678/678; URL 1188/1188; XML 1718/1718; WPT 9570/9824 (254 listed, 0
+  unlisted). `make diff-trees`: 0 corrected-tree differences;
+  `make diff-xml`: 0 differences across 4,000 documents;
+  `make fuzz`: 0 findings.
 - `NODE_PATH=build/reference/node_modules LD_LIBRARY_PATH=build/reference/lib/lib node tests/dom/1261-measure-message-channel-settlement.cjs build/litebird`:
   browser and engine agree on the finite completion marker; the endless
   control hits the count ceiling.

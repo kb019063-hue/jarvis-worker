@@ -35,3 +35,21 @@ number, so the diff lanes (`diff-computed`, `diff-style-api`,
 
 `include/litebird/css/Calc.hpp` (`calc_num_text`), `src/js/DomStyleBindings.cpp`
 (`format_number`)
+
+**Done in Phase 1284**
+([phase](../phases/1284-a-calculated-number-prints-six-significant-digits.md),
+[finding](../findings/1284-a-number-was-the-shortest-text-that-round-trips.md),
+suite `tests/suites/1284-a-calculated-number-prints-six-significant-digits.cpp`):
+the rule is six significant digits with an exponent once the value needs one
+(`%.6g`), and it is one rule for both writers — `calc_num_text` in
+`include/litebird/css/Calc.hpp` and `format_number` in
+`src/js/DomStyleBindings.cpp`. An `<integer>` is the exception: it keeps its own
+digits, in the declaration and in what a calculation computes to
+(`calc_integer_text` is new), so `z-index: 1234567` reads `1234567` and
+`tab-size: 1234567` reads `1.23457e+06`. 74 readings over four pages read whole
+in Chromium 158.0.0: 53 differed on `main`, 28 differ with the phase — nine the
+browser's 1/64 px quantisation of a used length, eight a `<number>` property's
+computed value still being the calculation's text (a row of its own), four
+integer calculations above a million whose declaration and computed value a
+folded text cannot both hold, and seven smaller answers, each named in the
+phase.

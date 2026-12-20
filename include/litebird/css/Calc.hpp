@@ -59,17 +59,27 @@ struct CalcTriple {
     bool dimension = false; // true when the result is a length-percentage
 };
 
+// A number, written the way CSSOM writes one: six significant digits, and an
+// exponent once the value needs one (CSSOM "serialize a number"; Chromium 158
+// writes `calc(1/3)` as `calc(0.333333)`, `calc(2/3)` as `calc(0.666667)`,
+// `calc(33.33333333)` as `calc(33.3333)`, `calc(1234567)` as
+// `calc(1.23457e+06)`, `calc(1000000)` as `calc(1e+06)` and `calc(0.000001)` as
+// `calc(1e-06)`). The shortest text that round trips, which this was, printed
+// `calc(0.3333333333333333)` — Phase 1284, finding 1284. A zero is written
+// without its sign, as `%.6g` would keep the sign of a negative zero.
 inline std::string calc_num_text(double value) {
-    if (value == std::floor(value) && std::fabs(value) < 1e15) {
-        char buffer[32];
-        std::snprintf(buffer, sizeof(buffer), "%.0f", value);
-        return buffer;
-    }
     char buffer[40];
-    for (int precision = 1; precision <= 17; ++precision) {
-        std::snprintf(buffer, sizeof(buffer), "%.*g", precision, value);
-        if (std::strtod(buffer, nullptr) == value) break;
-    }
+    std::snprintf(buffer, sizeof(buffer), "%.6g", value == 0.0 ? 0.0 : value);
+    return buffer;
+}
+
+// An integer, written exactly: CSSOM serialises an <integer> as its digits, not
+// with a number's six significant ones (Chromium 158 reads `z-index: 1234567`
+// back as `1234567` and its computed value as `1234567`, where
+// `tab-size: 1234567`, a `<number>`, reads `1.23457e+06`).
+inline std::string calc_integer_text(double value) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%.0f", value == 0.0 ? 0.0 : value);
     return buffer;
 }
 

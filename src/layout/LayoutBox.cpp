@@ -1477,7 +1477,14 @@ void LayoutBox::layout_block(float containing_width) {
     };
 
     for (auto& child : children) {
-        const ComputedStyle& cs = *child->style;
+        // Keep the style object of this iteration alive: `child->layout`
+        // below may re-resolve the box's percentages and, when the resolved
+        // values differ, `resolve_percentages` builds a new style and drops
+        // this one — a reference taken here would read freed memory at the
+        // clearance read below (the asan suite's heap-use-after-free on a
+        // flex item re-laid at a new width).
+        const std::shared_ptr<const ComputedStyle> cs_keep_alive = child->style;
+        const ComputedStyle& cs = *cs_keep_alive;
         if (!cs.is_floated()) relayout_inline_run();
         if (cs.is_out_of_flow()) {
             // CSS 2.1 §10.6.4: before handing this box to the out-of-flow pass,
@@ -2671,7 +2678,13 @@ void LayoutBox::layout_flex(float containing_width) {
             for (size_t j = 0; j < line.items.size(); ++j) {
                 size_t ii = is_reverse ? (line.items.size() - 1 - j) : j;
                 auto& child = line.items[ii];
-                const ComputedStyle& cs = *child->style;
+                // Held across `child->layout` below (the stretch re-lay): the
+                // call may replace `child->style` when percentages re-resolve
+                // differently, so keep this iteration's style alive — the
+                // relative-inset read after the call would otherwise touch a
+                // freed object.
+                const std::shared_ptr<const ComputedStyle> cs_keep_alive = child->style;
+                const ComputedStyle& cs = *cs_keep_alive;
                 AlignItems eff_align = resolve_item_align(cs.align_self, s.align_items);
 
                 // `align-self` (falling back to `align-items`) on a column

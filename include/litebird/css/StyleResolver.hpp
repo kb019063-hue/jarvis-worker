@@ -1147,6 +1147,9 @@ public:
     void set_viewport(float w, float h) { m_viewport_width = w; m_viewport_height = h; }
     float viewport_width() const { return m_viewport_width; }
     float viewport_height() const { return m_viewport_height; }
+    void set_device_viewport(float w, float h) { m_device_width = w; m_device_height = h; }
+    float device_width() const { return m_device_width >= 0.0f ? m_device_width : m_viewport_width; }
+    float device_height() const { return m_device_height >= 0.0f ? m_device_height : m_viewport_height; }
 
     /// `flat_parent`, when given, is the computed style of the element's parent
     /// in the flat tree where that parent makes no box of its own (a
@@ -1210,9 +1213,16 @@ public:
     /// Counter-aware evaluation: `counter()` and `counters()` are resolved
     /// against `counters` (each counter is a stack of ints for nesting).
     /// When `counters` is null, counter items are skipped (Phase 364 compat).
+    /// `plain`, when given, is set to false when the list holds anything but
+    /// the text components -- strings, `attr()`, `counter()`, `counters()` and
+    /// the quote keywords: an unknown ident or function, a `url()`, a `var()`
+    /// that was not substituted, or a stray character. The text is still
+    /// evaluated as before; a reader that cannot stand behind a list it does
+    /// not understand asks for this (Phase 1249).
     std::string evaluate_content(const std::string& raw, const Element* element,
                                  const std::unordered_map<std::string, std::string>& vars,
-                                 const std::unordered_map<std::string, std::vector<int>>* counters) const;
+                                 const std::unordered_map<std::string, std::vector<int>>* counters,
+                                 bool* plain = nullptr) const;
     /// Parse `counter-*` properties into `ComputedStyle` (Phase 379).
     static std::vector<CounterOp> parse_counter_ops(const std::string& raw, int default_value);
 
@@ -1302,6 +1312,8 @@ private:
     std::size_t m_next_author_selector_order{0};
     float m_viewport_width{800.0f};
     float m_viewport_height{600.0f};
+    float m_device_width{-1.0f};
+    float m_device_height{-1.0f};
     // Font size used to resolve em/ex/ch units for the element being resolved.
     mutable float m_em_base{16.0f};
     // The style `inherit` takes a value from while the element is cascaded:

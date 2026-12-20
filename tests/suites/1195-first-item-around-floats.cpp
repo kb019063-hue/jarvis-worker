@@ -5,7 +5,16 @@ TEST(first_inline_item_moves_below_floats) {
     TestPage page(TestPage::WithUrl{});
     auto& js = page.load("<!doctype html><style>body{margin:0}.h{width:50px;font:16px/20px monospace}.f{float:left;width:47px;height:12px}.x{display:inline-block;width:38px;height:10px;vertical-align:top}</style><div id=r></div>");
     js.eval(R"JS(
-        function probe(f,c,extra){var h=document.createElement('div');h.className='h';h.style.cssText=extra||'';h.innerHTML=f+c;document.getElementById('r').appendChild(h);var a=h.getBoundingClientRect(),b=h.querySelector('.target').getBoundingClientRect();return [Math.round(b.left-a.left),Math.round(b.top-a.top),Math.round(a.height)].join(',');}
+        // An inline box's content area stands half its leading down the 20px
+        // line (CSS 2.1 §10.8.1, Phase 1253), so its top is the face's own: a
+        // 19px area at the line's top here, an 18px one (CI's monospace) 1
+        // down. The probe subtracts it, so every expectation still says where
+        // the *line* put the box; an inline-block is not moved and takes no
+        // offset.
+        function probeOffset(el){var st=getComputedStyle(el);
+            if(st.display!=='inline') return 0;
+            return Math.floor((20-el.getBoundingClientRect().height)/2);}
+        function probe(f,c,extra){var h=document.createElement('div');h.className='h';h.style.cssText=extra||'';h.innerHTML=f+c;document.getElementById('r').appendChild(h);var a=h.getBoundingClientRect(),b=h.querySelector('.target').getBoundingClientRect();return [Math.round(b.left-a.left),Math.round(b.top-a.top-probeOffset(h.querySelector('.target'))),Math.round(a.height)].join(',');}
         var fl='<i class="f"></i>', word='<span class="target">host</span>';
     )JS");
     auto check = [&](const char* expr, const char* expected) {

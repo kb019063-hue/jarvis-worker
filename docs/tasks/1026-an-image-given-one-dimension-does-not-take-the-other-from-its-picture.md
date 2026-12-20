@@ -1,5 +1,14 @@
 # An image given one dimension does not take the other from its picture: `<img width="30">` of a picture 40 by 20 is 30 by 20 where the browser has 30 by 15; `naturalWidth` and `naturalHeight` are 0; its computed `width` and `height` are `auto`; and a block image with `auto` margins is not centred
 
+**Status, Phase 1227 (finding 1227):** on `b04dd268` the rectangles of all eight sizings, `naturalWidth`
+and `naturalHeight`, and the picture's centring already hold against Chromium 158 (the table below is out of
+date on those). Phase 1227 makes an inline picture's computed `width` and `height` its used size, and an
+image's `auto` horizontal margin read back as the length (80px in a block, 0px inline or floated). **Still open:**
+the `auto` margins of a flex-item or absolutely positioned picture (a flex item is laid out at `x=0` where the
+browser has 120, a layout defect), and a block `div`'s `auto` margins, which read `auto` where the browser has
+80px. The 1,060-picture page below was not regenerated. Phase: docs/phases/1227-an-image-given-one-dimension-takes-the-other-from-its-picture.md.
+
+
 Found by the landing session on 10 December 2026, when it tried #1006 (an
 image takes a margin, a share, and its intrinsic size; Woodcock) beside
 Junco's watch. All of it is older than #1006 and is the same with it and

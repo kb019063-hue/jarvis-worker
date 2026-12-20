@@ -1,7 +1,9 @@
 #pragma once
 
 #include "litebird/common/Color.hpp"
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -186,7 +188,8 @@ struct Declaration {
 /// `evaluate_media_query` in DomBindings.cpp is the realm wrapper that
 /// supplies the page's own window.
 bool media_query_text_matches(const std::string& query, double viewport_w, double viewport_h,
-                              const std::string& device_type = "screen");
+                              const std::string& device_type = "screen", double device_w = -1.0,
+                              double device_h = -1.0, bool hover_is_none = false);
 
 /// The canonical text of a media query list (CSSOM §4.2, serialising): a
 /// query that does not parse reads `not all`, a type lowercases and `all`
@@ -199,7 +202,37 @@ bool media_query_text_matches(const std::string& query, double viewport_w, doubl
 /// CssParser.cpp.
 std::string canonical_media_text(const std::string& query);
 
+/// The list's items as a browser counts them: the canonical text split back
+/// on its top-level commas — no list at all has no items, and a hole where
+/// an alternative stood is an item that reads `not all`. Defined in
+/// CssParser.cpp.
+std::vector<std::string> canonical_media_list_items(const std::string& query);
+
 struct MediaQuery {
+    enum class BoundAxis : uint8_t {
+        Width,
+        Height,
+        DeviceWidth,
+        DeviceHeight,
+        AspectRatio,
+        DeviceAspectRatio,
+        Resolution,
+        Color,
+        Zero
+    };
+    struct Bound {
+        BoundAxis axis{BoundAxis::Width};
+        bool is_min{false};
+        bool exclusive{false};
+        bool is_exact{false};
+        bool negated{false};
+        float value{0.0f};
+        float vw{0.0f};
+        float vh{0.0f};
+        float vmin{0.0f};
+        float vmax{0.0f};
+    };
+
     float max_width{-1.0f};
     float min_width{-1.0f};
     float max_height{-1.0f};
@@ -211,12 +244,15 @@ struct MediaQuery {
     bool max_height_exclusive{false};
     bool negated{false};
     bool always_false{false};
+    bool has_unknown{false};
     int orientation{0}; // 0 = any, 1 = portrait, 2 = landscape
+    std::vector<Bound> bounds;
+    std::vector<MediaQuery> conjunctive;
     /// The query this was parsed from, as written — the text the one
     /// evaluator answers, so an `@media` rule reads the same grammar
-    /// `matchMedia` does (Phase 1234: the numeric fields below model a
-    /// fraction of the features a query carries, and a rule whose query
-    /// named one of the rest matched whatever the fields left).
+    /// `matchMedia` does (Phase 1234: the bound model above is a fraction
+    /// of the features a query carries, and a rule whose query named one of
+    /// the rest matched whatever the fields left).
     std::string text;
     /// The answer the text was last given, and the window it was given for:
     /// a rule's query is asked about by every element the cascade computes,
@@ -225,48 +261,140 @@ struct MediaQuery {
     mutable bool answer_known{false};
     mutable double answer_w{0.0};
     mutable double answer_h{0.0};
+    mutable double answer_dw{0.0};
+    mutable double answer_dh{0.0};
     mutable std::string answer_type;
     mutable bool answer{false};
     std::vector<MediaQuery> alternatives;
 
-    bool matches_single(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
-        bool ok = true;
-        if (always_false) ok = false;
-        if (ok && !media_type.empty() && media_type != "all" && media_type != type) ok = false;
-        if (ok && max_width >= 0.0f && (max_width_exclusive ? (viewport_w >= max_width) : (viewport_w > max_width))) ok = false;
-        if (ok && min_width >= 0.0f && (min_width_exclusive ? (viewport_w <= min_width) : (viewport_w < min_width))) ok = false;
-        if (ok && max_height >= 0.0f && (max_height_exclusive ? (viewport_h >= max_height) : (viewport_h > max_height))) ok = false;
-        if (ok && min_height >= 0.0f && (min_height_exclusive ? (viewport_h <= min_height) : (viewport_h < min_height))) ok = false;
-        if (ok && orientation == 1 && viewport_h < viewport_w) ok = false;
-        if (ok && orientation == 2 && viewport_w < viewport_h) ok = false;
-        return negated ? !ok : ok;
+    enum class TriResult : uint8_t { False, True, Unknown };
+
+    TriResult matches_single_tri(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen",
+                                 float device_w = -1.0f, float device_h = -1.0f) const {
+        if (device_w < 0.0f) {
+            device_w = viewport_w;
+            device_h = viewport_h;
+        }
+        TriResult ok = TriResult::True;
+        auto combine_and = [](TriResult a, TriResult b) {
+            if (a == TriResult::False || b == TriResult::False) return TriResult::False;
+            if (a == TriResult::Unknown || b == TriResult::Unknown) return TriResult::Unknown;
+            return TriResult::True;
+        };
+        if (always_false) ok = TriResult::False;
+        if (ok == TriResult::True && !media_type.empty() && media_type != "all" && media_type != type) ok = TriResult::False;
+        if (ok == TriResult::True && max_width >= 0.0f && (max_width_exclusive ? (viewport_w >= max_width) : (viewport_w > max_width))) ok = TriResult::False;
+        if (ok == TriResult::True && min_width >= 0.0f && (min_width_exclusive ? (viewport_w <= min_width) : (viewport_w < min_width))) ok = TriResult::False;
+        if (ok == TriResult::True && max_height >= 0.0f && (max_height_exclusive ? (viewport_h >= max_height) : (viewport_h > max_height))) ok = TriResult::False;
+        if (ok == TriResult::True && min_height >= 0.0f && (min_height_exclusive ? (viewport_h <= min_height) : (viewport_h < min_height))) ok = TriResult::False;
+        if (ok == TriResult::True && orientation == 1 && viewport_h < viewport_w) ok = TriResult::False;
+        if (ok == TriResult::True && orientation == 2 && viewport_w <= viewport_h) ok = TriResult::False;
+        if (ok == TriResult::True && !bounds.empty()) {
+            const float vmin_px = std::min(viewport_w, viewport_h);
+            const float vmax_px = std::max(viewport_w, viewport_h);
+            for (const auto& b : bounds) {
+                bool pass = true;
+                if (b.axis == BoundAxis::AspectRatio || b.axis == BoundAxis::DeviceAspectRatio) {
+                    const float aw = (b.axis == BoundAxis::AspectRatio) ? viewport_w : device_w;
+                    const float ah = (b.axis == BoundAxis::AspectRatio) ? viewport_h : device_h;
+                    if (!(aw == 0.0f && ah == 0.0f)) {
+                        const float actual = (ah > 0.0f) ? (aw / ah) : std::numeric_limits<float>::infinity();
+                        if (b.is_exact) {
+                            if (actual != b.value &&
+                                !(std::isfinite(actual) && std::isfinite(b.value) &&
+                                  std::abs(actual - b.value) <= 1e-4f)) {
+                                pass = false;
+                            }
+                        } else if (b.is_min) {
+                            if (b.exclusive ? (actual <= b.value) : (actual < b.value - 1e-4f)) pass = false;
+                        } else {
+                            if (b.exclusive ? (actual >= b.value) : (actual > b.value + 1e-4f)) pass = false;
+                        }
+                    }
+                } else if (b.axis == BoundAxis::Resolution || b.axis == BoundAxis::Color ||
+                           b.axis == BoundAxis::Zero) {
+                    const float actual = (b.axis == BoundAxis::Resolution) ? 1.0f
+                                       : (b.axis == BoundAxis::Color) ? 8.0f : 0.0f;
+                    if (b.is_exact) {
+                        if (std::abs(actual - b.value) > 1e-4f) pass = false;
+                    } else if (b.is_min) {
+                        if (b.exclusive ? (actual <= b.value) : (actual < b.value - 1e-4f)) pass = false;
+                    } else {
+                        if (b.exclusive ? (actual >= b.value) : (actual > b.value + 1e-4f)) pass = false;
+                    }
+                } else {
+                    float actual = viewport_w;
+                    if (b.axis == BoundAxis::Height) actual = viewport_h;
+                    else if (b.axis == BoundAxis::DeviceWidth) actual = device_w;
+                    else if (b.axis == BoundAxis::DeviceHeight) actual = device_h;
+                    const float wanted = b.value + (b.vw * viewport_w + b.vh * viewport_h +
+                                                    b.vmin * vmin_px + b.vmax * vmax_px) / 100.0f;
+                    if (b.is_exact) {
+                        if (std::abs(actual - wanted) > 1e-3f) pass = false;
+                    } else if (b.is_min) {
+                        if (b.exclusive ? (actual <= wanted) : (actual < wanted - 1e-3f)) pass = false;
+                    } else {
+                        if (b.exclusive ? (actual >= wanted) : (actual > wanted + 1e-3f)) pass = false;
+                    }
+                }
+                if (b.negated) pass = !pass;
+                if (!pass) { ok = TriResult::False; break; }
+            }
+        }
+        if (has_unknown) ok = combine_and(ok, TriResult::Unknown);
+        for (const auto& sub : conjunctive) {
+            ok = combine_and(ok, sub.matches_tri(viewport_w, viewport_h, type, device_w, device_h));
+            if (ok == TriResult::False) break;
+        }
+        if (negated) {
+            if (ok == TriResult::True) ok = TriResult::False;
+            else if (ok == TriResult::False) ok = TriResult::True;
+        }
+        return ok;
     }
 
-    bool matches(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
+    bool matches(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen",
+                 float device_w = -1.0f, float device_h = -1.0f) const {
         // The query as written, through the one evaluator: the grammar's
         // three answers (a feature the engine does not know is unknown, not
         // false), the range forms, and a query that does not parse is
-        // `not all`. Asked once per window, then remembered.
+        // `not all`. Asked once per window and device, then remembered.
         if (!text.empty()) {
             if (answer_known && answer_w == viewport_w && answer_h == viewport_h &&
-                answer_type == type) {
+                answer_dw == device_w && answer_dh == device_h && answer_type == type) {
                 return answer;
             }
-            const bool now = media_query_text_matches(text, viewport_w, viewport_h, type);
+            const bool now = media_query_text_matches(text, viewport_w, viewport_h, type,
+                                                      device_w, device_h);
             answer_known = true;
             answer_w = viewport_w;
             answer_h = viewport_h;
+            answer_dw = device_w;
+            answer_dh = device_h;
             answer_type = type;
             answer = now;
             return now;
         }
+        return matches_tri(viewport_w, viewport_h, type, device_w, device_h) == TriResult::True;
+    }
+
+    TriResult matches_tri(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen",
+                          float device_w = -1.0f, float device_h = -1.0f) const {
         if (!alternatives.empty()) {
+            TriResult acc = TriResult::False;
             for (const auto& alt : alternatives) {
-                if (alt.matches(viewport_w, viewport_h, type)) return true;
+                const TriResult r = alt.matches_tri(viewport_w, viewport_h, type, device_w, device_h);
+                if (r == TriResult::True) return TriResult::True;
+                if (r == TriResult::Unknown) acc = TriResult::Unknown;
             }
-            return false;
+            return acc;
         }
-        return matches_single(viewport_w, viewport_h, type);
+        return matches_single_tri(viewport_w, viewport_h, type, device_w, device_h);
+    }
+
+    bool matches_single(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen",
+                        float device_w = -1.0f, float device_h = -1.0f) const {
+        return matches_single_tri(viewport_w, viewport_h, type, device_w, device_h) == TriResult::True;
     }
 };
 

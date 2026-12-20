@@ -1,10 +1,12 @@
 # A legacy `GMT` offset takes more digits than the browser does
 
-**The legacy date parser reads an unbounded run of digits for a `GMT`/`UTC`/`UT`
-numeric offset**, so input the browser refuses becomes a date here. Measured
-against Node v22.22.3, with `Wednesday, 09 August 1995 00:00:00` in front:
+**What was wrong:** `parse_legacy` flattened every digit after `GMT`/`UTC` into
+an `HHMM` value and ignored where colons occurred; a long unseparated offset
+therefore became a valid timestamp. It also did not recognize `UT` as an
+explicit UTC designator. Chromium 158, with `Wed, 09 Aug 1995 00:00:00` before
+the offset, gave these answers:
 
-| offset | Node v22.22.3 | the engine |
+| offset | Chromium 158 | engine before Phase 1232 |
 | --- | --- | --- |
 | `GMT+0100` | `807922800000` | the same |
 | `GMT+9999` | `807564060000` | the same |
@@ -14,33 +16,40 @@ against Node v22.22.3, with `Wednesday, 09 August 1995 00:00:00` in front:
 | `GMT+999999` | `NaN` | `807564060000` |
 | `GMT+01:00:00` | `NaN` | `807566400000` |
 
-V8's shape is `+HH`, `+H`, `+HHMM` or `+HH:MM` — up to four digits, at most one
-colon — and anything longer is a parse failure for the whole string. The
-engine's `parse_legacy` accumulates digits without a bound
-(`src/js/BuiltinsDate.cpp`, the `'+'`/`'-'` branch after a `GMT`/`UTC`/`UT`
-token) and then takes `value / 100` and `value % 100` as hours and minutes, so
-a six-digit run is hours in the thousands.
+**What changed:** An unseparated offset now has at most four digits, including
+leading zeroes. A colon separates the hour field from an optional minute field
+instead of being discarded: Chromium accepts the unusual `GMT+0100:00` as a
+100-hour offset, treats `GMT+01:000` as one hour, accepts `GMT+01:` and
+`GMT+01::00` as one hour, and rejects `GMT+01:00:` and `GMT+01:00:00`. The
+parser preserves those measured cases for `GMT`, `UTC` and `UT`. Phase 584's
+large unseparated-offset expectations were updated to reflect the narrower
+browser grammar; its minute and second overflow checks remain.
 
-Phase 584 bounded the minute, second and offset *accumulators* against integer
-overflow, and this defect is next door to that one rather than in it: the
-accumulator no longer overflows, and the value it holds is still more digits
-than the grammar allows.
+**How it was verified:**
 
-**Still open:** all of it — the bound is not written. One case is subtler than
-the table: `GMT+0100:00` is a date in both (`807566400000`), so a rule of "at
-most four digits" is not yet the rule V8 implements, and the fix has to be
-measured case by case.
+- `WATCH_STATE=/tmp/watch TRY_LOT=build/litebird bash tools/watch/try.sh tests/canvas/1232-legacy-gmt-offset-grammar` — **115 lines**, main differed on **61**, Phase 1232 differed on **0**: **61 mended, 0 lost**.
+- `TZ=UTC make -j2 test` — **1,109/1,109** engine suites and **114/114** cross-origin checks.
+- `python3 tools/conformance/verify_date_legacy_overflow.py --binary build/litebird` — **78/78** engine-policy answers; Node agrees with **8/8** ordinary controls.
+- `TZ=UTC python3 tools/conformance/run_test262.py --jobs 2 --binary before=/tmp/watch/pm/litebird --binary after=build/litebird built-ins language annexB` — **39,185/47,967** passing before and after, **0 gained, 0 lost**.
+
+**Still open:** Nothing in the measured GMT/UTC/UT numeric-offset cases. Other
+implementation-defined legacy date spellings are outside this task.
 
 ## Files
 
-`src/js/BuiltinsDate.cpp` (`parse_legacy`'s numeric-offset branch)
+`src/js/BuiltinsDate.cpp`, `tests/suites/1232-legacy-gmt-offset-grammar.cpp`,
+`tests/suites/584-date-legacy-overflow.cpp`,
+`tests/canvas/1232-legacy-gmt-offset-grammar.html`,
+`tests/canvas/1232-legacy-gmt-offset-grammar.js`,
+`tools/conformance/verify_date_legacy_overflow.py`
 
 ## Described in
 
-Phase 584's bound (`docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md`),
-which is about overflow and not about the grammar.
+Phase 584's bound (`docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md`)
+prevented integer overflow but did not constrain the legacy offset grammar.
 
 ## Note
 
-Found by Phase 1225 while asking the neighbouring rows their own questions: the
-seven rows it struck answer what Node answers, and this one does not.
+Measured against the repository's Chromium 158 reference browser with
+`tools/watch/try.sh`; the 115-line trial includes all three UTC designators,
+signed forms, long offsets, and the colon spellings above.

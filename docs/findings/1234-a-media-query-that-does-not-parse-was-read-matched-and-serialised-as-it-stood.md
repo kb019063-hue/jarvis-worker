@@ -49,5 +49,9 @@ false, as Chromium keeps it.
 Measured against Chromium 158.0.0 through the grammar probe
 (`tools/computed/1234-media-query-grammar-probe.py`, 80 queries through six
 doors): 545 of the 548 cells agree, and the three that do not are the calc
-serialisation above, kept as written on purpose. All 1098 engine suites
-pass.
+serialisation above, kept as written on purpose; the landing watch's trial
+graded 50/50 against Chromium 158. Every engine suite of the tree this
+lands in passes — the serialiser suite the lot of #1244 added among them,
+whose laws (a comment is whitespace, a list that is nothing at all reads
+back nothing, a hole is an item that reads `not all`, a `not`-condition's
+group reads the way any group reads) live in the same canonicaliser now.

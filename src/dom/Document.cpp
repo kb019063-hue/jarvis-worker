@@ -262,6 +262,7 @@ void Document::adopt_doctype_node(const std::shared_ptr<DocumentTypeNode>& node,
     m_doctype_node = node;
     node->set_document(self);
     node->set_owner_document(self);
+    bump_dom_version();
     bump_tree_version();
 }
 
@@ -269,6 +270,7 @@ void Document::remove_doctype() {
     if (m_doctype_node) m_doctype_node->set_document(nullptr);
     m_doctype_node.reset();
     m_doctype = Doctype{};
+    bump_dom_version();
     bump_tree_version();
 }
 
@@ -305,8 +307,76 @@ void Document::forget_cssom_sheet(const Element& owner) {
     m_cssom_sheets.erase(&owner);
 }
 
+void Document::register_frame_element(const std::shared_ptr<Element>& frame) {
+    if (!frame) return;
+    bool present = false;
+    std::vector<std::weak_ptr<Element>> kept;
+    kept.reserve(m_frame_elements.size() + 1);
+    for (const auto& w : m_frame_elements) {
+        if (auto locked = w.lock()) {
+            if (locked.get() == frame.get()) present = true;
+            kept.push_back(w);
+        }
+    }
+    if (!present) kept.push_back(frame);
+    m_frame_elements = std::move(kept);
+}
+
+std::vector<std::shared_ptr<Element>> Document::live_frame_elements() {
+    std::vector<std::shared_ptr<Element>> out;
+    std::vector<std::weak_ptr<Element>> kept;
+    out.reserve(m_frame_elements.size());
+    kept.reserve(m_frame_elements.size());
+    for (const auto& w : m_frame_elements) {
+        if (auto locked = w.lock()) {
+            out.push_back(locked);
+            kept.push_back(w);
+        }
+    }
+    m_frame_elements = std::move(kept);
+    return out;
+}
+
+void Document::ensure_parent_layout_impl() {
+    std::vector<std::shared_ptr<Document>> chain;
+    std::shared_ptr<Document> cur = m_parent_document.lock();
+    for (int depth = 0; cur && depth < 64; ++depth) {
+        if (cur.get() == this) break;
+        bool seen = false;
+        for (const auto& existing : chain) {
+            if (existing.get() == cur.get()) {
+                seen = true;
+                break;
+            }
+        }
+        if (seen) break;
+        chain.push_back(cur);
+        cur = cur->parent_document();
+    }
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        (*it)->ensure_layout();
+    }
+}
+
+void Element::set_content_document(const std::shared_ptr<Document>& doc) {
+    if (!doc && !m_rare) return;
+    rare().content_document = doc;
+    if (doc) {
+        if (auto owner = owner_document()) {
+            doc->set_parent_document(owner);
+            if (auto self = std::dynamic_pointer_cast<Element>(weak_from_this().lock())) {
+                owner->register_frame_element(self);
+            }
+            owner->bump_dom_version();
+        }
+    }
+}
+
 void Document::mark_layout_clean() {
     m_layout_tree_version = tree_version();
+    m_layout_dom_version = m_dom_version;
+    m_layout_device_width = device_width();
+    m_layout_device_height = device_height();
     m_layout_adopted_generations.clear();
     for (const auto& sheet : m_adopted_sheets)
         m_layout_adopted_generations.push_back(sheet ? sheet->generation : 0);
@@ -314,7 +384,10 @@ void Document::mark_layout_clean() {
 
 void Document::ensure_layout() {
     if (!m_layout_updater || m_in_layout_update) return;
-    const uint64_t current_ver = tree_version();
+    ensure_parent_layout();
+    const uint64_t current_dom_ver = m_dom_version;
+    const float dev_w = device_width();
+    const float dev_h = device_height();
     bool adopted_unchanged = m_layout_adopted_generations.size() == m_adopted_sheets.size();
     if (adopted_unchanged) {
         for (std::size_t i = 0; i < m_adopted_sheets.size(); ++i) {
@@ -324,7 +397,10 @@ void Document::ensure_layout() {
             }
         }
     }
-    if (m_layout_tree_version == current_ver && current_ver != 0 && adopted_unchanged) return;
+    if (m_layout_dom_version == current_dom_ver && current_dom_ver != 0 && adopted_unchanged &&
+        m_layout_device_width == dev_w && m_layout_device_height == dev_h) {
+        return;
+    }
 
     m_in_layout_update = true;
     m_layout_updater(*this);

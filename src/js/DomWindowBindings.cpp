@@ -3,8 +3,10 @@
 // and the handful of interfaces that hang off the window and nothing else.
 
 #include "litebird/css/CssParser.hpp"
+#include "litebird/css/DocumentStyles.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/ImageBitmap.hpp"
+#include "litebird/render/AnimatedImage.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/dom/Selector.hpp"
@@ -26,6 +28,7 @@
 #include <deque>
 #include <optional>
 #include <thread>
+#include <unordered_set>
 
 namespace litebird {
 namespace dom {
@@ -67,6 +70,8 @@ struct WindowPart : RealmPart {
     std::function<void()> on_window_load_complete;
     std::unordered_map<const Element*, ChildFrameEntry> child_frames;
     std::vector<std::shared_ptr<JsInterpreter>> detached_frames;
+    std::unordered_set<std::string> available_images;
+    std::unordered_map<const Element*, uint64_t> delaying_image_loads;
 };
 
 static constexpr int kMaxNestedFrameDepth = 16;
@@ -112,9 +117,21 @@ Realm& root_keeper_realm(Realm& start) {
 
 void detach_child_frame_entry(Realm& keeper, ChildFrameEntry& entry) {
     ++entry.navigation_generation;
-    if (auto el = entry.element.lock()) el->set_content_document(nullptr);
+    if (auto el = entry.element.lock()) {
+        if (auto doc = el->content_document()) {
+            doc->set_viewport_size(0.0f, 0.0f);
+            doc->set_frame_box_missing(true);
+            doc->set_parent_document(nullptr);
+        }
+        el->set_content_document(nullptr);
+    }
     if (!entry.interpreter) return;
     Realm& child_realm = entry.interpreter->dom_realm();
+    if (child_realm.document) {
+        child_realm.document->set_viewport_size(0.0f, 0.0f);
+        child_realm.document->set_frame_box_missing(true);
+        child_realm.document->set_parent_document(nullptr);
+    }
     if (child_realm.alive) {
         if (WindowPart* child_part = child_realm.find_part<WindowPart>()) {
             child_part->detached = true;
@@ -475,6 +492,13 @@ struct WindowExotic : JsExotic {
         }
         auto found = part.ids.find(name);
         return found == part.ids.end() ? nullptr : found->second.lock();
+    }
+
+    void trace(Heap& heap) override {
+        if (!realm || !realm->alive) return;
+        if (WindowPart* part = realm->find_part<WindowPart>()) {
+            for (const auto& [el, _] : part->delaying_image_loads) trace_node(heap, el);
+        }
     }
 };
 
@@ -1146,12 +1170,26 @@ JsValue storage_object(Realm& realm, const char* slot_name, Storage& storage) {
 
 struct MediaQueryState : JsExotic {
     std::string media;
-    bool matches{false};
+    std::weak_ptr<Document> doc;
+    uint64_t realm_id{0};
 };
 
 void setup_media_query_list(Iface& I) {
     I.getter("media", [](Realm&) { return str(this_state<MediaQueryState>("MediaQueryList").media); });
-    I.getter("matches", [](Realm&) { return boolean(this_state<MediaQueryState>("MediaQueryList").matches); });
+    I.getter("matches", [](Realm& r) {
+        auto& st = this_state<MediaQueryState>("MediaQueryList");
+        if (st.realm_id != 0) {
+            Realm* owner = find_realm(st.realm_id);
+            if (!owner || !owner->alive) return boolean(false);
+            if (const WindowPart* wp = owner->find_part<WindowPart>(); wp && wp->detached) {
+                return boolean(false);
+            }
+        }
+        auto doc = st.doc.lock();
+        if (!doc) doc = r.document;
+        if (doc) doc->ensure_parent_layout();
+        return boolean(evaluate_media_query(st.media, doc.get()));
+    });
     I.accessor("onchange",
         [](Realm& r) { return get_event_handler(r, JsValue::current_this(), "change"); },
         [](Realm& r, const JsValue& value) { set_event_handler(r, JsValue::current_this(), "change", value); });
@@ -1924,12 +1962,14 @@ void setup_window(Iface& I) {
         return current_event(r);
     });
     auto viewport_w_getter = [](Realm& r) {
-        require_window(r);
-        return num(r.document ? std::round(r.document->viewport_width()) : 1024.0);
+        Realm& wr = resolve_window_realm(r);
+        if (wr.document) wr.document->ensure_parent_layout();
+        return num(wr.document ? std::round(wr.document->viewport_width()) : 1024.0);
     };
     auto viewport_h_getter = [](Realm& r) {
-        require_window(r);
-        return num(r.document ? std::round(r.document->viewport_height()) : 768.0);
+        Realm& wr = resolve_window_realm(r);
+        if (wr.document) wr.document->ensure_parent_layout();
+        return num(wr.document ? std::round(wr.document->viewport_height()) : 768.0);
     };
     I.getter("innerWidth", viewport_w_getter);
     I.getter("outerWidth", viewport_w_getter);
@@ -1943,7 +1983,8 @@ void setup_window(Iface& I) {
         I.getter(entry.first, [value](Realm&) { return num(value); });
     }
     auto scroll_getter = [](Realm& r, const char* name) {
-        if (auto doc = r.document) {
+        Realm& wr = resolve_window_realm(r);
+        if (auto doc = wr.document) {
             if (std::string(name) == "scrollX" || std::string(name) == "pageXOffset") return num(std::round(doc->scroll_x()));
             if (std::string(name) == "scrollY" || std::string(name) == "pageYOffset") return num(std::round(doc->scroll_y()));
         }
@@ -1977,15 +2018,23 @@ void setup_window(Iface& I) {
         return computed_style(r, static_cast<Element&>(*node), pseudo_element);
     });
     I.method("matchMedia", 1, [](Realm& r, Args args) {
-        require_window(r);
+        Realm& wr = resolve_window_realm(r);
         require_args(args, 1, "Window.matchMedia");
+        if (const WindowPart* wp = wr.find_part<WindowPart>(); wp && wp->detached) {
+            return null();
+        }
+        if (wr.document) wr.document->ensure_parent_layout();
         auto state = std::make_shared<MediaQueryState>();
-        // The canonical text the browser answers (Phase 1234): `SCREEN`
-        // reads `screen`, `screen and` reads `not all` — the query matches
-        // the same either way, and `.media` is the text a browser writes.
-        state->media = canonical_media_text(to_str(args[0]));
-        state->matches = evaluate_media_query(state->media);
-        return r.make("MediaQueryList", state);
+        // What reads back is the list as the one canonicaliser writes it
+        // (Phase 1234): `matchMedia('SCREEN , (MIN-WIDTH:1px)')` is
+        // `screen, (min-width: 1px)`, and a query that does not parse is
+        // `not all` (`matchMedia('screen or print')`). `matches` is asked of
+        // the same text and answers what the raw text did -- a canonical
+        // `not all` matches nothing, as its raw form matched nothing.
+        state->media = serialize_media_query_list(to_str(args[0]));
+        state->doc = wr.document;
+        state->realm_id = wr.id;
+        return wr.make("MediaQueryList", state);
     });
     I.method("getSelection", 0, [](Realm& r, Args) {
         require_window(r);
@@ -3064,15 +3113,15 @@ IframeSandboxFlags parse_iframe_sandbox(const Element& iframe) {
     return flags;
 }
 
-void init_iframe_document_context(Realm& parent_realm, const Element& iframe, Document& child_doc,
+void init_iframe_document_context(Realm& parent_realm, Element& iframe, Document& child_doc,
                                   const IframeSandboxFlags& sandbox) {
     float vw = 300.0f;
     float vh = 150.0f;
     long parsed_dim = 0;
-    if (const std::string* w = iframe.attribute("width"); w && parse_html_integer(*w, parsed_dim) && parsed_dim > 0) {
+    if (const std::string* w = iframe.attribute("width"); w && parse_html_integer(*w, parsed_dim) && parsed_dim >= 0) {
         vw = static_cast<float>(parsed_dim);
     }
-    if (const std::string* h = iframe.attribute("height"); h && parse_html_integer(*h, parsed_dim) && parsed_dim > 0) {
+    if (const std::string* h = iframe.attribute("height"); h && parse_html_integer(*h, parsed_dim) && parsed_dim >= 0) {
         vh = static_cast<float>(parsed_dim);
     }
     child_doc.set_viewport_size(vw, vh);
@@ -3081,6 +3130,10 @@ void init_iframe_document_context(Realm& parent_realm, const Element& iframe, Do
         child_doc.set_opaque_origin(true);
     }
     if (parent_realm.document) {
+        child_doc.set_parent_document(parent_realm.document);
+        if (auto frame_el = std::dynamic_pointer_cast<Element>(iframe.weak_from_this().lock())) {
+            parent_realm.document->register_frame_element(frame_el);
+        }
         const std::string& pu = parent_realm.document->url();
         const std::string origin_src =
             ((pu == "about:blank" || pu == "about:srcdoc" || pu.rfind("data:", 0) == 0) &&
@@ -3097,7 +3150,7 @@ void init_iframe_document_context(Realm& parent_realm, const Element& iframe, Do
     }
 }
 
-std::shared_ptr<Document> create_blank_frame_document(Realm& parent_realm, const Element& iframe,
+std::shared_ptr<Document> create_blank_frame_document(Realm& parent_realm, Element& iframe,
                                                       const IframeSandboxFlags& sandbox,
                                                       const std::string& blank_url = "about:blank") {
     auto doc = std::make_shared<Document>();
@@ -3549,6 +3602,8 @@ void attach_window(Realm& realm, const JsValue& global, const std::shared_ptr<Do
     part.on_window_load_complete = nullptr;
     part.module_graph.reset();
     part.child_frames.clear();
+    part.available_images.clear();
+    part.delaying_image_loads.clear();
     if (part.parent_realm_id == 0) part.detached_frames.clear();
     if (document) {
         document->set_has_window(true);
@@ -3687,6 +3742,299 @@ void note_iframe_attribute_changed(Realm& realm, Element& iframe, const std::str
         if (iframe.has_attribute("srcdoc")) return;
         schedule_iframe_navigation(realm, iframe, false);
     }
+}
+
+namespace {
+
+bool starts_with_data_scheme_ci(std::string_view text) {
+    return text.size() >= 5 &&
+           (text[0] == 'd' || text[0] == 'D') &&
+           (text[1] == 'a' || text[1] == 'A') &&
+           (text[2] == 't' || text[2] == 'T') &&
+           (text[3] == 'a' || text[3] == 'A') &&
+           text[4] == ':';
+}
+
+std::string first_srcset_candidate_url(std::string_view srcset) {
+    std::size_t i = 0;
+    while (i < srcset.size() && (is_ascii_space(srcset[i]) || srcset[i] == ',')) ++i;
+    const std::size_t start = i;
+    while (i < srcset.size() && !is_ascii_space(srcset[i])) ++i;
+    std::string url(srcset.substr(start, i - start));
+    if (!starts_with_data_scheme_ci(url)) {
+        while (!url.empty() && url.back() == ',') url.pop_back();
+    }
+    return url;
+}
+
+std::string image_cors_prefix(const Element& el) {
+    if (!el.has_attribute("crossorigin")) return "nocors|";
+    const std::string co = ascii_lower(strip_ascii_space(el.get_attribute("crossorigin")));
+    return co == "use-credentials" ? "cors-cred|" : "cors-anon|";
+}
+
+struct ImageSourceInfo {
+    bool has_source{false};
+    bool empty_src_attr{false};
+    bool is_data_url{false};
+    bool from_srcset{false};
+    std::string raw;
+    std::string cache_key;
+};
+
+ImageSourceInfo compute_image_source_info(Realm& realm, const Document& doc, const Element& el) {
+    ImageSourceInfo info;
+    const std::string* src = el.attribute("src");
+    const std::string* srcset = el.attribute("srcset");
+    const bool has_non_empty_src = src && !src->empty();
+    const bool has_non_empty_srcset = srcset && !srcset->empty();
+
+    if (!has_non_empty_src && has_non_empty_srcset) {
+        info.has_source = true;
+        info.from_srcset = true;
+        info.raw = first_srcset_candidate_url(*srcset);
+    } else if (has_non_empty_src) {
+        info.has_source = true;
+        info.from_srcset = false;
+        info.raw = strip_ascii_space(*src);
+    } else if (src && src->empty()) {
+        info.has_source = true;
+        info.empty_src_attr = true;
+    } else {
+        return info;
+    }
+
+    if (info.empty_src_attr || info.raw.empty()) return info;
+
+    info.is_data_url = starts_with_data_scheme_ci(info.raw);
+    if (info.is_data_url) {
+        info.cache_key = "data|" + info.raw;
+    } else {
+        const std::string prefix = image_cors_prefix(el);
+        Url base;
+        const std::string base_href = document_base_url(realm, el, base) ? base.href() : doc.url();
+        const std::string resolved = ResourceLoader::resolve_url(base_href, info.raw);
+        if (!resolved.empty()) info.cache_key = prefix + resolved;
+    }
+    return info;
+}
+
+std::shared_ptr<ImageData> decode_image_url_for_element(Document& doc, const Element& element, const std::string& raw) {
+    if (doc.is_windowless() || raw.empty()) return nullptr;
+    if (starts_with_data_scheme_ci(raw)) {
+        MimeType mime;
+        std::string body;
+        if (!process_data_url(raw, mime, body)) return nullptr;
+        return ImageDecoder::decode_bytes(
+            reinterpret_cast<const std::uint8_t*>(body.data()), body.size(), mime.essence());
+    }
+    RequestMode mode = RequestMode::NoCors;
+    bool creds = false;
+    if (element.has_attribute("crossorigin")) {
+        mode = RequestMode::Cors;
+        if (ascii_lower(strip_ascii_space(element.get_attribute("crossorigin"))) == "use-credentials") {
+            creds = true;
+        }
+    }
+    ResourceRequestContext ctx = DocumentStyles::request_context(doc, mode, creds);
+    ctx.referrer_policy = Document::element_referrer_policy(element, doc);
+    const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, raw);
+    if (resolved.empty()) return nullptr;
+    bool in_cache = false;
+    auto cached = doc.find_cached_image(resolved, in_cache);
+    if (in_cache) return cached;
+    if (!doc.allow_external_image_fetch()) return nullptr;
+    ResourceResponse resp = ResourceLoader::load_for_page(raw, ctx);
+    std::shared_ptr<ImageData> decoded = nullptr;
+    if (resp.success && !resp.body.empty()) {
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(resp.body.data());
+        decoded = ImageDecoder::decode_bytes(bytes, resp.body.size(), resp.content_type);
+        bool animation_cached = false;
+        (void)doc.find_cached_animation(resolved, animation_cached);
+        if (!animation_cached) {
+            if (auto anim = ImageDecoder::decode_animation(bytes, resp.body.size(), resp.content_type)) {
+                doc.store_cached_animation(resolved, std::move(anim));
+            }
+        }
+        element.set_image_source_cross_origin(resp.cross_origin);
+    }
+    doc.store_cached_image(resolved, decoded);
+    return decoded;
+}
+
+void release_image_load_delay(Realm& realm, const Element& el) {
+    WindowPart* part = realm.find_part<WindowPart>();
+    if (!part) return;
+    auto it = part->delaying_image_loads.find(&el);
+    if (it == part->delaying_image_loads.end()) return;
+    part->delaying_image_loads.erase(it);
+    if (part->delaying_load_count > 0) --part->delaying_load_count;
+    finish_window_load_if_ready(realm);
+}
+
+void arm_image_load_delay(Realm& realm, const Element& el, uint64_t gen) {
+    WindowPart& part = realm.part<WindowPart>();
+    if (part.load_fired) return;
+    auto [it, inserted] = part.delaying_image_loads.emplace(&el, gen);
+    if (inserted) {
+        ++part.delaying_load_count;
+    } else {
+        it->second = gen;
+    }
+}
+
+void schedule_image_load(Element& el, bool allow_sync_data) {
+    const uint64_t gen = el.bump_image_load_generation();
+    std::shared_ptr<Document> doc = el.owner_document();
+    Realm* realm = (doc && !doc->is_windowless()) ? browsing_realm_of(*doc) : nullptr;
+    if (!realm) {
+        el.set_image_load_state(ImageLoadState::Unset);
+        return;
+    }
+
+    const ImageSourceInfo info = compute_image_source_info(*realm, *doc, el);
+    if (!info.has_source) {
+        el.set_image_load_state(ImageLoadState::Complete);
+        release_image_load_delay(*realm, el);
+        return;
+    }
+
+    WindowPart& part = realm->part<WindowPart>();
+    const bool from_available = !info.empty_src_attr && !info.cache_key.empty() &&
+                                part.available_images.count(info.cache_key) != 0;
+
+    bool sync_done = false;
+    bool sync_ok = false;
+    if (info.empty_src_attr) {
+        sync_done = true;
+        sync_ok = false;
+    } else if (from_available) {
+        sync_done = true;
+        sync_ok = true;
+    } else if (allow_sync_data && info.is_data_url && !info.from_srcset) {
+        std::shared_ptr<ImageData> decoded = load_image_for_element(el);
+        sync_done = true;
+        sync_ok = decoded && decoded->is_valid();
+        if (sync_ok && !info.cache_key.empty()) {
+            part.available_images.insert(info.cache_key);
+        }
+    }
+
+    el.set_image_load_state(sync_done ? ImageLoadState::Complete : ImageLoadState::Loading);
+    arm_image_load_delay(*realm, el, gen);
+
+    const uint64_t realm_id = realm->id;
+    std::shared_ptr<Element> el_ref = shared(el);
+    std::weak_ptr<Document> weak_doc = doc;
+    std::vector<JsRootSet> roots;
+    if (el.script_object()) {
+        roots.push_back(js_roots({JsValue::make_object(static_cast<JsObject*>(el.script_object()))}));
+    }
+
+    EventLoop::default_loop().post_task(
+        [realm_id, weak_doc, el_ref, gen, sync_done, sync_ok, info]() {
+            Realm* r = find_realm(realm_id);
+            auto orig_doc = weak_doc.lock();
+            if (!r || !r->alive || !orig_doc || r->document != orig_doc ||
+                browsing_realm_of(*orig_doc) != r) {
+                return;
+            }
+            if (el_ref->image_load_generation() != gen || el_ref->owner_document() != orig_doc) {
+                return;
+            }
+
+            bool ok = sync_ok;
+            if (!sync_done) {
+                std::shared_ptr<ImageData> decoded = info.from_srcset
+                    ? decode_image_url_for_element(*orig_doc, *el_ref, info.raw)
+                    : load_image_for_element(*el_ref);
+                ok = decoded && decoded->is_valid();
+                if (el_ref->image_load_generation() != gen || el_ref->owner_document() != orig_doc) {
+                    return;
+                }
+                el_ref->set_image_load_state(ImageLoadState::Complete);
+                if (ok && !info.cache_key.empty()) {
+                    r->part<WindowPart>().available_images.insert(info.cache_key);
+                }
+            }
+
+            {
+                JsIntrinsics* prev = &JsIntrinsics::get();
+                if (r->intrinsics) JsIntrinsics::set_current(r->intrinsics);
+                struct Restore { JsIntrinsics* p; ~Restore() { JsIntrinsics::set_current(p); } } guard{prev};
+                JsScriptScope scope;
+                fire(*r, *el_ref, ok ? "load" : "error");
+            }
+
+            if (r->alive && r->document == orig_doc) {
+                WindowPart& p = r->part<WindowPart>();
+                auto it = p.delaying_image_loads.find(el_ref.get());
+                if (it != p.delaying_image_loads.end() && it->second == gen) {
+                    p.delaying_image_loads.erase(it);
+                    if (p.delaying_load_count > 0) --p.delaying_load_count;
+                    finish_window_load_if_ready(*r);
+                }
+            }
+        },
+        std::move(roots));
+}
+
+} // namespace
+
+void note_image_attribute_changed(Realm&, Element& element, const std::string&) {
+    schedule_image_load(element, /*allow_sync_data=*/false);
+}
+
+void note_image_connected(Element& element) {
+    if (element.image_load_state() != ImageLoadState::Unset) return;
+    if (!element.has_attribute("src") && !element.has_attribute("srcset")) return;
+    schedule_image_load(element, /*allow_sync_data=*/true);
+}
+
+void note_image_adopted(Realm&, Element& element,
+                        const std::shared_ptr<Document>& old_doc,
+                        const std::shared_ptr<Document>& new_doc) {
+    if (old_doc) {
+        if (Realm* old_realm = browsing_realm_of(*old_doc)) {
+            release_image_load_delay(*old_realm, element);
+        }
+    }
+    if (new_doc && !new_doc->is_windowless() && browsing_realm_of(*new_doc) != nullptr &&
+        (element.has_attribute("src") || element.has_attribute("srcset"))) {
+        schedule_image_load(element, /*allow_sync_data=*/false);
+        return;
+    }
+    element.bump_image_load_generation();
+    element.set_image_load_state(ImageLoadState::Unset);
+}
+
+void note_image_cloned(Element& element) {
+    if (!element.has_attribute("src") && !element.has_attribute("srcset")) return;
+    schedule_image_load(element, /*allow_sync_data=*/false);
+}
+
+void note_parsed_fragment_images(Node& root) {
+    auto handle = [](Node& node) {
+        if (!is_html_element(node, "img")) return;
+        auto& el = static_cast<Element&>(node);
+        if (el.image_load_state() != ImageLoadState::Unset) return;
+        if (!el.has_attribute("src") && !el.has_attribute("srcset")) return;
+        schedule_image_load(el, /*allow_sync_data=*/false);
+    };
+    handle(root);
+    for_each_descendant(root, [&](Node& node) {
+        handle(node);
+        return true;
+    });
+}
+
+bool image_element_complete(const Element& element) {
+    std::shared_ptr<Document> doc = element.owner_document();
+    if (!doc || doc->is_windowless()) return true;
+    if (element.image_load_state() == ImageLoadState::Loading && browsing_realm_of(*doc) != nullptr) {
+        return false;
+    }
+    return true;
 }
 
 JsValue iframe_content_window(Realm& caller_realm, Element& iframe) {

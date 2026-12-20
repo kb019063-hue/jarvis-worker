@@ -35,14 +35,14 @@ evaluator the object model had moves beside the parser, and every reader asks
 it; the probe `tools/computed/1234-media-query-grammar-probe.py` grades 545 of
 548 answers against Chromium 158.
 
-**Still open:** the `calc()` serialisation stays as written on purpose — the
+Nothing of the row stays open. The one deviation is a decision, not a
+remaining piece of work: a `calc()` value is serialised as written — the
 browser re-serialises the calc's own operands (`calc(100px + 2em)` reads
 `calc(2em + 100px)`), and that engine is not this one's to ask; the answers
-are the same either way. And a `MediaList` reads its items through
-`media_alternatives`, which drops an empty alternative — for
-`screen, , print` the list's `mediaText` reads the row's law
-(`screen, not all, print`) but `length` reads 2 and `item(1)` reads `print`;
-whether Chromium counts the `not all` hole as an item was not measured.
+are the same either way (the phase doc carries it). And the `not all` hole
+of a list is an item that counts, the way the lot of #1244 measured it
+(`screen,,print` holds three, the middle one `not all`), which the one
+canonicaliser serves.
 
 How it was seen:
 

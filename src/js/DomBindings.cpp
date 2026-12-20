@@ -12,32 +12,83 @@
 
 #include <cmath>
 #include <deque>
+#include <limits>
 #include <mutex>
 
 namespace litebird {
 namespace dom {
 
-// Media Queries 4 §3, in one evaluator for every reader (Phase 857): the
-// grammar and the answers live in `media_query_text_matches` (CssParser.cpp),
-// which `matchMedia`, a sheet's `media` list, an `@media` rule in either
-// cascade and the canonical text all ask. The window it asks about is the
-// page's own — the realm's viewport, the start-up screen only where there
-// is no realm (the landing watch's second matrix, 8 December 2026: Chromium
-// answers the page's window, and the old constants answered another one at
-// 1024x768). The device is this window too — there is no other screen
-// behind it.
-bool evaluate_media_query(const std::string& query) {
+// Media Queries 4 §3, in one evaluator for every reader (Phase 857):
+// `window.matchMedia` and the stylesheet's `media` list the cascade asks.
+// The window it asks is the page's own — the realm's viewport, the
+// start-up screen only where there is no realm (the landing watch's
+// second matrix, 8 December 2026: Chromium answers the page's window, and
+// the old constants answered another one at 1024x768). The grammar is the
+// level-4 one: a comma list is any-of, `only` is a modifier of a media
+// type, `not` negates the whole of a type query and the first group of a
+// condition query, `and` binds tighter than `or` — and its operand may
+// carry its own `not` (`screen and not (monochrome)`) — an unknown media
+// type is valid and matches nothing (so `not bogus` matches), an unknown
+// feature or one whose value does not fit its grammar is the third answer
+// and cannot be matched through `not`, and a query that does not parse is
+// `not all` — false whatever stands before it. Where the *text* of a
+// query ends with a group or a `calc(` still open, what is open is closed
+// where the text ends, the way a CSS token stream closes its constructs
+// at the end of input; CSS comments are whitespace wherever whitespace
+// stands (Phase 949: `not` used to be read as nothing, and any type or
+// feature the evaluator did not know matched).
+bool evaluate_media_query(const std::string& query, const Document* doc, bool hover_is_none) {
+    // The window the page asks about: the given document's (or active realm's)
+    // viewport where there is one, the start-up screen where there is not.
+    // The device size comes from the root ancestor viewport (the top-level
+    // browsing context), so nested iframes see the screen rather than their own box.
     double window_w = 1024.0;
     double window_h = 768.0;
-    {
+    double device_w = 1024.0;
+    double device_h = 768.0;
+    const Document* target_doc = doc;
+    if (!target_doc) {
         Realm& realm = current_realm();
-        if (realm.alive && realm.document) {
-            window_w = realm.document->viewport_width();
-            window_h = realm.document->viewport_height();
-        }
+        if (realm.alive && realm.document) target_doc = realm.document.get();
     }
-    return media_query_text_matches(query, window_w, window_h);
+    if (target_doc) {
+        window_w = target_doc->viewport_width();
+        window_h = target_doc->viewport_height();
+        device_w = target_doc->device_width();
+        device_h = target_doc->device_height();
+    }
+    // The one evaluator every reader asks (Phase 1234): the grammar and
+    // the answers live in `media_query_text_matches` (CssParser.cpp), the
+    // window and the device this wrapper extracted from the page's own
+    // document (or the frame's), and the hover answer beside them.
+    return media_query_text_matches(query, window_w, window_h, "screen", device_w, device_h,
+                                    hover_is_none);
 }
+
+// ---------------------------------------------------------------------------
+// The text of a media query list
+// ---------------------------------------------------------------------------
+//
+// What a `MediaList` and a `MediaQueryList` read back: CSSOM §4.2's
+// "serialize a media query list", which is the list the page gets when it asks
+// for `mediaText`, `matchMedia(q).media` or a `@media` rule's prelude. The
+// evaluator above answers whether a list matches; this answers what it says,
+// and the two are asked of the same grammar so a query the engine cannot match
+// does not read back as one it could — a query that does not parse is
+// `not all` (Media Queries 4 §3.1), as is an empty alternative of a list.
+
+std::vector<std::string> serialize_media_query_list_items(const std::string& raw) {
+    // The one canonicaliser every reader asks (Phase 1234): the laws live in
+    // CssParser.cpp beside the query's parser — a comment is whitespace, a
+    // list that is nothing at all has no items, a hole where an alternative
+    // stood is an item that reads `not all`.
+    return canonical_media_list_items(raw);
+}
+
+std::string serialize_media_query_list(const std::string& text) {
+    return canonical_media_text(text);
+}
+
 
 // ---------------------------------------------------------------------------
 // The table of interfaces

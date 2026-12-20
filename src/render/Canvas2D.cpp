@@ -2098,6 +2098,23 @@ void CanvasRenderingContext2D::set_global_composite_operation(std::string operat
     global_composite_operation = std::move(operation);
 }
 
+bool CanvasRenderingContext2D::is_composite_operation_name(std::string_view name) {
+    // §4.12.5.1.10's list, the modes `composite_op_from_name` above names. The
+    // compositor falls back to `source-over` for a name it does not know, which
+    // is right for painting but wrong for the property: an unknown name is not
+    // a value the attribute takes, so the setter ignores the assignment and the
+    // attribute keeps the one it had.
+    static constexpr std::string_view names[] = {
+        "clear", "source-over", "source-in", "source-out", "source-atop",
+        "destination-over", "destination-in", "destination-out", "destination-atop",
+        "copy", "xor", "lighter", "multiply", "screen", "overlay", "darken", "lighten",
+        "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion",
+        "hue", "saturation", "color", "luminosity"};
+    for (const auto candidate : names)
+        if (candidate == name) return true;
+    return false;
+}
+
 // §4.12.5.1 `filter`, parsed. The grammar is a space-separated list of filter
 // functions, each `name(` argument `)`. Anything outside it — an unknown
 // function, a missing parenthesis, a bad argument, a stray word — makes the

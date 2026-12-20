@@ -4821,7 +4821,16 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                               deferred_expr)) {
         deferred = true;
     }
-    if (!deferred && val.find('(') != std::string::npos) {
+    // A deferred `width`, `min-width` or `max-width` keeps the cascade's
+    // viewport answer in the style as well as the expression: the table
+    // algorithm reads a cell child's width to size its column *before* layout
+    // resolves it, and an `auto` there collapses the column (a `<td>` with
+    // `<div style="width:min(50%,400px)">` was 12 wide where Chromium makes
+    // the column 400). Layout overwrites the field with the containing block's
+    // answer, so the box is still measured against its block.
+    const bool deferred_keeps_viewport =
+        deferred && (prop == "width" || prop == "min-width" || prop == "max-width");
+    if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos) {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -5517,8 +5526,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (!deferred_expr.empty()) {
                 // A `min()`/`max()`/`clamp()` of a percentage and a length:
                 // the comparison is layout's, so the expression is kept whole
-                // and no share is carried (CSS Values 4 §10.1).
+                // and no share is carried (CSS Values 4 §10.1). A width keeps
+                // the viewport answer the cascade just computed as a fallback
+                // for the intrinsic sizing that reads the style before layout;
+                // `resolve_percentages` overwrites it with the block's answer.
                 *percent = kNoPercent;
+                if (deferred_keeps_viewport) *pixels = parse_length(val, -1.0f);
                 style.calc_parts.set_deferred(deferred_slot(prop), std::move(deferred_expr));
             }
         } else {

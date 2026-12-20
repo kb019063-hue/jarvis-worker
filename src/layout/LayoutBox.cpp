@@ -951,13 +951,20 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     // An indefinite basis leaves a dimension `auto`, exactly as a bare
     // percentage does (CSS Values 4 §10.1: a min() is indefinite as a whole
     // when its percentage is), and an inset the zero its share has always been
-    // worth against no height.
+    // worth against no height. A `min-height` is the exception: its
+    // percentage against no height is `auto`, which is worth 0, so the
+    // comparison is still made and `max(50%, 100px)` is 100 and not `auto`
+    // (Chromium 158; CSS 2.1 §10.7).
     if (style->calc_parts.deferred) {
         using Slot = ComputedStyle::CalcParts::Deferred::Slot;
         const auto& expr = style->calc_parts.deferred->expr;
-        const auto fill = [&](const std::string& text, float& pixels, float basis, bool non_negative) {
+        const auto fill = [&](const std::string& text, float& pixels, float basis, bool non_negative,
+                              bool indefinite_zero = false) {
             if (text.empty()) return;
-            if (basis < 0.0f) { pixels = -1.0f; return; }
+            if (basis < 0.0f) {
+                if (!indefinite_zero) { pixels = -1.0f; return; }
+                basis = 0.0f;
+            }
             litebird::CalcNode node;
             if (!litebird::calc_parse(text, node)) return;
             litebird::CalcContext ctx;
@@ -969,11 +976,17 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
             pixels = answer;
         };
         const float inset_height_basis = std::max(0.0f, height_basis);
-        if (!width_share_indefinite) fill(expr[Slot::kWidth], updated.width, width_basis, true);
+        // A `min()`/`max()`/`clamp()` width is answered here even in a table
+        // cell, where a plain percentage width is left `auto` for the cell's
+        // own content to settle (`width_share_indefinite`): the comparison is
+        // of magnitudes and the column width the cell was laid out in is a
+        // definite basis, so `min(50%, 400px)` in a 400px column is 200 in
+        // Chromium 158 and not the intrinsic width.
+        fill(expr[Slot::kWidth], updated.width, width_basis, true);
         fill(expr[Slot::kMinWidth], updated.min_width, width_basis, true);
         fill(expr[Slot::kMaxWidth], updated.max_width, width_basis, true);
         fill(expr[Slot::kHeight], updated.height, height_basis, true);
-        fill(expr[Slot::kMinHeight], updated.min_height, height_basis, true);
+        fill(expr[Slot::kMinHeight], updated.min_height, height_basis, true, true);
         fill(expr[Slot::kMaxHeight], updated.max_height, height_basis, true);
         fill(expr[Slot::kMarginTop], updated.margin.top, width_basis, false);
         fill(expr[Slot::kMarginRight], updated.margin.right, width_basis, false);

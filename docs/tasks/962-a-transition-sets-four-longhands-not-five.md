@@ -66,3 +66,5 @@ and Chromium 158.0 — both say 5 — then `getPropertyValue('transition-behavio
 and `allow-discrete` after `transition: all 1s allow-discrete`). Suite
 `tests/suites/962-a-vendor-prefixed-property-is-routed-and-checked.cpp` excludes the
 transition `length` and names this row.
+
+From the row of `AGENTS.md`, moved into this file by the landing session on 18 December 2026: Phase 1065: a `transition` of many layers, the five longhands recomposed into the shorthand, computed times in seconds and easings canonical, the grammar per CSS Transitions 1 §2; 1,549 graded browser answers, nothing lost

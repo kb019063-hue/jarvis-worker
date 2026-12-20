@@ -24,37 +24,19 @@ std::shared_ptr<AnimatedImage> box_animation(const LayoutBox& box) {
     return node->as_element()->image_animation();
 }
 
-/// Whether a generated box declares a transform of its own. The engine does not move a
-/// generated box by its transform: the pseudo-element's cascade stores the declared value and
-/// never parses it into `transform_matrix`, so `box_has_transform` is false for every generated
-/// box and the box is painted where it would stand without one
-/// (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md). A box that has
-/// one therefore paints no picture, as it painted none before Phase 1106: the picture would
-/// stand where the box does not. `none` and the CSS-wide keywords are no transform; a host's
-/// transform is not the box's own, and is applied by the host's `paint_atom` as for any child.
-bool generated_box_declares_transform(const ComputedStyle& s) {
-    if (!s.has_transform) return false;
-    std::string value;
-    for (char ch : s.transform_str) {
-        if (!std::isspace(static_cast<unsigned char>(ch))) {
-            value.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-        }
-    }
-    return !(value.empty() || value == "none" || value == "initial" || value == "inherit" ||
-             value == "unset" || value == "revert" || value == "revert-layer");
-}
-
 /// The `url()` background images the box paints. An element's are the decoded
 /// pixels it had loaded at layout time (Phase 662), in its Rare slot, one entry
 /// per style layer in the style's order (Phase 808), read through the box's node
 /// so the box carries none of it. A generated box has no node: its own images
 /// are carried by its style (Phase 1106), which is how the painter tells a
-/// generated box's picture from the element's.
+/// generated box's picture from the element's. A generated box that has a
+/// transform paints them like any other box: its cascade parses the declared
+/// `transform` into `transform_matrix` as an element's does (Phase 1224), and
+/// the box is painted where the transform puts it
+/// (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
 const std::vector<std::shared_ptr<ImageData>>& box_background_images(const LayoutBox& box) {
-    static const std::vector<std::shared_ptr<ImageData>> kNone;
     const Node* node = box.node.get();
     if (node && node->is_element()) return node->as_element()->background_images();
-    if (generated_box_declares_transform(*box.style)) return kNone;
     return generated_background_images(box.style);
 }
 
@@ -383,6 +365,20 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
     // positioned one, not the area's corner.
     if (axis_x == BackgroundRepeatAxis::Round) first_x = positioning.x;
     if (axis_y == BackgroundRepeatAxis::Round) first_y = positioning.y;
+    // A positioned `repeat` wraps its phase: the tile the position names
+    // stands at the origin, and the tiling runs both ways from it, so the
+    // band covers the whole positioning area however far in the positioned
+    // tile sits (CSS Backgrounds 3 §3.4). The walk below only steps forward,
+    // so the first tile steps back by whole tiles to the area's start — the
+    // phase the position chose is kept. Chromium 158: `repeat 8px 4px` on a
+    // 60px box paints from the box's own edge, and rows the offset pushed
+    // below the top still paint.
+    if (repeat_x && axis_x == BackgroundRepeatAxis::Repeat && step_x > 0.0f && origin_x > positioning.x) {
+        first_x -= std::ceil((origin_x - positioning.x) / step_x) * step_x;
+    }
+    if (repeat_y && axis_y == BackgroundRepeatAxis::Repeat && step_y > 0.0f && origin_y > positioning.y) {
+        first_y -= std::ceil((origin_y - positioning.y) / step_y) * step_y;
+    }
     (void)fold_repeat_x;
     (void)fold_repeat_y;
     auto first_below = [](float origin, float tile, float area_min) -> float {
@@ -394,8 +390,8 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
     // apart, so they do not extend backwards the way `repeat` does.
     const bool placed_x = repeat_x && axis_x == BackgroundRepeatAxis::Repeat;
     const bool placed_y = repeat_y && axis_y == BackgroundRepeatAxis::Repeat;
-    const float start_x = placed_x ? first_below(origin_x, step_x, clip.x) : first_x;
-    const float start_y = placed_y ? first_below(origin_y, step_y, clip.y) : first_y;
+    const float start_x = placed_x ? first_below(first_x, step_x, clip.x) : first_x;
+    const float start_y = placed_y ? first_below(first_y, step_y, clip.y) : first_y;
 
     list.add(PushClipCommand{clip, s.border_radius});
     // The guards bound a degenerate tile (an image of one pixel under
@@ -456,7 +452,16 @@ enum class PaintRole { Block, AtomicBlock, Float, OutOfFlow, Inline };
 
 PaintRole paint_role(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
-    if (box_has_transform(box) || s.is_positioned() || s.opacity < 1.0f) return PaintRole::OutOfFlow;
+    // An inline generated box is a run of text in its host's line: it has no box of its own to
+    // paint, and a box that is not atomic inline-level is not transformable (CSS Transforms 1
+    // §3), so a transform on the run moves nothing (Phase 1224). A transform on it is no
+    // reason to paint it as a stacking context, which would paint the run's background over
+    // the host's whole box -- a text box of an inline formatting context carries its host's
+    // size -- and its text a second time.
+    const bool generated_run = !box.node && box.box_type == BoxType::TextNode;
+    if ((box_has_transform(box) && !generated_run) || s.is_positioned() || s.opacity < 1.0f) {
+        return PaintRole::OutOfFlow;
+    }
     if (s.is_floated()) return PaintRole::Float;
     if (box.box_type == BoxType::TextNode || box.box_type == BoxType::InlineNode) {
         return PaintRole::Inline;
@@ -669,7 +674,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
         for (const auto& line : box->line_boxes) {
             for (const auto& frag : line.fragments) {
                 if (frag.is_space) continue;
-                if (frag.box && frag.box->style->is_inline_block()) {
+                if (frag.box && frag.box->style->is_atomic_inline()) {
                     collect_text_clip_runs(frag.box, out);
                     continue;
                 }
@@ -702,7 +707,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
     if (box->box_type == BoxType::TextNode) {
         const ComputedStyle& s = *box->style;
         if (!s.is_visible()) return;
-        const float line_h = s.font_size * 1.25f;
+        const float line_h = s.effective_line_height();
         if (!box->lines.empty()) {
             for (std::size_t i = 0; i < box->lines.size(); ++i) {
                 DrawTextCommand cmd;
@@ -1069,8 +1074,17 @@ if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left
         cmd.edge_colors = box->border_paint_override.colors;
         cmd.styles = box->border_paint_override.styles;
     }
+    // A collapsed table's edges paint as bands in the table's chrome; the
+    // box keeps its resolved command (tests/test_suite.cpp's table
+    // completeness reads its edge colors) but with every style None, so it
+    // draws no pixels over the straddled band rectangles.
+    if (box->collapsed_border_owned) {
+        cmd.styles = EdgeStyles(BorderStyle::None, BorderStyle::None,
+                                BorderStyle::None, BorderStyle::None);
+    }
     list.add(cmd);
 }
+
 
 // A closed native select paints its disclosure chevron as part of the control,
 // not as page text. Keep it in the display list so a modal backdrop and paint
@@ -1132,6 +1146,7 @@ struct TopLayer {
 };
 
 void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top);
+void emit_collapsed_bands(const std::shared_ptr<LayoutBox>& box, DisplayList& list);
 void paint_phases(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top);
 
 namespace {
@@ -1147,7 +1162,7 @@ namespace {
 class LineDecorationRun {
 public:
     void visit(const InlineFragment& frag, DisplayList& list) {
-        const bool atomic = frag.box && frag.box->style->is_inline_block();
+        const bool atomic = frag.box && frag.box->style->is_atomic_inline();
         const bool decorated = !atomic && frag.style->is_visible() && frag.style->has_text_decoration();
         if (!decorated) {
             flush(list);
@@ -1217,6 +1232,26 @@ void emit_contents(const std::shared_ptr<LayoutBox>& box, DisplayList& list, Top
 
 // 3. Inline Formatting Context Lines (if this box established an IFC)
 if (!box->line_boxes.empty()) {
+    // Step 5 for a box with lines: the floats its inline boxes hold, in
+    // document order, before the lines of step 7. `paint_floats` stops at a
+    // box with lines, and the lines paint the fragments of the inline boxes
+    // and nothing else, so a float that is a child of an inline box was laid
+    // out (Phase 1196) and never painted: `<span>one<i style="float:left;
+    // width:20px;height:10px;background:red"></i>two</span>` shifted the
+    // words 20px to the right over a red rectangle that was not drawn. A
+    // float of the box itself is painted by `paint_floats` from its parent.
+    std::function<void(const std::shared_ptr<LayoutBox>&)> paint_inline_floats =
+        [&](const std::shared_ptr<LayoutBox>& parent) {
+            for (const auto& child : parent->children) {
+                if (!child || !child->style) continue;
+                if (paint_role(*child) == PaintRole::Float) {
+                    paint_atom(child, list, top);
+                } else if (child->box_type == BoxType::InlineNode) {
+                    paint_inline_floats(child);
+                }
+            }
+        };
+    paint_inline_floats(box);
     // Block decorations propagate to in-flow descendants even though
     // text-decoration is not inherited. This line-box owner and its in-flow
     // block ancestors share one ordered list, so collect it once rather than
@@ -1235,7 +1270,7 @@ if (!box->line_boxes.empty()) {
                                        origin_box->box_type == BoxType::TextNode ||
                                        origin_box->box_type == BoxType::ImageNode;
         const bool boundary = origin_style.is_floated() || origin_style.is_out_of_flow() ||
-                              origin_style.is_inline_block();
+                              origin_style.is_atomic_inline();
         if ((!is_inline_or_text || boundary) && origin_style.is_visible() &&
             origin_style.has_text_decoration()) {
             block_decorations.push_back(origin_box->style);
@@ -1265,13 +1300,105 @@ if (!box->line_boxes.empty()) {
     // line's box stands. A real inline element's picture is a gap of its own,
     // and nothing here paints it.
     std::unordered_map<const LayoutBox*, float> carried;
+    // The same continuity for a real inline element's pictures: the box whose
+    // background the fragments' merged style carries (`background_box`, set by
+    // `collect_items`' fold) has its picture positioned in the whole of its
+    // fragments on the line, and a box that wraps starts each line's picture
+    // where the line before it ended, as the generated boxes' pictures do.
+    std::unordered_map<const LayoutBox*, float> real_carried;
+    // The gradient strips of the block's real inline boxes, walked before any
+    // line paints: an inline box's gradient is one background over the box's
+    // whole strip — its lines stood one after another with no space between —
+    // so a line paints the ramp of the whole strip, clipped to the band the
+    // box's fragments merge into on that line. Chromium 158 puts the
+    // red|blue edge of `linear-gradient(to right, rgb(255,0,0) 50%,
+    // rgb(0,0,255) 50%)` on `ab cd ef / gh ij` at half of 77+48 — inside
+    // the first line, six pixels before its end — and paints the second line
+    // blue from edge to edge. Keyed by the merged fragment style: the
+    // fragments of one inline box share the style the box's own background
+    // was folded into, on every line it wraps to. `carry` is how far along
+    // the strip the box's earlier lines reach; the strip's whole width is
+    // only known once every line has walked, which is why this runs first.
+    struct GradientBand {
+        const ComputedStyle* style;
+        Rect band;
+        float carry;
+    };
+    std::unordered_map<const ComputedStyle*, float> gradient_strip;
+    std::vector<std::vector<GradientBand>> line_gradient_bands;
     for (const auto& line : box->line_boxes) {
+        std::vector<GradientBand> bands;
+        for (const auto& frag : line.fragments) {
+            if (!frag.style || !frag.style->is_visible()) continue;
+            bool has_grad = false;
+            for (const auto& l : frag.style->background_layers) {
+                if (!l.empty() && (l.linear || l.radial || l.conic)) has_grad = true;
+            }
+            if (!has_grad) continue;
+            const Rect area = inline_content_area(frag);
+            auto known = std::find_if(bands.begin(), bands.end(),
+                                      [&](const GradientBand& entry) { return entry.style == frag.style.get(); });
+            if (known == bands.end()) {
+                bands.push_back(GradientBand{frag.style.get(), area, gradient_strip[frag.style.get()]});
+                continue;
+            }
+            const float left = std::min(known->band.left(), area.left());
+            const float right = std::max(known->band.right(), area.right());
+            known->band = Rect(left, known->band.y, right - left, known->band.height);
+        }
+        // The strip's length is the sum of the lines' widths as the browser
+        // snaps them — whole pixels, as a generated box's picture edges are —
+        // not the float sum: Chromium 158's strip of 77px and 48.125px lines
+        // is 125, whose half stands the 50% hard stop's boundary sample at
+        // x62.5, on pixel 62. The float sum 125.125 would stand it at 62.5625
+        // and put the boundary pixel one column off, on the wrong side of the
+        // edge. The bands themselves keep their float rectangles: the paint
+        // snaps its own edges.
+        for (const auto& entry : bands) gradient_strip[entry.style] += std::round(entry.band.width);
+        line_gradient_bands.push_back(std::move(bands));
+    }
+    // The slice edges of a real inline box's background (the default
+    // `box-decoration-break: slice`): the box's first fragment carries the
+    // start edges — left and top padding — and its last fragment the end
+    // edges, so a wrapped span's second line has no left pad and Chromium
+    // 158 paints the picture over the fragments' padded band, not the bare
+    // content area. Walked before any line paints, over all of them, so the
+    // painter knows which fragment of each box is first and which is last.
+    std::unordered_map<const LayoutBox*, const InlineFragment*> real_first_fragment;
+    std::unordered_map<const LayoutBox*, const InlineFragment*> real_last_fragment;
+    for (const auto& line : box->line_boxes) {
+        for (const auto& frag : line.fragments) {
+            if (!frag.background_box) continue;
+            const LayoutBox* run = frag.background_box;
+            real_first_fragment.emplace(run, &frag);
+            real_last_fragment[run] = &frag;
+        }
+    }
+    std::size_t line_index = 0;
+    for (const auto& line : box->line_boxes) {
+        const std::vector<GradientBand>& gradient_runs = line_index < line_gradient_bands.size()
+                                                            ? line_gradient_bands[line_index]
+                                                            : std::vector<GradientBand>{};
         LineDecorationRun decoration;
         std::vector<std::pair<const LayoutBox*, Rect>> generated_runs;
         for (const auto& frag : line.fragments) {
             if (!frag.box || frag.box->node || !frag.style->has_background_image) continue;
-            if (generated_box_declares_transform(*frag.style)) continue;
-            if (generated_background_images(frag.style).empty()) continue;
+            // A `transform` on an inline generated box changes nothing here: a box that is
+            // not atomic inline-level is not transformable (CSS Transforms 1 §3), so the
+            // browser paints the run's picture where the run stands, as it paints a real
+            // inline element's. Phase 1106 left such a run out, because the box was not
+            // moved by its transform then and the picture would have stood where the box
+            // did not; Phase 1224 moves every box that is transformable.
+            // A layer at all, not only a picture: a generated box whose
+            // `background` is a gradient alone paints nothing of its own
+            // otherwise, and the browser paints its content area with it.
+            if (generated_background_images(frag.style).empty() &&
+                std::none_of(frag.style->background_layers.begin(), frag.style->background_layers.end(),
+                             [](const BackgroundImageLayer& l) {
+                                 return !l.empty() && (l.linear || l.radial || l.conic);
+                             })) {
+                continue;
+            }
             const LayoutBox* run = frag.box.get();
             const Rect area = inline_content_area(frag);
             auto known = std::find_if(generated_runs.begin(), generated_runs.end(),
@@ -1284,6 +1411,100 @@ if (!box->line_boxes.empty()) {
             const float right = std::max(known->second.right(), area.right());
             known->second = Rect(left, known->second.y, right - left, known->second.height);
         }
+        // The real inline boxes' picture runs, the same merge over the
+        // fragments that name a `background_box`: an inline element's picture
+        // is positioned in the whole of its fragments on the line, so the
+        // band is the fragments' content areas merged into one rectangle —
+        // widened by the slice edges this line carries, and the pads read
+        // off the box's own style, which the merged fragment style does not
+        // carry (the fold merges the background families, not padding).
+        struct RealRun {
+            const LayoutBox* box;
+            Rect band;
+            bool first; // the line holds the box's first fragment
+            bool last;  // the line holds its last fragment
+        };
+        std::vector<RealRun> real_runs;
+        for (const auto& frag : line.fragments) {
+            if (!frag.background_box || !frag.style->has_background_image) continue;
+            const Rect area = inline_content_area(frag);
+            const LayoutBox* run = frag.background_box;
+            auto known = std::find_if(real_runs.begin(), real_runs.end(),
+                                      [run](const RealRun& entry) { return entry.box == run; });
+            if (known == real_runs.end()) {
+                real_runs.push_back(RealRun{run, area,
+                                            real_first_fragment.at(run) == &frag,
+                                            real_last_fragment.at(run) == &frag});
+                continue;
+            }
+            const float left = std::min(known->band.left(), area.left());
+            const float right = std::max(known->band.right(), area.right());
+            known->band = Rect(left, known->band.y, right - left, known->band.height);
+            known->first |= real_first_fragment.at(run) == &frag;
+            known->last |= real_last_fragment.at(run) == &frag;
+        }
+        for (auto& entry : real_runs) {
+            // Vertical padding stands on every line's band: each fragment's
+            // inline box carries the box's top and bottom pads (the bands of
+            // a wrapped padded span overlap in those four rows, and the
+            // later line paints over the earlier one). Only the horizontal
+            // edges slice: the left pad rides the box's first fragment, the
+            // right pad its last, and a line break drops the pads between.
+            // Chromium 158: `padding: 4px 6px` on `ab cd ef / gh ij` paints
+            // line 1 rows -4..22 and line 2 rows 16..42, widths 77+6 and
+            // 48+6, the second line's phase carried by the first's width.
+            const EdgeSizes& pad = entry.box->style->padding;
+            const float grow_l = entry.first ? pad.left : 0.0f;
+            const float grow_r = entry.last ? pad.right : 0.0f;
+            entry.band = Rect(entry.band.left() - grow_l, entry.band.y - pad.top,
+                              entry.band.width + grow_l + grow_r,
+                              entry.band.height + pad.top + pad.bottom);
+        }
+        std::vector<const ComputedStyle*> gradients_painted;
+        // The box's gradient layers, once, over its band: whichever fragment
+        // of the box is painted first (a word, or the space between words)
+        // emits them, and the rest see the guard.
+        auto paint_gradient_band = [&](const ComputedStyle& fs, const InlineFragment& frag) {
+            bool has_grad = false;
+            for (const auto& l : fs.background_layers) {
+                if (!l.empty() && (l.linear || l.radial || l.conic)) has_grad = true;
+            }
+            if (!has_grad) return;
+            if (std::find(gradients_painted.begin(), gradients_painted.end(), &fs) != gradients_painted.end()) return;
+            gradients_painted.push_back(&fs);
+            auto band = std::find_if(gradient_runs.begin(), gradient_runs.end(),
+                                     [&](const GradientBand& entry) { return entry.style == &fs; });
+            const Rect band_rect = band != gradient_runs.end() ? band->band : inline_content_area(frag);
+            // The ramp is the strip's: the box's whole stacked length, with
+            // this line's band standing `carry` along it. The emulated
+            // rectangle positions the ramp; the clip lands the paint on the
+            // band, as the ramp reaches past the band on every line of a box
+            // that wraps (and on its first line, whose strip runs on into the
+            // lines after it). A box without a merged band paints its own
+            // content area as before.
+            const float strip = gradient_strip[&fs];
+            const Rect ramp_rect(band != gradient_runs.end() ? band_rect.x - band->carry : band_rect.x,
+                                 band_rect.y, strip != 0.0f ? strip : band_rect.width, band_rect.height);
+            for (std::size_t idx = fs.background_layers.size(); idx-- > 0;) {
+                const BackgroundImageLayer& layer = fs.background_layers[idx];
+                if (layer.url.empty() && !layer.linear && !layer.radial && !layer.conic) continue;
+                if (!layer.url.empty()) continue;
+                DrawRectCommand g_cmd;
+                g_cmd.rect = ramp_rect;
+                g_cmd.color = Color::transparent();
+                if (layer.linear) g_cmd.gradient = layer.linear;
+                else if (layer.radial) g_cmd.radial_gradient = layer.radial;
+                else g_cmd.conic_gradient = layer.conic;
+                if (band != gradient_runs.end()) {
+                    list.add(PushClipCommand{band_rect});
+                    list.add(g_cmd);
+                    list.add(PopClipCommand{});
+                } else {
+                    list.add(g_cmd);
+                }
+            }
+        };
+        std::vector<const LayoutBox*> generated_gradients_painted;
         auto paint_generated_pictures = [&](const InlineFragment& frag) {
             if (generated_runs.empty() || !frag.box || !frag.style->is_visible()) return;
             const auto run = std::find_if(generated_runs.begin(), generated_runs.end(),
@@ -1329,9 +1550,39 @@ if (!box->line_boxes.empty()) {
                 }
                 // No text, no mask, no paint: as for a box whose text is empty.
                 if (text_clip && text_clip_runs.empty()) continue;
-                // A `url()` layer. A gradient layer on a generated inline box
-                // is not painted, as it was not before: it is a gap of its own
-                // (docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md).
+                // A gradient layer of a generated inline box paints the box's
+                // whole content area on the line — the band the pictures' runs
+                // merge out of the fragments — where it painted nothing at all
+                // before (the gap this task held:
+                // docs/tasks/1106-an-inline-boxs-background-colour-is-painted-
+                // over-its-line-box.md). Once per box, as one background; one
+                // rectangle, as the block painter's un-tiled gradient does.
+                // The band as the box's own line holds it, carried across the
+                // box's earlier lines like its pictures are; a text-clipped
+                // layer lands through the glyph mask, and a plain one through
+                // the clip of the band this line holds.
+                if (layer.linear || layer.radial || layer.conic) {
+                    if (std::find(generated_gradients_painted.begin(), generated_gradients_painted.end(),
+                                  run->first) == generated_gradients_painted.end()) {
+                        generated_gradients_painted.push_back(run->first);
+                        DrawRectCommand g_cmd;
+                        g_cmd.color = Color::transparent();
+                        g_cmd.rect = box_on_line;
+                        if (layer.linear) g_cmd.gradient = layer.linear;
+                        else if (layer.radial) g_cmd.radial_gradient = layer.radial;
+                        else g_cmd.conic_gradient = layer.conic;
+                        if (text_clip) {
+                            list.add(PushTextClipCommand{text_clip_runs});
+                            list.add(g_cmd);
+                            list.add(PopTextClipCommand{});
+                        } else {
+                            list.add(PushClipCommand{run->second});
+                            list.add(g_cmd);
+                            list.add(PopClipCommand{});
+                        }
+                    }
+                    continue;
+                }
                 if (layer.url.empty()) continue;
                 const std::shared_ptr<ImageData> image = idx < images.size() ? images[idx] : nullptr;
                 if (text_clip) {
@@ -1341,6 +1592,50 @@ if (!box->line_boxes.empty()) {
                 } else {
                     emit_background_tiles(list, box_on_line, part, s, idx, image);
                 }
+            }
+        };
+        // A real inline element's `url()` pictures (row 136 of task 1106): the
+        // fragments' merged style carries the box's layers (Phase 1153), and
+        // `background_box` names the box they came from, whose element holds
+        // the decoded pixels (Phase 662, read through the box's node). The
+        // geometry is the generated box's: positioned in the whole of the
+        // fragments on the line, each fragment painting its part, a box that
+        // wraps carried on by the widths of its earlier lines. A
+        // `background-clip: text` layer on a real inline is not this row's
+        // ask, and paints nothing here yet.
+        auto paint_real_pictures = [&](const InlineFragment& frag) {
+            if (!frag.background_box || !frag.style->has_background_image) return;
+            const auto run = std::find_if(real_runs.begin(), real_runs.end(),
+                                          [&](const RealRun& entry) { return entry.box == frag.background_box; });
+            if (run == real_runs.end()) return;
+            const ComputedStyle& s = *frag.style;
+            const auto& images = box_background_images(*frag.background_box);
+            const std::size_t n_layers = std::max<std::size_t>(1, s.background_image_layers);
+            const Rect box_on_line(std::round(run->band.left() - real_carried[run->box]), run->band.y,
+                                   std::round(run->band.right()) - std::round(run->band.left()),
+                                   run->band.height);
+            // The fragment's own clip: its content area widened by the pads
+            // this very fragment carries — top and bottom on every fragment,
+            // the start pad only on the box's first fragment and the end pad
+            // only on its last, so a middle line of a wrapped padded span
+            // clips to its bare content area on both horizontal ends.
+            const EdgeSizes& pad = run->box->style->padding;
+            const bool frag_first = real_first_fragment.at(run->box) == &frag;
+            const bool frag_last = real_last_fragment.at(run->box) == &frag;
+            const float grow_l = frag_first ? pad.left : 0.0f;
+            const float grow_r = frag_last ? pad.right : 0.0f;
+            const Rect content = inline_content_area(frag);
+            const Rect part(frag.rect.x - grow_l, content.y - pad.top,
+                            frag.rect.width + grow_l + grow_r,
+                            content.height + pad.top + pad.bottom);
+            for (std::size_t idx = n_layers; idx-- > 0;) {
+                if (idx >= s.background_layers.size()) continue;
+                const BackgroundImageLayer& layer = s.background_layers[idx];
+                if (layer.empty()) continue;
+                if (layer.linear || layer.radial || layer.conic) continue; // `paint_gradient_band`'s
+                if (layer.url.empty()) continue;
+                const std::shared_ptr<ImageData> image = idx < images.size() ? images[idx] : nullptr;
+                emit_background_tiles(list, box_on_line, part, s, idx, image);
             }
         };
         for (const auto& frag : line.fragments) {
@@ -1362,16 +1657,24 @@ if (!box->line_boxes.empty()) {
                     }
                     if (!frag.style->background_color.is_transparent()) {
                         DrawRectCommand bg_cmd;
-                        bg_cmd.rect = frag.rect;
+                        bg_cmd.rect = inline_content_area(frag);
                         bg_cmd.color = frag.style->background_color;
                         bg_cmd.border_radius = frag.style->border_radius;
                         list.add(bg_cmd);
                     }
+                    // The gradient layers of the box the space belongs to, as
+                    // the word fragments beside it paint theirs: an inline
+                    // box's background is its content area (CSS 2.1 §14.2.1),
+                    // and a gap of plain cell colour in the middle of a
+                    // gradient is not what the browser paints. The band is
+                    // the box's whole content area on the line, painted once.
+                    paint_gradient_band(*frag.style, frag);
                     paint_generated_pictures(frag);
+                    paint_real_pictures(frag);
                 }
                 continue;
             }
-            if (frag.box && frag.box->style->is_inline_block()) {
+            if (frag.box && frag.box->style->is_atomic_inline()) {
                 paint_atom(frag.box, list, top);
                 continue;
             }
@@ -1392,14 +1695,33 @@ if (!box->line_boxes.empty()) {
             }
 
             // Fragment background (e.g. <span style="background-color: yellow;">)
+            // over the content area, not the line box: CSS 2.1 §14.2.1 paints
+            // an inline box's background over its content area — the font's
+            // ascent and descent, half the leading below the line box's top —
+            // which is the rectangle `inline_content_area` already stands
+            // under a generated box's picture. Chromium 158: with
+            // `background: rgb(0,128,0)` on a 16px monospace span, 19 rows at
+            // every line-height (0..18 at 20px, 5..23 at 30px, 10..28 at
+            // 40px), where the line box is 20, 30 and 40 rows.
             if (!fs.background_color.is_transparent()) {
                 DrawRectCommand bg_cmd;
-                bg_cmd.rect = frag.rect;
+                bg_cmd.rect = inline_content_area(frag);
                 bg_cmd.color = fs.background_color;
                 bg_cmd.border_radius = fs.border_radius;
                 list.add(bg_cmd);
             }
+            // The gradient layers of the fragment's own inline box, once over
+            // the box's whole content area on this line — the band
+            // `gradient_runs` merged out of the fragments' content areas —
+            // bottom to top (CSS Backgrounds 3 §3.3): a gradient on a real
+            // `<span>` painted nothing at all, where the browser paints the
+            // content area with it, and the band runs across the box's words
+            // as one background. One rectangle per layer, as the block
+            // painter's un-tiled gradient does (its tiling waits for Phase
+            // 952's flag to turn).
+            paint_gradient_band(fs, frag);
             paint_generated_pictures(frag);
+            paint_real_pictures(frag);
 
             // Fragment border
             const auto& fbw = fs.border_width;
@@ -1422,7 +1744,11 @@ if (!box->line_boxes.empty()) {
             std::shared_ptr<AnimatedImage> frag_animation = frag.box ? box_animation(*frag.box) : nullptr;
             if (frag.box && (frag.box->image || frag_animation)) {
                 DrawImageCommand img_cmd;
-                img_cmd.rect = frag.rect;
+                // A replaced element's fragment is its margin box, and the
+                // image is drawn in the content box inside it: the margin is
+                // the line's room around the picture, not ink (CSS 2.1
+                // §10.3.2).
+                img_cmd.rect = frag.box->dimensions.content;
                 // An animated image answers the frame that is showing: the
                 // clock is a pure function of the elapsed time, so a render
                 // is a function of the moment it runs at.
@@ -1443,6 +1769,8 @@ if (!box->line_boxes.empty()) {
         }
         decoration.flush(list);
         for (const auto& entry : generated_runs) carried[entry.first] += entry.second.width;
+        for (const auto& entry : real_runs) real_carried[entry.box] += entry.band.width;
+        ++line_index;
     }
     return; // All inline children and text runs handled by IFC
 }
@@ -1451,7 +1779,7 @@ if (!box->line_boxes.empty()) {
 if (!s.is_visible()) return;
 
 if (box->box_type == BoxType::TextNode) {
-    float line_h = s.font_size * 1.25f;
+    float line_h = s.effective_line_height();
     if (!box->lines.empty()) {
         for (size_t i = 0; i < box->lines.size(); ++i) {
             const float top = box->dimensions.content.y + static_cast<float>(i) * line_h;
@@ -1544,6 +1872,10 @@ void paint_block_backgrounds(const std::shared_ptr<LayoutBox>& box, DisplayList&
                 break;
         }
     }
+    // A collapsed table's resolved border bands are its borders: CSS paints
+    // every background before every border, so they go up once this subtree's
+    // backgrounds are all down — before step 7 paints any content over them.
+    emit_collapsed_bands(box, list);
 }
 
 // Step 5: the floats of this stacking context, in document order, each painted
@@ -1634,6 +1966,34 @@ void paint_phases(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopL
     paint_floats(box, list, top);                            // step 5
     paint_inline_contents(box, list, top);                   // step 7
     paint_stacking_contexts(box, list, /*negative=*/false, top);   // steps 8 and 9
+}
+
+// Collapsed-table container bands (Phase 1210): the resolved row, row-group,
+// column, column-group and table edges as explicit rectangles, already in
+// paint order (lowest origin first). CSS paints a box's background before its
+// borders and a table's collapsed borders after every background they can
+// cover, so `paint_atom` emits these after the children — inside the box's
+// transform, outside its content clip, which wraps contents, not chrome
+// (CSS 2.1 11.1.1).
+void emit_collapsed_bands(const std::shared_ptr<LayoutBox>& box,
+                          DisplayList& list) {
+    const auto bands = LayoutBox::collapsed_bands_of(box.get());
+    if (!bands || bands->empty()) return;
+    for (const auto& band : *bands) {
+        DrawBorderCommand band_cmd;
+        band_cmd.rect = band.rect;
+        band_cmd.color = band.color;
+        if (band.vertical) {
+            band_cmd.width = EdgeSizes(0.0f, 0.0f, 0.0f, band.width);
+            band_cmd.styles = EdgeStyles(BorderStyle::None, BorderStyle::None,
+                                         BorderStyle::None, band.style);
+        } else {
+            band_cmd.width = EdgeSizes(band.width, 0.0f, 0.0f, 0.0f);
+            band_cmd.styles = EdgeStyles(band.style, BorderStyle::None,
+                                         BorderStyle::None, BorderStyle::None);
+        }
+        list.add(band_cmd);
+    }
 }
 
 // One box painted as a unit: its own chrome and ink, then its children in

@@ -45,3 +45,19 @@ Phase 1074 ([phase](../phases/1074-an-init-event-keeps-its-event-on-a-refused-ar
 `initKeyboardEvent` and `layerX`/`layerY`.
 Web IDL §3.2 (the conversions that run before an operation's body), HTML
 §10.2.8 (`initMessageEvent`), UI Events §3.5 (`initUIEvent`, `initMouseEvent`).
+
+## Checked on `main` at `e310ba6` (Phase 1187)
+
+The order this row is about -- every argument converted before one field is
+set -- is in the tree since Phase 1061, and the two leftovers listed above are
+not this row's: the `require_args` sentence is Phase 1178's, and
+`initKeyboardEvent`, `layerX` and `layerY` are Phase 1074's, whose finding lists
+what of them remains.
+[Phase 1187](../phases/1187-the-rows-that-were-already-done.md),
+[finding 1187](../findings/1187-the-board-offered-finished-work.md).
+
+**Still open:** the row's strike. `AGENTS.md` weighed 79,567 bytes against the 80,000 it may weigh when this phase measured it, and a strike adds 156, so two of the four rows this phase verified were struck and this one waits for 35 more bytes of room (`python3 tools/ci/check_docs.py`).
+
+## Struck in Phase 1201
+
+`make verify-done-rows` asks this row's question of the engine — `TypeError data=1` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-done.md), [finding](../findings/1201-rows-done.md)).

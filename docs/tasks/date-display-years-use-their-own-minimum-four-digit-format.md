@@ -13,3 +13,7 @@ Formatting gap left by Phases 518/551; ECMA-262 DateString and Date.prototype.to
 ## Note
 
 Closed for display-year spelling: 236 checks pass in the plain engine, canonical ASan/UBSan engine and Node across UTC, New York and Kolkata; baseline fails 57/59/55. Date test262 595 → 598/610, three gained and zero lost. Legacy parsing, other ISO validation, timezone algorithms, locale support, realms and Date metadata/alias identity remain separate.
+
+## Struck in Phase 1201
+
+`make verify-done-rows` asks this row's question of the engine — `-000001-01-01T00:00:00.000Z` — and that is Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1201-rows-done.md), [finding](../findings/1201-rows-done.md)).

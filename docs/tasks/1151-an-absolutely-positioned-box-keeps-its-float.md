@@ -32,6 +32,12 @@ box with `content: "x"`, on `main`: 40 where the browser has 0, in all
 lines; 160 are mended, 24 lost. The pages, the control and the counts are
 in the note of 16 December in #1129 that says it holds.
 
-**Still open:** the computed `float` of a box with `position: absolute`
-or `fixed` is `none`, for an element and for a generated box, and the
-layout does not float it.
+**Done in Phase 1156** ([phase](../phases/1156-an-absolutely-positioned-box-has-no-float.md),
+[finding](../findings/1156-an-absolutely-positioned-box-kept-its-float.md)):
+a box with `position: absolute` or `fixed` has the computed `float` of
+`none`, for an element and for a generated box, and the layout does not
+float it: the cascade gives the box `float: none`, the read path answers
+`none`, and the text beside the box stays where it is. The four lines of
+the table are the browser's on the head, and so is the height of an
+absolutely positioned box that holds a float. Nothing is left open in this
+row.

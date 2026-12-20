@@ -187,6 +187,244 @@ inline std::size_t css_find_colon(std::string_view text) {
     return std::string_view::npos;
 }
 
+// Whether a `(` at `open` has a `)` of its own, an escape keeping the next
+// character from being a bracket, a string keeping its own insides, and a
+// comment holding neither.
+inline bool css_paren_closes(std::string_view text, std::size_t open) {
+    int depth = 0;
+    char quote = '\0';
+    for (std::size_t i = open; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            ++i;
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')' && --depth == 0) return true;
+    }
+    return false;
+}
+
+// Where a `url(` token ends, and whether it is a `<bad-url-token>`. `at` is
+// the `(` of the function's name: a quoted url holds one string and then its
+// `)`, and an unquoted one ends at the first `)` -- a `(`, a quote or a
+// whitespace-then-non-`)` inside it makes it bad, which CSS Syntax 3 §4.3.6
+// says of `url(var(--u))`.
+inline std::size_t css_url_token_end(std::string_view text, std::size_t at, bool& bad) {
+    bad = false;
+    std::size_t k = at + 1;
+    while (k < text.size() && css_is_space(text[k])) ++k;
+    if (k < text.size() && (text[k] == '"' || text[k] == '\'')) {
+        const char quote = text[k];
+        ++k;
+        while (k < text.size() && text[k] != quote) {
+            if (text[k] == '\\' && k + 1 < text.size()) ++k;
+            ++k;
+        }
+        if (k >= text.size()) { bad = true; return text.size(); }
+        ++k;
+        while (k < text.size() && css_is_space(text[k])) ++k;
+        if (k < text.size() && text[k] == ')') return k + 1;
+        bad = true;
+        return k;
+    }
+    while (k < text.size() && text[k] != ')') {
+        const char c = text[k];
+        if (c == '\\' && k + 1 < text.size()) { k += 2; continue; }
+        if (c == '"' || c == '\'' || c == '(') { bad = true; ++k; continue; }
+        if (css_is_space(c)) {
+            // Whitespace is allowed only before the `)`: skip it, and the next
+            // character has to be the url's own close, else the token is bad
+            // (`url(a b)` and `url(a b) var(--c)` are refused, CSS Syntax 3
+            // §4.3.6's whitespace-then-non-`)`).
+            while (k < text.size() && css_is_space(text[k])) ++k;
+            if (k < text.size() && text[k] == ')') break;
+            bad = true;
+            continue;
+        }
+        ++k;
+    }
+    if (k < text.size()) ++k;
+    return k;
+}
+
+// Whether a value is a `<declaration-value>` (CSS Syntax 3 §5.4.1): its
+// brackets pair, none closing before it opens, and no `;` stands at the top
+// level. CSS Variables 1 §3.1 asks for one before a `var()` can make the
+// declaration valid, so `color: var(--c); extra` and `color: var(--c) ]` are
+// refused, as Chromium 158 refuses them.
+inline bool css_is_declaration_value(std::string_view text) {
+    int paren = 0, square = 0, curly = 0;
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (quote) {
+            // A newline in a string is a `<bad-string-token>` (CSS Syntax 3
+            // §4.3.4), which a `<declaration-value>` does not hold.
+            if (c == '\n' || c == '\r' || c == '\f') return false;
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            ++i;
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            i = i + 1 < text.size() ? i + 2 : text.size();
+            continue;
+        }
+        if (c == '"' || c == '\'') { quote = c; ++i; continue; }
+        if (c == '\\' && i + 1 < text.size()) { i += 2; continue; }
+        // A `url()` is one token of the value's own, and a bad one -- an
+        // unquoted url holding a `(` or a quote -- is not in a
+        // `<declaration-value>` at all: `url(var(--u)) var(--c)` is refused by
+        // both references.
+        {
+            const auto first = static_cast<unsigned char>(c);
+            if ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || c == '-' ||
+                first >= 0x80 || c == '\\') {
+                std::size_t j = i;
+                std::string name;
+                while (j < text.size()) {
+                    if (css_is_ident_char(text[j])) {
+                        name += static_cast<char>(std::tolower(static_cast<unsigned char>(text[j])));
+                        ++j;
+                        continue;
+                    }
+                    if (text[j] == '\\' && j + 1 < text.size()) {
+                        css_consume_escape(text, j, name);
+                        continue;
+                    }
+                    break;
+                }
+                if (name == "url" && j < text.size() && text[j] == '(') {
+                    bool bad = false;
+                    i = css_url_token_end(text, j, bad);
+                    if (bad) return false;
+                    continue;
+                }
+                i = j > i ? j : i + 1;
+                continue;
+            }
+        }
+        // A top-level `;` ends a declaration, so it is no part of a value; a
+        // top-level `!` is a priority when the rest of the text spells one,
+        // and otherwise no part of a value either (`var(--c) !bogus`).
+        if (c == ';' && paren == 0 && square == 0 && curly == 0) return false;
+        if (c == '!' && paren == 0 && square == 0 && curly == 0) {
+            std::size_t k = i + 1;
+            const auto skip_trivia = [&] {
+                while (k < text.size()) {
+                    if (css_is_space(text[k])) { ++k; continue; }
+                    if (text[k] == '/' && k + 1 < text.size() && text[k + 1] == '*') {
+                        k += 2;
+                        while (k + 1 < text.size() && !(text[k] == '*' && text[k + 1] == '/')) ++k;
+                        k = k + 1 < text.size() ? k + 2 : text.size();
+                        continue;
+                    }
+                    break;
+                }
+            };
+            skip_trivia();
+            std::string word;
+            while (k < text.size() && css_is_ident_char(text[k])) {
+                word += static_cast<char>(std::tolower(static_cast<unsigned char>(text[k])));
+                ++k;
+            }
+            skip_trivia();
+            return word == "important" && k == text.size();
+        }
+        // A top-level `{…}` block is no part of a non-custom property's value
+        // (CSS Nesting, CSS Syntax 3 §5.4.1): `color: var(--c) {}` is refused
+        // by Chromium 158, where `var(--c) []` and `var(--c) ()` are kept.
+        if (c == '{' && paren == 0 && square == 0 && curly == 0) return false;
+        if (c == '(') ++paren;
+        else if (c == ')') { if (--paren < 0) return false; }
+        else if (c == '[') ++square;
+        else if (c == ']') { if (--square < 0) return false; }
+        else if (c == '{') ++curly;
+        else if (c == '}') { if (--curly < 0) return false; }
+        ++i;
+    }
+    return paren == 0 && square == 0 && curly == 0;
+}
+
+// Whether a value holds a `var()` function token anywhere -- an ident `var`,
+// its escapes decoded, whose `(` closes. A value that holds one is valid when
+// it is *parsed*, whatever property it is for: CSS Variables 1 §3.1 puts the
+// grammar after substitution, at computed-value time, so a declaration is not
+// refused for a value the substitution will replace. What is not such a token
+// is skipped the way the tokenizer skips it: a quoted string, a comment, a
+// `url()` (whose text is one url token, quoted or not, and never holds a
+// function), an escaped character, and a longer ident -- `-var(` and `--var(`
+// are idents of their own, not `var`. A `var(` whose `)` an escape takes away
+// (`var(--x\\) extra`) completes nothing either: Chromium 158 refuses it.
+inline bool css_holds_var_function(std::string_view text) {
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            i = i + 1 < text.size() ? i + 2 : text.size();
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            ++i;
+            while (i < text.size() && text[i] != quote) {
+                if (text[i] == '\\' && i + 1 < text.size()) ++i;
+                ++i;
+            }
+            ++i;
+            continue;
+        }
+        const auto first = static_cast<unsigned char>(c);
+        const bool starts_ident = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') ||
+                                  first == '_' || first == '-' || first >= 0x80 || c == '\\';
+        if (!starts_ident) {
+            ++i;
+            continue;
+        }
+        std::string name;
+        std::size_t j = i;
+        while (j < text.size()) {
+            if (css_is_ident_char(text[j])) {
+                name += static_cast<char>(std::tolower(static_cast<unsigned char>(text[j])));
+                ++j;
+                continue;
+            }
+            if (text[j] == '\\' && j + 1 < text.size()) {
+                css_consume_escape(text, j, name);
+                continue;
+            }
+            break;
+        }
+        if (j < text.size() && text[j] == '(') {
+            if (name == "var" && css_paren_closes(text, j)) return true;
+            if (name == "url") {
+                // One url token, its text opaque: `url(var(--c))` is a bad-url
+                // token, not a function with a var() in it, and a quoted url
+                // holds its `)` inside the string (`url("a)var(--c)")` has no
+                // function of the value's own).
+                bool bad = false;
+                i = css_url_token_end(text, j, bad);
+                continue;
+            }
+        }
+        i = j > i ? j : i + 1;
+    }
+    return false;
+}
+
 // `text` with every escape outside a quoted string decoded (§4.3.8): the
 // identifier half of a declaration list, where an escaped property name and an
 // escaped bare value mean the name and value they spell. A string keeps its
@@ -216,6 +454,27 @@ inline std::string css_decode_escapes(std::string_view text) {
             // `\31 23` is not the number 123 (Phase 957).
             if (out.size() == before + 1 && out[before] >= '0' && out[before] <= '9' &&
                 (before == 0 || !css_is_ident_char(out[before - 1]))) {
+                out.resize(before);
+                out.append(text.substr(start, i - start));
+                continue;
+            }
+            // An escape that spells a delimiter stays as written in a value
+            // that holds a `var()`: the substitution is read as tokens, and a
+            // `)` spelled `\29 ` inside a fallback is a token of the fallback
+            // and not the close of the `var(` (`display: var(--missing,
+            // \29 red)` is kept by Chromium 158, and the fallback is what the
+            // browser's computed value reads as invalid).
+            if (out.size() == before + 1 && (out[before] == '(' || out[before] == ')' || out[before] == '[' ||
+                                             out[before] == ']' || out[before] == '{' || out[before] == '}' ||
+                                             out[before] == ';' || out[before] == '!' || out[before] == ',') &&
+                [&] {
+                    for (std::size_t k = 0; k + 3 < text.size(); ++k) {
+                        if ((text[k] | 0x20) == 'v' && (text[k + 1] | 0x20) == 'a' && (text[k + 2] | 0x20) == 'r' &&
+                            text[k + 3] == '(')
+                            return true;
+                    }
+                    return false;
+                }()) {
                 out.resize(before);
                 out.append(text.substr(start, i - start));
             }
@@ -299,6 +558,60 @@ inline std::string css_decode_escapes_outside_urls(std::string_view text) {
 // env() fallback keeps a token stream for later substitution, so neither is
 // rejected here. A final backslash after the background-image keyword `none`
 // makes an identifier other than `none`, not a valid image.
+// A comment is no part of a declaration's value: it is replaced by one space
+// where it stood (Chromium 158 reads `/*c*/ red` back as `red`). What is
+// inside a string stays.
+inline std::string css_strip_comments(std::string_view text) {
+    if (text.find("/*") == std::string_view::npos) return std::string(text);
+    std::string out;
+    out.reserve(text.size());
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            out += c;
+            if (c == '\\' && i + 1 < text.size()) out += text[++i];
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; out += c; continue; }
+        // A comment inside an unquoted `url()` is content of the url token,
+        // not a comment: `url(a/*q*/b)` is the url `a/*q*/b` (Chromium 158),
+        // and dropping it would make a bad-url of the value.
+        if ((c | 0x20) == 'u' && i + 3 < text.size() && (text[i + 1] | 0x20) == 'r' && (text[i + 2] | 0x20) == 'l' &&
+            text[i + 3] == '(') {
+            std::size_t j = i + 4;
+            int depth = 1;
+            char inner_quote = '\0';
+            while (j < text.size() && depth > 0) {
+                const char d = text[j];
+                if (inner_quote) {
+                    if (d == '\\' && j + 1 < text.size()) { j += 2; continue; }
+                    if (d == inner_quote) inner_quote = '\0';
+                    ++j;
+                    continue;
+                }
+                if (d == '"' || d == '\'') { inner_quote = d; ++j; continue; }
+                if (d == '(') ++depth;
+                else if (d == ')') --depth;
+                ++j;
+            }
+            out.append(text.substr(i, j - i));
+            i = j - 1;
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            if (i + 1 < text.size()) ++i;
+            if (!out.empty() && out.back() != ' ' && out.back() != '\t' && out.back() != '\n') out += ' ';
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
 inline bool css_invalid_name_or_image_escape(std::string_view property, std::string_view text) {
     if (property != "animation-name" && property != "transition-property" &&
         property != "counter-reset" && property != "background-image") return false;

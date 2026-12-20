@@ -1383,6 +1383,35 @@ JsInterpreter::EnvPtr JsInterpreter::acquire_env(EnvPtr parent, bool is_var_scop
     return env;
 }
 
+JsInterpreter::EnvPtr JsInterpreter::acquire_function_frame(const void* owner, EnvPtr parent,
+                                                            bool is_var_scope, bool is_strict,
+                                                            std::size_t reserve_cap, bool& reused) {
+    const uint32_t current_agent = Heap::current_agent();
+    while (!m_env_pool.empty()) {
+        EnvPtr env = std::move(m_env_pool.back());
+        m_env_pool.pop_back();
+        if (!env || env->agent() != current_agent || env.use_count() != 1) continue;
+        if (env->frame_reusable(owner)) {
+            // Same function's frame: the names stay, the parent and the mode
+            // words are all that change, and the caller writes the values
+            // through its binder, slot by slot.
+            env->adopt_frame_for_reuse(std::move(parent), is_var_scope, is_strict);
+            reused = true;
+            return env;
+        }
+        env->reset_for_reuse(std::move(parent), is_var_scope, is_strict);
+        if (reserve_cap > 1 && reserve_cap <= kMaxPooledCapacity) env->reserve_bindings(reserve_cap);
+        reused = false;
+        return env;
+    }
+    auto env = std::make_shared<JsEnvironment>(std::move(parent));
+    if (reserve_cap > 1 && reserve_cap <= kMaxPooledCapacity) env->reserve_bindings(reserve_cap);
+    if (is_var_scope) env->mark_var_scope();
+    env->strict_mode = is_strict ? 1 : 0;
+    reused = false;
+    return env;
+}
+
 void JsInterpreter::release_env(EnvPtr& env) {
     if (!env) return;
     if (env.use_count() == 1 && m_alive && m_alive->load(std::memory_order_relaxed) &&
@@ -1514,31 +1543,31 @@ PendingSyncCall& pending_sync_call() {
     return slot;
 }
 
-void bind_simple_sync_params(const FunctionNode& node, const std::shared_ptr<JsEnvironment>& env,
+void bind_simple_sync_params(const FunctionNode& node, FrameBinder& binder,
                              const std::vector<JsValue>& args) {
     const JsValue& undef = undefined_value();
     const size_t param_count = node.params.size();
     if (!node.uses_arguments && param_count > 0) {
         const std::string& p0 = node.params[0].target->name;
-        env->define_fresh(p0, !args.empty() ? args[0] : undef);
+        binder.put(p0, !args.empty() ? args[0] : undef);
         if (param_count > 1) {
             const std::string& p1 = node.params[1].target->name;
             if (p1 != p0) {
-                env->define_fresh(p1, args.size() > 1 ? args[1] : undef);
+                binder.put(p1, args.size() > 1 ? args[1] : undef);
             } else {
-                env->define(p1, args.size() > 1 ? args[1] : undef);
+                binder.put(p1, args.size() > 1 ? args[1] : undef);
             }
             for (size_t i = 2; i < param_count; ++i) {
-                env->define(node.params[i].target->name, i < args.size() ? args[i] : undef);
+                binder.put(node.params[i].target->name, i < args.size() ? args[i] : undef);
             }
         }
     } else {
         for (size_t i = 0; i < param_count; ++i) {
-            env->define(node.params[i].target->name, i < args.size() ? args[i] : undef);
+            binder.put(node.params[i].target->name, i < args.size() ? args[i] : undef);
         }
     }
     for (const auto& name : node.var_names) {
-        if (!env->has_own(name)) env->define_fresh(name, undef);
+        if (!binder.has_own(name)) binder.put(name, undef);
     }
 }
 
@@ -1554,28 +1583,29 @@ void bind_simple_sync_params(const FunctionNode& node, const std::shared_ptr<JsE
 
 } // namespace
 
-void JsInterpreter::bind_non_arrow_special_slots(const FunctionNode& node, const EnvPtr& env,
+void JsInterpreter::bind_non_arrow_special_slots(const FunctionNode& node, FrameBinder& binder,
                                                  const JsValue& callee, const JsValue& this_val,
                                                  bool is_construct, const std::vector<JsValue>& args,
                                                  const JsValue* new_target) {
+    JsEnvironment& env = binder.env();
     if (!node.is_strict && !this_val.is_object_like() && !this_val.is_nullish()) {
-        env->define_fresh("this", js_to_object(this_val));
+        binder.put("this", js_to_object(this_val));
     }
     if (node.uses_arguments) {
-        env->define_fresh("arguments", make_arguments_object(node, callee, args, env));
+        binder.put("arguments", make_arguments_object(node, callee, args, binder.env_ptr()));
     }
     if (node.is_class_constructor || node.uses_new_target) {
-        env->define_fresh("%fn", callee);
-        env->define_fresh("%new.target", !is_construct ? undefined_value() : new_target ? *new_target : callee);
+        binder.put("%fn", callee);
+        binder.put("%new.target", !is_construct ? undefined_value() : new_target ? *new_target : callee);
     }
     if (node.is_derived_constructor) {
-        env->this_binding = JsEnvironment::ThisBinding::Unbound;
-        env->mark_uninitialized("this");
+        env.this_binding = JsEnvironment::ThisBinding::Unbound;
+        env.mark_uninitialized("this");
     }
     if (node.uses_super && callee.is_function()) {
         JsObject* home_cell = callee.property_cell();
         const JsValue* home_slot = home_cell ? home_cell->find_slot("home") : nullptr;
-        env->define_fresh("%home", home_slot ? *home_slot : undefined_value());
+        binder.put("%home", home_slot ? *home_slot : undefined_value());
     }
 }
 
@@ -1588,32 +1618,44 @@ void JsInterpreter::prepare_sync_call(const std::shared_ptr<const AstNode>& node
 
     const bool simple_sync = node.simple_params && !node.has_parameter_expressions &&
                              (!node.body || (node.body->lexical_decls.empty() && node.body->functions.empty()));
+    bool reused = false;
 
     struct EnvRecycleGuard {
         JsInterpreter& interp;
         EnvPtr env;
         ~EnvRecycleGuard() { interp.release_env(env); }
-    } env_guard{*this, acquire_env(closure ? closure : m_global_env, /*is_var_scope=*/true,
-                                   node.is_strict, sync_env_capacity(node))};
+    } env_guard{*this,
+                simple_sync
+                    ? acquire_function_frame(static_cast<const void*>(&node), closure ? closure : m_global_env,
+                                             /*is_var_scope=*/true, node.is_strict, sync_env_capacity(node), reused)
+                    : acquire_env(closure ? closure : m_global_env, /*is_var_scope=*/true,
+                                  node.is_strict, sync_env_capacity(node))};
     const EnvPtr& env = env_guard.env;
+
+    // One binder for every slot of the frame, in the call's own order. Only a
+    // simple-sync call can have taken a kept frame (`reused`), so the
+    // non-simple path writes through the binder's plain `define_fresh` and
+    // never finishes it.
+    FrameBinder binder(env, &node, reused);
 
     if (!node.is_arrow) {
         if (node.is_strict || this_val.is_object_like()) {
-            env->define_fresh("this", this_val);
+            binder.put("this", this_val);
         } else if (this_val.is_nullish()) {
-            env->define_fresh("this", m_global_object);
+            binder.put("this", m_global_object);
         }
         if ((!node.is_strict && !this_val.is_object_like() && !this_val.is_nullish()) ||
             node.uses_arguments || node.uses_new_target || node.uses_super) {
             EnvScope special_scope(env);
-            bind_non_arrow_special_slots(node, env, callee, this_val, /*is_construct=*/false, args, nullptr);
+            bind_non_arrow_special_slots(node, binder, callee, this_val, /*is_construct=*/false, args, nullptr);
         }
     }
 
     const auto* callee_fd = callee.function_data();
     EnvPtr exec_env;
     if (simple_sync) {
-        bind_simple_sync_params(node, env, args);
+        bind_simple_sync_params(node, binder, args);
+        binder.finish();
         exec_env = std::move(env_guard.env);
     } else {
         // Non-simple calls can evaluate parameter default expressions (which
@@ -1725,36 +1767,49 @@ JsValue JsInterpreter::invoke_sync_function(const FunctionNode& node, const EnvP
         throw_class_constructor_without_new(node.name);
     }
 
+    const bool simple_sync = node.simple_params && !node.has_parameter_expressions &&
+                             (!node.body || (node.body->lexical_decls.empty() && node.body->functions.empty()));
+    bool reused = false;
+
     struct EnvRecycleGuard {
         JsInterpreter& interp;
         EnvPtr env;
         ~EnvRecycleGuard() { interp.release_env(env); }
-    } env_guard{*this, acquire_env(closure ? closure : m_global_env, /*is_var_scope=*/true,
-                                   node.is_strict, sync_env_capacity(node))};
+    } env_guard{*this,
+                simple_sync
+                    ? acquire_function_frame(static_cast<const void*>(&node), closure ? closure : m_global_env,
+                                             /*is_var_scope=*/true, node.is_strict, sync_env_capacity(node), reused)
+                    : acquire_env(closure ? closure : m_global_env, /*is_var_scope=*/true,
+                                  node.is_strict, sync_env_capacity(node))};
     const EnvPtr& env = env_guard.env;
+
+    // One binder for every slot of the frame, in the call's own order. Only a
+    // simple-sync call can have taken a kept frame (`reused`), so the
+    // non-simple path writes through the binder's plain `define_fresh` and
+    // never finishes it.
+    FrameBinder binder(env, &node, reused);
 
     if (!node.is_arrow) {
         if (node.is_strict || this_val.is_object_like()) {
-            env->define_fresh("this", this_val);
+            binder.put("this", this_val);
         } else if (this_val.is_nullish()) {
-            env->define_fresh("this", m_global_object);
+            binder.put("this", m_global_object);
         }
         if ((!node.is_strict && !this_val.is_object_like() && !this_val.is_nullish()) ||
             node.uses_arguments || node.is_class_constructor || node.uses_new_target ||
             node.is_derived_constructor || node.uses_super) {
             EnvScope special_scope(env);
-            bind_non_arrow_special_slots(node, env, callee, this_val, is_construct, args, new_target);
+            bind_non_arrow_special_slots(node, binder, callee, this_val, is_construct, args, new_target);
         }
     }
 
     EnvScope env_scope(env);
 
-    const bool simple_sync = node.simple_params && !node.has_parameter_expressions &&
-                             (!node.body || (node.body->lexical_decls.empty() && node.body->functions.empty()));
     if (!simple_sync) {
         return invoke_sync_function_slow(node, env, callee, this_val, is_construct, args);
     }
-    bind_simple_sync_params(node, env, args);
+    bind_simple_sync_params(node, binder, args);
+    binder.finish();
     if (node.is_class_constructor && !node.is_derived_constructor) {
         initialize_fields(callee, this_val);
     }
@@ -3088,6 +3143,10 @@ JsValue JsInterpreter::eval_super_call(const SuperCallExpr* expr, const EnvPtr& 
             // Array constructor made holes and this is where they are handed on.
             to->array_holes = from->array_holes ? std::make_unique<JsObject::Holes>(*from->array_holes)
                                                 : nullptr;
+            if (to->array_holes) {
+                to->array_elements.account_aux_growth(sizeof(JsObject::Holes));
+                to->account_array_hole_growth(0);
+            }
             to->klass = from->klass;
             to->internal = from->internal;
             to->exotic = from->exotic;
@@ -6131,10 +6190,15 @@ void JsInterpreter::eval_into(const Expr* expr, const EnvPtr& env, JsValue& out)
 #if !defined(LITEBIRD_HAVE_STACK_PROBE)
     CallDepthGuard depth_guard(*this);
 #endif
-    for (;;) {
+    // The probe runs once per call of this walker, not once per loop pass: the
+    // `continue` arms (Conditional, Sequence) reuse this very frame, and
+    // everything they evaluate goes through a nested `evaluate` that is
+    // checked at its own entry (row 110: the re-check ran 3M times in the
+    // `call` benchmark for 11M expressions).
 #if defined(LITEBIRD_HAVE_STACK_PROBE)
-        js_check_stack();
+    js_check_stack();
 #endif
+    for (;;) {
         switch (expr->kind) {
             case NodeKind::Literal: {
                 const JsValue& lv = static_cast<const LiteralExpr*>(expr)->value;

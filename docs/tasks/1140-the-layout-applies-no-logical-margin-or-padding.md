@@ -34,7 +34,18 @@ with none, which was nearer the browser by accident: 4 lines of the page
 takes the indent off its lists with `padding-inline-start: 0` keeps the
 indent until this row is closed.**
 
-**Still open:** the logical margins and paddings (`margin-block`,
-`margin-inline`, `padding-block`, `padding-inline` and their `-start`
-and `-end` longhands) are laid out as their physical twins are, by the
-writing mode and direction of the box.
+**Done in Phase 1150** (`docs/phases/1150-the-layout-applies-no-logical-margin-or-padding.md`,
+`docs/findings/1150-a-logical-margin-or-padding-was-computed-and-never-moved.md`):
+the logical margins and paddings (`margin-block`, `margin-inline`,
+`padding-block`, `padding-inline` and their `-start` and `-end`
+longhands) write the physical side they name in the writing mode and
+direction of the box, in cascade order with the physical spellings, so
+the later declaration wins the side and an author `margin-block: 0`
+beats the sheet's own margin. Every value the table above asks for
+answers as Chromium 158 does, on `lg` and on `ls`, and a page that
+takes the indent off its lists with `padding-inline-start: 0` has no
+indent. Four of the 27 lines of the control page wait on their own
+rows: three on task 873's "Layout has a user-agent sheet of its own"
+(the layout sheet gives `blockquote` no margin for `margin-inline: 0`
+to beat) and one on where an inline span's rect is measured. Both are
+written up in the phase.

@@ -48,16 +48,31 @@ windowless document (`is_windowless()`) so `drawImage`, `OffscreenCanvas`,
 `createImageBitmap`, and `LayoutTree` never treat a windowless `<img>` as
 loaded (`pld`: `main 41` -> `23`, `mended 18, LOST 0`).
 
-**Still open:** `complete`, which is never `true` here in a page that a
-script runs (`pld`: 16 lines; setting `src` synchronously leaves
-`complete === false` on that turn, as `tests/canvas/1108-lander-pla.js`
-`ATONCE` checks, and transitions to `true` asynchronously once loaded).
+**Done in Phase 1170** ([phase](../phases/1170-inserting-a-document-fragment-adopts-its-children.md),
+[finding](../findings/1170-inserting-a-fragment-adopted-the-fragment-and-replacement-skipped-adoption.md),
+suite `tests/suites/1170-inserting-a-document-fragment-adopts-its-children.cpp`):
+found by the landing session on the page that tried #1118 (`tp`, note
+7712811321 in #1118; wrong on `main` before it and with it alike),
+`host.appendChild(template.content)` no longer adopts the
+`DocumentFragment` itself (`template.content.ownerDocument` stays the
+inert template document across all 17 DOM insertion and replacement
+entry points, whether empty or non-empty, so what is put into that
+template afterwards stays inert), while moved children and cross-document
+nodes run `adopt_node` across `insert_node`, `nodes_from_arguments`,
+`replaceChild`, `replaceWith`, and `replaceChildren` (`tp`: `main 19` ->
+`18`, `mended 1, LOST 0`; `fp`: `main 43` -> `0`, `mended 43, LOST 0`).
 
-Also still open, found by the landing session on the page that tried
-#1118 (`tp`, note 7712811321 in #1118; wrong on `main` before it and
-with it alike): `host.appendChild(template.content)` leaves the content
-itself belonging to the page (`template.content.ownerDocument`: the
-page here, the template document in Chromium 158). Inserting a fragment
-adopts its children and not the fragment (DOM, "insert"), so what is put
-into that template afterwards belongs to the page here and is no longer
-inert.
+**Done in Phase 1250** ([phase](../phases/1250-an-images-complete-reflects-its-async-load-state.md),
+[finding](../findings/1250-an-images-complete-was-always-false-and-never-queued-loads.md),
+suite `tests/suites/1250-an-images-complete-reflects-its-async-load-state.cpp`):
+`HTMLImageElement.prototype.complete` now tracks HTML §4.8.4.3 / §4.8.4.3.7
+asynchronous image load state across active and windowless documents (`<template>`,
+`createHTMLDocument`, `DOMParser`, `createDocument`, detached `<iframe>`s),
+attribute mutations (`src`, `srcset`, CORS-state-changing `crossorigin`),
+present empty `src=""` vs `removeAttribute("src")`, `WindowPart::available_images`,
+`delaying_load_count` / `window.onload`, parser insertion (including inline
+`data:` synchronous decode), fragment parsing (`parse_fragment`,
+`set_inner_markup`), `adopt_node`, and `clone_node` (`pld`: `main 16` -> `0`,
+`mended 16, LOST 0`; `pla` `121` -> `111`, `mended 10, LOST 0`).
+
+**Still open:** nothing — every part of this task is resolved.

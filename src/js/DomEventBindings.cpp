@@ -372,16 +372,9 @@ std::vector<JsValue> convert_ports(const JsValue& list, const std::string& who) 
 // `Object.freeze` sets on one (JsValue's account of ECMA-262 §7.3.15); the
 // array is made here rather than passed through that method, which is a
 // builtin the page can replace. Everything else about it is an ordinary
-// array: `Array.isArray` is true and its own name is `length`.
-JsValue frozen_ports(std::vector<JsValue> ports) {
-    JsValue array = JsValue::make_array(std::move(ports));
-    if (JsObject* cell = array.property_cell()) {
-        cell->frozen = true;
-        cell->sealed = true;
-        cell->extensible = false;
-    }
-    return array;
-}
+// array: `Array.isArray` is true and its own name is `length`. Defined
+// outside the anonymous namespace since #1178: a worker's dispatched event
+// takes the same array (`Worker.cpp`).
 
 // `MessageEventSource?` is a window or a `MessagePort`, and Chromium 158 says
 // so in two sentences that are not interchangeable (measured, finding 1076):
@@ -1218,6 +1211,16 @@ JsValue compile_handler(Realm& realm, const std::string& type, const std::string
 }
 
 } // namespace
+
+JsValue frozen_ports(std::vector<JsValue> ports) {
+    JsValue array = JsValue::make_array(std::move(ports));
+    if (JsObject* cell = array.property_cell()) {
+        cell->frozen = true;
+        cell->sealed = true;
+        cell->extensible = false;
+    }
+    return array;
+}
 
 JsValue get_event_handler(Realm& realm, const JsValue& target, const std::string& type) {
     ListenerStore* store = listeners_of(realm, target, false);

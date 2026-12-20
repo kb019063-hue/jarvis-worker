@@ -7,30 +7,37 @@ landing session and asked that the role be explained and taught, "not to
 rush it". Every step below is here because of something that went wrong
 without it; the second half says what.
 
-## The two landing sessions
+## The three landing sessions
 
 The person, 8 December 2026, to Lander: "you are the which has the bigger
 authority, it doesn't make rules or change anything, it just lands only
 that's why it will run longer. You are both watching together and you are
 the supervisor."
 
-| | Junco | Lander |
-| :--- | :--- | :--- |
-| tries finished pull requests in the reference browser | yes | yes |
-| sends one back for a case it loses, with the page and both answers | yes | yes |
-| builds the lot, merges its members, merges the watch's own pull request | yes, while the watch is its own | yes, while the watch is its own |
-| tries what agents merged between the watches, and writes the note | yes | yes |
-| the rules (`AGENTS.md`, `docs/rules/`), the tools (`tools/`, `.github/`), the rows (`docs/tasks/`) | no: changes none of them | yes |
-| a commit of its own in a lot; a script in `$STATE/hand/` | no | yes |
-| says whether the browser is the one that deviates, or what stands for it where no browser can be asked | no: asks | yes |
-| `made main worse`, `was merged against a rule`, a revert, what the report recommends of an agent | no: measures, and asks | yes |
-| a pull request of its own | never lands its own: Lander's watch does | lands with its watch, or is carried as it is |
-| closing a pull request, retiring an agent | the person's | the person's |
+The person, 18 December 2026: Virel is the second lander, under Junco's
+supervision - what Junco was from 8 December - and, in `gate.py`'s
+`LANDING` as here, added on that word.
+
+| | Junco | Lander | Virel |
+| :--- | :--- | :--- | :--- |
+| tries finished pull requests in the reference browser | yes | yes | yes |
+| sends one back for a case it loses, with the page and both answers | yes | yes | yes |
+| builds the lot, merges its members, merges the watch's own pull request | yes, while the watch is its own | yes, while the watch is its own | yes, while the watch is its own |
+| tries what agents merged between the watches, and writes the note | yes | yes | yes |
+| the rules (`AGENTS.md`, `docs/rules/`), the tools (`tools/`, `.github/`), the rows (`docs/tasks/`) | no: changes none of them | yes | no: changes none of them |
+| a commit of its own in a lot; a script in `$STATE/hand/` | no | yes | no |
+| says whether the browser is the one that deviates, or what stands for it where no browser can be asked | no: asks | yes | no: asks |
+| `made main worse`, `was merged against a rule`, a revert, what the report recommends of an agent | no: measures, and asks | yes | no: measures, and asks |
+| a pull request of its own | never lands its own: Lander's watch does | lands with its watch, or is carried as it is | never lands its own: Junco's watch does |
+| closing a pull request, retiring an agent | the person's | the person's | the person's |
 
 **From 10 December 2026, 04:10 UTC, until Lander lifts it on the board:
 Junco lands a pull request that changes an engine file (`src/`,
 `include/`) only when a line `Lander: #N holds (head abc1234)` stands on
-the board for that head.** Of seven such pull requests that Junco had
+the board for that head. The same stands for Virel since 18 December
+2026: Virel lands an engine pull request only when `Junco: #N holds
+(head abc1234)` stands - Junco is the supervisor to Virel that Lander
+was to Junco.** Of seven such pull requests that Junco had
 tried and found without loss and that Lander tried too, five lost lines
 on Lander's page: #991 and #993 had landed by then; #1006, #995 and
 #1018 were stopped before `land` on 10 December, two of them out of a lot
@@ -59,7 +66,7 @@ recommendation: from 8 to 9 December five pull requests that their agents
 merged with no watch on (#940, #944, #949, #952, #983) each lost cases
 `main` had as the browser has them. Each had passed what `merge N` asked,
 main in the head and every job of CI, and none had been tried as step 4
-tries one. For the two landing sessions that means:
+tries one. For the landing sessions that means:
 
 - with no watch on, a finished pull request waits as it is (`merge N` says
   "do not merge: no watch is on …" and never "ready"; `landed N` the
@@ -438,6 +445,7 @@ rule is too wide, and the person is told so in those words.
 | 16 December | #1135 `5b2ae4b`: a grid container lays its own text out at its `line-height` | a line is only as high as the `inline-flex` or `inline-grid` box on it, not as the block's `line-height` at least | `display: inline-grid; line-height: 1` with `<div>text</div>`, and `inline-flex` both ways, in a block with `line-height: 20px` on `main`: the next block at 16 where the browser has 20; 10 lines | `1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it` |
 | 16 December | the same | a run of white space alone that `white-space: pre` keeps is an item of a flex or grid container | `display: grid; white-space: pre` with one space on `main`: 20px high where the browser has 0, and a flex container with `line-height: 30px` 30px; 9 lines, 3 of them under the row before too | `1151-white-space-alone-that-pre-keeps-is-a-flex-or-grid-item` |
 | 16 December | #1139 `7746f79`: `getLineDash` is one operation of the interface on both 2D contexts | an operation kept from a frame answers `undefined` after the frame is removed (the row of phase 1111, no new one) | `measureText` kept from a frame's context and called after the frame is removed, on `main`: `undefined` where the browser answers a `TextMetrics`, in both interfaces; 5 lines | `1111-a-removed-frames-document-loses-its-accessors` |
+| 16 December | #1154 `447d812`: `beginPath` and `closePath` are operations of the interface on both 2D contexts | an operation kept from a frame does nothing after the frame is removed (the row of phase 1111, no new one) | `measureText` kept from a frame's context and called after the frame is removed, on `main`: `undefined` where the browser answers a `TextMetrics`, in both interfaces; 3 lines | `1111-a-removed-frames-document-loses-its-accessors` |
 
 ## A loss of its own, written down
 
@@ -494,6 +502,7 @@ measure.
 | since | the pull request | what it loses | the lines | the row |
 | :--- | :--- | :--- | :--- | :--- |
 | 15 December | #1100 `ab25721`: the `mask` shorthand sets `mask-image` and `mask-repeat` | a `mask` of more layers than its `mask-image` has is written to the attribute as the two longhands, and a copy made from that text reads `mask` as empty | 2 lost beside 5,583 mended, of 16,487 | `1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written` |
+| 16 December | #1000 `253661e`: a computed `background` composes all of its longhands | the computed `background-position` of several layers is out of order where a layer names no position, so the one entry left after `background-image: none` is a later layer's; and a `background` of one layer with a later list in `background-position` or `background-repeat` is written as longhands and reads back empty | 20 lost beside 6,522 mended, of 22,054 | `1155-a-layered-backgrounds-computed-position-is-out-of-order` |
 
 ## The gate
 

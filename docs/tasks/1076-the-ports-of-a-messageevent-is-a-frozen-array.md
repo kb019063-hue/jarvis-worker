@@ -44,15 +44,6 @@ frame is gone, in both doors and in `UIEvent`'s `view`. `frw` loses nothing and
 
 **Still open after this phase:**
 
-- The message event a **worker** dispatches makes its own plain array at
-  `src/js/Worker.cpp:2689`; the freeze helper is in `DomEventBindings.cpp`'s
-  anonymous namespace and would have to be exported for it. A second file, a
-  second claim.
-- `require_args`'s sentence for a method's missing argument is still the
-  engine's; the constructors no longer use it, the methods do (#1061's task
-  document has the measurement and why it moves every suite that quotes one).
-- `Illegal invocation` here names the interface it wanted; Chromium says only the
-  two words. One function, and every DOM interface's brand check quotes it.
 - Four lines of `mport` are a case where the standard leads and the browser does
   not: an array with its own `Symbol.iterator` given as `ports`. This engine
   follows the iterator; Blink reads the array's elements.
@@ -61,16 +52,44 @@ frame is gone, in both doors and in `UIEvent`'s `view`. `frw` loses nothing and
 - `initKeyboardEvent`, `layerX`/`layerY`, `EventTarget.prototype.when`, and the
   canvas half of row 96: open as Phase 1050 left them.
 
+Three items of this list are taken up by
+[Phase 1178](../phases/1178-a-missing-argument-names-its-operation-and-its-interface.md)
+([finding 1178](../findings/1178-the-sentence-named-neither-the-operation-nor-its-interface.md)):
+the message event a worker dispatches now carries the exported frozen
+array (`Worker.cpp`), `require_args` writes the browser's sentence (a
+method's `Failed to execute 'x' on 'X'`, a constructor's `Failed to
+construct 'x'`), and `Illegal invocation` is the two words.
+
 ## Files
 
 `src/js/DomEventBindings.cpp`, `src/js/DomWindowBindings.cpp`,
 `include/litebird/js/DomBindings.hpp`,
-`tests/suites/1076-a-messageevents-ports-is-a-frozen-array.cpp`.
+`tests/suites/1076-a-messageevents-ports-is-a-frozen-array.cpp`. Phase
+1178 added `src/js/DomBindings.cpp`, `src/js/Worker.cpp`,
+`src/js/DomNodeBindings.cpp`, `src/js/DomFormBindings.cpp`,
+`src/js/DomHtmlBindings.cpp`, `src/js/DomStyleBindings.cpp`,
+`src/js/DomObserverBindings.cpp`, and
+`tests/suites/1178-a-missing-argument-names-its-operation-and-its-interface.cpp`.
 
 ## Described in
 
 [Phase 1076](../phases/1076-the-ports-of-a-messageevent-is-a-frozen-array.md),
-[finding 1076](../findings/1076-the-list-a-page-could-write-to.md).
+[finding 1076](../findings/1076-the-list-a-page-could-write-to.md),
+[Phase 1178](../phases/1178-a-missing-argument-names-its-operation-and-its-interface.md),
+[finding 1178](../findings/1178-the-sentence-named-neither-the-operation-nor-its-interface.md).
 HTML §10.2.8 (`MessageEvent`, `MessageEventInit`, `MessageEventSource`), Web IDL
 §3.2.16–17 (dictionary member conversion, `FrozenArray`, `[SameObject]`), and
 ECMA-262 §7.3.15 (`SetIntegrityLevel`).
+
+## Checked on `main` at `e310ba6` (Phase 1187)
+
+`Object.isFrozen(new MessageEvent("m", { ports: [] }).ports)` is `true`, and
+the four doors make one frozen array each, as the mends above say.
+[Phase 1187](../phases/1187-the-rows-that-were-already-done.md),
+[finding 1187](../findings/1187-the-board-offered-finished-work.md).
+
+**Still open:** the row's strike. `AGENTS.md` weighed 79,567 bytes against the 80,000 it may weigh when this phase measured it, and a strike adds 156, so the rows this phase verified were struck until the budget ran out, and this one waits for room (`python3 tools/ci/check_docs.py`).
+
+## Verified, not struck (Phase 1201)
+
+`make verify-done-rows` asks this row's question of the engine — `true` — and that is Node v22.22.3's answer, so the defect is gone. The row cannot be struck: it is 627 bytes, a strike costs 112 more, and a row whose text is in a file may weigh 700 (`python3 tools/ci/check_docs.py`). Shortening it is the landing session's ([phase](../phases/1201-rows-done.md), [finding](../findings/1201-rows-done.md)).

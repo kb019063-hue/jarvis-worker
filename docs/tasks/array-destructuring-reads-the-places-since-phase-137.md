@@ -13,3 +13,8 @@
 ## Note
 
 Done: 13 checks, 9 of them failing on `main` at `e1414f6`; 308/308 unit suites, and no corpus moved — js-conformance 1143/1158, DOM 678/678, trees 1973/1973, URL 1188/1188, WPT 9567/9824
+
+## Struck in Phase 1225
+
+`make verify-done-rows` asks this row's question of the engine — `1,P` (a hole reads `Array.prototype[1]`) — and that is
+Node v22.22.3's answer. Phase 1201 verified it and left the row standing for room; Phase 1225 had the room. The row of `AGENTS.md` is struck through ([phase](../phases/1225-rows-done-again.md), [finding](../findings/1225-rows-done-again.md)).

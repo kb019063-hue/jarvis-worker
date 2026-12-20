@@ -2226,6 +2226,14 @@ void setup_image(Iface& I) {
             if (value.is_nullish()) el.remove_attribute("crossorigin");
             else el.set_attribute("crossorigin", to_str(value));
         });
+    // `width` and `height` reflect the attributes; when an attribute is absent
+    // they answer the laid-out **content box**, not the border box and not the
+    // picture's pixels. Chromium 158 on a 40 by 20 picture with
+    // `padding: 10%` in a 200px block paints an 80 by 60 box and answers
+    // `img.width` 40; `width:60px;height:10px` answers 60 and 10; and
+    // `width:60px` on the same picture, with no height to give it one, answers
+    // 60 and **0** — not the 20 the pixels are high, which is why the fallback
+    // is the box and not the intrinsic size.
     for (const char* name : {"width", "height"}) {
         const std::string attribute = name;
         M.accessor(name,
@@ -2233,20 +2241,48 @@ void setup_image(Iface& I) {
                 unsigned long value = 0;
                 const std::string* text = el.attribute(attribute);
                 if (text && parse_html_non_negative_integer(*text, value)) return num(static_cast<double>(value));
-                const Rect box = el.bounding_box();
-                return num(std::round(attribute == "width" ? box.width : box.height));
+                const std::shared_ptr<ImageData> image = load_image_for_element(el);
+                // The used **content box** (CSSOM "resolved values"), with one
+                // exception the browser makes: a picture laid out at its own
+                // intrinsic size answers that size instead. The two are the
+                // same number whenever no edge is in play, which is why `main`
+                // could answer the border box for years and only this phase's
+                // `padding` work showed the difference. Chromium 158 on a 40
+                // by 20 picture:
+                //
+                //   padding:5px border:2px (either box-sizing)   40 20
+                //   no declaration at all                        40 20
+                //   width:60px;height:10px                       60 10
+                //   width:60px  (no height: 30 high, no width)    60 30
+                //   padding:10%  (80 by 60 box)                  40 20
+                const EdgeSizes border = el.layout_border();
+                const EdgeSizes padding = el.layout_padding();
+                const bool edges = attribute == "width"
+                    ? border.left + border.right + padding.left + padding.right > 0.0f
+                    : border.top + border.bottom + padding.top + padding.bottom > 0.0f;
+                if (image && el.image_intrinsic_size_written() && !edges) {
+                    return num(static_cast<double>(attribute == "width" ? image->width : image->height));
+                }
+                const float outer = attribute == "width" ? el.bounding_box().width : el.bounding_box().height;
+                const float edge_sum = attribute == "width"
+                    ? border.left + border.right + padding.left + padding.right
+                    : border.top + border.bottom + padding.top + padding.bottom;
+                return num(std::round(std::max(0.0f, outer - edge_sum)));
             },
             [attribute](Realm&, Element& el, const JsValue& value) {
                 el.set_attribute(attribute, std::to_string(to_ulong(value)));
             });
     }
-    M.getter("naturalWidth", [](Realm&, Element&) { return num(0); });
-    M.getter("naturalHeight", [](Realm&, Element&) { return num(0); });
+    M.getter("naturalWidth", [](Realm&, Element& el) {
+        const std::shared_ptr<ImageData> image = load_image_for_element(el);
+        return num(image ? static_cast<double>(image->width) : 0.0);
+    });
+    M.getter("naturalHeight", [](Realm&, Element& el) {
+        const std::shared_ptr<ImageData> image = load_image_for_element(el);
+        return num(image ? static_cast<double>(image->height) : 0.0);
+    });
     M.getter("complete", [](Realm&, Element& el) {
-        // Nothing is ever fetched: an image without a source is complete,
-        // one with a source never arrives.
-        const std::string* src = el.attribute("src");
-        return boolean(!src || src->empty());
+        return boolean(image_element_complete(el));
     });
     M.getter("currentSrc", [](Realm&, Element&) { return str(""); });
     M.getter("x", [](Realm&, Element& el) { return num(std::round(el.bounding_box().x)); });
@@ -3387,10 +3423,10 @@ void install_canvas_save_restore(Realm& r, JsValue object,
 // to_hex() would turn a translucent colour opaque). Explicit author-defined
 // own properties are shadows, not engine mirrors, and must survive restore.
 struct OffscreenPaintMirrors : JsExotic {
-    static constexpr std::array<const char*, 2> names = {
-        "fillStyle", "strokeStyle"};
-    std::array<bool, 2> author_defined{};
-    std::vector<std::array<JsValue, 2>> saved;
+    static constexpr std::array<const char*, 4> names = {
+        "fillStyle", "strokeStyle", "lineWidth", "globalCompositeOperation"};
+    std::array<bool, 4> author_defined{};
+    std::vector<std::array<JsValue, 4>> saved;
 
     Definition defining(JsObject*, const std::string& name, const PropertyDefinition&) override {
         for (size_t i = 0; i < names.size(); ++i)
@@ -3424,7 +3460,54 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
             mirrors->saved.resize(depth); // a resize/reset may have cleared it
             context->save();
             if (context->dbg_stack() == depth) return undefined(); // stack cap
-            std::array<JsValue, 2> frame = {context->fill_paint, context->stroke_paint};
+            std::array<JsValue, 4> frame = {context->fill_paint, context->stroke_paint};
+            const auto& properties = self.property_cell()->properties;
+            // The renderer's legacy setters accept invalid values. Do not
+            // synchronize from those corrupted fields: the intervening mirror
+            // can coincidentally be the browser's correct answer. Only save a
+            // value when its ordinary mirror is valid and is not an author
+            // shadow. Object paints retain their established identity path.
+            for (size_t i = 0; i < frame.size(); ++i) {
+                if (!frame[i].is_undefined()) continue;
+                auto own = properties.find(mirrors->names[i]);
+                if (own == properties.end() || mirrors->author_defined[i] ||
+                    own->flags != PropertyMap::Default) continue;
+                if (i < 2) {
+                    if (own->second.type == JsType::String) {
+                        const auto text = own->second.to_string();
+                        const Color colour = i == 0 ? context->fill_style : context->stroke_style;
+                        // The overwhelmingly common canonical opaque form is
+                        // already the correct answer. Avoid reparsing it on
+                        // every save in a drawing loop, but only when it still
+                        // agrees with the native field.
+                        static constexpr char hex[] = "0123456789abcdef";
+                        if (text.size() == 7 && colour.a == 255 && text[0] == '#' &&
+                            text[1] == hex[colour.r >> 4] && text[2] == hex[colour.r & 15] &&
+                            text[3] == hex[colour.g >> 4] && text[4] == hex[colour.g & 15] &&
+                            text[5] == hex[colour.b >> 4] && text[6] == hex[colour.b & 15]) {
+                            frame[i] = own->second;
+                        } else {
+                            CssColor parsed;
+                            if (CssColor::parse(text, parsed) && parsed.legacy_srgb && !parsed.is_currentcolor)
+                                frame[i] = HtmlPaintMirrors::colour(colour);
+                        }
+                    }
+                } else if (i == 2 && own->second.type == JsType::Number) {
+                    double width = own->second.to_number();
+                    if (std::isfinite(width) && width > 0 && std::isfinite(context->line_width) && context->line_width > 0)
+                        frame[i] = num(context->line_width);
+                } else if (i == 3 && own->second.type == JsType::String) {
+                    static const std::array<const char*, 26> operations = {
+                        "source-over", "source-in", "source-out", "source-atop",
+                        "destination-over", "destination-in", "destination-out", "destination-atop",
+                        "lighter", "copy", "xor", "multiply", "screen", "overlay", "darken", "lighten",
+                        "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion",
+                        "hue", "saturation", "color", "luminosity"};
+                    const auto& op = context->global_composite_operation;
+                    if (std::find(operations.begin(), operations.end(), op) != operations.end())
+                        frame[i] = str(op);
+                }
+            }
             mirrors->saved.push_back(std::move(frame));
             return undefined();
         }));
@@ -3442,9 +3525,6 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
             context->restore();
             auto& properties = self.property_cell()->properties;
             for (size_t i = 0; i < frame.size(); ++i) {
-                // Only restored object paints belong to this repair. Colour,
-                // width and composite mirrors have older setter/readback gaps;
-                // rewriting them loses answers main gets right by coincidence.
                 if (frame[i].is_undefined()) continue;
                 const char* name = OffscreenPaintMirrors::names[i];
                 auto own = properties.find(name);
@@ -4682,6 +4762,16 @@ JsValue canvas_measure_text(Realm& realm, Args args, const char* owner_slot,
 // brand without broadening drawImage's separate source dispatch.
 JsValue canvas_create_pattern(Realm&, Args, const char*, const char*);
 
+// These weak entries observe document disposal without keeping a canvas,
+// document, context or interpreter alive. Adoption is resolved at disposal:
+// moving a canvas out before its old document ends preserves it, while moving
+// it after disposal does not revive the lost drawing state.
+struct CanvasCoordinateLifetime : JsExotic {
+    std::weak_ptr<Element> canvas;
+    bool lost{false};
+};
+thread_local std::vector<std::weak_ptr<CanvasCoordinateLifetime>> canvas_coordinate_lifetimes;
+
 // The owner is a traced JS edge, not a native lambda capture or the renderer's
 // weak direction-inheritance owner. It keeps a detached canvas's wrapper alive
 // while its context is reachable, and lets the collector reclaim the cycle.
@@ -4697,6 +4787,68 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
+    for (const char* name : {"moveTo", "lineTo", "rect", "bezierCurveTo"}) {
+        const bool move = std::string_view(name) == "moveTo";
+        const bool rect = std::string_view(name) == "rect";
+        const bool bezier = std::string_view(name) == "bezierCurveTo";
+        const int count = bezier ? 6 : rect ? 4 : 2;
+        // Numeric CanvasPath operations need no native Realm. In particular a
+        // saved function remains callable after its originating frame ends;
+        // receiver validation/conversion and OffscreenCanvas drawing still run.
+        // Retain no interpreter pointer and use the usual method descriptors.
+        JsValue operation = js_make_method(name, count,
+            [owner_slot, interface_name, name, move, rect, bezier, count, offscreen](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            // This JS edge is traced with the function, including after realm
+            // shutdown. Never capture a raw interpreter or an entire context.
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            if (args.size() < static_cast<size_t>(count))
+                js_throw_type_error(std::string("Failed to execute '") + name + "' on '" + interface_name +
+                                    "': " + std::to_string(count) + " arguments required, but only " + std::to_string(args.size()) +
+                                    " present.", error_prototype);
+            // CanvasPath uses unrestricted doubles: convert every argument in
+            // order, then let the existing native operation ignore non-finites.
+            // Only engine-created conversion errors use this operation's realm;
+            // authored exceptions keep their original object and prototype.
+            double values[6] = {};
+            for (int i = 0; i < count; ++i) values[i] = js_to_number(args[i], error_prototype);
+            // HTML drawing state is lost when its document is discarded, not
+            // when this function's realm ends. Check after conversion: authored
+            // valueOf may remove/navigate the receiver's frame. Offscreen state
+            // is independent of any Window/document lifetime.
+            if (!offscreen) {
+                const JsValue* value = slot(receiver, "canvasCoordinateLifetime");
+                auto state = value && value->property_cell() ?
+                    std::dynamic_pointer_cast<CanvasCoordinateLifetime>(value->property_cell()->exotic) : nullptr;
+                if (state && state->lost) return undefined();
+            }
+            if (bezier) context->bezier_curve_to(static_cast<float>(values[0]), static_cast<float>(values[1]),
+                                               static_cast<float>(values[2]), static_cast<float>(values[3]),
+                                               static_cast<float>(values[4]), static_cast<float>(values[5]));
+            else if (rect) context->rect(static_cast<float>(values[0]), static_cast<float>(values[1]),
+                                    static_cast<float>(values[2]), static_cast<float>(values[3]));
+            else if (move) context->move_to(static_cast<float>(values[0]), static_cast<float>(values[1]));
+            else context->line_to(static_cast<float>(values[0]), static_cast<float>(values[1]));
+            return undefined();
+        });
+        operation.set_payload_captured({JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)])});
+        define_method_value(I.proto, name, std::move(operation));
+    }
+    for (const char* name : {"beginPath", "closePath"}) {
+        const bool begin = std::string_view(name) == "beginPath";
+        I.method(name, 0, [owner_slot, interface_name, begin](Realm&, Args) {
+            const JsValue receiver = JsValue::current_this();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
+            if (begin) context->begin_path();
+            else context->close_path();
+            return undefined();
+        });
+    }
     I.method("getLineDash", 0, [owner_slot, interface_name](Realm&, Args) {
         const JsValue receiver = JsValue::current_this();
         auto context = receiver.canvas_context();
@@ -4731,6 +4883,18 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     js_set_prototype(context.property_cell(), realm.proto(offscreen ?
         "OffscreenCanvasRenderingContext2D" : "CanvasRenderingContext2D"));
     set_slot(context, offscreen ? "offscreen2dCanvas" : "html2dCanvas", canvas);
+    if (!offscreen) {
+        auto state = std::make_shared<CanvasCoordinateLifetime>();
+        auto element = element_of(canvas);
+        state->canvas = element;
+        if (auto document = element ? element->owner_document() : nullptr)
+            state->lost = document->has_window() && !browsing_realm_of(*document);
+        JsValue value = JsValue::make_object();
+        value.object_val->exotic = state;
+        set_slot(context, "canvasCoordinateLifetime", value);
+        std::erase_if(canvas_coordinate_lifetimes, [](const auto& entry) { return entry.expired(); });
+        canvas_coordinate_lifetimes.push_back(state);
+    }
     set_slot(context, "canvasGradientPrototype", realm.ctor("CanvasGradient").get_property("prototype"));
     set_slot(context, "textMetricsPrototype", realm.ctor("TextMetrics").get_property("prototype"));
     JsIntrinsics& intrinsics = realm.intrinsics ? *realm.intrinsics : JsIntrinsics::get();
@@ -4738,7 +4902,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo"})
         context.property_cell()->properties.erase(name);
 }
 
@@ -4835,8 +4999,8 @@ void setup_media(Iface& I) {
         media_sync_source(r, el);
         return str(media_slot_string(wrap(r, el), "mediaCurrentSrc"));
     });
-    M.getter("paused", [](Realm& r, Element& el) {
-        return boolean(media_slot_bool(wrap(r, el), "mediaPaused", true));
+    M.getter("paused", [](Realm&, Element& el) {
+        return boolean(el.is_media_paused());
     });
     M.getter("ended", [](Realm& r, Element& el) {
         return boolean(media_slot_bool(wrap(r, el), "mediaEnded", false));
@@ -4893,9 +5057,9 @@ void setup_media(Iface& I) {
     // `muted` is the live state and does not touch the `muted` content
     // attribute (`defaultMuted` reflects that, per HTML §4.8.11.3).
     M.accessor("muted",
-        [](Realm& r, Element& el) { return boolean(media_slot_bool(wrap(r, el), "mediaMuted", false)); },
-        [](Realm& r, Element& el, const JsValue& value) {
-            media_slot_set_bool(wrap(r, el), "mediaMuted", to_bool(value));
+        [](Realm&, Element& el) { return boolean(el.is_media_muted()); },
+        [](Realm&, Element& el, const JsValue& value) {
+            el.set_media_muted(to_bool(value));
         });
     M.accessor("playbackRate",
         [](Realm& r, Element& el) { return num(media_slot_number(wrap(r, el), "mediaPlaybackRate", 1.0)); },
@@ -4903,13 +5067,13 @@ void setup_media(Iface& I) {
             const double asked = media_finite_double(r, value, "playbackRate");
             media_slot_set_number(wrap(r, el), "mediaPlaybackRate", asked);
         });
-    M.method("pause", 0, [](Realm& r, Element& el, Args) {
-        media_slot_set_bool(wrap(r, el), "mediaPaused", true);
+    M.method("pause", 0, [](Realm&, Element& el, Args) {
+        el.set_media_paused(true);
         return undefined();
     });
     M.method("load", 0, [](Realm& r, Element& el, Args) {
         JsValue w = wrap(r, el);
-        media_slot_set_bool(w, "mediaPaused", true);
+        el.set_media_paused(true);
         media_slot_set_bool(w, "mediaEnded", false);
         media_slot_set_number(w, "mediaCurrentTime", 0.0);
         media_sync_source(r, el, true);
@@ -4921,7 +5085,7 @@ void setup_media(Iface& I) {
         if (!promise.is_function()) return undefined();
         JsValue w = wrap(r, el);
         if (media_slot_number(w, "mediaReadyState", 0.0) >= 1.0) {
-            media_slot_set_bool(w, "mediaPaused", false);
+            el.set_media_paused(false);
             media_slot_set_bool(w, "mediaEnded", false);
             return js_call(promise.get_property("resolve"), promise, {undefined()});
         }
@@ -4952,7 +5116,7 @@ JsValue canvas_create_pattern(Realm& r, Args args, const char* owner_slot,
     const JsValue receiver = JsValue::current_this();
     auto context = receiver.canvas_context();
     if (!context || !slot(receiver, owner_slot)) throw_illegal_invocation(interface_name);
-    require_args(args, 2, "createPattern");
+    require_args(args, 2, "CanvasRenderingContext2D.createPattern");
     const JsValue& source_value = args[0];
     auto element = element_of(source_value);
     // CanvasImageSource conversion is a native element identity check: an
@@ -5669,7 +5833,7 @@ void setup_style_element(Iface& I) {
 void setup_link_element(Iface& I) {
     setup_reflecting(I);
     Html H(I);
-    H.getter("sheet", [](Realm&, Element&) { return null(); });
+    H.getter("sheet", [](Realm& r, Element& el) { return link_style_sheet(r, el); });
     H.token_list("relList", "rel", {"alternate", "dns-prefetch", "icon", "manifest", "modulepreload", "next",
                                     "pingback", "preconnect", "prefetch", "preload", "search", "stylesheet"});
 }
@@ -5832,6 +5996,16 @@ JsValue make_time_ranges_with(Realm& realm, std::vector<std::pair<double, double
 
 void note_canvas_attribute_changed(Realm& realm, Element& canvas) {
     reset_canvas_for_attribute_change(realm, canvas);
+}
+
+void discard_canvas_document(const Document& document) {
+    std::erase_if(canvas_coordinate_lifetimes, [&](const auto& entry) {
+        auto state = entry.lock();
+        if (!state) return true;
+        if (auto canvas = state->canvas.lock(); canvas && canvas->owner_document().get() == &document)
+            state->lost = true;
+        return false;
+    });
 }
 
 } // namespace dom

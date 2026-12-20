@@ -9,6 +9,7 @@
 #include "litebird/js/JsValue.hpp"
 #include <vector>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <string>
 #include <algorithm>
@@ -162,6 +163,32 @@ struct FilterEnvironment {
     bool font_italic{false};
 };
 
+namespace detail {
+struct CanvasCompositePixelMetadata {
+    float global_alpha{1.0f};
+    uint8_t original_alpha{255};
+    uint8_t shape_coverage{255};
+    uint8_t clip_coverage{255};
+};
+using CanvasCompositePixelFunction = Color (*)(const Color&, const Color&, const float*, float, bool, bool,
+                                                const CanvasCompositePixelMetadata&);
+CanvasCompositePixelFunction composite_pixel_function_for_name(const std::string& operation);
+}
+
+/// A std::string-compatible Canvas composite-operation property that also
+/// caches the matching pixel compositor when assigned. Direct C++ writes and
+/// the JS setter therefore share the same dispatch path without string checks
+/// in a pixel loop.
+class CanvasCompositeOperation : public std::string {
+public:
+    CanvasCompositeOperation() : std::string("source-over") {}
+    CanvasCompositeOperation& operator=(std::string operation);
+    detail::CanvasCompositePixelFunction compositor() const { return m_compositor; }
+
+private:
+    detail::CanvasCompositePixelFunction m_compositor{nullptr};
+};
+
 class CanvasRenderingContext2D {
 public:
     CanvasRenderingContext2D(int width, int height);
@@ -201,7 +228,14 @@ public:
     Color fill_style{Color::black()};
     Color stroke_style{Color::black()};
     float line_width{1.0f};
-    std::string global_composite_operation{"source-over"};
+    CanvasCompositeOperation global_composite_operation{};
+    /// Assign the public operation property through the same cached-dispatch
+    /// path used by direct C++ writes.
+    void set_global_composite_operation(std::string operation);
+    /// Whether `name` is one of the compositing modes Canvas 2D's
+    /// `globalCompositeOperation` takes (§4.12.5.1.10). A name outside the set
+    /// is invalid, and the setter ignores it rather than storing it.
+    static bool is_composite_operation_name(std::string_view name);
 
     // Extended Canvas 2D state properties
     float global_alpha{1.0f};
@@ -643,7 +677,8 @@ private:
     void stroke_paths(const std::vector<SubPath>& paths);
     /// Coordinates are 64-bit: a shadow capture walks pixels beyond the
     /// bitmap, as far as the primitive's own coordinates reach.
-    void set_pixel_safe(long long x, long long y, Color c, uint8_t coverage = 255);
+    void set_pixel_safe(long long x, long long y, Color c, uint8_t coverage = 255,
+                        bool image_source = false);
 };
 
 } // namespace litebird

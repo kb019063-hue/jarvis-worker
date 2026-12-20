@@ -477,3 +477,307 @@ matching glyph IDs, compares against the same unhinted grayscale FreeType
 oracle and reports exact wins and losses as well as aggregate deltas. Check
 the font hash and FreeType version when comparing runs. Strict full-RGBA H3
 equality remains the final acceptance criterion.
+
+## Quantizing TrueType outline points before rasterization
+
+On `97d3ec46bee24d3624d11ba6f2a2226b80b8edb8`, with the same font hash,
+15 glyphs and unhinted FreeType 2.13.2 oracle as above, a temporary TrueType
+variant rounds each scaled explicit outline point in x and y to the nearest
+1/64px, ties away from zero, before forming implied midpoints and flattening.
+The comparison does not claim that the engine's implied midpoint arithmetic,
+curves, composite handling or scan conversion otherwise matches FreeType.
+Before testing the rasterizer, the script compares FreeType's own unscaled
+outline points with its scaled outline points: the same rounding predicts
+**686/686 coordinate values at each of 13 and 16px** for this font and set.
+That finite control does not establish a general FreeType rounding rule.
+
+| Size | variant | compared to | union ink | differing | delta ≥4 | max | mended | lost |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| 13 | baseline 4 | baseline 4 | 616 | 481 | 150 | 31 | 0 | 0 |
+| 13 | quantized 4 | baseline 4 | 617 | 417 | 153 | 31 | 103 | 39 |
+| 13 | baseline 64 | baseline 4 | 622 | 408 | 18 | 12 | 104 | 31 |
+| 13 | quantized 64 | baseline 64 | 620 | 319 | 21 | 12 | 152 | 63 |
+| 13 | finer curves 64 | baseline 4 | 624 | 539 | 251 | 15 | 34 | 92 |
+| 13 | quantized finer curves 64 | finer curves 64 | 625 | 488 | 249 | 15 | 66 | 15 |
+| 16 | baseline 4 | baseline 4 | 798 | 578 | 157 | 28 | 0 | 0 |
+| 16 | quantized 4 | baseline 4 | 797 | 537 | 156 | 28 | 116 | 75 |
+| 16 | baseline 64 | baseline 4 | 798 | 551 | 26 | 16 | 78 | 51 |
+| 16 | quantized 64 | baseline 64 | 799 | 441 | 23 | 16 | 188 | 78 |
+| 16 | finer curves 64 | baseline 4 | 799 | 663 | 246 | 16 | 36 | 121 |
+| 16 | quantized finer curves 64 | finer curves 64 | 798 | 606 | 265 | 16 | 71 | 14 |
+
+The numbers are individual glyph pixels, not H3 page pixels. The comparison
+column is essential: mended/lost count exact-byte changes against that row's
+named comparator. Point rounding reduces differing-byte counts in these
+controls but loses previously exact bytes in every pairing; quantized 64 still
+misses 319 and 441 bytes. No variant passes strict equality or is proposed for
+production. Nor were performance, other fonts, fractional origins, or H3
+frames measured. The point control and mask evidence identify a useful layer to
+investigate, not a proven complete explanation of the mismatch.
+
+```sh
+make -j2 all
+python3 -m pip install --target build/python-deps freetype-py
+PYTHONPATH=build/python-deps python3 tools/real_pages/holdout-01/glyph_quantization_experiment.py \
+  /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+```
+
+The script builds temporary sources and executables under `build/`, checks
+source anchors and glyph IDs, prints the FreeType version, point control, and
+strict mask wins and losses. Production source and references are unchanged;
+full-RGBA H3 equality remains unmet.
+
+## Synthetic straight and curved outlines; a sidebearing control
+
+A generated TrueType font separates five axis-aligned rectangles, five
+parallelograms and five shapes with one quadratic edge. Each uses the 15
+label codepoints from the existing matrix, but these are synthetic shapes,
+not the H3 font's glyphs. The fixtures use 1024 units/em and varied x offsets;
+all hmtx left sidebearings initially equal the glyph xMin so that loading an
+outline does not add an unrelated horizontal translation. Baseline is
+`ad47f9223765881270d841791dc9f93623071af3`, with FreeType 2.13.2.
+
+For each group the table sums exact **individual mask** byte differences
+against FreeType. Parentheses are differences of at least four levels; none
+of the numbers are page pixels. The 64-sample and quantized controls are
+experiments from #1148/#1162, not proposed renderer changes.
+
+| Size | Variant | Axis | Diagonal | Quadratic |
+|---|---|---:|---:|---:|
+| 13 | baseline | 97 (39) | 92 (39) | 97 (33) |
+| 13 | 64 samples | 90 (0) | 86 (0) | 93 (0) |
+| 13 | 64 + point quantization | 64 (0) | 72 (0) | 82 (0) |
+| 13 | 64 + finer curves | 90 (0) | 86 (0) | 106 (33) |
+| 16 | baseline | 95 (50) | 94 (46) | 103 (41) |
+| 16 | 64 samples | 78 (0) | 89 (0) | 84 (0) |
+| 16 | 64 + point quantization | 78 (0) | 89 (0) | 84 (0) |
+| 16 | 64 + finer curves | 78 (0) | 89 (0) | 123 (59) |
+
+This shows exact residuals even for axis-aligned geometry: changing quadratic
+flattening cannot by itself explain this synthetic residual. At 13px the
+quantized 64-sample variant also **loses** 17 axis, 15 diagonal and 16 curved
+bytes that its unquantized 64-sample comparator got exactly right (while
+mending 43, 29 and 27 respectively). At 16px these outline points already
+fall on the 1/64px grid, so quantization changes no mask. Neither aggregate
+improvement nor an error below four levels is accepted as equality.
+
+The fixture exposed a distinct confounder. A second font changes **only** the
+horizontal left-sidebearing of the `U` rectangle by +128 font units, leaving
+its outline and advance untouched. At 16px FreeType translates all explicit
+outline points by exactly +128/64 = **2px**; the actual engine's glyph dump is
+byte-for-byte unchanged including bearing. With the same embedded font bytes,
+HeadlessChrome 131.0.6778.0 and FreeType 2.13.2 match **180/180** isolated
+masks for *each* of the aligned and altered fonts, across the previous
+15 × 3 × 4 size/phase matrix. The `U` altered case matches at all 12
+size/phase combinations. A CDP companion span reports the custom fixture font
+and one fallback glyph for text not in the fixture; the tested matrix glyphs
+are present in the embedded font. The control is evidence of a real
+FreeType/Chromium-versus-engine difference on this synthetic hmtx input,
+not evidence that this accounts for the H3 font's mismatch. No production fix
+or broader font validity claim is made. An initial fixture with zero hmtx
+bearings inadvertently introduced the same translation; those confounded
+numbers were discarded before the table above was recorded.
+
+Reproduce the masks and the hmtx perturbation:
+
+```sh
+make -j2 all
+python3 -m pip install --target build/python-deps fonttools freetype-py Pillow
+PYTHONPATH=build/python-deps python3 tools/real_pages/holdout-01/glyph_geometry_analysis.py
+# After installing pinned Chromium 131 as in the earlier matrix recipe:
+H=tools/real_pages/holdout-01; R=build/holdout
+for font in glyph-geometry-fixture glyph-geometry-lsb; do
+  NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+    node "$H/glyph_matrix_reference.cjs" "build/$font.ttf" "build/$font.png"
+  PYTHONPATH=build/python-deps python3 "$H/glyph_matrix_compare.py" "build/$font.ttf" "build/$font.png"
+done
+```
+
+Fonttools 4.69.1 produced SHA-256 `eed6b358b33793e905155ab85f737b87b0be334bb95c38e6a9b01bbe62aa8f2b`
+for the aligned font and `d20cdadf5820e716f4877aba38bfd25c5484a2e523a10acce40e79df82a0c060`
+for the altered one. The script prints the full per-group rows and mended/lost
+counts. Strict H3 full-RGBA equality remains the final target and is unmet.
+
+## Rejected simple-glyph sidebearing candidate
+
+On baseline `e310ba642ff41031f347f11c4ff087b82ca85621` a candidate read
+signed left sidebearings from long and compact hmtx metrics, shifted simple
+glyf outlines by `(lsb - xMin) * scale`, and left empty, CFF and composite
+glyphs alone. It preserved the loader's existing behavior for incomplete
+trailing metrics. An Ahem test modifying a glyph's lsb by ±1/8 em passed for
+both long and compact metric encodings: at 16px the bearing moved ±2px with
+unchanged dimensions, coverage and advance. On #1174's synthetic U rectangle,
+compared directly to FreeType, both ±2px cases improved from 68 to 19 unequal
+bytes, 49 mended and 0 lost; the unchanged control remained 19 unequal bytes.
+
+This was **not sufficient**. For three actual simple glyphs from DejaVu Sans
+whose hmtx lsb differs from xMin, the unmodified font's masks from the actual
+engine were compared in baseline coordinates against Chromium 131. To capture
+them in the existing canvas matrix, only three cmap mappings of a copy of the
+font were changed to point `U`, `p`, `d` to the respective glyphs. The source
+font and glyph data were otherwise unchanged. The selected Chromium masks
+also matched unhinted FreeType 2.13.2 exactly. The table counts exact per-glyph
+coverage bytes, including zeros, not page pixels:
+
+| Glyph | Size | main differs | candidate differs | mended | LOST |
+|---|---:|---:|---:|---:|---:|
+| U+0EB1 | 13px | 24 | 25 | 1 | 2 |
+| U+20D0 | 13px | 9 | 8 | 1 | 0 |
+| U+20D0 | 16px | 12 | 12 | 0 | 0 |
+| U+2422 | 13px | 50 | 42 | 10 | 2 |
+| U+2422 | 16px | 68 | 67 | 5 | 4 |
+
+LOST means a byte that main matched exactly and the candidate did not. The
+candidate is **rejected** despite improved totals in two rows: strict tests
+do not allow any of those losses. U+0EB1 at 16px exceeds the existing matrix
+cell and was deliberately excluded, not silently clipped. Separately, a
+composite test showed `USE_MY_METRICS` makes FreeType ignore the outer hmtx
+perturbation in that example; blindly shifting all composites would be wrong.
+The candidate was already restricted to simple glyphs for the table. Full
+composite phantom-point behavior, fractional positioning and exact scan
+conversion remain future work. No production renderer change is retained, and
+these masks do not establish a change to H3 or prove its mismatch is solved.
+
+Reproduce the actual Chromium comparison and saved rejected candidate:
+
+```sh
+make -j2 all
+python3 -m pip install --target build/python-deps fonttools freetype-py Pillow
+# Install the pinned Chromium 131 runtime using the earlier matrix recipe.
+PYTHONPATH=build/python-deps python3 tools/real_pages/holdout-01/sidebearing_candidate_check.py
+```
+
+The tool copies engine source into `build/`, applies
+`rejected_simple_sidebearing.patch` only there, builds both glyph probes,
+generates the remapped font and measures the exact Chromium bytes. It exits 1
+for any lost matching byte (expected for the rejected candidate), and fails
+if the patch cannot apply or any ink exceeds its tile. These isolated cases are not a substitute for the
+strict full-RGBA H3 acceptance gate, which remains unmet.
+
+## Isolating glyph-mask compositing from rasterization
+
+On `8e5b25a19ab5871120e26182e2861acef69645ab`, a canvas control embeds the
+same DejaVu Sans bytes as the 180-mask matrix (SHA-256
+`abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322`).
+HeadlessChrome 131.0.6778.0 paints each of the 15 distinct H3-label letters in
+its own 48×48 tile at 13px, integer x and baseline, once per color pair.
+The browser loads the webfont before painting; CDP reports the companion span's
+custom DejaVuSans. Two independent captures were identical. The compositor
+oracle takes unhinted FreeType 2.13.2 coverage, the same mask calibrated
+against Chromium in the earlier 180-case matrix, and predicts the engine's
+opaque-destination source-over integer arithmetic, including the text path's
+rounded `text_alpha * coverage / 255`. A separate executable exercises the
+actual `BitmapRenderer` through single-pixel rectangles, with that same text
+alpha already folded in, for all 256 coverages and all four color pairs:
+**1,024/1,024 RGBA samples match the arithmetic model**. This validates the
+unclipped opaque-destination blend operation, not the complete text drawing
+or clipping path.
+
+| Text on background | glyphs with any difference | differing pixels | differing RGBA channels | max channel delta |
+|---|---:|---:|---:|---:|
+| opaque black on white | 0/15 | 0 | 0 | 0 |
+| opaque black on `#efefef` | 0/15 | 0 | 0 | 0 |
+| opaque `#d42953` on `#315fa2` | 0/15 | 0 | 0 | 0 |
+| 50% black on `#efefef` | 13/15 | 173 | 519 | 1 |
+
+Every pixel in every tile is compared as RGBA, including the background;
+all measured output was opaque. A one-level mismatch is still a failure:
+the strict comparator exits 1 for this four-pair matrix. The 50% control
+uses CSS `rgba(0,0,0,0.5)` in Chromium and 128 as the engine's 8-bit source
+alpha, not a claim that their internal stages must round identically. Both
+positive and negative one-level deltas occurred. The observations do not
+identify the exact Chromium rounding stage, and they do not establish a
+problem for the H3 opaque text or improve H3: the zero result there isolates
+only these embedded-font, integer-origin compositing controls. Shaping,
+selection, fractional positioning, rasterization, dialog chrome, clipping,
+non-opaque destinations and full-frame comparison remain separate. Production
+code and frozen references are unchanged; no renderer change is proposed.
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+F=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+make -j2 all
+python3 -m pip install --target build/python-deps freetype-py Pillow
+# Install the pinned Chromium 131 runtime using the earlier matrix recipe.
+g++ -std=c++20 -Iinclude "$H/glyph_blend_engine.cpp" \
+  $(find build -mindepth 2 -name '*.o' ! -name test_suite.o) -o build/glyph-blend-engine
+build/glyph-blend-engine > build/glyph-blend-engine.json
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/glyph_blend_reference.cjs" "$F" build/glyph-blend.png > build/glyph-blend-browser.json
+PYTHONPATH=build/python-deps python3 "$H/test_glyph_blend_compare.py"
+# Expected exit 1: any differing RGBA byte is a failure.
+PYTHONPATH=build/python-deps python3 "$H/glyph_blend_compare.py" "$F" build/glyph-blend.png \
+  --engine build/glyph-blend-engine.json --browser build/glyph-blend-browser.json
+```
+
+The controls verify exact synthetic output, a one-byte difference, alpha
+mismatch, wrong image dimensions, malformed engine samples and wrong browser
+metadata. The comparator checks the source font hash, browser version and
+companion span's custom face; companion-span font reporting does not directly
+prove canvas font resolution. Strict full-RGBA H3 equality remains unmet.
+
+## Translucent glyph rounding hypotheses
+
+The 50% control above was expanded on baseline
+`d00f97393aa96edba516a112ad22106aca0b0203`. The same 15 embedded-font glyphs,
+13px integer baseline and x, are rendered in individual 48×48 canvas tiles
+by HeadlessChrome 131.0.6778.0 over opaque `#efefef` (black text) and opaque
+`#315fa2` (`#d42953` text), with CSS alpha 1, .25, .5 and .75. FreeType
+2.13.2 provides the unhinted mask; its opaque controls match all 30 glyph tiles
+exactly. The same font bytes and CDP companion-span check as the previous
+section are used. Two fresh captures were byte-identical.
+
+The compositor predictions are **hypotheses**, not renderer changes:
+
+* **engine** is the existing two-round opaque-destination formula from #1215,
+  with the source alpha converted to an 8-bit byte (255, 64, 128, 191);
+* **single-byte** computes source-over directly from that 8-bit alpha and
+  coverage and rounds once per output channel;
+* **single-CSS** computes the direct expression with the exact CSS fraction
+  (1, 1/4, 1/2, 3/4), rounding once per output channel.
+
+All numbers below sum **different RGBA pixels** over 15 isolated glyphs, not
+H3 page pixels. Parentheses show `(mended, LOST)` versus the engine formula:
+a pixel is mended only if every channel now matches Chromium, and LOST if
+every channel matched before but no longer does. The whole tile, including
+background, is compared with zero tolerance. All differences observed here
+were one level in at least one channel.
+
+| Text / background | CSS alpha | engine differs | single-byte differs (mended, LOST) | single-CSS differs (mended, LOST) |
+|---|---:|---:|---:|---:|
+| black / `#efefef` | 1 | 0 | 0 (0, 0) | 0 (0, 0) |
+| black / `#efefef` | .25 | 148 | 0 (148, 0) | 85 (83, 20) |
+| black / `#efefef` | .5 | 173 | 0 (173, 0) | 170 (62, 59) |
+| black / `#efefef` | .75 | 97 | 0 (97, 0) | 59 (60, 22) |
+| `#d42953` / `#315fa2` | 1 | 0 | 0 (0, 0) | 0 (0, 0) |
+| `#d42953` / `#315fa2` | .25 | 147 | 131 (65, 49) | 113 (73, 39) |
+| `#d42953` / `#315fa2` | .5 | 283 | 313 (48, 78) | 195 (88, 0) |
+| `#d42953` / `#315fa2` | .75 | 180 | 136 (74, 30) | 119 (72, 11) |
+
+The single-byte hypothesis exactly fits this black-on-grey sample, but loses
+existing exact matches for every translucent colored pair. Neither hypothesis
+matches the colored controls, and single-CSS loses pixels in four of six
+translucent rows. A lower total is not equality and does not justify shipping
+an arithmetic change. These results do not establish Chromium's internal
+algorithm, other fonts, nonopaque destinations, CSS or group opacity, clipping,
+fractional positions or the full dialog. In particular the H3 opaque-text
+controls do not establish that translucent blending explains its mismatch.
+No production source or frozen reference is changed.
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+F=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+python3 -m pip install --target build/python-deps freetype-py Pillow
+# Install pinned Chromium 131 using the earlier matrix recipe.
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/glyph_alpha_reference.cjs" "$F" build/glyph-alpha.png > build/glyph-alpha-browser.json
+PYTHONPATH=build/python-deps python3 "$H/test_glyph_alpha_compare.py"
+# Expected exit 1: at least one RGBA pixel differs.
+PYTHONPATH=build/python-deps python3 "$H/glyph_alpha_compare.py" "$F" build/glyph-alpha.png \
+  --browser build/glyph-alpha-browser.json
+```
+
+Exact/negative tests include an RGBA-byte change, wrong dimensions, an
+out-of-tile mask and explicit lost-pixel accounting; the reused browser check
+verifies the version and custom companion face, not canvas font resolution
+directly. Strict full-RGBA H3 equality remains unmet.

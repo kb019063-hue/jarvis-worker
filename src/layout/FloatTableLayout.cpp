@@ -8,31 +8,12 @@
 #include <cctype>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <string_view>
 
 namespace litebird {
 
 namespace {
-
-float char_width(const ComputedStyle& style) {
-    return style.font_size * 0.55f;
-}
-
-/// Longest unbreakable word in a text box, in pixels.
-float longest_word_width(const std::string& text, const ComputedStyle& style) {
-    float widest = 0.0f;
-    std::string current;
-    for (char c : text) {
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-            widest = std::max(widest, static_cast<float>(current.size()) * char_width(style));
-            current.clear();
-        } else {
-            current.push_back(c);
-        }
-    }
-    widest = std::max(widest, static_cast<float>(current.size()) * char_width(style));
-    return widest;
-}
 
 struct WordWidthSummary {
     float first{0.0f};
@@ -43,33 +24,60 @@ struct WordWidthSummary {
     bool one_word{false};
 };
 
+/// Widths of the unbreakable words in a text box, using the same font and
+/// shaping options as max_content_width: bytes are not glyphs, and even ASCII
+/// glyphs in the same face need not have the same advance.
 WordWidthSummary summarize_words(const std::string& text, const ComputedStyle& style) {
     WordWidthSummary summary;
     summary.starts_with_space = !text.empty() && std::isspace(static_cast<unsigned char>(text.front()));
     summary.ends_with_space = !text.empty() && std::isspace(static_cast<unsigned char>(text.back()));
-    bool have_first = false;
-    std::size_t word_length = 0;
-    auto finish_word = [&] {
-        if (word_length == 0) return;
-        const float width = static_cast<float>(word_length) * char_width(style);
-        if (!have_first) {
-            summary.first = width;
-            have_first = true;
-        }
+    std::size_t word_count = 0;
+    uint32_t active_strong_script = 0u;
+    FontRenderer& font = FontRenderer::instance();
+    auto measure_word = [&](std::string_view word) {
+        if (word.empty()) return;
+        const auto [first_s, last_s] = FontRenderer::strong_script_endpoints(word);
+        const uint32_t ctx = active_strong_script != 0u
+            ? active_strong_script
+            : (first_s != 0u ? 0u : FontRenderer::kDfltScriptTag);
+        const float width = font.measure_text(
+            word, style.font_size, style.font_weight, style.font_family,
+            style.font_style != FontStyle::Normal, style.kerning_enabled(), 5,
+            true, false, style.ligature_flags(), ctx);
+        if (word_count == 0) summary.first = width;
         summary.last = width;
         summary.widest = std::max(summary.widest, width);
-        word_length = 0;
+        ++word_count;
+        if (last_s != 0u) active_strong_script = last_s;
     };
-    for (unsigned char c : text) {
-        if (std::isspace(c)) finish_word();
-        else ++word_length;
+    std::size_t start = 0;
+    const bool wraps = style.white_space != WhiteSpace::Nowrap && style.white_space != WhiteSpace::Pre;
+    const bool break_all = wraps && (style.word_break_all || style.overflow_wrap_anywhere);
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+            measure_word(std::string_view(text).substr(start, i - start));
+            start = i + 1;
+        } else if (break_all && i > start && (c & 0xc0u) != 0x80u) {
+            // A UTF-8 code point boundary, not a byte boundary. Grapheme
+            // clusters and full Unicode line breaking are still unimplemented.
+            measure_word(std::string_view(text).substr(start, i - start));
+            start = i;
+        } else if (!break_all && wraps && c == '-' && i > start && i + 1 < text.size() &&
+                   std::isalnum(static_cast<unsigned char>(text[i - 1])) &&
+                   std::isalnum(static_cast<unsigned char>(text[i + 1]))) {
+            // The hyphen is retained at the end of the preceding fragment.
+            measure_word(std::string_view(text).substr(start, i + 1 - start));
+            start = i + 1;
+        }
     }
-    finish_word();
-    const bool has_space = std::any_of(text.begin(), text.end(), [](unsigned char c) {
-        return std::isspace(c);
-    });
-    summary.one_word = have_first && !has_space;
+    measure_word(std::string_view(text).substr(start));
+    summary.one_word = word_count == 1;
     return summary;
+}
+
+float longest_word_width(const std::string& text, const ComputedStyle& style) {
+    return summarize_words(text, style).widest;
 }
 
 float scaled_border(float value, float scale) {
@@ -138,28 +146,66 @@ struct RowGroupSpan {
     std::size_t last_row{0};
 };
 
-/// CSS 2.1 17.6.2.1 conflict resolution for shared cell, row and row-group
-/// edges. Hidden wins over every non-hidden candidate; otherwise width wins
-/// first, then style, then origin (cell over row over row-group over table).
-/// The winner's width, colour and style are handed to touching cells. Internal
-/// shared edges paint one half from each cell; on a fully covered outer side,
-/// the edge cell paints the whole border centred on the grid line, and the
-/// table box reserves the matching outside half without painting it.
+/// CSS 2.1 17.6.2.1 conflict resolution for shared cell, row, row-group,
+/// column, column-group and table edges. Hidden wins over every non-hidden
+/// candidate; otherwise width wins first, then style, then origin — cell over
+/// row over row-group over column over column-group over table — and a tie
+/// between equal origins goes to whichever candidate comes first in tree
+/// order. The winner's width, colour and style are handed to touching cells.
+/// Internal shared edges paint one half from each cell; on an outer side the
+/// edge cell paints the whole border centred on the grid line, and the table
+/// box reserves the matching outside half without painting it.
+///
+/// One resolved border segment as a ready-to-paint band: the winner on one
+/// segment of one grid line, centred on the line. Chromium paints every
+/// collapsed border this way — a line band per segment, the cells painting no
+/// borders of their own — so a corner pixel belongs to whichever of the two
+/// crossing bands has the higher origin, which the layout gets by sorting the
+/// bands on `origin` before handing them to PaintCommand.
+struct ResolvedBand {
+    bool vertical{false};      // a column boundary, not a row boundary
+    std::size_t line{0};       // row boundary index, or column boundary index
+    std::size_t segment{0};    // grid column (h) or grid row (v) this covers
+    int origin{-1};            // the winner's origin, for paint order
+    float width{0.0f};
+    Color color{Color::black()};
+    BorderStyle style{BorderStyle::None};
+};
+
 struct ResolvedBorders {
     std::vector<EdgeSizes> widths;
     std::vector<EdgeColors> colors;
     std::vector<EdgeStyles> styles;
     EdgeSizes outer_widths{};
     std::array<bool, 4> outer_edges_resolved{};
+    std::vector<ResolvedBand> bands;
 };
+
+/// A `<col>` or `<colgroup>` and the source-order column range it covers.
+struct ColumnSpan {
+    std::shared_ptr<LayoutBox> box;
+    std::size_t first_col{0};
+    std::size_t span{1};
+};
+
+// The origin ranks of CSS 2.1 §17.6.2.1, extended to columns: a cell beats a
+// row, a row a row-group, a row-group a column, a column a column-group, and
+// every one of them the table. Equal ranks fall back to tree order.
+constexpr int kOriginTable = -1;
+constexpr int kOriginColGroup = 0;
+constexpr int kOriginColumn = 1;
+constexpr int kOriginRowGroup = 2;
+constexpr int kOriginRow = 3;
+constexpr int kOriginCell = 4;
 
 ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                           const std::vector<PlacedCell>& placed,
                                           const std::vector<std::shared_ptr<LayoutBox>>& row_boxes,
                                           const std::vector<RowGroupSpan>& row_groups,
+                                          const std::vector<ColumnSpan>& cols,
+                                          const std::vector<ColumnSpan>& col_groups,
                                           std::size_t row_count,
-                                          std::size_t column_count,
-                                          std::size_t cell_column_count) {
+                                          std::size_t column_count) {
     const std::size_t n = placed.size();
     const bool rtl = table_style.direction == Direction::Rtl;
     auto style_priority = [](BorderStyle style) {
@@ -198,6 +244,23 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
         }
         return origin >= current_origin;
     };
+    // Choosing between the candidates on one segment: the same comparison,
+    // except an equal origin keeps the candidate found first. Chromium 158
+    // paints the first of two equal cell borders (p6) and the first of two
+    // equal row borders (p8), where `>=` handed the segment to the later one.
+    auto beats = [&](float width, BorderStyle style, int origin,
+                     float current_width, BorderStyle current_style,
+                     int current_origin) {
+        if (style == BorderStyle::Hidden && current_style != BorderStyle::Hidden) return true;
+        if (style != BorderStyle::Hidden && current_style == BorderStyle::Hidden) return false;
+        width = collapsed_border_width(width);
+        current_width = collapsed_border_width(current_width);
+        if (width != current_width) return width > current_width;
+        if (style_priority(style) != style_priority(current_style)) {
+            return style_priority(style) > style_priority(current_style);
+        }
+        return origin > current_origin;
+    };
 
 
     std::vector<EdgeSizes> used;
@@ -230,6 +293,14 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                          : used_colors[index].left;
             colored = color;
         }
+    };
+
+    // Every resolved segment becomes a band; PaintCommand draws them in
+    // origin order after the table's own chrome and before the cells.
+    std::vector<ResolvedBand> bands;
+    auto band_draws = [](BorderStyle style, float width) {
+        return style != BorderStyle::None && style != BorderStyle::Hidden &&
+               collapsed_border_width(width) > 0.0f;
     };
 
     // Vertical boundaries between column b - 1 and b, one segment per row band.
@@ -265,14 +336,57 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                 } else {
                     continue;
                 }
-                if (candidate_wins(width, style, 2, winner, winning_style, winning_origin)) {
+                if (beats(width, style, kOriginCell, winner, winning_style, winning_origin)) {
                     winner = width;
                     winner_color = color;
                     winning_style = style;
-                    winning_origin = 2;
+                    winning_origin = kOriginCell;
                 }
             }
+            // A column's own edge on this boundary participates below the
+            // cells (p3/p5/p11/p14: the col's border is the full-height band
+            // Chromium paints where no cell edge covers the line, and the
+            // winner's colour the cells take over their own halves). A
+            // column-group ranks under its columns.
+            const auto consider_span_edge = [&](const std::vector<ColumnSpan>& spans,
+                                               int origin) {
+                for (const auto& span : spans) {
+                    if (!span.box) continue;
+                    const ComputedStyle& cs = *span.box->style;
+                    if (span.first_col + span.span == b) {
+                        const float width = rtl ? cs.border_width.left
+                                                : cs.border_width.right;
+                        const BorderStyle st = rtl ? cs.border_style.left
+                                                   : cs.border_style.right;
+                        if (beats(width, st, origin, winner, winning_style, winning_origin)) {
+                            winner = width;
+                            winner_color = cs.border_color;
+                            winning_style = st;
+                            winning_origin = origin;
+                        }
+                    }
+                    if (span.first_col == b) {
+                        const float width = rtl ? cs.border_width.right
+                                                : cs.border_width.left;
+                        const BorderStyle st = rtl ? cs.border_style.right
+                                                   : cs.border_style.left;
+                        if (beats(width, st, origin, winner, winning_style, winning_origin)) {
+                            winner = width;
+                            winner_color = cs.border_color;
+                            winning_style = st;
+                            winning_origin = origin;
+                        }
+                    }
+                }
+            };
+            consider_span_edge(cols, kOriginColumn);
+            consider_span_edge(col_groups, kOriginColGroup);
             for (const auto& [i, side] : members) relax(i, side, winner, winner_color, winning_style);
+            if (band_draws(winning_style, winner)) {
+                bands.push_back(ResolvedBand{true, b, r, winning_origin,
+                                                                                          collapsed_border_width(winner),
+                                             winner_color, winning_style});
+            }
         }
     }
 
@@ -303,11 +417,11 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                 } else {
                     continue;
                 }
-                if (candidate_wins(width, style, 2, winner, winning_style, winning_origin)) {
+                if (beats(width, style, kOriginCell, winner, winning_style, winning_origin)) {
                     winner = width;
                     winner_color = color;
                     winning_style = style;
-                    winning_origin = 2;
+                    winning_origin = kOriginCell;
                 }
             }
             const auto consider_box_edge = [&](const std::shared_ptr<LayoutBox>& box,
@@ -317,7 +431,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                 const float width = side == 2 ? border.bottom : border.top;
                 const BorderStyle style = side == 2
                     ? box->style->border_style.bottom : box->style->border_style.top;
-                if (candidate_wins(width, style, origin, winner, winning_style, winning_origin)) {
+                if (beats(width, style, origin, winner, winning_style, winning_origin)) {
                     winner = width;
                     winner_color = box->style->border_color;
                     winning_style = style;
@@ -328,25 +442,32 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
             // row-group contributes only at the top or bottom of its span and
             // ranks below both cells and rows. Container edges are suppressed
             // after resolution, so only touching cell edges paint the winner.
-            if (b - 1 < row_boxes.size()) consider_box_edge(row_boxes[b - 1], 2, 1);
-            if (b < row_boxes.size()) consider_box_edge(row_boxes[b], 0, 1);
+            if (b - 1 < row_boxes.size()) consider_box_edge(row_boxes[b - 1], 2, kOriginRow);
+            if (b < row_boxes.size()) consider_box_edge(row_boxes[b], 0, kOriginRow);
             for (const auto& group : row_groups) {
                 if (group.first_row < group.last_row && group.first_row == b) {
-                    consider_box_edge(group.box, 0, 0);
+                    consider_box_edge(group.box, 0, kOriginRowGroup);
                 }
                 if (group.first_row < group.last_row && group.last_row == b) {
-                    consider_box_edge(group.box, 2, 0);
+                    consider_box_edge(group.box, 2, kOriginRowGroup);
                 }
             }
             for (const auto& [i, side] : members) relax(i, side, winner, winner_color, winning_style);
+            if (band_draws(winning_style, winner)) {
+                bands.push_back(ResolvedBand{false, b, c, winning_origin,
+                                                                                          collapsed_border_width(winner),
+                                             winner_color, winning_style});
+            }
         }
     }
 
-    // A table border participates on each segment of the perimeter. Resolve a
-    // side only when cells cover all of its segments: the table border is a
-    // single box edge, while cells can paint the resolved edge independently
-    // for each segment. An uncovered segment keeps the legacy table edge rather
-    // than leaving a gap where no cell can paint it.
+    // A table border participates on every segment of the perimeter, alongside
+    // the cells, the rows, the row-groups, the columns at the vertical sides
+    // and the column-groups. There is no coverage gate: an uncovered segment
+    // resolves to whatever candidate stands there — usually the table itself —
+    // and the container bands painted below carry it across. Chromium paints
+    // the table's band over the empty column (p5), not a gap where no cell
+    // touches the side.
     auto edge_width = [](const EdgeSizes& edges, int side) {
         return (side == 0) ? edges.top
              : (side == 1) ? edges.right
@@ -381,23 +502,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
     std::array<bool, 4> outer_edges_resolved{};
     for (int side = 0; side < 4; ++side) {
         const std::size_t segment_count =
-            (side == 0 || side == 2) ? cell_column_count : row_count;
+            (side == 0 || side == 2) ? column_count : row_count;
         if (segment_count == 0) continue;
-        bool fully_covered = true;
-        for (std::size_t segment = 0; segment < segment_count; ++segment) {
-            bool covered = false;
-            for (const auto& entry : placed) {
-                if (touches_perimeter(entry, side, segment)) {
-                    covered = true;
-                    break;
-                }
-            }
-            if (!covered) {
-                fully_covered = false;
-                break;
-            }
-        }
-        if (!fully_covered) continue;
         outer_edges_resolved[side] = true;
 
         float max_width = 0.0f;
@@ -405,7 +511,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
             float winner = edge_width(table_style.border_width, side);
             Color winner_color = table_style.border_color;
             BorderStyle winning_style = edge_style(table_style.border_style, side);
-            int winning_origin = -1; // the table origin is below the cell origin
+            int winning_origin = kOriginTable;
             std::vector<std::pair<std::size_t, int>> members;
             for (std::size_t i = 0; i < n; ++i) {
                 const auto& entry = placed[i];
@@ -414,17 +520,105 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                 const float width = edge_width(style.border_width, side);
                 const BorderStyle candidate_style = edge_style(style.border_style, side);
                 members.emplace_back(i, side);
-                if (candidate_wins(width, candidate_style, 2, winner,
-                                   winning_style, winning_origin)) {
+                if (beats(width, candidate_style, kOriginCell, winner,
+                          winning_style, winning_origin)) {
                     winner = width;
                     winner_color = style.border_color;
                     winning_style = candidate_style;
-                    winning_origin = 2;
+                    winning_origin = kOriginCell;
                 }
+            }
+            // Rows on the perimeter: the top line is row 0's top edge, the
+            // bottom line the last row's bottom, and each vertical side every
+            // row's own left/right edge for its segment (p4: the first row's
+            // red top is the whole band; p16: a tr's red left over the
+            // table's black).
+            const auto consider_box_edge = [&](const std::shared_ptr<LayoutBox>& box,
+                                               int edge_side, int origin) {
+                if (!box) return;
+                const float width = edge_width(box->style->border_width, edge_side);
+                const BorderStyle style = edge_style(box->style->border_style, edge_side);
+                if (beats(width, style, origin, winner, winning_style, winning_origin)) {
+                    winner = width;
+                    winner_color = box->style->border_color;
+                    winning_style = style;
+                    winning_origin = origin;
+                }
+            };
+            if (side == 0) {
+                if (!row_boxes.empty()) {
+                    consider_box_edge(row_boxes[0], 0, kOriginRow);
+                }
+                for (const auto& group : row_groups) {
+                    if (group.first_row < group.last_row && group.first_row == 0) {
+                        consider_box_edge(group.box, 0, kOriginRowGroup);
+                    }
+                }
+            } else if (side == 2) {
+                if (row_count > 0 && row_count - 1 < row_boxes.size()) {
+                    consider_box_edge(row_boxes[row_count - 1], 2, kOriginRow);
+                }
+                for (const auto& group : row_groups) {
+                    if (group.first_row < group.last_row && group.last_row == row_count) {
+                        consider_box_edge(group.box, 2, kOriginRowGroup);
+                    }
+                }
+            } else {
+                const std::size_t r = segment;
+                if (r < row_boxes.size()) {
+                    consider_box_edge(row_boxes[r], side, kOriginRow);
+                }
+                for (const auto& group : row_groups) {
+                    if (group.first_row <= r && r < group.last_row) {
+                        consider_box_edge(group.box, side, kOriginRowGroup);
+                    }
+                }
+                // The column standing on this physical line: its own border is
+                // a full-height band that ranks under rows and row-groups.
+                const auto consider_span = [&](const std::vector<ColumnSpan>& spans,
+                                               int origin) {
+                    for (const auto& span : spans) {
+                        if (!span.box) continue;
+                        const bool on_line = (side == 3)
+                            ? (rtl ? span.first_col + span.span == column_count
+                                   : span.first_col == 0)
+                            : (rtl ? span.first_col == 0
+                                   : span.first_col + span.span == column_count);
+                        if (!on_line) continue;
+                        const ComputedStyle& cs = *span.box->style;
+                        const float width = edge_width(cs.border_width, side);
+                        const BorderStyle style = edge_style(cs.border_style, side);
+                        if (beats(width, style, origin, winner, winning_style, winning_origin)) {
+                            winner = width;
+                            winner_color = cs.border_color;
+                            winning_style = style;
+                            winning_origin = origin;
+                        }
+                    }
+                };
+                consider_span(cols, kOriginColumn);
+                consider_span(col_groups, kOriginColGroup);
             }
             max_width = std::max(max_width, collapsed_border_width(winner));
             for (const auto& [i, member_side] : members) {
                 relax(i, member_side, winner, winner_color, winning_style);
+            }
+            if (band_draws(winning_style, winner)) {
+                if (side == 0 || side == 2) {
+                    bands.push_back(ResolvedBand{false, side == 0 ? 0 : row_count,
+                                                 segment, winning_origin,
+                                                                                                  collapsed_border_width(winner),
+                                                 winner_color, winning_style});
+                } else {
+                    // The physical left is source boundary 0 in LTR and
+                    // column_count in RTL; the physical right is the other end.
+                    const std::size_t line = (side == 3)
+                        ? (rtl ? column_count : 0)
+                        : (rtl ? 0 : column_count);
+                    bands.push_back(ResolvedBand{true, line, segment, winning_origin,
+                                                                                                  collapsed_border_width(winner),
+                                                 winner_color, winning_style});
+                }
             }
         }
         if (side == 0) outer_widths.top = max_width;
@@ -433,7 +627,15 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
         else outer_widths.left = max_width;
     }
 
-    return {used, used_colors, used_styles, outer_widths, outer_edges_resolved};
+    // Equal origins keep the push order: bands captured earlier in tree order
+    // stay ahead of later ones, as CSS draws a box's borders top, right,
+    // bottom, left.
+    std::stable_sort(bands.begin(), bands.end(),
+                     [](const ResolvedBand& a, const ResolvedBand& b) {
+                         return a.origin < b.origin;
+                     });
+
+    return {used, used_colors, used_styles, outer_widths, outer_edges_resolved, bands};
 }
 
 bool LayoutBox::establishes_bfc() const {
@@ -443,6 +645,11 @@ bool LayoutBox::establishes_bfc() const {
     if (!parent.lock()) return true;  // the root
     const ComputedStyle& s = *style;
     if (s.is_floated()) return true;
+    // An out-of-flow box is one whatever its computed `float`, which CSS 2.1
+    // §9.7 makes `none`: it establishes a block formatting context as a float
+    // does, so it holds the floats inside it. Only a box that was floated and
+    // positioned had one before, through its float; the check was missing.
+    if (s.is_out_of_flow()) return true;
     if (s.overflow != Overflow::Visible) return true;
     if (s.is_flex() || s.is_grid()) return true;
     if (s.is_table() || s.is_table_cell() || s.is_inline_block()) return true;
@@ -477,9 +684,24 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
         return longest_word_width(box.text, bs);
     }
 
-    if (box.box_type == BoxType::ImageNode) {
-        if (bs.width >= 0.0f) return bs.width;
-        return 0.0f;
+    if (box.is_iframe_node()) {
+        const float edges = horizontal_spacing(box);
+        float content = (!ignore_width && definite_width(bs))
+                            ? ((bs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, bs.width - edges) : bs.width)
+                            : box.iframe_intrinsic_width();
+        if (bs.max_width_percent < 0.0f && bs.max_width >= 0.0f) {
+            const float max_w = (bs.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, bs.max_width - edges)
+                                    : bs.max_width;
+            content = std::min(content, max_w);
+        }
+        if (bs.min_width_percent < 0.0f && bs.min_width >= 0.0f) {
+            const float min_w = (bs.box_sizing == BoxSizing::BorderBox)
+                                    ? std::max(0.0f, bs.min_width - edges)
+                                    : bs.min_width;
+            content = std::max(content, min_w);
+        }
+        return content + edges + box.dimensions.margin.left + box.dimensions.margin.right;
     }
 
     // A definite maximum clamps the contribution of this box to its
@@ -543,6 +765,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     float widest = 0.0f;
     float pending_inline_edges = 0.0f;
     float last_word_width = 0.0f;
+    float inline_float_floor = 0.0f;   // the widest float inside an inline box of this box
     bool has_inline_text = false;
 
     // A float of a set width is read from its style, for `min_content_width`
@@ -562,11 +785,12 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
 
     // Inline content wraps at word boundaries, so the floor is the widest word.
     // Out-of-flow children contribute nothing to intrinsic sizes; an atomic
-    // inline (inline-block or image) can wrap beside the next atomic inline,
-    // so it raises the floor by `max`, not by `+` the way an unspaced inline
-    // run does. An empty inline box has no text word of its own, but its
-    // horizontal edges join the adjacent word: a generated `::before` with
-    // `margin: 0 5px` before `host` adds 10px to that line's min-content width.
+    // inline (inline-block, inline flex, inline grid or image) can wrap beside
+    // the next atomic inline, so it raises the floor by `max`, not by `+` the
+    // way an unspaced inline run does. An empty inline box has no text word of
+    // its own, but its horizontal edges join the adjacent word: a generated
+    // `::before` with `margin: 0 5px` before `host` adds 10px to that line's
+    // min-content width.
     for (const auto& child : box.children) {
         if (!child || child->style->is_out_of_flow()) continue;
         if (child->box_type == BoxType::TextNode) {
@@ -585,7 +809,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
                 }
                 pending_inline_edges = 0.0f;
             }
-        } else if (child->style->is_inline_block() || child->box_type == BoxType::ImageNode) {
+        } else if (child->style->is_atomic_inline() || child->box_type == BoxType::ImageNode) {
             has_inline_text = true;
             const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
                                                              : min_content_width(*child, 0.0f);
@@ -604,6 +828,15 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
             } else {
                 pending_inline_edges += inline_edges;
             }
+        } else if (child->style->is_floated() && box.box_type == BoxType::InlineNode) {
+            // A float inside an inline box is a floor of its own and not an
+            // addition to the words beside it: Chromium 158 gives `<div
+            // style="display:inline-block"><span>one<i style="float:left;
+            // width:20px"></i>two</span></div>` in a 40px box 57.81px, the
+            // word `onetwo` beside the float, and the same box with a 60px
+            // float 60px. A float of the box that has the lines is left to
+            // the pass below, which adds it to the line it is on.
+            inline_float_floor = std::max(inline_float_floor, float_floor(*child));
         } else if (!child->style->is_block_level()) {
             has_inline_text = true;
             widest += min_content_width(*child, 0.0f);
@@ -613,6 +846,9 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     }
 
     widest = std::max(widest, pending_inline_edges);
+    // The floor of the floats inside inline boxes is a maximum beside the
+    // words, not a part of their sum.
+    widest = std::max(widest, inline_float_floor);
 
     if (!has_inline_text) {
         // A float is on the line box that is current when it comes (CSS 2.1
@@ -649,9 +885,85 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     return constrained_outer_width(widest + edges);
 }
 
-float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
+float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float containing) {
+    (void)containing;
     if (stack_is_exhausted()) return fallback;
     const ComputedStyle& bs = *box.style;
+    // A replaced element's max-content width is the size it will be laid out
+    // at, which comes from the picture and the declaration rather than from
+    // any child: a 40 by 20 picture with `height: 60px` is 120 wide, and a
+    // float holding one is 140 with its markers where this asked the box's
+    // *previous* width and got 40, 60, and wrapped the picture onto a line of
+    // its own. `layout_image` has not run when a float asks.
+    if (box.is_iframe_node()) {
+        const float h_edges = horizontal_spacing(box);
+        float w = definite_width(bs)
+                      ? ((bs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, bs.width - h_edges) : bs.width)
+                      : box.iframe_intrinsic_width();
+        if (bs.max_width_percent < 0.0f && bs.max_width >= 0.0f) {
+            const float max_w = (bs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, bs.max_width - h_edges) : bs.max_width;
+            w = std::min(w, max_w);
+        }
+        if (bs.min_width_percent < 0.0f && bs.min_width >= 0.0f) {
+            const float min_w = (bs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, bs.min_width - h_edges) : bs.min_width;
+            w = std::max(w, min_w);
+        }
+        return w + h_edges;
+    }
+    if (box.box_type == BoxType::ImageNode) {
+        const float intrinsic_w = box.image ? static_cast<float>(box.image->width) : 0.0f;
+        const float intrinsic_h = box.image ? static_cast<float>(box.image->height) : 0.0f;
+        const bool width_from_style = bs.width >= 0.0f || bs.width_percent >= 0.0f;
+        const bool height_from_style = bs.height >= 0.0f || bs.height_percent >= 0.0f;
+        // Only a **length** can be answered here: a percentage (and a
+        // `min-width`/`max-width` share) needs the containing block, which
+        // `layout_image` has and `max_content_width` does not — answering one
+        // here made an inline-block holding such a picture 220 by 100 where
+        // the browser makes it 30 by 20.
+        float w = intrinsic_w;
+        // A **share** is not a width this measure can read: `bs.width` here is
+        // the number `resolve_percentages` took against the enclosing block,
+        // not against the width this box will settle on. Reading it made an
+        // inline-block around a 40 by 20 picture with `width: 50%` 150 wide
+        // where Chromium 158 shrinks it to the picture's own 40 and then makes
+        // the picture 20. A **length** is a width the page asked for and is
+        // read as before.
+        const bool width_is_share = bs.width_percent >= 0.0f;
+        if (width_from_style && bs.width >= 0.0f && !width_is_share) {
+            w = bs.width;
+        } else if (height_from_style && bs.height >= 0.0f && intrinsic_h > 0.0f) {
+            // §10.4: one declared dimension gives the other from the ratio.
+            w = bs.height * intrinsic_w / intrinsic_h;
+        }
+        // A length `min-width` widens the box before the ratio is asked, so
+        // `min-width: 100px` on a 40 by 20 picture is 100 by 50 in Chromium —
+        // 100 as the width, and the ratio of 100 as the height. The maximum is
+        // asked **first** and the minimum last, because when the minimum is
+        // the larger of the two the minimum wins (the same order
+        // `layout_image` uses): `min-width: 80px; max-width: 40px` is 80 wide
+        // and the float holding it is 100, not 60.
+        // The share was resolved against the **containing block** by
+        // `resolve_percentages`, so `bs.min_width` is not the page's share but
+        // that foreign basis's answer — 200 for `50%` inside a 400px block —
+        // and letting it stand here made an inline-block holding such a
+        // picture 220 wide where Chromium makes it 30. A share needs the width
+        // this box settles on, which is the pass this is measuring, so it is
+        // not answered here; a length is.
+        if (bs.max_width_percent < 0.0f && bs.max_width >= 0.0f && w > bs.max_width)
+            w = bs.max_width;
+        if (bs.min_width_percent < 0.0f && bs.min_width >= 0.0f && w < bs.min_width)
+            w = bs.min_width;
+
+        // The edges are part of the box a float measures, and `bs.padding` is
+        // the **resolved** one: `resolve_percentages` writes its answer back
+        // into the style, and `layout_float` has already run it (finding 940).
+        // Reading `dimensions.padding` got the pre-resolution copy, 0, and a
+        // floated 40 by 20 picture with `padding: 10%` came out 40 wide where
+        // Chromium makes it 80.
+        const float padding_edges = bs.padding.left + bs.padding.right;
+        return w + padding_edges +
+               bs.border_width.left + bs.border_width.right;
+    }
 
     float line_width = 0.0f;
     float widest_line = 0.0f;
@@ -827,8 +1139,12 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
     // beside the float. The tree has a float beside the run of inline content
     // and not inside it, so the line it is on is the last line of a run that
     // precedes it, the line being measured when this box's own inline content
-    // is, and the next line this box makes otherwise. A float inside an
-    // inline box is not counted: the layout does not place it either.
+    // is, and the next line this box makes otherwise. A float inside an inline
+    // box is on the line being measured when the walk reaches it, and counts
+    // there like an atomic inline does: Chromium 158 gives `<div style=
+    // "display:inline-block"><span>one<i style="float:left;width:20px"></i>
+    // two</span></div>` 77.81px, the 57.81px of text beside the 20px float,
+    // where the text alone is 57.81px.
     float leading_floats = 0.0f;   // on the next line this box makes
     float run_line = 0.0f;         // the last line of the run before, with the floats on it
     bool after_run = false;        // a run of inline content precedes
@@ -848,7 +1164,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
             finish_line();
             return;
         }
-        if (child.box_type == BoxType::ImageNode || child.style->is_inline_block()) {
+        if (child.box_type == BoxType::ImageNode || child.style->is_atomic_inline()) {
             add_atomic_width(max_content_width(child, 0.0f) +
                              child.style->margin.left + child.style->margin.right);
             return;
@@ -877,7 +1193,12 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
         for (const auto& child : container.children) {
             if (!child || child->style->is_out_of_flow()) continue;
             if (child->style->is_floated()) {
-                if (inline_box) continue;
+                if (inline_box) {
+                    // Inside an inline box the float is on the line being
+                    // measured, wherever in it the walk stands.
+                    add_atomic_width(float_width(*child));
+                    continue;
+                }
                 const float width = float_width(*child);
                 if (line_has_content) {
                     line_width += width;
@@ -914,16 +1235,65 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
     return constrained_outer_width(widest_line + edges);
 }
 
-void LayoutBox::layout_float(float containing_width) {
+void LayoutBox::layout_float(float containing_width, float containing_height) {
     // Floats bypass layout() -- every floated box reaches this function
     // instead, whether it blockified here from an inline span or was a block
     // to begin with (finding 940) -- so percentages and the style edges have
     // to be resolved here instead.
-    resolve_percentages(containing_width, 0.0f);
+    // The caller's containing height is the basis a percentage height on the
+    // float resolves against. It was `0.0f` here whatever the caller knew,
+    // which made a `height: 0` (a definite zero) and "no height known" the
+    // same thing: a 40 by 20 picture with `height: 10%` floated into a
+    // `height: 0` block came out 20 high where Chromium 158, `main` and the
+    // page's own computed height all say 0.
+    resolve_percentages(containing_width, containing_height);
     apply_style_edges();
+    if (box_type == BoxType::ImageNode && is_iframe_node()) {
+        layout_image(containing_width);
+        return;
+    }
     const ComputedStyle& s = *style;
     const float h_pb = horizontal_spacing(*this);
     const float available = std::max(0.0f, containing_width - dimensions.margin.left - dimensions.margin.right);
+
+    // A floated replaced element is sized by §10.3.2 and §10.4, not by the
+    // block equations: `layout_block` sizes a block from its `width` and its
+    // children, and an image has neither — its height is the picture's. The
+    // float path took every box with a `width` down `layout_block`, which left
+    // `float: left` on an image of 40 by 20 at 40 by **0**: the intrinsic
+    // height was never asked for. Inline, block and inline-block images get
+    // here through `layout()`, which dispatches on the box type; a float never
+    // touches `layout()` at all (finding 940).
+    if (box_type == BoxType::ImageNode) {
+        // `layout_image` reads `dimensions.border` and `dimensions.padding` to
+        // work out a `box-sizing: border-box` width, and `layout_float` is
+        // reached *before* `layout()` copies the style's edges into the
+        // dimensions (finding 940: a float never calls `layout()`), so the
+        // edges are applied here first. Everything else — the ratio, the
+        // constraints, `box-sizing` — is `layout_image`'s, and repeating any of
+        // it here took the edges out twice.
+        // `resolve_percentages` first, so `apply_style_edges` copies the
+        // **resolved** padding: it writes its answer into the style, and
+        // `layout_image` runs it again internally where a second pass finds
+        // the share already spent. Without this a floated picture with
+        // `padding: 10%` was 40 by 20 where Chromium makes it 80 by 60.
+        resolve_percentages(containing_width, -1.0f);
+        apply_style_edges();
+        layout_image(containing_width);
+        // `min-width` and `max-width` are asked of the **outer** box when
+        // `box-sizing: border-box`, and `layout_image` clamps the content
+        // against the border-box number — so `max-width: 20px` with 5px of
+        // padding and a border each side left 10 where Chromium 158 and main
+        // both say 20. Clamped once more, in border-box terms, for the outer
+        // box a float is measured by.
+        if (s.box_sizing == BoxSizing::BorderBox) {
+            float outer = dimensions.content.width + h_pb;
+            if (s.max_width >= 0.0f) outer = std::min(outer, s.max_width);
+            if (s.min_width >= 0.0f) outer = std::max(outer, s.min_width);
+            dimensions.content.width = std::max(0.0f, outer - h_pb);
+        }
+        return;
+    }
 
     if (s.width >= 0.0f) {
         layout_block(containing_width);
@@ -986,11 +1356,6 @@ void LayoutBox::layout_table(float containing_width) {
     // 1. Gather the row grid, flattening row groups and synthesising rows for
     //    cells that are direct children of the table, plus table columns and
     //    column groups (CSS 2.1 §17.2 / §17.5.1).
-    struct ColumnSpan {
-        std::shared_ptr<LayoutBox> box;
-        std::size_t first_col{0};
-        std::size_t span{1};
-    };
     auto numeric_attribute = [](const std::shared_ptr<LayoutBox>& box, const char* name, int fallback) -> int {
         if (!box->node || !box->node->is_element()) return fallback;
         const std::string value = box->node->as_element()->get_attribute(name);
@@ -1151,7 +1516,6 @@ void LayoutBox::layout_table(float containing_width) {
         }
         column_count = std::max(column_count, occupied[r].size());
     }
-    const std::size_t cell_column_count = column_count;
     if (collapsed && legacy_rules && placed.empty()) {
         const EdgeSizes old_border = dimensions.border;
         border_override = EdgeSizes(0.0f);
@@ -1199,15 +1563,27 @@ void LayoutBox::layout_table(float containing_width) {
     ResolvedBorders resolved;
     if (collapsed) {
         resolved = resolve_collapsed_borders(s, placed, row_boxes, row_groups,
-                                             row_count, column_count, cell_column_count);
+                                             cols, col_groups, row_count, column_count);
         for (std::size_t i = 0; i < placed.size(); ++i) {
             placed[i].box->border_override = resolved.widths[i];
+            // The bands paint every collapsed edge; the cell keeps its
+            // resolved widths and styles (tests/suites/543 reads them) for
+            // layout — spacing, content position, the perimeter box growth —
+            // while `collapsed_border_owned` skips its own DrawBorder, so a
+            // corner falls to the crossing bands and their origin order.
             placed[i].box->border_paint_override = LayoutBox::BorderPaintOverride{
                 resolved.colors[i], resolved.styles[i]};
+            placed[i].box->collapsed_border_owned = true;
         }
 
-        EdgeSizes table_border = s.border_width;
-        EdgeStyles table_border_styles = s.border_style;
+        // Start from the border in force now: the legacy rules path above
+        // zeroed it, and re-reading the declared widths here would resurrect
+        // the sides no reserve touches (suite 1112: `rules="all" border="2"`
+        // came back 2px tall on the top and bottom and the table grew 4px).
+        EdgeSizes table_border =
+            border_override ? *border_override : s.border_width;
+        EdgeStyles table_border_styles =
+            border_override ? border_paint_override.styles : s.border_style;
         const auto reserve_outer_half = [&](int side, float width) {
             const float half = scaled_border(width, 0.5f);
             if (side == 0) { table_border.top = half; table_border_styles.top = BorderStyle::None; }
@@ -1249,11 +1625,17 @@ void LayoutBox::layout_table(float containing_width) {
             v_pb = vertical_spacing(*this);
         }
 
+        // Rows and row-groups keep their widths and styles (geometry and
+        // getComputedStyle) but their own DrawBorder is skipped: the bands
+        // carry every collapsed edge, and a row's own top border would
+        // otherwise paint over the cell's corner band (p17: the row's box
+        // band ate the red corner square).
         const auto prepare_container_border = [](const std::shared_ptr<LayoutBox>& box) {
             if (!box) return;
             box->border_override = box->style->border_width;
             box->border_paint_override = LayoutBox::BorderPaintOverride{
                 EdgeColors(box->style->border_color), box->style->border_style};
+            box->collapsed_border_owned = true;
         };
         for (const auto& row : row_boxes) prepare_container_border(row);
         for (const auto& group : row_groups) prepare_container_border(group.box);
@@ -1295,10 +1677,17 @@ void LayoutBox::layout_table(float containing_width) {
     //    never widen a column, and `auto` table width shares the containing
     //    width equally (there is no shrink-wrap in fixed layout here).
     std::vector<float> column_widths;
+    // The outside half-bands a collapsed table reserves are part of its
+    // border-box (Chromium: box 200 with a 6px collapsed border and a 200px
+    // width, p12 — the grid gets 194). A border-box target already paid for
+    // them through `h_pb`; a content-box target has to lose them here.
+    const float outer_halves = collapsed
+        ? (resolved.outer_widths.left + resolved.outer_widths.right) * 0.5f
+        : 0.0f;
     if (s.table_layout == TableLayout::Fixed) {
         const float explicit_w = (s.width >= 0.0f)
             ? ((s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.width - h_pb)
-                                                      : s.width)
+                                                      : std::max(0.0f, s.width - outer_halves))
             : -1.0f;
         const float basis_w = (explicit_w >= 0.0f)
             ? explicit_w
@@ -1423,7 +1812,7 @@ void LayoutBox::layout_table(float containing_width) {
         if (growth > 0.0f) {
             const float target = std::max(0.0f, (s.box_sizing == BoxSizing::BorderBox)
                                                      ? s.width - h_pb
-                                                     : s.width);
+                                                     : s.width - outer_halves);
             const float extra = std::max(0.0f, std::min(min_total + growth, target) - min_total);
             for (std::size_t c = 0; c < column_count; ++c) {
                 column_widths[c] += extra * (col_pref[c] - column_widths[c]) / growth;
@@ -1501,7 +1890,7 @@ void LayoutBox::layout_table(float containing_width) {
     if (s.width >= 0.0f) {
         const float target = std::max(0.0f, (s.box_sizing == BoxSizing::BorderBox)
                                                  ? s.width - h_pb
-                                                 : s.width);
+                                                 : s.width - outer_halves);
         if (s.table_layout != TableLayout::Fixed && target > total && column_count > 0) {
             const float extra = (target - total) / static_cast<float>(column_count);
             for (auto& width : column_widths) width += extra;
@@ -1697,6 +2086,140 @@ void LayoutBox::layout_table(float containing_width) {
                 border.left = resolved.widths[i].left;
             }
         }
+    }
+
+    // The bands get their rectangles here, where the table's final box —
+    // grid plus the reserved outside halves — is known. Each band is centred
+    // on its line across the cross axis and spans its segment along the line,
+    // extended at each end by half the perpendicular band that crosses there:
+    // both bands then cover the corner square, and the origin order decides
+    // who keeps it (Chromium: p4's red top over the table's black left, p10's
+    // red cell left over the table's black top, p17's red cell left over the
+    // row's green top).
+    std::vector<LayoutBox::CollapsedBand> collapsed_bands;
+    LayoutBox::set_collapsed_bands(this, {});
+    if (collapsed) {
+        const float grid_bottom_offset = row_top.empty()
+            ? 0.0f
+            : row_top.back() + row_heights.back() + grid_spacing_y;
+        auto h_line_y = [&](std::size_t r) {
+            return dimensions.content.y +
+                   (r < row_count ? row_top[r] : grid_bottom_offset);
+        };
+        auto v_line_x = [&](std::size_t c) {
+            float offset = 0.0f;
+            for (std::size_t i = 0; i < c && i < column_widths.size(); ++i) {
+                offset += column_widths[i];
+            }
+            return grid_origin_x + (rtl ? grid_width() - offset : offset);
+        };
+        // The widest band on each line sets the corner extension.
+        std::vector<float> h_w(row_count + 1, 0.0f);
+        std::vector<float> v_w(column_count + 1, 0.0f);
+        for (const auto& band : resolved.bands) {
+            std::vector<float>& w = band.vertical ? v_w : h_w;
+            if (band.line < w.size()) w[band.line] = std::max(w[band.line], band.width);
+        }
+        // The shared boundary between two segments sits at the crossing
+        // band's far edge (Chromium: p6's red top runs to x=103, the right
+        // edge of the 6px band on the line at x=100, and the blue starts
+        // there — both segments meet at line + half, while the outer ends
+        // reach the box edges at line -/+ half).
+        const float dir = rtl ? -1.0f : 1.0f;
+        for (const auto& band : resolved.bands) {
+            Rect rect;
+            if (!band.vertical) {
+                const float lead = band.segment == 0
+                    ? v_line_x(0) - dir * v_w[0] * 0.5f
+                    : v_line_x(band.segment) + dir * v_w[band.segment] * 0.5f;
+                const float trail = v_line_x(band.segment + 1) +
+                                    dir * v_w[band.segment + 1] * 0.5f;
+                const float x0 = std::min(lead, trail);
+                const float x1 = std::max(lead, trail);
+                const float y = h_line_y(band.line) - band.width * 0.5f;
+                rect = Rect{x0, y, std::max(band.width, x1 - x0), band.width};
+            } else {
+                const float lead = band.segment == 0
+                    ? h_line_y(0) - h_w[0] * 0.5f
+                    : h_line_y(band.segment) + h_w[band.segment] * 0.5f;
+                const float trail = h_line_y(band.segment + 1) +
+                                    h_w[band.segment + 1] * 0.5f;
+                const float y0 = std::min(lead, trail);
+                const float y1 = std::max(lead, trail);
+                const float x = v_line_x(band.line) - band.width * 0.5f;
+                rect = Rect{x, y0, band.width, std::max(band.width, y1 - y0)};
+            }
+            collapsed_bands.push_back(LayoutBox::CollapsedBand{
+                rect, band.color, band.style, band.width, band.vertical});
+        }
+        // Chromium runs the wider of two crossing borders continuously
+        // through the junction: a strictly narrower band is clipped where a
+        // wider perpendicular band crosses it (the 6px table side stays
+        // whole through a 2px interior row border at a T-junction — the 24
+        // pixels the landing session sent back). Equal widths keep their
+        // overlap and the origin order decides the corner, which p4, p10 and
+        // p17 hold.
+        const auto bands_overlap = [](const Rect& a, const Rect& b) {
+            return a.x < b.x + b.width && b.x < a.x + a.width &&
+                   a.y < b.y + b.height && b.y < a.y + a.height;
+        };
+        const std::vector<LayoutBox::CollapsedBand> original = collapsed_bands;
+        std::vector<LayoutBox::CollapsedBand> uncut;
+        uncut.reserve(original.size());
+        for (std::size_t i = 0; i < original.size(); ++i) {
+            const auto& band = original[i];
+            // The spans along the band's long axis that a strictly wider
+            // perpendicular band takes out of it.
+            std::vector<std::pair<float, float>> cuts;
+            for (std::size_t j = 0; j < original.size(); ++j) {
+                if (i == j) continue;
+                const auto& other = original[j];
+                if (band.vertical == other.vertical) continue;
+                if (other.width <= band.width) continue;
+                if (!bands_overlap(band.rect, other.rect)) continue;
+                if (!band.vertical) {
+                    cuts.push_back({other.rect.x,
+                                    other.rect.x + other.rect.width});
+                } else {
+                    cuts.push_back({other.rect.y,
+                                    other.rect.y + other.rect.height});
+                }
+            }
+            if (cuts.empty()) {
+                uncut.push_back(band);
+                continue;
+            }
+            std::sort(cuts.begin(), cuts.end());
+            float pos = band.vertical ? band.rect.y : band.rect.x;
+            const float end = band.vertical
+                ? band.rect.y + band.rect.height
+                : band.rect.x + band.rect.width;
+            std::vector<std::pair<float, float>> pieces;
+            for (const auto& cut : cuts) {
+                if (cut.first > pos) {
+                    pieces.push_back({pos, std::min(cut.first, end)});
+                }
+                pos = std::max(pos, cut.second);
+                if (pos >= end) break;
+            }
+            if (pos < end) pieces.push_back({pos, end});
+            for (const auto& piece : pieces) {
+                const float length = piece.second - piece.first;
+                if (length <= 0.0f) continue;
+                Rect rect = band.rect;
+                if (!band.vertical) {
+                    rect.x = piece.first;
+                    rect.width = length;
+                } else {
+                    rect.y = piece.first;
+                    rect.height = length;
+                }
+                uncut.push_back(LayoutBox::CollapsedBand{
+                    rect, band.color, band.style, band.width, band.vertical});
+            }
+        }
+        collapsed_bands = std::move(uncut);
+        LayoutBox::set_collapsed_bands(this, std::move(collapsed_bands));
     }
 
     // Row and row-group boxes cover the grid, but not the outside border

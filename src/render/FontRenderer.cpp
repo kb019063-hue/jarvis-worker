@@ -660,6 +660,7 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
 
     m_ascent = read_i16_be(m_data, hhea_off + 4);
     m_descent = read_i16_be(m_data, hhea_off + 6);
+    m_line_gap = read_i16_be(m_data, hhea_off + 8);
     m_num_hmetrics = read_u16_be(m_data, hhea_off + 34);
     m_num_glyphs = read_u16_be(m_data, maxp_off + 4);
     if (m_num_glyphs == 0 || m_num_hmetrics == 0) return false;
@@ -6701,6 +6702,17 @@ FontRenderer& FontRenderer::instance() {
     return s_instance;
 }
 
+std::vector<std::string> ordered_face_paths(std::vector<std::string> paths, std::size_t limit) {
+    std::sort(paths.begin(), paths.end());
+    // The roots nest on purpose -- `/usr/share/fonts` is walked so that a host
+    // keeping its faces directly there is found, and `/usr/share/fonts/truetype`
+    // is walked so that one keeping them a directory deeper is -- so the same
+    // file arrives twice, as the same string both times.
+    paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+    if (paths.size() > limit) paths.resize(limit);
+    return paths;
+}
+
 namespace {
 
 // Where a host keeps TrueType faces. Walked once, at construction, and only
@@ -6716,9 +6728,16 @@ const char* const kFontDirectories[] = {
 
 /// Every `.ttf` under the system font directories, in a stable order.
 ///
-/// `limit` bounds the walk, not the answer: a host can hold a thousand faces
-/// and the walk is a `stat` per file. Nothing here loads or parses anything —
-/// the names are read later, and only for the files that are kept.
+/// The host's `readdir` order is not a stable order, and it is not the same on
+/// two machines holding the same fonts: it decides which faces a host with more
+/// faces than `limit` keeps as well as the order they are tried in. So the walk
+/// keeps everything it finds and `ordered_face_paths` sorts before it cuts —
+/// `sans-serif` is the first family the registration meets whose name contains
+/// `sans` (finding 1208), and on a host where that answer came from the walk
+/// one runner laid a line out at 19px and the next at 20px.
+///
+/// Nothing here loads or parses anything — the names are read later, and only
+/// for the files that are kept.
 std::vector<std::string> discover_font_files(std::size_t limit) {
     std::vector<std::string> out;
     std::error_code ec;
@@ -6731,11 +6750,9 @@ std::vector<std::string> discover_font_files(std::size_t limit) {
             const std::string ext = it->path().extension().string();
             if (ext != ".ttf" && ext != ".TTF") continue;
             out.push_back(it->path().string());
-            if (out.size() >= limit) return out;
         }
     }
-    std::sort(out.begin(), out.end());
-    return out;
+    return ordered_face_paths(std::move(out), limit);
 }
 
 /// The discovered files minus the two the primary faces came from — a face is
@@ -6935,6 +6952,7 @@ int FontRenderer::register_font_file(const std::string& path) {
     // A family that has appeared, or a generic that now maps somewhere else,
     // changes what a list resolves to.
     m_resolved.clear();
+    m_measure_cache.clear();
     const auto it = m_family_by_key.find(m_face_entries[index].key);
     const int id = it == m_family_by_key.end() ? kNoFamily : it->second;
     // What `kDefaultFamily` names, for a caller that has to say it: "the
@@ -6991,6 +7009,7 @@ int FontRenderer::register_webfont(std::string family, std::vector<WebfontFetche
     // mentioning it resolves to.
     m_resolved.clear();
     m_cache.clear();
+    m_measure_cache.clear();
     return m_family_by_key[key];
 }
 
@@ -7067,6 +7086,7 @@ void FontRenderer::clear_webfonts() {
     m_family_face_index.clear();
     m_face_entries = std::move(kept);
     m_resolved.clear();
+    m_measure_cache.clear();
 }
 
 std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold, bool italic,
@@ -7361,8 +7381,9 @@ void FontRenderer::set_fallbacks(std::vector<std::string> paths) {
     m_fallback_paths = std::move(paths);
     m_fallbacks.clear();
     m_next_fallback = 0;
-    // A cached glyph may have come from a face that is no longer in the set.
+    // Cached glyphs and advances may have come from a face no longer in the set.
     m_cache.clear();
+    m_measure_cache.clear();
 }
 
 const TrueTypeFont* FontRenderer::face_for(uint32_t codepoint, int font_weight, int family_id,
@@ -7438,6 +7459,16 @@ std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int fon
                                                         std::string_view css_family,
                                                         bool italic, int width_class) const {
     if (!(font_size > 0.0f)) return {0.0f, 0.0f};
+    const TrueTypeFont* font = line_face(font_weight, css_family, italic, width_class);
+    if (!font) return {font_size * 0.8f, font_size * 0.2f};
+    const float scale = font_size / static_cast<float>(font->units_per_em());
+    const float asc = static_cast<float>(font->ascent()) * scale;
+    const float desc = -static_cast<float>(font->descent()) * scale;
+    return {asc, desc};
+}
+
+const TrueTypeFont* FontRenderer::line_face(int font_weight, std::string_view css_family,
+                                            bool italic, int width_class) const {
     const bool want_bold = font_weight >= 600;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const TrueTypeFont* font = family_face(family_id, font_weight, want_bold, italic, width_class);
@@ -7446,11 +7477,24 @@ std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int fon
                    ? &m_bold
                    : (m_regular.is_loaded() ? &m_regular : nullptr);
     }
-    if (!font) return {font_size * 0.8f, font_size * 0.2f};
+    return font;
+}
+
+float FontRenderer::normal_line_height(float font_size, int font_weight,
+                                       std::string_view css_family, bool italic,
+                                       int width_class) const {
+    if (!(font_size > 0.0f)) return 0.0f;
+    const TrueTypeFont* font = line_face(font_weight, css_family, italic, width_class);
+    if (!font) return font_size * 1.25f;
     const float scale = font_size / static_cast<float>(font->units_per_em());
-    const float asc = static_cast<float>(font->ascent()) * scale;
-    const float desc = -static_cast<float>(font->descent()) * scale;
-    return {asc, desc};
+    // Each component is rounded to a whole pixel before the three are added,
+    // as Chromium's SimpleFontData does with lroundf — so the sum is not the
+    // rounding of the sum: 16px of DejaVu is 15 + 4 + 0 = 19 where the
+    // rounding of 18.625 is also 19, but 100px is 93 + 24 = 117 where the
+    // rounding of 116.4 would say 116 (Phase 1198).
+    return static_cast<float>(std::lround(static_cast<float>(font->ascent()) * scale)) +
+           static_cast<float>(std::lround(-static_cast<float>(font->descent()) * scale)) +
+           static_cast<float>(std::lround(static_cast<float>(font->line_gap()) * scale));
 }
 
 float FontRenderer::css_baseline_offset(float font_size, int font_weight,
@@ -7978,12 +8022,27 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
                                  uint8_t ligature_flags, uint32_t script_context) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
+    // Most intrinsic-size calls ask for the same short words repeatedly, even
+    // across relayout. Avoid retaining large or non-finite inputs.
+    const bool cacheable = utf8_text.size() <= 64 && std::isfinite(font_size);
+    MeasureKey key;
+    if (cacheable) {
+        key = MeasureKey{std::string(utf8_text), font_size, family_id, font_weight,
+                         width_class, script_context, ligature_flags, italic, kerning,
+                         visual_rtl, pre_reversed};
+        const auto found = m_measure_cache.find(key);
+        if (found != m_measure_cache.end()) return found->second;
+    }
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
     float total = 0.0f;
     for (const ShapedGlyph& sg : shaped) {
         total += sg.advance;
+    }
+    if (cacheable) {
+        if (m_measure_cache.size() >= kMaxCachedMeasures) m_measure_cache.clear();
+        m_measure_cache.emplace(std::move(key), total);
     }
     return total;
 }

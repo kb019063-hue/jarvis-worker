@@ -66,6 +66,15 @@ struct InlineFragment {
     std::string text;               // Word or text content
     SharedComputedStyle style{default_computed_style()}; // Visual styling for this fragment
     std::shared_ptr<LayoutBox> box; // Originating layout box
+    /// The enclosing inline box whose background this fragment's merged style
+    /// carries (`collect_items`' fold): a real `<span>`'s own text fragments
+    /// name the span's box here, and the painter reads the element's decoded
+    /// `url()` images through it. Null for a fragment whose style is its own
+    /// box's, and for a generated box's fragments — those carry their images
+    /// in the style itself (Phase 1106), which is how the painter tells the
+    /// two apart. Non-owning on purpose: the named box is an ancestor of the
+    /// fragment's own box in the same tree, and outlives its fragments.
+    const LayoutBox* background_box{nullptr};
     /// Non-transparent backgrounds of enclosing inline ancestors beneath this
     /// fragment's own background, stored innermost-ancestor-first so painting
     /// in reverse composites outermost -> innermost behind `style->background_color`.
@@ -94,6 +103,10 @@ struct LineBox {
     float baseline{0.0f};                 // Distance from top of line to font baseline
     float left_intrusion{0.0f};           // Space taken by floats on this line
     float right_intrusion{0.0f};
+    // How far the line was moved down before its first box, when a float
+    // inside an inline box kept that box from fitting beside it: the line
+    // starts under the float, not at the float's top.
+    float push_down{0.0f};
     std::vector<InlineFragment> fragments; // Inline fragments forming this line
     // Parallel to `fragments` when `apply_bidi_to_line` rewrote the line
     // into visual order, empty otherwise: a reader maps a visual piece
@@ -186,6 +199,10 @@ public:
     /// it contains its own floats (CSS 2.1 section 9.4.1).
     bool establishes_bfc() const;
 
+    bool is_iframe_node() const;
+    float iframe_intrinsic_width() const;
+    float iframe_intrinsic_height() const;
+
     /// Used border widths for one box, or empty to use style.border_width.
     /// Collapsed tables resolve each shared edge by width, then style, and
     /// hand the winner to every cell it touches; the half-paint model stays.
@@ -199,6 +216,30 @@ public:
     // `border_override` is the presence flag; keeping this payload inline avoids
     // a second optional discriminator on every layout box.
     BorderPaintOverride border_paint_override{};
+    /// One collapsed-table container band: a resolved row, row-group, column,
+    /// column-group or table edge as a ready-to-paint rectangle (Phase 1210).
+    /// The table box owns the list in paint order — lowest origin first — and
+    /// PaintCommand draws it before the cells, so a cell's own resolution
+    /// covers the segments it owns.
+    struct CollapsedBand {
+        Rect rect;
+        Color color;
+        BorderStyle style;
+        float width{0.0f};
+        bool vertical{false};  // a vertical strip; false: a horizontal one
+    };
+    /// The collapsed-table border bands live beside the box tree in a registry
+    /// keyed by box, not on the box: tests/suites/423 caps LayoutBox under 400
+    /// bytes and the vector would spend 24 of them on every box. The paint
+    /// reads them through `collapsed_bands_of`, `set_collapsed_bands` writes
+    /// them (an empty vector erases the entry), `shift_position` moves the
+    /// rectangles with their box, and `LayoutTree::build` clears the registry
+    /// so a table that left the tree leaves no entry behind.
+    static std::shared_ptr<std::vector<CollapsedBand>> collapsed_bands_of(
+        const LayoutBox* box);
+    static void set_collapsed_bands(const LayoutBox* box,
+                                    std::vector<CollapsedBand> bands);
+    static void clear_collapsed_bands();
     /// The background layers the canvas took over (CSS Backgrounds 3 §2.14.2,
     /// Phase 808): the whole stack of the html or body element the canvas
     /// paints for, bottom of the vector first at paint time. The box that
@@ -257,7 +298,12 @@ public:
 
     /// Horizontal intrusions at content-relative `y`.
     static void band_at(const std::vector<FloatBand>& bands, float y, float& left, float& right);
-    void layout(float containing_width, float containing_height = 0.0f);
+    // A **negative** containing height means "not known", so a definite zero
+    // (`height: 0` on the containing block) can be told apart from a caller
+    // that did not pass one: a child's `height: 10%` of a real zero is 0,
+    // which is what Chromium 158 and `main` do, and of an unknown height is
+    // `auto`. The default was `0.0f`, which made the two the same.
+    void layout(float containing_width, float containing_height = -1.0f);
     void dump(std::ostream& os, int indent = 0) const;
     void shift_position(float dx, float dy);
 
@@ -280,6 +326,12 @@ public:
     bool has_collapsed_margins : 1 {false};
     bool margin_self_collapsing : 1 {false};
     bool bottom_margin_has_clearance : 1 {false};
+    /// A collapsed table already paints this box's edges as bands in the
+    /// table's chrome: the box keeps its resolved border widths and styles
+    /// (tests/suites/543 reads them) but its own DrawBorder is skipped, so
+    /// a row's box band cannot eat a cell's corner (p17) and the cell's box
+    /// edges cannot overwrite the straddled band rectangles (p6).
+    bool collapsed_border_owned : 1 {false};
 
     void mark_needs_layout() {
         needs_layout = true;
@@ -302,6 +354,24 @@ public:
 
     static void resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& root, float viewport_w, float viewport_h);
 
+    /// Lays out an atomic inline-level box (a replaced element, an
+    /// `inline-block`) as one item of a line in a formatting context above it:
+    /// its percentages are shares of that context's content width, its edges
+    /// come from its style, and its own `layout()` runs against the same
+    /// width. The caller reads `dimensions.margin_box()`, which is what the
+    /// line advances over (CSS 2.1 §10.3.2, §10.3.9).
+    void layout_as_inline_item(float containing_width, float containing_height = -1.0f) {
+        // A **share of height** is resolved against the containing block's
+        // definite height, the same as any other box: `height: 50%` on a
+        // picture in an `inline-block` of `height: 200px` is 100. This was
+        // `-1.0f` whatever the caller knew, so the share never resolved and
+        // the picture kept its own 20 (40 by 20 where Chromium 158 has 180 by
+        // 90 for that share with `box-sizing: border-box`).
+        resolve_percentages(containing_width, containing_height);
+        apply_style_edges();
+        layout(containing_width, containing_height);
+    }
+
 private:
     /// Turns percentage lengths into pixels against this box's containing
     /// block. The percentage fields are kept, so a relayout at a different
@@ -319,16 +389,24 @@ private:
     void layout_table_row(float containing_width);
     void layout_table_cell(float containing_width);
     /// Lays a floated child out with a shrink-to-fit width.
-    void layout_float(float containing_width);
+    // `containing_height` is the same sentinel `layout()` takes: a negative
+    // value means the containing block has no definite height, so a
+    // percentage height on the float is `auto`. A definite zero from a
+    // `height: 0` containing block is passed through, because that zero is
+    // what makes the float's `height: 10%` resolve to 0.
+    void layout_float(float containing_width, float containing_height = -1.0f);
     /// Largest unbreakable inline content width, used as a table column floor.
     static float min_content_width(const LayoutBox& box, float fallback, bool ignore_width = false);
     /// Unwrapped preferred width, used by fit-content and shrink-to-fit sizing.
-    static float max_content_width(const LayoutBox& box, float fallback);
+    static float max_content_width(const LayoutBox& box, float fallback, float containing = 0.0f);
     void layout_flex(float containing_width);
     void layout_grid(float containing_width);
     void layout_image(float containing_width);
     void layout_inline(float containing_width);
     void layout_text(float containing_width);
+    // Whether this `inline-block` has to be measured before its children are
+    // laid out (a share or a float needs the block's width first).
+    bool needs_measure_before_children() const;
     void layout_inline_formatting_context(float containing_width);
 };
 

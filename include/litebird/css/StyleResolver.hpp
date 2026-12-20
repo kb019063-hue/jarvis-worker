@@ -6,6 +6,7 @@
 #include "litebird/dom/Element.hpp"
 #include "litebird/css/StyleSheet.hpp"
 #include "litebird/render/ImageFilter.hpp"
+#include "litebird/render/FontRenderer.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -41,6 +42,15 @@ enum class Display : uint8_t {
     Grid,
     None,
     InlineBlock,
+    /// CSS Display 3 §2.1: `inline flex` -- an inline-level flex container.
+    /// It participates in its parent's line as an atomic inline-level box
+    /// (like `inline-block`), while its children lay out as a flex
+    /// formatting context.
+    InlineFlex,
+    /// CSS Display 3 §2.1: `inline grid` -- the inline-level grid
+    /// container, the same atomic participation with a grid formatting
+    /// context inside.
+    InlineGrid,
     Table,
     TableRow,
     TableCell,
@@ -546,6 +556,11 @@ inline constexpr float kNoPercent = -std::numeric_limits<float>::infinity();
 
 struct ComputedStyle {
     Display display{Display::Inline};
+    /// `inline-flex` and `inline-grid`: set together with `Display::InlineFlex`
+    /// and `Display::InlineGrid` (Phase 1181) — their outside is inline, so
+    /// they are atomic inline boxes in a line (CSS Display 3 §2), and
+    /// `is_inline_block()` answers true for them.
+    bool inline_outside{false};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
     /// empty means `normal`/`none` (no box is generated), which is what the
     /// property computes to when the page says nothing. Phase 215 makes
@@ -609,6 +624,17 @@ struct ComputedStyle {
     bool height_fit_content{false};
     EdgeSizes margin{0.0f};
     EdgeSizes padding{0.0f};
+    /// Which cascade origin the winning `margin-top` (or the top of a winning
+    /// `margin`) came from: the user-agent sheet's own default, or a page's.
+    /// The quirks-mode rule that ignores a leading paragraph's top margin at
+    /// the body's top applies only to the *default* one, so the difference has
+    /// to survive the cascade: a page that writes `margin-top: 16px` — inline,
+    /// in a stylesheet, through a shorthand, in any spelling the parser takes —
+    /// gets its 16px, and only a page that says nothing is ignored (Phase
+    /// 1070). Only a value that is still the sheet's own reads true; a latter
+    /// author declaration that loses on importance still sets it false, because
+    /// it is the author's own declaration that the cascade dropped.
+    bool margin_top_from_user_agent{false};
 
     // Percentages cannot be resolved in the cascade -- they need a containing
     // block -- so they are stored here as the raw percentage (0-100) while the
@@ -718,6 +744,10 @@ struct ComputedStyle {
     std::string writing_mode{"horizontal-tb"};
     UnicodeBidi unicode_bidi{UnicodeBidi::Normal};
     WhiteSpace white_space{WhiteSpace::Normal};
+    // Break opportunities used by intrinsic sizing. The line breaker does
+    // not yet implement these properties (see finding 1164).
+    bool word_break_all{false};
+    bool overflow_wrap_anywhere{false};
     VerticalAlign vertical_align{VerticalAlign::Baseline};
     Visibility visibility{Visibility::Visible};
 
@@ -773,7 +803,14 @@ struct ComputedStyle {
     float effective_line_height() const {
         if (line_height_number >= 0.0f) return line_height_number * font_size;
         if (line_height >= 0.0f) return line_height;
-        return font_size * 1.25f;
+        // `normal` (nothing stated, or the keyword itself) is the face's own
+        // metrics — ascent, descent and line gap, each rounded to a whole
+        // pixel — not a flat 1.25em of the font size: Chromium draws a 16px
+        // DejaVu line 19 high and a 100px one 117, where 1.25em says 20 and
+        // 125 (Phase 1198; the row of `docs/tasks/1070-an-open-dialog-…`).
+        return FontRenderer::instance().normal_line_height(font_size, font_weight,
+                                                           font_family,
+                                                           font_style != FontStyle::Normal);
     }
 
     /// The percentage-free part of a `calc()` length that also carries a
@@ -885,6 +922,15 @@ struct ComputedStyle {
     float flex_basis{-1.0f}; // -1 indicates auto
 
     // Grid properties
+    // CSS Multi-column 1: `column-count` and the `columns` shorthand, as the
+    // number of columns, with `column-width` tracked only so that either alone
+    // makes a multicol container. The engine lays no columns out -- the box is
+    // an ordinary block -- but a multicol container is its own formatting
+    // context, so it keeps its first child's top margin, and a *break* at the
+    // end of a column truncates the last child's bottom margin, which is
+    // measurable (Phase 1070).
+    int column_count{0};      // 0: `column-count` is auto or never set
+    float column_width{0.0f}; // 0: `column-width` is auto or never set
     std::vector<float> grid_template_columns; // >0: fixed px, <0: fr units (-1.0f = 1fr)
     std::vector<float> grid_template_rows;
     float grid_column_gap{0.0f};
@@ -975,7 +1021,11 @@ struct ComputedStyle {
     bool contains_size() const { return (containment & static_cast<uint8_t>(Containment::Size)) != 0; }
 
     bool is_block() const { return display == Display::Block; }
-    bool is_inline_block() const { return display == Display::InlineBlock; }
+    bool is_inline_block() const {
+        return display == Display::InlineBlock ||
+               (inline_outside && (display == Display::Flex || display == Display::Grid ||
+                                   display == Display::InlineFlex || display == Display::InlineGrid));
+    }
     bool is_table() const { return display == Display::Table; }
     bool is_table_row() const { return display == Display::TableRow; }
     bool is_table_cell() const { return display == Display::TableCell; }
@@ -989,6 +1039,8 @@ struct ComputedStyle {
     }
     /// True for boxes that participate as block-level boxes in normal flow.
     bool is_block_level() const {
+        if (inline_outside && (display == Display::Flex || display == Display::Grid ||
+                               display == Display::InlineFlex || display == Display::InlineGrid)) return false;
         return display == Display::Block || display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
                display == Display::TableRow || display == Display::TableCell ||
@@ -996,8 +1048,20 @@ struct ComputedStyle {
     }
     bool is_floated() const { return float_type != FloatType::None; }
     bool is_inline() const { return display == Display::Inline; }
-    bool is_flex() const { return display == Display::Flex; }
-    bool is_grid() const { return display == Display::Grid; }
+    /// Any flex container, `inline flex` included: what lays out as a flex
+    /// formatting context (the box type follows this in `build_boxes`).
+    bool is_flex() const { return display == Display::Flex || display == Display::InlineFlex; }
+    bool is_grid() const { return display == Display::Grid || display == Display::InlineGrid; }
+    bool is_inline_flex() const { return display == Display::InlineFlex; }
+    bool is_inline_grid() const { return display == Display::InlineGrid; }
+    /// An atomic inline-level box: `inline-block`, `inline flex` or `inline
+    /// grid` (CSS Display 3 §2.1). Whether a box takes part in its parent's
+    /// line as one unbreakable piece asks this, not the box type -- the same
+    /// reason as `is_block_level_box` in `LayoutTree.cpp`.
+    bool is_atomic_inline() const {
+        return display == Display::InlineBlock || display == Display::InlineFlex ||
+               display == Display::InlineGrid;
+    }
     bool is_none() const { return display == Display::None; }
     /// `display: contents` -- no box of its own, children spliced into the
     /// parent. See `Display::Contents`.
@@ -1083,6 +1147,9 @@ public:
     void set_viewport(float w, float h) { m_viewport_width = w; m_viewport_height = h; }
     float viewport_width() const { return m_viewport_width; }
     float viewport_height() const { return m_viewport_height; }
+    void set_device_viewport(float w, float h) { m_device_width = w; m_device_height = h; }
+    float device_width() const { return m_device_width >= 0.0f ? m_device_width : m_viewport_width; }
+    float device_height() const { return m_device_height >= 0.0f ? m_device_height : m_viewport_height; }
 
     /// `flat_parent`, when given, is the computed style of the element's parent
     /// in the flat tree where that parent makes no box of its own (a
@@ -1090,6 +1157,13 @@ public:
     /// `inherit` reads it. Null means the parent is `parent_style`.
     ComputedStyle resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style = nullptr,
                                 const ComputedStyle* flat_parent = nullptr) const;
+
+    /// A length as a declaration writes one, in pixels: `50%` answers its
+    /// share (`50`), which is what the HTML `width` and `height` attributes of
+    /// a replaced element need when they carry one — `width="50%"` is half the
+    /// containing block and not fifty pixels. Public because layout reads the
+    /// attribute, which no declaration wrote.
+    float length_value(std::string_view val, float default_val = 0.0f) const { return parse_length(val, default_val); }
 
     /// The style of `element`'s `::before` (`which` 1) or `::after` (`which` 2)
     /// box, computed against the element's own style: what the standard calls
@@ -1231,6 +1305,8 @@ private:
     std::size_t m_next_author_selector_order{0};
     float m_viewport_width{800.0f};
     float m_viewport_height{600.0f};
+    float m_device_width{-1.0f};
+    float m_device_height{-1.0f};
     // Font size used to resolve em/ex/ch units for the element being resolved.
     mutable float m_em_base{16.0f};
     // The style `inherit` takes a value from while the element is cascaded:

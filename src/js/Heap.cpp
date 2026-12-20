@@ -10,6 +10,33 @@ namespace litebird {
 namespace {
 Heap::EnvironmentTracer g_environment_tracer;
 
+size_t estimated_live_array_storage(const JsObject& object) {
+    const size_t places = object.array_elements.size();
+    const size_t block_places = std::max<size_t>(1, 512 / sizeof(JsValue));
+    const size_t blocks = places / block_places + (places % block_places != 0);
+    size_t bytes = places > std::numeric_limits<size_t>::max() / sizeof(JsValue)
+        ? std::numeric_limits<size_t>::max() : places * sizeof(JsValue);
+    const size_t block_bytes = blocks > std::numeric_limits<size_t>::max() / sizeof(void*)
+        ? std::numeric_limits<size_t>::max() : blocks * sizeof(void*);
+    if (bytes > std::numeric_limits<size_t>::max() - block_bytes)
+        bytes = std::numeric_limits<size_t>::max();
+    else
+        bytes += block_bytes;
+    if (object.array_holes) {
+        const size_t words = object.array_holes->bits.size();
+        const size_t bitmap_bytes = words > std::numeric_limits<size_t>::max() / sizeof(uint64_t)
+            ? std::numeric_limits<size_t>::max() : words * sizeof(uint64_t);
+        const size_t overhead = sizeof(JsObject::Holes);
+        const size_t hole_bytes = bitmap_bytes > std::numeric_limits<size_t>::max() - overhead
+            ? std::numeric_limits<size_t>::max() : bitmap_bytes + overhead;
+        if (bytes > std::numeric_limits<size_t>::max() - hole_bytes)
+            bytes = std::numeric_limits<size_t>::max();
+        else
+            bytes += hole_bytes;
+    }
+    return bytes;
+}
+
 thread_local uint32_t t_agent = 0;
 std::atomic<uint32_t> g_next_agent{1};
 // Collections are numbered across all heaps, so a scope visited by one heap
@@ -27,10 +54,32 @@ std::atomic<uint64_t> g_epoch{0};
 
 void ArrayElements::report_growth(size_t before) {
     if (!m_heap) return;
-    const size_t places = std::bit_floor(size()) - std::bit_floor(before);
-    const size_t bytes = places > std::numeric_limits<size_t>::max() / sizeof(JsValue)
-        ? std::numeric_limits<size_t>::max() : places * sizeof(JsValue);
+    const size_t old_places = std::bit_floor(before);
+    const size_t places = std::bit_floor(size());
+    const size_t added_places = places - old_places;
+    size_t bytes = added_places > std::numeric_limits<size_t>::max() / sizeof(JsValue)
+        ? std::numeric_limits<size_t>::max() : added_places * sizeof(JsValue);
+
+    // std::deque does not expose its allocated blocks or map capacity. Include
+    // a conservative estimate of one map pointer per 512 bytes of elements;
+    // this follows the usual deque block scale without pretending to measure
+    // allocator-specific slack. Charge only at the same power-of-two growth
+    // points as the element estimate, keeping the hot push path logarithmic.
+    const size_t block_places = std::max<size_t>(1, 512 / sizeof(JsValue));
+    const size_t old_blocks = old_places / block_places + (old_places % block_places != 0);
+    const size_t blocks = places / block_places + (places % block_places != 0);
+    const size_t added_blocks = blocks - old_blocks;
+    const size_t map_bytes = added_blocks > std::numeric_limits<size_t>::max() / sizeof(void*)
+        ? std::numeric_limits<size_t>::max() : added_blocks * sizeof(void*);
+    if (bytes > std::numeric_limits<size_t>::max() - map_bytes)
+        bytes = std::numeric_limits<size_t>::max();
+    else
+        bytes += map_bytes;
     m_heap->account_array_growth(m_agent, bytes);
+}
+
+void ArrayElements::report_aux_growth(size_t bytes) {
+    if (m_heap && bytes) m_heap->account_array_growth(m_agent, bytes);
 }
 
 PropertyMap* JsObject::private_map(bool create) {
@@ -179,6 +228,15 @@ JsObject* Heap::allocate_object() {
 }
 
 void Heap::account_array_growth(uint32_t agent, size_t bytes) {
+    account_spill(agent, bytes);
+}
+
+/// Storage that is not a cell: a property map's entries, a string's buffer.
+/// It joins the same per-agent byte budget an array's places use (Phase 1091),
+/// so a program whose garbage is all of that size is collected before the
+/// process holds gigabytes of it.
+void Heap::account_spill(uint32_t agent, size_t bytes) {
+    if (bytes == 0) return;
     if (m_stress_enabled.load(std::memory_order_relaxed) ||
         !m_auto_gc_enabled.load(std::memory_order_relaxed)) return;
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -195,6 +253,28 @@ void Heap::account_array_growth(uint32_t agent, size_t bytes) {
     st.pending = true;
     if (agent == 0) m_main_auto_pending.store(true, std::memory_order_release);
     else m_worker_pending_mask.fetch_or(uint64_t(1) << (agent & 63), std::memory_order_release);
+}
+
+namespace {
+/// Spill bytes not yet handed to the heap. A property enters a map millions of
+/// times in a run of a page, and each one is smaller than a cache line: taking
+/// the heap's mutex for every entry cost 12 % of a loop of small objects, and
+/// one for every kilobyte still cost 8 %, so the count is kept here and handed
+/// over eight kilobytes at a time — a thousandth of the budget, which is far
+/// finer than the moment a collection can be served at anyway.
+thread_local size_t t_spill_pending = 0;
+constexpr size_t kSpillBatchBytes = 8192;
+}
+
+void heap_account_spill(size_t bytes) {
+    if (bytes == 0) return;
+    t_spill_pending += bytes;
+    if (t_spill_pending < kSpillBatchBytes) return;
+    const size_t flush = t_spill_pending;
+    t_spill_pending = 0;
+    Heap& heap = Heap::default_heap();
+    if (!heap.auto_gc_enabled()) return;
+    heap.account_spill(t_agent, flush);
 }
 
 Heap::AgentAutoState& Heap::agent_auto_state_locked(uint32_t agent) {
@@ -760,11 +840,12 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
                     // Array-marked cells are counted too, at a smaller
                     // empirical weight than cells that can trace a realm.
                     const size_t weight = object->is_array ? kAutoGcArrayCellWeightBytes : kAutoGcCellWeightBytes;
+                    const size_t storage = estimated_live_array_storage(*object);
                     const size_t room = std::numeric_limits<size_t>::max() - weighted_live_bytes;
-                    if (weight > room || object->array_elements.size() > (room - weight) / sizeof(JsValue))
+                    if (weight > room || storage > room - weight)
                         weighted_live_bytes = std::numeric_limits<size_t>::max();
                     else
-                        weighted_live_bytes += weight + object->array_elements.size() * sizeof(JsValue);
+                        weighted_live_bytes += weight + storage;
                 }
             } else {
                 *link = cell->next_cell;

@@ -145,6 +145,11 @@
       "disagree": 0,
       "max_dev": 0.0
     },
+    "table-block-and-text": {
+      "boxes": 13,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
     "table-caption-widens-grid": {
       "boxes": 15,
       "disagree": 0,
@@ -197,6 +202,6 @@
     "version": "158.0.8127.0"
   },
   "font_probe_px": 138.109,
-  "measured": "2026-12-08",
+  "measured": "2026-12-18",
   "refused": {}
 }

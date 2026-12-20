@@ -145,6 +145,7 @@ public:
         for (auto& attribute : attributes) {
             element->set_attribute_ns(attribute.name.namespace_uri, attribute.name.qualified, std::move(attribute.value));
         }
+        element->init_media_attributes();
         m_open.back()->append_child(element);
         // What is inside a <template> of XHTML goes into its contents.
         if (element->template_contents()) m_open.push_back(element->template_contents());

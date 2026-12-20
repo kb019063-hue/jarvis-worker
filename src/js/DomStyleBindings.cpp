@@ -5428,6 +5428,10 @@ public:
     /// so an inherited property and `inherit` take that element's own computed
     /// value, and every other property starts at the initial value.
     bool generated{false};
+    /// Which of the two it is: `false` for `::before`, `true` for `::after`.
+    /// The layout keeps what each of the two boxes holds apart, and a used
+    /// size is read for one of them (Phase 1249).
+    bool generated_after{false};
 
     void clear() {
         entries.clear();
@@ -5435,6 +5439,7 @@ public:
         next_cascade_order = 0;
         orphan = false;
         generated = false;
+        generated_after = false;
     }
 
     const Entry* find(const std::string& name) const {
@@ -9618,6 +9623,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     block.clear();
 
     block.generated = pseudo_element == "before" || pseudo_element == "after";
+    block.generated_after = pseudo_element == "after";
     // A generated box has its originating element to inherit from; every
     // other pseudo-element the reader computes (`::backdrop`) has nothing.
     block.orphan = !pseudo_element.empty() && !block.generated;
@@ -13116,7 +13122,9 @@ struct GeneratedFont {
     uint8_t ligature_flags{FontVariantLigatures::Normal};
     double line_height{20.0};
     bool wrap{true};
-    bool preserve_breaks{false};
+    /// Whether a newline in the text ends a line whatever the width:
+    /// `pre-line`, `pre-wrap` and `break-spaces` (CSS Text 3 §4.1).
+    bool newlines{false};
 };
 
 double measure_generated(const GeneratedFont& font, const std::string& text) {
@@ -13142,31 +13150,10 @@ double shrink_to_fit(const GeneratedFont& font, const std::string& text, double 
     return std::min(std::max(minimum_width(font, text), std::max(available, 0.0)), measure_generated(font, text));
 }
 
-/// How many lines the text takes in `width`, wrapped the way
-/// `LayoutBox::layout_text` wraps a text box: greedily, at the spaces. A text
-/// with no word in it takes none.
-std::size_t generated_line_count(const GeneratedFont& font, const std::string& text, double width) {
-    if (font.preserve_breaks) {
-        // pre-line collapses spaces and allows wrapping, but each segment
-        // break ends a line even if the segment contains only whitespace.
-        // A final segment break does not create an additional empty line.
-        GeneratedFont collapsed = font;
-        collapsed.preserve_breaks = false;
-        std::size_t lines = 0;
-        std::size_t start = 0;
-        for (;;) {
-            const std::size_t end = text.find('\n', start);
-            const std::string segment = text.substr(start, end == std::string::npos ? end : end - start);
-            const std::size_t wrapped = generated_line_count(collapsed, segment, width);
-            if (end == std::string::npos) return lines + wrapped;
-            lines += std::max<std::size_t>(wrapped, 1);
-            start = end + 1;
-        }
-    }
-    if (!font.wrap) {
-        if (text.empty()) return 0;
-        return 1 + static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n'));
-    }
+/// How many lines a text with no newline in it takes in `width`, wrapped the
+/// way `LayoutBox::layout_text` wraps a text box: greedily, at the spaces. A
+/// text with no word in it takes none.
+std::size_t generated_wrapped_lines(const GeneratedFont& font, const std::string& text, double width) {
     std::istringstream words(text);
     std::string word;
     std::string current;
@@ -13190,6 +13177,44 @@ std::size_t generated_line_count(const GeneratedFont& font, const std::string& t
     return lines;
 }
 
+/// How many lines the text takes in `width`. A text with no word in it and no
+/// newline takes none.
+///
+/// A preserved newline ends a line whatever the width (CSS Text 3 §4.1), which
+/// the wrap above does not see: it reads a newline as a space. So every
+/// newline is a break, and the lines are counted on each piece between two of
+/// them. The newline that ends the text is the exception: it ends the last
+/// line and opens none, so a text that ends with one has no line after it --
+/// `content: "a\A b\A"` is two lines, `"a\A"` and `"\A"` one each (Chromium
+/// 158: 24px, 12px and 12px for a 12px line).
+std::size_t generated_line_count(const GeneratedFont& font, const std::string& text, double width) {
+    if (text.empty()) return 0;
+    if (!font.wrap) {
+        // `pre` and `nowrap`: nothing wraps, so the lines are the pieces.
+        std::size_t lines = 1 + static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n'));
+        if (text.back() == '\n') --lines;
+        return lines;
+    }
+    if (!font.newlines) return generated_wrapped_lines(font, text, width);
+    std::size_t lines = 0;
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t newline = text.find('\n', start);
+        const bool last = newline == std::string::npos;
+        const std::string piece = text.substr(start, last ? std::string::npos : newline - start);
+        if (!last) {
+            // A newline ends this line, so the line is there even with no
+            // word on it.
+            lines += std::max<std::size_t>(generated_wrapped_lines(font, piece, width), 1);
+            start = newline + 1;
+            continue;
+        }
+        // The last piece: nothing after the newline that ends the text, and
+        // spaces that collapse away make no line of their own.
+        return lines + generated_wrapped_lines(font, piece, width);
+    }
+}
+
 void append_utf8(std::string& out, unsigned code) {
     if (code < 0x80) {
         out += static_cast<char>(code);
@@ -13210,15 +13235,25 @@ void append_utf8(std::string& out, unsigned code) {
 
 /// The text a generated box holds, from the computed `content`: strings, and
 /// `attr()` read from the originating element. `none` generates no box, and
-/// what cannot be read as text here (a counter, a url, a gradient, a quote
-/// keyword) has no size this code can stand behind: both say so, and the
-/// computed value stands.
-bool generated_box_text(const Element& element, const std::string& content, std::string& text) {
+/// what cannot be read as text here (a url, a gradient, an ident that is no
+/// component of a list) has no size this code can stand behind: both say so,
+/// and the computed value stands.
+///
+/// A counter, a quote keyword and a `var()` are not read here. They are
+/// evaluated where the box is made -- against the counter state of the place
+/// the box stands in, and the custom properties of the pseudo-element -- and
+/// the layout keeps what it put in the box (Phase 1249). So a list that holds
+/// one of them is read from there: when the layout made a box with text in it,
+/// and when every component of the list was a text component. `after` says
+/// which of the element's two generated boxes the list belongs to.
+bool generated_box_text(const Element& element, const std::string& content, bool after, std::string& text) {
     text.clear();
-    const std::string lower = ascii_lower(trim(content));
-    if (lower.empty() || lower == "none" || lower == "normal") return false;
+    const std::string lower = ascii_lower(content);
+    const std::string keyword = trim(lower);
+    if (keyword.empty() || keyword == "none" || keyword == "normal") return false;
     std::size_t at = 0;
     bool any = false;
+    bool evaluated = false;   // a component only the layout can evaluate
     while (at < content.size()) {
         while (at < content.size() && std::isspace(static_cast<unsigned char>(content[at]))) ++at;
         if (at >= content.size()) break;
@@ -13264,9 +13299,52 @@ bool generated_box_text(const Element& element, const std::string& content, std:
             any = true;
             continue;
         }
-        return false;
+        // A component that starts with an identifier: a function, or a quote
+        // keyword. Anything else is not a component of a content list.
+        const auto ident_char = [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+        };
+        if (!std::isalpha(static_cast<unsigned char>(content[at])) && content[at] != '-' && content[at] != '_') {
+            return false;
+        }
+        const std::size_t start = at;
+        while (at < content.size() && ident_char(content[at])) ++at;
+        const std::string name = lower.substr(start, at - start);
+        std::size_t open = at;
+        while (open < content.size() && std::isspace(static_cast<unsigned char>(content[open]))) ++open;
+        if (open < content.size() && content[open] == '(') {
+            if (name != "counter" && name != "counters" && name != "var") return false;
+            // The matching `)`, past any string that holds one.
+            std::size_t close = open + 1;
+            int depth = 1;
+            char quote = 0;
+            for (; close < content.size(); ++close) {
+                const char c = content[close];
+                if (quote) {
+                    if (c == '\\' && close + 1 < content.size()) ++close;
+                    else if (c == quote) quote = 0;
+                    continue;
+                }
+                if (c == '"' || c == '\'') quote = c;
+                else if (c == '(') ++depth;
+                else if (c == ')' && --depth == 0) break;
+            }
+            if (close >= content.size()) return false;   // a function that does not end
+            at = close + 1;
+            evaluated = true;
+            continue;
+        }
+        if (name != "open-quote" && name != "close-quote" && name != "no-open-quote" && name != "no-close-quote") {
+            return false;
+        }
+        evaluated = true;
     }
-    return any;
+    if (!evaluated) return any;
+    std::string laid_out;
+    bool plain = false;
+    if (!element.generated_text(after ? 1 : 0, laid_out, plain) || !plain) return false;
+    text = std::move(laid_out);
+    return true;
 }
 
 /// What `display` asks of a box: an inline box, whose width is its content's;
@@ -13460,8 +13538,18 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
     // §10.3.1 leaves the declaration computable, and a browser reports it.
     if (level == BoxLevel::Inline && !out_of_flow && !floated && !item) return false;
 
+    // The list as declared, when it holds a `var()`: what such a list computes
+    // to is not read here, and what the box holds is the layout's to say.
+    std::string content = value("content");
+    {
+        std::string declared;
+        if (declared_in(block, "content", declared) == Found::Yes &&
+            ascii_lower(declared).find("var(") != std::string::npos) {
+            content = declared;
+        }
+    }
     std::string text;
-    if (!generated_box_text(element, value("content"), text)) return false;
+    if (!generated_box_text(element, content, block.generated_after, text)) return false;
 
     GeneratedFont font;
     BoxUnits units;
@@ -13541,7 +13629,7 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         }
         const std::string white_space = value("white-space");
         font.wrap = white_space != "nowrap" && white_space != "pre";
-        font.preserve_breaks = white_space == "pre-line";
+        font.newlines = white_space == "pre-line" || white_space == "pre-wrap" || white_space == "break-spaces";
         // `normal` is what the layout takes it for (LayoutBox.cpp).
         font.line_height = font.size * 1.25;
         const std::string line_height = value("line-height");

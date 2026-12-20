@@ -4331,10 +4331,17 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
 std::string StyleResolver::evaluate_content(const std::string& raw_in,
                                             const Element* element,
                                             const std::unordered_map<std::string, std::string>& vars,
-                                            const std::unordered_map<std::string, std::vector<int>>* counters) const {
+                                            const std::unordered_map<std::string, std::vector<int>>* counters,
+                                            bool* plain) const {
+    if (plain) *plain = true;
     std::string raw = raw_in;
     if (raw.find("var(") != std::string::npos && !vars.empty()) {
-        raw = resolve_var_functions(raw, vars);
+        // A reference that is not set and has no fallback makes the
+        // declaration invalid at computed-value time (CSS Variables 1 §3): the
+        // text is evaluated as before, and a reader is told.
+        bool invalid = false;
+        raw = resolve_var_functions(raw, vars, 0, &invalid);
+        if (invalid && plain) *plain = false;
     }
     std::string trimmed = css_trim_copy(raw);
     std::string lower = css_to_lower(trimmed);
@@ -4354,6 +4361,7 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
             if (css_decode_string_at(raw, i, text)) {
                 result += text;
             } else {
+                if (plain) *plain = false;
                 ++i;
             }
             continue;
@@ -4391,8 +4399,13 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
                 } else if (lower_ident == "counters") {
                     result += eval_counters_function(inner, counters);
                 } else if (lower_ident == "url") {
+                    if (plain) *plain = false;
                 } else if (lower_ident == "var") {
+                    // A `var()` the substitution did not take out: there were
+                    // no custom properties to substitute it with.
+                    if (plain) *plain = false;
                 } else {
+                    if (plain) *plain = false;
                 }
                 i = k;
                 continue;
@@ -4401,9 +4414,16 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
             else if (lower_ident == "close-quote") result += "\"";
             else if (lower_ident == "no-open-quote" || lower_ident == "no-close-quote") { }
             else if (lower_ident == "normal" || lower_ident == "none") { }
-            else { }
+            else {
+                // An ident that is no component of a content list: the
+                // declaration is not one (CSS Generated Content 3 §2).
+                if (plain) *plain = false;
+            }
             continue;
         }
+        // A character that is no part of a component -- the `/` of an
+        // alternative text, say, which this evaluator does not read.
+        if (plain) *plain = false;
         ++i;
     }
     return result;

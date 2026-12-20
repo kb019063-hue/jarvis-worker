@@ -651,7 +651,11 @@ struct ComputedStyle {
     EdgeSizes border_width{0.0f};
     /// `border-style`, one per edge, parallel to `border_width`.
     EdgeStyles border_style{};
-    Color border_color{Color::black()};
+    /// `border-color`, one per edge, parallel to `border_width` and
+    /// `border_style` (Phase 1262): `border-left-color` and `border-top-color`
+    /// are different declarations and Chromium keeps their values apart, where
+    /// one colour field let the last one written paint all four edges.
+    EdgeColors border_color{Color::black()};
     /// `outline`, which a box draws around its border box without taking any
     /// room (`outline-offset` moves it out; a negative one pulls it in). It is
     /// not part of the box model, so it is not an `EdgeSizes`: it is one ring

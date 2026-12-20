@@ -252,7 +252,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
         const auto& border = entry.box->style->border_width;
         used.emplace_back(collapsed_border_width(border.top), collapsed_border_width(border.right),
                           collapsed_border_width(border.bottom), collapsed_border_width(border.left));
-        used_colors.push_back(EdgeColors(entry.box->style->border_color));
+        used_colors.push_back(entry.box->style->border_color);
         used_styles.push_back(entry.box->style->border_style);
     }
 
@@ -300,7 +300,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                     const int side = rtl ? 3 : 1;
                     width = rtl ? entry.box->style->border_width.left
                                 : entry.box->style->border_width.right;
-                    color = entry.box->style->border_color;
+                    color = rtl ? entry.box->style->border_color.left
+                                : entry.box->style->border_color.right;
                     style = rtl ? entry.box->style->border_style.left
                                 : entry.box->style->border_style.right;
                     members.emplace_back(i, side);
@@ -308,7 +309,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                     const int side = rtl ? 1 : 3;
                     width = rtl ? entry.box->style->border_width.right
                                 : entry.box->style->border_width.left;
-                    color = entry.box->style->border_color;
+                    color = rtl ? entry.box->style->border_color.right
+                                : entry.box->style->border_color.left;
                     style = rtl ? entry.box->style->border_style.right
                                 : entry.box->style->border_style.left;
                     members.emplace_back(i, side);
@@ -339,7 +341,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                                    : cs.border_style.right;
                         if (beats(width, st, origin, winner, winning_style, winning_origin)) {
                             winner = width;
-                            winner_color = cs.border_color;
+                            winner_color = rtl ? cs.border_color.left
+                                               : cs.border_color.right;
                             winning_style = st;
                             winning_origin = origin;
                         }
@@ -351,7 +354,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                                    : cs.border_style.left;
                         if (beats(width, st, origin, winner, winning_style, winning_origin)) {
                             winner = width;
-                            winner_color = cs.border_color;
+                            winner_color = rtl ? cs.border_color.right
+                                               : cs.border_color.left;
                             winning_style = st;
                             winning_origin = origin;
                         }
@@ -385,12 +389,12 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                 BorderStyle style = BorderStyle::None;
                 if (entry.row + entry.rowspan == b) {
                     width = entry.box->style->border_width.bottom;
-                    color = entry.box->style->border_color;
+                    color = entry.box->style->border_color.bottom;
                     style = entry.box->style->border_style.bottom;
                     members.emplace_back(i, 2);
                 } else if (entry.row == b) {
                     width = entry.box->style->border_width.top;
-                    color = entry.box->style->border_color;
+                    color = entry.box->style->border_color.top;
                     style = entry.box->style->border_style.top;
                     members.emplace_back(i, 0);
                 } else {
@@ -412,7 +416,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                     ? box->style->border_style.bottom : box->style->border_style.top;
                 if (beats(width, style, origin, winner, winning_style, winning_origin)) {
                     winner = width;
-                    winner_color = box->style->border_color;
+                    winner_color = side == 2 ? box->style->border_color.bottom
+                                             : box->style->border_color.top;
                     winning_style = style;
                     winning_origin = origin;
                 }
@@ -459,6 +464,12 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
              : (side == 2) ? edges.bottom
                            : edges.left;
     };
+    auto edge_color = [](const EdgeColors& edges, int side) {
+        return (side == 0) ? edges.top
+             : (side == 1) ? edges.right
+             : (side == 2) ? edges.bottom
+                           : edges.left;
+    };
     auto touches_perimeter = [&](const PlacedCell& entry, int side, std::size_t segment) {
         switch (side) {
             case 0: // top
@@ -488,7 +499,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
         float max_width = 0.0f;
         for (std::size_t segment = 0; segment < segment_count; ++segment) {
             float winner = edge_width(table_style.border_width, side);
-            Color winner_color = table_style.border_color;
+            Color winner_color = edge_color(table_style.border_color, side);
             BorderStyle winning_style = edge_style(table_style.border_style, side);
             int winning_origin = kOriginTable;
             std::vector<std::pair<std::size_t, int>> members;
@@ -502,7 +513,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                 if (beats(width, candidate_style, kOriginCell, winner,
                           winning_style, winning_origin)) {
                     winner = width;
-                    winner_color = style.border_color;
+                    winner_color = edge_color(style.border_color, side);
                     winning_style = candidate_style;
                     winning_origin = kOriginCell;
                 }
@@ -519,7 +530,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                 const BorderStyle style = edge_style(box->style->border_style, edge_side);
                 if (beats(width, style, origin, winner, winning_style, winning_origin)) {
                     winner = width;
-                    winner_color = box->style->border_color;
+                    winner_color = edge_color(box->style->border_color, edge_side);
                     winning_style = style;
                     winning_origin = origin;
                 }
@@ -569,7 +580,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                         const BorderStyle style = edge_style(cs.border_style, side);
                         if (beats(width, style, origin, winner, winning_style, winning_origin)) {
                             winner = width;
-                            winner_color = cs.border_color;
+                            winner_color = edge_color(cs.border_color, side);
                             winning_style = style;
                             winning_origin = origin;
                         }
@@ -1561,7 +1572,7 @@ void LayoutBox::layout_table(float containing_width) {
             const EdgeSizes old_border = dimensions.border;
             border_override = table_border;
             border_paint_override = LayoutBox::BorderPaintOverride{
-                EdgeColors(s.border_color), table_border_styles};
+                s.border_color, table_border_styles};
             dimensions.border = table_border;
             shift_position(dimensions.border.left - old_border.left,
                            dimensions.border.top - old_border.top);
@@ -1578,7 +1589,7 @@ void LayoutBox::layout_table(float containing_width) {
             if (!box) return;
             box->border_override = box->style->border_width;
             box->border_paint_override = LayoutBox::BorderPaintOverride{
-                EdgeColors(box->style->border_color), box->style->border_style};
+                box->style->border_color, box->style->border_style};
             box->collapsed_border_owned = true;
         };
         for (const auto& row : row_boxes) prepare_container_border(row);

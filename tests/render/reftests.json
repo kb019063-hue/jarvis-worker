@@ -3354,6 +3354,56 @@
         }
       ],
       "note": "Phase 1210: Chromium keeps the 6px table side whole where the 2px interior row border meets it (2x2x6 = 24 pixels the border used to take); the narrower band is clipped at the wider one, and the landing session measured this on its own browser."
+    },
+    {
+      "name": "per_edge_border_colours_paint_their_own_edge",
+      "title": "Four border colours on one box each paint their own edge, and a longhand colours its edge only",
+      "html": "<!doctype html><html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  #a { position: absolute; left: 20px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-left: 6px solid #2244aa;\n       border-bottom: 6px solid #00aa00; border-right: 6px solid #ffcc00;\n       background: #ffee88; }\n  #b { position: absolute; left: 140px; top: 20px; width: 80px; height: 60px;\n       border: 6px solid #cc2222; border-left-color: #2244aa;\n       background: #ffee88; }\n</style></head>\n<body><div id=\"a\"></div><div id=\"b\"></div></body></html>\n",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 22,
+          "colour": "#cc2222",
+          "describe": "the top edge keeps the colour its own declaration gave"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 50,
+          "colour": "#2244aa",
+          "describe": "the left edge keeps its own colour down the side"
+        },
+        {
+          "kind": "pixel",
+          "x": 108,
+          "y": 50,
+          "colour": "#ffcc00",
+          "describe": "the right edge keeps its own colour down the side"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 88,
+          "colour": "#00aa00",
+          "describe": "the bottom edge keeps the colour its own declaration gave"
+        },
+        {
+          "kind": "pixel",
+          "x": 180,
+          "y": 22,
+          "colour": "#cc2222",
+          "describe": "the shorthand's colour paints the top"
+        },
+        {
+          "kind": "pixel",
+          "x": 142,
+          "y": 50,
+          "colour": "#2244aa",
+          "describe": "the left longhand colours the left edge only"
+        }
+      ],
+      "note": "Phase 1262: one colour field let the last declaration written paint all four edges (the whole box yellow, then blue); Chromium keeps the four apart. The corner squares where two colours meet are a separate open question: the bitmap rasterizer splits them squarely where Chromium draws the diagonal, so no corner pixel is asserted here."
     }
   ]
 }

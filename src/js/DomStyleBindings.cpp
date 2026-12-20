@@ -5686,6 +5686,16 @@ public:
         return const_cast<Entry*>(static_cast<const Block*>(this)->find(name));
     }
 
+    // A parsed declaration list keeps each winner at its application place,
+    // including longhands expanded from a shorthand. store() deliberately
+    // replaces in place for script writes; only the completed parse sorts.
+    // Restoring an earlier important winner also restores its cascade_order.
+    void finish_parse_order() {
+        std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+            return a.cascade_order < b.cascade_order;
+        });
+    }
+
     // A value carrying var() cannot be told apart into components, so the
     // shorthand stays whole under its own name (set() below). Both references
     // still list its covered longhands for it: `transition: var(--x)` answers
@@ -7687,6 +7697,7 @@ void apply_declarations(Block& block, const std::string& text, bool inline_mode 
         if (!is_css_property(declaration.name)) continue;
         set_while_parsing(block, declaration.name, declaration.value, declaration.important, inline_mode);
     }
+    block.finish_parse_order();
 }
 
 // ---------------------------------------------------------------------------
@@ -14919,6 +14930,7 @@ struct StyleState : JsExotic {
                     set_while_parsing(block, declaration.name, declaration.value, declaration.important, true);
                 }
             }
+            if (!font_face()) block.finish_parse_order();
             source = block_text();
             if (font_face() && !rule->rule->font_face_parsed) {
                 *declarations = parse_declarations(source);

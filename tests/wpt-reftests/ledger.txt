@@ -77,7 +77,6 @@ css-backgrounds/css-box-shadow-001.html -> css-backgrounds/reference/css-box-sha
 css-backgrounds/css3-background-origin-border-box.html -> css-backgrounds/reference/css3-background-origin-border-box-ref.html
 css-backgrounds/css3-box-shadow.html -> css-backgrounds/reference/css3-box-shadow-ref.html
 css-backgrounds/document-canvas-remove-body.html -> css-backgrounds/document-canvas-remove-body-ref.html
-css-backgrounds/fieldset-inset-shadow.html -> css-backgrounds/fieldset-inset-shadow-ref.html
 css-backgrounds/inset-box-shadow-scroll.html -> css-backgrounds/inset-box-shadow-scroll-ref.html
 css-backgrounds/inset-box-shadow-stacking-context-scroll.html -> css-backgrounds/inset-box-shadow-scroll-ref.html
 css-backgrounds/linear-gradient-currentcolor-first-line.html -> css-backgrounds/linear-gradient-currentcolor-first-line-ref.html

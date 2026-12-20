@@ -1077,7 +1077,8 @@ bool LayoutBox::establishes_ifc() const {
             child->box_type == BoxType::AnonymousBlock ||
             child->box_type == BoxType::TableNode ||
             child->box_type == BoxType::TableRowNode ||
-            child->box_type == BoxType::TableCellNode) {
+            child->box_type == BoxType::TableCellNode ||
+            (child->is_iframe_node() && child->style->is_block_level() && !child->style->is_inline_block())) {
             return false;
         }
         // A replaced element is blockified when its `display` says block
@@ -2121,16 +2122,27 @@ void LayoutBox::layout_flex(float containing_width) {
             if (cs.min_width >= 0.0f) {
                 min_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.min_width - h_pb)
                                                                    : cs.min_width;
-            } else if (child->box_type == BoxType::ImageNode && child->image &&
-                       child->image->width > 0) {
+            } else if (child->box_type == BoxType::ImageNode &&
+                       (child->is_iframe_node() || (child->image && child->image->width > 0))) {
                 // The automatic minimum of a replaced flex item is its
                 // min-content width (the intrinsic width), capped by a
                 // definite preferred width. Eight 50%-wide pictures in a
                 // 300px row therefore remain 40px each; a declared 30px width
-                // still wins over a 40px intrinsic size.
-                const float intrinsic = static_cast<float>(child->image->width);
-                const float preferred = cs.width >= 0.0f ? cs.width : intrinsic;
-                min_size = std::max(0.0f, std::min(intrinsic, preferred) - h_pb);
+                // still wins over a 40px intrinsic size. An iframe's image is
+                // rasterized after layout, so read its intrinsic width here.
+                if (child->is_iframe_node()) {
+                    const float intrinsic = child->iframe_intrinsic_width();
+                    const float preferred = (cs.width >= 0.0f)
+                                                ? ((cs.box_sizing == BoxSizing::BorderBox)
+                                                       ? std::max(0.0f, cs.width - h_pb)
+                                                       : cs.width)
+                                                : intrinsic;
+                    min_size = std::min(intrinsic, preferred);
+                } else {
+                    const float intrinsic = static_cast<float>(child->image->width);
+                    const float preferred = cs.width >= 0.0f ? cs.width : intrinsic;
+                    min_size = std::max(0.0f, std::min(intrinsic, preferred) - h_pb);
+                }
                 image_auto_min = true;
             }
             if (cs.max_width >= 0.0f) {
@@ -2162,7 +2174,7 @@ void LayoutBox::layout_flex(float containing_width) {
             // `width_basis_override` is not inherited.
             const float saved_width_basis = child->width_basis_override;
             child->width_basis_override = dimensions.content.width;
-            child->layout(child_avail_w);
+            child->layout(child_avail_w, container_inner_h >= 0.0f ? container_inner_h : -1.0f);
             child->width_basis_override = saved_width_basis;
         }
 
@@ -3157,7 +3169,28 @@ void LayoutBox::layout_grid(float containing_width) {
         // contributes without it, which is how the loop between row and item
         // is broken (Chromium does the same). The share is answered below,
         // against the finished `area_h`, in the block-axis stretch case.
-        in_flow[i]->layout(item_w);
+        // An iframe with definite fixed template rows takes that track height
+        // immediately so its 150px intrinsic height does not expand a fixed
+        // row (e.g. `grid-template-rows: 120px` with `height: 100%`).
+        float item_avail_h = -1.0f;
+        if (in_flow[i]->is_iframe_node() && placements[i].r_end <= s.grid_template_rows.size()) {
+            float sum = 0.0f;
+            bool all_fixed = true;
+            for (size_t r = placements[i].r_start; r < placements[i].r_end; ++r) {
+                if (s.grid_template_rows[r] < 0.0f) {
+                    all_fixed = false;
+                    break;
+                }
+                sum += s.grid_template_rows[r];
+            }
+            if (all_fixed) {
+                if (placements[i].r_end > placements[i].r_start + 1) {
+                    sum += row_gap * static_cast<float>(placements[i].r_end - placements[i].r_start - 1);
+                }
+                item_avail_h = sum;
+            }
+        }
+        in_flow[i]->layout(item_w, item_avail_h);
         float item_h = in_flow[i]->dimensions.margin_box().height;
         size_t rs = std::min(placements[i].r_start, num_rows - 1);
         size_t span = std::max(size_t(1), placements[i].r_end - rs);
@@ -3260,7 +3293,9 @@ void LayoutBox::layout_grid(float containing_width) {
                 // here because the intrinsic size is no longer written into
                 // the style (see `populate_special_element_box`), which is what
                 // this test used to rely on.
-                if (item_cs.width < 0.0f && child->box_type != BoxType::ImageNode) {
+                if (item_cs.width < 0.0f &&
+                    (child->box_type != BoxType::ImageNode ||
+                     (child->is_iframe_node() && item_cs.justify_self == AlignSelf::Stretch))) {
                     float item_h_extra = child->dimensions.margin.left + child->dimensions.margin.right +
                                          child->dimensions.border.left + child->dimensions.border.right +
                                          child->dimensions.padding.left + child->dimensions.padding.right;
@@ -3315,9 +3350,10 @@ void LayoutBox::layout_grid(float containing_width) {
                 // auto` is left alone by the inline-axis case above and still
                 // takes the row here, which is what the rest of the page wants.
                 const bool ratio_answers_height =
-                    child->box_type == BoxType::ImageNode &&
+                    child->box_type == BoxType::ImageNode && !child->is_iframe_node() &&
                     (item_cs.width >= 0.0f || item_cs.width_percent >= 0.0f);
-                if (item_cs.height < 0.0f && !ratio_answers_height) {
+                if (item_cs.height < 0.0f && !ratio_answers_height &&
+                    (!child->is_iframe_node() || item_cs.align_self == AlignSelf::Stretch)) {
                     float item_v_extra = child->dimensions.margin.top + child->dimensions.margin.bottom +
                                          child->dimensions.border.top + child->dimensions.border.bottom +
                                          child->dimensions.padding.top + child->dimensions.padding.bottom;
@@ -3462,6 +3498,70 @@ struct InlineItem {
     const LayoutBox* background_box{nullptr};
     std::vector<Color> ancestor_backgrounds;
 };
+
+// Phase 1216: one item per code point, so a breaker that breaks between items
+// has the opportunities CSS Text gives inside a word. `glue_counts` keeps the
+// no-break characters (U+00A0, U+202F, U+2060, U+FEFF) joined to their
+// neighbours, which is what `word-break: break-all` does and what the
+// emergency break of `overflow-wrap: anywhere` does not.
+static void split_text_at_code_points(std::vector<InlineItem>& out, const InlineItem& item,
+                                      const ComputedStyle& para_style, bool glue_counts) {
+    const std::string& word = item.text;
+    const ComputedStyle& es = *item.style;
+    auto code_point_at = [&](std::size_t at, std::size_t& len) {
+        const unsigned char b0 = static_cast<unsigned char>(word[at]);
+        uint32_t cp = b0;
+        len = 1;
+        if (b0 >= 0x80u) {
+            if ((b0 & 0xe0u) == 0xc0u) { len = 2; cp = b0 & 0x1fu; }
+            else if ((b0 & 0xf0u) == 0xe0u) { len = 3; cp = b0 & 0x0fu; }
+            else if ((b0 & 0xf8u) == 0xf0u) { len = 4; cp = b0 & 0x07u; }
+            for (std::size_t k = 1; k < len && at + k < word.size(); ++k) {
+                cp = (cp << 6) | (static_cast<unsigned char>(word[at + k]) & 0x3fu);
+            }
+        }
+        return cp;
+    };
+    auto is_glue = [](uint32_t cp) {
+        return cp == 0x00a0u || cp == 0x202fu || cp == 0x2060u || cp == 0xfeffu;
+    };
+    // The same code point has the same room every time it comes round, and a
+    // long unbroken string repeats a few of them many times, so each distinct
+    // fragment is measured once for this item.
+    std::map<std::string, float> measured;
+    auto push_fragment = [&](std::size_t from, std::size_t to) {
+        InlineItem piece = item;
+        piece.text = word.substr(from, to - from);
+        piece.glue = false;
+        auto seen = measured.find(piece.text);
+        if (seen == measured.end()) {
+            seen = measured.emplace(piece.text,
+                                    measure_text_word_for_bidi(piece.text, piece.style,
+                                                               para_style, es.kerning_enabled(),
+                                                               piece.script_context))
+                       .first;
+        }
+        piece.width = seen->second;
+        piece.advance = 0.0f;
+        out.push_back(std::move(piece));
+    };
+    std::size_t fragment_start = 0;
+    std::size_t at = 0;
+    uint32_t previous = 0;
+    bool first = true;
+    while (at < word.size()) {
+        std::size_t len = 1;
+        const uint32_t cp = code_point_at(at, len);
+        if (!first && (!glue_counts || (!is_glue(previous) && !is_glue(cp)))) {
+            push_fragment(fragment_start, at);
+            fragment_start = at;
+        }
+        previous = cp;
+        first = false;
+        at += len;
+    }
+    push_fragment(fragment_start, word.size());
+}
 
 using InlineOverrideCache = std::unordered_map<
     const ComputedStyle*,
@@ -4012,6 +4112,39 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         }
     }
 
+    // 2a-bis. A soft wrap opportunity inside a word.
+    //
+    // CSS Text 3 §5.5 gives `word-break: break-all` a soft wrap opportunity
+    // between every typographic character unit, so a word longer than its line
+    // breaks between its characters instead of overflowing the box. The
+    // engine's breaker breaks between items and nothing else, so an item
+    // becomes one item per code point and the opportunities are there.
+    // `overflow-wrap: anywhere` gives the same opportunities but only as an
+    // emergency, where the line has none that will do, so those items are left
+    // whole here and split in the breaker where a word does not fit a line of
+    // its own (finding 1216).
+    //
+    // A character measured alone is not exactly its share of a shaped word --
+    // kerning and ligatures across the boundary are lost -- which is the same
+    // approximation `longest_word_width` makes for the min-content width of a
+    // word that may break inside itself.
+    {
+        std::vector<InlineItem> split;
+        for (auto& item : items) {
+            const bool eager =
+                item.type == InlineItem::Type::Text && !item.text.empty() &&
+                item.style != nullptr && item.source_box != nullptr && item.style->word_break_all &&
+                item.style->white_space != WhiteSpace::Nowrap &&
+                item.style->white_space != WhiteSpace::Pre;
+            if (!eager) {
+                split.push_back(std::move(item));
+                continue;
+            }
+            split_text_at_code_points(split, item, s, /*glue_counts=*/true);
+        }
+        items = std::move(split);
+    }
+
     // 2b. Floats that share this formatting context are placed first, so the
     //     line boxes can wrap around them.
     //
@@ -4384,15 +4517,19 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         // boundaries. At the start of a line, measure that entire unbroken run
         // before deciding whether it fits beside a float. Atomic inlines and
         // whitespace delimit it. The suffix table keeps this linear in item count.
-        std::vector<float> unbroken_width(line_items.size(), 0.0f);
-        for (std::size_t i = line_items.size(); i-- > 0;) {
-            const auto& item = line_items[i];
-            const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
-                              item.source_box && item.source_box->box_type == BoxType::TextNode;
-            if (!text) continue;
-            unbroken_width[i] = item.width;
-            if (i + 1 < line_items.size()) unbroken_width[i] += unbroken_width[i + 1];
-        }
+        std::vector<float> unbroken_width;
+        auto rebuild_unbroken_width = [&] {
+            unbroken_width.assign(line_items.size(), 0.0f);
+            for (std::size_t i = line_items.size(); i-- > 0;) {
+                const auto& item = line_items[i];
+                const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
+                                  item.source_box && item.source_box->box_type == BoxType::TextNode;
+                if (!text) continue;
+                unbroken_width[i] = item.width;
+                if (i + 1 < line_items.size()) unbroken_width[i] += unbroken_width[i + 1];
+            }
+        };
+        rebuild_unbroken_width();
         auto next_line_top = [&](float finished_height, bool pushed) {
             if (record && pushed) first_pass_tops.push_back(line_top);
             line_top += has_inline_floats
@@ -4527,6 +4664,42 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                     current_line.push_down = y - line_top;
                     line_top = y;
                     line_capacity = measure_band(line_top, line_left, line_right);
+                }
+            }
+
+            // An emergency break inside a word. `overflow-wrap: anywhere`
+            // gives every character unit a soft wrap opportunity, but only
+            // where the line has none that will do (CSS Text 4 §5.5): a break
+            // at a space or an existing opportunity always comes first, so the
+            // word stays one item through the ordinary pass -- a word that
+            // fits its line is never split, and one that would fit after a
+            // break at the last space is moved whole to the next line. Here it
+            // is the first thing on a line and still does not fit, which is the
+            // case the emergency is for: the word becomes one item per
+            // character unit and the breaker's own arithmetic does the rest.
+            // Chromium 158 fills a line that way -- `hello world` at 80px is
+            // two lines and breaks at the space, while `hi` and a twelve-letter
+            // word at 80px is three, the word beginning its own line.
+            if (allow_wrap && current_line.fragments.empty() &&
+                current_x + item_advance > line_capacity && item.style &&
+                item.style->overflow_wrap_anywhere &&
+                item.type == InlineItem::Type::Text && !item.text.empty() &&
+                item.source_box) {
+                std::vector<InlineItem> pieces;
+                split_text_at_code_points(pieces, item, s, /*glue_counts=*/false);
+                if (pieces.size() > 1) {
+                    line_items.erase(line_items.begin() +
+                                     static_cast<std::ptrdiff_t>(item_index));
+                    line_items.insert(line_items.begin() +
+                                          static_cast<std::ptrdiff_t>(item_index),
+                                      std::make_move_iterator(pieces.begin()),
+                                      std::make_move_iterator(pieces.end()));
+                    rebuild_unbroken_width();
+                    // The loop's step lands on the word's first character
+                    // unit, which is where this word's line begins.
+                    item_index = item_index == 0 ? static_cast<std::size_t>(-1)
+                                                 : item_index - 1;
+                    continue;
                 }
             }
 
@@ -5045,7 +5218,12 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             // this reduced available width.
             float layout_width = std::max(0.0f, cb.width - (bs.has_left ? inset.left : 0.0f) -
                                                          (bs.has_right ? inset.right : 0.0f));
-            const bool width_is_auto = bs.width < 0.0f && !bs.width_fit_content;
+            // CSS 2.1 §10.3.8: an absolutely positioned replaced element
+            // resolves `width` to its intrinsic/ratio/declared size first rather
+            // than solving `cb.width - left - right`, so `margin: auto`
+            // absorbs remaining horizontal space between `left` and `right`.
+            const bool is_replaced = box->box_type == BoxType::ImageNode;
+            const bool width_is_auto = !is_replaced && bs.width < 0.0f && !bs.width_fit_content;
             if (width_is_auto && !(bs.has_left && bs.has_right)) {
                 const float ml = bs.margin_left_auto ? 0.0f : box->dimensions.margin.left;
                 const float mr = bs.margin_right_auto ? 0.0f : box->dimensions.margin.right;
@@ -5056,8 +5234,11 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                 layout_width = content_width + ml + mr + h_edges;
             }
 
+            // CSS 2.1 §10.6.5 Step 1: a replaced element's auto height resolves
+            // via §10.3.2 (`layout_image`), never by stretching to
+            // `cb.height - top - bottom`.
             bool solved_height = false;
-            if (bs.has_top && bs.has_bottom && bs.height < 0.0f && !bs.height_fit_content) {
+            if (!is_replaced && bs.has_top && bs.has_bottom && bs.height < 0.0f && !bs.height_fit_content) {
                 box->dimensions.content.height = std::max(0.0f, cb.height - inset.top - inset.bottom - v_edges);
                 solved_height = true;
             }
@@ -5196,6 +5377,37 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
     }
 }
 
+namespace {
+std::unordered_map<const LayoutBox*,
+                   std::shared_ptr<std::vector<LayoutBox::CollapsedBand>>>&
+band_registry() {
+    static std::unordered_map<
+        const LayoutBox*, std::shared_ptr<std::vector<LayoutBox::CollapsedBand>>>
+        registry;
+    return registry;
+}
+}  // namespace
+
+std::shared_ptr<std::vector<LayoutBox::CollapsedBand>>
+LayoutBox::collapsed_bands_of(const LayoutBox* box) {
+    auto& registry = band_registry();
+    auto it = registry.find(box);
+    return it == registry.end() ? nullptr : it->second;
+}
+
+void LayoutBox::set_collapsed_bands(const LayoutBox* box,
+                                    std::vector<CollapsedBand> bands) {
+    auto& registry = band_registry();
+    if (bands.empty()) {
+        registry.erase(box);
+        return;
+    }
+    registry[box] =
+        std::make_shared<std::vector<CollapsedBand>>(std::move(bands));
+}
+
+void LayoutBox::clear_collapsed_bands() { band_registry().clear(); }
+
 void LayoutBox::shift_position(float dx, float dy) {
     if (dx == 0.0f && dy == 0.0f) return;
     if (stack_is_exhausted()) return;
@@ -5209,11 +5421,59 @@ void LayoutBox::shift_position(float dx, float dy) {
             frag.rect.y += dy;
         }
     }
+    // Collapsed-table border bands carry absolute rectangles laid out against
+    // the table's content origin; when the parent re-places the table the
+    // bands must travel with it or they stay at the pre-placement origin.
+    if (auto bands = collapsed_bands_of(this)) {
+        for (auto& band : *bands) {
+            band.rect.x += dx;
+            band.rect.y += dy;
+        }
+    }
     for (auto& child : children) {
         if (!child->style->is_out_of_flow()) {
             child->shift_position(dx, dy);
         }
     }
+}
+
+namespace {
+
+float parse_iframe_attr_dim(const Element& el, const char* name, float fallback) {
+    const std::string* raw = el.attribute(name);
+    if (!raw) return fallback;
+    std::size_t start = 0;
+    while (start < raw->size() && std::isspace(static_cast<unsigned char>((*raw)[start]))) ++start;
+    std::size_t end_ws = raw->size();
+    while (end_ws > start && std::isspace(static_cast<unsigned char>((*raw)[end_ws - 1]))) --end_ws;
+    if (start >= end_ws) return fallback;
+    const std::string trimmed = raw->substr(start, end_ws - start);
+    char* end = nullptr;
+    const float val = std::strtof(trimmed.c_str(), &end);
+    if (end == trimmed.c_str() || !std::isfinite(val) || val < 0.0f) return fallback;
+    std::string unit = trimmed.substr(static_cast<std::size_t>(end - trimmed.c_str()));
+    for (char& c : unit) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (unit.empty() || unit == "px") return val;
+    return fallback;
+}
+
+} // namespace
+
+bool LayoutBox::is_iframe_node() const {
+    return box_type == BoxType::ImageNode && node && node->is_element() &&
+           !node->as_element()->is_foreign() && node->as_element()->tag_name() == "iframe";
+}
+
+float LayoutBox::iframe_intrinsic_width() const {
+    if (!node || !node->is_element()) return 300.0f;
+    return parse_iframe_attr_dim(*node->as_element(), "width", 300.0f);
+}
+
+float LayoutBox::iframe_intrinsic_height() const {
+    if (!node || !node->is_element()) return 150.0f;
+    return parse_iframe_attr_dim(*node->as_element(), "height", 150.0f);
 }
 
 // A replaced element's used size: CSS 2.1 §10.3.2 (inline, in a line) and
@@ -5235,6 +5495,46 @@ void LayoutBox::layout_image(float containing_width) {
                  dimensions.padding.left + dimensions.padding.right;
     float v_pb = dimensions.border.top + dimensions.border.bottom +
                  dimensions.padding.top + dimensions.padding.bottom;
+
+    if (is_iframe_node()) {
+        float w = (s.width >= 0.0f)
+                      ? ((s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.width - h_pb) : s.width)
+                      : iframe_intrinsic_width();
+        float h = (s.height >= 0.0f)
+                      ? ((s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.height - v_pb) : s.height)
+                      : iframe_intrinsic_height();
+        if (s.max_width >= 0.0f) {
+            const float max_w = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.max_width - h_pb) : s.max_width;
+            w = std::min(w, max_w);
+        }
+        if (s.min_width >= 0.0f) {
+            const float min_w = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.min_width - h_pb) : s.min_width;
+            w = std::max(w, min_w);
+        }
+        if (s.max_height >= 0.0f) {
+            const float max_h = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.max_height - v_pb) : s.max_height;
+            h = std::min(h, max_h);
+        }
+        if (s.min_height >= 0.0f) {
+            const float min_h = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.min_height - v_pb) : s.min_height;
+            h = std::max(h, min_h);
+        }
+        if (s.is_block_level() && !s.is_inline_block() && !s.is_out_of_flow() && !s.is_floated()) {
+            const float outer_w = w + h_pb;
+            if (s.margin_left_auto && s.margin_right_auto) {
+                const float rem = std::max(0.0f, containing_width - outer_w);
+                dimensions.margin.left = rem * 0.5f;
+                dimensions.margin.right = rem * 0.5f;
+            } else if (s.margin_left_auto) {
+                dimensions.margin.left = std::max(0.0f, containing_width - outer_w - dimensions.margin.right);
+            } else if (s.margin_right_auto) {
+                dimensions.margin.right = std::max(0.0f, containing_width - outer_w - dimensions.margin.left);
+            }
+        }
+        dimensions.content.width = w;
+        dimensions.content.height = h;
+        return;
+    }
 
     // The **declared** numbers, before `box-sizing` takes any edge out of
     // them: the ratio of a replaced element is taken from what the page wrote

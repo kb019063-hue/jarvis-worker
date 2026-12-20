@@ -605,8 +605,7 @@ bool define_array_index_descriptor(JsValue object, const std::string& key, size_
         const size_t previous = cell->array_elements.size();
         if (index >= previous && index <= previous + (1u << 16)) {
             cell->array_elements.resize(index + 1, JsValue::make_undefined());
-            if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-            for (size_t at = previous; at <= index; ++at) cell->array_holes->set(at);
+            for (size_t at = previous; at <= index; ++at) cell->set_array_hole_bit(at);
         }
         auto& entry = cell->properties.entry(key);
         entry.second = stored;
@@ -1050,8 +1049,7 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
             const size_t previous = cell->array_elements.size();
             constexpr size_t kMaxDenseGapLocal = 1u << 16;
             if (index > previous + kMaxDenseGapLocal) {
-                if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-                for (size_t i = previous; i < previous + kMaxDenseGapLocal && i < index; ++i) cell->array_holes->set(i);
+                for (size_t i = previous; i < previous + kMaxDenseGapLocal && i < index; ++i) cell->set_array_hole_bit(i);
                 // Length for sparse place goes to the map; defining it below
                 // will create the entry, but we must ensure the length entry
                 // will be at least index+1. The array `length` update is handled
@@ -1075,8 +1073,7 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
                 }
             } else {
                 cell->array_elements.resize(index + 1, JsValue::make_undefined());
-                if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-                for (size_t i = previous; i <= index; ++i) cell->array_holes->set(i);
+                for (size_t i = previous; i <= index; ++i) cell->set_array_hole_bit(i);
                 // Length must grow to index+1 when defining a new index past
                 // the old length (ArraySetLength step 4.e.ii). The dense size
                 // is now the length, but an existing length entry with an old

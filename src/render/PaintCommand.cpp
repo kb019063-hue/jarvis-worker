@@ -24,37 +24,19 @@ std::shared_ptr<AnimatedImage> box_animation(const LayoutBox& box) {
     return node->as_element()->image_animation();
 }
 
-/// Whether a generated box declares a transform of its own. The engine does not move a
-/// generated box by its transform: the pseudo-element's cascade stores the declared value and
-/// never parses it into `transform_matrix`, so `box_has_transform` is false for every generated
-/// box and the box is painted where it would stand without one
-/// (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md). A box that has
-/// one therefore paints no picture, as it painted none before Phase 1106: the picture would
-/// stand where the box does not. `none` and the CSS-wide keywords are no transform; a host's
-/// transform is not the box's own, and is applied by the host's `paint_atom` as for any child.
-bool generated_box_declares_transform(const ComputedStyle& s) {
-    if (!s.has_transform) return false;
-    std::string value;
-    for (char ch : s.transform_str) {
-        if (!std::isspace(static_cast<unsigned char>(ch))) {
-            value.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-        }
-    }
-    return !(value.empty() || value == "none" || value == "initial" || value == "inherit" ||
-             value == "unset" || value == "revert" || value == "revert-layer");
-}
-
 /// The `url()` background images the box paints. An element's are the decoded
 /// pixels it had loaded at layout time (Phase 662), in its Rare slot, one entry
 /// per style layer in the style's order (Phase 808), read through the box's node
 /// so the box carries none of it. A generated box has no node: its own images
 /// are carried by its style (Phase 1106), which is how the painter tells a
-/// generated box's picture from the element's.
+/// generated box's picture from the element's. A generated box that has a
+/// transform paints them like any other box: its cascade parses the declared
+/// `transform` into `transform_matrix` as an element's does (Phase 1224), and
+/// the box is painted where the transform puts it
+/// (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
 const std::vector<std::shared_ptr<ImageData>>& box_background_images(const LayoutBox& box) {
-    static const std::vector<std::shared_ptr<ImageData>> kNone;
     const Node* node = box.node.get();
     if (node && node->is_element()) return node->as_element()->background_images();
-    if (generated_box_declares_transform(*box.style)) return kNone;
     return generated_background_images(box.style);
 }
 
@@ -470,7 +452,16 @@ enum class PaintRole { Block, AtomicBlock, Float, OutOfFlow, Inline };
 
 PaintRole paint_role(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
-    if (box_has_transform(box) || s.is_positioned() || s.opacity < 1.0f) return PaintRole::OutOfFlow;
+    // An inline generated box is a run of text in its host's line: it has no box of its own to
+    // paint, and a box that is not atomic inline-level is not transformable (CSS Transforms 1
+    // §3), so a transform on the run moves nothing (Phase 1224). A transform on it is no
+    // reason to paint it as a stacking context, which would paint the run's background over
+    // the host's whole box -- a text box of an inline formatting context carries its host's
+    // size -- and its text a second time.
+    const bool generated_run = !box.node && box.box_type == BoxType::TextNode;
+    if ((box_has_transform(box) && !generated_run) || s.is_positioned() || s.opacity < 1.0f) {
+        return PaintRole::OutOfFlow;
+    }
     if (s.is_floated()) return PaintRole::Float;
     if (box.box_type == BoxType::TextNode || box.box_type == BoxType::InlineNode) {
         return PaintRole::Inline;
@@ -1083,8 +1074,17 @@ if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left
         cmd.edge_colors = box->border_paint_override.colors;
         cmd.styles = box->border_paint_override.styles;
     }
+    // A collapsed table's edges paint as bands in the table's chrome; the
+    // box keeps its resolved command (tests/test_suite.cpp's table
+    // completeness reads its edge colors) but with every style None, so it
+    // draws no pixels over the straddled band rectangles.
+    if (box->collapsed_border_owned) {
+        cmd.styles = EdgeStyles(BorderStyle::None, BorderStyle::None,
+                                BorderStyle::None, BorderStyle::None);
+    }
     list.add(cmd);
 }
+
 
 // A closed native select paints its disclosure chevron as part of the control,
 // not as page text. Keep it in the display list so a modal backdrop and paint
@@ -1146,6 +1146,7 @@ struct TopLayer {
 };
 
 void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top);
+void emit_collapsed_bands(const std::shared_ptr<LayoutBox>& box, DisplayList& list);
 void paint_phases(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top);
 
 namespace {
@@ -1382,7 +1383,12 @@ if (!box->line_boxes.empty()) {
         std::vector<std::pair<const LayoutBox*, Rect>> generated_runs;
         for (const auto& frag : line.fragments) {
             if (!frag.box || frag.box->node || !frag.style->has_background_image) continue;
-            if (generated_box_declares_transform(*frag.style)) continue;
+            // A `transform` on an inline generated box changes nothing here: a box that is
+            // not atomic inline-level is not transformable (CSS Transforms 1 §3), so the
+            // browser paints the run's picture where the run stands, as it paints a real
+            // inline element's. Phase 1106 left such a run out, because the box was not
+            // moved by its transform then and the picture would have stood where the box
+            // did not; Phase 1224 moves every box that is transformable.
             // A layer at all, not only a picture: a generated box whose
             // `background` is a gradient alone paints nothing of its own
             // otherwise, and the browser paints its content area with it.
@@ -1866,6 +1872,10 @@ void paint_block_backgrounds(const std::shared_ptr<LayoutBox>& box, DisplayList&
                 break;
         }
     }
+    // A collapsed table's resolved border bands are its borders: CSS paints
+    // every background before every border, so they go up once this subtree's
+    // backgrounds are all down — before step 7 paints any content over them.
+    emit_collapsed_bands(box, list);
 }
 
 // Step 5: the floats of this stacking context, in document order, each painted
@@ -1956,6 +1966,34 @@ void paint_phases(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopL
     paint_floats(box, list, top);                            // step 5
     paint_inline_contents(box, list, top);                   // step 7
     paint_stacking_contexts(box, list, /*negative=*/false, top);   // steps 8 and 9
+}
+
+// Collapsed-table container bands (Phase 1210): the resolved row, row-group,
+// column, column-group and table edges as explicit rectangles, already in
+// paint order (lowest origin first). CSS paints a box's background before its
+// borders and a table's collapsed borders after every background they can
+// cover, so `paint_atom` emits these after the children — inside the box's
+// transform, outside its content clip, which wraps contents, not chrome
+// (CSS 2.1 11.1.1).
+void emit_collapsed_bands(const std::shared_ptr<LayoutBox>& box,
+                          DisplayList& list) {
+    const auto bands = LayoutBox::collapsed_bands_of(box.get());
+    if (!bands || bands->empty()) return;
+    for (const auto& band : *bands) {
+        DrawBorderCommand band_cmd;
+        band_cmd.rect = band.rect;
+        band_cmd.color = band.color;
+        if (band.vertical) {
+            band_cmd.width = EdgeSizes(0.0f, 0.0f, 0.0f, band.width);
+            band_cmd.styles = EdgeStyles(BorderStyle::None, BorderStyle::None,
+                                         BorderStyle::None, band.style);
+        } else {
+            band_cmd.width = EdgeSizes(band.width, 0.0f, 0.0f, 0.0f);
+            band_cmd.styles = EdgeStyles(band.style, BorderStyle::None,
+                                         BorderStyle::None, BorderStyle::None);
+        }
+        list.add(band_cmd);
+    }
 }
 
 // One box painted as a unit: its own chrome and ink, then its children in

@@ -894,8 +894,11 @@ inline bool folded_unit(const std::string& unit, std::string& key, double& facto
     if (unit == "rad") { key = "deg"; factor = 180.0 / 3.14159265358979323846; return true; }
     if (unit == "grad") { key = "deg"; factor = 0.9; return true; }
     if (unit == "turn") { key = "deg"; factor = 360.0; return true; }
+    // Snipe: the container units are lengths too (grid_length_unit knows
+    // them), so a value holding one is kept, not called a type error.
     static const char* const kRelative[] = {"em", "rem", "ex", "ch", "vh", "vw", "vmin", "vmax",
-                                            "dvh", "dvw", "svh", "svw", "lvh", "lvw"};
+                                            "dvh", "dvw", "svh", "svw", "lvh", "lvw",
+                                            "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"};
     for (const char* known : kRelative) {
         if (unit == known) { key = unit; factor = 1.0; return true; }
     }
@@ -1103,22 +1106,28 @@ inline bool folded_body(const Folded& value, std::string& out) {
         const double coefficient = term.coeff == 0.0 ? 0.0 : term.coeff;
         std::string magnitude;
         if (!folded_number(std::fabs(coefficient), magnitude)) return false;
+        // Snipe: a kept `sign()` with a unit is a product (`5px * sign(1em)`),
+        // and a product is a term of a sum in parentheses: Chromium 158 writes
+        // `calc(10px + (5px * sign(1em)))`, not `calc(10px + 5px * sign(1em))`.
+        const bool product_term = term.text.find(" * ") != std::string::npos;
+        const bool lone = first && value.plain.empty() && value.rest.size() == 1;
+        const bool bracketed = product_term && !lone;
         if (coefficient == 1.0) {
             if (!first) body += " + ";
-            body += term.text;
+            body += bracketed ? "(" + term.text + ")" : term.text;
         } else if (coefficient == -1.0) {
             // A leading minus on a function is refused before this (a unary
             // sign is followed by a number, not by a name); inside a sum the
             // term is written with ` - `.
-            if (first) body += "-";
-            else body += " - ";
+            if (first) body += bracketed ? "-(" : "-";
+            else body += bracketed ? " - (" : " - ";
             body += term.text;
+            if (bracketed) body += ")";
         } else {
             // A product is a term of a sum in parentheses, and the whole
             // value without them: `1px + (2 * min(...))`, `2 * min(...)`,
             // `(2 * min(...)) + (3 * max(...))`.
             const std::string product = magnitude + " * " + term.text;
-            const bool lone = first && value.plain.empty() && value.rest.size() == 1;
             if (first) {
                 if (coefficient < 0.0) body += "-";
                 body += lone ? product : "(" + product + ")";
@@ -1309,11 +1318,20 @@ inline bool linearize(const CalcNode& node, Folded& out) {
                     out.rest.push_back({scalar, sign_text});
                     return true;
                 }
-                // One length times one sign(): `2em * sign(...)`. A scalar
-                // beside them is not a form the references were measured on.
-                if (scalar != 1.0 || !factor.rest.empty() || factor.plain.size() != 1) return false;
+                // One length times one sign(): `2em * sign(...)`, and a
+                // scalar folds into the length's own coefficient, the way
+                // Chromium folds `2 * (sign(1em) * 5px)` to `10px * sign(1em)`.
+                if (!factor.rest.empty() || factor.plain.size() != 1) return false;
                 std::string body;
-                if (!folded_body(factor, body)) return false;
+                {
+                    const auto& only = *factor.plain.begin();
+                    std::string magnitude;
+                    const double product = only.second * scalar;
+                    if (product == 0.0) return false;
+                    if (!folded_number(std::fabs(product), magnitude)) return false;
+                    if (product < 0.0) magnitude.insert(magnitude.begin(), '-');
+                    body = magnitude + only.first;
+                }
                 out = Folded{};
                 out.rest.push_back({1.0, body + " * " + sign_text});
                 return true;

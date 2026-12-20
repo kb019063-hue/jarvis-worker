@@ -101,6 +101,43 @@ TEST(abs_and_sign_fold_in_a_calculation) {
                "\"min(1px, 2em)\" / \"1px\"");
     }
     {
+        // A kept `sign()` with a unit is a product, and a sum writes it in
+        // parentheses: Chromium 158 answers `calc(10px + (5px * sign(1em)))`
+        // where `folded_body` wrote `calc(10px + 5px * sign(1em))`. A scalar
+        // beside it folds into the length — `2 * (sign(1em) * 5px)` is
+        // `10px * sign(1em)` — and `-1 *` keeps its minus on that length.
+        assert(ask(decl + "return [at('margin-left', 'calc(10px + (sign(1em) * 5px))'),"
+                          " at('margin-left', 'calc(10px - (sign(1em) * 5px))'),"
+                          " at('margin-left', 'calc(-1 * (sign(1em) * 5px))'),"
+                          " at('margin-left', 'calc(2 * (sign(1em) * 5px))'),"
+                          " at('margin-left', 'calc(10px + (2 * (sign(1em) * 5px)))'),"
+                          " at('margin-left', 'calc(2em * sign(1em))')].join('|');") ==
+               "\"calc(10px + (5px * sign(1em)))\" / \"15px\"|"
+               "\"calc(10px - (5px * sign(1em)))\" / \"5px\"|"
+               "\"calc(-5px * sign(1em))\" / \"-5px\"|"
+               "\"calc(10px * sign(1em))\" / \"10px\"|"
+               "\"calc(10px + (10px * sign(1em)))\" / \"20px\"|"
+               "\"calc(2em * sign(1em))\" / \"32px\"");
+    }
+    {
+        // The WPT flex lane's own value, which this phase refused for an hour:
+        // a container unit is a length (`grid_length_unit` knows `cqw`), so
+        // `sign(20cqw - 10px)` is a number and `calc(10px + (sign(20cqw -
+        // 10px) * 5px))` is a declaration. The values are the ones the page
+        // reads; `cqw`'s own computed value is left as written here where
+        // Chromium answers `160px` — recorded as left in finding 1289.
+        assert(ask(decl + "return [at('margin-left', 'calc(20cqw)'),"
+                          " at('margin-left', 'calc(10px + (sign(20cqw - 10px) * 5px))'),"
+                          " at('flex', '1 1 calc(10px + (sign(20cqw - 10px) * 5px))'),"
+                          " at('margin-left', 'calc(sign(20cqw))')].join('|');") ==
+               "\"calc(20cqw)\" / \"calc(20cqw)\"|"
+               "\"calc(10px + (5px * sign(20cqw - 10px)))\" / "
+               "\"calc(10px + (5px * sign(20cqw - 10px)))\"|"
+               "\"1 1 calc(10px + (5px * sign(20cqw - 10px)))\" / "
+               "\"1 1 calc(10px + (5px * sign(20cqw - 10px)))\"|"
+               "\"\" / \"0px\"");
+    }
+    {
         // A math function stands where a length does, without a calc() around
         // it, and both doors — the style attribute's `setProperty` and a
         // stylesheet's rule — read the same grammar.

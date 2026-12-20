@@ -20,6 +20,14 @@ block and resolves it:
 
 The body is 784px wide in the probe page, so 10% is 78.3906px and 50% is 392px.
 
+The same shape, found in the same phase: **a container unit's computed value**
+is left as written too. `calc(20cqw)` reads back `calc(20cqw)` here and
+`160px` in Chromium 158 (a page 800px wide), and
+`calc(10px + (5px * sign(20cqw - 10px)))` reads back as itself here and
+`15px` there. The `cqw` unit was taken by this phase (`folded_unit` knows the
+container units now, and the declarations stand); resolving it wants the
+container's width, which is the basis this row is about.
+
 **Measure first**: which properties resolve a percentage against the containing
 block's width and which against its height (`margin-top: 10%` is of the
 *width*, CSS 2.1 §8.3), what a shrink-to-fit or a floating parent gives, what

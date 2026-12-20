@@ -49,6 +49,16 @@ Chromium 158.0.0 before any code was written (CSS Values 4 §10.9, §10.10 and
 - **A math function stands where a length does**, with no `calc()` around it:
   `width: abs(-4em)` is a declaration — and `margin-left: abs(-4em)` reads back
   `abs(-4em)` and computes `64px`.
+- **A kept `sign()` with a unit is a product, so a sum writes it in
+  parentheses**: `calc(10px + (sign(1em) * 5px))` reads
+  `calc(10px + (5px * sign(1em)))`, `calc(10px - (sign(1em) * 5px))` reads
+  `calc(10px - (5px * sign(1em)))`; and a scalar beside it folds into the
+  length — `calc(-1 * (sign(1em) * 5px))` is `calc(-5px * sign(1em))`,
+  `calc(2 * (sign(1em) * 5px))` is `calc(10px * sign(1em))`,
+  `calc(10px + (2 * (sign(1em) * 5px)))` is `calc(10px + (10px * sign(1em)))`.
+- **A container unit is a length**: `calc(20cqw)`, `sign(20cqw - 10px)` and
+  `flex: 1 1 calc(10px + (sign(20cqw - 10px) * 5px))` are declarations, and
+  the last reads `1 1 calc(10px + (5px * sign(20cqw - 10px)))`.
 - **A kept `min()`, `max()` or `clamp()` computes to its length**, which the
   engine had not done since Phase 932 wrote them bare: `min(1px, 2em)` is
   `1px`, `max(1px, 2em)` is `32px`, `clamp(1px, 2em, 3px)` is `3px`, on
@@ -64,6 +74,13 @@ Chromium 158.0.0 before any code was written (CSS Values 4 §10.9, §10.10 and
   is one function call is written without its `calc()` (`single_call_body`).
 - `include/litebird/css/GridGrammar.hpp`: `grid_calc_family` knows `abs(` and
   `sign(`, so a math function stands where a length or a number does.
+- `include/litebird/css/Calc.hpp`, also: `folded_unit` knows the container
+  units (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`), which `grid_length_unit`
+  had all along — without them a value holding one became a type error the
+  moment `sign()` was typed, and the WPT flex lane (`flex: 1 1 calc(10px +
+  (sign(20cqw - 10px) * 5px))`) went red at 9568 of its 9570 floor. A kept
+  `sign()` product is a term of a sum in parentheses, and a scalar beside it
+  folds into the length's coefficient.
 - `src/js/DomStyleBindings.cpp`: `normalize_length` takes them; the computed
   value of a length resolves a kept `min`/`max`/`clamp`/`abs`/`sign` to the
   length it makes, and leaves a percentage to the rest of the resolver (a
@@ -87,6 +104,11 @@ Chromium 158.0.0 before any code was written (CSS Values 4 §10.9, §10.10 and
   `sign(50%)` here and there, but this engine computes the text where the
   browser computes `1`. The number path evaluates instead of folding; it is
   row 907's own question, and stays there.
+
+- **A container unit's computed value is left as written.** `calc(20cqw)` is
+  `160px` in Chromium, which has the container's width, and `calc(20cqw)` here.
+  The same shape as the percentage bullet above — a computed value that needs a
+  basis the computed-value resolver has not got — and the row for that names it.
 
 Measured on `main` `b449249` and with this change, against Chromium 158.0.0 in
 the sandbox (`tools/watch/chrome.sh`); the pages are `/tmp/sg/sg{,2,3,4,5}.js`.

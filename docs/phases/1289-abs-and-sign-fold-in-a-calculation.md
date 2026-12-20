@@ -50,7 +50,11 @@ own question), and `width`/`height`'s used size (6).
    call is written without a `calc()` (`single_call_body`).
 2. **`include/litebird/css/GridGrammar.hpp`** — `grid_calc_family` knows `abs(`
    and `sign(`, the family the length and number grammars ask about.
-3. **`src/js/DomStyleBindings.cpp`** — `normalize_length` takes the two; a
+3. **`include/litebird/css/Calc.hpp`**, further: `folded_unit` takes the
+   container units, a kept `sign()` product is written in parentheses as a sum's
+   term, and a scalar beside the product folds into the length
+   (`2 * (sign(1em) * 5px)` is `10px * sign(1em)`).
+4. **`src/js/DomStyleBindings.cpp`** — `normalize_length` takes the two; a
    length's computed value resolves a kept `min`/`max`/`clamp`/`abs`/`sign` to
    the length it makes. That last part mends a hole Phase 932 left: a kept
    `min(1px, 2em)` answered its own declaration as its computed value.
@@ -72,6 +76,12 @@ own question), and `width`/`height`'s used size (6).
   the readings above).
 - `make -j2 diff-computed`, `diff-style-api`, `diff-declarations` — 0
   disagreements each, ledgers empty.
+- `make -j2 wpt` — **9570 of 9824 subtests, 0 unlisted**, the floor exactly.
+  This phase had broken that lane at 9568 for an hour: `sign()` typed as a
+  number turned a value holding a container unit into a type error, because
+  `folded_unit` did not know `cqw` though `grid_length_unit` did. The units are
+  in `folded_unit` now, the parenthesised product and the folded scalar are the
+  browser's answers (measured), and the WPT case has its own block in the suite.
 - The full suite caught one regression while this was written — a `line-height`
   of `max(100%, 20px)` lost its basis when a percentage-holding function was
   answered early — and the resolver leaves that case to the code below it now.

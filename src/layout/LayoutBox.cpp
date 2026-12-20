@@ -4385,20 +4385,43 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         float line_right = 0.0f;
         float line_capacity = measure_band(line_top, line_left, line_right);
         bool seen_inline_float = false;   // a float of an inline box precedes the item
-        // Adjacent text fragments can be one word even across inline element
-        // boundaries. At the start of a line, measure that entire unbroken run
-        // before deciding whether it fits beside a float. Atomic inlines and
+        bool has_soft_wrap_opportunity = false;
+        // Inline edges are not line-break opportunities: a word remains one
+        // unbroken run across a generated/real inline box and its padding,
+        // border and margins. Measure that run before deciding whether it can
+        // stay beside a float or a preceding word. Atomic inlines and soft
         // whitespace delimit it. The suffix table keeps this linear in item count.
+        auto is_inline_edge_item = [](const InlineItem& item) {
+            return item.source_box && item.source_box->box_type == BoxType::InlineNode &&
+                   item.text.empty() && item.preserve_space &&
+                   (item.type == InlineItem::Type::Text || item.type == InlineItem::Type::Space);
+        };
+        auto is_unbroken_run_item = [&](const InlineItem& item) {
+            const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
+                              item.source_box && item.source_box->box_type == BoxType::TextNode &&
+                              (!item.style || (!item.style->word_break_all &&
+                                               !item.style->overflow_wrap_anywhere));
+            return text || is_inline_edge_item(item);
+        };
+        auto is_soft_wrap_space = [](const InlineItem& item) {
+            return item.type == InlineItem::Type::Space &&
+                   (!item.preserve_space || !item.text.empty());
+        };
+        auto is_atomic_inline_item = [](const InlineItem& item) {
+            return item.source_box && item.source_box->style &&
+                   (item.source_box->box_type == BoxType::ImageNode ||
+                    item.source_box->style->is_atomic_inline());
+        };
         std::vector<float> unbroken_width;
         auto rebuild_unbroken_width = [&] {
             unbroken_width.assign(line_items.size(), 0.0f);
             for (std::size_t i = line_items.size(); i-- > 0;) {
                 const auto& item = line_items[i];
-                const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
-                                  item.source_box && item.source_box->box_type == BoxType::TextNode;
-                if (!text) continue;
+                if (!is_unbroken_run_item(item)) continue;
                 unbroken_width[i] = item.width;
-                if (i + 1 < line_items.size()) unbroken_width[i] += unbroken_width[i + 1];
+                if (i + 1 < line_items.size() && is_unbroken_run_item(line_items[i + 1])) {
+                    unbroken_width[i] += unbroken_width[i + 1];
+                }
             }
         };
         rebuild_unbroken_width();
@@ -4438,6 +4461,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                 }
                 current_x = 0.0f;
                 line_capacity = measure_band(line_top, line_left, line_right);
+                has_soft_wrap_opportunity = false;
                 continue;
             }
 
@@ -4474,18 +4498,34 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                     [&](const InlineFragment& fragment) {
                         return is_inline_edge(fragment) || is_atomic_image(fragment);
                     });
+            const bool item_breakable = is_soft_wrap_space(item) || is_atomic_inline_item(item) ||
+                                        (item.style && (item.style->word_break_all ||
+                                                        item.style->overflow_wrap_anywhere));
+            const float run_advance = is_unbroken_run_item(item)
+                                          ? std::max(item_advance, unbroken_width[item_index])
+                                          : item_advance;
+            const bool wrap_before_item = item_breakable || has_soft_wrap_opportunity;
             if (allow_wrap && !item.glue && !inline_edge_before_atomic && !inline_edge_after_atomic &&
-                !current_line.fragments.empty() && (current_x + item_advance > line_capacity)) {
-                // Line break: the next line may have a different float shape.
+                !current_line.fragments.empty() && wrap_before_item &&
+                (current_x + run_advance > line_capacity)) {
+                // A soft break can happen at whitespace, around an atomic
+                // inline, or at a character opportunity explicitly provided by
+                // word-break. It cannot be invented at the edge of an inline
+                // box: that edge and the unspaced text run beside it stay
+                // together, even when the run overflows its line.
                 const float finished = finish_line(current_line, current_x);
                 next_line_top(finished, finished > 0.0f);
                 current_x = 0.0f;
                 line_capacity = measure_band(line_top, line_left, line_right);
+                has_soft_wrap_opportunity = false;
 
                 if (item.type == InlineItem::Type::Space && !item.preserve_space) {
                     continue;
                 }
             }
+            const bool creates_soft_wrap_opportunity =
+                is_soft_wrap_space(item) || is_atomic_inline_item(item) ||
+                (item.style && item.style->word_break_all);
 
             // A first item that cannot fit beside floats moves to the earliest
             // lower band where it can fit (CSS 2.1 §9.5). Once no float intrudes,
@@ -4594,6 +4634,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             current_line.left_intrusion = line_left;
             current_line.right_intrusion = line_right;
             current_x += item_advance;
+            has_soft_wrap_opportunity = creates_soft_wrap_opportunity;
         }
 
         if (!current_line.fragments.empty()) {

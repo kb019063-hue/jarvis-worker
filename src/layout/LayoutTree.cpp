@@ -1471,6 +1471,7 @@ void LayoutTree::build_boxes(
                                                  decode_background_images(*element, box_style, true));
                 };
                 if (pseudo.is_inline()) {
+                    if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;
                     const bool flex_or_grid_host = box->box_type == BoxType::FlexNode ||
                                                    box->box_type == BoxType::GridNode;
                     if (!has_text && flex_or_grid_host) {
@@ -2058,6 +2059,30 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 Rect border_rect = frag.rect;
                                 border_rect.x -= descendant_shift_x;
                                 border_rect.y -= descendant_shift_y;
+                                if (generated_inline_edge && frag.rect.height < line.rect.height) {
+                                    // Zero-height margin spacers are vertically
+                                    // aligned like spaces in the line, but they
+                                    // only extend the owning inline's horizontal
+                                    // rectangle. Remove that item alignment
+                                    // before deriving the owner's content box,
+                                    // or its vertical union can grow by half a
+                                    // line (Chromium's owner rect stays tied to
+                                    // the text fragment).
+                                    const VerticalAlign va = frag.style
+                                        ? frag.style->vertical_align : VerticalAlign::Baseline;
+                                    switch (va) {
+                                        case VerticalAlign::Top:
+                                        case VerticalAlign::TextTop:
+                                            break;
+                                        case VerticalAlign::Bottom:
+                                        case VerticalAlign::TextBottom:
+                                            border_rect.y -= line.rect.height - frag.rect.height;
+                                            break;
+                                        default:
+                                            border_rect.y -= (line.rect.height - frag.rect.height) * 0.5f;
+                                            break;
+                                    }
+                                }
                                 // The fragment stands in the line box, which
                                 // is as tall as the line; the inline box's own
                                 // rectangle is its content area, the face's

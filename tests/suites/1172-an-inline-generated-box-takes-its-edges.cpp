@@ -9,6 +9,11 @@ TEST(an_inline_generated_box_takes_its_edges) {
 <style>
   body { margin: 0; font: 16px/20px monospace; }
   .shrink { display: inline-block; }
+  #none-edge::before, #normal-edge::after {
+    display: inline; padding: 0 20px; margin: 0 20px; border: 5px solid #000;
+  }
+  #none-edge::before { content: none; }
+  #normal-edge::after { content: normal; }
   #text-edges::before { content: "x"; display: inline; padding: 4px; border: 1px solid #000; }
   #text-edge-control::before { content: "x"; display: inline; }
   #empty-edges::before { content: ""; display: inline; padding: 4px; border: 1px solid #000; }
@@ -25,12 +30,35 @@ TEST(an_inline_generated_box_takes_its_edges) {
   #line-real span:first-child { margin: 0 5px; }
   #narrow-line { width: 0; }
   .wrap-lines { width: 60px; }
+  .narrow-generated { width: 70px; }
+  .edge-no-wrap::before {
+    content: "AB"; display: inline; padding: 0 6px; border: 2px solid #000;
+  }
+  .narrow-inline-block { display: inline-block; width: 70px; }
+  .narrow-float { float: left; width: 70px; }
+  .narrow-flex { display: flex; width: 70px; }
+  .narrow-grid { display: grid; grid-auto-flow: column; width: 70px; }
+  .narrow-absolute { position: absolute; top: 0; left: 0; width: 70px; }
+  .line-context { width: 70px; }
+  #none-flex, #none-flex-control { display: flex; width: 200px; }
+  #none-grid, #none-grid-control { display: grid; grid-auto-flow: column; width: 200px; }
+  #none-flex::before, #none-grid::before {
+    display: inline; padding: 0 20px; margin: 0 20px; border: 5px solid #000;
+  }
+  #none-flex::before, #none-grid::before { content: none; }
+  #owner-rect-margin::before, #owner-rect-empty::before {
+    content: ""; display: inline; margin: 0 10px;
+  }
   #narrow-before, #narrow-control, #narrow-after { display: inline-block; }
   #narrow-before::before, #narrow-after::after {
     content: ""; display: inline; margin: 0 5px;
   }
   #real-control span { padding: 4px; border: 1px solid #000; }
 </style>
+<div id="none-edge" class="shrink">host</div>
+<div id="none-control" class="shrink">host</div>
+<div id="normal-edge" class="shrink">host</div>
+<div id="normal-control" class="shrink">host</div>
 <div id="text-edges" class="shrink">host</div>
 <div id="text-edge-control" class="shrink">host</div>
 <div id="empty-edges" class="shrink">host</div>
@@ -40,6 +68,22 @@ TEST(an_inline_generated_box_takes_its_edges) {
 <div id="margin-after" class="shrink">host</div>
 <div id="empty-margin-only" class="shrink"></div>
 <div id="narrow-line"><span id="narrow-before">host</span><span id="narrow-control">host</span><span id="narrow-after">host</span></div>
+<div id="narrow-edge-line" class="narrow-generated"><span id="narrow-edge-word" class="edge-no-wrap">word</span><span id="narrow-edge-tail">Z</span></div>
+<div id="narrow-edge-inline-block" class="narrow-inline-block"><span id="ib-edge-word" class="edge-no-wrap">word</span><span id="ib-edge-tail">Z</span></div>
+<div style="clear:both"></div>
+<div id="narrow-edge-float" class="narrow-float"><span id="float-edge-word" class="edge-no-wrap">word</span><span id="float-edge-tail">Z</span></div>
+<div style="clear:both"></div>
+<div id="narrow-edge-flex" class="narrow-flex"><div class="line-context"><span id="flex-edge-word" class="edge-no-wrap">word</span><span id="flex-edge-tail">Z</span></div></div>
+<div id="narrow-edge-grid" class="narrow-grid"><div class="line-context"><span id="grid-edge-word" class="edge-no-wrap">word</span><span id="grid-edge-tail">Z</span></div></div>
+<div style="display:table"><div class="line-context" style="display:table-cell"><span id="cell-edge-word" class="edge-no-wrap">word</span><span id="cell-edge-tail">Z</span></div></div>
+<div id="absolute-context" style="position:relative;height:30px"><div id="narrow-edge-absolute" class="narrow-absolute"><span id="abs-edge-word" class="edge-no-wrap">word</span><span id="abs-edge-tail">Z</span></div></div>
+<div id="none-flex"><span id="none-flex-child">host</span></div>
+<div id="none-flex-control"><span id="none-flex-control-child">host</span></div>
+<div id="none-grid"><span id="none-grid-child">host</span></div>
+<div id="none-grid-control"><span id="none-grid-control-child">host</span></div>
+<div><span id="owner-rect-control">word</span> <span id="owner-rect-margin">word</span></div>
+<div id="owner-rect-shrink" class="shrink"><span id="owner-rect-empty"></span>x</div>
+<div id="owner-rect-text-control" class="shrink">x</div>
 <div><span>left</span><span id="between-control-owner"></span><span id="between-control">right</span></div>
 <div><span>left</span><span id="between-generated"></span><span id="between-margin">right</span></div>
 <div id="between-shrink-control" class="shrink">left<span></span>right</div>
@@ -68,6 +112,10 @@ TEST(an_inline_generated_box_takes_its_edges) {
         }
     };
 
+    assert_near(width("none-edge"), width("none-control"),
+                "content none does not generate a box with edges");
+    assert_near(width("normal-edge"), width("normal-control"),
+                "content normal does not generate a box with edges");
     // Chromium 158 measures 58.17px for the text case: padding and border
     // add 10px over the same generated text without edges.
     assert_near(width("text-edges") - width("text-edge-control"), 10.0f,
@@ -99,6 +147,10 @@ TEST(an_inline_generated_box_takes_its_edges) {
         return static_cast<float>(page.js.eval(
             "document.getElementById('" + std::string(id) + "').getBoundingClientRect().top").to_number());
     };
+    auto height = [&page](const char* id) {
+        return static_cast<float>(page.js.eval(
+            "document.getElementById('" + std::string(id) + "').getBoundingClientRect().height").to_number());
+    };
     assert_near(width("between-generated"), 10.0f,
                 "empty generated inline owner rect contains its generated margins");
     assert_near(width("between-control-owner"), 0.0f, "empty inline control owner rect");
@@ -113,6 +165,34 @@ TEST(an_inline_generated_box_takes_its_edges) {
     assert_near(left("nested-text"), 10.0f, "generated margins in inline host");
     assert_near(top("tail-control"), top("wrap-control"), "control words fit on the same line");
     assert(top("tail-margin") > top("wrap-margin"));
+    assert_near(top("narrow-edge-tail"), top("narrow-edge-word"),
+                "unspaced text does not wrap at generated inline edges");
+    assert_near(height("narrow-edge-line"), 20.0f,
+                "unspaced generated inline run stays one line when it overflows");
+    for (const auto& [word_id, tail_id] : {
+             std::pair<const char*, const char*>{"ib-edge-word", "ib-edge-tail"},
+             {"float-edge-word", "float-edge-tail"},
+             {"flex-edge-word", "flex-edge-tail"},
+             {"grid-edge-word", "grid-edge-tail"},
+             {"cell-edge-word", "cell-edge-tail"},
+             {"abs-edge-word", "abs-edge-tail"}}) {
+        assert_near(top(tail_id), top(word_id), "unspaced text stays together across container types");
+    }
+    assert_near(left("none-flex-child"), left("none-flex-control-child"),
+                "content none creates no flex item");
+    assert_near(left("none-grid-child"), left("none-grid-control-child"),
+                "content none creates no grid item");
+    assert_near(width("owner-rect-margin") - width("owner-rect-control"), 20.0f,
+                "generated inline margins widen the owning span rectangle");
+    assert_near(height("owner-rect-margin"), height("owner-rect-control"),
+                "generated horizontal margins do not inflate owner rect height");
+    assert_near(width("owner-rect-empty"), 20.0f,
+                "empty generated-inline owner rect includes both 10px margins");
+    assert_near(width("owner-rect-shrink") - width("owner-rect-empty"),
+                width("owner-rect-text-control"),
+                "empty generated-inline margins and adjacent text size the shrink-to-fit host");
+    assert_near(height("owner-rect-shrink"), 20.0f,
+                "empty generated-inline margins leave the shrink-to-fit host one line tall");
     assert_near(width("nested-margin") - width("nested-margin-control"), 10.0f,
                 "empty inline owner's pseudo margins in shrink-to-fit host");
     assert_near(width("empty-nested-margin"), 10.0f,

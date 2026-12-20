@@ -908,7 +908,7 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
+| ~~**A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`**~~ **Done in Phase 1234** ([phase](docs/phases/1234-a-media-query-that-does-not-parse-is-not-all.md), [finding](docs/findings/1234-a-media-query-that-does-not-parse-was-read-matched-and-serialised-as-it-stood.md)) ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
 | | | | |
 | ~~**`getComputedStyle` does not apply a `:host` rule to the host**~~ **Done in Phase 1018** ([phase](docs/phases/1018-getcomputedstyle-applies-a-host-rule-to-the-host.md), [finding](docs/findings/1018-the-host-rule-was-dropped-before-any-cascade-could-see-it.md), the row struck by [#1018](https://github.com/kb019063-hue/jarvis-worker/pull/1018)) ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
 | | | | |

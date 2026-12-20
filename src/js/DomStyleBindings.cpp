@@ -9422,16 +9422,21 @@ struct Matched {
 /// The parts of a media query list: its comma-separated alternatives, each
 /// trimmed, with the empty ones dropped. A query written with a function
 /// (`(width > 100px)` has none here) is split on the top-level commas only.
-/// This is the splitter matching uses; the one the text reads back through is
-/// in DomBindings.cpp, beside the evaluator, and it keeps an empty alternative
-/// because a browser writes one as `not all` and counts it.
-///
-/// The list's text as it reads back: the alternatives serialised, joined with
-/// `", "`, by that canonicaliser — Chromium 158 and jsdom 31 both answer
-/// `  SCREEN ,  print and (orientation:landscape)  ` as
-/// `screen, print and (orientation: landscape)`.
+/// One alternative as a browser serialises it, and the list's text as it
+/// reads back: the one canonicaliser every reader asks (CssParser.cpp,
+/// Phase 1234) — a query that does not parse reads `not all`, a type
+/// lowercases, a known feature re-serialises its name and value, a feature
+/// the parser does not know is kept as the source wrote it, and an
+/// alternative that does not parse reads `not all` where it stood
+/// (`screen, , print` reads `screen, not all, print`). Chromium 158 and
+/// jsdom 31 both answer `  SCREEN ,  print and (orientation:landscape)  `
+/// as `screen, print and (orientation: landscape)`.
+std::string serialise_media_query(const std::string& raw) {
+    return canonical_media_text(raw);
+}
+
 std::string serialise_media_text(const std::string& raw) {
-    return serialize_media_query_list(raw);
+    return canonical_media_text(raw);
 }
 
 /// Whether the list's text matches at all: a media query list matches when
@@ -9490,6 +9495,10 @@ const Node* tree_root_of(const Node& n);
 bool media_rule_matches(const SheetRule& rule, const Document* doc,
                         float viewport_width, float viewport_height,
                         float device_width, float device_height) {
+    // The one evaluator every reader asks (Phase 1234): `evaluate_media_query`
+    // routes through `media_query_text_matches` beside the parser, so an
+    // `@media` rule the object model reads cannot hold where the cascade
+    // that paints refuses it, nor the reverse. A sheet cannot hover.
     if (rule.cached_match < 0 || rule.cached_width != viewport_width ||
         rule.cached_height != viewport_height || rule.cached_device_width != device_width ||
         rule.cached_device_height != device_height) {

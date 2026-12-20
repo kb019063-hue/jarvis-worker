@@ -835,3 +835,36 @@ python3 "$H/test_select_baseline_compare.py"
 # Expected exit 1: current observations differ.
 python3 "$H/select_baseline_compare.py" build/select-reference.txt build/select-engine.txt
 ```
+
+### Paint cross-check of the marker question
+
+An independent check renders the same page with the actual bitmap renderer,
+reads paragraph origins from `--dump-layout`, and compares the entire 129×19
+RGBA label crop at the same paragraph-relative location. That crop ends
+before the select. All six label crops (blank/filled/text-only, with and
+without marker) were **exactly equal**, zero differing pixels against the
+text-only control. Their label ink is nonempty; viewport, crop boundaries,
+paragraph geometry, and unique rows are checked. This is same-engine pixel
+comparison, not Chromium equality. It shows that in these controls the
+script-reported 1px label-top difference did **not** move the actual label
+pixels relative to the paragraph.
+
+The engine display list also reports each `Favorite` text command at its
+paragraph's top (absolute y 16, 53, 90, 125, 160, 197), rather than 1px below
+it in the select cases. A DrawText position is the top of its text box, not
+itself the baseline; all six labels have the same styling. The marker DOM
+rectangle thus agrees with the unchanged painted label position in this
+sample, while the label's script rectangle does not. This validates the
+*relative paint observation* only, not the marker's absolute baseline against
+a browser oracle, and does not decide the cause of the 21px line or its H3
+impact. It is a reason not to infer a 1px text-paint shift from the DOM label
+rectangle alone.
+
+```sh
+python3 -m pip install --target build/python-deps Pillow
+PYTHONPATH=build/python-deps python3 "$H/test_select_baseline_paint_check.py"
+PYTHONPATH=build/python-deps python3 "$H/select_baseline_paint_check.py" build/litebird
+```
+
+The paint-check negative controls include an alpha-only pixel change, empty
+ink, fractional/out-of-bounds crops and missing/duplicate paragraph boxes.

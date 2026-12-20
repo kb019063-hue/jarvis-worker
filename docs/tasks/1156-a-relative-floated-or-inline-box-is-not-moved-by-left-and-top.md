@@ -42,10 +42,18 @@ them:
   a span with `padding: 3px; border: 2px solid` in a 20px line reads 38.90 by
   20, the horizontal edges counting and the vertical ones not.
 
-Neither has a row of its own: `AGENTS.md` is 80,447 bytes of its 80,000 on
-`main` (`311889e`), so nothing adds to it, and this row stays open rather than
-struck through — the strike is 161 bytes that would put the lot over. It waits
-for room, or for the person to raise the budget.
+**Done in Phase 1269** ([phase](../phases/1269-a-relative-inline-block-takes-its-own-insets.md),
+[finding](../findings/1269-the-inline-block-kept-the-lines-place.md)): the
+inline-block takes its own insets in the pass that gives it its place — the
+atomic-inline placement of `layout_inline_formatting_context` — where
+`left: 50px` read `0` and reads `50`, `10%` of a 400px block `40`, `right:
+30px` `-30`, and a relative span's `20` beside the box's `30` adds to `50`, as
+Chromium 158.0.8127.0 has all four. The second gap of the list is already the
+browser's on this head: a span with `padding: 3px; border: 2px solid` in a
+20px line reads `29.27 by 29` at `y=15` in both engines, mended by the
+fragment geometry the phases after 1175 landed, and nothing in Phase 1269
+touches it. The row's block, float and inline cases, the flow's place of each
+box, and every word beside them are as they were.
 
 ## Files
 

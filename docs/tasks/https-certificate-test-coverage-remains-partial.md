@@ -4,13 +4,33 @@
 
 **Full-chain CRL checking is measured since Phase 1096** ([phase](docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md), [finding](docs/findings/1096-the-crl-check-was-the-leaf-s-only.md)): the Phase 867 leaf-CRL check is widened with `X509_V_FLAG_CRL_CHECK_ALL` under the same opt-in, so every certificate **below** the anchor is checked against a CRL from its issuer and one whose issuer's CRL is not usable in the store is refused (X509 code 3, `unable to get certificate CRL`, at the depth that needed it — probed, not assumed), while the anchor is taken as given: the flag's walk reaches into the last certificate of the built chain, where `check_crl` cannot check a non-self-issued anchor's CRL at all ("If not self-issued, can't check signature" — code 3, 8 and 35 whatever the store held, the landing session's 95-chain matrix), so the verify callback waives the CRL family at that depth, which is RFC 5280 §6.1's rule and Chromium's verifier's. A revoked intermediate now refuses before HTTP even with clean leaves of its own, and a CA file that lists an intermediate beside its root still works. The harness builds the hierarchy and four bundles and holds five cases to Python ssl's `VERIFY_CRL_CHECK_CHAIN` verdicts, `confirm_verify_names` confirms the code-3 wording live, and the in-process suite serves leaf and issuer together over loopback; `make security-https` runs **45** cases with 0 failures (40 before). An expired-CRL fixture is not here: `openssl ca -gencrl` cannot put a nextUpdate in the past, and no new Python dependency is taken for it. Online OCSP/CRL retrieval, default-on revocation, pinning, TLS 1.3 resumption, and an independent TLS implementation remain open.
 
+**Purpose, name constraints and signature integrity are measured since Phase
+1271** ([phase](docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md),
+[finding](docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md)):
+the fixture builder takes four lines away when a fixture needs them gone
+(`key_usage`, `eku`, `name_constraints`, `extra_line`; the defaults are
+byte-identical to before), and nine cases join the run — an intermediate
+without `keyCertSign` (79), a leaf and an intermediate whose `extendedKeyUsage`
+is `clientAuth` (26), a name outside a permitted subtree (47) and inside an
+excluded one (48), the name a constraint admits (control, accepted), a
+signature flipped one DER octet from the end (7), and a critical extension no
+client must understand (34) — each held to the reason Python's ssl gives for
+the same bytes, each name earned live by `confirm_verify_names` (26 only under
+`-purpose sslserver`). `main` already refuses all of them with Python's exact
+code: no engine change was needed, which is the honest result — the finding is
+the blind spot, not a bug behind it. The in-process suite holds the purpose
+pair (refused with `code 26` and no HTTP byte; the `serverAuth` sibling
+accepted). `make security-https` runs **54** cases with 0 failures (45
+before). Still open of this shape: name constraints on the other name forms
+(`iPAddress`, RFC822, URI, the subject DN) and a critical `nameConstraints`.
+
 ## Files
 
-`src/net/ResourceLoader.cpp`, `tools/security/verify_https.py`, `tests/suites/867-https-crl-revocation.cpp`
+`src/net/ResourceLoader.cpp`, `tools/security/verify_https.py`, `tests/suites/867-https-crl-revocation.cpp`, `tests/suites/1271-https-purpose-checks.cpp`
 
 ## Described in
 
-`docs/phases/89-https-certificate-identity.md`, `docs/findings/95-https-ip-identity.md`, `docs/phases/100-https-certificate-chains-dates-and-ipv6.md`, `docs/findings/106-the-tls-fixtures-never-chained.md`, `docs/findings/153-every-certificate-refusal-said-the-same-thing.md`, `docs/phases/867-https-local-crl-revocation-checking.md`, `docs/findings/867-https-revoked-leaves-need-an-explicit-crl-check.md`, [`docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md`](docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md), [`docs/findings/1096-the-crl-check-was-the-leaf-s-only.md`](docs/findings/1096-the-crl-check-was-the-leaf-s-only.md)
+`docs/phases/89-https-certificate-identity.md`, `docs/findings/95-https-ip-identity.md`, `docs/phases/100-https-certificate-chains-dates-and-ipv6.md`, `docs/findings/106-the-tls-fixtures-never-chained.md`, `docs/findings/153-every-certificate-refusal-said-the-same-thing.md`, `docs/phases/867-https-local-crl-revocation-checking.md`, `docs/findings/867-https-revoked-leaves-need-an-explicit-crl-check.md`, [`docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md`](docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md), [`docs/findings/1096-the-crl-check-was-the-leaf-s-only.md`](docs/findings/1096-the-crl-check-was-the-leaf-s-only.md), [`docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md`](docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md), [`docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md`](docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md)
 
 ## Note
 

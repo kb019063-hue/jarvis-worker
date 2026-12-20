@@ -10,6 +10,7 @@ acceptance must render the marker the fixture served.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import http.client
 import os
@@ -20,6 +21,7 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import textwrap
 import threading
 import urllib.parse
 import urllib.request
@@ -94,7 +96,22 @@ def revoke_and_bundle(root: Path, issuer: str, issuer_pair: tuple[Path, Path],
     return bundle
 
 
-def extensions(san: str | None, is_ca: bool, path_length: int | None = None) -> str:
+def extensions(san: str | None, is_ca: bool, path_length: int | None = None,
+               key_usage: str | None = None, eku: str | None = None,
+               name_constraints: str | None = None,
+               extra_line: str | None = None) -> str:
+    """The X.509 extensions one certificate carries.
+
+    The defaults are what every fixture had before Phase 1271 and stay
+    byte-identical: a CA is `keyCertSign,cRLSign`, a leaf is
+    `digitalSignature` plus `serverAuth`. The four overrides exist so a
+    fixture can take one of those lines away — an intermediate that cannot
+    sign, a leaf or an intermediate that will not serve TLS, a name
+    constraint the served identity does not sit inside, or an extension no
+    client is required to understand — without the harness guessing what
+    the engine will make of it: Python's `ssl` answers for every fixture
+    built here.
+    """
     if path_length is not None and (not is_ca or path_length < 0):
         raise ValueError('path length is only valid as a non-negative CA constraint')
     constraints = 'CA:TRUE' if is_ca else 'CA:FALSE'
@@ -102,12 +119,18 @@ def extensions(san: str | None, is_ca: bool, path_length: int | None = None) -> 
         constraints += f',pathlen:{path_length}'
     lines = ['basicConstraints = critical,' + constraints]
     if is_ca:
-        lines.append('keyUsage = critical,keyCertSign,cRLSign')
+        lines.append('keyUsage = critical,' + (key_usage or 'keyCertSign,cRLSign'))
+        if eku:
+            lines.append('extendedKeyUsage = ' + eku)
     else:
-        lines.append('keyUsage = critical,digitalSignature')
-        lines.append('extendedKeyUsage = serverAuth')
+        lines.append('keyUsage = critical,' + (key_usage or 'digitalSignature'))
+        lines.append('extendedKeyUsage = ' + (eku or 'serverAuth'))
     if san:
         lines.append('subjectAltName = ' + san)
+    if name_constraints:
+        lines.append('nameConstraints = ' + name_constraints)
+    if extra_line:
+        lines.append(extra_line)
     return '\n'.join(lines) + '\n'
 
 
@@ -133,12 +156,17 @@ def issued(root: Path, name: str, issuer: str,
            issuer_cert: Path, issuer_key: Path, *,
            san: str | None = None, is_ca: bool = False,
            path_length: int | None = None, days: int = 2,
-           startdate: str | None = None, enddate: str | None = None) -> tuple[Path, Path]:
+           startdate: str | None = None, enddate: str | None = None,
+           key_usage: str | None = None, eku: str | None = None,
+           name_constraints: str | None = None,
+           extra_line: str | None = None) -> tuple[Path, Path]:
     """A certificate signed by `issuer`, with dates or a CA path limit when asked for."""
     key, csr = keypair(root, name)
     cert = root / f'{name}.crt'
     outside = root / f'{name}.ext'
-    outside.write_text(extensions(san, is_ca, path_length))
+    outside.write_text(extensions(san, is_ca, path_length, key_usage=key_usage,
+                                  eku=eku, name_constraints=name_constraints,
+                                  extra_line=extra_line))
     config = ca_config(root, issuer, issuer_cert, issuer_key)
     dates = ['-startdate', startdate, '-enddate', enddate] if startdate and enddate else ['-days', str(days)]
     openssl('ca', '-batch', '-config', str(config), '-in', str(csr), '-out', str(cert),
@@ -151,6 +179,28 @@ def chain_file(root: Path, name: str, certificates: list[Path]) -> Path:
     path = root / f'{name}.chain.pem'
     path.write_bytes(b''.join(cert.read_bytes() for cert in certificates))
     return path
+
+
+def tamper_signature(certificate: Path, out: Path) -> Path:
+    """A copy of `certificate` with one bit of its signature value flipped.
+
+    The PEM is decoded to bytes and re-encoded, so the structure the parser
+    walks — lengths, the signature algorithm, the BIT STRING's shape — is
+    intact and only an octet of the ECDSA value the client verifies has
+    changed. Flipping a character of the base64 text instead changes how many
+    bytes the last group decodes to, and the file stops being a certificate
+    at all: a fixture that cannot be parsed proves nothing about signatures.
+    """
+    text = certificate.read_text()
+    body = ''.join(line for line in text.splitlines() if '-----' not in line)
+    der = bytearray(base64.b64decode(body))
+    # Ten from the end is inside the signature octets: `signatureValue` is
+    # the Certificate SEQUENCE's last field and an ECDSA P-256 value runs
+    # about seventy bytes.
+    der[-10] ^= 0x01
+    wrapped = '\n'.join(textwrap.wrap(base64.b64encode(bytes(der)).decode(), 64))
+    out.write_text(f'-----BEGIN CERTIFICATE-----\n{wrapped}\n-----END CERTIFICATE-----\n')
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -298,6 +348,30 @@ def confirm_verify_names(root: Path) -> None:
     names_int = issued(root, 'names-int', 'names-root', *root_ca, is_ca=True)
     names_int_leaf = issued(root, 'names-int-leaf', 'names-int', *names_int, san='DNS:localhost')
     names_int_chain = chain_file(root, 'names-int-chain', [names_int_leaf[0], names_int[0]])
+    # Phase 1271's five: the fixtures are built before the list because a
+    # chain's two certificates are one issuance, and a lambda that issued
+    # them twice would hand the leaf an issuer it never had.
+    purpose_probe = issued(root, 'names-purpose-leaf', 'names-root', *root_ca,
+                           san='DNS:localhost', key_usage='cRLSign')
+    permitted_probe_int = issued(root, 'names-nc-int', 'names-root', *root_ca,
+                                 is_ca=True, name_constraints='permitted;DNS:other.example')
+    permitted_probe = issued(root, 'names-nc-leaf', 'names-nc-int',
+                             *permitted_probe_int, san='DNS:localhost')
+    permitted_probe_chain = chain_file(root, 'names-nc-chain',
+                                       [permitted_probe[0], permitted_probe_int[0]])
+    excluded_probe_int = issued(root, 'names-excluded-int', 'names-root', *root_ca,
+                                is_ca=True, name_constraints='excluded;DNS:localhost')
+    excluded_probe = issued(root, 'names-excluded-leaf', 'names-excluded-int',
+                            *excluded_probe_int, san='DNS:localhost')
+    excluded_probe_chain = chain_file(root, 'names-excluded-chain',
+                                      [excluded_probe[0], excluded_probe_int[0]])
+    critical_probe = issued(root, 'names-critical-leaf', 'names-root', *root_ca,
+                            san='DNS:localhost',
+                            extra_line='1.2.3.4.5.6.7.8.901 = critical,ASN1:UTF8STRING:probe')
+    tampered_probe_pair = issued(root, 'names-tampered', 'names-root', *root_ca,
+                                 san='DNS:localhost')
+    tampered_probe = tamper_signature(tampered_probe_pair[0],
+                                      root / 'names-tampered-bad.crt')
     fixtures = [
         (issued(root, 'names-wrong', 'names-root', *root_ca, san='DNS:other.invalid'), root_ca[0], 'localhost', None, []),
         (issued(root, 'names-ut', 'names-root', *root_ca, san='DNS:localhost'), other_ca[0], 'localhost', None, []),
@@ -311,6 +385,17 @@ def confirm_verify_names(root: Path) -> None:
         # refused under the full-chain check, and its code's wording is
         # OpenSSL's to give: the leaf's issuer has issued no CRL here.
         (names_int_leaf, root_ca[0], 'localhost', names_int_chain, ['-crl_check_all']),
+        # Phase 1271's names, each built here and read back the same way: a
+        # leaf whose key usage cannot serve TLS (26, which only appears under
+        # `-purpose sslserver` — the purpose both clients verify with), a name
+        # outside a permitted subtree (47) and inside an excluded one (48), an
+        # extension no client is required to understand (34), and a signature
+        # that is not the issuer's (7).
+        (purpose_probe, root_ca[0], 'localhost', None, ['-purpose', 'sslserver']),
+        (permitted_probe, root_ca[0], 'localhost', permitted_probe_chain, []),
+        (excluded_probe, root_ca[0], 'localhost', excluded_probe_chain, []),
+        (critical_probe, root_ca[0], 'localhost', None, []),
+        ((tampered_probe, tampered_probe_pair[1]), root_ca[0], 'localhost', None, []),
     ]
     for (certificate, _), trust, host, untrusted, verify_options in fixtures:
         command = ['openssl', 'verify', '-CAfile', str(trust), '-verify_hostname', host]
@@ -347,6 +432,16 @@ CODE_FOR_REASON = {
     'unable to get certificate CRL': 3,
     'CRL has expired': 12,
     'CRL signature failure': 8,
+    # Phase 1271: purpose, name constraints, an unhandled critical extension
+    # and a signature that is not the issuer's. Each number was read off the
+    # same fixture with `openssl verify` and with Python's ssl before it was
+    # written here — the two agreeing is what makes the entry a table rather
+    # than a guess.
+    'unsuitable certificate purpose': 26,
+    'permitted subtree violation': 47,
+    'excluded subtree violation': 48,
+    'unhandled critical extension': 34,
+    'certificate signature failure': 7,
 }
 
 
@@ -695,6 +790,43 @@ def main() -> int:
         full_no_root_crl = trust_bundle('full-trust-no-root-crl.pem', [int_a_crl])
         full_no_int_crl = trust_bundle('full-trust-no-int-crl.pem', [root_crl])
         full_int_b_bundle = trust_bundle('full-trust-int-b.pem', [root_crl, int_b_crl])
+        # Phase 1271: what a chain carries besides names, dates and CRLs —
+        # who may sign, who may serve TLS, which names a CA admits, a
+        # signature that is not the issuer's, and an extension no client is
+        # required to understand. Each is built here so Python's ssl and the
+        # engine meet the same bytes.
+        purpose_inter = issued(root, 'purpose-inter', 'root', *root_ca, is_ca=True,
+                               key_usage='digitalSignature,keyEncipherment')
+        purpose_leaf = issued(root, 'purpose-leaf', 'purpose-inter', *purpose_inter,
+                              san='DNS:localhost')
+        serving_leaf = issued(root, 'serving-leaf', 'root', *root_ca,
+                              san='DNS:localhost', key_usage='cRLSign')
+        client_auth_leaf = issued(root, 'client-auth-leaf', 'root', *root_ca,
+                                  san='DNS:localhost', eku='clientAuth')
+        client_auth_inter = issued(root, 'client-auth-inter', 'root', *root_ca,
+                                   is_ca=True, eku='clientAuth')
+        client_auth_inter_leaf = issued(root, 'client-auth-inter-leaf',
+                                        'client-auth-inter', *client_auth_inter,
+                                        san='DNS:localhost')
+        permitted_inter = issued(root, 'permitted-inter', 'root', *root_ca, is_ca=True,
+                                 name_constraints='permitted;DNS:other.example')
+        permitted_leaf = issued(root, 'permitted-leaf', 'permitted-inter',
+                                *permitted_inter, san='DNS:localhost')
+        excluded_inter = issued(root, 'excluded-inter', 'root', *root_ca, is_ca=True,
+                                name_constraints='excluded;DNS:localhost')
+        excluded_leaf = issued(root, 'excluded-leaf', 'excluded-inter',
+                               *excluded_inter, san='DNS:localhost')
+        constrained_inter = issued(root, 'constrained-inter', 'root', *root_ca,
+                                   is_ca=True, name_constraints='permitted;DNS:localhost')
+        constrained_leaf = issued(root, 'constrained-leaf', 'constrained-inter',
+                                  *constrained_inter, san='DNS:localhost,IP:127.0.0.1')
+        tampered_leaf = issued(root, 'tampered-leaf', 'root', *root_ca,
+                               san='DNS:localhost')
+        tampered_copy = tamper_signature(tampered_leaf[0], root / 'tampered-leaf-bad.crt')
+        unhandled_leaf = issued(root, 'unhandled-leaf', 'root', *root_ca,
+                                san='DNS:localhost',
+                                extra_line='1.2.3.4.5.6.7.8.901 = critical,'
+                                           'ASN1:UTF8STRING:probe')
         proxy_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         proxy_tls.load_cert_chain(*identities['ip'])
         wrong_proxy_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -722,6 +854,17 @@ def main() -> int:
                                             [full_leaf_b[0], full_int_a[0]]),
             'full-revoked-int': chain_file(root, 'full-revoked-int',
                                            [full_leaf_c[0], full_int_b[0]]),
+            'purpose-chain': chain_file(root, 'purpose-chain',
+                                        [purpose_leaf[0], purpose_inter[0]]),
+            'client-auth-inter-chain': chain_file(
+                root, 'client-auth-inter-chain',
+                [client_auth_inter_leaf[0], client_auth_inter[0]]),
+            'permitted-chain': chain_file(root, 'permitted-chain',
+                                          [permitted_leaf[0], permitted_inter[0]]),
+            'excluded-chain': chain_file(root, 'excluded-chain',
+                                         [excluded_leaf[0], excluded_inter[0]]),
+            'constrained-chain': chain_file(root, 'constrained-chain',
+                                            [constrained_leaf[0], constrained_inter[0]]),
         }
         # A virtual host for the SNI cases: the name `localhost` is answered by the
         # chain above, and anything else — or no name at all — by this certificate.
@@ -800,6 +943,36 @@ def main() -> int:
              'localhost', root_ca[0], None, virtual, ['localhost']),
             ('literal URL gets no name and the default certificate', identities['default'][0],
              identities['default'][1], '127.0.0.1', root_ca[0], 'IP address mismatch', virtual, []),
+            # Phase 1271: purpose and name constraints. An intermediate that
+            # cannot sign, a certificate whose key usage or extended key
+            # usage is not for serving TLS, a CA that admits only other
+            # names, one that refuses the served name, and one that admits
+            # it — the control, so a constraint that refuses everything
+            # cannot pass as coverage. Every `expected` reason is what
+            # Python's ssl answered for the same bytes when the fixture was
+            # written, and the run repeats it.
+            ('intermediate without keyCertSign', served['purpose-chain'], purpose_leaf[1],
+             'localhost', root_ca[0], 'invalid CA certificate', None, None),
+            ('leaf keyUsage is not for serving', serving_leaf[0], serving_leaf[1],
+             'localhost', root_ca[0], 'unsuitable certificate purpose', None, None),
+            ('leaf extendedKeyUsage is clientAuth', client_auth_leaf[0],
+             client_auth_leaf[1], 'localhost', root_ca[0],
+             'unsuitable certificate purpose', None, None),
+            ('intermediate extendedKeyUsage is clientAuth', served['client-auth-inter-chain'],
+             client_auth_inter_leaf[1], 'localhost', root_ca[0],
+             'unsuitable certificate purpose', None, None),
+            ('name constraint permits another name', served['permitted-chain'],
+             permitted_leaf[1], 'localhost', root_ca[0],
+             'permitted subtree violation', None, None),
+            ('name constraint excludes the served name', served['excluded-chain'],
+             excluded_leaf[1], 'localhost', root_ca[0],
+             'excluded subtree violation', None, None),
+            ('name constraint admits the served name', served['constrained-chain'],
+             constrained_leaf[1], 'localhost', root_ca[0], None, None, None),
+            ('certificate signature is not the issuer\'s', tampered_copy, tampered_leaf[1],
+             'localhost', root_ca[0], 'certificate signature failure', None, None),
+            ('unhandled critical extension', unhandled_leaf[0], unhandled_leaf[1],
+             'localhost', root_ca[0], 'unhandled critical extension', None, None),
         ]
         # `expected` is now the *reason* the fixture must be refused for, and
         # None means it must be accepted. Holding each fixture to a named

@@ -741,6 +741,16 @@ enum class ValueKind {
     /// refused. A `calc()` is kept whatever it makes, and the computed value
     /// floors it at zero (Phase 1248).
     TabSize,
+    /// `<number [0,∞]> | <percentage [0,∞]> | normal` (`zoom`, CSS Viewport 1
+    /// §5.3): `normal` reads back as written, a number as the number it makes
+    /// (`1e3` is `1000`) and a percentage as the percentage (`50%` stays
+    /// `50%`), neither negative, and a `calc()` that makes one of them is kept
+    /// folded inside `calc(...)` (`calc(1 + 0.5)` is `calc(1.5)`,
+    /// `calc(50% * 2)` is `calc(100%)`). A calculation of no type — one that
+    /// mixes a number and a percentage (`calc(1 + 50%)`) — and one that makes a
+    /// length are refused, as Chromium 158 refuses them. The computed value is
+    /// the number, and a zoom of zero or less is `1` (Phase 1259).
+    Zoom,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
 
@@ -1182,6 +1192,12 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["orphans"] = {ValueKind::Integer, {}};
         rules["widows"] = {ValueKind::Integer, {}};
         rules["tab-size"] = {ValueKind::TabSize, {}};
+        // CSS Viewport 1 §5.3: `zoom` is a number, a percentage or `normal`,
+        // and this engine had no grammar for it, so any text was a
+        // declaration — `zoom: red`, `zoom: -1`, `zoom: 1px` and
+        // `zoom: calc(1 + 0.5)` all read back where Chromium 158 refuses all
+        // but the calculation and folds that (Phase 1259).
+        rules["zoom"] = {ValueKind::Zoom, {}};
         rules["font-size"] = {ValueKind::FontSize, {"xx-small", "x-small", "small", "medium", "large", "x-large",
                                                     "xx-large", "xxx-large", "smaller", "larger"}};
         rules["line-height"] = {ValueKind::LineHeight, {"normal"}};
@@ -3156,6 +3172,71 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 return false;
             }
             return normalize_length(value, out) && !is_negative_length(out);
+        }
+        case ValueKind::Zoom: {
+            // `<number [0,∞]> | <percentage [0,∞]> | normal` (CSS Viewport 1
+            // §5.3). A keyword reads back `normal`; a number is written as the
+            // number it makes (`1e3` is `1000`, `2.0` is `2`, `-0` is `0`), and
+            // a percentage as the percentage (`50%` stays `50%`, `150%` stays
+            // `150%`), neither negative. A `calc()` is kept folded inside
+            // `calc(...)`: one that makes a number reads `calc(1.5)` and one
+            // that makes a percentage `calc(100%)`. A calculation of no type
+            // (`calc(1 + 50%)`, a number and a percentage added) and one that
+            // makes a length (`calc(1px)`) are no zoom, and one waiting on a
+            // `var()` or an `env()` keeps its text as it was written, as
+            // Chromium 158 does with all of these (Phase 1259).
+            if (lower == "normal") {
+                out = "normal";
+                return true;
+            }
+            std::size_t at = 0;
+            double number = 0;
+            if (parse_css_number(lower, at, number)) {
+                // A zoom that is not a finite number is no zoom: Chromium 158
+                // clamps `1e400` to the largest float and keeps it
+                // (`3.40282e+38`), a value this engine has no text for.
+                if (number < 0 || !std::isfinite(number)) return false;
+                if (at == lower.size()) {
+                    out = format_number(number == 0 ? 0.0 : number);
+                    return true;
+                }
+                if (at + 1 == lower.size() && lower[at] == '%') {
+                    out = format_number(number == 0 ? 0.0 : number) + "%";
+                    return true;
+                }
+                return false;
+            }
+            if (!litebird::grid_calc_family(lower).empty()) {
+                const std::string math = ascii_lower(value);
+                litebird::CalcNode root;
+                if (!litebird::calc_parse(math, root)) return false;
+                // A `+` or a `-` with no space on each side is no operator
+                // (CSS Values 4 §10.1): `calc( 1+2 )` is refused.
+                if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
+                const unsigned mask = litebird::calc_detail::type_mask(root);
+                if (mask == litebird::calc_detail::kNumber) {
+                    litebird::CalcTriple triple;
+                    if (!litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) return false;
+                    if (triple.dimension) return false;
+                    // `calc(-0)` is written `calc(0)`: the sign of a zero is
+                    // no part of the value, and Chromium 158 writes it so.
+                    out = "calc(" + litebird::calc_num_text(triple.number == 0 ? 0.0 : triple.number) + ")";
+                    return true;
+                }
+                if (mask == litebird::calc_detail::kPercent) {
+                    litebird::CalcTriple triple;
+                    if (!litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) return false;
+                    if (!triple.dimension || triple.px != 0.0) return false;
+                    out = "calc(" + litebird::calc_num_text(triple.percent == 0 ? 0.0 : triple.percent) + "%)";
+                    return true;
+                }
+                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
+                    out = value;
+                    return true;
+                }
+                return false;
+            }
+            return false;
         }
         case ValueKind::Integer: {
             std::size_t at = 0;
@@ -9422,16 +9503,21 @@ struct Matched {
 /// The parts of a media query list: its comma-separated alternatives, each
 /// trimmed, with the empty ones dropped. A query written with a function
 /// (`(width > 100px)` has none here) is split on the top-level commas only.
-/// This is the splitter matching uses; the one the text reads back through is
-/// in DomBindings.cpp, beside the evaluator, and it keeps an empty alternative
-/// because a browser writes one as `not all` and counts it.
-///
-/// The list's text as it reads back: the alternatives serialised, joined with
-/// `", "`, by that canonicaliser — Chromium 158 and jsdom 31 both answer
-/// `  SCREEN ,  print and (orientation:landscape)  ` as
-/// `screen, print and (orientation: landscape)`.
+/// One alternative as a browser serialises it, and the list's text as it
+/// reads back: the one canonicaliser every reader asks (CssParser.cpp,
+/// Phase 1234) — a query that does not parse reads `not all`, a type
+/// lowercases, a known feature re-serialises its name and value, a feature
+/// the parser does not know is kept as the source wrote it, and an
+/// alternative that does not parse reads `not all` where it stood
+/// (`screen, , print` reads `screen, not all, print`). Chromium 158 and
+/// jsdom 31 both answer `  SCREEN ,  print and (orientation:landscape)  `
+/// as `screen, print and (orientation: landscape)`.
+std::string serialise_media_query(const std::string& raw) {
+    return canonical_media_text(raw);
+}
+
 std::string serialise_media_text(const std::string& raw) {
-    return serialize_media_query_list(raw);
+    return canonical_media_text(raw);
 }
 
 /// Whether the list's text matches at all: a media query list matches when
@@ -9490,6 +9576,10 @@ const Node* tree_root_of(const Node& n);
 bool media_rule_matches(const SheetRule& rule, const Document* doc,
                         float viewport_width, float viewport_height,
                         float device_width, float device_height) {
+    // The one evaluator every reader asks (Phase 1234): `evaluate_media_query`
+    // routes through `media_query_text_matches` beside the parser, so an
+    // `@media` rule the object model reads cannot hold where the cascade
+    // that paints refuses it, nor the reverse. A sheet cannot hover.
     if (rule.cached_match < 0 || rule.cached_width != viewport_width ||
         rule.cached_height != viewport_height || rule.cached_device_width != device_width ||
         rule.cached_device_height != device_height) {
@@ -11575,6 +11665,44 @@ bool query_container_has_name(const Block& block, std::string_view name) {
     return false;
 }
 
+// The inline size a query container's `width` gives it, resolved as the
+// cascade's `fast_width_px` resolves it (finding 1275): a length as written,
+// a percentage of the containing block's own inline size, and `auto` — the
+// containing block's width (the box's own decoration is not subtracted from
+// it; the row's cases have none) — each read up the tree, the initial
+// containing block being the viewport. What that leaves unresolved is -1.
+double query_container_width_px(Realm& realm, const Element& at, const Block& block, int depth) {
+    if (depth > 32) return -1.0;
+    std::string width;
+    const bool have = declared_in(block, "width", width) == Found::Yes;
+    std::shared_ptr<Node> keep;
+    const Element* parent = parent_element_of(at, keep);
+    const auto containing = [&]() -> double {
+        if (!parent) {
+            std::shared_ptr<Document> doc = at.owner_document();
+            return doc ? double(doc->viewport_width()) : 1024.0;
+        }
+        Block up;
+        compute_block(realm, *parent, up, tree_root_of(*parent), {}, tree_host_of(*parent), true);
+        return query_container_width_px(realm, *parent, up, depth + 1);
+    };
+    if (!have) return containing();
+    std::string value = ascii_lower(width);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.pop_back();
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.erase(value.begin());
+    if (!value.empty() && value.back() == '%') {
+        try {
+            const double pct = std::stod(value.substr(0, value.size() - 1));
+            const double base = containing();
+            return (base >= 0.0) ? base * pct / 100.0 : -1.0;
+        } catch (...) { return -1.0; }
+    }
+    if (value.empty() || value == "auto" || value == "normal" || value == "none") return containing();
+    double px = 0;
+    if (length_px(realm, at, value, px)) return px;
+    return -1.0;
+}
+
 bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element& element) {
     // The prelude is read by the same parser the cascade uses, so that the
     // two readers of a container query cannot answer differently: a name
@@ -11609,9 +11737,10 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
             // The nearest query container of that name decides this condition;
             // a farther one is not tried, but the next condition of the list
             // may name another.
-            std::string width;
-            double px = 0;
-            if (declared_in(block, "width", width) == Found::Yes && length_px(realm, *at, ascii_lower(width), px)
+            // The width the container's box has: a length, a percentage of
+            // its containing block, or `auto` (finding 1275).
+            const double px = query_container_width_px(realm, *at, block, 0);
+            if (px >= 0
                 && container_condition_result(q.condition, static_cast<float>(px)) == ContainerResult::True) {
                 return true;
             }
@@ -12913,6 +13042,49 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
                        std::isdigit(static_cast<unsigned char>(computed[1]))) {
                 computed = "0px";
             }
+        }
+    }
+    // A `zoom` computes to its number (CSS Viewport 1 §5.3): `normal` is `1`,
+    // a percentage a hundredth of itself, and a calculation what it makes. A
+    // zoom of zero or less computes to `1` — Chromium 158 reads `0`, `0%`,
+    // `-0`, `calc(0)`, `calc(0%)` and `calc(-1)` all as `1`, where `0.5` stays
+    // `0.5` and `0.0001` stays `0.0001` (Phase 1259). A calculation the
+    // cascade could not resolve (`env()`) is invalid at computed-value time
+    // and takes the initial value.
+    {
+        const auto rule = property_rules().find(name);
+        if (rule != property_rules().end() && rule->second.kind == ValueKind::Zoom) {
+            const std::string lower = ascii_lower(computed);
+            double number = 0.0;
+            bool known = false;
+            if (lower == "normal") {
+                number = 1.0;
+                known = true;
+            } else if (lower.find("calc(") != std::string::npos) {
+                litebird::CalcTriple triple;
+                if (litebird::calc_detail::operator_spacing_ok(lower) &&
+                    litebird::calc_eval_text(lower, litebird::CalcContext{}, triple)) {
+                    if (!triple.dimension) {
+                        number = triple.number;
+                        known = true;
+                    } else if (triple.px == 0.0) {
+                        number = triple.percent / 100.0;
+                        known = true;
+                    }
+                }
+            } else {
+                std::size_t at = 0;
+                if (parse_css_number(lower, at, number)) {
+                    if (at == lower.size()) {
+                        known = true;
+                    } else if (at + 1 == lower.size() && lower[at] == '%') {
+                        number /= 100.0;
+                        known = true;
+                    }
+                }
+            }
+            computed = known ? (number > 0.0 ? litebird::calc_num_text(number) : std::string("1"))
+                             : initial_value(name);
         }
     }
     return computed;
@@ -14524,6 +14696,9 @@ struct StyleState : JsExotic {
     Realm* realm{nullptr};
     std::shared_ptr<Element> element;
     bool computed{false};
+    /// CSSOM rejected the pseudo-element argument; this declaration remains
+    /// empty even if the element is later connected or adopted.
+    bool empty_declaration{false};
     /// Computed: the pseudo-element the style is for, when it is not the
     /// element's own -- "before", "after" or "backdrop" for
     /// `getComputedStyle(el, "::before")` and the names beside it.
@@ -14594,7 +14769,7 @@ struct StyleState : JsExotic {
             // has no computed style. Ask on every read, before the cache:
             // the document can lose its browsing context independently of
             // the element's own tree, and the declaration remains live.
-            if (realm->alive && !has_computed_style()) {
+            if (realm->alive && (empty_declaration || !has_computed_style())) {
                 block.clear();
                 computed_unavailable = true;
                 return;
@@ -15799,7 +15974,11 @@ void setup_style_rule(Iface& I) {
         });
     I.getter("style", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSStyleRule");
-        return make_rule_style(realm, std::make_shared<RuleState>(state));
+        // CSSOM's [SameObject]: keep the held collection, not merely a new
+        // declaration object over the same rule on each read (Phase 1256).
+        return cached(JsValue::current_this(), "ruleStyle", [&]() {
+            return make_rule_style(realm, std::make_shared<RuleState>(state));
+        });
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSStyleRule");
@@ -16630,11 +16809,13 @@ struct DeclarationValidatorInstaller {
 };
 const DeclarationValidatorInstaller k_declaration_validator_installer;
 
-JsValue make_style(Realm& realm, Element& element, bool computed, std::string_view pseudo_element = {}) {
+JsValue make_style(Realm& realm, Element& element, bool computed, std::string_view pseudo_element = {},
+                   bool empty_declaration = false) {
     auto state = std::make_shared<StyleState>();
     state->realm = &realm;
     state->element = shared(element);
     state->computed = computed;
+    state->empty_declaration = empty_declaration;
     state->pseudo_element = std::string(pseudo_element);
     return realm.make("CSSStyleDeclaration", state);
 }
@@ -16761,8 +16942,9 @@ JsValue inline_style(Realm& realm, Element& element) {
     return cached(wrap(realm, element), "style", [&]() { return make_style(realm, element, false); });
 }
 
-JsValue computed_style(Realm& realm, Element& element, std::string_view pseudo_element) {
-    return make_style(realm, element, true, pseudo_element);
+JsValue computed_style(Realm& realm, Element& element, std::string_view pseudo_element,
+                       bool empty_declaration) {
+    return make_style(realm, element, true, pseudo_element, empty_declaration);
 }
 
 void set_inline_css_text(Realm& realm, Element& element, const std::string& text) {

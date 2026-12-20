@@ -181,6 +181,33 @@ struct Declaration {
     bool important{false};
 };
 
+/// Whether a media query list holds for a window: the one evaluator every
+/// reader asks — `matchMedia`, a sheet's `media` list, an `@media` rule in
+/// the cascade that paints and the one behind `getComputedStyle` (Media
+/// Queries 4 §3). Defined in CssParser.cpp beside the query's parser;
+/// `evaluate_media_query` in DomBindings.cpp is the realm wrapper that
+/// supplies the page's own window.
+bool media_query_text_matches(const std::string& query, double viewport_w, double viewport_h,
+                              const std::string& device_type = "screen", double device_w = -1.0,
+                              double device_h = -1.0, bool hover_is_none = false);
+
+/// The canonical text of a media query list (CSSOM §4.2, serialising): a
+/// query that does not parse reads `not all`, a type lowercases and `all`
+/// drops where features follow, a feature the parser knows re-serialises
+/// name and value (`(COLOR: 8)` reads `(color: 8)`, `(aspect-ratio: 4/3)`
+/// reads `(aspect-ratio: 4 / 3)`, `(width>=768px)` reads
+/// `(width >= 768px)`), and a feature the parser does not know — an unknown
+/// name, a value its grammar refuses, a `==` where one `=` stands — is kept
+/// as the source wrote it, spaces and capitals and all. Defined in
+/// CssParser.cpp.
+std::string canonical_media_text(const std::string& query);
+
+/// The list's items as a browser counts them: the canonical text split back
+/// on its top-level commas — no list at all has no items, and a hole where
+/// an alternative stood is an item that reads `not all`. Defined in
+/// CssParser.cpp.
+std::vector<std::string> canonical_media_list_items(const std::string& query);
+
 struct MediaQuery {
     enum class BoundAxis : uint8_t {
         Width,
@@ -221,6 +248,23 @@ struct MediaQuery {
     int orientation{0}; // 0 = any, 1 = portrait, 2 = landscape
     std::vector<Bound> bounds;
     std::vector<MediaQuery> conjunctive;
+    /// The query this was parsed from, as written — the text the one
+    /// evaluator answers, so an `@media` rule reads the same grammar
+    /// `matchMedia` does (Phase 1234: the bound model above is a fraction
+    /// of the features a query carries, and a rule whose query named one of
+    /// the rest matched whatever the fields left).
+    std::string text;
+    /// The answer the text was last given, and the window it was given for:
+    /// a rule's query is asked about by every element the cascade computes,
+    /// and the answer does not change between them (the same one-window
+    /// memo the CSSOM cascade keeps on a `@media` rule).
+    mutable bool answer_known{false};
+    mutable double answer_w{0.0};
+    mutable double answer_h{0.0};
+    mutable double answer_dw{0.0};
+    mutable double answer_dh{0.0};
+    mutable std::string answer_type;
+    mutable bool answer{false};
     std::vector<MediaQuery> alternatives;
 
     enum class TriResult : uint8_t { False, True, Unknown };
@@ -309,6 +353,31 @@ struct MediaQuery {
         return ok;
     }
 
+    bool matches(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen",
+                 float device_w = -1.0f, float device_h = -1.0f) const {
+        // The query as written, through the one evaluator: the grammar's
+        // three answers (a feature the engine does not know is unknown, not
+        // false), the range forms, and a query that does not parse is
+        // `not all`. Asked once per window and device, then remembered.
+        if (!text.empty()) {
+            if (answer_known && answer_w == viewport_w && answer_h == viewport_h &&
+                answer_dw == device_w && answer_dh == device_h && answer_type == type) {
+                return answer;
+            }
+            const bool now = media_query_text_matches(text, viewport_w, viewport_h, type,
+                                                      device_w, device_h);
+            answer_known = true;
+            answer_w = viewport_w;
+            answer_h = viewport_h;
+            answer_dw = device_w;
+            answer_dh = device_h;
+            answer_type = type;
+            answer = now;
+            return now;
+        }
+        return matches_tri(viewport_w, viewport_h, type, device_w, device_h) == TriResult::True;
+    }
+
     TriResult matches_tri(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen",
                           float device_w = -1.0f, float device_h = -1.0f) const {
         if (!alternatives.empty()) {
@@ -326,11 +395,6 @@ struct MediaQuery {
     bool matches_single(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen",
                         float device_w = -1.0f, float device_h = -1.0f) const {
         return matches_single_tri(viewport_w, viewport_h, type, device_w, device_h) == TriResult::True;
-    }
-
-    bool matches(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen",
-                 float device_w = -1.0f, float device_h = -1.0f) const {
-        return matches_tri(viewport_w, viewport_h, type, device_w, device_h) == TriResult::True;
     }
 };
 

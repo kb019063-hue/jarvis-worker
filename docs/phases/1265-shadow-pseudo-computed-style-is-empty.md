@@ -31,6 +31,13 @@ paths are unchanged.
 - `python3 tools/conformance/compare_with_jsdom.py tests/dom/1265-shadow-pseudo-argument.html tests/dom/1265-shadow-pseudo-argument.js`:
   39 of 142 readings agreed with jsdom 31 before, 127 after. Remaining
   differences include other unsupported names and reference differences.
+- `make -j2 asan-suite SUITE=tests/suites/1265-shadow-pseudo-computed-style.cpp`:
+  the focused suite passed under ASan and UBSan.
+- `make -j2 test conformance js-conformance dom-conformance url-conformance xml-conformance wpt diff-trees diff-xml`:
+  passed; 1,122 engine suites, 114 cross-origin checks, and WPT 9,570/9,824
+  with 254 listed and no unlisted failures. The XML differential found zero
+  differences in 4,000 documents and 3,000 round trips.
+- `make -j1 fuzz`: passed serially, with no findings.
 
 ## Still open
 

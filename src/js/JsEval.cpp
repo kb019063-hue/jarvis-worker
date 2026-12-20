@@ -3143,6 +3143,10 @@ JsValue JsInterpreter::eval_super_call(const SuperCallExpr* expr, const EnvPtr& 
             // Array constructor made holes and this is where they are handed on.
             to->array_holes = from->array_holes ? std::make_unique<JsObject::Holes>(*from->array_holes)
                                                 : nullptr;
+            if (to->array_holes) {
+                to->array_elements.account_aux_growth(sizeof(JsObject::Holes));
+                to->account_array_hole_growth(0);
+            }
             to->klass = from->klass;
             to->internal = from->internal;
             to->exotic = from->exotic;

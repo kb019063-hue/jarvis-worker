@@ -14,6 +14,11 @@ mended, whatever its row in `AGENTS.md` still says.
 answers are pinned here rather than read from Node at run time, so this is a
 floor CI can hold without a second engine: `--node` is for the day a case is
 added, to see that the pinned answer is still the browser's.
+
+The number in front of each case is the row's place in the table **when the
+phase that added it measured the row**. The landing session moves a finished
+row out of the table, so the places of the rows after it move up: a number
+here is a record of where the row was, not a lookup into today's table.
 """
 
 from __future__ import annotations
@@ -31,7 +36,7 @@ CASES = [
      "var saved = Array.prototype[1]; Array.prototype[1] = 'P';"
      " try { var a = [1, , 3]; var [x, y] = a; return x + ',' + y; }"
      " finally { if (saved === undefined) { delete Array.prototype[1]; } else { Array.prototype[1] = saved; } }",
-     "1,P", False),
+     "1,P", True),
     (90, "json-reviver-source",
      "return JSON.parse('{\"a\":1}', function (k, v, ctx) { return k === 'a' ? (ctx ? ctx.source : 'noctx') : v; }).a;",
      "1", True),
@@ -55,7 +60,7 @@ CASES = [
      " try { return o + ''; } catch (e) { return 'THROW ' + e.name; }", "THROW TypeError", True),
     (102, "symbol-wrapper-to-primitive",
      "try { return String(Object(Symbol('x'))); } catch (e) { return 'THROW ' + e.name; }",
-     "THROW TypeError", False),
+     "THROW TypeError", True),
     (104, "date-to-primitive",
      "return typeof Date.prototype[Symbol.toPrimitive];", "function", True),
     (106, "date-minus-zero-year",
@@ -83,6 +88,26 @@ CASES = [
      "                          e.lastEventId].join('|'); }", "TypeError|m|true|false|1||", True),
     (189, "message-event-ports-frozen",
      "return Object.isFrozen(new MessageEvent('m', { ports: [] }).ports);", "true", False),
+    # Phase 1225 found these still open and still answered.
+    (45, "symbol-key-from-an-object",
+     "var o = {}; var s = Symbol('k');"
+     " o[{ toString: function () { return s; } }] = 1;"
+     " return Object.getOwnPropertySymbols(o).length + ' ' + o[s];", "1 1", True),
+    (60, "values-told-a-key-is-still-there",
+     "var o = { get a() { delete o.b; return 1; }, b: 2 };"
+     " return JSON.stringify(Object.values(o)) + ' ' + JSON.stringify(Object.entries(o));",
+     '[1] [["a",1]]', True),
+    (61, "error-without-a-message-owns-none",
+     "return Object.prototype.hasOwnProperty.call(new Error(), 'message') + ' '"
+     " + Object.prototype.hasOwnProperty.call(new Error('x'), 'message') + ' '"
+     " + JSON.stringify(Object.keys(new Error()));", "false true []", True),
+    (62, "duplicate-lexical-is-a-syntax-error",
+     "try { eval('let q; let q;'); return 'no throw'; } catch (e) { return 'THROW ' + e.name; }",
+     "THROW SyntaxError", True),
+    (63, "delete-super-property-is-a-reference-error",
+     "class A {} class B extends A { m() { delete super.x; } }"
+     " try { new B().m(); return 'no throw'; } catch (e) { return 'THROW ' + e.name; }",
+     "THROW ReferenceError", True),
 ]
 
 def script() -> str:
@@ -136,7 +161,7 @@ def main() -> int:
 
     struck = len({row for row, _q, _e, s in by_id.values() if s})
     rows = len({row for row, _q, _e, _s in by_id.values()})
-    print(f"\nverify_done_rows: {len(by_id)} case(s) for {rows} row(s), {struck} struck in Phase 1201, "
+    print(f"\nverify_done_rows: {len(by_id)} case(s) for {rows} row(s), {struck} struck, "
           f"{len(wrong)} failure(s)")
     return 1 if wrong else 0
 

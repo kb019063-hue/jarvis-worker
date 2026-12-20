@@ -7,18 +7,36 @@
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/ResourceLoader.hpp"
 #include "litebird/render/BitmapRenderer.hpp"
+#include "litebird/render/FontRenderer.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/render/SvgRenderer.hpp"
 #include <cctype>
+#include <cmath>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace litebird {
 
 namespace {
+
+/// The height of an inline box's content area: the face's ascent and its
+/// descent, each rounded to a whole pixel before they are added, which is how
+/// Chromium's `SimpleFontData` rounds them and the two parts
+/// `FontRenderer::normal_line_height` adds before the line gap (Phase 1198).
+/// CSS 2.1 §10.8.1 gives the box that area, not the line box: `<span>one</span>`
+/// in a 12px line is 11px tall in Chromium 158, and 11px in a 30px line too,
+/// where this engine said 12 and 30 (finding 1212).
+float inline_content_height(const ComputedStyle& style) {
+    if (!(style.font_size > 0.0f)) return 0.0f;
+    const auto [ascent, descent] = FontRenderer::instance().em_ascent_descent(
+        style.font_size, style.font_weight, style.font_family,
+        style.font_style != FontStyle::Normal, 5);
+    return static_cast<float>(std::lround(ascent) + std::lround(descent));
+}
 
 struct CounterContext {
     std::unordered_map<std::string, std::vector<int>> stacks;
@@ -272,13 +290,16 @@ bool starts_with_data_scheme(std::string_view s) {
 // already lays such a child out atomically and `establishes_ifc()` already
 // treats it as inline content; only this predicate disagreed.
 //
-// The guard names `inline-block` rather than deferring to
-// `ComputedStyle::is_block_level()`, because that predicate also leaves out
-// `table-caption`/`table-column`/`table-column-group`, which §17.4 does define
-// as block-level; sweeping them in would change how a caption interrupts a
-// line, which is not this phase's subject.
+// The guard names the atomic inline-level displays (`is_atomic_inline`)
+// rather than deferring to `ComputedStyle::is_block_level()`, because that
+// predicate also leaves out `table-caption`/`table-column`/`table-column-group`,
+// which §17.4 does define as block-level; sweeping them in would change how a
+// caption interrupts a line, which is not this phase's subject. `inline flex`
+// and `inline grid` (CSS Display 3 §2.1) are atomic inline-level the same way
+// `inline-block` is: their box type is `FlexNode`/`GridNode`, but the line
+// holds them beside the text rather than breaking around them.
 bool is_block_level_box(const LayoutBox& box) {
-    if (box.style && box.style->is_inline_block()) return false;
+    if (box.style && box.style->is_atomic_inline()) return false;
     // Replaced elements keep their specialized box type, but `display:block`
     // still makes them block-level for mixed inline/block child normalization.
     if (box.box_type == BoxType::ImageNode)
@@ -900,71 +921,38 @@ void populate_special_element_box(
         box->image = SvgRenderer::render(element, svg_w, svg_h);
     } else if (!element->is_foreign() && tag == "iframe") {
         box->box_type = BoxType::ImageNode;
-        float frame_w = box->style->width;
-        float frame_h = box->style->height;
-        if (frame_w < 0.0f) {
-            if (element->has_attribute("width")) {
-                try { frame_w = std::stof(element->get_attribute("width")); } catch (...) {}
+        auto parse_percent_attr = [&](const char* attr_name, float& out_pct) -> bool {
+            const std::string* raw = element->attribute(attr_name);
+            if (!raw) return false;
+            std::size_t start = 0;
+            while (start < raw->size() && std::isspace(static_cast<unsigned char>((*raw)[start]))) ++start;
+            std::size_t end_ws = raw->size();
+            while (end_ws > start && std::isspace(static_cast<unsigned char>((*raw)[end_ws - 1]))) --end_ws;
+            if (end_ws <= start || (*raw)[end_ws - 1] != '%') return false;
+            const std::string num_str = raw->substr(start, end_ws - start - 1);
+            char* end = nullptr;
+            const float v = std::strtof(num_str.c_str(), &end);
+            if (end == num_str.c_str() || !std::isfinite(v) || v < 0.0f) return false;
+            for (const char* p = end; *p; ++p) {
+                if (!std::isspace(static_cast<unsigned char>(*p))) return false;
             }
-            if (frame_w < 0.0f) frame_w = 300.0f;
+            out_pct = v;
+            return true;
+        };
+        float pct_w = box->style->width_percent;
+        float pct_h = box->style->height_percent;
+        bool updated_pct = false;
+        if (box->style->width < 0.0f && pct_w == kNoPercent && parse_percent_attr("width", pct_w)) {
+            updated_pct = true;
         }
-        if (frame_h < 0.0f) {
-            if (element->has_attribute("height")) {
-                try { frame_h = std::stof(element->get_attribute("height")); } catch (...) {}
-            }
-            if (frame_h < 0.0f) frame_h = 150.0f;
+        if (box->style->height < 0.0f && pct_h == kNoPercent && parse_percent_attr("height", pct_h)) {
+            updated_pct = true;
         }
-        if (frame_w != box->style->width || frame_h != box->style->height) {
+        if (updated_pct) {
             ComputedStyle updated = *box->style;
-            updated.width = frame_w;
-            updated.height = frame_h;
+            updated.width_percent = pct_w;
+            updated.height_percent = pct_h;
             box->style = pool.intern(std::move(updated));
-        }
-
-        static thread_local int t_iframe_layout_depth = 0;
-        if (auto subdoc = element->content_document(); subdoc && t_iframe_layout_depth < 8 && !stack_is_exhausted()) {
-            const int rw = std::clamp(static_cast<int>(frame_w), 0, 2048);
-            const int rh = std::clamp(static_cast<int>(frame_h), 0, 2048);
-            if (rw > 0 && rh > 0 && RasterBudget::allows(rw, rh)) {
-                auto img = std::make_shared<ImageData>();
-                if (img->budget.resize(static_cast<std::int64_t>(rw) * static_cast<std::int64_t>(rh))) {
-                    ++t_iframe_layout_depth;
-                    struct DepthGuard { ~DepthGuard() { --t_iframe_layout_depth; } } guard;
-                    subdoc->set_viewport_size(static_cast<float>(rw), static_cast<float>(rh));
-                    StyleResolver sub_resolver = DocumentStyles::build_resolver(
-                        *subdoc, &subdoc->stylesheet_cache(), static_cast<float>(rw), static_cast<float>(rh)
-                    );
-                    auto sub_root = LayoutTree::build(
-                        subdoc, sub_resolver, static_cast<float>(rw), static_cast<float>(rh)
-                    );
-                    subdoc->mark_layout_clean();
-                    if (sub_root) {
-                        DisplayList sub_list = DisplayList::build(sub_root);
-                        BitmapRenderer bmp(rw, rh);
-                        // A child browsing context is transparent where its
-                        // document paints nothing. Flattening it onto white
-                        // here hid the embedding page and changed translucent
-                        // canvas colors before the iframe was composited.
-                        bmp.clear(Color::transparent());
-                        bmp.render(sub_list);
-                        img->width = rw;
-                        img->height = rh;
-                        img->pixels.resize(static_cast<std::size_t>(rw) * static_cast<std::size_t>(rh));
-                        for (int y = 0; y < rh; ++y) {
-                            for (int x = 0; x < rw; ++x) {
-                                const Color c = bmp.get_pixel(x, y);
-                                img->pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(rw) +
-                                            static_cast<std::size_t>(x)] =
-                                    (static_cast<uint32_t>(c.a) << 24) |
-                                    (static_cast<uint32_t>(c.r) << 16) |
-                                    (static_cast<uint32_t>(c.g) << 8) |
-                                    static_cast<uint32_t>(c.b);
-                            }
-                        }
-                        box->image = std::move(img);
-                    }
-                }
-            }
         }
     }
 }
@@ -1187,7 +1175,13 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
     if (doc) {
         bool in_cache = false;
         auto cached = doc->find_cached_image(resolved, in_cache);
-        if (in_cache) return cached;
+        if (in_cache) {
+            if (out_animation) {
+                bool animation_cached = false;
+                *out_animation = doc->find_cached_animation(resolved, animation_cached);
+            }
+            return cached;
+        }
         if (!doc->allow_external_image_fetch()) return nullptr;
     }
 
@@ -1196,16 +1190,18 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
     if (resp.success && !resp.body.empty()) {
         const uint8_t* body_data = reinterpret_cast<const uint8_t*>(resp.body.data());
         decoded = ImageDecoder::decode_bytes(body_data, resp.body.size(), resp.content_type);
-        if (out_animation) {
+        if (out_animation || doc) {
             // The animation of the URL's own bytes, cached beside the pixels:
             // two `<img>` of one URL share one AnimatedImage and animate in
             // phase, as one download does.
             bool animation_cached = false;
-            *out_animation = doc ? doc->find_cached_animation(resolved, animation_cached) : nullptr;
+            std::shared_ptr<AnimatedImage> cached_anim =
+                doc ? doc->find_cached_animation(resolved, animation_cached) : nullptr;
             if (!animation_cached) {
-                *out_animation = ImageDecoder::decode_animation(body_data, resp.body.size(), resp.content_type);
-                if (doc && *out_animation) doc->store_cached_animation(resolved, *out_animation);
+                cached_anim = ImageDecoder::decode_animation(body_data, resp.body.size(), resp.content_type);
+                if (doc && cached_anim) doc->store_cached_animation(resolved, cached_anim);
             }
+            if (out_animation) *out_animation = std::move(cached_anim);
         }
         // Whether these pixels may be read back by a script is decided here,
         // once, and carried on the element: a fetch that was not
@@ -1276,6 +1272,9 @@ void LayoutTree::build_boxes(
 
     if (node->is_element()) {
         auto element = std::static_pointer_cast<Element>(node);
+        // What the last layout put in this element's generated boxes is not
+        // what this one puts there; each visit forgets it (Phase 1249).
+        element->clear_generated_text();
         const std::string& tag = element->tag_name();
         if (tag == "noscript" && !element->is_foreign()) {
             auto doc = element->owner_document();
@@ -1452,10 +1451,15 @@ void LayoutTree::build_boxes(
                 if (pseudo.is_none() || pseudo.is_contents()) return nullptr;
                 std::string final_content;
                 if (!pseudo.content_raw.empty()) {
+                    // `plain` says the list held nothing but the text
+                    // components; it is kept with the text below, for the
+                    // reader of the box's used size (Phase 1249).
+                    bool plain = true;
                     if (t_counter_ctx)
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks, &plain);
                     else
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, nullptr, &plain);
+                    if (!final_content.empty()) element->set_generated_text(which == 1 ? 0 : 1, final_content, plain);
                 } else {
                     final_content = pseudo.content;
                 }
@@ -1501,8 +1505,26 @@ void LayoutTree::build_boxes(
                     // host's line, and the painter tiles its picture behind
                     // the run's fragments. Either way its style carries the
                     // images.
+                    // The run's text is laid out as a text node of an
+                    // element is: `white-space: pre` and `pre-wrap` keep the
+                    // spaces and the newlines, `pre-line` keeps the newlines,
+                    // anything else collapses (finding 1217). The block-level
+                    // box below is the pattern — Phase 990 gave it these
+                    // three cases and left this branch sending every
+                    // generated inline's text through `collapse_whitespace`,
+                    // whatever its `white-space` says.
+                    std::string text;
+                    if (pseudo.preserves_spaces()) {
+                        text = normalize_preserved_newlines(final_content);
+                    } else if (pseudo.preserves_newlines() &&
+                               (final_content.find('\n') != std::string::npos ||
+                                final_content.find('\r') != std::string::npos)) {
+                        text = collapse_spaces_preserve_newlines(final_content);
+                    } else {
+                        text = collapse_whitespace(final_content);
+                    }
                     SharedComputedStyle run_style = own_style(pseudo);
-                    return LayoutBox::create_text(nullptr, collapse_whitespace(final_content),
+                    return LayoutBox::create_text(nullptr, std::move(text),
                                                   std::move(run_style));
                 }
                 if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;
@@ -1732,6 +1754,7 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
     float viewport_width,
     float viewport_height
 ) {
+    LayoutBox::clear_collapsed_bands();
     if (root_node) {
         if (root_node->is_element()) {
             static_cast<Element&>(*root_node).clear_layout_box();
@@ -1752,6 +1775,9 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
     std::optional<ComputedStyle> html_style;
     if (root_node && root_node->is_document()) {
         document = std::static_pointer_cast<Document>(root_node);
+    }
+    Document::LayoutUpdateGuard layout_update_guard(document.get());
+    if (document) {
         // The document's viewport is what this layout was built against
         // (Phase 832): background-attachment: fixed positions against it, and
         // the display list reads it from the document. The shell has usually
@@ -1926,11 +1952,14 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
         float grow_left{0.0f};
         float grow_right{0.0f};
     };
-    std::vector<const LayoutBox*> stack{root_box.get()};
+    std::vector<LayoutBox*> rendered_iframe_boxes;
+    std::vector<LayoutBox*> stack{root_box.get()};
     while (!stack.empty()) {
-        const LayoutBox* box = stack.back();
+        LayoutBox* box = stack.back();
         stack.pop_back();
         if (!box) continue;
+
+        if (box->is_iframe_node()) rendered_iframe_boxes.push_back(box);
 
         if (box->box_type != BoxType::InlineNode && box->node && box->node->is_element()) {
             Element* el = box->node->as_element();
@@ -2012,18 +2041,39 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 Rect border_rect = frag.rect;
                                 border_rect.x -= descendant_shift_x;
                                 border_rect.y -= descendant_shift_y;
+                                // The fragment stands in the line box, which
+                                // is as tall as the line; the inline box's own
+                                // rectangle is its content area, the face's
+                                // ascent and descent, and is not the line's
+                                // (finding 1212).
+                                const float content = inline_content_height(is);
+                                // CSS 2.1 §10.8.1: half of the leading stands
+                                // above the content area, half below it, so a
+                                // box in a 30px line stands 5.5px down its line
+                                // and not at the line's top. Chromium 158 puts
+                                // it there and floors the edge: a span in a
+                                // 30px line at `font: 16px monospace` is at
+                                // y=5 within the line, `line-height: 8px` at
+                                // y=-6, and `line-height: 12px` at y=-4
+                                // (finding 1253).
+                                border_rect.y = std::floor(
+                                    border_rect.y + (line.rect.height - content) / 2.0f);
+                                border_rect.height = content;
+                                // The vertical edges stand outside every
+                                // fragment: an inline's top and bottom padding
+                                // and border paint on each line the box breaks
+                                // over, painted spacer or not. The horizontal
+                                // edges are the ones a painted spacer already
+                                // carries.
+                                border_rect.y -= is.border_width.top + is.padding.top;
+                                border_rect.height += is.border_width.top + is.border_width.bottom +
+                                                      is.padding.top + is.padding.bottom;
                                 if (!spacer_painted) {
-                                    // The vertical edges stand outside every
-                                    // fragment: an inline's top and bottom
-                                    // padding and border paint on each line
-                                    // the box breaks over. The horizontal
-                                    // edges do not -- finding 1191: the left
-                                    // ones belong to the first fragment and
-                                    // the right ones to the last -- so they
-                                    // wait for the flush below.
-                                    border_rect.y -= is.border_width.top + is.padding.top;
-                                    border_rect.height += is.border_width.top + is.border_width.bottom +
-                                                          is.padding.top + is.padding.bottom;
+                                    // The horizontal edges do not stand
+                                    // outside every fragment -- finding 1191:
+                                    // the left ones belong to the first
+                                    // fragment and the right ones to the last
+                                    // -- so they wait for the flush below.
                                     PendingEdgeRect entry;
                                     entry.rect = border_rect;
                                     entry.grow_left = is.border_width.left + is.padding.left;
@@ -2088,6 +2138,94 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                 doc_el->set_layout_box(Rect(0.0f, 0.0f, viewport_width, h));
             }
         }
+
+        // Propagate laid-out content-box viewports (and absence of a box) to
+        // nested iframe browsing contexts after out-of-flow and inline placement
+        // are final.
+        static thread_local int t_iframe_layout_depth = 0;
+        std::function<void(Document&, int)> propagate_missing_frame_box =
+            [&](Document& d, int depth) {
+                d.set_frame_box_missing(true);
+                d.set_viewport_size(0.0f, 0.0f);
+                if (depth >= 16) return;
+                for (const auto& frame_el : d.live_frame_elements()) {
+                    if (!frame_el) continue;
+                    if (auto child_doc = frame_el->content_document()) {
+                        propagate_missing_frame_box(*child_doc, depth + 1);
+                    }
+                }
+            };
+
+        if (doc->frame_box_missing()) {
+            for (const auto& frame_el : doc->live_frame_elements()) {
+                if (!frame_el) continue;
+                if (auto subdoc = frame_el->content_document()) {
+                    propagate_missing_frame_box(*subdoc, 0);
+                }
+            }
+        } else {
+            std::unordered_set<const Element*> rendered_iframe_elements;
+            for (LayoutBox* iframe_box : rendered_iframe_boxes) {
+                if (!iframe_box || !iframe_box->node || !iframe_box->node->is_element()) continue;
+                auto frame_el = std::static_pointer_cast<Element>(iframe_box->node);
+                rendered_iframe_elements.insert(frame_el.get());
+                const float cw = std::max(0.0f, iframe_box->dimensions.content.width);
+                const float ch = std::max(0.0f, iframe_box->dimensions.content.height);
+                auto subdoc = frame_el->content_document();
+                if (!subdoc) continue;
+                subdoc->set_parent_document(doc);
+                doc->register_frame_element(frame_el);
+                subdoc->set_frame_box_missing(false);
+                subdoc->set_viewport_size(cw, ch);
+                if (t_iframe_layout_depth < 8 && !stack_is_exhausted()) {
+                    ++t_iframe_layout_depth;
+                    struct DepthGuard { ~DepthGuard() { --t_iframe_layout_depth; } } guard;
+                    StyleResolver sub_resolver = DocumentStyles::build_resolver(
+                        *subdoc, &subdoc->stylesheet_cache(), cw, ch
+                    );
+                    auto sub_root = LayoutTree::build(subdoc, sub_resolver, cw, ch);
+                    if (sub_root) {
+                        const int rw = std::clamp(static_cast<int>(std::lround(cw)), 0, 2048);
+                        const int rh = std::clamp(static_cast<int>(std::lround(ch)), 0, 2048);
+                        if (rw > 0 && rh > 0 && RasterBudget::allows(rw, rh)) {
+                            auto img = std::make_shared<ImageData>();
+                            if (img->budget.resize(static_cast<std::int64_t>(rw) * static_cast<std::int64_t>(rh))) {
+                                DisplayList sub_list = DisplayList::build(sub_root);
+                                BitmapRenderer bmp(rw, rh);
+                                // A child browsing context is transparent where its
+                                // document paints nothing. Flattening it onto white
+                                // here hid the embedding page and changed translucent
+                                // canvas colors before the iframe was composited.
+                                bmp.clear(Color::transparent());
+                                bmp.render(sub_list);
+                                img->width = rw;
+                                img->height = rh;
+                                img->pixels.resize(static_cast<std::size_t>(rw) * static_cast<std::size_t>(rh));
+                                for (int y = 0; y < rh; ++y) {
+                                    for (int x = 0; x < rw; ++x) {
+                                        const Color c = bmp.get_pixel(x, y);
+                                        img->pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(rw) +
+                                                    static_cast<std::size_t>(x)] =
+                                            (static_cast<uint32_t>(c.a) << 24) |
+                                            (static_cast<uint32_t>(c.r) << 16) |
+                                            (static_cast<uint32_t>(c.g) << 8) |
+                                            static_cast<uint32_t>(c.b);
+                                    }
+                                }
+                                iframe_box->image = std::move(img);
+                            }
+                        }
+                    }
+                }
+            }
+            for (const auto& frame_el : doc->live_frame_elements()) {
+                if (!frame_el || rendered_iframe_elements.count(frame_el.get()) != 0) continue;
+                if (auto subdoc = frame_el->content_document()) {
+                    propagate_missing_frame_box(*subdoc, 0);
+                }
+            }
+        }
+
         doc->mark_layout_clean();
     }
 

@@ -197,7 +197,12 @@ TEST(an_absolutely_positioned_box_has_no_float) {
         }
         js.load_page("<!doctype html><html><head><style>html,body{margin:0;padding:0}"
                      ".w{width:400px;height:80px;position:relative;overflow:hidden;font:16px/20px monospace}" +
-                     css + "</style></head><body>" + body + "</body></html>");
+                     css + "</style></head><body>" + body +
+                     // One line of the same face, off the page: the content
+                     // area the browser's monospace gives, which is the host's
+                     // and not a number to write down (Phase 1253).
+                     "<div style='font:16px/20px monospace'><span id='probe'>x</span></div>"
+                     "</body></html>");
         js.notify_document_loaded();
 
         for (std::size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
@@ -207,8 +212,15 @@ TEST(an_absolutely_positioned_box_has_no_float) {
                 "o=document.getElementById('o" + n + "'),b=document.getElementById('b" + n + "').getBoundingClientRect(),"
                 "a=document.getElementById('a" + n + "'),s='';"
                 "if(o){var r=o.getBoundingClientRect();s+=[r.left-w.left,r.top-w.top,r.width,r.height].join(' ')+' ; ';}"
-                "s+=[b.left-w.left,b.top-w.top].join(' ');"
-                "if(a){var q=a.getBoundingClientRect();s+=' ; '+(q.left-w.left>300)+' '+[q.top-w.top].join(' ');}"
+                // The inline box's content area stands half its leading down
+                // the 20px line (CSS 2.1 §10.8.1, Phase 1253), so its top is
+                // the face's own: an 18px content area (CI's monospace) is 1,
+                // this host's 19px one is 0. Subtract the offset the face
+                // gives, so the case still says where the *word* begins.
+                "var off=Math.floor((20-document.getElementById('probe')"
+                ".getBoundingClientRect().height)/2);"
+                "s+=[b.left-w.left,b.top-w.top-off].join(' ');"
+                "if(a){var q=a.getBoundingClientRect();s+=' ; '+(q.left-w.left>300)+' '+[q.top-w.top-off].join(' ');}"
                 "return s;})()").to_string();
             assert(got == cases[i].expected);
         }

@@ -42,6 +42,15 @@ enum class Display : uint8_t {
     Grid,
     None,
     InlineBlock,
+    /// CSS Display 3 §2.1: `inline flex` -- an inline-level flex container.
+    /// It participates in its parent's line as an atomic inline-level box
+    /// (like `inline-block`), while its children lay out as a flex
+    /// formatting context.
+    InlineFlex,
+    /// CSS Display 3 §2.1: `inline grid` -- the inline-level grid
+    /// container, the same atomic participation with a grid formatting
+    /// context inside.
+    InlineGrid,
     Table,
     TableRow,
     TableCell,
@@ -547,10 +556,10 @@ inline constexpr float kNoPercent = -std::numeric_limits<float>::infinity();
 
 struct ComputedStyle {
     Display display{Display::Inline};
-    /// `inline-flex` and `inline-grid`: the engine's `Display` has no value for
-    /// them, so they are `Flex` or `Grid` with this set. Their outside is
-    /// inline, so they are atomic inline boxes in a line (CSS Display 3 §2),
-    /// and `is_inline_block()` answers true for them.
+    /// `inline-flex` and `inline-grid`: set together with `Display::InlineFlex`
+    /// and `Display::InlineGrid` (Phase 1181) — their outside is inline, so
+    /// they are atomic inline boxes in a line (CSS Display 3 §2), and
+    /// `is_inline_block()` answers true for them.
     bool inline_outside{false};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
     /// empty means `normal`/`none` (no box is generated), which is what the
@@ -1014,7 +1023,8 @@ struct ComputedStyle {
     bool is_block() const { return display == Display::Block; }
     bool is_inline_block() const {
         return display == Display::InlineBlock ||
-               (inline_outside && (display == Display::Flex || display == Display::Grid));
+               (inline_outside && (display == Display::Flex || display == Display::Grid ||
+                                   display == Display::InlineFlex || display == Display::InlineGrid));
     }
     bool is_table() const { return display == Display::Table; }
     bool is_table_row() const { return display == Display::TableRow; }
@@ -1029,7 +1039,8 @@ struct ComputedStyle {
     }
     /// True for boxes that participate as block-level boxes in normal flow.
     bool is_block_level() const {
-        if (inline_outside && (display == Display::Flex || display == Display::Grid)) return false;
+        if (inline_outside && (display == Display::Flex || display == Display::Grid ||
+                               display == Display::InlineFlex || display == Display::InlineGrid)) return false;
         return display == Display::Block || display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
                display == Display::TableRow || display == Display::TableCell ||
@@ -1037,8 +1048,20 @@ struct ComputedStyle {
     }
     bool is_floated() const { return float_type != FloatType::None; }
     bool is_inline() const { return display == Display::Inline; }
-    bool is_flex() const { return display == Display::Flex; }
-    bool is_grid() const { return display == Display::Grid; }
+    /// Any flex container, `inline flex` included: what lays out as a flex
+    /// formatting context (the box type follows this in `build_boxes`).
+    bool is_flex() const { return display == Display::Flex || display == Display::InlineFlex; }
+    bool is_grid() const { return display == Display::Grid || display == Display::InlineGrid; }
+    bool is_inline_flex() const { return display == Display::InlineFlex; }
+    bool is_inline_grid() const { return display == Display::InlineGrid; }
+    /// An atomic inline-level box: `inline-block`, `inline flex` or `inline
+    /// grid` (CSS Display 3 §2.1). Whether a box takes part in its parent's
+    /// line as one unbreakable piece asks this, not the box type -- the same
+    /// reason as `is_block_level_box` in `LayoutTree.cpp`.
+    bool is_atomic_inline() const {
+        return display == Display::InlineBlock || display == Display::InlineFlex ||
+               display == Display::InlineGrid;
+    }
     bool is_none() const { return display == Display::None; }
     /// `display: contents` -- no box of its own, children spliced into the
     /// parent. See `Display::Contents`.
@@ -1124,6 +1147,9 @@ public:
     void set_viewport(float w, float h) { m_viewport_width = w; m_viewport_height = h; }
     float viewport_width() const { return m_viewport_width; }
     float viewport_height() const { return m_viewport_height; }
+    void set_device_viewport(float w, float h) { m_device_width = w; m_device_height = h; }
+    float device_width() const { return m_device_width >= 0.0f ? m_device_width : m_viewport_width; }
+    float device_height() const { return m_device_height >= 0.0f ? m_device_height : m_viewport_height; }
 
     /// `flat_parent`, when given, is the computed style of the element's parent
     /// in the flat tree where that parent makes no box of its own (a
@@ -1187,9 +1213,16 @@ public:
     /// Counter-aware evaluation: `counter()` and `counters()` are resolved
     /// against `counters` (each counter is a stack of ints for nesting).
     /// When `counters` is null, counter items are skipped (Phase 364 compat).
+    /// `plain`, when given, is set to false when the list holds anything but
+    /// the text components -- strings, `attr()`, `counter()`, `counters()` and
+    /// the quote keywords: an unknown ident or function, a `url()`, a `var()`
+    /// that was not substituted, or a stray character. The text is still
+    /// evaluated as before; a reader that cannot stand behind a list it does
+    /// not understand asks for this (Phase 1249).
     std::string evaluate_content(const std::string& raw, const Element* element,
                                  const std::unordered_map<std::string, std::string>& vars,
-                                 const std::unordered_map<std::string, std::vector<int>>* counters) const;
+                                 const std::unordered_map<std::string, std::vector<int>>* counters,
+                                 bool* plain = nullptr) const;
     /// Parse `counter-*` properties into `ComputedStyle` (Phase 379).
     static std::vector<CounterOp> parse_counter_ops(const std::string& raw, int default_value);
 
@@ -1279,6 +1312,8 @@ private:
     std::size_t m_next_author_selector_order{0};
     float m_viewport_width{800.0f};
     float m_viewport_height{600.0f};
+    float m_device_width{-1.0f};
+    float m_device_height{-1.0f};
     // Font size used to resolve em/ex/ch units for the element being resolved.
     mutable float m_em_base{16.0f};
     // The style `inherit` takes a value from while the element is cascaded:

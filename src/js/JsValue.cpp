@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace litebird {
 
@@ -881,6 +882,27 @@ void JsObject::Holes::shift(size_t from, std::ptrdiff_t delta) {
     bits = std::move(moved);
 }
 
+void JsObject::account_array_hole_growth(size_t old_words) {
+    if (!array_holes) return;
+    const size_t old_estimate = std::bit_floor(old_words);
+    const size_t estimate = std::bit_floor(array_holes->bits.size());
+    if (estimate <= old_estimate) return;
+    const size_t added_words = estimate - old_estimate;
+    const size_t bytes = added_words > std::numeric_limits<size_t>::max() / sizeof(uint64_t)
+        ? std::numeric_limits<size_t>::max() : added_words * sizeof(uint64_t);
+    array_elements.account_aux_growth(bytes);
+}
+
+void JsObject::set_array_hole_bit(size_t index) {
+    if (!array_holes) {
+        array_holes = std::make_unique<Holes>();
+        array_elements.account_aux_growth(sizeof(Holes));
+    }
+    const size_t old_words = array_holes->bits.size();
+    array_holes->set(index);
+    account_array_hole_growth(old_words);
+}
+
 bool JsValue::is_array_hole(size_t index) const {
     if (!object_val || !object_val->is_array || !object_val->array_holes) return false;
     return object_val->array_holes->empty_slot(index);
@@ -891,16 +913,17 @@ bool JsValue::is_array_hole(size_t index) const {
 /// were inserted are elements, not holes.
 static void move_holes(JsObject* cell, size_t from, std::ptrdiff_t delta) {
     if (!cell || !cell->array_holes || delta == 0) return;
+    const size_t old_words = cell->array_holes->bits.size();
     cell->array_holes->shift(from, delta);
+    cell->account_array_hole_growth(old_words);
 }
 
 void JsValue::set_array_hole(size_t index) {
     JsObject* cell = object_val.get();
     if (!cell || !cell->is_array) return;
-    if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
     if (index >= cell->array_elements.size()) cell->array_elements.resize(index + 1, JsValue::make_undefined());
     cell->array_elements[index] = JsValue::make_undefined();
-    cell->array_holes->set(index);
+    cell->set_array_hole_bit(index);
 }
 
 void JsValue::clear_array_hole(size_t index) {
@@ -1629,11 +1652,10 @@ void JsValue::define_accessor(const std::string& name, const JsValue& getter, co
             if (index > elements.size() + (1u << 24)) {
                 js_throw_range_error("Array index too far past the end of the array");
             }
-            if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
             const size_t previous = elements.size();
             if (index >= previous) elements.resize(index + 1, JsValue::make_undefined());
             else elements[index] = JsValue::make_undefined();
-            for (size_t i = std::min(previous, index); i <= index; ++i) cell->array_holes->set(i);
+            for (size_t i = std::min(previous, index); i <= index; ++i) cell->set_array_hole_bit(i);
         }
     } else {
         map = loose_properties(true);
@@ -2527,6 +2549,15 @@ std::string JsValue::set_failure_message(const JsValue& named, const std::string
 // Returns false when the write was refused — nothing was stored, and a
 // strict-mode assignment must throw a TypeError, as [[Set]]'s false requires.
 bool JsValue::set_property(const std::string& name, JsValue val) {
+    // What a colour attribute takes: Canvas 2D §4.12.5.1 gives `fillStyle` and
+    // `strokeStyle` a CSS colour, and the assignment is ignored when the string
+    // it is given is not one. `Color::parse` cannot fail — it answers black for
+    // anything — so validity is asked of the CSS parser, and the assignment
+    // returns before the colour, the paint or the object's own mirror changes.
+    const auto colour_parses = [](const std::string& text) {
+        CssColor parsed;
+        return CssColor::parse(text, parsed);
+    };
     if (canvas_context()) {
         if (name == "fillStyle") {
             // A style is exactly one of the three: a colour, a gradient or a
@@ -2541,10 +2572,12 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 canvas_context()->fill_gradient = nullptr;
                 canvas_context()->fill_paint = val;
             } else {
+                const std::string text = val.to_string();
+                if (!colour_parses(text)) return true;
                 canvas_context()->fill_gradient = nullptr;
                 canvas_context()->fill_pattern = nullptr;
                 canvas_context()->fill_paint = JsValue();
-                canvas_context()->fill_style = Color::parse(val.to_string());
+                canvas_context()->fill_style = Color::parse(text);
             }
         } else if (name == "strokeStyle") {
             if (val.canvas_gradient_value()) {
@@ -2556,15 +2589,23 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 canvas_context()->stroke_gradient = nullptr;
                 canvas_context()->stroke_paint = val;
             } else {
+                const std::string text = val.to_string();
+                if (!colour_parses(text)) return true;
                 canvas_context()->stroke_pattern = nullptr;
                 canvas_context()->stroke_gradient = nullptr;
                 canvas_context()->stroke_paint = JsValue();
-                canvas_context()->stroke_style = Color::parse(val.to_string());
+                canvas_context()->stroke_style = Color::parse(text);
             }
         } else if (name == "lineWidth") {
-            canvas_context()->line_width = static_cast<float>(val.to_number());
+            // §4.12.5.1.11: zero, negative, NaN and infinite widths are
+            // ignored, and the attribute keeps the width it had.
+            const double width = val.to_number();
+            if (!std::isfinite(width) || width <= 0) return true;
+            canvas_context()->line_width = static_cast<float>(width);
         } else if (name == "globalCompositeOperation") {
-            canvas_context()->set_global_composite_operation(val.to_string());
+            const std::string operation = val.to_string();
+            if (!CanvasRenderingContext2D::is_composite_operation_name(operation)) return true;
+            canvas_context()->set_global_composite_operation(operation);
         }
     }
 
@@ -2808,14 +2849,12 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                     // between.
                     const size_t previous = obj->array_elements.size();
                     if (index > previous + kMaxDenseGap) {
-                        if (!obj->array_holes) obj->array_holes = std::make_unique<JsObject::Holes>();
                         for (size_t i = previous; i < previous + kMaxDenseGap && i < index; ++i) {
-                            obj->array_holes->set(i);
+                            obj->set_array_hole_bit(i);
                         }
                     } else {
                         obj->array_elements.resize(index + 1, JsValue::make_undefined());
-                        if (!obj->array_holes) obj->array_holes = std::make_unique<JsObject::Holes>();
-                        for (size_t i = previous; i < index; ++i) obj->array_holes->set(i);
+                        for (size_t i = previous; i < index; ++i) obj->set_array_hole_bit(i);
                     }
                 }
                 if (index < obj->array_elements.size()) {
@@ -2999,14 +3038,12 @@ bool JsValue::create_data_property(const std::string& name, JsValue val) {
         const size_t previous = cell->array_elements.size();
         if (index >= previous) {
             if (index > previous + kMaxDenseGap) {
-                if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-                for (size_t i = previous; i < previous + kMaxDenseGap && i < index; ++i) {
-                    cell->array_holes->set(i);
+                    for (size_t i = previous; i < previous + kMaxDenseGap && i < index; ++i) {
+                    cell->set_array_hole_bit(i);
                 }
             } else {
                 cell->array_elements.resize(index + 1, JsValue::make_undefined());
-                if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-                for (size_t i = previous; i < index; ++i) cell->array_holes->set(i);
+                    for (size_t i = previous; i < index; ++i) cell->set_array_hole_bit(i);
             }
         }
 

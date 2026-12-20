@@ -1064,9 +1064,10 @@ bool LayoutBox::establishes_ifc() const {
         // Out-of-flow children do not take part in inline flow, and floats are
         // handled by the formatting context itself.
         if (child->style->is_out_of_flow() || child->style->is_floated()) continue;
-        // display: inline-block participates as an atomic inline-level box in
-        // its parent's inline formatting context (CSS 2.1 §9.2.2.1).
-        if (child->style->is_inline_block()) {
+        // An atomic inline-level box (inline-block, inline flex, inline grid)
+        // participates in its parent's inline formatting context (CSS 2.1
+        // §9.2.2.1, CSS Display 3 §2.1).
+        if (child->style->is_atomic_inline()) {
             has_inline_content = true;
             continue;
         }
@@ -1076,7 +1077,8 @@ bool LayoutBox::establishes_ifc() const {
             child->box_type == BoxType::AnonymousBlock ||
             child->box_type == BoxType::TableNode ||
             child->box_type == BoxType::TableRowNode ||
-            child->box_type == BoxType::TableCellNode) {
+            child->box_type == BoxType::TableCellNode ||
+            (child->is_iframe_node() && child->style->is_block_level() && !child->style->is_inline_block())) {
             return false;
         }
         // A replaced element is blockified when its `display` says block
@@ -1946,14 +1948,29 @@ void LayoutBox::layout_flex(float containing_width) {
         }
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_h_spacing);
-        // An inline-level flex or grid with `width: auto` shrinks to its content,
-        // as an inline-block does (CSS 2.1 §10.3.9; Phase 1158).
-        if (s.is_inline_block()) {
-            const float min_c = std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border);
-            const float max_c = std::max(min_c, max_content_width(*this, 0.0f) - h_padding_border);
-            const float avail = std::max(0.0f, containing_width - total_h_spacing);
-            dimensions.content.width = std::min(max_c, std::max(min_c, avail));
+    }
+
+    // An inline-level flex container with an auto width is shrink-to-fit
+    // (CSS 2.1 §10.3.9): min(max-content, max(min-content, available)). It
+    // sits on its parent's line as an atomic box, so it is as wide as its
+    // content when that fits and no wider than the space beside it. A
+    // block-level flex container (or a width that is declared) keeps the
+    // block equation above, and so does one that is itself a flex or grid
+    // item: the container's algorithm gives items their main size (CSS
+    // Display 3 §2.7 blockifies them).
+    const bool is_item_of_a_container = [&]() {
+        if (auto p = parent.lock()) {
+            return p->box_type == BoxType::FlexNode || p->box_type == BoxType::GridNode;
         }
+        return false;
+    }();
+    if (s.is_atomic_inline() && s.width < 0.0f && !is_item_of_a_container) {
+        const float min_content = std::max(
+            0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+        const float max_content = std::max(
+            min_content, max_content_width(*this, 0.0f) - h_padding_border);
+        const float available = std::max(0.0f, containing_width - total_h_spacing);
+        dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
 
     if (s.min_width >= 0.0f) {
@@ -2031,7 +2048,7 @@ void LayoutBox::layout_flex(float containing_width) {
             // content width because `width_basis_override` is not inherited.
             const float saved_width_basis = child->width_basis_override;
             child->width_basis_override = dimensions.content.width;
-            child->layout(child_avail_w);
+            child->layout(child_avail_w, container_inner_h >= 0.0f ? container_inner_h : -1.0f);
             child->width_basis_override = saved_width_basis;
         }
 
@@ -2067,16 +2084,27 @@ void LayoutBox::layout_flex(float containing_width) {
             if (cs.min_width >= 0.0f) {
                 min_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.min_width - h_pb)
                                                                    : cs.min_width;
-            } else if (child->box_type == BoxType::ImageNode && child->image &&
-                       child->image->width > 0) {
+            } else if (child->box_type == BoxType::ImageNode &&
+                       (child->is_iframe_node() || (child->image && child->image->width > 0))) {
                 // The automatic minimum of a replaced flex item is its
                 // min-content width (the intrinsic width), capped by a
                 // definite preferred width. Eight 50%-wide pictures in a
                 // 300px row therefore remain 40px each; a declared 30px width
-                // still wins over a 40px intrinsic size.
-                const float intrinsic = static_cast<float>(child->image->width);
-                const float preferred = cs.width >= 0.0f ? cs.width : intrinsic;
-                min_size = std::max(0.0f, std::min(intrinsic, preferred) - h_pb);
+                // still wins over a 40px intrinsic size. An iframe's image is
+                // rasterized after layout, so read its intrinsic width here.
+                if (child->is_iframe_node()) {
+                    const float intrinsic = child->iframe_intrinsic_width();
+                    const float preferred = (cs.width >= 0.0f)
+                                                ? ((cs.box_sizing == BoxSizing::BorderBox)
+                                                       ? std::max(0.0f, cs.width - h_pb)
+                                                       : cs.width)
+                                                : intrinsic;
+                    min_size = std::min(intrinsic, preferred);
+                } else {
+                    const float intrinsic = static_cast<float>(child->image->width);
+                    const float preferred = cs.width >= 0.0f ? cs.width : intrinsic;
+                    min_size = std::max(0.0f, std::min(intrinsic, preferred) - h_pb);
+                }
                 image_auto_min = true;
             }
             if (cs.max_width >= 0.0f) {
@@ -2608,14 +2636,26 @@ void LayoutBox::layout_grid(float containing_width) {
         }
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_h_spacing);
-        // An inline-level flex or grid with `width: auto` shrinks to its content,
-        // as an inline-block does (CSS 2.1 §10.3.9; Phase 1158).
-        if (s.is_inline_block()) {
-            const float min_c = std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border);
-            const float max_c = std::max(min_c, max_content_width(*this, 0.0f) - h_padding_border);
-            const float avail = std::max(0.0f, containing_width - total_h_spacing);
-            dimensions.content.width = std::min(max_c, std::max(min_c, avail));
+    }
+
+    // An inline-level grid container with an auto width is shrink-to-fit
+    // (CSS 2.1 §10.3.9), the same as `inline flex` in `layout_flex`: an
+    // atomic inline-level box (CSS Display 3 §2.1) is as wide as its
+    // content when that fits -- unless it is itself a flex or grid item,
+    // whose main size the container's algorithm gives it.
+    const bool is_item_of_a_container = [&]() {
+        if (auto p = parent.lock()) {
+            return p->box_type == BoxType::FlexNode || p->box_type == BoxType::GridNode;
         }
+        return false;
+    }();
+    if (s.is_atomic_inline() && s.width < 0.0f && !is_item_of_a_container) {
+        const float min_content = std::max(
+            0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+        const float max_content = std::max(
+            min_content, max_content_width(*this, 0.0f) - h_padding_border);
+        const float available = std::max(0.0f, containing_width - total_h_spacing);
+        dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
 
     if (s.min_width >= 0.0f) {
@@ -3019,7 +3059,28 @@ void LayoutBox::layout_grid(float containing_width) {
         // contributes without it, which is how the loop between row and item
         // is broken (Chromium does the same). The share is answered below,
         // against the finished `area_h`, in the block-axis stretch case.
-        in_flow[i]->layout(item_w);
+        // An iframe with definite fixed template rows takes that track height
+        // immediately so its 150px intrinsic height does not expand a fixed
+        // row (e.g. `grid-template-rows: 120px` with `height: 100%`).
+        float item_avail_h = -1.0f;
+        if (in_flow[i]->is_iframe_node() && placements[i].r_end <= s.grid_template_rows.size()) {
+            float sum = 0.0f;
+            bool all_fixed = true;
+            for (size_t r = placements[i].r_start; r < placements[i].r_end; ++r) {
+                if (s.grid_template_rows[r] < 0.0f) {
+                    all_fixed = false;
+                    break;
+                }
+                sum += s.grid_template_rows[r];
+            }
+            if (all_fixed) {
+                if (placements[i].r_end > placements[i].r_start + 1) {
+                    sum += row_gap * static_cast<float>(placements[i].r_end - placements[i].r_start - 1);
+                }
+                item_avail_h = sum;
+            }
+        }
+        in_flow[i]->layout(item_w, item_avail_h);
         float item_h = in_flow[i]->dimensions.margin_box().height;
         size_t rs = std::min(placements[i].r_start, num_rows - 1);
         size_t span = std::max(size_t(1), placements[i].r_end - rs);
@@ -3122,7 +3183,9 @@ void LayoutBox::layout_grid(float containing_width) {
                 // here because the intrinsic size is no longer written into
                 // the style (see `populate_special_element_box`), which is what
                 // this test used to rely on.
-                if (item_cs.width < 0.0f && child->box_type != BoxType::ImageNode) {
+                if (item_cs.width < 0.0f &&
+                    (child->box_type != BoxType::ImageNode ||
+                     (child->is_iframe_node() && item_cs.justify_self == AlignSelf::Stretch))) {
                     float item_h_extra = child->dimensions.margin.left + child->dimensions.margin.right +
                                          child->dimensions.border.left + child->dimensions.border.right +
                                          child->dimensions.padding.left + child->dimensions.padding.right;
@@ -3177,9 +3240,10 @@ void LayoutBox::layout_grid(float containing_width) {
                 // auto` is left alone by the inline-axis case above and still
                 // takes the row here, which is what the rest of the page wants.
                 const bool ratio_answers_height =
-                    child->box_type == BoxType::ImageNode &&
+                    child->box_type == BoxType::ImageNode && !child->is_iframe_node() &&
                     (item_cs.width >= 0.0f || item_cs.width_percent >= 0.0f);
-                if (item_cs.height < 0.0f && !ratio_answers_height) {
+                if (item_cs.height < 0.0f && !ratio_answers_height &&
+                    (!child->is_iframe_node() || item_cs.align_self == AlignSelf::Stretch)) {
                     float item_v_extra = child->dimensions.margin.top + child->dimensions.margin.bottom +
                                          child->dimensions.border.top + child->dimensions.border.bottom +
                                          child->dimensions.padding.top + child->dimensions.padding.bottom;
@@ -3298,7 +3362,7 @@ void LayoutBox::layout_text(float containing_width) {
 }
 
 struct InlineItem {
-    enum class Type { Text, Space, LineBreak };
+    enum class Type { Text, Space, LineBreak, Float };
     Type type{Type::Text};
     std::string text;
     float width{0.0f};
@@ -3308,6 +3372,11 @@ struct InlineItem {
     /// the image in but inside the room the line gives it (CSS 2.1 §10.3.2).
     float advance{0.0f};
     bool preserve_space{false};
+    // The word that follows a float standing inside an inline box. A float is
+    // not a break opportunity (CSS 2.1 §9.5: it is placed in the block
+    // formatting context, out of the inline flow), so a word on either side of
+    // it is one word and stays on its line beside the float.
+    bool glue{false};
     uint32_t script_context{0};
     SharedComputedStyle style;
     std::shared_ptr<LayoutBox> source_box;
@@ -3320,6 +3389,70 @@ struct InlineItem {
     std::vector<Color> ancestor_backgrounds;
 };
 
+// Phase 1216: one item per code point, so a breaker that breaks between items
+// has the opportunities CSS Text gives inside a word. `glue_counts` keeps the
+// no-break characters (U+00A0, U+202F, U+2060, U+FEFF) joined to their
+// neighbours, which is what `word-break: break-all` does and what the
+// emergency break of `overflow-wrap: anywhere` does not.
+static void split_text_at_code_points(std::vector<InlineItem>& out, const InlineItem& item,
+                                      const ComputedStyle& para_style, bool glue_counts) {
+    const std::string& word = item.text;
+    const ComputedStyle& es = *item.style;
+    auto code_point_at = [&](std::size_t at, std::size_t& len) {
+        const unsigned char b0 = static_cast<unsigned char>(word[at]);
+        uint32_t cp = b0;
+        len = 1;
+        if (b0 >= 0x80u) {
+            if ((b0 & 0xe0u) == 0xc0u) { len = 2; cp = b0 & 0x1fu; }
+            else if ((b0 & 0xf0u) == 0xe0u) { len = 3; cp = b0 & 0x0fu; }
+            else if ((b0 & 0xf8u) == 0xf0u) { len = 4; cp = b0 & 0x07u; }
+            for (std::size_t k = 1; k < len && at + k < word.size(); ++k) {
+                cp = (cp << 6) | (static_cast<unsigned char>(word[at + k]) & 0x3fu);
+            }
+        }
+        return cp;
+    };
+    auto is_glue = [](uint32_t cp) {
+        return cp == 0x00a0u || cp == 0x202fu || cp == 0x2060u || cp == 0xfeffu;
+    };
+    // The same code point has the same room every time it comes round, and a
+    // long unbroken string repeats a few of them many times, so each distinct
+    // fragment is measured once for this item.
+    std::map<std::string, float> measured;
+    auto push_fragment = [&](std::size_t from, std::size_t to) {
+        InlineItem piece = item;
+        piece.text = word.substr(from, to - from);
+        piece.glue = false;
+        auto seen = measured.find(piece.text);
+        if (seen == measured.end()) {
+            seen = measured.emplace(piece.text,
+                                    measure_text_word_for_bidi(piece.text, piece.style,
+                                                               para_style, es.kerning_enabled(),
+                                                               piece.script_context))
+                       .first;
+        }
+        piece.width = seen->second;
+        piece.advance = 0.0f;
+        out.push_back(std::move(piece));
+    };
+    std::size_t fragment_start = 0;
+    std::size_t at = 0;
+    uint32_t previous = 0;
+    bool first = true;
+    while (at < word.size()) {
+        std::size_t len = 1;
+        const uint32_t cp = code_point_at(at, len);
+        if (!first && (!glue_counts || (!is_glue(previous) && !is_glue(cp)))) {
+            push_fragment(fragment_start, at);
+            fragment_start = at;
+        }
+        previous = cp;
+        first = false;
+        at += len;
+    }
+    push_fragment(fragment_start, word.size());
+}
+
 using InlineOverrideCache = std::unordered_map<
     const ComputedStyle*,
     std::unordered_map<const ComputedStyle*, SharedComputedStyle>>;
@@ -3330,11 +3463,26 @@ static void collect_items(
     InlineOverrideCache& override_cache,
     float available_width,
     const ComputedStyle& para_style,
+    bool inside_inline = false,
     float containing_height = -1.0f
 ) {
     if (!box) return;
     if (stack_is_exhausted()) return;   // inline boxes nested too deeply to follow
-    if (box->style->is_out_of_flow() || box->style->is_floated()) return;
+    if (box->style->is_out_of_flow()) return;
+    if (box->style->is_floated()) {
+        // A float of the box that has the lines is placed by step 2b, which
+        // walks that box's own children. A float inside an inline box is in the
+        // same block formatting context and beside the same lines (CSS 2.1
+        // §9.5), so it is marked here, in the order the inline content comes
+        // in, and placed when the line it is on is known.
+        if (!inside_inline) return;
+        InlineItem item;
+        item.type = InlineItem::Type::Float;
+        item.style = box->style;
+        item.source_box = box;
+        items.push_back(std::move(item));
+        return;
+    }
 
     if (box->box_type == BoxType::TextNode) {
         const SharedComputedStyle& effective_style = box->style;
@@ -3411,6 +3559,19 @@ static void collect_items(
                 item.height = line_h;
                 item.style = effective_style;
                 item.source_box = box;
+                // Two words with nothing breakable between them are one
+                // word (CSS Text 3 §5.1: an inline box's end is not a soft
+                // wrap opportunity; finding 1240). The end of a generated
+                // run or of an inline element used to stand as a break
+                // between its last word and the text after it, so `ghxy`
+                // broke to `gh` / `xy`. The word that continues the
+                // previous one is `glue`d to it, and `break_lines` wraps
+                // the run as a whole from its first word.
+                if (!items.empty() && items.back().type == InlineItem::Type::Text &&
+                    !items.back().text.empty() && items.back().source_box &&
+                    items.back().source_box->box_type == BoxType::TextNode) {
+                    item.glue = true;
+                }
                 items.push_back(std::move(item));
             }
         }
@@ -3460,7 +3621,7 @@ static void collect_items(
 
         const size_t initial_count = items.size();
         for (const auto& ch : box->children) {
-            collect_items(ch, items, override_cache, available_width, para_style,
+            collect_items(ch, items, override_cache, available_width, para_style, true,
                           containing_height);
         }
 
@@ -3477,8 +3638,13 @@ static void collect_items(
                 auto& inner_cache = override_cache[inline_key];
                 for (size_t idx = initial_count; idx < items.size(); ++idx) {
                     // Do not paint the outer inline span's background/border over
-                    // an atomic inline-block child (its own paint_atom handles it).
-                    if (items[idx].source_box && items[idx].source_box->style->is_inline_block()) {
+                    // an atomic inline child (its own paint_atom handles it).
+                    if (items[idx].source_box && items[idx].source_box->style->is_atomic_inline()) {
+                        continue;
+                    }
+                    // A float's mark is not a fragment and takes no style of
+                    // this box: the float is laid out with its own.
+                    if (items[idx].type == InlineItem::Type::Float) {
                         continue;
                     }
                     const ComputedStyle* item_key = items[idx].style.get();
@@ -3592,7 +3758,12 @@ static void collect_items(
         item.style = box->style;
         item.source_box = box;
         items.push_back(std::move(item));
-    } else if (box->style->is_inline_block()) {
+    } else if (box->style->is_atomic_inline()) {
+        // An atomic inline-level box -- inline-block, inline flex, inline
+        // grid -- lays out with the width it is offered and takes one
+        // unbreakable item on the line (CSS 2.1 §9.2.2.1). The flex/grid
+        // box's own layout() dispatches to `layout_flex`/`layout_grid`,
+        // which shrink it to fit when its width is auto.
         box->layout(available_width);
         InlineItem item;
         item.type = InlineItem::Type::Text;
@@ -3760,8 +3931,26 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                        ? std::max(0.0f, s.height - h_padding_border)
                        : s.height)
                 : -1.0f;
-        collect_items(ch, items, override_cache, available_width, s,
+        collect_items(ch, items, override_cache, available_width, s, false,
                       item_containing_height);
+    }
+
+    // A float inside an inline box is not a break opportunity: it is out of the
+    // inline flow (CSS 2.1 §9.5), and the words on either side of it are one
+    // word. `glue` marks the word after such a float when no space and no
+    // break stand between them, so that the line breaker keeps it on the
+    // float's line instead of wrapping it.
+    bool has_inline_floats = false;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (items[i].type != InlineItem::Type::Float) continue;
+        has_inline_floats = true;
+        size_t after = i + 1;
+        while (after < items.size() && items[after].type == InlineItem::Type::Float) ++after;
+        if (after >= items.size() || items[after].type != InlineItem::Type::Text) continue;
+        size_t before = i;
+        while (before > 0 && items[before - 1].type == InlineItem::Type::Float) --before;
+        if (before == 0 || items[before - 1].type != InlineItem::Type::Text) continue;
+        items[after].glue = true;
     }
 
     if (items.empty()) {
@@ -3808,6 +3997,39 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         }
     }
 
+    // 2a-bis. A soft wrap opportunity inside a word.
+    //
+    // CSS Text 3 §5.5 gives `word-break: break-all` a soft wrap opportunity
+    // between every typographic character unit, so a word longer than its line
+    // breaks between its characters instead of overflowing the box. The
+    // engine's breaker breaks between items and nothing else, so an item
+    // becomes one item per code point and the opportunities are there.
+    // `overflow-wrap: anywhere` gives the same opportunities but only as an
+    // emergency, where the line has none that will do, so those items are left
+    // whole here and split in the breaker where a word does not fit a line of
+    // its own (finding 1216).
+    //
+    // A character measured alone is not exactly its share of a shaped word --
+    // kerning and ligatures across the boundary are lost -- which is the same
+    // approximation `longest_word_width` makes for the min-content width of a
+    // word that may break inside itself.
+    {
+        std::vector<InlineItem> split;
+        for (auto& item : items) {
+            const bool eager =
+                item.type == InlineItem::Type::Text && !item.text.empty() &&
+                item.style != nullptr && item.source_box != nullptr && item.style->word_break_all &&
+                item.style->white_space != WhiteSpace::Nowrap &&
+                item.style->white_space != WhiteSpace::Pre;
+            if (!eager) {
+                split.push_back(std::move(item));
+                continue;
+            }
+            split_text_at_code_points(split, item, s, /*glue_counts=*/true);
+        }
+        items = std::move(split);
+    }
+
     // 2b. Floats that share this formatting context are placed first, so the
     //     line boxes can wrap around them.
     //
@@ -3817,6 +4039,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     //     height covers no line and leaves no band (see layout_block).
     float_bands.clear();
     bool has_floats = false;
+    float lowest_own_float = -1.0f;   // bottom of the lowest float of this box, from its content origin
     float left_reach = 0.0f;
     float right_reach = 0.0f;
     // The containing height a float's percentage height resolves against: a
@@ -3851,6 +4074,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             band = FloatBand{0.0f, margin_box_h, 0.0f, right_intrusion + margin_box_w};
         }
         has_floats = true;
+        lowest_own_float = std::max(lowest_own_float, band.bottom);
         // A float **taller than the block's declared height** does not band
         // that block's lines: Chromium 158 leaves the line at the top and lets
         // the float overflow it (a picture 200 wide and 100 high floated into
@@ -3895,7 +4119,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
 
     // 3. Line Breaking, wrapping around any floats in scope
     const std::vector<FloatBand>* bands = has_floats ? &float_bands : inherited_bands;
-    const float bands_offset = has_floats ? 0.0f : inherited_bands_offset_y;
+    float bands_offset = has_floats ? 0.0f : inherited_bands_offset_y;
     auto measure_band = [&](float y, float& left, float& right) -> float {
         if (!bands) {
             left = 0.0f;
@@ -3944,13 +4168,6 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         if (earlier_in_flow) text_indent = 0.0f;
     }
 
-    LineBox current_line;
-    float current_x = text_indent;
-    float line_top = 0.0f;              // running y used for band queries
-    float line_left = 0.0f;
-    float line_right = 0.0f;
-    float line_capacity = measure_band(line_top, line_left, line_right);
-
     const float estimated_line_height = s.effective_line_height();
     // Line breaking can skip empty vertical space to the bottom of a float.
     // Keep those starts for the placement pass: no empty line box is created.
@@ -3964,6 +4181,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         std::sort(band_bottoms.begin(), band_bottoms.end());
         band_bottoms.erase(std::unique(band_bottoms.begin(), band_bottoms.end()), band_bottoms.end());
     }
+    // The running y the band queries are made at. `finish_line` reads it (the
+    // start of the line it finishes, which 1195's placement pass uses), and
+    // every pass of `break_lines` starts it again at the top.
+    float line_top = 0.0f;
 
     auto text_baseline = [](const ComputedStyle& text_style) {
         const float font_size = text_style.font_size > 0.0f ? text_style.font_size : 16.0f;
@@ -4053,7 +4274,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         if (fragment.style && fragment.style->vertical_align != VerticalAlign::Baseline) {
             return std::nullopt;
         }
-        if (fragment.box && fragment.box->style && fragment.box->style->is_inline_block()) {
+        if (fragment.box && fragment.box->style && fragment.box->style->is_atomic_inline()) {
             return inline_block_baseline(*fragment.box);
         }
         // A replaced inline-level box has no internal baseline; CSS 2.1 §10.8.1
@@ -4083,12 +4304,13 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         return std::nullopt;
     };
 
-    auto finish_line = [&](LineBox& line, float width) {
+    auto finish_line = [&](LineBox& line, float width) -> float {
         while (!line.fragments.empty() && line.fragments.back().is_space &&
                !line.fragments.back().preserve_space) {
             width -= line.fragments.back().rect.width;
             line.fragments.pop_back();
         }
+        float finished_height = 0.0f;
         if (!line.fragments.empty()) {
             line.rect.width = width;
             float max_h = s.effective_line_height();
@@ -4127,131 +4349,462 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             }
             line.baseline = ascent;
             line.rect.height = std::max(max_h, ascent + descent);
+            finished_height = line.rect.height;
             line_starts.push_back(line_top);
             line_boxes.push_back(std::move(line));
         }
         line = LineBox();
+        return finished_height;
     };
 
-    // Adjacent text fragments can be one word even across inline element
-    // boundaries. At the start of a line, measure that entire unbroken run
-    // before deciding whether it fits beside a float. Atomic inlines and
-    // whitespace delimit it. The suffix table keeps this linear in item count.
-    std::vector<float> unbroken_width(items.size(), 0.0f);
-    for (std::size_t i = items.size(); i-- > 0;) {
-        const auto& item = items[i];
-        const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
-                          item.source_box && item.source_box->box_type == BoxType::TextNode;
-        if (!text) continue;
-        unbroken_width[i] = item.width;
-        if (i + 1 < items.size()) unbroken_width[i] += unbroken_width[i + 1];
-    }
+    // The floats that stand inside inline boxes, each with the line it comes on
+    // and the width of the content before it on that line: what a first pass
+    // over the items finds, and what the placement after it uses.
+    struct InlineFloatPlace {
+        std::shared_ptr<LayoutBox> box;
+        float top;        // top of the line it comes on, from the content origin
+        float before;     // width of the content before it on that line
+        size_t line;      // that line's index among the lines of the first pass
+    };
+    std::vector<InlineFloatPlace> inline_float_places;
+    std::vector<float> first_pass_tops;   // top of each line of the first pass
+    float first_pass_bottom = 0.0f;       // the y under the last line of the first pass
+    struct PlacedInlineFloat {
+        std::shared_ptr<LayoutBox> box;
+        float top;            // its band's top, from the content origin
+        float margin_box_w;
+        float inset_x;
+        float right_reach;    // what the bands before it reached in from the right
+    };
+    std::vector<PlacedInlineFloat> placed_inline_floats;
 
-    for (std::size_t item_index = 0; item_index < items.size(); ++item_index) {
-        auto& item = items[item_index];
-        if (item.type == InlineItem::Type::LineBreak) {
-            if (!current_line.fragments.empty()) {
-                finish_line(current_line, current_x);
-            } else {
-                // Empty line created by consecutive `<br><br>`
-                LineBox empty_line;
-                empty_line.rect.width = 0.0f;
-                empty_line.rect.height = std::max(estimated_line_height, item.height);
-                empty_line.left_intrusion = line_left;
-                empty_line.right_intrusion = line_right;
-                line_starts.push_back(line_top);
-                line_boxes.push_back(std::move(empty_line));
+    // The line breaker, as a step of its own so that it can run twice when a
+    // float stands inside an inline box: once to find the line each such float
+    // comes on, and once more with the bands of those floats, which the lines
+    // then wrap around. A float does not change where the lines break before
+    // it, so the second pass leaves every line up to the float's own as it was.
+    //
+    // With such a float the bands are asked at the y the lines really have (the
+    // heights of the lines finished so far) and not at the estimate, so that a
+    // line taller than the estimate — one holding a tall atomic inline — does
+    // not put the float's band off the line it was placed on.
+    auto break_lines = [&](std::vector<InlineItem>& line_items, bool record) {
+        line_boxes.clear();
+        line_starts.clear();
+        LineBox current_line;
+        float current_x = text_indent;
+        line_top = 0.0f;                    // running y used for band queries
+        float line_left = 0.0f;
+        float line_right = 0.0f;
+        float line_capacity = measure_band(line_top, line_left, line_right);
+        bool seen_inline_float = false;   // a float of an inline box precedes the item
+        // Adjacent text fragments can be one word even across inline element
+        // boundaries. At the start of a line, measure that entire unbroken run
+        // before deciding whether it fits beside a float. Atomic inlines and
+        // whitespace delimit it. The suffix table keeps this linear in item count.
+        std::vector<float> unbroken_width;
+        auto rebuild_unbroken_width = [&] {
+            unbroken_width.assign(line_items.size(), 0.0f);
+            for (std::size_t i = line_items.size(); i-- > 0;) {
+                const auto& item = line_items[i];
+                const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
+                                  item.source_box && item.source_box->box_type == BoxType::TextNode;
+                if (!text) continue;
+                unbroken_width[i] = item.width;
+                // Only a word glued to this one continues the run — `glue` is
+                // what says a word has no breakable point before it. A word that
+                // may break (a plain next word, or `word-break: break-all`'s
+                // per-code-point pieces) is its own unit (Virel's trial of
+                // #1216's pieces, 19 December).
+                if (i + 1 < line_items.size() && line_items[i + 1].glue) {
+                    unbroken_width[i] += unbroken_width[i + 1];
+                }
             }
-            current_x = 0.0f;
-            line_top += line_boxes.empty() ? estimated_line_height : line_boxes.back().rect.height;
-            line_capacity = measure_band(line_top, line_left, line_right);
-            continue;
-        }
-
-        if (current_line.fragments.empty() && item.type == InlineItem::Type::Space &&
-            !item.preserve_space) {
-            // Drop leading collapsible space at line start
-            continue;
-        }
-
-        const WhiteSpace item_ws = item.style ? item.style->white_space : s.white_space;
-        const bool allow_wrap = (item_ws != WhiteSpace::Nowrap && item_ws != WhiteSpace::Pre);
-
-        const float item_advance = item.advance > 0.0f ? item.advance : item.width;
-        // Padding at the start of an inline box is not a break opportunity
-        // before its only atomic child. In particular, a 100%-wide replaced
-        // child in a padded span begins after that padding and overflows the
-        // line, rather than being pushed to the next line.
-        auto is_inline_edge = [](const InlineFragment& fragment) {
-            return fragment.text.empty() && fragment.box &&
-                   fragment.box->box_type == BoxType::InlineNode;
         };
-        auto is_atomic_image = [](const InlineFragment& fragment) {
-            return fragment.box && fragment.box->box_type == BoxType::ImageNode;
+        rebuild_unbroken_width();
+        auto next_line_top = [&](float finished_height, bool pushed) {
+            if (record && pushed) first_pass_tops.push_back(line_top);
+            line_top += has_inline_floats
+                            ? finished_height
+                            : (line_boxes.empty() ? estimated_line_height
+                                                  : line_boxes.back().rect.height);
         };
-        const bool inline_edge_before_atomic =
-            item.source_box && item.source_box->box_type == BoxType::ImageNode &&
-            !image_is_block_level(*item.source_box) && !current_line.fragments.empty() &&
-            std::all_of(current_line.fragments.begin(), current_line.fragments.end(), is_inline_edge);
-        const bool inline_edge_after_atomic =
-            item.source_box && item.source_box->box_type == BoxType::InlineNode &&
-            item.text.empty() && !current_line.fragments.empty() &&
-            std::any_of(current_line.fragments.begin(), current_line.fragments.end(), is_atomic_image) &&
-            std::all_of(current_line.fragments.begin(), current_line.fragments.end(),
-                [&](const InlineFragment& fragment) {
-                    return is_inline_edge(fragment) || is_atomic_image(fragment);
-                });
-        if (allow_wrap && !inline_edge_before_atomic && !inline_edge_after_atomic &&
-            !current_line.fragments.empty() && (current_x + item_advance > line_capacity)) {
-            // Line break: the next line may have a different float shape.
-            finish_line(current_line, current_x);
-            current_x = 0.0f;
-            line_top += line_boxes.empty() ? estimated_line_height : line_boxes.back().rect.height;
-            line_capacity = measure_band(line_top, line_left, line_right);
 
-            if (item.type == InlineItem::Type::Space && !item.preserve_space) {
+        for (std::size_t item_index = 0; item_index < line_items.size(); ++item_index) {
+            auto& item = line_items[item_index];
+            if (item.type == InlineItem::Type::Float) {
+                if (record) {
+                    inline_float_places.push_back(
+                        InlineFloatPlace{item.source_box, line_top, current_x, line_boxes.size()});
+                }
+                seen_inline_float = true;
                 continue;
             }
+            if (item.type == InlineItem::Type::LineBreak) {
+                if (!current_line.fragments.empty()) {
+                    const float finished = finish_line(current_line, current_x);
+                    next_line_top(finished, finished > 0.0f);
+                } else {
+                    // Empty line created by consecutive `<br><br>`
+                    LineBox empty_line;
+                    empty_line.rect.width = 0.0f;
+                    empty_line.rect.height = std::max(estimated_line_height, item.height);
+                    empty_line.left_intrusion = line_left;
+                    empty_line.right_intrusion = line_right;
+                    line_starts.push_back(line_top);
+                    const float finished = empty_line.rect.height;
+                    line_boxes.push_back(std::move(empty_line));
+                    next_line_top(finished, true);
+                }
+                current_x = 0.0f;
+                line_capacity = measure_band(line_top, line_left, line_right);
+                continue;
+            }
+
+            if (current_line.fragments.empty() && item.type == InlineItem::Type::Space &&
+                !item.preserve_space) {
+                // Drop leading collapsible space at line start
+                continue;
+            }
+
+            const WhiteSpace item_ws = item.style ? item.style->white_space : s.white_space;
+            const bool allow_wrap = (item_ws != WhiteSpace::Nowrap && item_ws != WhiteSpace::Pre);
+
+            const float item_advance = item.advance > 0.0f ? item.advance : item.width;
+            // A word that continues across an item boundary wraps with its
+            // run's first word as one unit (finding 1240): a run start is
+            // measured for the break by its whole unbroken width, the same
+            // measure the float band asks below, and the words after it are
+            // `glue`d and never break away from it. Whitespace and atomic
+            // inlines delimit the run, as the suffix table above says.
+            const bool word_item = item.type == InlineItem::Type::Text && !item.text.empty() &&
+                                   item.source_box &&
+                                   item.source_box->box_type == BoxType::TextNode;
+            const float break_width = word_item ? std::max(item_advance, unbroken_width[item_index])
+                                                : item_advance;
+            // Padding at the start of an inline box is not a break opportunity
+            // before its only atomic child. In particular, a 100%-wide replaced
+            // child in a padded span begins after that padding and overflows the
+            // line, rather than being pushed to the next line.
+            auto is_inline_edge = [](const InlineFragment& fragment) {
+                return fragment.text.empty() && fragment.box &&
+                       fragment.box->box_type == BoxType::InlineNode;
+            };
+            auto is_atomic_image = [](const InlineFragment& fragment) {
+                return fragment.box && fragment.box->box_type == BoxType::ImageNode;
+            };
+            const bool inline_edge_before_atomic =
+                item.source_box && item.source_box->box_type == BoxType::ImageNode &&
+                !image_is_block_level(*item.source_box) && !current_line.fragments.empty() &&
+                std::all_of(current_line.fragments.begin(), current_line.fragments.end(), is_inline_edge);
+            const bool inline_edge_after_atomic =
+                item.source_box && item.source_box->box_type == BoxType::InlineNode &&
+                item.text.empty() && !current_line.fragments.empty() &&
+                std::any_of(current_line.fragments.begin(), current_line.fragments.end(), is_atomic_image) &&
+                std::all_of(current_line.fragments.begin(), current_line.fragments.end(),
+                    [&](const InlineFragment& fragment) {
+                        return is_inline_edge(fragment) || is_atomic_image(fragment);
+                    });
+            if (allow_wrap && !item.glue && !inline_edge_before_atomic && !inline_edge_after_atomic &&
+                !current_line.fragments.empty() && (current_x + break_width > line_capacity)) {
+                // Line break: the next line may have a different float shape.
+                const float finished = finish_line(current_line, current_x);
+                next_line_top(finished, finished > 0.0f);
+                current_x = 0.0f;
+                line_capacity = measure_band(line_top, line_left, line_right);
+
+                if (item.type == InlineItem::Type::Space && !item.preserve_space) {
+                    continue;
+                }
+            }
+
+            // A first item that cannot fit beside floats moves to the earliest
+            // lower band where it can fit (CSS 2.1 §9.5). Once no float intrudes,
+            // allow an oversized unbreakable item to overflow rather than loop.
+            // A nowrap/pre item stays on its line, and text-indent is retained.
+            // The bands this asks are the block path's: where a float stands
+            // inside an inline box the bands are that float's own (below), and
+            // a box that comes before it in the source stays on its line.
+            if (!has_inline_floats && allow_wrap && current_line.fragments.empty() && bands) {
+                const float required_width = std::max(item.width, unbroken_width[item_index]);
+                while (current_x + required_width > line_capacity && (line_left > 0.0f || line_right > 0.0f)) {
+                    const auto next = std::upper_bound(band_bottoms.begin(), band_bottoms.end(), line_top);
+                    if (next == band_bottoms.end()) break;
+                    line_top = *next;
+                    line_capacity = measure_band(line_top, line_left, line_right);
+                }
+            }
+
+            // A box that comes after the float in the source is not laid over
+            // it. When the first box of a line does not fit beside the floats
+            // that are in its way, the line moves down to the next place where
+            // it fits, or under them when it fits nowhere: Chromium 158 puts
+            // the word of `<span><i style="float:left;width:20px;height:10px">
+            // </i>one</span>` in a 28.91px box at y=10, under the float, and
+            // not at x=20 beside it. A box that comes before the float stays
+            // on its line and is shifted by the float. Only the second pass
+            // does this: the first has no band of these floats to ask.
+            if (has_inline_floats && !record && seen_inline_float &&
+                current_line.fragments.empty() &&
+                (line_left > 0.0f || line_right > 0.0f) &&
+                current_x + item_advance > line_capacity + 0.01f) {
+                float y = line_top;
+                for (int guard = 0; guard < 256 && bands; ++guard) {
+                    float next_y = -1.0f;
+                    for (const FloatBand& band : *bands) {
+                        const float top = band.top - bands_offset;
+                        const float bottom = band.bottom - bands_offset;
+                        if (top > y + 0.01f && (next_y < 0.0f || top < next_y)) next_y = top;
+                        if (bottom > y + 0.01f && (next_y < 0.0f || bottom < next_y)) next_y = bottom;
+                    }
+                    if (next_y < 0.0f) break;
+                    y = next_y;
+                    const float capacity = measure_band(y, line_left, line_right);
+                    if (current_x + item_advance <= capacity + 0.01f ||
+                        (line_left <= 0.0f && line_right <= 0.0f)) break;
+                }
+                if (y > line_top) {
+                    current_line.push_down = y - line_top;
+                    line_top = y;
+                    line_capacity = measure_band(line_top, line_left, line_right);
+                }
+            }
+
+            // An emergency break inside a word. `overflow-wrap: anywhere`
+            // gives every character unit a soft wrap opportunity, but only
+            // where the line has none that will do (CSS Text 4 §5.5): a break
+            // at a space or an existing opportunity always comes first, so the
+            // word stays one item through the ordinary pass -- a word that
+            // fits its line is never split, and one that would fit after a
+            // break at the last space is moved whole to the next line. Here it
+            // is the first thing on a line and still does not fit, which is the
+            // case the emergency is for: the word becomes one item per
+            // character unit and the breaker's own arithmetic does the rest.
+            // Chromium 158 fills a line that way -- `hello world` at 80px is
+            // two lines and breaks at the space, while `hi` and a twelve-letter
+            // word at 80px is three, the word beginning its own line.
+            if (allow_wrap && current_line.fragments.empty() &&
+                current_x + item_advance > line_capacity && item.style &&
+                item.style->overflow_wrap_anywhere &&
+                item.type == InlineItem::Type::Text && !item.text.empty() &&
+                item.source_box) {
+                std::vector<InlineItem> pieces;
+                split_text_at_code_points(pieces, item, s, /*glue_counts=*/false);
+                if (pieces.size() > 1) {
+                    line_items.erase(line_items.begin() +
+                                     static_cast<std::ptrdiff_t>(item_index));
+                    line_items.insert(line_items.begin() +
+                                          static_cast<std::ptrdiff_t>(item_index),
+                                      std::make_move_iterator(pieces.begin()),
+                                      std::make_move_iterator(pieces.end()));
+                    rebuild_unbroken_width();
+                    // The loop's step lands on the word's first character
+                    // unit, which is where this word's line begins.
+                    item_index = item_index == 0 ? static_cast<std::size_t>(-1)
+                                                 : item_index - 1;
+                    continue;
+                }
+            }
+
+            InlineFragment frag;
+            frag.rect.x = current_x;
+            frag.rect.y = 0.0f;
+            frag.rect.width = item.width;
+            frag.rect.height = item.height;
+            frag.text = std::move(item.text);
+            frag.style = std::move(item.style);
+            frag.box = std::move(item.source_box);
+            frag.ancestor_backgrounds = std::move(item.ancestor_backgrounds);
+            frag.background_box = item.background_box;
+            frag.is_text = (item.type == InlineItem::Type::Text);
+            frag.is_space = (item.type == InlineItem::Type::Space);
+            frag.preserve_space = item.preserve_space;
+            frag.script_context = item.script_context;
+
+            current_line.fragments.push_back(std::move(frag));
+            current_line.left_intrusion = line_left;
+            current_line.right_intrusion = line_right;
+            current_x += item_advance;
         }
 
-        // A first item that cannot fit beside floats moves to the earliest
-        // lower band where it can fit (CSS 2.1 §9.5). Once no float intrudes,
-        // allow an oversized unbreakable item to overflow rather than loop.
-        // A nowrap/pre item stays on its line, and text-indent is retained.
-        if (allow_wrap && current_line.fragments.empty() && bands) {
-            const float required_width = std::max(item.width, unbroken_width[item_index]);
-            while (current_x + required_width > line_capacity && (line_left > 0.0f || line_right > 0.0f)) {
-                const auto next = std::upper_bound(band_bottoms.begin(), band_bottoms.end(), line_top);
-                if (next == band_bottoms.end()) break;
-                line_top = *next;
-                line_capacity = measure_band(line_top, line_left, line_right);
+        if (!current_line.fragments.empty()) {
+            const float finished = finish_line(current_line, current_x);
+            if (record && finished > 0.0f) {
+                first_pass_tops.push_back(line_top);
+                first_pass_bottom = line_top + finished;
+            }
+        } else if (record) {
+            first_pass_bottom = line_top;
+        }
+    };
+
+    if (has_inline_floats) {
+        // The first pass reads where the floats come and leaves `items` whole
+        // for the second.
+        std::vector<InlineItem> first_pass = items;
+        break_lines(first_pass, true);
+
+        // From here on this box's own bands answer the queries: the inherited
+        // ones are taken in with it, at the y they have in this box, so that a
+        // float of an ancestor still keeps the lines off it.
+        if (!has_floats && inherited_bands && !inherited_bands->empty()) {
+            for (FloatBand band : *inherited_bands) {
+                band.top += inherited_bands_offset_y;
+                band.bottom += inherited_bands_offset_y;
+                float_bands.push_back(band);
             }
         }
+        if (!has_floats) {
+            has_floats = true;
+            bands = &float_bands;
+            bands_offset = 0.0f;
+        }
 
-        InlineFragment frag;
-        frag.rect.x = current_x;
-        frag.rect.y = 0.0f;
-        frag.rect.width = item.width;
-        frag.rect.height = item.height;
-        frag.text = std::move(item.text);
-        frag.style = std::move(item.style);
-        frag.box = std::move(item.source_box);
-        frag.ancestor_backgrounds = std::move(item.ancestor_backgrounds);
-        frag.background_box = item.background_box;
-        frag.is_text = (item.type == InlineItem::Type::Text);
-        frag.is_space = (item.type == InlineItem::Type::Space);
-        frag.preserve_space = item.preserve_space;
-        frag.script_context = item.script_context;
+        // Every float is laid out first: a float wider than the line fits
+        // nowhere and stays on the line it comes on, and the line's width for
+        // that question is this box's content width — but an `inline-block` of
+        // an automatic width is never narrower than its min-content width,
+        // which the lines here were not broken at. That width is the widest run
+        // of items with no break between them and the widest float, which is a
+        // floor of its own (Chromium 158 gives a 60px float beside a 57.81px
+        // word 60px). Measured from the items, as the lines are.
+        struct InlineFloatSize {
+            float margin_box_w{0.0f};
+            float margin_box_h{0.0f};
+            float inset_x{0.0f};
+        };
+        std::vector<InlineFloatSize> inline_float_sizes;
+        inline_float_sizes.reserve(inline_float_places.size());
+        float widest_inline_float = 0.0f;
+        for (const InlineFloatPlace& place : inline_float_places) {
+            InlineFloatSize size;
+            if (place.box) {
+                place.box->layout_float(dimensions.content.width);
+                size.margin_box_w = place.box->dimensions.margin_box().width;
+                size.margin_box_h = place.box->dimensions.margin_box().height;
+                size.inset_x = place.box->dimensions.margin.left + place.box->dimensions.border.left +
+                               place.box->dimensions.padding.left;
+                widest_inline_float = std::max(widest_inline_float, size.margin_box_w);
+            }
+            inline_float_sizes.push_back(size);
+        }
 
-        current_line.fragments.push_back(std::move(frag));
-        current_line.left_intrusion = line_left;
-        current_line.right_intrusion = line_right;
-        current_x += item_advance;
+        float fit_width = available_width;
+        if (s.is_inline_block() && s.width < 0.0f) {
+            float unbreakable = 0.0f;
+            float run = 0.0f;
+            for (const auto& item : items) {
+                if (item.type == InlineItem::Type::LineBreak) {
+                    unbreakable = std::max(unbreakable, run);
+                    run = 0.0f;
+                    continue;
+                }
+                if (item.type == InlineItem::Type::Space) {
+                    const WhiteSpace ws = item.style ? item.style->white_space : s.white_space;
+                    if (ws != WhiteSpace::Nowrap && ws != WhiteSpace::Pre) {
+                        unbreakable = std::max(unbreakable, run);
+                        run = 0.0f;
+                        continue;
+                    }
+                }
+                run += item.width;
+            }
+            unbreakable = std::max(unbreakable, run);
+            fit_width = std::max(fit_width, std::max(unbreakable, widest_inline_float));
+        }
+
+        for (size_t index = 0; index < inline_float_places.size(); ++index) {
+            const InlineFloatPlace& place = inline_float_places[index];
+            const std::shared_ptr<LayoutBox>& child = place.box;
+            if (!child) continue;
+
+            const float margin_box_w = inline_float_sizes[index].margin_box_w;
+            const float margin_box_h = inline_float_sizes[index].margin_box_h;
+            const float inset_x = inline_float_sizes[index].inset_x;
+
+            // CSS 2.1 §9.5.1: the outer top of a floating box may not be higher
+            // than the top of a line box that holds a box earlier in the source,
+            // so the float starts at the top of the line it comes on; it is
+            // shifted down a line at a time while it does not fit beside what
+            // is already on that line, and beside the floats already there. A
+            // float wider than the line fits nowhere and stays where it is, and
+            // so does one that is alone on a line with no float beside it: the
+            // lines below are no wider.
+            float float_top = place.top;
+            float before = place.before;
+            float left_intrusion = 0.0f;
+            float right_intrusion = 0.0f;
+            size_t next_line = place.line + 1;
+            for (;;) {
+                measure_band(float_top, left_intrusion, right_intrusion);
+                const float line_width = fit_width - left_intrusion - right_intrusion;
+                if (before + margin_box_w <= line_width + 0.01f) break;
+                if (margin_box_w > fit_width + 0.01f) break;
+                if (before == 0.0f && left_intrusion <= 0.0f && right_intrusion <= 0.0f) break;
+                if (next_line < first_pass_tops.size() && first_pass_tops[next_line] > float_top + 0.01f) {
+                    float_top = first_pass_tops[next_line];
+                    ++next_line;
+                    before = 0.0f;
+                    continue;
+                }
+                // No line of the first pass is below: the line box after the
+                // last one is the next place, as Chromium 158 has it for a
+                // float that does not fit beside the float on its line.
+                if (first_pass_bottom > float_top + 0.01f) {
+                    float_top = first_pass_bottom;
+                    before = 0.0f;
+                    continue;
+                }
+                // Under that: below the bands that are in the way.
+                float blocking = float_top;
+                if (bands) {
+                    for (const FloatBand& band : *bands) {
+                        if (band.left <= 0.0f && band.right <= 0.0f) continue;
+                        const float top = band.top + bands_offset;
+                        const float bottom = band.bottom + bands_offset;
+                        if (top <= float_top + 0.01f && bottom > float_top + 0.01f) {
+                            blocking = std::max(blocking, bottom);
+                        }
+                    }
+                }
+                if (blocking > float_top + 0.01f) {
+                    float_top = blocking;
+                    before = 0.0f;
+                    continue;
+                }
+                break;
+            }
+
+            float float_x;
+            FloatBand band;
+            if (child->style->float_type == FloatType::Left) {
+                float_x = dimensions.content.x + left_intrusion + inset_x;
+                band = FloatBand{float_top, float_top + margin_box_h, left_intrusion + margin_box_w, 0.0f};
+            } else {
+                float_x = dimensions.content.x + dimensions.content.width - right_intrusion -
+                          margin_box_w + inset_x;
+                band = FloatBand{float_top, float_top + margin_box_h, 0.0f, right_intrusion + margin_box_w};
+            }
+            lowest_own_float = std::max(lowest_own_float, band.bottom);
+            if (band.bottom > band.top) float_bands.push_back(band);
+            placed_inline_floats.push_back(
+                PlacedInlineFloat{child, float_top, margin_box_w, inset_x, right_intrusion});
+
+            child->shift_position(float_x - child->dimensions.content.x,
+                                  dimensions.content.y + float_top - child->dimensions.content.y +
+                                      child->dimensions.margin.top + child->dimensions.border.top +
+                                      child->dimensions.padding.top);
+            // CSS 2.1 §9.4.3, as in step 2b: the relative insets move what is
+            // painted of the float from the band it was given.
+            if (child->style->position == Position::Relative) {
+                const auto [rdx, rdy] = relative_insets(*child->style, dimensions.content.width, 0.0f);
+                child->shift_position(rdx, rdy);
+                child->relative_offset_x = rdx;
+                child->relative_offset_y = rdy;
+            }
+        }
     }
-
-    if (!current_line.fragments.empty()) {
-        finish_line(current_line, current_x);
-    }
+    break_lines(items, false);
 
     if (s.is_inline_block() && s.width < 0.0f) {
         // CSS 2.1 §10.3.9: the shrink-to-fit width is
@@ -4310,12 +4863,23 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             dimensions.content.width = std::min(dimensions.content.width, max_w);
         }
         available_width = dimensions.content.width;
+
+        // A right float inside an inline box was put at the right edge of the
+        // width the lines were broken at, which this box may not keep: it is
+        // moved to the right edge of the width the box has now.
+        for (const PlacedInlineFloat& placed : placed_inline_floats) {
+            if (!placed.box || placed.box->style->float_type != FloatType::Right) continue;
+            const float float_x = dimensions.content.x + dimensions.content.width -
+                                  placed.right_reach - placed.margin_box_w + placed.inset_x;
+            placed.box->shift_position(float_x - placed.box->dimensions.content.x, 0.0f);
+        }
     }
 
     // 4. Vertical Placement, text-align and float offsets
     float y_cursor = 0.0f;
     std::size_t line_index = 0;
     for (auto& line : line_boxes) {
+        y_cursor += line.push_down;
         y_cursor = std::max(y_cursor, line_starts[line_index++]);
         float left = 0.0f;
         float right = 0.0f;
@@ -4411,7 +4975,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         // moved nothing.
         for (auto& frag : line.fragments) {
             if (!frag.box) continue;
-            const bool atomic_inline = frag.box->style->is_inline_block() ||
+            const bool atomic_inline = frag.box->style->is_atomic_inline() ||
                                        (frag.box->box_type == BoxType::ImageNode &&
                                         !image_is_block_level(*frag.box));
             if (!atomic_inline) continue;
@@ -4433,7 +4997,16 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         y_cursor += line.rect.height;
     }
 
-    dimensions.content.height = content_height_from(y_cursor);
+    // CSS 2.1 §10.6.7: the auto height of a box that establishes a block
+    // formatting context is the distance to the bottom of its lowest float, so
+    // that it holds the floats inside it. A box that is not one — a block in
+    // flow — is as high as its lines and its floats overflow it. A declared
+    // height wins over both inside `content_height_from`.
+    float auto_height = y_cursor;
+    if (lowest_own_float > 0.0f && establishes_bfc()) {
+        auto_height = std::max(auto_height, lowest_own_float);
+    }
+    dimensions.content.height = content_height_from(auto_height);
 
     // 5. Populate child TextNodes for backward-compatibility & inspection
     //
@@ -4548,7 +5121,12 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             // this reduced available width.
             float layout_width = std::max(0.0f, cb.width - (bs.has_left ? inset.left : 0.0f) -
                                                          (bs.has_right ? inset.right : 0.0f));
-            const bool width_is_auto = bs.width < 0.0f && !bs.width_fit_content;
+            // CSS 2.1 §10.3.8: an absolutely positioned replaced element
+            // resolves `width` to its intrinsic/ratio/declared size first rather
+            // than solving `cb.width - left - right`, so `margin: auto`
+            // absorbs remaining horizontal space between `left` and `right`.
+            const bool is_replaced = box->box_type == BoxType::ImageNode;
+            const bool width_is_auto = !is_replaced && bs.width < 0.0f && !bs.width_fit_content;
             if (width_is_auto && !(bs.has_left && bs.has_right)) {
                 const float ml = bs.margin_left_auto ? 0.0f : box->dimensions.margin.left;
                 const float mr = bs.margin_right_auto ? 0.0f : box->dimensions.margin.right;
@@ -4559,8 +5137,11 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                 layout_width = content_width + ml + mr + h_edges;
             }
 
+            // CSS 2.1 §10.6.5 Step 1: a replaced element's auto height resolves
+            // via §10.3.2 (`layout_image`), never by stretching to
+            // `cb.height - top - bottom`.
             bool solved_height = false;
-            if (bs.has_top && bs.has_bottom && bs.height < 0.0f && !bs.height_fit_content) {
+            if (!is_replaced && bs.has_top && bs.has_bottom && bs.height < 0.0f && !bs.height_fit_content) {
                 box->dimensions.content.height = std::max(0.0f, cb.height - inset.top - inset.bottom - v_edges);
                 solved_height = true;
             }
@@ -4699,6 +5280,37 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
     }
 }
 
+namespace {
+std::unordered_map<const LayoutBox*,
+                   std::shared_ptr<std::vector<LayoutBox::CollapsedBand>>>&
+band_registry() {
+    static std::unordered_map<
+        const LayoutBox*, std::shared_ptr<std::vector<LayoutBox::CollapsedBand>>>
+        registry;
+    return registry;
+}
+}  // namespace
+
+std::shared_ptr<std::vector<LayoutBox::CollapsedBand>>
+LayoutBox::collapsed_bands_of(const LayoutBox* box) {
+    auto& registry = band_registry();
+    auto it = registry.find(box);
+    return it == registry.end() ? nullptr : it->second;
+}
+
+void LayoutBox::set_collapsed_bands(const LayoutBox* box,
+                                    std::vector<CollapsedBand> bands) {
+    auto& registry = band_registry();
+    if (bands.empty()) {
+        registry.erase(box);
+        return;
+    }
+    registry[box] =
+        std::make_shared<std::vector<CollapsedBand>>(std::move(bands));
+}
+
+void LayoutBox::clear_collapsed_bands() { band_registry().clear(); }
+
 void LayoutBox::shift_position(float dx, float dy) {
     if (dx == 0.0f && dy == 0.0f) return;
     if (stack_is_exhausted()) return;
@@ -4712,11 +5324,59 @@ void LayoutBox::shift_position(float dx, float dy) {
             frag.rect.y += dy;
         }
     }
+    // Collapsed-table border bands carry absolute rectangles laid out against
+    // the table's content origin; when the parent re-places the table the
+    // bands must travel with it or they stay at the pre-placement origin.
+    if (auto bands = collapsed_bands_of(this)) {
+        for (auto& band : *bands) {
+            band.rect.x += dx;
+            band.rect.y += dy;
+        }
+    }
     for (auto& child : children) {
         if (!child->style->is_out_of_flow()) {
             child->shift_position(dx, dy);
         }
     }
+}
+
+namespace {
+
+float parse_iframe_attr_dim(const Element& el, const char* name, float fallback) {
+    const std::string* raw = el.attribute(name);
+    if (!raw) return fallback;
+    std::size_t start = 0;
+    while (start < raw->size() && std::isspace(static_cast<unsigned char>((*raw)[start]))) ++start;
+    std::size_t end_ws = raw->size();
+    while (end_ws > start && std::isspace(static_cast<unsigned char>((*raw)[end_ws - 1]))) --end_ws;
+    if (start >= end_ws) return fallback;
+    const std::string trimmed = raw->substr(start, end_ws - start);
+    char* end = nullptr;
+    const float val = std::strtof(trimmed.c_str(), &end);
+    if (end == trimmed.c_str() || !std::isfinite(val) || val < 0.0f) return fallback;
+    std::string unit = trimmed.substr(static_cast<std::size_t>(end - trimmed.c_str()));
+    for (char& c : unit) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (unit.empty() || unit == "px") return val;
+    return fallback;
+}
+
+} // namespace
+
+bool LayoutBox::is_iframe_node() const {
+    return box_type == BoxType::ImageNode && node && node->is_element() &&
+           !node->as_element()->is_foreign() && node->as_element()->tag_name() == "iframe";
+}
+
+float LayoutBox::iframe_intrinsic_width() const {
+    if (!node || !node->is_element()) return 300.0f;
+    return parse_iframe_attr_dim(*node->as_element(), "width", 300.0f);
+}
+
+float LayoutBox::iframe_intrinsic_height() const {
+    if (!node || !node->is_element()) return 150.0f;
+    return parse_iframe_attr_dim(*node->as_element(), "height", 150.0f);
 }
 
 // A replaced element's used size: CSS 2.1 §10.3.2 (inline, in a line) and
@@ -4738,6 +5398,46 @@ void LayoutBox::layout_image(float containing_width) {
                  dimensions.padding.left + dimensions.padding.right;
     float v_pb = dimensions.border.top + dimensions.border.bottom +
                  dimensions.padding.top + dimensions.padding.bottom;
+
+    if (is_iframe_node()) {
+        float w = (s.width >= 0.0f)
+                      ? ((s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.width - h_pb) : s.width)
+                      : iframe_intrinsic_width();
+        float h = (s.height >= 0.0f)
+                      ? ((s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.height - v_pb) : s.height)
+                      : iframe_intrinsic_height();
+        if (s.max_width >= 0.0f) {
+            const float max_w = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.max_width - h_pb) : s.max_width;
+            w = std::min(w, max_w);
+        }
+        if (s.min_width >= 0.0f) {
+            const float min_w = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.min_width - h_pb) : s.min_width;
+            w = std::max(w, min_w);
+        }
+        if (s.max_height >= 0.0f) {
+            const float max_h = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.max_height - v_pb) : s.max_height;
+            h = std::min(h, max_h);
+        }
+        if (s.min_height >= 0.0f) {
+            const float min_h = (s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.min_height - v_pb) : s.min_height;
+            h = std::max(h, min_h);
+        }
+        if (s.is_block_level() && !s.is_inline_block() && !s.is_out_of_flow() && !s.is_floated()) {
+            const float outer_w = w + h_pb;
+            if (s.margin_left_auto && s.margin_right_auto) {
+                const float rem = std::max(0.0f, containing_width - outer_w);
+                dimensions.margin.left = rem * 0.5f;
+                dimensions.margin.right = rem * 0.5f;
+            } else if (s.margin_left_auto) {
+                dimensions.margin.left = std::max(0.0f, containing_width - outer_w - dimensions.margin.right);
+            } else if (s.margin_right_auto) {
+                dimensions.margin.right = std::max(0.0f, containing_width - outer_w - dimensions.margin.left);
+            }
+        }
+        dimensions.content.width = w;
+        dimensions.content.height = h;
+        return;
+    }
 
     // The **declared** numbers, before `box-sizing` takes any edge out of
     // them: the ratio of a replaced element is taken from what the page wrote

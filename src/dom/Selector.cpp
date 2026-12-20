@@ -43,6 +43,29 @@ std::string ascii_lower(std::string_view text) {
     return out;
 }
 
+/// CSS Syntax preprocessing for selector input: CRLF, CR and form feed are
+/// newlines, and a NULL code point is replaced before tokenization. Keeping
+/// this in one place makes selector matching and CSSOM serialization see the
+/// same input, including escaped newlines inside attribute-value strings.
+std::string preprocess_selector_text(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == '\r') {
+            if (i + 1 < text.size() && text[i + 1] == '\n') ++i;
+            out += '\n';
+        } else if (c == '\f') {
+            out += '\n';
+        } else if (c == 0) {
+            out += "\xef\xbf\xbd";
+        } else {
+            out += static_cast<char>(c);
+        }
+    }
+    return out;
+}
+
 // A language tag or range with an empty subtag — `en-`, `-en`, `en--gb` — is
 // not well-formed, and Selectors 4 says a tag or a range that is not valid
 // "do[es] not match anything". Chrome 158 was measured doing exactly that
@@ -85,10 +108,25 @@ struct SelectorParser {
 
     bool at_end() const { return pos >= text.size(); }
     char peek(std::size_t ahead = 0) const { return pos + ahead < text.size() ? text[pos + ahead] : '\0'; }
+    bool starts_comment() const { return peek() == '/' && peek(1) == '*'; }
+
+    void skip_comment() {
+        if (!starts_comment()) return;
+        const std::size_t end = text.find("*/", pos + 2);
+        pos = end == std::string_view::npos ? text.size() : end + 2;
+    }
+
     bool skip_space() {
-        const std::size_t start = pos;
-        while (!at_end() && is_space(text[pos])) ++pos;
-        return pos > start;
+        bool had_space = false;
+        for (;;) {
+            while (!at_end() && is_space(text[pos])) {
+                ++pos;
+                had_space = true;
+            }
+            if (!starts_comment()) break;
+            skip_comment();
+        }
+        return had_space;
     }
 
     // An escape, the backslash already seen to be there.
@@ -459,6 +497,10 @@ struct SelectorParser {
             }
         }
         for (;;) {
+            if (starts_comment()) {
+                skip_comment();
+                continue;
+            }
             char c = peek();
             if (c == '#') {
                 ++pos;
@@ -777,7 +819,8 @@ struct SelectorParser {
 bool SelectorList::parse(std::string_view text, SelectorList& out, const SelectorNamespaces* namespaces) {
     out.m_selectors.clear();
     out.m_parsed_under_default_namespace = namespaces && namespaces->has_default;
-    SelectorParser parser{text};
+    const std::string preprocessed = preprocess_selector_text(text);
+    SelectorParser parser{preprocessed};
     parser.namespaces = namespaces;
     return parser.parse_list(out, false, '\0') && !out.m_selectors.empty();
 }
@@ -1039,8 +1082,10 @@ std::string serialize_selector_text_impl(std::string_view text, const SelectorNa
     std::size_t copied = 0;
     for (std::size_t i = 0; i < text.size();) {
         if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            out.append(text.substr(copied, i - copied));
             auto end = text.find("*/", i + 2);
             i = end == std::string_view::npos ? text.size() : end + 2;
+            copied = i;
             continue;
         }
         if (text[i] == '"' || text[i] == '\'') {
@@ -1201,10 +1246,17 @@ std::string serialize_selector_text_impl(std::string_view text, const SelectorNa
 
 } // namespace
 
-// Serialize attribute values and forgiving `:is()` / `:where()` selector lists.
+// Serialize recognized attribute values and forgiving `:is()` / `:where()`
+// selector lists after CSS Syntax preprocessing. The selector stored for
+// matching remains unchanged; the parser independently applies the same pass.
 std::string serialize_selector_attribute_values(std::string_view text,
                                               const SelectorNamespaces* namespaces) {
-    return serialize_selector_text_impl(text, namespaces, false);
+    const std::string preprocessed = preprocess_selector_text(text);
+    if (preprocessed.find("/*") != std::string::npos) {
+        SelectorList parsed;
+        if (!SelectorList::parse(preprocessed, parsed, namespaces)) return preprocessed;
+    }
+    return serialize_selector_text_impl(preprocessed, namespaces, false);
 }
 
 // ---------------------------------------------------------------------------

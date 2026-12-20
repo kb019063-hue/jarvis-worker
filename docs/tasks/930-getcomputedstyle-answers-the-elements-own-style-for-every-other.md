@@ -10,12 +10,15 @@ jsdom 31.0.0 both answer `rgb(3, 3, 3)`, `rgb(4, 4, 4)` and `rgb(5, 5, 5)`
 for the pseudo-element's `color`, and `display: inline`, which Chromium gives
 as `inline-block` for `::marker`; the engine answers `rgb(0, 0, 0)`, the
 element's colour, and `display: block`. A name that is not a pseudo-element's
-— `"::foo"`, `":: cue"`, `"::part(x)"`, `"::slotted(p)"`, and `"::before "`
-with a space after it — is answered by both references with an empty
-declaration (`color` is `""`, `content` is `""`, `display` is `""`), where the
-engine answers the element's own style; CSSOM 1 says why, for a name that does
-not parse as a pseudo-element and for `::slotted()` and `::part()` there is
-nothing to compute. `"::view-transition"` and `"::scroll-marker"` the two
+— `"::foo"`, `":: cue"`, and `"::before "` with a space after it — is answered
+by both references with an empty declaration (`color` is `""`, `content` is
+`""`, `display` is `""`), where the engine answers the element's own style.
+CSSOM 1 also excludes `::slotted()` and `::part()` explicitly. **Done in Phase
+1265:** the literal functional spellings beginning `::part(` or `::slotted(`
+now give an empty, read-only declaration, including malformed arguments; the
+other invalid names and escaped or commented spellings remain open
+([phase](../phases/1265-shadow-pseudo-computed-style-is-empty.md),
+[finding](../findings/1265-shadow-pseudo-arguments-returned-the-element.md)). `"::view-transition"` and `"::scroll-marker"` the two
 references answer differently from each other: for `::view-transition` jsdom
 says `display: inline` and Chromium `block`; for `::scroll-marker` Chromium
 answers an empty declaration and jsdom `rgb(0, 0, 0)`, `normal`, `inline`. Of

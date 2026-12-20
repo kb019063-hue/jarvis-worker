@@ -14657,6 +14657,9 @@ struct StyleState : JsExotic {
     Realm* realm{nullptr};
     std::shared_ptr<Element> element;
     bool computed{false};
+    /// CSSOM rejected the pseudo-element argument; this declaration remains
+    /// empty even if the element is later connected or adopted.
+    bool empty_declaration{false};
     /// Computed: the pseudo-element the style is for, when it is not the
     /// element's own -- "before", "after" or "backdrop" for
     /// `getComputedStyle(el, "::before")` and the names beside it.
@@ -14727,7 +14730,7 @@ struct StyleState : JsExotic {
             // has no computed style. Ask on every read, before the cache:
             // the document can lose its browsing context independently of
             // the element's own tree, and the declaration remains live.
-            if (realm->alive && !has_computed_style()) {
+            if (realm->alive && (empty_declaration || !has_computed_style())) {
                 block.clear();
                 computed_unavailable = true;
                 return;
@@ -16767,11 +16770,13 @@ struct DeclarationValidatorInstaller {
 };
 const DeclarationValidatorInstaller k_declaration_validator_installer;
 
-JsValue make_style(Realm& realm, Element& element, bool computed, std::string_view pseudo_element = {}) {
+JsValue make_style(Realm& realm, Element& element, bool computed, std::string_view pseudo_element = {},
+                   bool empty_declaration = false) {
     auto state = std::make_shared<StyleState>();
     state->realm = &realm;
     state->element = shared(element);
     state->computed = computed;
+    state->empty_declaration = empty_declaration;
     state->pseudo_element = std::string(pseudo_element);
     return realm.make("CSSStyleDeclaration", state);
 }
@@ -16898,8 +16903,9 @@ JsValue inline_style(Realm& realm, Element& element) {
     return cached(wrap(realm, element), "style", [&]() { return make_style(realm, element, false); });
 }
 
-JsValue computed_style(Realm& realm, Element& element, std::string_view pseudo_element) {
-    return make_style(realm, element, true, pseudo_element);
+JsValue computed_style(Realm& realm, Element& element, std::string_view pseudo_element,
+                       bool empty_declaration) {
+    return make_style(realm, element, true, pseudo_element, empty_declaration);
 }
 
 void set_inline_css_text(Realm& realm, Element& element, const std::string& text) {

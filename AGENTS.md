@@ -906,7 +906,7 @@ was when the last watch ended.
 | | | | |
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
-| **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
+| ~~**Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way**~~ **Done in Phase 1275** ([phase](docs/phases/1275-a-query-container-is-found-however-its-rule-names-it.md), [finding](docs/findings/1275-a-query-container-is-found-by-its-id-only.md)) ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
 | **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
 | | | | |

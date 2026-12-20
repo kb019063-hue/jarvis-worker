@@ -7030,7 +7030,7 @@ bool StyleResolver::get_inline_property(const Element& el, const std::string& pr
     return found;
 }
 
-ContainerType StyleResolver::fast_container_type(const Element& el) const {
+ContainerType StyleResolver::fast_container_type(const std::shared_ptr<Element>& el) const {
     // Inline style has highest priority (except !important which we ignore for container-type)
     std::string inline_val;
     ContainerType result = ContainerType::Normal;
@@ -7049,35 +7049,36 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
             bool has_ct_decl = false;
             for (const auto& d : rule.declarations) if (d.property == "container-type" || d.property == "container") { has_ct_decl = true; break; }
             if (!has_ct_decl) continue;
-            // We need to know if rule matches el. Use matches_selector if we can get shared_ptr.
-            // Try to get shared_ptr via element's parent's children list? Heavy.
-            // Instead, we will conservatively assume that if there's only one id selector and it matches el's id, it's a match.
-            // This is sufficient for the test suite where container is #container.
+            // Does the rule match el? A selector carrying the element's id is
+            // the quick answer the #820 nest of fourteen `div`s was made fast
+            // on; what that cannot say — a class, a type selector, any other
+            // way of naming the container — the matcher says (finding 1275).
             for (const auto& sel : rule.selectors) {
-                // Quick id check
+                bool match = false;
                 for (const auto& part : sel.parts) {
-                    if (!part.id.empty() && part.id == el.get_attribute("id")) {
-                        // Consider it a match and apply its declarations
-                        for (const auto& d : rule.declarations) {
-                            if (d.property == "container-type") {
-                                std::string v = d.value;
-                                for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                                if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
-                                else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
-                                else if (v.find("normal") != std::string::npos || v.find("none") != std::string::npos) { result = ContainerType::Normal; has_result = true; }
-                            } else if (d.property == "container") {
-                                std::string v = d.value;
-                                for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                                if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
-                                else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
-                            }
-                        }
+                    if (!part.id.empty() && part.id == el->get_attribute("id")) { match = true; break; }
+                }
+                if (!match) match = matches_selector(el, sel);
+                if (!match) continue;
+                // Consider it a match and apply its declarations
+                for (const auto& d : rule.declarations) {
+                    if (d.property == "container-type") {
+                        std::string v = d.value;
+                        for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
+                        else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
+                        else if (v.find("normal") != std::string::npos || v.find("none") != std::string::npos) { result = ContainerType::Normal; has_result = true; }
+                    } else if (d.property == "container") {
+                        std::string v = d.value;
+                        for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
+                        else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
                     }
                 }
             }
         }
     }
-    if (get_inline_property(el, "container-type", inline_val)) {
+    if (get_inline_property(*el, "container-type", inline_val)) {
         std::string v = inline_val;
         for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (v.find("inline-size") != std::string::npos) return ContainerType::InlineSize;
@@ -7085,7 +7086,7 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
         if (v.find("normal") != std::string::npos || v.find("none") != std::string::npos) return ContainerType::Normal;
         return ContainerType::Normal;
     }
-    if (get_inline_property(el, "container", inline_val)) {
+    if (get_inline_property(*el, "container", inline_val)) {
         std::string v = inline_val;
         for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (v.find("inline-size") != std::string::npos) return ContainerType::InlineSize;
@@ -7095,35 +7096,69 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
     return ContainerType::Normal;
 }
 
-float StyleResolver::fast_width_px(const Element& el) const {
+float StyleResolver::fast_width_px(const std::shared_ptr<Element>& el) const {
+    // The width the box declares: its inline style first, then the last
+    // author rule that names it and declares one.
+    std::string declared;
+    bool have = false;
     std::string inline_val;
-    if (get_inline_property(el, "width", inline_val)) {
-        float w = parse_length(inline_val, -1.0f);
-        if (w >= 0) return w;
-        // try directly parsing px
-        try { std::string low=inline_val; for(char& c:low) c=std::tolower((unsigned char)c); size_t pos=low.find("px"); if(pos!=std::string::npos){ return std::stof(low.substr(0,pos)); } } catch(...){}
-    }
-    // Author sheets: last matching width wins
-    float found = -1;
-    for (const auto& sheet : m_author_sheets) {
-        for (const auto& rule : sheet.rules) {
-            if (!rule.container_queries.empty()) continue;
-            if (!rule.media_queries.empty()) {
-                bool ok=true; for(auto& mq: rule.media_queries) if(!mq.matches(m_viewport_width,m_viewport_height,"screen",device_width(),device_height())){ ok=false; break; } if(!ok) continue;
-            }
-            bool has_w=false; for(auto& d: rule.declarations) if(d.property=="width") has_w=true; if(!has_w) continue;
-            for (const auto& sel : rule.selectors) {
-                for (const auto& part : sel.parts) if(!part.id.empty() && part.id==el.get_attribute("id")) {
-                    for(auto& d: rule.declarations) if(d.property=="width"){ float w=parse_length(d.value,-1); if(w>=0) found=w; }
+    if (get_inline_property(*el, "width", inline_val)) {
+        declared = inline_val;
+        have = true;
+    } else {
+        // Author sheets: last matching width wins
+        for (const auto& sheet : m_author_sheets) {
+            for (const auto& rule : sheet.rules) {
+                if (!rule.container_queries.empty()) continue;
+                if (!rule.media_queries.empty()) {
+                    bool ok=true; for(auto& mq: rule.media_queries) if(!mq.matches(m_viewport_width,m_viewport_height,"screen",device_width(),device_height())){ ok=false; break; } if(!ok) continue;
+                }
+                bool has_w=false; for(auto& d: rule.declarations) if(d.property=="width") has_w=true; if(!has_w) continue;
+                for (const auto& sel : rule.selectors) {
+                    // The id quick answer first, the matcher for what it
+                    // cannot say — a class, a type selector, the rest
+                    // (finding 1275).
+                    bool match = false;
+                    for (const auto& part : sel.parts) if(!part.id.empty() && part.id==el->get_attribute("id")) { match = true; break; }
+                    if (!match) match = matches_selector(el, sel);
+                    if (!match) continue;
+                    for(auto& d: rule.declarations) if(d.property=="width"){ declared = d.value; have = true; }
                 }
             }
         }
     }
-    if (found >=0) return found;
-    return -1;
+    // A percentage and `auto` resolve against the containing block's own
+    // inline size, itself read the same way up the tree, the initial
+    // containing block being the viewport. `auto` is the containing block's
+    // width: the box's own decoration is not subtracted from it — the row's
+    // cases have none (finding 1275).
+    const auto containing = [&]() -> float {
+        std::shared_ptr<Node> up = el->parent();
+        while (up && !up->is_element()) up = up->parent();
+        if (!up) return m_viewport_width;
+        return fast_width_px(std::dynamic_pointer_cast<Element>(up));
+    };
+    if (!have) return containing();
+    std::string value = declared;
+    for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    value = std::string(css_trim_view(value));
+    if (!value.empty() && value.back() == '%') {
+        // A percentage of the containing block's width.
+        try {
+            const float pct = std::stof(value.substr(0, value.size() - 1));
+            const float base = containing();
+            return (base >= 0.0f) ? base * pct / 100.0f : -1.0f;
+        } catch (...) { return -1.0f; }
+    }
+    if (value.empty() || value == "auto" || value == "normal" || value == "none") return containing();
+    float w = parse_length(declared, -1.0f);
+    if (w >= 0) return w;
+    // try directly parsing px
+    try { size_t pos=value.find("px"); if(pos!=std::string::npos){ return std::stof(value.substr(0,pos)); } } catch(...){}
+    return -1.0f;
 }
 
-std::vector<std::string> StyleResolver::fast_container_names(const Element& el) const {
+std::vector<std::string> StyleResolver::fast_container_names(const std::shared_ptr<Element>& el) const {
     // The names of a query container, read the way `fast_container_type`
     // reads its type: the element's own `container-name` or `container`
     // shorthand first, then the author sheets, last match wins.
@@ -7148,8 +7183,8 @@ std::vector<std::string> StyleResolver::fast_container_names(const Element& el) 
         return names;
     };
     std::string inline_val;
-    if (get_inline_property(el, "container-name", inline_val)) return names_of(inline_val, false);
-    if (get_inline_property(el, "container", inline_val)) return names_of(inline_val, true);
+    if (get_inline_property(*el, "container-name", inline_val)) return names_of(inline_val, false);
+    if (get_inline_property(*el, "container", inline_val)) return names_of(inline_val, true);
     std::vector<std::string> result;
     for (const auto& sheet : m_author_sheets) {
         for (const auto& rule : sheet.rules) {
@@ -7164,16 +7199,18 @@ std::vector<std::string> StyleResolver::fast_container_names(const Element& el) 
                 if (d.property == "container-name" || d.property == "container") { has_name_decl = true; break; }
             }
             if (!has_name_decl) continue;
-            // The same approximation `fast_container_type` makes: a selector
-            // that names the element's id is taken to match it.
+            // The id quick answer, then the matcher — the same two steps
+            // `fast_container_type` takes (finding 1275).
             for (const auto& sel : rule.selectors) {
+                bool match = false;
                 for (const auto& part : sel.parts) {
-                    if (!part.id.empty() && part.id == el.get_attribute("id")) {
-                        for (const auto& d : rule.declarations) {
-                            if (d.property == "container-name") result = names_of(d.value, false);
-                            else if (d.property == "container") result = names_of(d.value, true);
-                        }
-                    }
+                    if (!part.id.empty() && part.id == el->get_attribute("id")) { match = true; break; }
+                }
+                if (!match) match = matches_selector(el, sel);
+                if (!match) continue;
+                for (const auto& d : rule.declarations) {
+                    if (d.property == "container-name") result = names_of(d.value, false);
+                    else if (d.property == "container") result = names_of(d.value, true);
                 }
             }
         }
@@ -7196,19 +7233,19 @@ float StyleResolver::query_container_inline_size(const std::shared_ptr<Element>&
     auto parent = element->parent();
     while (parent) {
         if (parent->is_element()) {
-            auto* raw = static_cast<Element*>(parent.get());
-            ContainerType ct = fast_container_type(*raw);
+            auto raw = std::dynamic_pointer_cast<Element>(parent);
+            ContainerType ct = fast_container_type(raw);
             if (ct == ContainerType::InlineSize || ct == ContainerType::Size) {
                 // A name filters the query containers to those of that name
                 // (CSS Containment 3 §4.4); an unnamed query takes the nearest.
                 bool named_ok = name.empty();
                 if (!named_ok) {
-                    for (const auto& candidate : fast_container_names(*raw)) {
+                    for (const auto& candidate : fast_container_names(raw)) {
                         if (candidate == name) { named_ok = true; break; }
                     }
                 }
                 if (named_ok) {
-                    float w = fast_width_px(*raw);
+                    float w = fast_width_px(raw);
                     float res = (w >= 0 ? w : -1.0f);
                     if (named) (*named)[name] = res;
                     else m_container_inline_cache[key] = res;
@@ -7228,8 +7265,8 @@ bool StyleResolver::has_named_container_ancestor(const std::shared_ptr<Element>&
     auto parent = element->parent();
     while (parent) {
         if (parent->is_element()) {
-            auto* raw = static_cast<Element*>(parent.get());
-            for (const auto& candidate : fast_container_names(*raw)) {
+            auto raw = std::dynamic_pointer_cast<Element>(parent);
+            for (const auto& candidate : fast_container_names(raw)) {
                 if (candidate == name) return true;
             }
         }

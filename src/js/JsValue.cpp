@@ -2549,6 +2549,15 @@ std::string JsValue::set_failure_message(const JsValue& named, const std::string
 // Returns false when the write was refused — nothing was stored, and a
 // strict-mode assignment must throw a TypeError, as [[Set]]'s false requires.
 bool JsValue::set_property(const std::string& name, JsValue val) {
+    // What a colour attribute takes: Canvas 2D §4.12.5.1 gives `fillStyle` and
+    // `strokeStyle` a CSS colour, and the assignment is ignored when the string
+    // it is given is not one. `Color::parse` cannot fail — it answers black for
+    // anything — so validity is asked of the CSS parser, and the assignment
+    // returns before the colour, the paint or the object's own mirror changes.
+    const auto colour_parses = [](const std::string& text) {
+        CssColor parsed;
+        return CssColor::parse(text, parsed);
+    };
     if (canvas_context()) {
         if (name == "fillStyle") {
             // A style is exactly one of the three: a colour, a gradient or a
@@ -2563,10 +2572,12 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 canvas_context()->fill_gradient = nullptr;
                 canvas_context()->fill_paint = val;
             } else {
+                const std::string text = val.to_string();
+                if (!colour_parses(text)) return true;
                 canvas_context()->fill_gradient = nullptr;
                 canvas_context()->fill_pattern = nullptr;
                 canvas_context()->fill_paint = JsValue();
-                canvas_context()->fill_style = Color::parse(val.to_string());
+                canvas_context()->fill_style = Color::parse(text);
             }
         } else if (name == "strokeStyle") {
             if (val.canvas_gradient_value()) {
@@ -2578,15 +2589,23 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 canvas_context()->stroke_gradient = nullptr;
                 canvas_context()->stroke_paint = val;
             } else {
+                const std::string text = val.to_string();
+                if (!colour_parses(text)) return true;
                 canvas_context()->stroke_pattern = nullptr;
                 canvas_context()->stroke_gradient = nullptr;
                 canvas_context()->stroke_paint = JsValue();
-                canvas_context()->stroke_style = Color::parse(val.to_string());
+                canvas_context()->stroke_style = Color::parse(text);
             }
         } else if (name == "lineWidth") {
-            canvas_context()->line_width = static_cast<float>(val.to_number());
+            // §4.12.5.1.11: zero, negative, NaN and infinite widths are
+            // ignored, and the attribute keeps the width it had.
+            const double width = val.to_number();
+            if (!std::isfinite(width) || width <= 0) return true;
+            canvas_context()->line_width = static_cast<float>(width);
         } else if (name == "globalCompositeOperation") {
-            canvas_context()->set_global_composite_operation(val.to_string());
+            const std::string operation = val.to_string();
+            if (!CanvasRenderingContext2D::is_composite_operation_name(operation)) return true;
+            canvas_context()->set_global_composite_operation(operation);
         }
     }
 

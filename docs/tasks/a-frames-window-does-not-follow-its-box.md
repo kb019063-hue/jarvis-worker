@@ -33,8 +33,17 @@ Two more things in a frame, on the same page:
   false).
 - A style element's `media` in a frame is asked of the page's window, not the
   frame's: in a frame of 300 by 150, `media="(width: 300px)"` does not reach
-  and `media="(width: 800px)"` does. #924 (Aplomado, open) makes that door ask
-  the frame's size; when it lands, this line goes.
+  and `media="(width: 800px)"` does.
+
+**Done in Phase 1197** ([phase](../phases/1197-a-frames-window-follows-its-box.md),
+[finding](../findings/1197-a-frames-window-follows-its-box.md)): a frame's
+window and styles now follow its laid-out CSS content box (reporting `0x0` when
+unrendered or detached, and updating on parent or frame resize), `device-*`
+media features ask the top-level screen viewport, and `<style media>`,
+`<link media>`, `adoptedStyleSheets`, shadow `:host`, `@media`, and
+`matchMedia` all evaluate against the owning frame document and root screen.
+Verified by `tests/suites/1197-a-frames-window-follows-its-box.cpp` against
+Chromium 158.0.0; nothing of this row remains open.
 
 ## What a mend wants
 

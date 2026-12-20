@@ -715,3 +715,69 @@ mismatch, wrong image dimensions, malformed engine samples and wrong browser
 metadata. The comparator checks the source font hash, browser version and
 companion span's custom face; companion-span font reporting does not directly
 prove canvas font resolution. Strict full-RGBA H3 equality remains unmet.
+
+## Translucent glyph rounding hypotheses
+
+The 50% control above was expanded on baseline
+`d00f97393aa96edba516a112ad22106aca0b0203`. The same 15 embedded-font glyphs,
+13px integer baseline and x, are rendered in individual 48×48 canvas tiles
+by HeadlessChrome 131.0.6778.0 over opaque `#efefef` (black text) and opaque
+`#315fa2` (`#d42953` text), with CSS alpha 1, .25, .5 and .75. FreeType
+2.13.2 provides the unhinted mask; its opaque controls match all 30 glyph tiles
+exactly. The same font bytes and CDP companion-span check as the previous
+section are used. Two fresh captures were byte-identical.
+
+The compositor predictions are **hypotheses**, not renderer changes:
+
+* **engine** is the existing two-round opaque-destination formula from #1215,
+  with the source alpha converted to an 8-bit byte (255, 64, 128, 191);
+* **single-byte** computes source-over directly from that 8-bit alpha and
+  coverage and rounds once per output channel;
+* **single-CSS** computes the direct expression with the exact CSS fraction
+  (1, 1/4, 1/2, 3/4), rounding once per output channel.
+
+All numbers below sum **different RGBA pixels** over 15 isolated glyphs, not
+H3 page pixels. Parentheses show `(mended, LOST)` versus the engine formula:
+a pixel is mended only if every channel now matches Chromium, and LOST if
+every channel matched before but no longer does. The whole tile, including
+background, is compared with zero tolerance. All differences observed here
+were one level in at least one channel.
+
+| Text / background | CSS alpha | engine differs | single-byte differs (mended, LOST) | single-CSS differs (mended, LOST) |
+|---|---:|---:|---:|---:|
+| black / `#efefef` | 1 | 0 | 0 (0, 0) | 0 (0, 0) |
+| black / `#efefef` | .25 | 148 | 0 (148, 0) | 85 (83, 20) |
+| black / `#efefef` | .5 | 173 | 0 (173, 0) | 170 (62, 59) |
+| black / `#efefef` | .75 | 97 | 0 (97, 0) | 59 (60, 22) |
+| `#d42953` / `#315fa2` | 1 | 0 | 0 (0, 0) | 0 (0, 0) |
+| `#d42953` / `#315fa2` | .25 | 147 | 131 (65, 49) | 113 (73, 39) |
+| `#d42953` / `#315fa2` | .5 | 283 | 313 (48, 78) | 195 (88, 0) |
+| `#d42953` / `#315fa2` | .75 | 180 | 136 (74, 30) | 119 (72, 11) |
+
+The single-byte hypothesis exactly fits this black-on-grey sample, but loses
+existing exact matches for every translucent colored pair. Neither hypothesis
+matches the colored controls, and single-CSS loses pixels in four of six
+translucent rows. A lower total is not equality and does not justify shipping
+an arithmetic change. These results do not establish Chromium's internal
+algorithm, other fonts, nonopaque destinations, CSS or group opacity, clipping,
+fractional positions or the full dialog. In particular the H3 opaque-text
+controls do not establish that translucent blending explains its mismatch.
+No production source or frozen reference is changed.
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+F=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+python3 -m pip install --target build/python-deps freetype-py Pillow
+# Install pinned Chromium 131 using the earlier matrix recipe.
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/glyph_alpha_reference.cjs" "$F" build/glyph-alpha.png > build/glyph-alpha-browser.json
+PYTHONPATH=build/python-deps python3 "$H/test_glyph_alpha_compare.py"
+# Expected exit 1: at least one RGBA pixel differs.
+PYTHONPATH=build/python-deps python3 "$H/glyph_alpha_compare.py" "$F" build/glyph-alpha.png \
+  --browser build/glyph-alpha-browser.json
+```
+
+Exact/negative tests include an RGBA-byte change, wrong dimensions, an
+out-of-tile mask and explicit lost-pixel accounting; the reused browser check
+verifies the version and custom companion face, not canvas font resolution
+directly. Strict full-RGBA H3 equality remains unmet.

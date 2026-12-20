@@ -8,8 +8,10 @@ questions about the objects those hand out: `classList` (a `DOMTokenList`),
 the live `childNodes` `NodeList` and the static one `querySelectorAll` returns.
 
 Every question owns a host of its own, so nothing one question does is visible to
-another — the rule the declaration lanes run on, one family of objects over. And
-every question is wrapped, so a throw is an answer.
+another — the rule the declaration lanes run on, one family of objects over. The
+fixed toggleAttribute and HTMLCollection iteration follow-ups use fresh
+detached elements after the seeded questions. Every question is wrapped, so a
+throw is an answer.
 """
 
 from __future__ import annotations
@@ -202,13 +204,148 @@ ERRORS: list[tuple[str, str]] = [
 ]
 
 
+# These fixed follow-ups run after the original seeded programme, on fresh,
+# detached elements. They neither change the RNG stream nor any host queried by
+# the original lane. Holding an attributes/dataset/classList object *before* a
+# toggle asks whether that object observes the change, not just a fresh getter.
+TOGGLE_READS: list[tuple[str, str]] = [
+    ("toggle-cycle", "var a = e.toggleAttribute('data-flag');"
+                     " var value = e.getAttribute('data-flag');"
+                     " var b = e.toggleAttribute('data-flag');"
+                     " return [a, JSON.stringify(value), b,"
+                     " String(e.getAttribute('data-flag'))].join('|');"),
+    ("toggle-preserve-value", "e.setAttribute('data-flag', 'kept');"
+                              " var a = e.toggleAttribute('data-flag', true);"
+                              " return a + '|' + e.getAttribute('data-flag');"),
+    ("toggle-force-absent", "var a = e.toggleAttribute('data-flag', false);"
+                            " return a + '|' + e.hasAttribute('data-flag') + '|'"
+                            " + e.attributes.length;"),
+    ("toggle-force-conversion", "var forces = [undefined, null, false, 0, '', NaN,"
+                                " true, 1, 'x', {}, []]; var out = [];"
+                                " for (var i = 0; i < forces.length; i++) {"
+                                " e.removeAttribute('data-flag');"
+                                " var a = e.toggleAttribute('data-flag', forces[i]);"
+                                " e.setAttribute('data-flag', 'kept');"
+                                " var b = e.toggleAttribute('data-flag', forces[i]);"
+                                " out.push(a + ':' + b + ':'"
+                                " + e.getAttribute('data-flag')); }"
+                                " return out.join('|');"),
+    ("toggle-html-case", "var a = e.toggleAttribute('DATA-X');"
+                         " var name = e.attributes[0].name;"
+                         " var b = e.toggleAttribute('data-x');"
+                         " return [a, name, b, e.attributes.length].join('|');"),
+    ("toggle-foreign-case", "e = document.createElementNS('http://www.w3.org/2000/svg', 'g');"
+                            " var a = e.toggleAttribute('DATA-X');"
+                            " var b = e.toggleAttribute('data-x');"
+                            " return [a, b, e.attributes.length, e.attributes[0].name,"
+                            " e.attributes[1].name].join('|');"),
+    ("toggle-name-conversion", "var calls = 0; var name = {toString: function () {"
+                               " calls++; return 'DATA-X'; }};"
+                               " var a = e.toggleAttribute(name);"
+                               " return [a, calls, e.attributes[0].name].join('|');"),
+    ("toggle-map-live", "var map = e.attributes;"
+                        " e.toggleAttribute('data-x'); var attr = map.getNamedItem('data-x');"
+                        " attr.value = 'kept'; e.toggleAttribute('data-x', true);"
+                        " var same = map.getNamedItem('data-x') === attr;"
+                        " var value = attr.value; e.toggleAttribute('data-x', false);"
+                        " return [same, value, map.length,"
+                        " String(attr.ownerElement), String(map.getNamedItem('data-x'))].join('|');"),
+    ("toggle-dataset-live", "var data = e.dataset; e.toggleAttribute('data-foo-bar');"
+                            " var added = JSON.stringify(data.fooBar);"
+                            " e.toggleAttribute('data-foo-bar');"
+                            " return added + '|' + String(data.fooBar) + '|'"
+                            " + Object.keys(data).length;"),
+    ("toggle-tokens-live", "e.setAttribute('class', 'a b'); var list = e.classList;"
+                           " e.toggleAttribute('class', true); var kept = list.value;"
+                           " e.toggleAttribute('class'); var removed = list.length;"
+                           " e.toggleAttribute('class');"
+                           " return [kept, removed, list.length,"
+                           " JSON.stringify(e.getAttribute('class'))].join('|');"),
+]
+
+TOGGLE_ERRORS: list[tuple[str, str]] = [
+    ("toggle-missing-name", "e.toggleAttribute(); return 'ok';"),
+    ("toggle-empty-name", "e.toggleAttribute(''); return 'ok';"),
+    ("toggle-space-name", "e.toggleAttribute('bad name'); return 'ok';"),
+    # Validation precedes even the no-op false/absent branch.
+    ("toggle-invalid-name-false", "e.toggleAttribute('bad/name', false); return 'ok';"),
+]
+
+
+# Every iteration question owns a detached tree, created after the old seeded
+# and toggle programmes. Text/comment children and named/expando properties
+# must never become values yielded by the HTMLCollection's indexed iterator.
+ITERATION_SETUP = (
+    "var e = document.createElement('div');"
+    " function add(id, before) { var n = document.createElement('i');"
+    " n.id = id; n.className = 'member'; e.insertBefore(n, before || null); return n; }"
+    " e.appendChild(document.createTextNode('gap')); add('a');"
+    " e.appendChild(document.createComment('gap')); add('b'); add('c');"
+    " var list = e.children;"
+    " function ids(it) { return Array.from(it).map(function (n) { return n.id; }).join(','); }"
+)
+
+ITERATION_READS: list[tuple[str, str]] = [
+    ("hc-protocol", "var p = Object.getPrototypeOf(list);"
+                     " var d = Object.getOwnPropertyDescriptor(p, Symbol.iterator);"
+                     " return [list[Symbol.iterator] === Array.prototype.values,"
+                     " list.hasOwnProperty(Symbol.iterator), d.enumerable, d.writable,"
+                     " d.configurable, typeof list.values, typeof list.keys,"
+                     " typeof list.entries, typeof list.forEach].join('|');"),
+    ("hc-indexed-order", "list.extra = 'not an element';"
+                          " return [list.a === list[0], list.namedItem('b') === list[1],"
+                          " list.length, ids(list)].join('|');"),
+    ("hc-for-of", "var out = []; for (var n of list) out.push(n.id); return out.join(',');"),
+    ("hc-iterator-shape", "var it = list[Symbol.iterator](); var r = it.next();"
+                           " return [it[Symbol.iterator]() === it, r.done, r.value.id,"
+                           " Object.getPrototypeOf(r) === Object.prototype,"
+                           " r.hasOwnProperty('done'), r.hasOwnProperty('value')].join('|');"),
+    ("hc-append-before-next", "var growing = list[Symbol.iterator](); add('d'); return ids(growing);"),
+    ("hc-append-during", "var it = list[Symbol.iterator](); var first = it.next().value.id;"
+                          " add('d'); return first + '|' + ids(it);"),
+    ("hc-remove-consumed", "var it = list[Symbol.iterator](); var n = it.next().value;"
+                            " e.removeChild(n); return n.id + '|' + ids(it);"),
+    ("hc-remove-unvisited", "var it = list[Symbol.iterator](); var first = it.next().value.id;"
+                             " e.removeChild(list[1]); return first + '|' + ids(it);"),
+    ("hc-insert-before-cursor", "var it = list[Symbol.iterator](); var first = it.next().value.id;"
+                                " add('z', list[0]); return first + '|' + ids(it);"),
+    ("hc-replace-unvisited", "var it = list[Symbol.iterator](); var first = it.next().value.id;"
+                              " var replacement = document.createElement('b'); replacement.id = 'z';"
+                              " e.replaceChild(replacement, list[1]); return first + '|' + ids(it);"),
+    ("hc-clear-refill", "var it = list[Symbol.iterator](); var first = it.next().value.id;"
+                         " e.textContent = ''; add('x'); add('y');"
+                         " return first + '|' + ids(it);"),
+    ("hc-exhaustion", "var it = list[Symbol.iterator](); var before = ids(it);"
+                       " add('d'); var r = it.next();"
+                       " return [before, list.length, r.done, String(r.value),"
+                       " ids(it)].join('|');"),
+    ("hc-independent-cursors", "var x = list[Symbol.iterator](), y = list[Symbol.iterator]();"
+                                " var out = [x.next().value.id, y.next().value.id, x.next().value.id];"
+                                " e.removeChild(list[0]); out.push(y.next().value.id);"
+                                " out.push(String(x.next().done)); return out.join('|');"),
+    ("hc-class-membership", "list = e.getElementsByClassName('member');"
+                             " var it = list[Symbol.iterator](); var first = it.next().value.id;"
+                             " e.children[1].className = ''; add('d');"
+                             " return first + '|' + ids(it);"),
+    ("hc-tag-membership", "list = e.getElementsByTagName('i');"
+                           " var it = list[Symbol.iterator](); var first = it.next().value.id;"
+                           " var other = document.createElement('b'); other.id = 'ignored';"
+                           " e.appendChild(other); add('d'); return first + '|' + ids(it);"),
+    ("hc-for-of-resume", "var it = list[Symbol.iterator](); var first;"
+                          " for (var n of it) { first = n.id; break; }"
+                          " return first + '|' + ids(it);"),
+    ("hc-array-from-live", "return Array.from(list, function (n, index) {"
+                            " if (index === 0) add('d'); return index + ':' + n.id; }).join('|');"),
+]
+
+
 def vocabulary() -> list[dict]:
     entries: list[dict] = []
-    for name, _ in READS:
+    for name, _ in READS + TOGGLE_READS + ITERATION_READS:
         entries.append({"group": "read", "kind": "read", "text": name})
     for name, _ in MUTATIONS:
         entries.append({"group": "mutation", "kind": "mutation", "text": name})
-    for name, _ in ERRORS:
+    for name, _ in ERRORS + TOGGLE_ERRORS:
         entries.append({"group": "error", "kind": "error", "text": name})
     return entries
 
@@ -235,6 +372,19 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
         asks.append(["col", f"err:{name}"])
         decl[f"col:err:{name}"] = name
 
+    for kind, questions in (("read", TOGGLE_READS), ("err", TOGGLE_ERRORS)):
+        for name, body in questions:
+            lines.append(f"OUT('col:{kind}:{name} | hits=' + safe(function () {{ "
+                         f"var e = document.createElement('div'); {body} }}));")
+            asks.append(["col", f"{kind}:{name}"])
+            decl[f"col:{kind}:{name}"] = name
+
+    for name, body in ITERATION_READS:
+        lines.append(f"OUT('col:read:{name} | hits=' + safe(function () {{ "
+                     f"{ITERATION_SETUP} {body} }}));")
+        asks.append(["col", f"read:{name}"])
+        decl[f"col:read:{name}"] = name
+
     for element, suffix, _ in CANARY:
         asks.append([element, suffix])
         decl[f"{element}:{suffix}"] = "the canary"
@@ -252,7 +402,8 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
     if html.count(old) == 1:
         perturb = {"field": "html", "old": old, "new": new,
                    "asks": [[element, key] for element, key in asks
-                            if element == "col" and key.startswith("read:")]}
+                            if element == "col" and key.startswith("read:")
+                            and not key.startswith(("read:toggle-", "read:hc-"))]}
 
     return {"name": f"case-{index:04d}", "html": html, "code": "\n".join(lines) + "\n",
             "asks": asks, "decl": decl, "perturb": perturb}

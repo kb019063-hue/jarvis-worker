@@ -891,6 +891,7 @@ bool BrowserShell::hover_at(float x, float y) {
         return true;
     });
     if (changed) {
+        if (m_document) m_document->bump_dom_version();
         Node::bump_tree_version();
         rebuild_layout();
         m_dirty = true;

@@ -684,6 +684,8 @@ was when the last watch ended.
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
+| **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
+| | | | |
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |

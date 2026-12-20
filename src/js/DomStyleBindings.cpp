@@ -15808,7 +15808,11 @@ void setup_style_rule(Iface& I) {
         });
     I.getter("style", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSStyleRule");
-        return make_rule_style(realm, std::make_shared<RuleState>(state));
+        // CSSOM's [SameObject]: keep the held collection, not merely a new
+        // declaration object over the same rule on each read (Phase 1256).
+        return cached(JsValue::current_this(), "ruleStyle", [&]() {
+            return make_rule_style(realm, std::make_shared<RuleState>(state));
+        });
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSStyleRule");

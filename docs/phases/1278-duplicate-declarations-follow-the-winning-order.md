@@ -90,7 +90,11 @@ All also report zero unanswered/refusals. Plain-build checks pass: HTML
 1,188/1,188, XML 1,718/1,718 and WPT 9,570/9,824 (only the 254 listed failures).
 `make diff-trees` passes four 1,500-page runs; `make diff-xml` with lxml passes
 4,000 documents with zero differences and 3,000 round trips with zero losses.
-Sanitizer/deep/fuzz runs are left to the landing lot's CI, not claimed locally.
+The isolated `make -j2 asan-suite
+SUITE=tests/suites/1278-a-parsed-duplicate-occupies-its-winning-position.cpp`
+attempt did not reach the test: `cc1plus` was killed compiling
+`build-asan/js/DomStyleBindings.o` (make status 2). This is not a sanitizer
+pass; full sanitizer/deep/fuzz validation remains the landing lot's CI.
 No README suite count, floor or ledger entry changes.
 
 ## Cost

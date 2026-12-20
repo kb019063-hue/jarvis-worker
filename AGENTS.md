@@ -756,8 +756,6 @@ was when the last watch ended.
 | | | | |
 | **Legacy Date time fields are bounded since Phase 584** ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
 | | | | |
-| ~~**A legacy `GMT` offset of more than four digits is a date where the browser answers `NaN`: `GMT+999999`, `GMT+12345`, `UTC+01000` and `GMT+01:00:00` all parse**~~ **Done in Phase 1232** ([phase](docs/phases/1232-legacy-gmt-offset-grammar.md), [finding](docs/findings/1232-legacy-gmt-offset-grammar.md)) ([task](docs/tasks/1225-a-legacy-gmt-offset-takes-more-digits-than-the-browser.md)) | | | |
-| | | | |
 | **Date month normalization avoids an unsafe cast since Phase 594** ([task](docs/tasks/date-month-normalization-avoids-an-unsafe-cast-since-phase.md)) | | | |
 | | | | |
 | **A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615** ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |

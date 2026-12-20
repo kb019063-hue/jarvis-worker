@@ -228,7 +228,7 @@ public:
         return m_rare ? m_rare->layout_padding : EdgeSizes();
     }
     /// Whether the layout gave this element's box a `overflow` other than
-    /// `visible` (Phase 1401), which `scrollWidth`/`scrollHeight` read.
+    /// `visible` (Phase 1295), which `scrollWidth`/`scrollHeight` read.
     bool layout_clips() const { return m_rare && m_rare->layout_clips; }
     void set_layout_clips(bool clips) {
         if (clips) {
@@ -580,7 +580,7 @@ public:
         /// descendant that scrolls itself — what overflows it is reachable by
         /// scrolling it — and that is the box's computed style's fact, not the
         /// element's. Recorded by the layout pass so the two getters can
-        /// measure at query time, when every box is final (Phase 1401).
+        /// measure at query time, when every box is final (Phase 1295).
         bool layout_clips{false};
         /// Weak reference to nested browsing context Document for `<iframe>` layout/paint.
         std::weak_ptr<Document> content_document;

@@ -1,7 +1,7 @@
-# Phase 1401: A box answers the area it would scroll
+# Phase 1295: A box answers the area it would scroll
 
 Roadmap Wave 3 row 19 (*`overflow: auto` actually scrolls*), the measuring half
-of it, [finding 1401](../findings/1401-scrollwidth-answered-the-padding-box.md).
+of it, [finding 1295](../findings/1295-scrollwidth-answered-the-padding-box.md).
 
 ## What was wrong
 
@@ -68,7 +68,7 @@ ignores margins.
 Measured at query time rather than stored, because the extent is a walk of the
 descendants' final boxes: a block box's `dimensions` in the box tree carry its
 containing block's width, while the element's rectangle is the used geometry
-that agrees with the browser (finding 1401).
+that agrees with the browser (finding 1295).
 
 ## Scoreboards
 

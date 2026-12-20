@@ -1,7 +1,7 @@
-# Finding 1401 — `scrollWidth` answered the padding box
+# Finding 1295 — `scrollWidth` answered the padding box
 
-- **Phase:** [1401 — a box answers the area it would scroll](../phases/1401-a-box-answers-the-area-it-would-scroll.md)
-- **Suite:** `tests/suites/1401-a-box-answers-the-area-it-would-scroll.cpp`
+- **Phase:** [1295 — a box answers the area it would scroll](../phases/1295-a-box-answers-the-area-it-would-scroll.md)
+- **Suite:** `tests/suites/1295-a-box-answers-the-area-it-would-scroll.cpp`
 - **Roadmap:** Wave 3 row 19, *`overflow: auto` actually scrolls*
 - **Date:** 2026-12-10
 

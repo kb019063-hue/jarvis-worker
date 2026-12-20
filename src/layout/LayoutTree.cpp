@@ -1981,7 +1981,7 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             // Whether this box clips its content, which is what stops
             // `scrollWidth`/`scrollHeight` at it: what overflows a scroll
             // container is reachable by scrolling it, not by scrolling an
-            // ancestor (Phase 1401).
+            // ancestor (Phase 1295).
             el->set_layout_clips(box->style && box->style->overflow != Overflow::Visible);
             // A MouseEvent's layerX is measured from its target's layer, which
             // is this box when it is positioned or transformed (Phase 1074).

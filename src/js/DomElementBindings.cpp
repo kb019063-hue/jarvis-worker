@@ -237,7 +237,7 @@ std::shared_ptr<Element> stand_in_body(Realm& realm, const Node& near) {
 ///
 /// Measured at query time rather than stored, because the extent is a walk of
 /// the element's descendants' final boxes, which is what the query has in hand
-/// once the layout has run (Phase 1401).
+/// once the layout has run (Phase 1295).
 static Rect content_overflow(const Element& element) {
     const Rect pad = element.padding_box();
     float width = 0.0f;
@@ -594,7 +594,7 @@ void setup_element(Iface& I) {
         return num(std::round(el.layout_border().left));
     });
     // CSSOM View §7.2: `scrollWidth` and `scrollHeight` answer the element's
-    // *scrolling area*, which is its scrollable overflow (Phase 1401).
+    // *scrolling area*, which is its scrollable overflow (Phase 1295).
     E.getter("scrollWidth", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
         const float pad = el.padding_box().width;

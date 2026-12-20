@@ -1,4 +1,4 @@
-// Phase 1401, finding 1401: `scrollWidth` and `scrollHeight` answered the
+// Phase 1295, finding 1295: `scrollWidth` and `scrollHeight` answered the
 // padding box, so an overflowing box reported the size it *shows* rather than
 // the size it would scroll, and no cascade of the engine could tell the two
 // apart. CSSOM View §7.2 makes both the box's *scrolling area*: its scrollable

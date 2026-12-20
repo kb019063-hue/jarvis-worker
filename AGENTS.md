@@ -970,8 +970,8 @@ was when the last watch ended.
 | | | | |
 | **`aspect-ratio` is a ratio written with spaces, and this engine keeps any text for it: `aspect-ratio: red`, `-1`, `16/` and `50%` are declarations, `16/9` is never `16 / 9`, a `calc()` in it is never folded, and `CSS.supports('aspect-ratio', 'red')` says true** ([task](docs/tasks/1267-aspect-ratio-is-a-ratio-with-spaces.md)) | | | |
 | | | | |
-| **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` reads `calc(0.3333333333333333)` here and `calc(0.333333)` there, in every property whose `calc()` folds into a number** ([task](docs/tasks/a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
+| **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` reads `calc(0.3333333333333333)` here and `calc(0.333333)` there, in every property whose `calc()` folds into a number** ([task](docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
 | | | | |
-| **The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio, though the grammar is in place** ([task](docs/tasks/the-layout-never-reads-aspect-ratio.md)) | | | |
+| **The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio, though the grammar is in place** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
 | | | | |

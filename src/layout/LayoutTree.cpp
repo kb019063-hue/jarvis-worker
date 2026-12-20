@@ -1272,6 +1272,9 @@ void LayoutTree::build_boxes(
 
     if (node->is_element()) {
         auto element = std::static_pointer_cast<Element>(node);
+        // What the last layout put in this element's generated boxes is not
+        // what this one puts there; each visit forgets it (Phase 1249).
+        element->clear_generated_text();
         const std::string& tag = element->tag_name();
         if (tag == "noscript" && !element->is_foreign()) {
             auto doc = element->owner_document();
@@ -1448,10 +1451,15 @@ void LayoutTree::build_boxes(
                 if (pseudo.is_none() || pseudo.is_contents()) return nullptr;
                 std::string final_content;
                 if (!pseudo.content_raw.empty()) {
+                    // `plain` says the list held nothing but the text
+                    // components; it is kept with the text below, for the
+                    // reader of the box's used size (Phase 1249).
+                    bool plain = true;
                     if (t_counter_ctx)
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks, &plain);
                     else
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, nullptr, &plain);
+                    if (!final_content.empty()) element->set_generated_text(which == 1 ? 0 : 1, final_content, plain);
                 } else {
                     final_content = pseudo.content;
                 }

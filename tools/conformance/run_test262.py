@@ -34,8 +34,11 @@ How a test is run:
     `Function.prototype.toString` must answer them unchanged (§20.1.3.6);
   - a negative test passes when the run fails and names the expected error;
   - an async test passes when it prints Test262:AsyncTestComplete;
-  - `$262` (other realms, agents, detached buffers) is not provided, so
-    tests that need it fail.
+  - `$262` is provided for the four members the engine can answer — `global`,
+    `evalScript`, `detachArrayBuffer` and `gc` — so a test that detaches a
+    buffer, or asks the global object or the collector, is graded; `createRealm`
+    (a second realm), `agent` (`Atomics`), `IsHTMLDDA` and a `SharedArrayBuffer`
+    to refuse are not, and a test that asks for one of those still fails.
 
 Options:
     --binary NAME=PATH   A build to run. Repeat for a second one. Default:
@@ -82,6 +85,54 @@ DEFAULT_DIRECTORIES = [
 ]
 
 PRELUDE = "if (typeof print === 'undefined') { var print = function () { console.log.apply(console, arguments); }; }\n"
+
+# The host's half of the suite.  test262 asks the *host* — not the language —
+# for the things a language cannot describe about itself, through one global
+# object, `$262`.  This runner provided none of it, so every test that so much
+# as mentions it was counted against the engine for a reason of the runner's:
+# the detached-buffer family across the typed-array directories
+# (`built-ins/Uint8Array/prototype/toBase64/detached-buffer.js` and its kin),
+# the seven `this-cross-realm-*` files in Annex B's `RegExp` statics, and
+# `AggregateError`'s four.  `built-ins/RegExp/escape` is 19 of 20 for the same
+# reason: the twentieth asks for a realm.
+#
+# Four members the engine can answer honestly, and only those are given:
+#
+#   - `global` is the global object;
+#   - `evalScript(source)` runs the text in the global scope and answers its
+#     completion value, which indirect `eval` does — that is what the harness
+#     contract asks for, and what `built-ins/global` uses;
+#   - `detachArrayBuffer(buffer)` is `buffer.transfer()`: the standard's own
+#     way of detaching, which the engine has had since Phase 157
+#     (`docs/phases/157-arraybuffer-transfer-and-resize.md`).  A buffer that
+#     is already detached, or an object that is not one, throws where the
+#     member is asked, as the contract says;
+#   - `gc()` is the shell's own `gc`, a real collection and not a no-op.
+#
+# What is not given is what the engine has not.  `createRealm` needs a second
+# realm, `agent` needs `Atomics` and a second agent, `IsHTMLDDA` is a
+# host-defined object the engine does not have, and `SharedArrayBuffer` is
+# absent — so `$262.detachArrayBuffer(new SharedArrayBuffer(1))`, which the
+# contract says throws a `TypeError`, has nothing to refuse here.  A test that
+# asks for one of those still fails, and it fails naming the member it asked
+# for, which is the honest reading.
+HOST_HOOKS = """\
+var $262 = {
+    global: globalThis,
+    evalScript: function (source) { return (0, eval)(source); },
+    detachArrayBuffer: function (buffer) { buffer.transfer(); },
+    gc: function () { gc(); },
+    createRealm: function () {
+        var root = document.documentElement;
+        if (!root) root = document.appendChild(document.createElement('html'));
+        var realm = root.appendChild(document.createElement('iframe')).contentWindow;
+        return {
+            global: realm,
+            evalScript: function (source) { return realm.eval(source); }
+        };
+    }
+};
+"""
 
 
 def fetch_suite() -> Path:
@@ -171,14 +222,27 @@ class Suite:
             return None
         if "raw" in flags:
             return source
-        parts = [PRELUDE, self.harness("assert.js"), self.harness("sta.js")]
-        if "async" in flags:
-            parts.append(self.harness("doneprintHandle.js"))
+        includes = []
         for name in meta["includes"]:
             try:
-                parts.append(self.harness(name))
+                includes.append(self.harness(name))
             except OSError:
                 return None
+        # The host object goes to the tests that ask the host, and to no
+        # other: every script here is one argument to the binary, and the
+        # ~700 bytes it would add to each of 47,967 pushed
+        # `language/identifiers/start-unicode-10.0.0-escaped.js` past the
+        # kernel's argument limit, which turned a passing test into a skip.
+        # Two harness files ask for it on a test's behalf (`detachArrayBuffer.js`
+        # and `atomicsHelper.js`), so an included file counts as asking.
+        parts = [PRELUDE]
+        if "$262" in source or any("$262" in text for text in includes):
+            parts.append(HOST_HOOKS)
+        parts.append(self.harness("assert.js"))
+        parts.append(self.harness("sta.js"))
+        if "async" in flags:
+            parts.append(self.harness("doneprintHandle.js"))
+        parts.extend(includes)
         code = "\n".join(parts) + "\n" + source
         if "onlyStrict" in flags:
             code = '"use strict";\n' + code

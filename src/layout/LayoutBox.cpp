@@ -3559,6 +3559,19 @@ static void collect_items(
                 item.height = line_h;
                 item.style = effective_style;
                 item.source_box = box;
+                // Two words with nothing breakable between them are one
+                // word (CSS Text 3 §5.1: an inline box's end is not a soft
+                // wrap opportunity; finding 1240). The end of a generated
+                // run or of an inline element used to stand as a break
+                // between its last word and the text after it, so `ghxy`
+                // broke to `gh` / `xy`. The word that continues the
+                // previous one is `glue`d to it, and `break_lines` wraps
+                // the run as a whole from its first word.
+                if (!items.empty() && items.back().type == InlineItem::Type::Text &&
+                    !items.back().text.empty() && items.back().source_box &&
+                    items.back().source_box->box_type == BoxType::TextNode) {
+                    item.glue = true;
+                }
                 items.push_back(std::move(item));
             }
         }
@@ -4419,7 +4432,13 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                 const auto& item = line_items[i];
                 if (!is_unbroken_run_item(item)) continue;
                 unbroken_width[i] = item.width;
-                if (i + 1 < line_items.size() && is_unbroken_run_item(line_items[i + 1])) {
+                // Text fragments only continue one another when the newer
+                // collector marks the next word as glued. Inline edge items
+                // themselves are not break opportunities, so include their
+                // advances while carrying the run across the edge.
+                if (i + 1 < line_items.size() && is_unbroken_run_item(line_items[i + 1]) &&
+                    (line_items[i + 1].glue || is_inline_edge_item(item) ||
+                     is_inline_edge_item(line_items[i + 1]))) {
                     unbroken_width[i] += unbroken_width[i + 1];
                 }
             }
@@ -4508,11 +4527,9 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             if (allow_wrap && !item.glue && !inline_edge_before_atomic && !inline_edge_after_atomic &&
                 !current_line.fragments.empty() && wrap_before_item &&
                 (current_x + run_advance > line_capacity)) {
-                // A soft break can happen at whitespace, around an atomic
-                // inline, or at a character opportunity explicitly provided by
-                // word-break. It cannot be invented at the edge of an inline
-                // box: that edge and the unspaced text run beside it stay
-                // together, even when the run overflows its line.
+                // Break only at whitespace, around atomic inlines, or at
+                // explicit character opportunities. Inline box edges do not
+                // introduce a soft wrap point into an unspaced text run.
                 const float finished = finish_line(current_line, current_x);
                 next_line_top(finished, finished > 0.0f);
                 current_x = 0.0f;

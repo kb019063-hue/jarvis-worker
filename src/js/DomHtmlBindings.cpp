@@ -3492,10 +3492,20 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
                                 frame[i] = HtmlPaintMirrors::colour(colour);
                         }
                     }
-                } else if (i == 2 && own->second.type == JsType::Number) {
-                    double width = own->second.to_number();
-                    if (std::isfinite(width) && width > 0 && std::isfinite(context->line_width) && context->line_width > 0)
-                        frame[i] = num(context->line_width);
+                } else if (i == 2 && (own->second.type == JsType::Number ||
+                                      own->second.type == JsType::String ||
+                                      own->second.type == JsType::Boolean)) {
+                    // The legacy setter stores its original value in the
+                    // mirror, even when it converted a string or boolean to
+                    // the native width. Only use it when both conversions
+                    // agree: the legacy parser accepts e.g. "3px", which
+                    // Web IDL's number conversion rejects. No object is
+                    // converted here, so save() cannot call valueOf again.
+                    const double width = js_to_number(own->second);
+                    const float native = context->line_width;
+                    if (std::isfinite(width) && width > 0 && std::isfinite(native) &&
+                        native > 0 && static_cast<float>(width) == native)
+                        frame[i] = num(native);
                 } else if (i == 3 && own->second.type == JsType::String) {
                     static const std::array<const char*, 26> operations = {
                         "source-over", "source-in", "source-out", "source-atop",

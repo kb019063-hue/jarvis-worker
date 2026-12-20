@@ -782,7 +782,7 @@ out-of-tile mask and explicit lost-pixel accounting; the reused browser check
 verifies the version and custom companion face, not canvas font resolution
 directly. Strict full-RGBA H3 equality remains unmet.
 
-## Standalone select baseline controls (work in progress)
+## Standalone select baseline controls
 
 A **separate**, static page reduces the H3 paragraph to the same label and
 blank-option select, beside an otherwise identical paragraph with a zero-size

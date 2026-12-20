@@ -35,7 +35,7 @@ TEST(a_line_box_with_a_tall_atomic_inline_is_chromiums) {
     out.push(ids[i] + ':' + (Math.round(r.height * 1000) / 1000) + '@' +
              (Math.round(r.y * 1000) / 1000));
   }
-  return out.join('\\n');
+  return out.join('\n');
 })())JS";
 
     TestPage page(TestPage::WithUrl{});
@@ -52,6 +52,7 @@ TEST(a_line_box_with_a_tall_atomic_inline_is_chromiums) {
     };
 
     // Chromium's answers: `height@y`, measured on this page.
+    if (row_of("n20") != "25@0") std::fprintf(stderr, "      got: %s\n", got.c_str());
     assert(row_of("n20") == "25@0");      // 20 + 5: the strut's descent below
     assert(row_of("n21") == "25@25");     // 20 + 5 again at a 21px line-height
     assert(row_of("n19") == "24@50");     // 20 + 4 at 19px

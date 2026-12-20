@@ -40,15 +40,18 @@ failure too.
 | the host | Chromium 158 | before | now |
 | :--- | :--- | :--- | :--- |
 | `16px/20px`, `x<span style="display:inline-block;height:20px">` | `25@0` | **`24.4609@0`** | `25@0` |
-| the same at `line-height: 21px` | `25@25` | **`24.9609@25`** | `25@25` |
-| the same at `line-height: 19px` | `24@50` | **`23.9609@50`** | `24@50` |
-| the same at `line-height: normal` (19px) | `24@74` | **`23.9609@74`** | `24@74` |
-| `10px/12px`, `x<span style="display:inline-block;height:10px">` | `13@98` | **`12.5381@98`** | `13@98` |
-| an inline-block with text of its own | `20@111` | `20@111` | `20@111` |
-| `overflow: hidden` on an inline-block with text | `25@131` | **`24.4609@131`** | `25@131` |
+| the same at `line-height: 21px` | `25@25` | **`24.9609@24.4609`** | `25@25` |
+| the same at `line-height: 19px` | `24@50` | **`23.9609@49.4219`** | `24@50` |
+| the same at `line-height: normal` (19px) | `24@74` | **`23.9609@73.3828`** | `24@74` |
+| `10px/12px`, `x<span style="display:inline-block;height:10px">` | `13@98` | **`12.5381@97.3438`** | `13@98` |
+| an inline-block with text of its own | `20@111` | `20@109.8818` | `20@111` |
+| `overflow: hidden` on an inline-block with text | `25@131` | **`24.4609@129.8818`** | `25@131` |
 
 `line-height: normal` is 19px for this face (phase 1198), so it is the 19px row
-again; the browser agrees on both. The suite asserts all fourteen numbers.
+again; the browser agrees on both. The `y` the row starts at is in the same
+table because a line that is half a pixel too tall moves every box after it:
+before, the last host started at `129.88` where the browser starts it at `131`.
+The suite asserts all fourteen numbers.
 
 The four line-heights are what chose the fix: at `21px` the browser's line is
 still 25 (so the descent is `line-height` less a whole-pixel baseline), which a
@@ -66,8 +69,11 @@ layout and paint must not disagree about where the baseline is.
 - `make reftests`: 101 pairs painted apart, every one of them on the ledger;
   exit 0. `make render-conformance`: 82/83 and 41/41 pages match, 45,016
   canvas checks agree.
-- `make -j2 asan-suite SUITE=tests/suites/1263-…`: the suite alone in the
-  sanitizer build.
+- `make reference-diff`: 36 pages, 321 boxes graded, **0 boxes disagree with
+  Chromium 158.0.8127.0** — the oracle the page above was measured with,
+  asked of the corpus nobody here wrote the expectations for.
+- `make -j2 asan-suite SUITE=tests/suites/1263-…`: 1 suite, passed, each
+  alone.
 - One suite of an earlier phase asked the baseline with its own copy of the
   arithmetic (`tests/suites/217-text-decoration-lines.cpp`); it asks
   `css_baseline_offset` now, which is the number the paint uses.

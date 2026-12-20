@@ -2,7 +2,16 @@
 
 **`AggregateError` exists since Phase 285** ([`docs/phases/285-an-error-that-collects.md`](docs/phases/285-an-error-that-collects.md), finding 290): it was the one error type of §20.5.7's eight that the library did not install, so `typeof AggregateError` was `undefined` and test262's `built-ins/AggregateError` was 0 of 25. `Promise.any` had been pretending: on total rejection it made a plain `Error`, hid `name: "AggregateError"` on it and hung `errors` off it, so the value was neither an `AggregateError` nor an instance of one, and its `errors` was a slot per input — `[undefined]` for an empty list, a hole for every input that never rejected. The constructor is now installed beside the other seven (its prototype made on first use, rooted, because the realm's own constructor belongs to another file), message defined only when one was given, and `Promise.any` counts what rejected so an `undefined` reason is kept apart from one that has not settled.
 
-**Still open:** the four tests left need `Proxy`, `$262`, or a deletable global (next row)
+**Still open:** with the test262 `$262` object that Phase 1254 gives the runner
+([finding](../findings/1254-the-detached-buffer-tests-were-counted-against-the-engine.md)),
+16 of the 19 tests in `built-ins/AggregateError` pass and three fail: two —
+`newtarget-proto-custom.js` and `newtarget-proto-fallback.js` — for `Proxy`, which the
+engine has not, and **`proto-from-ctor-realm.js`, which is the engine's**: with
+`newTarget` a function of another realm whose `prototype` is `null`, a primitive or a
+Symbol, `Reflect.construct(AggregateError, [[]], newTarget)` must take that realm's
+`%AggregateError.prototype%` and takes this realm's. (`undefined` is taken from the
+right realm, so the first of the five assertions passes.) The deletable global is still
+wanted by the tests of the next row, and is not one of these three.
 
 ## Files
 

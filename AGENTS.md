@@ -874,7 +874,7 @@ was when the last watch ended.
 | | | | |
 | **A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height** ([task](docs/tasks/990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md)) | | | |
 | | | | |
-| **A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it** ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
+| ~~**A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it**~~ **Done in Phase 1226** ([phase](docs/phases/1226-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md), [finding](docs/findings/1226-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
 | | | | |
 | **`font: inherit` on a `button` is not applied by the layout: the user-agent font stays** ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
 | | | | |

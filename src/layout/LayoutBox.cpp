@@ -1197,6 +1197,19 @@ bool quirks_box_drops_its_margin(const LayoutBox* child) {
 }
 }  // namespace
 
+namespace {
+// Whether a flex or grid item lays out at the size its container's
+// algorithm gives it, rather than at the shrink-to-fit of CSS 2.1 §10.3.9:
+// a grid item whose inline axis resolves to stretch (CSS Grid 1 §6.6 sets
+// the box to its area), and a row flex item, whose main size the flex
+// algorithm assigns — `layout_flex` places the item's children again at
+// that size after it does. A grid item that is not stretched, and a column
+// flex item that is not stretched on the cross axis, are sized to
+// fit-content (CSS Grid 1 §6.6, CSS Flexbox 1 §9.4): the shrink answers
+// against the area, which is what Chromium 158 gives them.
+static bool item_lays_out_at_its_area(const LayoutBox& box);
+}  // namespace
+
 void LayoutBox::layout_block(float containing_width) {
     const ComputedStyle& s = *style;
     const bool parent_is_flex_or_grid = [&]() {
@@ -1303,11 +1316,27 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.width = std::max(0.0f, containing_width - total_horizontal_spacing);
     }
 
+    // A flex or grid item is blockified (CSS Display 3 §2.7), so an in-flow
+    // item whose raw `display` still says `inline-block` is a block-level box:
+    // where the container's algorithm gives it the width it lays out at, it
+    // fills that width instead of running §10.3.9's shrink-to-fit, and its
+    // children are placed in it — otherwise a grid's stretched inline-block
+    // item holding a `width: 40%` block answered 40% of the item's
+    // shrink-to-fit width where Chromium 158 answers 40% of the area (task
+    // row 118). Where the algorithm does not (a grid item that is not
+    // stretched, a column flex item that is not), the shrink answers
+    // fit-content against the area, as Chromium gives those. Out-of-flow and
+    // floated boxes are no items and keep their shrink-to-fit (CSS 2.1
+    // §10.3.7 and §10.3.5); `width: fit-content` keeps its formula.
+    const bool is_flex_or_grid_item =
+        parent_is_flex_or_grid && !s.is_out_of_flow() && !s.is_floated() &&
+        item_lays_out_at_its_area(*this);
     // `width: fit-content` (and shrink-to-fit for `inline-block` with `width: auto`,
     // CSS 2.1 §10.3.9) is min(max-content, max(min-content, available)). Measure
     // before placing the children, because this is the width they are placed in.
     // The min/max-width constraints below still win over the keyword.
-    if (s.width_fit_content || (s.is_inline_block() && s.width < 0.0f && !ignore_own_width)) {
+    if (s.width_fit_content ||
+        (s.is_inline_block() && s.width < 0.0f && !ignore_own_width && !is_flex_or_grid_item)) {
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
         const float max_content = std::max(
@@ -1448,7 +1477,14 @@ void LayoutBox::layout_block(float containing_width) {
     };
 
     for (auto& child : children) {
-        const ComputedStyle& cs = *child->style;
+        // Keep the style object of this iteration alive: `child->layout`
+        // below may re-resolve the box's percentages and, when the resolved
+        // values differ, `resolve_percentages` builds a new style and drops
+        // this one — a reference taken here would read freed memory at the
+        // clearance read below (the asan suite's heap-use-after-free on a
+        // flex item re-laid at a new width).
+        const std::shared_ptr<const ComputedStyle> cs_keep_alive = child->style;
+        const ComputedStyle& cs = *cs_keep_alive;
         if (!cs.is_floated()) relayout_inline_run();
         if (cs.is_out_of_flow()) {
             // CSS 2.1 §10.6.4: before handing this box to the out-of-flow pass,
@@ -1849,6 +1885,26 @@ AlignItems resolve_item_align(AlignSelf self, AlignItems container_default) {
     }
 }
 
+static bool item_lays_out_at_its_area(const LayoutBox& box) {
+    auto p = box.parent.lock();
+    if (!p || !box.style || !p->style) return false;
+    if (p->box_type == BoxType::GridNode) {
+        return resolve_item_align(box.style->justify_self, p->style->justify_items) ==
+               AlignItems::Stretch;
+    }
+    if (p->box_type == BoxType::FlexNode) {
+        const FlexDirection direction = p->style->flex_direction;
+        if (direction == FlexDirection::Row || direction == FlexDirection::RowReverse) {
+            // The main size: the flex algorithm assigns it, and `layout_flex`
+            // places the item's children again at that size.
+            return true;
+        }
+        return resolve_item_align(box.style->align_self, p->style->align_items) ==
+               AlignItems::Stretch;
+    }
+    return false;
+}
+
 struct AxisDistribution {
     float start{0.0f};
     float gap{0.0f};
@@ -2031,32 +2087,20 @@ void LayoutBox::layout_flex(float containing_width) {
     }
 
     if (is_row) {
-        // One layout() pass over every in-flow item first, so margins, borders,
-        // padding and heights are resolved (dimensions come out of layout()).
-        // The initial available width is the old heuristic; the spec's sizing
-        // below replaces what it measured.
-        for (auto& child : in_flow) {
-            const ComputedStyle& cs = *child->style;
-            float child_avail_w = (cs.width >= 0.0f)
-                                      ? cs.width
-                                      : (cs.is_inline_block() ? dimensions.content.width
-                                                              : (dimensions.content.width / in_flow.size()));
-            // CSS Flexbox 1 §4.2: a flex item's own percentage margins,
-            // paddings, and widths resolve against the flex container's inner
-            // inline size, not against the item's own width or the equal-split
-            // probe width. Descendants still resolve against the item's own
-            // content width because `width_basis_override` is not inherited.
-            const float saved_width_basis = child->width_basis_override;
-            child->width_basis_override = dimensions.content.width;
-            child->layout(child_avail_w, container_inner_h >= 0.0f ? container_inner_h : -1.0f);
-            child->width_basis_override = saved_width_basis;
-        }
-
         // The flex base size and the hypothetical main size of every item
         // (CSS Flexbox §9.2.3): `flex-basis` when it is a length, `width` behind
         // it when that is set, and the content size (max-content) behind both —
         // clamped by `min-width`/`max-width` with the box-sizing convention
-        // layout() applies to `width`.
+        // layout() applies to `width`. The sizes come first, before anything
+        // is laid out: the pass below lays each item at its hypothetical
+        // margin-box width, so an item the algorithm does not move is laid
+        // once, at the width it keeps — a nest of `display:flex` divs laid
+        // every level's item at the split heuristic first and re-laid the
+        // whole subtree under it when the algorithm answered differently
+        // (Phase 1226's first head timed out the deep pages that way). The
+        // item's own percentages are resolved against the container's inner
+        // size first (CSS Flexbox 1 §4.2), which is the basis layout() will
+        // use for them again behind `width_basis_override`.
         struct FlexItemSize {
             float base{0.0f};     // the flex base size, content-box terms
             float hypo{0.0f};     // the hypothetical main size, content-box terms
@@ -2067,10 +2111,11 @@ void LayoutBox::layout_flex(float containing_width) {
         std::vector<FlexItemSize> sizes(in_flow.size());
         for (size_t i = 0; i < in_flow.size(); ++i) {
             const auto& child = in_flow[i];
+            child->resolve_percentages(dimensions.content.width, -1.0f);
             const ComputedStyle& cs = *child->style;
-            const auto& dim = child->dimensions;
-            float h_pb = dim.border.left + dim.border.right + dim.padding.left + dim.padding.right;
-            float h_marg = dim.margin.left + dim.margin.right;
+            float h_pb = cs.border_width.left + cs.border_width.right +
+                         cs.padding.left + cs.padding.right;
+            float h_marg = cs.margin.left + cs.margin.right;
             float base;
             if (cs.flex_basis >= 0.0f || cs.width >= 0.0f) {
                 float declared = (cs.flex_basis >= 0.0f) ? cs.flex_basis : cs.width;
@@ -2118,6 +2163,26 @@ void LayoutBox::layout_flex(float containing_width) {
             float hypo = std::max(base, min_size);
             if (max_size >= 0.0f) hypo = std::min(hypo, max_size);
             sizes[i] = FlexItemSize{base, hypo, hypo + h_pb + h_marg, min_size, max_size};
+        }
+
+        // One layout() pass over every in-flow item, at the hypothetical
+        // margin-box width the sizing above answered (a declared width where
+        // there is one), so margins, borders, padding and heights are
+        // resolved — and so an item the algorithm does not move keeps this
+        // pass's children, with no second pass over the subtree.
+        for (size_t i = 0; i < in_flow.size(); ++i) {
+            auto& child = in_flow[i];
+            const ComputedStyle& cs = *child->style;
+            float child_avail_w = (cs.width >= 0.0f) ? cs.width : sizes[i].outer;
+            // CSS Flexbox 1 §4.2: a flex item's own percentage margins,
+            // paddings, and widths resolve against the flex container's inner
+            // inline size, not against the item's own width. Descendants
+            // still resolve against the item's own content width because
+            // `width_basis_override` is not inherited.
+            const float saved_width_basis = child->width_basis_override;
+            child->width_basis_override = dimensions.content.width;
+            child->layout(child_avail_w, container_inner_h >= 0.0f ? container_inner_h : -1.0f);
+            child->width_basis_override = saved_width_basis;
         }
 
         struct FlexLine {
@@ -2275,6 +2340,7 @@ void LayoutBox::layout_flex(float containing_width) {
 
             for (size_t i = 0; i < n; ++i) {
                 auto& child = line.items[i];
+                const float laid_at = child->dimensions.content.width;
                 child->dimensions.content.width = final_w[i];
                 // `layout_image` ran at the flex base size before shrink was
                 // resolved. Recompute a ratio-answered height from the final
@@ -2288,6 +2354,57 @@ void LayoutBox::layout_flex(float containing_width) {
                     child->dimensions.content.height =
                         final_w[i] * static_cast<float>(child->image->height) /
                         static_cast<float>(child->image->width);
+                } else if (child->box_type != BoxType::ImageNode &&
+                           child->style->width < 0.0f && child->style->width_percent < 0.0f &&
+                           !child->style->width_fit_content &&
+                           std::fabs(laid_at - final_w[i]) > 0.01f) {
+                    // The item was laid out above at a width that was only a
+                    // pass to resolve its margins and heights — the split
+                    // heuristic, or an inline-block's shrink-to-fit. The
+                    // children must be placed again at the main size the
+                    // algorithm just gave the item, or a percentage in them
+                    // answers against the wrong width: a `width: 50%` child
+                    // of a `flex: 0 1 auto` item that finished at 48px of
+                    // content was 118 wide (40% of the 240 the pass above
+                    // had), where Chromium 158 answers 24 (Task 990's row,
+                    // and #1226's trial). The item's own width comes from
+                    // `final_w` above, so lay it out at that width plus the
+                    // spacing the fill subtracts; an item with a declared or
+                    // percentage width is not re-laid — its width is already
+                    // the pass above's answer.
+                    const float spacing =
+                        (child->style->margin_left_auto ? 0.0f : child->dimensions.margin.left) +
+                        (child->style->margin_right_auto ? 0.0f : child->dimensions.margin.right) +
+                        child->dimensions.border.left + child->dimensions.border.right +
+                        child->dimensions.padding.left + child->dimensions.padding.right;
+                    // The item's own percentages keep the container's inner
+                    // size as their basis (CSS Flexbox 1 §4.2), as in the
+                    // pass above: the re-lay's containing is the item's own
+                    // main size, which is not that basis.
+                    const float saved_width_basis = child->width_basis_override;
+                    child->width_basis_override = dimensions.content.width;
+                    child->needs_layout = true;
+                    // Every box under the item must run again: `layout()`
+                    // returns at the top for a box whose own flags are
+                    // clear, so marking only the item would re-derive the
+                    // item's width and leave its children where the pass
+                    // above put them.
+                    std::vector<std::shared_ptr<LayoutBox>> dirty(child->children.begin(),
+                                                                 child->children.end());
+                    while (!dirty.empty()) {
+                        auto box = std::move(dirty.back());
+                        dirty.pop_back();
+                        if (!box) continue;
+                        box->needs_layout = true;
+                        dirty.insert(dirty.end(), box->children.begin(), box->children.end());
+                    }
+                    child->layout(final_w[i] + spacing);
+                    child->width_basis_override = saved_width_basis;
+                    // The algorithm's main size is the used one: `layout`'s
+                    // min/max clamps answer against the style, and a `max`
+                    // the growth already put behind the final size would
+                    // pull the box back under it.
+                    child->dimensions.content.width = final_w[i];
                 }
             }
 
@@ -2561,7 +2678,13 @@ void LayoutBox::layout_flex(float containing_width) {
             for (size_t j = 0; j < line.items.size(); ++j) {
                 size_t ii = is_reverse ? (line.items.size() - 1 - j) : j;
                 auto& child = line.items[ii];
-                const ComputedStyle& cs = *child->style;
+                // Held across `child->layout` below (the stretch re-lay): the
+                // call may replace `child->style` when percentages re-resolve
+                // differently, so keep this iteration's style alive — the
+                // relative-inset read after the call would otherwise touch a
+                // freed object.
+                const std::shared_ptr<const ComputedStyle> cs_keep_alive = child->style;
+                const ComputedStyle& cs = *cs_keep_alive;
                 AlignItems eff_align = resolve_item_align(cs.align_self, s.align_items);
 
                 // `align-self` (falling back to `align-items`) on a column
@@ -3842,11 +3965,29 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         return height;
     };
 
+    // A flex or grid item is blockified (CSS Display 3 §2.7): an in-flow item
+    // lays out at the size its container's algorithm gives it, so the §10.3.9
+    // measure below does not run where the algorithm stretches the item —
+    // the block path skips it the same way in `layout_block`. Out-of-flow and
+    // floated boxes are no items and keep their shrink-to-fit (CSS 2.1
+    // §10.3.7 and §10.3.5); an item the algorithm does not stretch keeps the
+    // measure, which answers fit-content against the area.
+    const bool is_flex_or_grid_item = [&]() {
+        if (auto p = parent.lock()) {
+            if (p->box_type != BoxType::FlexNode && p->box_type != BoxType::GridNode) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        return !s.is_out_of_flow() && !s.is_floated() && item_lays_out_at_its_area(*this);
+    }();
     if (s.width >= 0.0f && !ignore_own_width) {
         dimensions.content.width = (s.box_sizing == BoxSizing::BorderBox)
                                        ? std::max(0.0f, s.width - h_padding_border)
                                        : s.width;
-    } else if (s.is_inline_block() && !ignore_own_width && needs_measure_before_children()) {
+    } else if (s.is_inline_block() && !ignore_own_width && needs_measure_before_children() &&
+               !is_flex_or_grid_item) {
         // §10.3.9: an `inline-block` with `width: auto` is shrink-to-fit, and
         // the measure has to happen **before** its children are laid out, or a
         // child's share is resolved against the block that encloses this one:

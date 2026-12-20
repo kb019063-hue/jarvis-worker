@@ -77,18 +77,31 @@ Chromium 158. The engine now finishes that chain at 3.531 s (Chromium: 2.978 s)
 and still stops an endless channel at 750,000 callbacks with the diagnostic.
 The wall-time bound remains unchanged.
 
+**Phase 1261**
+([phase](../phases/1261-a-finite-page-gets-one-million-settlement-callbacks.md),
+[finding](../findings/1261-the-750000-callback-ceiling-cut-a-finite-page.md),
+suite `tests/suites/1261-an-800001-callback-page-settles-before-the-count-limit.cpp`):
+the ceiling is now 1,000,000. A finite 800,001-message `MessageChannel` page
+was cut at 750,000 on the previous build; Chromium 158 and this phase both
+print `finite channel => done 800001`. Here the previous build cut it in
+3.483 s, this phase completes it in 3.948 s, and an endless channel stops at
+the new count in 4.515 s, before the unchanged 10-second wall limit. The
+trade-off remains; finite pages that need more than one million callbacks are
+still open.
+
 ## Still open
 
-A finite page that needs more than 750,000 ready callbacks may still be
+A finite page that needs more than 1,000,000 ready callbacks may still be
 painted before its end; an endless task stream must still be stopped without
 making the guard unreasonably expensive. The count and wall-time bounds remain
-a tradeoff, so the policy is not complete. Phase 1192's 500,001-turn control
-and the 41 pages of note 7664646009 lose nothing at this head.
+a tradeoff, so the policy is not complete. Phase 1192's 500,001-turn control,
+Phase 1261's 800,001-turn control and the 41 pages of note 7664646009 lose
+nothing at this head.
 
-The row of `AGENTS.md` is left as it stands: the file is 447 bytes over the
-80,000 it may weigh on `main` (`python3 tools/ci/check_docs.py`), so striking a
-row there -- which can only add bytes -- fails the check. That is the landing
-session's to settle.
+At Phase 1192 the row of `AGENTS.md` was left as it stood: the file was 447
+bytes over the 80,000-byte budget, so striking a row would have failed the
+check. The current `python3 tools/ci/check_docs.py` reports 77,682 / 80,000
+bytes, but this task still has open work, so leave its row open.
 
 
 ## Files
@@ -98,5 +111,7 @@ the timers), `include/litebird/js/EventLoop.hpp`
 
 ## Described in
 
-#1049, comment 7664646009 (13 December 2026): the pages, how they are asked,
-and the seconds
+[Phase 1261](../phases/1261-a-finite-page-gets-one-million-settlement-callbacks.md),
+[finding 1261](../findings/1261-the-750000-callback-ceiling-cut-a-finite-page.md),
+test `tests/dom/1261-measure-message-channel-settlement.cjs`; #1049, comment
+7664646009: the pages, how they are asked, and the seconds

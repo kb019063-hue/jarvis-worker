@@ -1,0 +1,58 @@
+# Phase 1261: A finite page gets one million settlement callbacks
+
+Row `docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md`,
+[finding 1261](../findings/1261-the-750000-callback-ceiling-cut-a-finite-page.md).
+
+## What was wrong
+
+Phase 1192 raised the page-settlement ceiling to 750,000 so a finite
+500,001-turn `MessageChannel` chain could finish. A finite 800,001-turn chain
+was still cut at that ceiling: the engine returned before its completion
+message, although Chromium 158 completed it. The count was still needed to
+stop a page that continually posts ready work, so removing the limit was not a
+safe fix.
+
+## What changed
+
+The shared `kPageSettleCallbackLimit` is now 1,000,000. The CLI help and the
+settlement comment in `src/main.cpp` say the same value and explain the
+trade-off. The independent wall-time limit and the existing cutoff diagnostic
+are unchanged. This is a measured increase, not a claim that every finite
+chain will fit below the cap.
+
+The new unit suite runs an 800,001-task finite chain through
+`EventLoop::run_until_idle` with the shared page limit. The independent
+MessageChannel fixture checks the page-settlement path against Chromium and
+runs an endless chain as a bound control.
+
+## What it was measured with
+
+- Chromium `HeadlessChrome/158.0.8127.0` completed the 800,001-message chain
+  and printed `finite channel => done 800001`.
+- A saved binary of `main` at the pre-change commit stopped at 750,000
+  callbacks in 3.483 s; it printed the setup line but no completion line.
+- This phase's binary printed the same completion line in 3.948 s.
+- The endless `MessageChannel` control stopped at the new 1,000,000-callback
+  ceiling in 4.515 s, before the 10-second wall limit, with the cutoff
+  diagnostic. The increased count therefore still bounds the stream without
+  making it run to the wall limit in this build.
+- `make -j2 all` passed.
+- `make -j2 suite SUITE=tests/suites/1261-an-800001-callback-page-settles-before-the-count-limit.cpp`
+  passed.
+- `make -j2 test`: all 1,122 engine suites passed; the cross-origin
+  Window/Location and MessageChannel suite had 114 checks and 0 failures.
+- `NODE_PATH=build/reference/node_modules LD_LIBRARY_PATH=build/reference/lib/lib node tests/dom/1261-measure-message-channel-settlement.cjs build/litebird`
+  matched the finite browser result and stopped the endless control at the
+  count limit.
+- `WATCH_STATE=/tmp/1261-watch TRY_LOT=build/litebird tools/watch/try.sh tests/dom/1261-message-channel setup`
+  compared the MessageChannel setup control: 1 line, 0 differences from the
+  browser on `main` and with this phase.
+
+## What is still open
+
+A finite page that needs more than 1,000,000 ready callbacks may still be
+painted before its end. A hard count cannot distinguish a finite long chain
+from an endless stream before it stops one; a higher cap lets more finite work
+finish but also lets endless work run longer. Further changes need another
+finite browser case and an endless-stream measurement. The wall-time and count
+bounds remain a policy trade-off, not a completed rule.

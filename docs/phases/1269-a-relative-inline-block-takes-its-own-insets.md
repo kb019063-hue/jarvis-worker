@@ -102,7 +102,7 @@ basis the float and the block paths use.
 ## Gates
 
 ```text
-make test              all 1,122 engine suites passed; cross-origin suite 114 checks, 0 failures
+make test              all 1,125 engine suites passed; cross-origin suite 114 checks, 0 failures
 make suite (this one)  passed
 make -j2 asan-suite    passed (ASan + UBSan), this suite alone
 ```

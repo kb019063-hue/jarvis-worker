@@ -1,4 +1,5 @@
 #include "litebird/layout/LayoutBox.hpp"
+#include <cstdio>
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/common/TerminalText.hpp"
@@ -978,6 +979,13 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
 
 void LayoutBox::layout(float containing_width, float containing_height) {
     (void)containing_height;
+    // The width this box is laid out against is measured or definite: a
+    // parent sets `width_intrinsic` just before calling in the first case.
+    // Read it here, at the one entry every path crosses, so a box re-laid
+    // from another direction never sees a stale answer (CSS Sizing 4 §5,
+    // row 155).
+    const bool cb_intrinsic = width_intrinsic;
+    width_intrinsic = false;
     if (!needs_layout && !child_needs_layout) {
         return;
     }
@@ -1008,7 +1016,7 @@ void LayoutBox::layout(float containing_width, float containing_height) {
             break;
         case BoxType::BlockNode:
         case BoxType::AnonymousBlock:
-            layout_block(containing_width);
+            layout_block(containing_width, cb_intrinsic);
             break;
         case BoxType::InlineNode:
             layout_inline(containing_width);
@@ -1210,7 +1218,51 @@ namespace {
 static bool item_lays_out_at_its_area(const LayoutBox& box);
 }  // namespace
 
-void LayoutBox::layout_block(float containing_width) {
+namespace {
+
+// CSS Sizing 4 §5: the preferred aspect ratio a declaration set — `num / den`
+// — for a box that has one. `auto` alone (the initial value) gives none; a
+// replaced element's own ratio is asked separately, where `auto` keeps it.
+bool preferred_ratio(const ComputedStyle& s, float& num, float& den) {
+    if (!s.aspect_ratio_set || s.aspect_ratio_num <= 0.0f ||
+        s.aspect_ratio_den <= 0.0f) {
+        return false;
+    }
+    num = s.aspect_ratio_num;
+    den = s.aspect_ratio_den;
+    return true;
+}
+
+// The height `aspect-ratio` transfers to a box whose width is settled, in
+// content-box terms: the ratio is of the box `box-sizing` names (a
+// `border-box` width's share is a border-box height, edges taken out after).
+float transferred_content_height(float width_box, float h_padding_border,
+                                 float v_padding_border, float num, float den,
+                                 BoxSizing sizing) {
+    const float ratio_box = (sizing == BoxSizing::BorderBox)
+                                ? width_box + h_padding_border
+                                : width_box;
+    const float ratio_h = ratio_box * den / num;
+    return std::max(0.0f, (sizing == BoxSizing::BorderBox) ? ratio_h - v_padding_border
+                                                           : ratio_h);
+}
+
+// The width `aspect-ratio` transfers to a box whose height is settled, in
+// content-box terms (the mirror of the above).
+float transferred_content_width(float height_box, float h_padding_border,
+                                float v_padding_border, float num, float den,
+                                BoxSizing sizing) {
+    const float ratio_box = (sizing == BoxSizing::BorderBox)
+                                ? height_box + v_padding_border
+                                : height_box;
+    const float ratio_w = ratio_box * num / den;
+    return std::max(0.0f, (sizing == BoxSizing::BorderBox) ? ratio_w - h_padding_border
+                                                           : ratio_w);
+}
+
+} // namespace
+
+void LayoutBox::layout_block(float containing_width, bool cb_intrinsic) {
     const ComputedStyle& s = *style;
     const bool parent_is_flex_or_grid = [&]() {
         if (auto p = parent.lock()) {
@@ -1218,6 +1270,12 @@ void LayoutBox::layout_block(float containing_width) {
         }
         return false;
     }();
+    // Whether the container's algorithm gives this item the width it lays out
+    // at (CSS Display 3 §2.7 blockification; the row-118 guard). Read early
+    // because the inline formatting context below sizes boxes too.
+    const bool is_flex_or_grid_item =
+        parent_is_flex_or_grid && !s.is_out_of_flow() && !s.is_floated() &&
+        item_lays_out_at_its_area(*this);
     // A box blocks margin collapse across its own boundary when it establishes
     // an independent formatting context (float, out-of-flow, inline-block,
     // non-visible overflow, layout/paint containment, flex/grid/table, or
@@ -1283,7 +1341,9 @@ void LayoutBox::layout_block(float containing_width) {
         s.height <= 0.0f && s.min_height <= 0.0f;
 
     if (establishes_ifc()) {
-        layout_inline_formatting_context(containing_width);
+        layout_inline_formatting_context(containing_width, cb_intrinsic);
+        // (The height `aspect-ratio` transfers is applied inside this call,
+        // in `content_height_from`, before the min/max-height clamps.)
         // An element with only empty inline children that produce no line boxes
         // (e.g. `<div><span></span></div>`) still self-collapses per CSS 2.1 §8.3.1.
         if (can_self_collapse_base && line_boxes.empty() && dimensions.content.height <= 0.0f) {
@@ -1328,21 +1388,43 @@ void LayoutBox::layout_block(float containing_width) {
     // fit-content against the area, as Chromium gives those. Out-of-flow and
     // floated boxes are no items and keep their shrink-to-fit (CSS 2.1
     // §10.3.7 and §10.3.5); `width: fit-content` keeps its formula.
-    const bool is_flex_or_grid_item =
-        parent_is_flex_or_grid && !s.is_out_of_flow() && !s.is_floated() &&
-        item_lays_out_at_its_area(*this);
     // `width: fit-content` (and shrink-to-fit for `inline-block` with `width: auto`,
     // CSS 2.1 §10.3.9) is min(max-content, max(min-content, available)). Measure
     // before placing the children, because this is the width they are placed in.
     // The min/max-width constraints below still win over the keyword.
+    bool width_from_measure = false;
     if (s.width_fit_content ||
         (s.is_inline_block() && s.width < 0.0f && !ignore_own_width && !is_flex_or_grid_item)) {
+        width_from_measure = true;
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
         const float max_content = std::max(
             min_content, max_content_width(*this, 0.0f) - h_padding_border);
         const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
+    }
+
+    // CSS Sizing 4 §5: a definite height transfers to the width — a block
+    // whose `height` is set and whose `width` is auto is as wide as the ratio
+    // makes it (Chromium 158: `height: 100px; aspect-ratio: 16/9` is 177.78
+    // wide, not the containing block's 800), and an `inline-block` keeps the
+    // larger of that and its shrink-to-fit. The min/max-width clamps below
+    // still win, and a box whose width would be measured instead — or one
+    // inside a measured width — keeps the width it had (row 155).
+    if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated() &&
+        s.height >= 0.0f && s.width < 0.0f && !s.width_fit_content &&
+        !parent_is_flex_or_grid && !cb_intrinsic) {
+        float rn = 0.0f;
+        float rd = 1.0f;
+        if (preferred_ratio(s, rn, rd)) {
+            const float tw = transferred_content_width(
+                s.height, h_padding_border, v_padding_border, rn, rd, s.box_sizing);
+            if (s.is_inline_block()) {
+                dimensions.content.width = std::max(dimensions.content.width, tw);
+            } else {
+                dimensions.content.width = tw;
+            }
+        }
     }
 
     if (s.min_width >= 0.0f) {
@@ -1354,6 +1436,44 @@ void LayoutBox::layout_block(float containing_width) {
         float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
+    }
+
+    // The width this box hands its children: a measured one (shrink-to-fit,
+    // `fit-content`) or a fill of a measured width is not definite either, so
+    // `aspect-ratio`'s transfer waits one level down (CSS Sizing 4 §5, row
+    // 155). A parent sets the flag on the child just before laying it out;
+    // `layout()` reads it at the entry every path crosses.
+    const bool self_width_intrinsic =
+        ignore_own_width ? false
+        : width_from_measure
+              ? true
+              : (s.width >= 0.0f) ? (s.width_percent != kNoPercent && cb_intrinsic)
+                                  : cb_intrinsic;
+
+    // CSS Sizing 4 §5: the height the ratio transfers to the width settled
+    // above, in content-box terms — `width: 200px; aspect-ratio: 16/9` is
+    // 112.5 high where its lines are 20. Taller content keeps its own height
+    // (the transfer is a floor, not a clip), and the min/max-height clamps
+    // below still win over both. Computed once for the self-collapsing path
+    // and section 4, both of which run after the children.
+    float ratio_content_height = -1.0f;
+    if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated() &&
+        s.height < 0.0f && !s.height_fit_content) {
+        float rn = 0.0f;
+        float rd = 1.0f;
+        if (preferred_ratio(s, rn, rd)) {
+            bool width_definite;
+            if (s.width >= 0.0f) {
+                width_definite = s.width_percent == kNoPercent || !cb_intrinsic;
+            } else {
+                width_definite = !width_from_measure && !cb_intrinsic;
+            }
+            if (width_definite) {
+                ratio_content_height = transferred_content_height(
+                    dimensions.content.width, h_padding_border, v_padding_border,
+                    rn, rd, s.box_sizing);
+            }
+        }
     }
 
     // Resolve the horizontal block equation for in-flow block-level boxes
@@ -1625,6 +1745,10 @@ void LayoutBox::layout_block(float containing_width) {
             (has_floats ? 0.0f : inherited_bands_offset_y) + est_border_top +
             cs.border_width.top + cs.padding.top;
 
+        // The width this child gets is the one just settled above; hand its
+        // own children the same definite-or-measured answer (CSS Sizing 4 §5,
+        // row 155).
+        child->width_intrinsic = self_width_intrinsic;
         child->layout(dimensions.content.width, definite_height);
 
         MarginStrut combined = pending_margin;
@@ -1763,7 +1887,12 @@ void LayoutBox::layout_block(float containing_width) {
     //    `collapsed_margin_top` holds the top-only strut (as if a non-zero
     //    bottom border existed) for CSS 2.1 §8.3.1 border-edge placement;
     //    `collapsed_margin_bottom` holds the full self-collapsed strut.
-    if (!has_non_empty_child && can_self_collapse_base) {
+    // An empty box whose `aspect-ratio` transfers a height to its settled
+    // width does **not** collapse through: Chromium 158 gives `<div
+    // style="width:200px; aspect-ratio:16/9"></div>` a112.5 height that its
+    // next sibling sits under, not the 0 a collapsing auto-height box has —
+    // so the ratio case falls into the normal flow below (row 155).
+    if (!has_non_empty_child && can_self_collapse_base && ratio_content_height < 0.0f) {
         dimensions.content.height = 0.0f;
         MarginStrut top_only{};
         top_only.append(dimensions.margin.top);
@@ -1845,6 +1974,13 @@ void LayoutBox::layout_block(float containing_width) {
         }
     } else {
         dimensions.content.height = auto_height;
+        // CSS Sizing 4 §5: the ratio's transfer is a floor under the content
+        // — `width: 200px; aspect-ratio: 16/9` around one 20px line is 112.5
+        // high, and around a 300px child still 300 (row 155).
+        if (ratio_content_height >= 0.0f) {
+            dimensions.content.height =
+                std::max(dimensions.content.height, ratio_content_height);
+        }
     }
 
     // A block formatting context contains its floats: an *auto* height grows
@@ -2181,6 +2317,11 @@ void LayoutBox::layout_flex(float containing_width) {
             // `width_basis_override` is not inherited.
             const float saved_width_basis = child->width_basis_override;
             child->width_basis_override = dimensions.content.width;
+            // The width this item gets is its flex base/hypothetical size —
+            // content unless the style declared a width or a basis — so its
+            // own children learn whether that width was measured (CSS Sizing
+            // 4 §5, row 155).
+            child->width_intrinsic = cs.width < 0.0f && cs.flex_basis < 0.0f;
             child->layout(child_avail_w, container_inner_h >= 0.0f ? container_inner_h : -1.0f);
             child->width_basis_override = saved_width_basis;
         }
@@ -3920,7 +4061,8 @@ bool LayoutBox::needs_measure_before_children() const {
     return false;
 }
 
-void LayoutBox::layout_inline_formatting_context(float containing_width) {
+void LayoutBox::layout_inline_formatting_context(float containing_width,
+                                                 bool cb_intrinsic) {
     line_boxes.clear();
     const ComputedStyle& s = *style;
 
@@ -3949,6 +4091,36 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             height = (s.box_sizing == BoxSizing::BorderBox)
                          ? std::max(0.0f, s.height - v_padding_border)
                          : s.height;
+        } else if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated()) {
+            // CSS Sizing 4 §5: an auto height takes the ratio's transfer as a
+            // floor when the width is settled — before the clamps below, so
+            // `max-height` still wins over it (row 155). A width that would
+            // be measured (shrink-to-fit, `fit-content`) or a fill of a
+            // measured width is not settled, and waits for step 3 to place
+            // the box's own size (the same read `layout_block` makes).
+            float rn = 0.0f;
+            float rd = 1.0f;
+            if (preferred_ratio(s, rn, rd)) {
+                const bool pflex = [&] {
+                    auto p = parent.lock();
+                    return p && (p->box_type == BoxType::FlexNode ||
+                                 p->box_type == BoxType::GridNode);
+                }();
+                const bool item = pflex && !s.is_out_of_flow() && !s.is_floated() &&
+                                  item_lays_out_at_its_area(*this);
+                const bool own_fit =
+                    s.width_fit_content ||
+                    (s.is_inline_block() && s.width < 0.0f && !ignore_own_width && !item);
+                const bool width_definite =
+                    s.width >= 0.0f ? (s.width_percent == kNoPercent || !cb_intrinsic)
+                                    : (!own_fit && !cb_intrinsic);
+                if (width_definite) {
+                    height = std::max(
+                        height, transferred_content_height(
+                                    dimensions.content.width, h_padding_border,
+                                    v_padding_border, rn, rd, s.box_sizing));
+                }
+            }
         }
         if (s.max_height >= 0.0f) {
             const float max_h = (s.box_sizing == BoxSizing::BorderBox)
@@ -4019,6 +4191,50 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             min_content, max_content_width(*this, 0.0f) - h_padding_border);
         const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
+    }
+    // CSS Sizing 4 §5: a definite height transfers to the width, so a box
+    // whose `height` is set and whose `width` is auto is as wide as the ratio
+    // makes it before the lines are placed in it (Chromium 158: `height:
+    // 100px; aspect-ratio: 16/9` around one line is 177.78 wide, not the
+    // containing block's 800); an `inline-block` keeps the larger of that
+    // and its shrink-to-fit. The min/max-width clamps below still win, and a
+    // flex or grid item keeps the width its container's algorithm gave it
+    // (row 155).
+    if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated() &&
+        s.height >= 0.0f && s.width < 0.0f && !s.width_fit_content &&
+        !cb_intrinsic) {
+        const bool pflex = [&] {
+            auto p = parent.lock();
+            return p && (p->box_type == BoxType::FlexNode ||
+                         p->box_type == BoxType::GridNode);
+        }();
+        if (!pflex) {
+            float rn = 0.0f;
+            float rd = 1.0f;
+            if (preferred_ratio(s, rn, rd)) {
+                const float tw = transferred_content_width(
+                    s.height, h_padding_border, v_padding_border, rn, rd, s.box_sizing);
+                if (s.is_inline_block()) {
+                    // The fill above is a placeholder for an `inline-block`
+                    // the line sizes (§10.3.9): measure it here the way the
+                    // `needs_measure_before_children` branch does, and keep
+                    // the larger of that and the transfer — `height: 100px;
+                    // aspect-ratio: 16/9` is 177.78 wide around a short line
+                    // and stays its own width around a long one (row 155).
+                    const float min_content = std::max(
+                        0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+                    const float max_content = std::max(
+                        min_content, max_content_width(*this, 0.0f) - h_padding_border);
+                    const float available =
+                        std::max(0.0f, containing_width - total_horizontal_spacing);
+                    const float fit =
+                        std::min(max_content, std::max(min_content, available));
+                    dimensions.content.width = std::max(fit, tw);
+                } else {
+                    dimensions.content.width = tw;
+                }
+            }
+        }
     }
     if (s.min_width >= 0.0f) {
         float min_w = (s.box_sizing == BoxSizing::BorderBox)
@@ -4991,6 +5207,31 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             max_content, std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border));
         dimensions.content.width =
             std::min(max_content, std::max(min_content, available_width));
+        // CSS Sizing 4 §5: the shrink-to-fit is a ceiling the ratio's
+        // transfer floors — `height: 100px; aspect-ratio: 16/9` on an
+        // `inline-block` around one line is 177.78 wide in Chromium 158,
+        // not the line's own 9.47 — and the min/max-width clamps below
+        // still win over the floor (row 155). A box whose height is not
+        // settled, or one inside a measured width, keeps the shrink-to-fit.
+        if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated() &&
+            s.height >= 0.0f && !cb_intrinsic) {
+            float rn = 0.0f;
+            float rd = 1.0f;
+            if (preferred_ratio(s, rn, rd)) {
+                const bool pflex = [&] {
+                    auto p = parent.lock();
+                    return p && (p->box_type == BoxType::FlexNode ||
+                                 p->box_type == BoxType::GridNode);
+                }();
+                if (!pflex) {
+                    const float tw = transferred_content_width(
+                        s.height, h_padding_border, v_padding_border, rn, rd,
+                        s.box_sizing);
+                    dimensions.content.width =
+                        std::max(dimensions.content.width, tw);
+                }
+            }
+        }
         if (s.min_width >= 0.0f) {
             float min_w = (s.box_sizing == BoxSizing::BorderBox)
                               ? std::max(0.0f, s.min_width - h_padding_border)
@@ -5651,14 +5892,39 @@ void LayoutBox::layout_image(float containing_width) {
     // width and got one.
     const bool width_asked = width_from_style ||
                              (percentage_floor_holds && (s.min_width >= 0.0f || s.max_width >= 0.0f));
-    const bool ratio_applies = width_asked != height_from_style && image &&
-                               image->width > 0 && image->height > 0;
+    // CSS Sizing 4 §5 (row 155): the ratio this replaced box is laid at. A
+    // written `<ratio>` without `auto` overrides the picture's own — `width:
+    // 200px; aspect-ratio: 3/1` on a 40 by 20 picture is 200 by 66.66 in
+    // Chromium 158; `auto <ratio>` keeps the picture's own when there is one
+    // (`width: 200px; aspect-ratio: auto 3/1` on that picture is still 200
+    // by 200) and falls back to the written ratio when there is none —
+    // `aspect-ratio: 3/1` alone on a 96-wide square is 96 by 32.
+    float eff_num = 0.0f;
+    float eff_den = 1.0f;
+    bool eff_has_ratio = false;
+    const bool intrinsic_ratio = image && image->width > 0 && image->height > 0;
+    if (s.aspect_ratio_set && !s.aspect_ratio_auto) {
+        eff_num = s.aspect_ratio_num;
+        eff_den = s.aspect_ratio_den;
+        eff_has_ratio = eff_num > 0.0f && eff_den > 0.0f;
+    } else if (intrinsic_ratio) {
+        eff_num = static_cast<float>(image->width);
+        eff_den = static_cast<float>(image->height);
+        eff_has_ratio = true;
+    } else if (s.aspect_ratio_set) {
+        eff_num = s.aspect_ratio_num;
+        eff_den = s.aspect_ratio_den;
+        eff_has_ratio = eff_num > 0.0f && eff_den > 0.0f;
+    }
+    const bool ratio_applies = width_asked != height_from_style && eff_has_ratio;
     // Whether the height below came from the picture's ratio rather than from
     // a declaration: `box-sizing` has nothing to say about a ratio's answer.
     bool height_is_content = false;
     if (ratio_applies) {
-        const float intrinsic_w = static_cast<float>(image->width);
-        const float intrinsic_h = static_cast<float>(image->height);
+        // The effective ratio in the picture's own orientation: `eff_num` is
+        // the width side, `eff_den` the height side (see above).
+        const float intrinsic_w = eff_num;
+        const float intrinsic_h = eff_den;
         // The ratio is applied to the declared **number**, before
         // `box-sizing: border-box` takes the edges out of it: `width="30"` with
         // 5px of padding and a border each side on a 40 by 20 picture is 30 by
@@ -5718,6 +5984,18 @@ void LayoutBox::layout_image(float containing_width) {
         }
     }
 
+    // Nothing declared and no constraint asking for the ratio: the picture's
+    // own width stands and the effective ratio gives the height from it —
+    // `aspect-ratio: 3/1` alone on a 96-wide square is 96 by 32 (CSS Sizing
+    // 4 §5, row 155). With no written ratio the effective one *is* the
+    // picture's, so this reproduces the intrinsic answer for a plain image.
+    if (!ratio_applies && eff_has_ratio && !width_from_style && !height_from_style &&
+        intrinsic_ratio) {
+        w = static_cast<float>(image->width);
+        h = w * eff_den / eff_num;
+        height_is_content = true;
+    }
+
     // The constraints are content widths, or border-box widths when
     // `box-sizing: border-box` says so, as the width itself is (§10.4). The
     // maximum is applied first and the minimum last, because when the minimum
@@ -5743,13 +6021,13 @@ void LayoutBox::layout_image(float containing_width) {
         // 20 picture in a 200px block is 200 wide and **100** high in Chromium
         // 158, not the 150 the ratio of the declared 300 gives. A ratio answer
         // is the height of the used width, and the used width is this one.
-        if (ratio_applies && w != before_max && image && image->width > 0) {
+        if (ratio_applies && w != before_max && eff_has_ratio) {
             // The ratio is of the **content** width. A `border-box`
             // declaration's height carries its edges too, and the `box-sizing`
             // step below takes them out again — which is what the ratio branch
             // above did when it set `height_is_content`.
             const float ratio_w = height_is_content ? w : std::max(0.0f, w - h_pb);
-            h = ratio_w * static_cast<float>(image->height) / static_cast<float>(image->width);
+            h = ratio_w * eff_den / eff_num;
             if (!height_is_content) h += v_pb;
         }
     }
@@ -5768,8 +6046,8 @@ void LayoutBox::layout_image(float containing_width) {
         // float is 15 wide and 7.5 high in Chromium 158; taking the ratio
         // before the floor gave 15 by 5, and `min-width: 50px;
         // max-width: 20px` on a plain picture is 50 by 25, not 50 by 20.
-        if (ratio_applies && height_is_content && w != before_min && image && image->width > 0) {
-            h = w * static_cast<float>(image->height) / static_cast<float>(image->width);
+        if (ratio_applies && height_is_content && w != before_min && eff_has_ratio) {
+            h = w * eff_den / eff_num;
         }
     }
     if (s.max_height >= 0.0f) {

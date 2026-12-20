@@ -332,6 +332,12 @@ public:
     /// a row's box band cannot eat a cell's corner (p17) and the cell's box
     /// edges cannot overwrite the straddled band rectangles (p6).
     bool collapsed_border_owned : 1 {false};
+    /// Set by a parent immediately before it lays this box out when the width
+    /// it hands down was measured (shrink-to-fit / fit-content), read and
+    /// cleared at the top of `layout()`; `layout_block` then knows that a
+    /// fill or a percentage of it is indefinite for `aspect-ratio`'s
+    /// transfer. Shares the flags byte (suite 423's budget).
+    bool width_intrinsic : 1 {false};
 
     void mark_needs_layout() {
         needs_layout = true;
@@ -384,7 +390,12 @@ private:
     /// why a float or a table cell laid out directly lost its edges.
     void apply_style_edges();
 
-    void layout_block(float containing_width);
+    /// `cb_intrinsic` is whether the width this box is laid out against came
+    /// from an intrinsic measurement (an `inline-block`'s shrink-to-fit, a
+    /// `width: fit-content`) rather than from a definite size: a fill or a
+    /// percentage of it is then not definite either, and a box inside it gets
+    /// no size from `aspect-ratio`'s transfer (CSS Sizing 4 §5, row 155).
+    void layout_block(float containing_width, bool cb_intrinsic = false);
     void layout_table(float containing_width);
     void layout_table_row(float containing_width);
     void layout_table_cell(float containing_width);
@@ -407,7 +418,7 @@ private:
     // Whether this `inline-block` has to be measured before its children are
     // laid out (a share or a float needs the block's width first).
     bool needs_measure_before_children() const;
-    void layout_inline_formatting_context(float containing_width);
+    void layout_inline_formatting_context(float containing_width, bool cb_intrinsic = false);
 };
 
 } // namespace litebird

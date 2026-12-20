@@ -897,6 +897,16 @@ struct ComputedStyle {
 
     // Box Sizing & Constraints
     BoxSizing box_sizing{BoxSizing::ContentBox};
+    /// `aspect-ratio` (CSS Sizing 4 §5.1): the box's preferred ratio as the
+    /// number written, `aspect_ratio_num / aspect_ratio_den`. A `<ratio>` in
+    /// the value sets `aspect_ratio_set`; `auto` beside it sets
+    /// `aspect_ratio_auto` (the initial value is `auto` alone). Layout asks
+    /// these for a used size (row 155); `getComputedStyle` answers from the
+    /// declaration, not from here.
+    float aspect_ratio_num{0.0f};
+    float aspect_ratio_den{1.0f};
+    bool aspect_ratio_set{false};
+    bool aspect_ratio_auto{true};
     float min_width{-1.0f};
     float max_width{-1.0f};
     float min_height{-1.0f};

@@ -11,7 +11,7 @@ agree.
 
     make diff-collections              # the lane, against the ledger
     make diff-collections-write        # write the ledger from a run
-    make diff-collections-mutation     # token, toggle and iterator controls must be named
+    make diff-collections-mutation     # token, toggle, HTML and style iterator controls must be named
     python3 tools/computed/diff_collections.py --self-test
 
 The corpus is `tools/computed/collection_objects.py`; the grading, the ledger and the report
@@ -93,7 +93,10 @@ def main(argv: list[str] | None = None) -> int:
         if mutation(args, toggle_mutations(cases)):
             return 1
         print("HTMLCollection iterator control:", flush=True)
-        return mutation(args, iteration_mutations(cases))
+        if mutation(args, iteration_mutations(cases)):
+            return 1
+        print("CSSStyleDeclaration iterator control:", flush=True)
+        return mutation(args, style_mutations(cases))
     tally, raws = run(args, cases)
     # A question that throws in *all three* implementations measures nothing: it is
     # a question the corpus asked wrongly — a helper it does not have, a call that
@@ -142,6 +145,16 @@ def iteration_mutations(cases: list[dict]) -> list[dict]:
         "old": "var growing = list[Symbol.iterator]();",
         "new": "var growing = Array.from(list)[Symbol.iterator]();",
         "asks": [["col", "read:hc-append-before-next"]],
+    }) for case in cases]
+
+
+def style_mutations(cases: list[dict]) -> list[dict]:
+    """Snapshot one style collection before a write on the engine's page only."""
+    return [dict(case, perturb={
+        "field": "code",
+        "old": "var styleIt = style[Symbol.iterator]();",
+        "new": "var styleIt = Array.from(style)[Symbol.iterator]();",
+        "asks": [["col", "read:csd-append-before-next"]],
     }) for case in cases]
 
 
@@ -306,7 +319,8 @@ def self_test() -> int:
           <= {entry["text"] for entry in collection_objects.vocabulary()})
 
     iteration_keys = {f"col:read:{name}" for name, _ in collection_objects.ITERATION_READS}
-    followup_keys = toggle_keys | iteration_keys
+    style_keys = {f"col:read:{name}" for name, _ in collection_objects.STYLE_READS}
+    followup_keys = toggle_keys | iteration_keys | style_keys
     # Golden digest of the original 200 cases at seed 1, on main 82135bd.
     # Remove only the appended follow-ups: all old HTML, code, questions and
     # mutation scopes must stay byte-for-byte the same, not just keep a count.
@@ -351,11 +365,11 @@ def self_test() -> int:
     previous = []
     for c in collection_objects.make_cases(200, 1):
         old = dict(c)
-        old["asks"] = [[e, p] for e, p in c["asks"] if f"{e}:{p}" not in iteration_keys]
-        old["decl"] = {k: v for k, v in c["decl"].items() if k not in iteration_keys}
+        old["asks"] = [[e, p] for e, p in c["asks"] if f"{e}:{p}" not in iteration_keys | style_keys]
+        old["decl"] = {k: v for k, v in c["decl"].items() if k not in iteration_keys | style_keys}
         old["code"] = "\n".join(line for line in c["code"].splitlines()
                                   if not any(line.startswith(f"OUT('{key} | hits=")
-                                             for key in iteration_keys)) + "\n"
+                                             for key in iteration_keys | style_keys)) + "\n"
         previous.append(old)
     digest = hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()
     check(12, "the 200 seeded-plus-toggle cases from main 66cf073 are unchanged",
@@ -376,7 +390,44 @@ def self_test() -> int:
     check(15, "an iteration question throwing everywhere is refused as vacuous",
           grading.vacuous([iter_case], throwing, throwing, throwing)
           == ["iterator-control :: col:read:hc-append-before-next"])
-    print(f"self-test: {15 - failures} of 15 controls passed")
+    check(16, "every page asks every isolated style question once, named in the vocabulary",
+          all(style_keys <= {f"{e}:{p}" for e, p in c["asks"]}
+              and len(c["asks"]) == len({tuple(ask) for ask in c["asks"]})
+              and all(c["code"].count(f"OUT('{key} | hits=") == 1 for key in style_keys)
+              for c in cases)
+          and {name for name, _ in collection_objects.STYLE_READS}
+          <= {entry["text"] for entry in collection_objects.vocabulary()})
+    previous = []
+    for c in collection_objects.make_cases(200, 1):
+        old = dict(c)
+        old["asks"] = [[e, p] for e, p in c["asks"] if f"{e}:{p}" not in style_keys]
+        old["decl"] = {k: v for k, v in c["decl"].items() if k not in style_keys}
+        old["code"] = "\n".join(line for line in c["code"].splitlines()
+                                  if not any(line.startswith(f"OUT('{key} | hits=")
+                                             for key in style_keys)) + "\n"
+        previous.append(old)
+    digest = hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()
+    check(17, "all 200 cases from main aaa30ff, including toggle and HTML iterators, are unchanged",
+          digest == "0f8ec8ffff646652374e1914fb0453875576d2d05fb57fb7233e0bfa633a8369")
+    moved = style_mutations(cases)
+    check(18, "the style iterator control snapshots one call and scopes only its answer",
+          all(c["code"].count(c["perturb"]["old"]) == 1
+              and c["perturb"]["asks"] == [["col", "read:csd-append-before-next"]]
+              for c in moved))
+    style_case = {"name": "style-control", "asks": [["col", "read:csd-rule-collection"]]}
+    good_style = {"style-control": answer({**canaries, "col:read:csd-rule-collection":
+                                           "color,width|true|3|color,width,height"})}
+    bad_style = {"style-control": answer({**canaries, "col:read:csd-rule-collection":
+                                          "color,width|false|3|color,width,height"})}
+    tally = grading.grade([style_case], bad_style, good_style, good_style, grading.Tally(),
+                          collection_objects.CANARY)
+    check(19, "a rule that hands out a different style object is reported",
+          tally.keys == ["style-control :: col:read:csd-rule-collection"])
+    throwing = {"style-control": answer({**canaries, "col:read:csd-rule-collection": "!TypeError"})}
+    check(20, "a style collection read throwing everywhere is refused as vacuous",
+          grading.vacuous([style_case], throwing, throwing, throwing)
+          == ["style-control :: col:read:csd-rule-collection"])
+    print(f"self-test: {20 - failures} of 20 controls passed")
     if failures:
         print(f"FAIL: {failures} control(s) failed")
         return 1

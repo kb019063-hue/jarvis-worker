@@ -651,7 +651,11 @@ struct ComputedStyle {
     EdgeSizes border_width{0.0f};
     /// `border-style`, one per edge, parallel to `border_width`.
     EdgeStyles border_style{};
-    Color border_color{Color::black()};
+    /// `border-color`, one per edge, parallel to `border_width` and
+    /// `border_style` (Phase 1262): `border-left-color` and `border-top-color`
+    /// are different declarations and Chromium keeps their values apart, where
+    /// one colour field let the last one written paint all four edges.
+    EdgeColors border_color{Color::black()};
     /// `outline`, which a box draws around its border box without taking any
     /// room (`outline-offset` moves it out; a negative one pulls it in). It is
     /// not part of the box model, so it is not an `EdgeSizes`: it is one ring
@@ -1213,9 +1217,16 @@ public:
     /// Counter-aware evaluation: `counter()` and `counters()` are resolved
     /// against `counters` (each counter is a stack of ints for nesting).
     /// When `counters` is null, counter items are skipped (Phase 364 compat).
+    /// `plain`, when given, is set to false when the list holds anything but
+    /// the text components -- strings, `attr()`, `counter()`, `counters()` and
+    /// the quote keywords: an unknown ident or function, a `url()`, a `var()`
+    /// that was not substituted, or a stray character. The text is still
+    /// evaluated as before; a reader that cannot stand behind a list it does
+    /// not understand asks for this (Phase 1249).
     std::string evaluate_content(const std::string& raw, const Element* element,
                                  const std::unordered_map<std::string, std::string>& vars,
-                                 const std::unordered_map<std::string, std::vector<int>>* counters) const;
+                                 const std::unordered_map<std::string, std::vector<int>>* counters,
+                                 bool* plain = nullptr) const;
     /// Parse `counter-*` properties into `ComputedStyle` (Phase 379).
     static std::vector<CounterOp> parse_counter_ops(const std::string& raw, int default_value);
 
@@ -1280,11 +1291,21 @@ private:
     /// `name`, whatever its `container-type`: what a `@container` with a name
     /// and no condition asks for.
     bool has_named_container_ancestor(const std::shared_ptr<Element>& element, const std::string& name) const;
-    ContainerType fast_container_type(const Element& el) const;
+    /// The type of a query container, read fast: its own declarations first,
+    /// then the author sheets, each rule asked of the element by its
+    /// selectors (an id in one is the quick answer the #820 nest needs; the
+    /// matcher covers a class, a type and every other way of naming it).
+    ContainerType fast_container_type(const std::shared_ptr<Element>& el) const;
     /// The `container-name` of `element`, read as `fast_container_type` reads
     /// its type: its own declarations first, then the author sheets.
-    std::vector<std::string> fast_container_names(const Element& el) const;
-    float fast_width_px(const Element& el) const;
+    std::vector<std::string> fast_container_names(const std::shared_ptr<Element>& el) const;
+    /// The inline size of `el` as its `width` declares it: a length as
+    /// written, a percentage of its containing block's own width, and
+    /// `auto` — the containing block's width (its decoration is not
+    /// subtracted: the row's cases have none) — each resolved up the tree,
+    /// the initial containing block being the viewport. -1 when the chain
+    /// holds a width this does not read (finding 1275).
+    float fast_width_px(const std::shared_ptr<Element>& el) const;
     bool get_inline_property(const Element& el, const std::string& prop, std::string& out) const;
 
     // The legacy UA sheet declares an opaque white body, although the initial

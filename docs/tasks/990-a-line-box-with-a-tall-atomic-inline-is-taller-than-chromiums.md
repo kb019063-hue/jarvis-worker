@@ -11,10 +11,19 @@ metrics — `15.54px` above the baseline and `4.46px` below it at `16px/20px`
 `86fbc10e3`.
 
 An inline-block that holds a block-level box stood on its bottom margin
-edge, as if it had no in-flow line box, until this pull request: it now
-stands on the baseline of its last line box in the normal flow (CSS 2.1
-§10.8.1), which is `20px` in both for
+edge, as if it had no in-flow line box, until Phase 990: it now stands on the
+baseline of its last line box in the normal flow (CSS 2.1 §10.8.1), which is
+`20px` in both for
 `<div>x<span style="display:inline-block"><div>y</div></span></div>`.
+
+**Done in Phase 1263** ([phase](../phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md),
+[finding](../findings/1263-the-line-box-kept-the-faces-fractional-baseline.md)):
+the baseline a line box puts its boxes on is a whole pixel below the top of the
+line, in the one function layout and the painter both read
+(`FontRenderer::css_baseline_offset`), so the six hosts above answer 25, 25, 25,
+13, 20 and 20 as the browser does. The suite is
+`tests/suites/1263-a-line-box-with-a-tall-atomic-inline-is-chromiums.cpp`. The
+row is struck through in `AGENTS.md`; nothing of this question is left open.
 
 ## Files
 

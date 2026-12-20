@@ -64,6 +64,12 @@ struct EdgeColors {
         : top(t), right(r), bottom(b), left(l) {}
     explicit EdgeColors(Color all)
         : top(all), right(all), bottom(all), left(all) {}
+    constexpr bool operator==(const EdgeColors&) const = default;
+    /// True when all four edges are one colour, so a consumer may carry the
+    /// ring as a single colour without losing anything (Phase 1262).
+    bool is_uniform() const {
+        return top == right && top == bottom && top == left;
+    }
 };
 
 /**

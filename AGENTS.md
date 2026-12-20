@@ -968,6 +968,12 @@ was when the last watch ended.
 | | | | |
 | **`orphans`, `widows` and `tab-size` had an initial value and no grammar, so any text was a declaration: `orphans: red`, `orphans: 0`, `tab-size: -1` and `tab-size: normal` all read back, a `calc()` in either was never folded, and a computed line count was not floored at one; `zoom`, the same defect, has its grammar and its computed value since Phase 1259 — and its layout half, a box under `zoom: 2` keeping its own size, is open** ([task](docs/tasks/1248-orphans-and-widows-are-integers-with-a-floor.md)) | | | |
 | | | | |
+| **`aspect-ratio` had no grammar: `red`, `-1`, `16/` and `50%` were declarations, `16/9` was never `16 / 9`, and `CSS.supports` said true to `red`** ([task](docs/tasks/1267-aspect-ratio-is-a-ratio-with-spaces.md)) | | | |
+| | | | |
+| **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` is `0.3333333333333333` here, `0.333333` there** ([task](docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
+| | | | |
+| **The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
+| | | | |
 | | | | |
 | **A cross-realm `RegExp` constructor is accepted by the legacy getters, where B.2.5.2 asks for this realm's `%RegExp%`: the six `this-cross-realm-constructor.js` tests fail with "Expected a TypeError to be thrown but no exception was thrown at all"** ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
 | | | | |

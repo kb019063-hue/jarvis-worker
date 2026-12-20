@@ -34,6 +34,13 @@ struct CalcContext {
     double query_inline_px = -1.0;   // the inline size of the query container, or -1
     double sibling_index = 0.0;      // 1-based position among element siblings, or 0
     double sibling_count = 0.0;      // number of element siblings, or 0
+    // The inline size a percentage is a share of, when the caller knows it:
+    // layout names the containing block, the cascade does not. A `min()`,
+    // `max()` or `clamp()` comparing a percentage against a length isn't a
+    // magnitude until it has one (CSS Values 4 §10.1), so with -1 -- the
+    // default, and the cascade's -- that comparison is refused and the
+    // expression is kept whole for a caller that does have the basis.
+    double percent_basis = -1.0;
 };
 
 struct CalcNode {
@@ -517,33 +524,34 @@ inline bool eval(const CalcNode& node, const CalcContext& ctx, CalcTriple& out) 
             if (name == "min" || name == "max") {
                 if (node.children.size() < 1) return false;
                 bool have_dim = false, have_number = false;
-                double px = 0.0, percent = 0.0, number = 0.0;
+                CalcTriple best;
                 bool first = true;
                 for (const auto& child : node.children) {
                     CalcTriple value;
                     if (!eval(child, ctx, value)) return false;
                     if (value.dimension) have_dim = true; else have_number = true;
-                    if (first) {
-                        px = value.px; percent = value.percent; number = value.number;
-                        first = false;
+                    if (first) { best = value; first = false; continue; }
+                    if (!value.dimension && !best.dimension) {
+                        best.number = name == "min" ? std::min(best.number, value.number)
+                                                    : std::max(best.number, value.number);
                         continue;
                     }
-                    if (!value.dimension) {
-                        number = name == "min" ? std::min(number, value.number) : std::max(number, value.number);
-                        continue;
+                    if (!value.dimension || !best.dimension) continue;   // a number beside a length: refused below
+                    // The comparison is of magnitudes. A percentage is a share
+                    // of a basis: with one the two are comparable and the winner
+                    // keeps its own two halves, so `min(50%, 400px)` is the
+                    // share where the basis is narrow and the length where it is
+                    // wide. Without one the comparison cannot be made.
+                    double a = best.px, b = value.px;
+                    if (best.percent != 0.0 || value.percent != 0.0) {
+                        if (ctx.percent_basis < 0.0) return false;
+                        a += best.percent * ctx.percent_basis / 100.0;
+                        b += value.percent * ctx.percent_basis / 100.0;
                     }
-                    if (value.percent != 0.0 || percent != 0.0) return false; // cannot compare yet
-                    px = name == "min" ? std::min(px, value.px) : std::max(px, value.px);
+                    if ((name == "min" && b < a) || (name == "max" && b > a)) best = value;
                 }
                 if (have_dim && have_number) return false;
-                out = CalcTriple{};
-                if (have_dim) {
-                    out.dimension = true;
-                    out.px = px;
-                    out.percent = percent;
-                } else {
-                    out.number = number;
-                }
+                out = best;
                 return true;
             }
             if (name == "clamp") {
@@ -552,14 +560,22 @@ inline bool eval(const CalcNode& node, const CalcContext& ctx, CalcTriple& out) 
                 if (!eval(node.children[0], ctx, lo) || !eval(node.children[1], ctx, value) ||
                     !eval(node.children[2], ctx, hi)) return false;
                 if (lo.dimension != value.dimension || value.dimension != hi.dimension) return false;
-                out = CalcTriple{};
                 if (!value.dimension) {
+                    out = CalcTriple{};
                     out.number = std::min(std::max(value.number, lo.number), hi.number);
                     return true;
                 }
-                if (lo.percent != 0.0 || value.percent != 0.0 || hi.percent != 0.0) return false;
-                out.dimension = true;
-                out.px = std::min(std::max(value.px, lo.px), hi.px);
+                // `clamp(lo, v, hi)` is `min(max(v, lo), hi)`, and the answer is
+                // whichever of the three wins, so it keeps that one's own
+                // length and share. A share needs the basis, as in min()/max().
+                if (lo.percent != 0.0 || value.percent != 0.0 || hi.percent != 0.0) {
+                    if (ctx.percent_basis < 0.0) return false;
+                }
+                const auto magnitude = [&](const CalcTriple& t) {
+                    return t.px + (t.percent == 0.0 ? 0.0 : t.percent * ctx.percent_basis / 100.0);
+                };
+                const double mlo = magnitude(lo), mvalue = magnitude(value), mhi = magnitude(hi);
+                out = mvalue < mlo ? lo : (mvalue > mhi ? hi : value);
                 return true;
             }
             return false;

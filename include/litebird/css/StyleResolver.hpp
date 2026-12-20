@@ -1291,11 +1291,21 @@ private:
     /// `name`, whatever its `container-type`: what a `@container` with a name
     /// and no condition asks for.
     bool has_named_container_ancestor(const std::shared_ptr<Element>& element, const std::string& name) const;
-    ContainerType fast_container_type(const Element& el) const;
+    /// The type of a query container, read fast: its own declarations first,
+    /// then the author sheets, each rule asked of the element by its
+    /// selectors (an id in one is the quick answer the #820 nest needs; the
+    /// matcher covers a class, a type and every other way of naming it).
+    ContainerType fast_container_type(const std::shared_ptr<Element>& el) const;
     /// The `container-name` of `element`, read as `fast_container_type` reads
     /// its type: its own declarations first, then the author sheets.
-    std::vector<std::string> fast_container_names(const Element& el) const;
-    float fast_width_px(const Element& el) const;
+    std::vector<std::string> fast_container_names(const std::shared_ptr<Element>& el) const;
+    /// The inline size of `el` as its `width` declares it: a length as
+    /// written, a percentage of its containing block's own width, and
+    /// `auto` — the containing block's width (its decoration is not
+    /// subtracted: the row's cases have none) — each resolved up the tree,
+    /// the initial containing block being the viewport. -1 when the chain
+    /// holds a width this does not read (finding 1275).
+    float fast_width_px(const std::shared_ptr<Element>& el) const;
     bool get_inline_property(const Element& el, const std::string& prop, std::string& out) const;
 
     // The legacy UA sheet declares an opaque white body, although the initial

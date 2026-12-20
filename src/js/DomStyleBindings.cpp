@@ -11665,6 +11665,44 @@ bool query_container_has_name(const Block& block, std::string_view name) {
     return false;
 }
 
+// The inline size a query container's `width` gives it, resolved as the
+// cascade's `fast_width_px` resolves it (finding 1275): a length as written,
+// a percentage of the containing block's own inline size, and `auto` — the
+// containing block's width (the box's own decoration is not subtracted from
+// it; the row's cases have none) — each read up the tree, the initial
+// containing block being the viewport. What that leaves unresolved is -1.
+double query_container_width_px(Realm& realm, const Element& at, const Block& block, int depth) {
+    if (depth > 32) return -1.0;
+    std::string width;
+    const bool have = declared_in(block, "width", width) == Found::Yes;
+    std::shared_ptr<Node> keep;
+    const Element* parent = parent_element_of(at, keep);
+    const auto containing = [&]() -> double {
+        if (!parent) {
+            std::shared_ptr<Document> doc = at.owner_document();
+            return doc ? double(doc->viewport_width()) : 1024.0;
+        }
+        Block up;
+        compute_block(realm, *parent, up, tree_root_of(*parent), {}, tree_host_of(*parent), true);
+        return query_container_width_px(realm, *parent, up, depth + 1);
+    };
+    if (!have) return containing();
+    std::string value = ascii_lower(width);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.pop_back();
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.erase(value.begin());
+    if (!value.empty() && value.back() == '%') {
+        try {
+            const double pct = std::stod(value.substr(0, value.size() - 1));
+            const double base = containing();
+            return (base >= 0.0) ? base * pct / 100.0 : -1.0;
+        } catch (...) { return -1.0; }
+    }
+    if (value.empty() || value == "auto" || value == "normal" || value == "none") return containing();
+    double px = 0;
+    if (length_px(realm, at, value, px)) return px;
+    return -1.0;
+}
+
 bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element& element) {
     // The prelude is read by the same parser the cascade uses, so that the
     // two readers of a container query cannot answer differently: a name
@@ -11699,9 +11737,10 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
             // The nearest query container of that name decides this condition;
             // a farther one is not tried, but the next condition of the list
             // may name another.
-            std::string width;
-            double px = 0;
-            if (declared_in(block, "width", width) == Found::Yes && length_px(realm, *at, ascii_lower(width), px)
+            // The width the container's box has: a length, a percentage of
+            // its containing block, or `auto` (finding 1275).
+            const double px = query_container_width_px(realm, *at, block, 0);
+            if (px >= 0
                 && container_condition_result(q.condition, static_cast<float>(px)) == ContainerResult::True) {
                 return true;
             }

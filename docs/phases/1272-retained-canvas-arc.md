@@ -54,3 +54,14 @@ Saved `arcTo`, `ellipse`, and `roundRect` still record after HTML document
 disposal; Chromium does not. Other path operations and native geometry are not
 claimed fixed. The [task](../tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md)
 remains open.
+
+### Cost
+
+Run alone on one core, one warmup and 11 interleaved measurements:
+`python3 tests/canvas/cost_1272.py --main MAIN_BINARY --candidate build/litebird`.
+For 80000 arc calls across both interfaces in bounded paths with GC between
+batches, candidate source commit `f4630e80a` measured main median 0.082629s,
+byte-identical main-copy 0.081283s (-1.63%), candidate 0.092170s (+11.55%).
+Median RSS was 35704 KiB for each; every checksum was 80000. The workload's
+increase is about 0.12 microseconds per call, including receiver validation and
+ordered conversions; this is not a claim of zero overhead.

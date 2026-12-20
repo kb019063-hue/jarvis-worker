@@ -617,12 +617,18 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
         else outer_widths.left = max_width;
     }
 
-    // Equal origins keep the push order: bands captured earlier in tree order
-    // stay ahead of later ones, as CSS draws a box's borders top, right,
-    // bottom, left.
+    // Equal origins keep the push order as the base: bands captured earlier
+    // in tree order stay ahead of later ones. Two ties refine it with what
+    // Chromium's corners show (p2row, p6, p7): a horizontal band paints
+    // over a vertical one of the same origin — the row's top runs through
+    // the corner the row's left would otherwise keep — and within one
+    // orientation the earlier segment of a line paints over the later one,
+    // so the left/upper neighbour owns the shared crossing.
     std::stable_sort(bands.begin(), bands.end(),
                      [](const ResolvedBand& a, const ResolvedBand& b) {
-                         return a.origin < b.origin;
+                         if (a.origin != b.origin) return a.origin < b.origin;
+                         if (a.vertical != b.vertical) return a.vertical;
+                         return a.segment > b.segment;
                      });
 
     return {used, used_colors, used_styles, outer_widths, outer_edges_resolved, bands};
@@ -2068,37 +2074,61 @@ void LayoutBox::layout_table(float containing_width) {
             }
             return grid_origin_x + (rtl ? grid_width() - offset : offset);
         };
-        // The widest band on each line sets the corner extension.
-        std::vector<float> h_w(row_count + 1, 0.0f);
-        std::vector<float> v_w(column_count + 1, 0.0f);
+        // The crossing band local to each segment end: Chromium measures a
+        // band's extension over the perpendicular band standing at that
+        // segment, not over the widest band anywhere on the line (p2row:
+        // the green bottom band starts at the row's 3px side and the red
+        // top band stops before the 6px band further down the line).
+        std::vector<std::vector<float>> h_local(
+            row_count + 1, std::vector<float>(column_count, 0.0f));
+        std::vector<std::vector<float>> v_local(
+            column_count + 1, std::vector<float>(row_count, 0.0f));
         for (const auto& band : resolved.bands) {
-            std::vector<float>& w = band.vertical ? v_w : h_w;
-            if (band.line < w.size()) w[band.line] = std::max(w[band.line], band.width);
+            auto& cell = band.vertical ? v_local : h_local;
+            if (band.line < cell.size() && band.segment < cell[band.line].size()) {
+                cell[band.line][band.segment] =
+                    std::max(cell[band.line][band.segment], band.width);
+            }
         }
-        // The shared boundary between two segments sits at the crossing
-        // band's far edge (Chromium: p6's red top runs to x=103, the right
-        // edge of the 6px band on the line at x=100, and the blue starts
-        // there — both segments meet at line + half, while the outer ends
-        // reach the box edges at line -/+ half).
+        // A horizontal band ending at v-line V on line L meets the vertical
+        // band of row min(L, rows-1); a vertical band ending at h-line L on
+        // v-line V meets the horizontal band of column min(V, cols-1) — the
+        // segment on the band's own side of the crossing (p5: the interior
+        // column's band measures the top line's segment in its own column).
+        auto h_cross = [&](std::size_t v_line, std::size_t line) {
+            const std::size_t row = row_count ? std::min(line, row_count - 1) : 0;
+            return v_line < v_local.size() && row < v_local[v_line].size()
+                       ? v_local[v_line][row]
+                       : 0.0f;
+        };
+        auto v_cross = [&](std::size_t line, std::size_t v_line) {
+            const std::size_t col =
+                column_count ? std::min(v_line, column_count - 1) : 0;
+            return line < h_local.size() && col < h_local[line].size()
+                       ? h_local[line][col]
+                       : 0.0f;
+        };
+        // Both ends of a band reach outward over the crossing band's half
+        // width (Chromium p5/p6/p7/p2row: the segments of one line divide
+        // where the crossing band ends, and a wider crossing trims the band
+        // back through the clip pass below).
         const float dir = rtl ? -1.0f : 1.0f;
         for (const auto& band : resolved.bands) {
             Rect rect;
             if (!band.vertical) {
-                const float lead = band.segment == 0
-                    ? v_line_x(0) - dir * v_w[0] * 0.5f
-                    : v_line_x(band.segment) + dir * v_w[band.segment] * 0.5f;
+                const float lead = v_line_x(band.segment) -
+                                   dir * h_cross(band.segment, band.line) * 0.5f;
                 const float trail = v_line_x(band.segment + 1) +
-                                    dir * v_w[band.segment + 1] * 0.5f;
+                                    dir * h_cross(band.segment + 1, band.line) * 0.5f;
                 const float x0 = std::min(lead, trail);
                 const float x1 = std::max(lead, trail);
                 const float y = h_line_y(band.line) - band.width * 0.5f;
                 rect = Rect{x0, y, std::max(band.width, x1 - x0), band.width};
             } else {
-                const float lead = band.segment == 0
-                    ? h_line_y(0) - h_w[0] * 0.5f
-                    : h_line_y(band.segment) + h_w[band.segment] * 0.5f;
+                const float lead = h_line_y(band.segment) -
+                                   v_cross(band.segment, band.line) * 0.5f;
                 const float trail = h_line_y(band.segment + 1) +
-                                    h_w[band.segment + 1] * 0.5f;
+                                    v_cross(band.segment + 1, band.line) * 0.5f;
                 const float y0 = std::min(lead, trail);
                 const float y1 = std::max(lead, trail);
                 const float x = v_line_x(band.line) - band.width * 0.5f;

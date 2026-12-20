@@ -719,6 +719,142 @@ bool normalize_border_width(const std::string& text, std::string& out) {
     return normalize_length(text, out) && out.back() != '%' && !is_negative_length(out);
 }
 
+// -----------------------------------------------------------------------
+// `aspect-ratio`'s `<ratio>` (CSS Sizing 4 §5.1).
+//
+// A ratio is one `<number>` — written back as `<number> / 1` — or two with a
+// `/` between them; `auto` is a component of its own, before or after, and
+// both references write it first (`aspect-ratio: 16/9 auto` reads
+// `auto 16 / 9`). A side is a `<number>` and may be a math function: a static
+// one is written back folded inside `calc(...)` (`min(16, 9)` reads
+// `calc(9)`), and the computed value resolves it to the number it makes,
+// floored at zero, so `calc(-1)` computes `0 / 1` where a plain `-1` is no
+// declaration at all. A `<ratio>` never takes a length or a percentage.
+
+/// One side of a ratio: whether it is a number this engine knows at
+/// declaration time, and what it makes.
+bool ratio_side(const std::string& text, std::string& declared, bool& known, double& number);
+
+bool ratio_side(const std::string& text, std::string& declared, bool& known, double& number) {
+    if (text.empty()) return false;
+    const std::string lower = ascii_lower(text);
+    std::size_t at = 0;
+    double plain = 0.0;
+    if (parse_css_number(lower, at, plain) && at == lower.size()) {
+        if (plain < 0.0) return false;
+        declared = format_number(plain);
+        known = true;
+        number = plain;
+        return true;
+    }
+    if (!litebird::grid_calc_family(lower).empty()) {
+        // CSS Values 4 §10.1: a `+` or a `-` with no space on each side is no
+        // operator, and this engine's parser is willing where the browser is
+        // not — `calc( 1+2 )` is refused as `z-index`'s is (Phase 1237).
+        if (!litebird::calc_detail::operator_spacing_ok(lower)) return false;
+        litebird::CalcTriple triple;
+        if (litebird::calc_eval_text(lower, litebird::CalcContext{}, triple)) {
+            if (triple.dimension) return false;         // a length is no ratio
+            number = triple.number;
+            known = true;
+            declared = "calc(" + litebird::calc_num_text(triple.number) + ")";
+            return true;
+        }
+        // A calculation waiting on a `var()` or an `env()` is kept as it was
+        // written, as Chromium 158 keeps it; what it makes is known at
+        // computed-value time, not here.
+        if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) {
+            declared = text;
+            known = false;
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+/// `aspect-ratio`'s whole value: `auto`, a `<ratio>`, or both in either order.
+bool normalize_ratio(const std::string& text, std::string& out) {
+    const std::string lower = ascii_lower(text);
+    if (lower == "auto") {
+        out = "auto";
+        return true;
+    }
+    std::string body = lower;
+    bool auto_first = false;
+    // A component stands apart from the next by whitespace: `auto 2` is a
+    // ratio with `auto` beside it, `auto/2` is no value at all.
+    if (body.size() > 4 && body.compare(0, 4, "auto") == 0 && std::isspace(static_cast<unsigned char>(body[4]))) {
+        auto_first = true;
+        body = trim(body.substr(4));
+    } else if (body.size() > 5 && body.compare(body.size() - 5, 5, " auto") == 0) {
+        auto_first = true;
+        body = trim(body.substr(0, body.size() - 5));
+    }
+    if (body.empty()) return false;
+    // One `/` at most, and a `/` inside a math function's brackets is not one.
+    std::vector<std::string> parts;
+    std::string current;
+    int depth = 0;
+    for (const char c : body) {
+        if (c == '(') ++depth;
+        else if (c == ')') --depth;
+        if (depth == 0 && c == '/') {
+            parts.push_back(trim(current));
+            current.clear();
+            continue;
+        }
+        current.push_back(c);
+    }
+    parts.push_back(trim(current));
+    if (parts.size() > 2) return false;
+    std::string left, right = "1";
+    bool left_known = false, right_known = true;
+    double left_number = 0.0, right_number = 1.0;
+    if (!ratio_side(parts[0], left, left_known, left_number)) return false;
+    if (parts.size() == 2) {
+        right.clear();
+        right_known = false;
+        if (!ratio_side(parts[1], right, right_known, right_number)) return false;
+    }
+    out = auto_first ? "auto " : "";
+    out += left + " / " + right;
+    return true;
+}
+
+/// The computed text of a ratio: each `calc()` resolved to the number it
+/// makes, floored at zero. Chromium 158 reads `calc(1.5) / calc(2)` as
+/// `1.5 / 2` and `calc(-1)` as `0 / 1`.
+std::string ratio_computed_text(const std::string& text) {
+    std::string out;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const std::size_t at = text.find("calc(", i);
+        if (at == std::string::npos) {
+            out.append(text, i, std::string::npos);
+            break;
+        }
+        out.append(text, i, at - i);
+        std::size_t depth = 0;
+        std::size_t j = at + 4;                          // at the '('
+        for (; j < text.size(); ++j) {
+            if (text[j] == '(') ++depth;
+            else if (text[j] == ')') {
+                if (--depth == 0) { ++j; break; }
+            }
+        }
+        const std::string call = text.substr(at, j - at);
+        litebird::CalcTriple triple;
+        if (litebird::calc_eval_text(ascii_lower(call), litebird::CalcContext{}, triple) && !triple.dimension) {
+            out += litebird::calc_num_text(std::max(triple.number, 0.0));
+        } else {
+            out += call;                                  // a `var()` still waiting
+        }
+        i = j;
+    }
+    return out;
+}
+
 enum class ValueKind {
     Any, Length, LengthOrAuto, LengthOrNone,
     /// A `<length>` and nothing else: a percentage is refused as a border
@@ -741,6 +877,13 @@ enum class ValueKind {
     /// refused. A `calc()` is kept whatever it makes, and the computed value
     /// floors it at zero (Phase 1248).
     TabSize,
+    /// `auto || <ratio>` (`aspect-ratio`, CSS Sizing 4 §5.1): a `<number>`,
+    /// written back as `<number> / 1`, or two with a `/` between them, and
+    /// `auto` before or after, written first; never a length or a percentage,
+    /// and a side is never negative. A calculation is kept folded inside
+    /// `calc(...)` and resolved in the computed value, floored at zero
+    /// (Phase 1267).
+    Ratio,
     /// `<number [0,∞]> | <percentage [0,∞]> | normal` (`zoom`, CSS Viewport 1
     /// §5.3): `normal` reads back as written, a number as the number it makes
     /// (`1e3` is `1000`) and a percentage as the percentage (`50%` stays
@@ -1192,6 +1335,11 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["orphans"] = {ValueKind::Integer, {}};
         rules["widows"] = {ValueKind::Integer, {}};
         rules["tab-size"] = {ValueKind::TabSize, {}};
+        // CSS Sizing 4 §5.1: `aspect-ratio` is `auto || <ratio>`, and this
+        // engine had no grammar for it at all, so `aspect-ratio: red`,
+        // `-1`, `16/` and `50%` were declarations and `16/9` was never
+        // written `16 / 9` (Phase 1267).
+        rules["aspect-ratio"] = {ValueKind::Ratio, {}};
         // CSS Viewport 1 §5.3: `zoom` is a number, a percentage or `normal`,
         // and this engine had no grammar for it, so any text was a
         // declaration — `zoom: red`, `zoom: -1`, `zoom: 1px` and
@@ -3173,6 +3321,11 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             }
             return normalize_length(value, out) && !is_negative_length(out);
         }
+        case ValueKind::Ratio:
+            // `auto || <ratio>`, canonicalised as the browser writes it: a
+            // single number takes `/ 1`, `auto` comes first, and a static
+            // calculation is folded inside `calc(...)`.
+            return normalize_ratio(value, out);
         case ValueKind::Zoom: {
             // `<number [0,∞]> | <percentage [0,∞]> | normal` (CSS Viewport 1
             // §5.3). A keyword reads back `normal`; a number is written as the
@@ -13042,6 +13195,17 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
                        std::isdigit(static_cast<unsigned char>(computed[1]))) {
                 computed = "0px";
             }
+        }
+    }
+    // `aspect-ratio`'s computed value resolves each side's `calc()` to the
+    // number it makes, floored at zero: `calc(1.5) / calc(2)` computes
+    // `1.5 / 2` and `calc(-1)` computes `0 / 1` where a plain `-1` is no
+    // declaration (Phase 1267).
+    {
+        const auto rule = property_rules().find(name);
+        if (rule != property_rules().end() && rule->second.kind == ValueKind::Ratio &&
+            computed.find("calc(") != std::string::npos) {
+            computed = ratio_computed_text(computed);
         }
     }
     // A `zoom` computes to its number (CSS Viewport 1 §5.3): `normal` is `1`,

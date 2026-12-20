@@ -1387,6 +1387,12 @@ void LayoutBox::layout_block(float containing_width) {
                 dimensions.margin.right += free_space;
             }
         }
+        // The equation solved `auto` margins into the lengths above; CSSOM's
+        // resolved value for a margin is the used one (row 825, Phase 1291).
+        if (node && node->is_element()) {
+            node->as_element()->set_used_margins(dimensions.margin.left, dimensions.margin.top,
+                                                 dimensions.margin.right, dimensions.margin.bottom);
+        }
     }
 
     // A definite height gives descendants a basis for percentage heights.
@@ -1697,6 +1703,13 @@ void LayoutBox::layout_block(float containing_width) {
                 child->dimensions.margin.left = child_remaining;
             } else if (child->style->margin_right_auto) {
                 child->dimensions.margin.right = child_remaining;
+            }
+            // The solved margins are the used ones for CSSOM's resolved value
+            // (row 825, Phase 1291).
+            if (child->node && child->node->is_element()) {
+                child->node->as_element()->set_used_margins(
+                    child->dimensions.margin.left, child->dimensions.margin.top,
+                    child->dimensions.margin.right, child->dimensions.margin.bottom);
             }
         }
         float new_x = dimensions.content.x +
@@ -2453,8 +2466,42 @@ void LayoutBox::layout_flex(float containing_width) {
             auto& line = lines[li];
             float lh = line_cross[li];
 
+            // CSS Flexbox §9.5: when free space is positive and the line's
+            // items have auto main margins, the free space goes to those
+            // margins and `justify-content` is ignored (row 825, Phase 1291:
+            // a flex item with `margin: 0 auto` was laid out at x=0 where the
+            // browser centres it). Each auto margin takes an equal share.
+            const float main_free = line_remaining_w[li];
+            int auto_margins = 0;
+            for (const auto& item : line.items) {
+                if (item->style->margin_left_auto) ++auto_margins;
+                if (item->style->margin_right_auto) ++auto_margins;
+            }
+            const bool margins_absorb = main_free > 0.0f && auto_margins > 0;
+            if (margins_absorb) {
+                const float share = main_free / static_cast<float>(auto_margins);
+                for (const auto& item : line.items) {
+                    if (item->style->margin_left_auto) item->dimensions.margin.left = share;
+                    if (item->style->margin_right_auto) item->dimensions.margin.right = share;
+                }
+            }
+            // Free space that was zero or negative leaves an auto margin at 0
+            // (it absorbs only a positive remainder), and every item's
+            // resolution is the used margin CSSOM reads back (row 825).
+            for (const auto& item : line.items) {
+                if (!margins_absorb) {
+                    if (item->style->margin_left_auto) item->dimensions.margin.left = 0.0f;
+                    if (item->style->margin_right_auto) item->dimensions.margin.right = 0.0f;
+                }
+                if (item->node && item->node->is_element()) {
+                    item->node->as_element()->set_used_margins(
+                        item->dimensions.margin.left, item->dimensions.margin.top,
+                        item->dimensions.margin.right, item->dimensions.margin.bottom);
+                }
+            }
             AxisDistribution main_dist = distribute_justify(
-                eff_justify, line_remaining_w[li], line.items.size(), col_gap);
+                margins_absorb ? JustifyContent::FlexStart : eff_justify,
+                margins_absorb ? 0.0f : main_free, line.items.size(), col_gap);
             float x_cursor = main_dist.start;
             float gap_spacing = main_dist.gap;
 
@@ -2670,8 +2717,36 @@ void LayoutBox::layout_flex(float containing_width) {
             auto& line = lines[li];
             float lw = line_cross[li];
 
+            // CSS Flexbox §9.5 for the column axis: auto main margins take the
+            // positive free space (row 825, Phase 1291).
+            const float main_free = line_remaining_h[li];
+            int auto_margins = 0;
+            for (const auto& item : line.items) {
+                if (item->style->margin_top_auto) ++auto_margins;
+                if (item->style->margin_bottom_auto) ++auto_margins;
+            }
+            const bool margins_absorb = main_free > 0.0f && auto_margins > 0;
+            if (margins_absorb) {
+                const float share = main_free / static_cast<float>(auto_margins);
+                for (const auto& item : line.items) {
+                    if (item->style->margin_top_auto) item->dimensions.margin.top = share;
+                    if (item->style->margin_bottom_auto) item->dimensions.margin.bottom = share;
+                }
+            }
+            for (const auto& item : line.items) {
+                if (!margins_absorb) {
+                    if (item->style->margin_top_auto) item->dimensions.margin.top = 0.0f;
+                    if (item->style->margin_bottom_auto) item->dimensions.margin.bottom = 0.0f;
+                }
+                if (item->node && item->node->is_element()) {
+                    item->node->as_element()->set_used_margins(
+                        item->dimensions.margin.left, item->dimensions.margin.top,
+                        item->dimensions.margin.right, item->dimensions.margin.bottom);
+                }
+            }
             AxisDistribution main_dist = distribute_justify(
-                eff_justify, line_remaining_h[li], line.items.size(), row_gap);
+                margins_absorb ? JustifyContent::FlexStart : eff_justify,
+                margins_absorb ? 0.0f : main_free, line.items.size(), row_gap);
             float y_cursor = main_dist.start;
             float gap_spacing = main_dist.gap;
 
@@ -5348,6 +5423,11 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                     margin_right = space - outer_w - margin_left;
                 }
             }
+            // The solved margins are the used ones — CSSOM's resolved value
+            // for a margin (row 825, Phase 1291) — and `measured_left` below
+            // must read back the same numbers the placement used.
+            box->dimensions.margin.left = margin_left;
+            box->dimensions.margin.right = margin_right;
             if (bs.has_top && bs.has_bottom && bs.margin_top_auto && bs.margin_bottom_auto &&
                 !solved_height) {
                 const float space = cb.height - inset.top - inset.bottom;
@@ -5414,6 +5494,8 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             const float used_bottom = bs.has_bottom ? inset.bottom : measured_bottom;
             if (box->node && box->node->is_element()) {
                 box->node->as_element()->set_used_insets(used_left, used_top, used_right, used_bottom);
+                box->node->as_element()->set_used_margins(margin_left, d.margin.top, margin_right,
+                                                          d.margin.bottom);
             }
         }
 

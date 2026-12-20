@@ -55,3 +55,19 @@ Saved `arc` still records after HTML document disposal; Chromium does not.
 Other retained path operations, geometry accuracy, and unrelated retained-object
 faults are not claimed fixed. The [task](../tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md)
 remains open.
+
+### Cost
+
+Run alone on one core, one warmup and 11 interleaved measurements:
+`python3 tests/canvas/cost_1258.py --main MAIN_BINARY --candidate build/litebird`.
+For 80000 quadratic calls across both interfaces in short paths with GC between
+batches, candidate source commit `f7500628b` measured main median 0.067613s,
+byte-identical main-copy 0.067956s (+0.51%), candidate 0.077263s (+14.27%).
+Median RSS was 35636 KiB for each; every checksum was 80000. The workload's
+increase is about 0.12 microseconds per call, including receiver validation and
+ordered conversions; it is not a claim of zero overhead.
+
+Local checks passed `make test` (1122 engine suites), conformance, JS/DOM/URL/XML
+conformance, WPT, `diff-trees`, `diff-xml`, `make fuzz`, and the focused
+`make -j2 asan-suite SUITE=tests/suites/1258-retained-quadratic.cpp`. The
+updated `tests/canvas/check_1251.py` also passed against the same main binary.

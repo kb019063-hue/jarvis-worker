@@ -29,6 +29,17 @@ nothing to reset, so a page that writes `mask` after `mask-border` keeps what
 it wrote; that belongs with the same work. Painting of a mask is separate again
 and is not asked for here.
 
+**Done in Phase 1288**
+(`docs/phases/1288-the-rest-of-masks-longhands.md`, finding 1288): the six are
+properties with their own grammars, initial values and computed values, `mask`
+writes them and reads a layer back out of them, and the lists are cut or
+repeated to the number of computed images as the browser's are.
+`tests/computed/1100-mask-override` differs on 86 of its 11,617 lines now (it
+was 1,087), with 1,001 mended and none lost; what is left is a computed `mask`
+whose layers are cut in the other direction and the keyword `initial` written
+for a longhand. `mask-border-*` is not written, because Chromium 158 has no
+such property to reset.
+
 ## Files
 
 `src/js/DomStyleBindings.cpp`, `tests/computed/1005-mask-repeat.html`,

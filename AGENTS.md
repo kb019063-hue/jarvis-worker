@@ -808,7 +808,7 @@ was when the last watch ended.
 | | | | |
 | **A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear** ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
 | | | | |
-| **The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset** ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
+| ~~**The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset**~~ **Done in Phase 1288** ([phase](docs/phases/1288-the-rest-of-masks-longhands.md), [finding](docs/findings/1288-a-shorthands-text-is-not-its-store.md)) ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
 | | | | |
 | **The canvas interfaces keep their members on the object** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |

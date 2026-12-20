@@ -30,9 +30,10 @@ With `/tmp/watch/pm/litebird` built from the original main and
 `TRY_LOT=build/litebird`:
 
 - `tools/watch/try.sh tests/canvas/1287-offscreen-width`: Chromium 158,
-  **582 readings, 143 mended, LOST 0**. This includes valid and invalid
+  **590 readings, 143 mended, LOST 0**. This includes valid and invalid
   strings, numbers and booleans, nested and borrowed restores, direct reads,
-  and own data/accessor and deleted-property controls.
+  own data/accessor and deleted-property controls, and eight native stroke
+  pixel readings after a converted width is restored.
 - The same command over `tests/canvas/1209-offscreen-state`,
   `1209-offscreen-numeric`, `1209-color-precision`, `1043-restored-paint`,
   `1043-restore-controls`, `1043-receiver-edges`, `1054-html-restore`,
@@ -44,6 +45,15 @@ With `/tmp/watch/pm/litebird` built from the original main and
 - `python3 tools/watch/1209-canvas-state-cost.py /tmp/watch/pm/litebird build/litebird`
   ran alone: 40,000 save/restore cycles, median of nine, 0.061867 seconds
   on main and 0.062913 seconds here (1.7% more).
+- `make -j2 -l1 asan-suite SUITE=tests/suites/1287-offscreen-numeric-width-restore.cpp`:
+  the focused suite passed under ASan and UBSan. An unrestricted first build
+  stalled while two large files compiled together; it was stopped and rerun
+  with the load limit.
+- `make -j2 test conformance js-conformance dom-conformance url-conformance xml-conformance wpt diff-trees diff-xml`:
+  passed: 1,139 engine suites and 114 cross-origin checks; WPT 9,570/9,824,
+  254 listed failures and none unlisted; XML differential zero differences in
+  4,000 documents and 3,000 round trips.
+- `make -j1 fuzz`: passed serially without findings.
 
 ## Still open
 

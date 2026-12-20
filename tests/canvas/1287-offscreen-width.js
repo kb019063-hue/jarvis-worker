@@ -14,3 +14,9 @@ x=make();x.lineWidth='3';x.save();x.lineWidth=7;Object.defineProperty(x,'lineWid
 x=make();x.lineWidth='3';x.save();x.lineWidth=7;Object.defineProperty(x,'lineWidth',{get:function(){return 'getter'},configurable:true});x.restore();OUT('own/getter => '+x.lineWidth);
 x=make();x.lineWidth='3';x.save();x.lineWidth=7;delete x.lineWidth;x.restore();OUT('deleted => '+x.lineWidth);
 var a=make(),b=make();a.lineWidth='3';a.save();b.lineWidth='7';b.save();a.lineWidth=9;b.lineWidth=11;a.restore.call(b);OUT('borrowed/a => '+a.lineWidth);OUT('borrowed/b => '+b.lineWidth);
+var paintWidths=['4','8','0.5',true];
+for(var i=0;i<paintWidths.length;i++){
+ var x=make();x.lineWidth=paintWidths[i];x.save();x.lineWidth=12;x.restore();x.beginPath();x.moveTo(8,2);x.lineTo(8,14);x.stroke();
+ OUT('pixel/'+i+'/center => '+Array.prototype.join.call(x.getImageData(8,8,1,1).data,','));
+ OUT('pixel/'+i+'/outer => '+Array.prototype.join.call(x.getImageData(13,8,1,1).data,','));
+}

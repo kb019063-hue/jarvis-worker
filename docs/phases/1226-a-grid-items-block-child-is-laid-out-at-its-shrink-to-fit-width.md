@@ -82,7 +82,15 @@ still resolving against the container's inner size
 `tests/suites/1226-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.cpp`
 pins the row's grid case, the non-grid control, the inline path and the
 flex item: it fails on `b04dd26` at the row's host height (125 against 85)
-and passes here. `make test` is 1093/1093, `make reftests` agrees with its
-ledger (365 pairs, 137 recorded disagreements), `check_docs --base
-origin/main` and `check_suites` are clean, and the suite alone passes
-under `make -j2 asan-suite`.
+and passes here. The first head of this phase laid every row item at a
+heuristic width and re-laid the item's whole subtree whenever the
+algorithm moved it, which on a nest of `display:flex` divs compounded
+per level: the deep pages `flex containers` and `laid out: chain of flex
+containers` timed out where `main` passes in 11–12 s. The sizing now runs
+before the pass, which lays each item at its hypothetical margin-box
+width, so an item the algorithm does not move is laid once and only a
+grow or a shrink re-lays — those two pages are 0 failed, slowest 11.5 s.
+`make test` is 1093/1093, `make reftests` agrees with its ledger (365
+pairs, 137 recorded disagreements), `check_docs --base origin/main` and
+`check_suites` are clean, and the suite alone passes under `make -j2
+asan-suite`.

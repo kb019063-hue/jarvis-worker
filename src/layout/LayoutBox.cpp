@@ -1615,8 +1615,15 @@ void LayoutBox::layout_block(float containing_width) {
         if (!leading_quirks_box)
             combined.append(child->collapsed_margin_top);
         const float hypothetical_border_top = at_parent_top ? 0.0f : (y_cursor + combined.value());
+        // The child's own layout may have re-resolved its percentages against
+        // the width it was given and replaced its style (`resolve_percentages`,
+        // the `updated != *style` branch), which the `cs` this loop bound
+        // above the call no longer names: a flex item's second layout (Phase
+        // 1273) makes that happen. Read through the box, as the auto margins
+        // below do; `clear_type` is not one of the fields the resolution
+        // changes, so `clear_to` above still answers it.
         const bool has_clearance =
-            (cs.clear_type != ClearType::None) && (clear_to > hypothetical_border_top);
+            (child->style->clear_type != ClearType::None) && (clear_to > hypothetical_border_top);
 
         float child_border_top = 0.0f;
         if (child->margin_self_collapsing) {

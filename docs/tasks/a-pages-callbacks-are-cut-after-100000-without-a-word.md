@@ -86,8 +86,12 @@ was cut at 750,000 on the previous build; Chromium 158 and this phase both
 print `finite channel => done 800001`. Here the previous build cut it in
 3.483 s, this phase completes it in 3.941 s, and an endless channel stops at
 the new count in 4.559 s, before the unchanged 10-second wall limit. The
-trade-off remains; finite pages that need more than one million callbacks are
-still open.
+original 240 ms `Date.now()` poll by zero-timeout was also rerun on this
+head. Chromium 158 printed `done after 62 turns`; `build/litebird --dump-dom
+--virtual-time-budget=16 /tmp/1261-row137-clock-poll.html` exited 0 in 0.008 s,
+printed `done after 66 turns`, and wrote nothing to stderr. The focused Phase
+1186 suite passed. The trade-off remains; finite pages that need more than one
+million callbacks are still open.
 
 ## Still open
 
@@ -107,7 +111,12 @@ bytes, but this task still has open work, so leave its row open.
 ## Files
 
 `src/main.cpp` (`run_page_loop`), `src/js/EventLoop.cpp` (`run_until_idle`,
-the timers), `include/litebird/js/EventLoop.hpp`
+the timers), `include/litebird/js/EventLoop.hpp`,
+`tests/suites/1261-an-800001-callback-page-settles-before-the-count-limit.cpp`,
+`tests/dom/1261-message-channel.html`, `tests/dom/1261-message-channel.js`,
+`tests/dom/1261-message-channel-endless.html`,
+`tests/dom/1261-message-channel-endless.js`,
+`tests/dom/1261-measure-message-channel-settlement.cjs`
 
 ## Described in
 

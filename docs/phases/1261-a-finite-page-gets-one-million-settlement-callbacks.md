@@ -36,6 +36,12 @@ runs an endless chain as a bound control.
   ceiling in 4.559 s, before the 10-second wall limit, with the cutoff
   diagnostic. The increased count therefore still bounds the stream without
   making it run to the wall limit in this build.
+- Re-ran row 137's original 240 ms `Date.now()` poll by zero-timeout on this
+  head. Chromium 158 printed `done after 62 turns`; `build/litebird --dump-dom
+  --virtual-time-budget=16 /tmp/1261-row137-clock-poll.html` exited 0 in
+  0.008 s, printed `done after 66 turns`, and wrote nothing to stderr. The
+  focused `1186-a-zero-timeout-chain-waits-four-milliseconds-past-five-levels`
+  suite passed too.
 - `make -j2 all` passed.
 - `make -j2 suite SUITE=tests/suites/1261-an-800001-callback-page-settles-before-the-count-limit.cpp`
   passed.

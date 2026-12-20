@@ -51,7 +51,10 @@ the style-attribute cases above, the rule cases (`#r1::before { content: \"a\" /
   It returns false for a `/` and for a bare word, and so the generic branch kept them. That is why the
   slash was never spaced and the bad declaration never dropped.
 
-**Checks.** `make -j2 all` builds on this branch (`BUILD_EXIT=0`). The suite
-`tests/suites/1274-the-computed-content-keeps-its-text-as-written.cpp` holds the values above, and runs alone
-(`make suite SUITE=…`) and under the sanitizer build (`make -j2 -- asan-suite SUITE=…`). The lanes are in the
-table of this pull request.
+**Checks**, on the branch merged with `origin/main` at `6aa0475` (the lanes ran in that order, each exit 0):
+`check_suites.py`; `check_docs.py --base origin/main`; `make test`; `make suite` for the suite of this phase;
+`conformance`; `js-conformance`; `dom-conformance`; `url-conformance`; `xml-conformance`; `wpt`; `diff-trees`;
+`diff-xml` (with `lxml`); `asan-build`; `fuzz` (plain build), with `tools/fuzz/fuzz_network.py --binary
+build-asan/litebird` for the sanitizer build. `make -j2 -- asan-suite SUITE=tests/suites/1274-…cpp` passed
+under the sanitizer build on the branch before its merge with `main` (the merge changes no engine source). The suite `tests/suites/1274-the-computed-content-keeps-its-text-as-written.cpp`
+holds the values above. The 1,060-image page of task 1026 is not part of this task.

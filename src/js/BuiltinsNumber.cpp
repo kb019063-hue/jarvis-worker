@@ -415,6 +415,26 @@ JsValue math_unary(const char* name, Fn fn) {
 
 } // namespace
 
+/// ECMA-262 §6.1.6.3 ToFloat16, taken from binary64 directly: the finite
+/// binary16 value nearest to `x`, ties to even, as a binary64. Scaling by a
+/// power of two is exact, and floor and the tie comparison are independent of
+/// the host floating-point rounding mode, so nothing is rounded twice.
+double js_to_float16(double x) {
+    if (!std::isfinite(x) || x == 0.0) return x;
+    const double magnitude = std::fabs(x);
+    if (magnitude >= 65520.0) return std::copysign(kInfinity, x);
+    int exponent = 0;
+    std::frexp(magnitude, &exponent);
+    const int step_exponent = std::max(-24, exponent - 11);
+    const double units = std::ldexp(magnitude, -step_exponent);
+    double rounded = std::floor(units);
+    const double fraction = units - rounded;
+    if (fraction > 0.5 || (fraction == 0.5 && std::fmod(rounded, 2.0) != 0.0)) {
+        rounded += 1.0;
+    }
+    return std::copysign(std::ldexp(rounded, step_exponent), x);
+}
+
 void install_number_builtins(JsIntrinsics& realm) {
     JsObject* np = realm.number_proto;
 
@@ -579,25 +599,11 @@ void install_number_builtins(JsIntrinsics& realm) {
     def("acosh", math_unary("acosh", [](double x) { return std::acosh(x); }));
     def("atanh", math_unary("atanh", [](double x) { return std::atanh(x); }));
     def("fround", math_unary("fround", [](double x) { return static_cast<double>(static_cast<float>(x)); }));
-    // Round directly from binary64 to binary16, avoiding a binary32
-    // intermediate (which can double-round a value just off a midpoint).
-    // Scaling by a power of two is exact; floor and the tie comparison are
-    // independent of the host floating-point rounding mode.
-    def("f16round", math_unary("f16round", [](double x) {
-        if (!std::isfinite(x) || x == 0.0) return x;
-        const double magnitude = std::fabs(x);
-        if (magnitude >= 65520.0) return std::copysign(kInfinity, x);
-        int exponent = 0;
-        std::frexp(magnitude, &exponent);
-        const int step_exponent = std::max(-24, exponent - 11);
-        const double units = std::ldexp(magnitude, -step_exponent);
-        double rounded = std::floor(units);
-        const double fraction = units - rounded;
-        if (fraction > 0.5 || (fraction == 0.5 && std::fmod(rounded, 2.0) != 0.0)) {
-            rounded += 1.0;
-        }
-        return std::copysign(std::ldexp(rounded, step_exponent), x);
-    }));
+    // Round from binary64 to binary16 directly, avoiding a binary32
+    // intermediate; the algorithm is js_to_float16, which is also what a
+    // binary16 store keeps its value through (TypedArray.cpp, getFloat16 and
+    // setFloat16 on a DataView).
+    def("f16round", math_unary("f16round", [](double x) { return js_to_float16(x); }));
     def("clz32", math_unary("clz32", [](double x) {
         uint32_t v = js_to_uint32(x);
         int count = 0;

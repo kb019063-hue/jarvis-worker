@@ -852,6 +852,13 @@ JsValue construct_dom_exception(Realm& realm, const InterfaceDef&, Args args, co
 
 } // namespace
 
+JsValue make_dom_exception_with_prototype(JsObject* prototype, const std::string& name, const std::string& message) {
+    JsValue error = JsValue::make_object();
+    error.object_val->prototype = prototype;
+    fill_dom_exception(error, name, message);
+    return error;
+}
+
 JsValue make_dom_exception(Realm& realm, const std::string& name, const std::string& message) {
     Realm* owner = nullptr;
     if (const JsValue& self = JsValue::current_this(); self.is_object_like()) {

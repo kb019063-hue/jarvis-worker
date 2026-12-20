@@ -186,6 +186,7 @@ public:
             m_rare->layout_border = EdgeSizes();
             m_rare->layout_padding = EdgeSizes();
             m_rare->has_used_insets = false;
+            m_rare->layout_clips = false;
         }
         clear_generated_text();
     }
@@ -225,6 +226,16 @@ public:
     }
     EdgeSizes layout_padding() const {
         return m_rare ? m_rare->layout_padding : EdgeSizes();
+    }
+    /// Whether the layout gave this element's box a `overflow` other than
+    /// `visible` (Phase 1401), which `scrollWidth`/`scrollHeight` read.
+    bool layout_clips() const { return m_rare && m_rare->layout_clips; }
+    void set_layout_clips(bool clips) {
+        if (clips) {
+            rare().layout_clips = true;
+        } else if (m_rare) {
+            m_rare->layout_clips = false;
+        }
     }
     Rect padding_box() const {
         const EdgeSizes b = layout_border();
@@ -563,6 +574,14 @@ public:
         /// Layout border widths (stored only when non-zero so Element pays 0 bytes).
         EdgeSizes layout_border;
         EdgeSizes layout_padding;
+        /// Whether this element's box clips its content (`overflow` other
+        /// than `visible`). CSSOM View's `scrollWidth`/`scrollHeight` measure
+        /// a box's scrollable overflow (CSS Overflow 3 §2.2) and stop at a
+        /// descendant that scrolls itself — what overflows it is reachable by
+        /// scrolling it — and that is the box's computed style's fact, not the
+        /// element's. Recorded by the layout pass so the two getters can
+        /// measure at query time, when every box is final (Phase 1401).
+        bool layout_clips{false};
         /// Weak reference to nested browsing context Document for `<iframe>` layout/paint.
         std::weak_ptr<Document> content_document;
         /// The `<img>` element's decoded animation, when its source is one.

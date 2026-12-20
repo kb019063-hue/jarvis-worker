@@ -218,6 +218,47 @@ std::shared_ptr<Element> stand_in_body(Realm& realm, const Node& near) {
     return body;
 }
 
+/// CSS Overflow 3 §2.2's *scrollable overflow* of an element's box, measured
+/// from its padding-box origin and without the padding box itself: how far, to
+/// the right and to the bottom, the boxes this one lays out reach. In-flow,
+/// floating and absolutely positioned descendants all count — each is this
+/// box's content as far as scrolling goes — and the walk stops at a descendant
+/// that clips its content, because what overflows a scroll container is
+/// reachable by scrolling *it*, never by scrolling an ancestor. Only the
+/// bottom-right extent is kept: Chromium 158 ignores content past the top or
+/// the left edge when it answers `scrollWidth`/`scrollHeight` (measured on
+/// 5 December 2026).
+///
+/// A descendant's *border* box is what counts, not its margin box: the layout
+/// resolves a block that is wider than its containing block by giving it a
+/// negative margin, and the used margin is not what the browser's answer
+/// reflects (same session: a 200px child in a 100px box is 200, and the same
+/// child with `margin-left: 99.6px` is 110).
+///
+/// Measured at query time rather than stored, because the extent is a walk of
+/// the element's descendants' final boxes, which is what the query has in hand
+/// once the layout has run (Phase 1401).
+static Rect content_overflow(const Element& element) {
+    const Rect pad = element.padding_box();
+    float width = 0.0f;
+    float height = 0.0f;
+    std::vector<std::shared_ptr<Node>> pending(element.children().begin(), element.children().end());
+    while (!pending.empty()) {
+        std::shared_ptr<Node> node = std::move(pending.back());
+        pending.pop_back();
+        if (!node || !node->is_element()) continue;
+        const auto descendant = std::static_pointer_cast<Element>(node);
+        if (!descendant->has_layout_box()) continue;
+        const Rect box = descendant->bounding_box();
+        width = std::max(width, box.right() - pad.x);
+        height = std::max(height, box.bottom() - pad.y);
+        if (descendant->layout_clips()) continue;
+        for (const auto& child : descendant->children()) pending.push_back(child);
+    }
+    return Rect(pad.x, pad.y, width, height);
+}
+
+
 void setup_element(Iface& I) {
     El E(I);
     E.getter("namespaceURI", [](Realm&, Element& el) {
@@ -552,13 +593,24 @@ void setup_element(Iface& I) {
         if (!ensure_element_layout(r, el)) return num(0);
         return num(std::round(el.layout_border().left));
     });
+    // CSSOM View §7.2: `scrollWidth` and `scrollHeight` answer the element's
+    // *scrolling area*, which is its scrollable overflow (Phase 1401).
     E.getter("scrollWidth", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        return num(std::round(el.padding_box().width));
+        const float pad = el.padding_box().width;
+        const float content = content_overflow(el).width;
+        // A box whose content fits answers its padding box; one whose content
+        // overflows answers the content plus its trailing padding, which is
+        // what the scrollable overflow rectangle is (Chromium 158, measured on
+        // 5 December 2026: `padding: 5px` around a 200px child is 210, and the
+        // same box with a child that fits is its own 110).
+        return num(std::lround(content > pad ? content + el.layout_padding().right : pad));
     });
     E.getter("scrollHeight", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        return num(std::round(el.padding_box().height));
+        const float pad = el.padding_box().height;
+        const float content = content_overflow(el).height;
+        return num(std::lround(content > pad ? content + el.layout_padding().bottom : pad));
     });
     // Nothing scrolls: the offsets stay zero whatever is assigned.
     E.accessor("scrollTop", [](Realm&, Element&) { return num(0); }, [](Realm&, Element&, const JsValue&) {});

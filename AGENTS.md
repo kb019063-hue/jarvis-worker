@@ -975,3 +975,4 @@ was when the last watch ended.
 | | | | |
 | **A cross-realm `RegExp` constructor is accepted by the legacy getters, where B.2.5.2 asks for this realm's `%RegExp%`: the six `this-cross-realm-constructor.js` tests fail with "Expected a TypeError to be thrown but no exception was thrown at all"** ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
 | | | | |
+| **A box answers the area it would scroll** — `scrollWidth`/`scrollHeight` are the box's scrollable overflow, not its padding box; **Done in Phase 1401** ([phase](docs/phases/1401-a-box-answers-the-area-it-would-scroll.md), [finding](docs/findings/1401-scrollwidth-answered-the-padding-box.md)). **Still open:** the offsets move nothing, and a line of text measures as its line | | | |

@@ -741,6 +741,16 @@ enum class ValueKind {
     /// refused. A `calc()` is kept whatever it makes, and the computed value
     /// floors it at zero (Phase 1248).
     TabSize,
+    /// `<number [0,∞]> | <percentage [0,∞]> | normal` (`zoom`, CSS Viewport 1
+    /// §5.3): `normal` reads back as written, a number as the number it makes
+    /// (`1e3` is `1000`) and a percentage as the percentage (`50%` stays
+    /// `50%`), neither negative, and a `calc()` that makes one of them is kept
+    /// folded inside `calc(...)` (`calc(1 + 0.5)` is `calc(1.5)`,
+    /// `calc(50% * 2)` is `calc(100%)`). A calculation of no type — one that
+    /// mixes a number and a percentage (`calc(1 + 50%)`) — and one that makes a
+    /// length are refused, as Chromium 158 refuses them. The computed value is
+    /// the number, and a zoom of zero or less is `1` (Phase 1259).
+    Zoom,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
 
@@ -1182,6 +1192,12 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["orphans"] = {ValueKind::Integer, {}};
         rules["widows"] = {ValueKind::Integer, {}};
         rules["tab-size"] = {ValueKind::TabSize, {}};
+        // CSS Viewport 1 §5.3: `zoom` is a number, a percentage or `normal`,
+        // and this engine had no grammar for it, so any text was a
+        // declaration — `zoom: red`, `zoom: -1`, `zoom: 1px` and
+        // `zoom: calc(1 + 0.5)` all read back where Chromium 158 refuses all
+        // but the calculation and folds that (Phase 1259).
+        rules["zoom"] = {ValueKind::Zoom, {}};
         rules["font-size"] = {ValueKind::FontSize, {"xx-small", "x-small", "small", "medium", "large", "x-large",
                                                     "xx-large", "xxx-large", "smaller", "larger"}};
         rules["line-height"] = {ValueKind::LineHeight, {"normal"}};
@@ -3156,6 +3172,71 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 return false;
             }
             return normalize_length(value, out) && !is_negative_length(out);
+        }
+        case ValueKind::Zoom: {
+            // `<number [0,∞]> | <percentage [0,∞]> | normal` (CSS Viewport 1
+            // §5.3). A keyword reads back `normal`; a number is written as the
+            // number it makes (`1e3` is `1000`, `2.0` is `2`, `-0` is `0`), and
+            // a percentage as the percentage (`50%` stays `50%`, `150%` stays
+            // `150%`), neither negative. A `calc()` is kept folded inside
+            // `calc(...)`: one that makes a number reads `calc(1.5)` and one
+            // that makes a percentage `calc(100%)`. A calculation of no type
+            // (`calc(1 + 50%)`, a number and a percentage added) and one that
+            // makes a length (`calc(1px)`) are no zoom, and one waiting on a
+            // `var()` or an `env()` keeps its text as it was written, as
+            // Chromium 158 does with all of these (Phase 1259).
+            if (lower == "normal") {
+                out = "normal";
+                return true;
+            }
+            std::size_t at = 0;
+            double number = 0;
+            if (parse_css_number(lower, at, number)) {
+                // A zoom that is not a finite number is no zoom: Chromium 158
+                // clamps `1e400` to the largest float and keeps it
+                // (`3.40282e+38`), a value this engine has no text for.
+                if (number < 0 || !std::isfinite(number)) return false;
+                if (at == lower.size()) {
+                    out = format_number(number == 0 ? 0.0 : number);
+                    return true;
+                }
+                if (at + 1 == lower.size() && lower[at] == '%') {
+                    out = format_number(number == 0 ? 0.0 : number) + "%";
+                    return true;
+                }
+                return false;
+            }
+            if (!litebird::grid_calc_family(lower).empty()) {
+                const std::string math = ascii_lower(value);
+                litebird::CalcNode root;
+                if (!litebird::calc_parse(math, root)) return false;
+                // A `+` or a `-` with no space on each side is no operator
+                // (CSS Values 4 §10.1): `calc( 1+2 )` is refused.
+                if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
+                const unsigned mask = litebird::calc_detail::type_mask(root);
+                if (mask == litebird::calc_detail::kNumber) {
+                    litebird::CalcTriple triple;
+                    if (!litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) return false;
+                    if (triple.dimension) return false;
+                    // `calc(-0)` is written `calc(0)`: the sign of a zero is
+                    // no part of the value, and Chromium 158 writes it so.
+                    out = "calc(" + litebird::calc_num_text(triple.number == 0 ? 0.0 : triple.number) + ")";
+                    return true;
+                }
+                if (mask == litebird::calc_detail::kPercent) {
+                    litebird::CalcTriple triple;
+                    if (!litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) return false;
+                    if (!triple.dimension || triple.px != 0.0) return false;
+                    out = "calc(" + litebird::calc_num_text(triple.percent == 0 ? 0.0 : triple.percent) + "%)";
+                    return true;
+                }
+                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
+                    out = value;
+                    return true;
+                }
+                return false;
+            }
+            return false;
         }
         case ValueKind::Integer: {
             std::size_t at = 0;
@@ -12922,6 +13003,49 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
                        std::isdigit(static_cast<unsigned char>(computed[1]))) {
                 computed = "0px";
             }
+        }
+    }
+    // A `zoom` computes to its number (CSS Viewport 1 §5.3): `normal` is `1`,
+    // a percentage a hundredth of itself, and a calculation what it makes. A
+    // zoom of zero or less computes to `1` — Chromium 158 reads `0`, `0%`,
+    // `-0`, `calc(0)`, `calc(0%)` and `calc(-1)` all as `1`, where `0.5` stays
+    // `0.5` and `0.0001` stays `0.0001` (Phase 1259). A calculation the
+    // cascade could not resolve (`env()`) is invalid at computed-value time
+    // and takes the initial value.
+    {
+        const auto rule = property_rules().find(name);
+        if (rule != property_rules().end() && rule->second.kind == ValueKind::Zoom) {
+            const std::string lower = ascii_lower(computed);
+            double number = 0.0;
+            bool known = false;
+            if (lower == "normal") {
+                number = 1.0;
+                known = true;
+            } else if (lower.find("calc(") != std::string::npos) {
+                litebird::CalcTriple triple;
+                if (litebird::calc_detail::operator_spacing_ok(lower) &&
+                    litebird::calc_eval_text(lower, litebird::CalcContext{}, triple)) {
+                    if (!triple.dimension) {
+                        number = triple.number;
+                        known = true;
+                    } else if (triple.px == 0.0) {
+                        number = triple.percent / 100.0;
+                        known = true;
+                    }
+                }
+            } else {
+                std::size_t at = 0;
+                if (parse_css_number(lower, at, number)) {
+                    if (at == lower.size()) {
+                        known = true;
+                    } else if (at + 1 == lower.size() && lower[at] == '%') {
+                        number /= 100.0;
+                        known = true;
+                    }
+                }
+            }
+            computed = known ? (number > 0.0 ? litebird::calc_num_text(number) : std::string("1"))
+                             : initial_value(name);
         }
     }
     return computed;

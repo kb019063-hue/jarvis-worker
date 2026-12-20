@@ -1332,7 +1332,10 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, static_cast<std::size_t>(border_style.right));
     hash_combine(h, static_cast<std::size_t>(border_style.bottom));
     hash_combine(h, static_cast<std::size_t>(border_style.left));
-    hash_color(h, border_color);
+    hash_color(h, border_color.top);
+    hash_color(h, border_color.right);
+    hash_color(h, border_color.bottom);
+    hash_color(h, border_color.left);
     hash_combine(h, hash_float(border_radius));
     hash_combine(h, hash_float(border_radius_percent));
     // The outline is part of the key: two boxes that differ only in it paint
@@ -5802,7 +5805,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             Color parsed;
             if (Color::looks_like_color(part) &&
                 Color::try_parse(part, parsed, style.color, style.dark_color_scheme)) {
-                style.border_color = parsed;
+                style.border_color = EdgeColors(parsed);
             } else if (std::isdigit(static_cast<unsigned char>(part[0]))) {
                 style.border_width = EdgeSizes(parse_length(part, 0.0f));
             }
@@ -5832,7 +5835,14 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                prop == "border-bottom-color" || prop == "border-left-color") {
         Color parsed;
         if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
-            style.border_color = parsed;
+            // One value for `border-color` (the one-to-four split reached the
+            // longhands through expand_shorthand first); a longhand colours
+            // its own edge and leaves the other three as they are.
+            if (prop == "border-top-color") style.border_color.top = parsed;
+            else if (prop == "border-right-color") style.border_color.right = parsed;
+            else if (prop == "border-bottom-color") style.border_color.bottom = parsed;
+            else if (prop == "border-left-color") style.border_color.left = parsed;
+            else style.border_color = EdgeColors(parsed);
         }
     } else if (prop == "border-style" || prop == "border-top-style" || prop == "border-right-style" ||
                prop == "border-bottom-style" || prop == "border-left-style") {
@@ -8579,7 +8589,10 @@ void StyleResolver::interpolate_styles(ComputedStyle& target, const ComputedStyl
     target.opacity = lerp_f(from.opacity, to.opacity, t);
     target.color = lerp_color(from.color, to.color, t);
     target.background_color = lerp_color(from.background_color, to.background_color, t);
-    target.border_color = lerp_color(from.border_color, to.border_color, t);
+    target.border_color = EdgeColors(lerp_color(from.border_color.top, to.border_color.top, t),
+                                     lerp_color(from.border_color.right, to.border_color.right, t),
+                                     lerp_color(from.border_color.bottom, to.border_color.bottom, t),
+                                     lerp_color(from.border_color.left, to.border_color.left, t));
 
     if (from.width >= 0.0f && to.width >= 0.0f) target.width = lerp_f(from.width, to.width, t);
     if (from.height >= 0.0f && to.height >= 0.0f) target.height = lerp_f(from.height, to.height, t);

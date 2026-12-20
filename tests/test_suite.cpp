@@ -8076,7 +8076,7 @@ TEST(css_pseudo_classes) {
 
     // Verify :checked
     auto style_chk = resolver.resolve_style(chk);
-    assert(style_chk.border_color == Color::parse("green"));
+    assert(style_chk.border_color == EdgeColors(Color::parse("green")));
 
     // Verify :disabled
     auto style_btn = resolver.resolve_style(btn);
@@ -13653,7 +13653,7 @@ TEST(css_shorthand_expansion_and_important) {
     StyleResolver border_resolver;
     auto bordered = border_resolver.resolve_style(border_doc->get_element_by_id("b"), nullptr);
     assert(bordered.border_width.top == 3.0f);
-    assert(bordered.border_color.g == 255 && bordered.border_color.r == 0);
+    assert(bordered.border_color.top.g == 255 && bordered.border_color.top.r == 0);
 
     // !important outranks a more specific normal declaration.
     StyleResolver important_resolver;
@@ -17710,7 +17710,7 @@ TEST(css_whitespace_does_not_change_selector_or_value_meaning) {
     auto shorthand = resolve(padded("#box{margin:{p}1px {p}2px {p}3px {p}4px;font:{p}bold {p}20px {p}serif;border:{p}2px solid rgb(0,0,255)}"), box, "box");
     assert(shorthand.margin == EdgeSizes(1, 2, 3, 4));
     assert(shorthand.font_size == 20.0f && shorthand.font_weight == 700);
-    assert(shorthand.border_width.top == 2.0f && shorthand.border_color == Color(0, 0, 255));
+    assert(shorthand.border_width.top == 2.0f && shorthand.border_color == EdgeColors(Color(0, 0, 255)));
     auto timing = resolve(padded("#box{animation-duration:{p}250ms{p};transition-duration:{p}500ms{p};grid-area:{p}1{p}/{p}2{p}/{p}3{p}/{p}4{p}}"), box, "box");
     assert(timing.animation_duration == 0.25f && timing.transition_duration == 0.5f);
     assert(timing.grid_row_start == 1 && timing.grid_column_start == 2 && timing.grid_row_end == 3 && timing.grid_column_end == 4);
@@ -24721,7 +24721,7 @@ static void test_css_color45_style_resolver_dom_and_svg_integration() {
     auto st_a = resolver.resolve_style(el_a);
     assert(st_a.color == Color(255, 0, 0, 255)); // invalid second rule rejected
     assert(st_a.background_color == Color(255, 128, 128, 255));
-    assert(st_a.border_width.top == 2.0f && st_a.border_color == Color(255, 0, 0, 255));
+    assert(st_a.border_width.top == 2.0f && st_a.border_color == EdgeColors(Color(255, 0, 0, 255)));
     assert(st_a.box_shadow.has_shadow && st_a.box_shadow.x_offset == 3.0f && st_a.box_shadow.y_offset == 4.0f);
     assert(st_a.box_shadow.color.b == 255 && st_a.box_shadow.color.a == 128);
     assert(st_a.filters.size() == 1 && st_a.filters[0].type == FilterType::DropShadow);

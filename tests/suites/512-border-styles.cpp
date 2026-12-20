@@ -54,8 +54,8 @@ TEST(border_styles_paint_as_their_style_not_as_solid) {
         const auto a = resolver.resolve_style(doc->get_element_by_id("a"), nullptr);
         assert(a.border_style.top == BorderStyle::Dashed && a.border_style.right == BorderStyle::Dashed &&
                a.border_style.bottom == BorderStyle::Dashed && a.border_style.left == BorderStyle::Dashed);
-        assert(a.border_width.top == 2.0f && a.border_color.r == 0x11 && a.border_color.g == 0x22 &&
-               a.border_color.b == 0x33);
+        assert(a.border_width.top == 2.0f && a.border_color.top.r == 0x11 && a.border_color.top.g == 0x22 &&
+               a.border_color.top.b == 0x33);
         const auto b = resolver.resolve_style(doc->get_element_by_id("b"), nullptr);
         assert(b.border_style.top == BorderStyle::Dotted && b.border_style.right == BorderStyle::Double &&
                b.border_style.bottom == BorderStyle::Double && b.border_style.left == BorderStyle::Dotted);
@@ -68,7 +68,7 @@ TEST(border_styles_paint_as_their_style_not_as_solid) {
         assert(e.border_style.top == BorderStyle::None && e.border_style.right == BorderStyle::None);
         const auto f = resolver.resolve_style(doc->get_element_by_id("f"), nullptr);
         assert(f.border_style.top == BorderStyle::Inset && f.border_style.bottom == BorderStyle::Inset);
-        assert(f.border_color.g == 0x80);
+        assert(f.border_color.top.g == 0x80);
         const auto g = resolver.resolve_style(doc->get_element_by_id("g"), nullptr);
         assert(g.border_style.top == BorderStyle::None);
     }

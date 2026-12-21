@@ -52,14 +52,24 @@ The suite holds both.
 
 ## What it was measured with
 
-- `tests/suites/1311-intl-numberformat.cpp`, one suite of 90-odd assertions
-  whose every expected string was read out of **Node v22.22.3** (ICU) and
-  written with the four invisible characters escaped. `make suite
-  SUITE=1311-intl-numberformat` prints one line; the suite passes.
-- `make test` — every suite before this one passes, unchanged, and this one
-  with them.
+- `tests/suites/1311-intl-numberformat.cpp`, one suite of ninety-odd
+  assertions whose every expected string was read out of **Node v22.22.3**
+  (ICU) and written with the four invisible characters escaped.
+  `make suite SUITE=intl_numberformat_answers_the_four_locale_patterns`
+  **passes**; on the tree before this phase the same suite fails on its first
+  assertion, because `Intl` is `undefined` and the read is a `TypeError`.
+- `make test` — **1,152 suites, all passed**, this one among them.
+- `make conformance` **1,973/1,973**, `make js-conformance`
+  **1,154/1,158**, `make dom-conformance` **678/678**, `make
+  url-conformance` **1,188/1,188** and `make wpt` **9,570/9,824**: every
+  count what it was before this phase, which is the point — a new global
+  changes nothing a corpus already grades.
 - `python3 tools/ci/check_suites.py` and
-  `python3 tools/ci/check_docs.py --base origin/main`.
+  `python3 tools/ci/check_docs.py --base origin/main` — both clean.
+
+The build in the sandbox was `-O0` (a whole engine at `-O2` on two cores does
+not finish inside a turn); CI's plain build runs the same suites, and no suite
+this phase touches is a timing one.
 
 No scoreboard moved: `Intl` is in no corpus this repository runs (test262's
 `intl402` suite is not vendored, and the thirteen directories `make test262`

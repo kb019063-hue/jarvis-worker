@@ -6,13 +6,27 @@ A probe run before the pull request was opened, over 25 declaration lists, found
 
 **What Phase 1203 did** ([phase](docs/phases/1203-declaration-list-boundary-differential.md), [finding](docs/findings/1203-declaration-list-reference-divergences.md)): expanded the corpus with declaration-boundary and custom-property token-stream cases; diagnosed three reference-agreed engine divergences and one oracle disagreement; kept the ledger empty. The vocabulary has 126 lists. The 400-case seed-3 run graded 11,764 answers with 331 exclusions and zero engine disagreements; the 1,000-case seed-2 run graded 29,563 answers with 847 exclusions and zero engine disagreements. The 200-case seed-1 baseline also passed with zero disagreements.
 
-**Still open:** the three engine causes below, each recorded as its own row. These examples are held out of the zero-debt corpus until fixes can be independently claimed and verified. The ledger remains empty; known mismatches are not disguised as regressions or omitted from this write-up.
+**What Phase 1315 did** ([phase](../phases/1315-margin-comments.md),
+[finding](../findings/1315-margin-comments.md)): concrete `margin` components separated by comments
+now remain separate at the cssText/attribute/script doors, before escape decoding. The first
+example below is accepted and expands correctly through all five measured doors. A mixed
+CSS-wide keyword is rejected rather than accepted as one side. The 204-snapshot trial has
+**78 mended, LOST 0**, with both references agreeing on all 204 expectations. The suite fails on
+base `85b1881` and passes fixed. The repeated-custom-property order cause was independently
+resolved in Phase 1278; it is not changed by Phase 1315.
+
+**Still open:** the custom-property block boundary below and the broader
+[comment token-boundary follow-ups](1315-comment-token-boundaries.md), including nested-function
+comments, the closed-rule hex-escape boundary, other properties and pending token streams.
+The full fixture retains 27 existing differences; none are added to an expectation ledger.
+The lane's ledger remains empty. The historical probe examples below distinguish the fixes
+from the still-open cause.
 
 | Cause | Minimal input | References | Litebird |
 |---|---|---|---|
-| Comment-separated margin shorthand | `margin: 1px/**/2px/**/3px/**/4px` | Accepts four-value margin | Rejects declaration |
+| Comment-separated margin shorthand | `margin: 1px/**/2px/**/3px/**/4px` | Accepts four-value margin | Fixed in Phase 1315 for concrete components |
 | Custom-property block boundary | `--x: { a: b; c: d }` | Keeps token stream intact | Serializes a different value |
-| Repeated custom-property order | `--x: red; color: var(--x); --x: blue` | Emits `color` before `--x` | Emits `--x` before `color` |
+| Repeated custom-property order | `--x: red; color: var(--x); --x: blue` | Emits `color` before `--x` | Fixed independently in Phase 1278 |
 
 The oracle-only disagreement on `--x: red !important junk` remains ungraded because jsdom and Chromium differ.
 

@@ -675,7 +675,7 @@ inline std::string css_number_text(double value) {
 
 // The value of a `font-style: oblique <angle>`, as Chromium 158 answers it
 // twice, and it answers it wrongly by the standard twice over. Both are
-// measured, not guessed (the pages of Phase 1331, and the finding):
+// measured, not guessed (the pages of Phase 1329, and the finding):
 //
 // - the range [-90deg, 90deg] CSS Fonts 4 §2.3 gives the angle is checked on
 //   the **number as written**, whatever its unit: `oblique 95grad` and

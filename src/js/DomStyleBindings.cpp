@@ -906,7 +906,7 @@ enum class ValueKind {
     /// The angle reads back with the unit a page wrote and the number CSSOM
     /// writes (`0.5turn`, `10deg`), and as `normal` when it is zero -- and the
     /// computed value is that angle in degrees on the quarter-degree grid
-    /// Chromium 158 keeps (Phase 1331).
+    /// Chromium 158 keeps (Phase 1329).
     FontStyle,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
@@ -13913,7 +13913,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // `oblique 0.1deg` computes `normal` because the grid reaches zero.
         // The declared value's own text is no use here: `oblique 0.5rad` is
         // the same skew as `oblique 28.5deg`, and the grid is the browser's
-        // answer to how much of it a page can see (Phase 1331).
+        // answer to how much of it a page can see (Phase 1329).
         const std::string_view whole = css_trim_view(value);
         if (whole.size() > 7 && css_is_space(whole[7]) &&
             ascii_lower(std::string(whole.substr(0, 7))) == "oblique") {

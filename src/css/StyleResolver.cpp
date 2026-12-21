@@ -1366,7 +1366,7 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, static_cast<std::size_t>(font_style));
     // The angle of `font-style: oblique <angle>` is part of the style: two
     // boxes that differ only in it are drawn by different shears, so they must
-    // not share an interned style (Phase 1331).
+    // not share an interned style (Phase 1329).
     hash_combine(h, font_style_oblique_stated ? 1u : 0u);
     hash_combine(h, hash_float(font_style_oblique_deg));
     // Part of the key, not decoration: two boxes that differ only in
@@ -4076,7 +4076,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         // 45deg; font: 20px serif` is upright -- and the angle goes with the
         // keyword it belongs to, which is why the reset is written as a value
         // of the longhand rather than as a field the loop forgets to clear
-        // (Phase 1331).
+        // (Phase 1329).
         bool saw_style = false;
         const std::vector<std::string> tokens = split_tokens(trim(val));
         for (std::size_t t = 0; t < tokens.size(); ++t) {
@@ -4103,7 +4103,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             }
             else if (lowered == "oblique") {
                 // `font: oblique 10deg 16px serif` names the angle in a token
-                // of its own (CSS Fonts 4 §2.3). Before Phase 1331 the loop
+                // of its own (CSS Fonts 4 §2.3). Before Phase 1329 the loop
                 // took the word and left the angle behind, and the angle was
                 // then read as neither a size nor a family and dropped.
                 std::string style = "oblique";
@@ -6267,7 +6267,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // it is, and `@font-face { font-style: oblique }` has to find the
         // oblique face. When neither can be had the two are answered alike:
         // both are synthesised by the same shear -- by the angle's own shear
-        // since Phase 1331, where the whole value used to be the keyword and
+        // since Phase 1329, where the whole value used to be the keyword and
         // `oblique 10deg` was dropped as no value of this property.
         //
         // CSS Fonts 4 §2.3 makes the angle the computed value, on Chromium's
@@ -7937,7 +7937,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         // The angle of an `oblique` is part of the property and inherits with
         // it (CSS Fonts 4 §2.3): a `<span>` in an `oblique 30deg` box leans by
         // 30deg, and one that kept the 14deg default would lean differently
-        // from the text on either side of it (Phase 1331).
+        // from the text on either side of it (Phase 1329).
         style.font_style_oblique_stated = parent_style->font_style_oblique_stated;
         style.font_style_oblique_deg = parent_style->font_style_oblique_deg;
         style.font_kerning = parent_style->font_kerning;

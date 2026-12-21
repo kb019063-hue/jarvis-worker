@@ -1,4 +1,4 @@
-// Phase 1331, finding 1331: `font-style: oblique <angle>` names its own slant.
+// Phase 1329, finding 1329: `font-style: oblique <angle>` names its own slant.
 // Before this phase the property was three keywords and nothing else: the CSS
 // grammar took `oblique` and dropped everything after it, so `oblique 10deg`
 // was no value at all and the declaration never reached either cascade; the
@@ -7,7 +7,7 @@
 // which is tan(14deg) and the angle a bare `oblique` should have.
 //
 // The oracle is Chromium 158.0.0, read through `tools/watch/chrome.sh` on the
-// pages this suite pins (`tests/computed/1331-oblique-angle.html`), and what
+// pages this suite pins (`tests/computed/1329-oblique-angle.html`), and what
 // it answers is two rules, neither of them quite the standard's:
 //
 // - the [-90deg, 90deg] range CSS Fonts 4 §2.3 gives the angle is checked on

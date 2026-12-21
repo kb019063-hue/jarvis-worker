@@ -110,7 +110,7 @@ struct DrawTextCommand {
     /// and `tan(14deg)` for a bare `oblique` (CSS Fonts 4 §2.3). Carried
     /// beside `font_italic` for the same reason: the drawn glyph has to lean by
     /// the angle the style asked for, and the cache holds one bitmap per skew
-    /// because the skew changes the ink (Phase 1331).
+    /// because the skew changes the ink (Phase 1329).
     float font_oblique_skew{0.25f};
     /// `font-kerning` reduced to the question the painter asks: whether the
     /// face's pair adjustments are applied to this run. Carried rather than

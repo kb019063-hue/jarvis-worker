@@ -668,7 +668,7 @@ std::vector<std::string> ordered_face_paths(std::vector<std::string> paths, std:
 /// of horizontal run per px of height above the baseline, which is
 /// tan(14 degrees) -- the angle CSS Fonts 4 gives an `oblique` that names none,
 /// and the one Chrome skews by. A `font-style: oblique 10deg` carries its own
-/// skew (`tan(10deg)` is 0.176) and the glyph cache keys on it (Phase 1331).
+/// skew (`tan(10deg)` is 0.176) and the glyph cache keys on it (Phase 1329).
 inline constexpr float kSyntheticObliqueSkew = 0.25f;
 
 class FontRenderer {
@@ -1109,7 +1109,7 @@ private:
         /// The skew in thousandths of a px of run per px of height, 0 upright:
         /// a 14deg oblique (250) and a 10deg one (176) are different bitmaps
         /// of the same glyph, so a key that said only "slanted" would answer
-        /// one for the other (Phase 1331).
+        /// one for the other (Phase 1329).
         int skew_milli, shaped;
         bool operator==(const GlyphCacheKey&) const = default;
     };

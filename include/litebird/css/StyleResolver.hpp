@@ -322,7 +322,7 @@ enum class FontStyle : uint8_t {
 };
 
 /// How far an `oblique` that names no angle leans: CSS Fonts 4 §2.3 gives
-/// `font-style: oblique` (the bare keyword) 14deg, and Phase 1331 made the
+/// `font-style: oblique` (the bare keyword) 14deg, and Phase 1329 made the
 /// synthesised shear read the angle instead of a constant `tan(14deg)`.
 inline constexpr float kObliqueDefaultDegrees = 14.0f;
 
@@ -722,7 +722,7 @@ struct ComputedStyle {
     /// the baseline. An `oblique` (and an `italic`) that names no angle leans
     /// by `FontRenderer`'s own `tan(14deg)`, which is `0.25` and not the
     /// `tan` of anything: it is the skew every slanted glyph in the engine was
-    /// drawn by before Phase 1331, and a page that names no angle still is.
+    /// drawn by before Phase 1329, and a page that names no angle still is.
     /// A stated angle leans by its own `tan`. 0 when the text is upright.
     float oblique_skew() const {
         if (font_style == FontStyle::Normal) return 0.0f;

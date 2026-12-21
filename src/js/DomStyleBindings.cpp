@@ -12830,6 +12830,24 @@ std::string blockified_display(const std::string& display) {
     return display;
 }
 
+/// Whether the element is an item of a flex or grid container: its parent
+/// element's computed `display` is one of the four container values (CSS
+/// Flexbox 1 §4, CSS Grid 1 §4). A generated box has its own question
+/// (`generated_box_is_item`): a generated box is a child of its originating
+/// element, an element a child of its parent element.
+bool element_is_flex_or_grid_item(Realm& realm, const Element& element, int depth) {
+    const std::shared_ptr<Node> parent = element.parent();
+    if (!parent || !parent->is_element()) return false;
+    const Element& parent_element = static_cast<const Element&>(*parent);
+    const Node* root = tree_root_of(parent_element);
+    Block own;
+    compute_block(realm, parent_element, own, root);
+    const std::string display =
+        ascii_lower(trim(computed_value(realm, parent_element, own, "display", depth + 1)));
+    return display == "flex" || display == "inline-flex" || display == "grid" ||
+           display == "inline-grid";
+}
+
 /// Whether the originating element of a generated box is a flex or grid
 /// container, which makes the box an item of it.
 bool generated_box_is_item(Realm& realm, const Element& element, int depth) {
@@ -13264,6 +13282,20 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // too. Chromium 158 does that for the box; for an element the engine
         // has not blockified an item yet, and that is left as it is.
         if (block.generated && (out_of_flow || floated || generated_box_is_item(realm, element, depth))) {
+            out = blockified_display(out);
+        }
+        // An element child of a flex or grid container is an item (CSS
+        // Flexbox 1 §4, CSS Grid 1 §4) and an item is blockified as an
+        // out-of-flow box is (CSS Display 3 §2.7): Chromium 158 answers
+        // `block` for the `span` of `nav { display: flex }`, `inline-flex`
+        // reads `flex`. The layout makes the item a block since Phase 1160;
+        // this is the read path's same rule, which answers from the
+        // declarations. An out-of-flow or floated child is blockified above
+        // already, and is not an item.
+        if (!block.generated && !out_of_flow && !floated &&
+            (out == "inline" || out == "inline-block" || out == "inline-flex" ||
+             out == "inline-grid" || out == "inline-table") &&
+            element_is_flex_or_grid_item(realm, element, depth)) {
             out = blockified_display(out);
         }
         return out;

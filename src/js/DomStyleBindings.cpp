@@ -14533,52 +14533,49 @@ bool cascade_keeps_box_out_of_flow(Realm& realm, const Element& element) {
 /// The used `left`, `top`, `right` and `bottom` of an element the layout
 /// placed out of flow. `false` when it has no such box: a box still in the
 /// flow keeps CSSOM's computed `auto`, which is what a browser reads too.
-// The used horizontal margin of a picture whose margin is `auto` (CSS 2.1
-// §10.3.2 and §10.3.3): a browser reports the length, where the computed value
-// is the keyword `auto` (row 92, Phase 1227). An inline or floated picture
-// reports 0. A block picture in normal flow reports what its block container
-// gave it, and its parent must be a block container with a layout box of its
-// own. A flex or grid item, an absolutely positioned picture, and a block box
-// that is not a picture keep the computed keyword; those are the open part of
-// the row.
-bool used_auto_margin_of_image(Realm& realm, const Element& element, const Block& block,
-                               bool left, float& out) {
+// The used margin of a box whose computed margin is the keyword `auto` (CSS
+// 2.1 §10.3.2 and §10.3.3): a browser reports the length the layout used,
+// not the keyword (rows 92 and 825, Phases 1227 and 1291). A float reports 0
+// (CSS 2.1 §10.3.5), and so does a picture or an atomic inline
+// (§10.3.2/§10.3.9); a plain inline non-replaced box keeps the keyword,
+// which is what Chromium 158 reads back for a `span` (Virel's trial of row
+// 825). Otherwise the layout's own answer is reported, stored where it
+// resolved the margin: what a block container split its free space into
+// (§10.3.3), what a flex line gave the item's auto margins (CSS Flexbox §9.5
+// and Box Alignment 3 §3.1), and what an absolutely positioned box's insets
+// left (CSS 2.1 §10.3.7/§10.6.4). `side`: 0 left, 1 top, 2 right, 3 bottom.
+bool used_auto_margin_of_box(Realm& realm, const Element& element, const Block& block,
+                             int side, float& out) {
     if (block.orphan || block.generated) return false;
-    if (element.tag_name() != "img") return false;
     if (!element.is_connected() || element.is_foreign()) return false;
     if (auto document = element.owner_document()) document->ensure_layout();
     if (!element.has_layout_box()) return false;
     // The computed values, not the declared text: an unset `display` or
     // `float` is its initial value, which the declared text does not hold.
     const std::string display = ascii_lower(computed_longhand(realm, element, block, "display", 1));
-    const std::string position = ascii_lower(computed_longhand(realm, element, block, "position", 1));
     const std::string floated = ascii_lower(computed_longhand(realm, element, block, "float", 1));
     if (display == "none") return false;
-    if (position == "absolute" || position == "fixed") return false;   // open: row 92
-    // An auto margin of an inline box, and of a float, is 0 (CSS 2.1 §10.3.2
-    // and §10.3.5): a browser reports `0px` for it, not the keyword.
-    if (display == "inline" || floated != "none") {
+    // An auto margin of a float is 0 (CSS 2.1 §10.3.5): a browser reports
+    // `0px` for it, not the keyword. A non-replaced inline box keeps the
+    // keyword; a picture's and an atomic inline's report 0 (CSS 2.1 §10.3.2
+    // and §10.3.9, and row 92's control).
+    if (floated != "none") {
         out = 0.0f;
         return true;
     }
-    if (display != "block") return false;
-    std::shared_ptr<Node> keep;
-    const Element* parent = parent_element_of(element, keep);
-    if (!parent || !parent->has_layout_box()) return false;
-    const Node* root = tree_root_of(element);
-    Block parent_block;
-    compute_block(realm, *parent, parent_block, root);
-    const std::string parent_display =
-        ascii_lower(computed_longhand(realm, *parent, parent_block, "display", 1));
-    if (parent_display != "block" && parent_display != "flow-root") return false;
-    const Rect border = element.bounding_box();
-    const Rect outer = parent->bounding_box();
-    const EdgeSizes parent_border = parent->layout_border();
-    const EdgeSizes parent_padding = parent->layout_padding();
-    const float content_left = outer.x + parent_border.left + parent_padding.left;
-    const float content_right = outer.x + outer.width - parent_border.right - parent_padding.right;
-    out = left ? border.x - content_left : content_right - (border.x + border.width);
-    return true;
+    if (display.rfind("inline", 0) == 0) {
+        if (display == "inline" && element.tag_name() != "img") return false;
+        out = 0.0f;
+        return true;
+    }
+    // The layout's own answer: a block container, a flex line and an absolute
+    // placement store the used margins they solved (row 825).
+    std::array<float, 4> margins{};
+    if (element.used_margins(margins)) {
+        out = margins[static_cast<std::size_t>(side)];
+        return true;
+    }
+    return false;
 }
 
 bool used_insets_of(Realm& realm, const Element& element, const Block& block,
@@ -14712,13 +14709,15 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         // inset that is `auto` unless one was written.
         return computed_longhand(realm, element, block, name, depth + 1);
     }
-    // A picture's `auto` horizontal margin reads back as the used length
-    // (row 92): the browser reports what the block gave it, not the keyword.
-    if (depth == 0 && (name == "margin-left" || name == "margin-right")) {
+    // A box's `auto` margin reads back as the used length (rows 92 and 825):
+    // the browser reports what the layout gave it, not the keyword.
+    if (depth == 0 && one_of(name, {"margin-left", "margin-top", "margin-right", "margin-bottom"})) {
         const std::string computed = computed_longhand(realm, element, block, name, depth + 1);
         float used = 0.0f;
+        const int side = name == "margin-left" ? 0 : name == "margin-top" ? 1
+                         : name == "margin-right" ? 2 : 3;
         if (ascii_lower(computed) == "auto" &&
-            used_auto_margin_of_image(realm, element, block, name == "margin-left", used)) {
+            used_auto_margin_of_box(realm, element, block, side, used)) {
             return px_text(used);
         }
         return computed;

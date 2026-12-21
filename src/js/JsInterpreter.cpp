@@ -205,6 +205,27 @@ void JsInterpreter::notify_window_resized() {
     fire_window_event("resize");
 }
 
+namespace {
+// What Chromium 158 refuses to run as a classic script, measured case by
+// case in tools/nosniff/matrix.py: a JavaScript MIME type runs whatever the
+// headers say; a blockable type (image/, audio/, video/, text/csv) never
+// runs, with or without X-Content-Type-Options: nosniff; any other type --
+// including no Content-Type at all -- runs unless the response is nosniff,
+// whose value is compared without regard to case. A refusal is a failed
+// fetch: no source, and the element's error event, as a 404's.
+bool classic_script_refused(const ResourceResponse& resp) {
+    if (WorkerObject::is_javascript_mime_type(resp.content_type)) return false;
+    MimeType mime;
+    if (MimeType::parse(resp.content_type, mime)) {
+        if (mime.type == "image" || mime.type == "audio" || mime.type == "video" ||
+            (mime.type == "text" && mime.subtype == "csv")) {
+            return true;
+        }
+    }
+    return ResourceLoader::has_nosniff(resp);
+}
+}  // namespace
+
 void JsInterpreter::load_page(std::string_view html, bool scripting,
                               const std::function<void(const std::string& source)>& before,
                               const std::string* source_bytes,
@@ -288,6 +309,7 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
+        if (classic_script_refused(resp)) return false;
 
         record_out.has_script = true;
         record_out.base_url = !resp.url.empty() ? resp.url : ctx.base_url;
@@ -621,6 +643,7 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
+        if (classic_script_refused(resp)) return false;
 
         record_out.has_script = true;
         record_out.base_url = !resp.url.empty() ? resp.url : ctx.base_url;

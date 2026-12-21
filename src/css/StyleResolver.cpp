@@ -5212,22 +5212,22 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         std::string part1, part2;
         ss >> part1;
         if (ss >> part2) {
-            style.grid_row_gap = parse_length(part1, 0.0f);
-            style.grid_column_gap = parse_length(part2, 0.0f);
+            style.grid_row_gap = std::max(0.0f, parse_length(part1, 0.0f));
+            style.grid_column_gap = std::max(0.0f, parse_length(part2, 0.0f));
             style.gap = style.grid_row_gap;
             style.grid_row_gap_percent = gap_percent_of(part1);
             style.grid_column_gap_percent = gap_percent_of(part2);
             style.gap_percent = style.grid_row_gap_percent;
         } else {
-            style.gap = style.grid_column_gap = style.grid_row_gap = parse_length(val, 0.0f);
+            style.gap = style.grid_column_gap = style.grid_row_gap = std::max(0.0f, parse_length(val, 0.0f));
             style.gap_percent = style.grid_column_gap_percent =
                 style.grid_row_gap_percent = gap_percent_of(val);
         }
     } else if (prop == "column-gap" || prop == "grid-column-gap") {
-        style.grid_column_gap = parse_length(val, 0.0f);
+        style.grid_column_gap = std::max(0.0f, parse_length(val, 0.0f));   // Snipe: no gap is negative
         style.grid_column_gap_percent = gap_percent_of(val);
     } else if (prop == "row-gap" || prop == "grid-row-gap") {
-        style.grid_row_gap = parse_length(val, 0.0f);
+        style.grid_row_gap = std::max(0.0f, parse_length(val, 0.0f));   // Snipe: no gap is negative
         style.grid_row_gap_percent = gap_percent_of(val);
     } else if (prop == "flex-grow") {
         try { style.flex_grow = std::stof(val); } catch (...) {}
@@ -5534,9 +5534,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *calc_static = deferred_pixels;
         } else {
             const bool pct = is_percentage_value(val);
-            const float length = parse_length(val, -1.0f);
+            // Snipe: -1 is this stage's `auto`, and a `calc()` that makes a
+            // negative width is not that: the browser lays the box out at the
+            // zero it clamps to (`width: calc(1px - 3px)` was 800px wide here
+            // and 0px wide in Chromium 158). The value is read against a
+            // sentinel that no calculation makes, so `calc(-1 * 1px)` is not
+            // mistaken for the keyword.
+            constexpr float kAutoSentinel = -1.0e9f;
+            const float probed = parse_length(val, kAutoSentinel);
+            const float length = probed == kAutoSentinel ? -1.0f : std::max(0.0f, probed);
             if (pct) {
-                *percent = non_negative_share(length);
+                *percent = non_negative_share(parse_length(val, 0.0f));
                 *pixels = -1.0f;
             } else {
                 *pixels = length;

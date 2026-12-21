@@ -5679,6 +5679,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         }
     } else if (prop == "padding") {
         style.padding = parse_box_edges(val, &style.padding_percent);
+        // Snipe: a padding has no negative, and a `calc()` that makes one is
+        // the zero the browser lays out (`padding-left: calc(1px - 3px)` was a
+        // -2px edge here and a 0px one in Chromium 158).
+        style.padding = EdgeSizes(std::max(0.0f, style.padding.top), std::max(0.0f, style.padding.right),
+                                  std::max(0.0f, style.padding.bottom), std::max(0.0f, style.padding.left));
         style.padding_percent = EdgeSizes(non_negative_share(style.padding_percent.top),
                                           non_negative_share(style.padding_percent.right),
                                           non_negative_share(style.padding_percent.bottom),
@@ -5711,7 +5716,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *percent = non_negative_share(parse_length(val, 0.0f));   // resolved by layout
             *pixels = 0.0f;
         } else {
-            *pixels = parse_length(val, 0.0f);
+            // Snipe: the longhand's side has no negative either (see the
+            // `padding` shorthand above).
+            *pixels = std::max(0.0f, parse_length(val, 0.0f));
             *percent = kNoPercent;
         }
     } else if (prop == "border-radius") {

@@ -1,13 +1,14 @@
 # A removed frame's HTML canvas still records paths
 
-**Still open beyond Phase 1282:** saved `ellipse` and `roundRect` on an
-HTML canvas retained after frame removal still record paths. The independent
-`tests/canvas/1272-other-path-control.js` measures each: Chromium 158 false,
-main and Phase 1282 true; offscreen true on both. Other legacy path operations
-have not been surveyed. Phase 1282 repairs `arcTo`, Phase 1272 `arc`, Phase
-1258 `quadraticCurveTo`, and Phase 1251 `rect` and `bezierCurveTo`; none claims
-a general retained-path repair. See [Phase 1282](../phases/1282-retained-canvas-arcto.md)
-and [Finding 1282](../findings/1282-arcto-on-a-discarded-canvas.md).
+**Still open beyond Phase 1300:** saved `roundRect` on an HTML canvas
+retained after frame removal still records paths. The independent
+`tests/canvas/1272-other-path-control.js` measures it: Chromium 158 false,
+main and Phase 1300 true; offscreen true on both. Other legacy path operations
+have not been surveyed. Phase 1300 repairs `ellipse`, Phase 1282 `arcTo`, Phase
+1272 `arc`, Phase 1258 `quadraticCurveTo`, and Phase 1251 `rect` and
+`bezierCurveTo`; none claims a general retained-path repair. See
+[Phase 1300](../phases/1300-retained-canvas-ellipse.md) and
+[Finding 1300](../findings/1300-ellipse-on-a-discarded-canvas.md).
 
 ## Coordinate repair after the second return
 
@@ -24,8 +25,8 @@ consulted, including removal inside `valueOf`.
 The original 17 questions are retained and must have **zero LOST**, with no
 landing-rule exception; all 113 expanded lifetime questions must match the
 browser. Other retained-object/operation faults, including task 1111, are not
-claimed fixed. Phases 1251, 1258, 1272 and 1282 repair the former `rect`,
-`quadraticCurveTo`, `arc` and `arcTo` controls; the additional path controls above keep this broader task open.
+claimed fixed. Phases 1251, 1258, 1272, 1282 and 1300 repair the former `rect`,
+`quadraticCurveTo`, `arc`, `arcTo` and `ellipse` controls; the additional path controls above keep this broader task open.
 
 ## Historical fault
 

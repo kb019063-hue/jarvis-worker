@@ -19,7 +19,11 @@ TEST(the_elements_the_standard_makes_blocks_are_blocks_in_layout) {
     page.load(R"HTML(<!doctype html>
 <style>
   body { margin: 0; font: 16px/20px monospace; }
-  p { margin: 0; } /* the sheet's p margins are row 27's step 2, not this suite's */
+  /* The sheet's margins and padding are row 27's step 2 (Phase 1299), not
+     this suite's: pinned here so every expectation stays one bare 20px line
+     per element and the suite holds only the display question. */
+  p, figure, fieldset, legend, menu, dir, dl, dd, listing { margin: 0; }
+  figure, fieldset, legend, menu, dir { padding: 0; }
 </style>
 <form id="f1">a</form><form id="f2">b</form>
 <aside id="a1">c</aside><aside id="a2">d</aside>

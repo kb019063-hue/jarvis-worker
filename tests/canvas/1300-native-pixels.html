@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style><canvas id="c" width="320" height="80"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,320,80);
+function paint(x){x.strokeStyle='#008000';x.lineWidth=2;x.ellipse(22,20,18,10,0.4,0,Math.PI*2);x.moveTo(70,20);x.ellipse(70,20,14,8,0,0,Math.PI,true);x.stroke();}
+var a=document.createElement('canvas');a.width=160;a.height=40;paint(a.getContext('2d'));out.drawImage(a,0,0);
+var b=new OffscreenCanvas(160,40),x=b.getContext('2d');paint(x);out.putImageData(x.getImageData(0,0,160,40),160,0);
+</script>

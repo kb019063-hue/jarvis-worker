@@ -24,7 +24,7 @@ class Node;
 enum class ObjectClass : uint8_t {
     Plain, Array, Function, Error, DOMException, Date, RegExp, Map, Set, WeakMap, WeakSet,
     Boolean, Number, String, Symbol, Arguments, Promise, Generator, Iterator,
-    ModuleImportEnvironment
+    ModuleImportEnvironment, BigInt
 };
 
 /// What a host object does beyond storing properties.

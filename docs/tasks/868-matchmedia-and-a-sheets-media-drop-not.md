@@ -47,11 +47,15 @@ content is read the same way (`((min-width:100px) and (max-width:900px))` is
 function token, so `(min-width:1px)and(max-width:9px)` is `not all`. 131 of 132
 cases agree with Chromium 158.
 
-**Still open:** an `@media` rule whose query ends inside a group — `@media
-screen and (min-width: 100px { p { color: red } }` — is a rule here and no
-rule at all in Chromium 158, which refuses the prelude at the `{`: the list
-reads `not all` now and cannot apply, and only its existence differs. The
-refusal is the CSS parser's, a row of its own.
+**Done in Phase 1307** ([phase](../phases/1307-media-preludes-consume-component-values.md),
+[finding](../findings/1307-the-media-prelude-stopped-inside-a-group.md)):
+the CSSOM reader consumes groups in a media prelude before looking for its
+block. An open group can consume the apparent block and subsequent rules to
+EOF, leaving no rule; a group that closes can be followed by a real block or
+statement.
+
+**Still open:** some balanced nested-block `insertRule` and independent paint
+parser recovery cases remain outside the slice, as recorded in the phase.
 
 What was open before, as measured:
 

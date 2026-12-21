@@ -141,6 +141,7 @@ struct JsToken {
     bool is_keyword{false};      // reserved word; still valid as a property name after '.'
     bool has_escape{false};      // identifier contained a \uXXXX or \u{...} escape
     bool is_legacy_octal{false}; // number: legacy octal or non-octal decimal; string: legacy octal or \8/\9 escape
+    bool is_bigint{false};       // number: the `n` suffix of a BigInt literal (12.8.3)
     bool has_invalid_template_escape{false}; // template: invalid \x, \u, \0<digit>, \1-\7, or \8/\9 escape
 };
 

@@ -70,6 +70,7 @@ SRCS = src/common/Color.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
        src/js/JsValue.cpp \
+       src/js/BigInt.cpp \
        src/js/JsString.cpp \
        src/js/JsLexer.cpp \
        src/js/JsParser.cpp \
@@ -88,9 +89,11 @@ SRCS = src/common/Color.cpp \
        src/js/BuiltinsString.cpp \
        src/js/StringUnicodeTables.cpp \
        src/js/BuiltinsNumber.cpp \
+       src/js/BuiltinsBigInt.cpp \
        src/js/BuiltinsCollections.cpp \
        src/js/BuiltinsJson.cpp \
        src/js/BuiltinsRegExp.cpp \
+       src/js/BuiltinsIntl.cpp \
        src/js/RegExpUnicodeTables.cpp \
        src/js/BuiltinsDate.cpp \
        src/js/Json.cpp \

@@ -1331,6 +1331,15 @@ std::size_t ComputedStyle::hash() const {
     hash_edges(h, calc_parts.margin);
     hash_edges(h, calc_parts.padding);
     hash_edges(h, calc_parts.inset);
+    // A `min()`/`max()`/`clamp()` kept whole for layout: the same reason as
+    // the length parts above -- two styles that differ only in one must not
+    // land in the same bucket.
+    if (calc_parts.deferred) {
+        hash_combine(h, 1u);
+        for (const auto& text : calc_parts.deferred->expr) {
+            hash_combine(h, std::hash<std::string>{}(text));
+        }
+    }
     hash_edges(h, border_width);
     hash_combine(h, static_cast<std::size_t>(border_style.top));
     hash_combine(h, static_cast<std::size_t>(border_style.right));
@@ -1677,6 +1686,16 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
 
     ComputedStyle s;
     s.display = display;
+    // This style has no cascade: its border colour is not a `currentcolor`
+    // waiting for one, so the mask is zeroed — and the ring it carries is
+    // the parent's resolved one. `border-color` does not inherit, but this
+    // style's border width stays 0 (nothing here paints a border), and the
+    // pool interns by value: a text style that kept the initial black while
+    // the box it sits in resolved its `currentcolor` would split from that
+    // box in every intern (finding 1302, the `shared_computed_style`
+    // suite's count).
+    s.border_color_currentcolor = 0;
+    s.border_color = key->border_color;
     s.color = key->color;
     s.font_size = key->font_size;
     s.font_weight = key->font_weight;
@@ -1792,21 +1811,20 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             color: #222222;
             font-size: 16px;
         }
-        h1 {
-            font-size: 28px;
+        /* HTML §Rendering 15.3.1: the six headings are bold, sized and
+           margined in em of the heading's own font (0.67em of 2em's 32px is
+           the 21.44px the standard's sheet answers). The old fixed 28/22/18px
+           sizes and 16/12/10px margins were the numbers of an older survey;
+           h4, h5 and h6 were left 16px, upright and unmargined. */
+        h1, h2, h3, h4, h5, h6 {
             font-weight: 700;
-            margin: 16px 0;
         }
-        h2 {
-            font-size: 22px;
-            font-weight: 700;
-            margin: 12px 0;
-        }
-        h3 {
-            font-size: 18px;
-            font-weight: 700;
-            margin: 10px 0;
-        }
+        h1 { font-size: 2em; margin: 0.67em 0; }
+        h2 { font-size: 1.5em; margin: 0.83em 0; }
+        h3 { font-size: 1.17em; margin: 1em 0; }
+        h4 { margin: 1.33em 0; }
+        h5 { font-size: 0.83em; margin: 1.67em 0; }
+        h6 { font-size: 0.67em; margin: 2.33em 0; }
         /* HTML's Rendering section gives `p` `margin-block: 1em`, resolved
            against the element's own font size: 16px at the default text size,
            and 10px inside a `font-size:10px` block, which is what Chromium
@@ -1819,23 +1837,55 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         }
         /* HTML §Rendering: a list has the margins of a block and its indent is
            its padding, so `<ul><li>` is indented as a browser draws it, not two
-           bare lines at the page's edge (Phase 1130). */
-        ul, ol {
-            margin: 16px 0;
+           bare lines at the page's edge (Phase 1130); the margin is 1em of the
+           list's own font, and `menu` and `dir` are lists the same way
+           (Phase 1299). */
+        ul, ol, menu, dir {
+            margin: 1em 0;
             padding-left: 40px;
         }
-        /* HTML §Rendering: a list inside a list has no vertical margin. */
-        ul ul, ul ol, ol ul, ol ol {
+        /* HTML §Rendering: a list inside a list has no vertical margin. The
+           :is() form is the standard's sheet's own rule and covers every
+           pairing of the four list elements, not only ul and ol (Phase 1299). */
+        :is(ol, ul, menu, dir) :is(ol, ul, menu, dir) {
             margin-top: 0;
             margin-bottom: 0;
         }
-        /* HTML §Rendering: a blockquote is indented on both sides and a pre has
-           a block's vertical margin; both were drawn with none (Phase 1146). */
-        blockquote {
-            margin: 16px 40px;
+        /* HTML §Rendering: a blockquote and a figure are indented on both
+           sides and carry a block's vertical margin; a pre, a listing and a
+           dl carry the vertical margin alone; they were drawn with none
+           (Phase 1146, Phase 1299). */
+        blockquote, figure {
+            margin: 1em 40px;
         }
-        pre {
-            margin: 16px 0;
+        pre, listing, dl {
+            margin: 1em 0;
+        }
+        /* HTML §Rendering: a dd is indented by its definition list's 40px,
+           where the layout drew it at the page's edge (Phase 1299). */
+        dd {
+            margin-left: 40px;
+        }
+        /* HTML §Rendering 15.3.1: the relative sizes of the standard's sheet.
+           The keywords compose -- a small inside a small is smaller again --
+           where a fixed pixel size would not (Phase 1299). */
+        small, sub, sup {
+            font-size: smaller;
+        }
+        big {
+            font-size: larger;
+        }
+        /* HTML §Rendering 15.3.11: a fieldset keeps 2px of margin on its
+           sides and its own padding inside its border, and a legend 2px of
+           padding on its sides; the layout drew none of it (Phase 1299). */
+        fieldset {
+            margin-left: 2px;
+            margin-right: 2px;
+            padding: 0.35em 0.75em 0.625em;
+        }
+        legend {
+            padding-left: 2px;
+            padding-right: 2px;
         }
         dialog p {
             margin: 16px 0;
@@ -2919,31 +2969,115 @@ static bool defers_its_percentage(std::string_view prop) {
     return false;
 }
 
+/// The slot of `CalcParts::Deferred` a property's kept expression goes in, or
+/// `kCount` for a property that keeps none. The name is the physical one: the
+/// caller passes the `side` a logical property was resolved to.
+static ComputedStyle::CalcParts::Deferred::Slot deferred_slot(const std::string& name) {
+    using Slot = ComputedStyle::CalcParts::Deferred::Slot;
+    if (name == "width") return Slot::kWidth;
+    if (name == "height") return Slot::kHeight;
+    if (name == "min-width") return Slot::kMinWidth;
+    if (name == "max-width") return Slot::kMaxWidth;
+    if (name == "min-height") return Slot::kMinHeight;
+    if (name == "max-height") return Slot::kMaxHeight;
+    if (name == "margin-top") return Slot::kMarginTop;
+    if (name == "margin-right") return Slot::kMarginRight;
+    if (name == "margin-bottom") return Slot::kMarginBottom;
+    if (name == "margin-left") return Slot::kMarginLeft;
+    if (name == "padding-top") return Slot::kPaddingTop;
+    if (name == "padding-right") return Slot::kPaddingRight;
+    if (name == "padding-bottom") return Slot::kPaddingBottom;
+    if (name == "padding-left") return Slot::kPaddingLeft;
+    if (name == "top") return Slot::kInsetTop;
+    if (name == "right") return Slot::kInsetRight;
+    if (name == "bottom") return Slot::kInsetBottom;
+    if (name == "left") return Slot::kInsetLeft;
+    if (name == "text-indent") return Slot::kTextIndent;
+    return Slot::kCount;
+}
+
+// Whether a calculation mentions a percentage at all. A `min()` of two
+// lengths beside a `%` in a unit this evaluator does not know is not a basis
+// question, and the cascade's own `resolve_calc_functions` still answers it.
+static bool calc_has_percentage(const litebird::CalcNode& node) {
+    if (node.kind == litebird::CalcNode::Dimension && node.unit == "%") return true;
+    for (const auto& child : node.children) {
+        if (calc_has_percentage(child)) return true;
+    }
+    return false;
+}
+
+/// Rewrites the font-relative units of a kept expression into the pixels they
+/// stand for on the element being cascaded: `em` is its own font size, `rem`
+/// the root element's. Both are known here, at the only place the cascade sees
+/// them; layout, which answers the expression, has only the box and its
+/// containing block.
+static void resolve_font_units(litebird::CalcNode& node, float em, float rem) {
+    if (node.kind == litebird::CalcNode::Dimension) {
+        if (node.unit == "em") {
+            node.number *= em;
+            node.unit = "px";
+        } else if (node.unit == "rem") {
+            node.number *= rem;
+            node.unit = "px";
+        }
+        return;
+    }
+    for (auto& child : node.children) resolve_font_units(child, em, rem);
+}
+
 /// Splits a math function that carries a percentage into the length part it
 /// already knows and the share it is waiting on a containing block for
 /// (CSS Values 4 §10.1: `calc(50% + 2px)` is both at once). `em` and `rem` are
 /// what those two units mean here.
 ///
-/// False -- and the caller then answers the value the way it always has -- for
-/// anything that cannot be split without a basis this does not have: no math
-/// function, no percentage in it, a unit nothing here resolves (a viewport
-/// unit, a font metric), or a `min()`/`max()`/`clamp()` comparing a percentage
-/// against a length, which needs the basis before it can compare at all.
+/// A `min()`/`max()`/`clamp()` comparing a percentage against a length has no
+/// such split -- the comparison needs the basis -- so `deferred` comes back
+/// holding the expression's canonical text and the two numbers are zero; the
+/// caller keeps it and layout answers it. False, and the caller answers the
+/// value the way it always has, for anything else this cannot resolve without
+/// a basis it does not have: no math function, no percentage in it, or a unit
+/// nothing here resolves (a viewport unit, a font metric).
 static bool split_calc_percentage(std::string_view value, float em, float rem,
-                                  float& pixels, float& percent) {
+                                  float& pixels, float& percent, std::string& deferred) {
     litebird::CalcNode node;
     if (!litebird::calc_parse(std::string(value), node)) return false;
     litebird::CalcContext ctx;
     ctx.em = em;
     ctx.rem = rem;
     litebird::CalcTriple triple;
+    if (litebird::calc_eval(node, ctx, triple) && triple.dimension) {
+        // A calculation with no percentage left in it is a length, and a
+        // length is the cascade's to answer -- `resolve_calc_functions` does
+        // it, and does it for every property, not only these.
+        if (triple.percent == 0.0) return false;
+        pixels = static_cast<float>(triple.px);
+        percent = static_cast<float>(triple.percent);
+        return true;
+    }
+    // A `min()`, `max()` or `clamp()` comparing a percentage against a length
+    // is the one thing this split cannot do: the comparison is of magnitudes
+    // and a percentage is not one until it has the containing block to be a
+    // share of (CSS Values 4 §10.1). Give the evaluator a basis -- any basis
+    // -- and it resolves; that is the test for "this is a basis question".
+    // Anything else that fails here (a viewport unit, a font metric) is left
+    // to `resolve_calc_functions`, which has the viewport.
+    if (!calc_has_percentage(node)) return false;
+    ctx.percent_basis = 100.0;
     if (!litebird::calc_eval(node, ctx, triple) || !triple.dimension) return false;
-    // A calculation with no percentage left in it is a length, and a length is
-    // the cascade's to answer -- `resolve_calc_functions` does it, and does it
-    // for every property, not only these.
-    if (triple.percent == 0.0) return false;
-    pixels = static_cast<float>(triple.px);
-    percent = static_cast<float>(triple.percent);
+    // The kept expression is answered at layout, against a containing block
+    // the cascade does not have -- but `em` and `rem` are not of the block:
+    // they are the element's own font size and the root's, both of which the
+    // cascade has just settled. Rewrite them to the pixels they stand for
+    // before the text is stored, or `width: min(50%, 10em)` is compared
+    // against 16px wherever the box is laid out (the element's 25px font
+    // made Chromium's 250 where the engine answered 160).
+    litebird::CalcNode kept = node;
+    resolve_font_units(kept, em, rem);
+    deferred = litebird::calc_detail::serialize_root(kept);
+    if (deferred.empty()) return false;
+    pixels = 0.0f;
+    percent = 0.0f;
     return true;
 }
 
@@ -4837,15 +4971,27 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     bool deferred = false;
     float deferred_pixels = 0.0f;
     float deferred_percent = -1.0f;
+    std::string deferred_expr;
     if (val.find('(') != std::string::npos && defers_its_percentage(prop) &&
-        split_calc_percentage(val, m_em_base, m_root_font_size, deferred_pixels, deferred_percent)) {
+        split_calc_percentage(val, m_em_base, m_root_font_size, deferred_pixels, deferred_percent,
+                              deferred_expr)) {
         deferred = true;
     }
+    // A deferred `width`, `min-width` or `max-width` keeps the cascade's
+    // viewport answer in the style as well as the expression: the table
+    // algorithm reads a cell child's width to size its column *before* layout
+    // resolves it, and an `auto` there collapses the column (a `<td>` with
+    // `<div style="width:min(50%,400px)">` was 12 wide where Chromium makes
+    // the column 400). Layout overwrites the field with the containing block's
+    // answer, so the box is still measured against its block.
+    const bool deferred_keeps_viewport =
+        deferred && (prop == "width" || prop == "min-width" || prop == "max-width");
     // `aspect-ratio`'s sides are numbers, not lengths: `resolve_calc_functions`
     // would write `calc(8 * 2)` as `16.000000px`, which no number parse takes,
     // and the ratio would never reach layout (Junco's `syn_calc`, row 155).
     // The property's own branch evaluates the calculation instead.
-    if (!deferred && val.find('(') != std::string::npos && prop != "aspect-ratio") {
+    if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos &&
+        prop != "aspect-ratio") {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -5219,22 +5365,22 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         std::string part1, part2;
         ss >> part1;
         if (ss >> part2) {
-            style.grid_row_gap = parse_length(part1, 0.0f);
-            style.grid_column_gap = parse_length(part2, 0.0f);
+            style.grid_row_gap = std::max(0.0f, parse_length(part1, 0.0f));
+            style.grid_column_gap = std::max(0.0f, parse_length(part2, 0.0f));
             style.gap = style.grid_row_gap;
             style.grid_row_gap_percent = gap_percent_of(part1);
             style.grid_column_gap_percent = gap_percent_of(part2);
             style.gap_percent = style.grid_row_gap_percent;
         } else {
-            style.gap = style.grid_column_gap = style.grid_row_gap = parse_length(val, 0.0f);
+            style.gap = style.grid_column_gap = style.grid_row_gap = std::max(0.0f, parse_length(val, 0.0f));
             style.gap_percent = style.grid_column_gap_percent =
                 style.grid_row_gap_percent = gap_percent_of(val);
         }
     } else if (prop == "column-gap" || prop == "grid-column-gap") {
-        style.grid_column_gap = parse_length(val, 0.0f);
+        style.grid_column_gap = std::max(0.0f, parse_length(val, 0.0f));   // Snipe: no gap is negative
         style.grid_column_gap_percent = gap_percent_of(val);
     } else if (prop == "row-gap" || prop == "grid-row-gap") {
-        style.grid_row_gap = parse_length(val, 0.0f);
+        style.grid_row_gap = std::max(0.0f, parse_length(val, 0.0f));   // Snipe: no gap is negative
         style.grid_row_gap_percent = gap_percent_of(val);
     } else if (prop == "flex-grow") {
         try { style.flex_grow = std::stof(val); } catch (...) {}
@@ -5539,11 +5685,30 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *pixels = -1.0f;
             *percent = deferred_percent;
             *calc_static = deferred_pixels;
+            if (!deferred_expr.empty()) {
+                // A `min()`/`max()`/`clamp()` of a percentage and a length:
+                // the comparison is layout's, so the expression is kept whole
+                // and no share is carried (CSS Values 4 §10.1). A width keeps
+                // the viewport answer the cascade just computed as a fallback
+                // for the intrinsic sizing that reads the style before layout;
+                // `resolve_percentages` overwrites it with the block's answer.
+                *percent = kNoPercent;
+                if (deferred_keeps_viewport) *pixels = parse_length(val, -1.0f);
+                style.calc_parts.set_deferred(deferred_slot(prop), std::move(deferred_expr));
+            }
         } else {
             const bool pct = is_percentage_value(val);
-            const float length = parse_length(val, -1.0f);
+            // Snipe: -1 is this stage's `auto`, and a `calc()` that makes a
+            // negative width is not that: the browser lays the box out at the
+            // zero it clamps to (`width: calc(1px - 3px)` was 800px wide here
+            // and 0px wide in Chromium 158). The value is read against a
+            // sentinel that no calculation makes, so `calc(-1 * 1px)` is not
+            // mistaken for the keyword.
+            constexpr float kAutoSentinel = -1.0e9f;
+            const float probed = parse_length(val, kAutoSentinel);
+            const float length = probed == kAutoSentinel ? -1.0f : std::max(0.0f, probed);
             if (pct) {
-                *percent = non_negative_share(length);
+                *percent = non_negative_share(parse_length(val, 0.0f));
                 *pixels = -1.0f;
             } else {
                 *pixels = length;
@@ -5656,6 +5821,14 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 px = 0.0f;
                 percent = deferred_percent;
                 calc_static = deferred_pixels;
+                if (!deferred_expr.empty()) {
+                    // The comparison is layout's, so the expression is kept
+                    // whole. `used_insets` adds `inset_percent` straight into
+                    // the answer and has no `kNoPercent` case, so the share is
+                    // zero here and the whole answer is the length part.
+                    percent = 0.0f;
+                    style.calc_parts.set_deferred(deferred_slot(side), deferred_expr);
+                }
                 return;
             }
             const float number = parse_length(val, 0.0f);
@@ -5746,6 +5919,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 *percent = deferred_percent;   // the share is layout's
                 *pixels = 0.0f;
                 *calc_static = deferred_pixels;
+                if (!deferred_expr.empty()) {
+                    // The comparison is layout's, so the expression is kept
+                    // whole and no share is carried (CSS Values 4 §10.1).
+                    *percent = kNoPercent;
+                    style.calc_parts.set_deferred(deferred_slot(side), deferred_expr);
+                }
             } else if (is_percentage_value(val)) {
                 *percent = parse_length(val, 0.0f);   // resolved by layout
                 *pixels = 0.0f;
@@ -5756,6 +5935,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         }
     } else if (prop == "padding") {
         style.padding = parse_box_edges(val, &style.padding_percent);
+        // Snipe: a padding has no negative, and a `calc()` that makes one is
+        // the zero the browser lays out (`padding-left: calc(1px - 3px)` was a
+        // -2px edge here and a 0px one in Chromium 158).
+        style.padding = EdgeSizes(std::max(0.0f, style.padding.top), std::max(0.0f, style.padding.right),
+                                  std::max(0.0f, style.padding.bottom), std::max(0.0f, style.padding.left));
         style.padding_percent = EdgeSizes(non_negative_share(style.padding_percent.top),
                                           non_negative_share(style.padding_percent.right),
                                           non_negative_share(style.padding_percent.bottom),
@@ -5784,11 +5968,19 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *percent = deferred_percent;   // the share is layout's
             *pixels = 0.0f;
             *calc_static = deferred_pixels;
+            if (!deferred_expr.empty()) {
+                // The comparison is layout's, so the expression is kept whole
+                // and no share is carried (CSS Values 4 §10.1).
+                *percent = kNoPercent;
+                style.calc_parts.set_deferred(deferred_slot(side), deferred_expr);
+            }
         } else if (is_percentage_value(val)) {
             *percent = non_negative_share(parse_length(val, 0.0f));   // resolved by layout
             *pixels = 0.0f;
         } else {
-            *pixels = parse_length(val, 0.0f);
+            // Snipe: the longhand's side has no negative either (see the
+            // `padding` shorthand above).
+            *pixels = std::max(0.0f, parse_length(val, 0.0f));
             *percent = kNoPercent;
         }
     } else if (prop == "border-radius") {
@@ -5972,16 +6164,39 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.border_width.left = parse_length(val, 0.0f);
     } else if (prop == "border-color" || prop == "border-top-color" || prop == "border-right-color" ||
                prop == "border-bottom-color" || prop == "border-left-color") {
+        // `currentcolor` is the initial value of `border-color` (CSS
+        // Backgrounds 3 §2.1), and `initial`/`unset` are that value too: the
+        // keyword resolves against the cascade's final `color`, after every
+        // declaration has been read, in whatever order — so it is kept here
+        // as the keyword (a bit on `border_color_currentcolor`) and resolved
+        // in `resolve_style`'s final pass, not against the `color` this
+        // declaration happens to find. An edge no declaration coloured keeps
+        // its bit from the initial state and paints the used colour, where
+        // the engine painted the initial black (finding 1302).
+        const bool keyword =
+            val_lower == "currentcolor" || val_lower == "initial" || val_lower == "unset";
         Color parsed;
-        if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
+        if (keyword || Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
             // One value for `border-color` (the one-to-four split reached the
             // longhands through expand_shorthand first); a longhand colours
             // its own edge and leaves the other three as they are.
-            if (prop == "border-top-color") style.border_color.top = parsed;
-            else if (prop == "border-right-color") style.border_color.right = parsed;
-            else if (prop == "border-bottom-color") style.border_color.bottom = parsed;
-            else if (prop == "border-left-color") style.border_color.left = parsed;
-            else style.border_color = EdgeColors(parsed);
+            const bool all_four = prop == "border-color";
+            uint8_t bit = 0x0F;
+            if (prop == "border-top-color") bit = 0x01;
+            else if (prop == "border-right-color") bit = 0x02;
+            else if (prop == "border-bottom-color") bit = 0x04;
+            else if (prop == "border-left-color") bit = 0x08;
+            if (keyword) {
+                if (all_four) style.border_color_currentcolor = 0x0F;
+                else style.border_color_currentcolor |= bit;
+            } else {
+                style.border_color_currentcolor &= static_cast<uint8_t>(~bit);
+                if (prop == "border-top-color") style.border_color.top = parsed;
+                else if (prop == "border-right-color") style.border_color.right = parsed;
+                else if (prop == "border-bottom-color") style.border_color.bottom = parsed;
+                else if (prop == "border-left-color") style.border_color.left = parsed;
+                else style.border_color = EdgeColors(parsed);
+            }
         }
     } else if (prop == "border-style" || prop == "border-top-style" || prop == "border-right-style" ||
                prop == "border-bottom-style" || prop == "border-left-style") {
@@ -6162,6 +6377,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.text_indent = 0.0f;
                 style.text_indent_percent = deferred_percent;
                 style.text_indent_calc = deferred_pixels;
+                if (!deferred_expr.empty()) {
+                    // The comparison is layout's, so the expression is kept
+                    // whole and no share is carried (CSS Values 4 §10.1).
+                    style.text_indent_percent = kNoPercent;
+                    style.calc_parts.set_deferred(deferred_slot("text-indent"), deferred_expr);
+                }
             } else if (is_percentage_value(val)) {
                 style.text_indent = 0.0f;
                 style.text_indent_percent = parse_length(val, 0.0f);
@@ -7072,6 +7293,25 @@ static bool inherits_from_a_slot(const Element& el) {
     return tag == "details" || tag == "marquee" || tag == "object";
 }
 
+// CSS Backgrounds 3 §2.1: `border-color`'s initial value is `currentcolor`,
+// and `currentcolor` resolves against the element's used `color` — the
+// cascade's final one, after every declaration has been read, in whatever
+// order (finding 1302: an edge no declaration coloured painted the initial
+// black where Chromium 158 painted the used colour). The cascade keeps the
+// keyword as a bit per edge on `border_color_currentcolor`; this paints it
+// against the final `color` and zeroes the mask, so a style the cascade has
+// finished holds no keyword — every later reader (paint, the collapsed-border
+// resolver, `getComputedStyle`) sees the resolved colour.
+static void resolve_currentcolor_borders(ComputedStyle& style) {
+    if (!style.border_color_currentcolor) return;
+    const uint8_t mask = style.border_color_currentcolor;
+    if (mask & 0x01) style.border_color.top = style.color;
+    if (mask & 0x02) style.border_color.right = style.color;
+    if (mask & 0x04) style.border_color.bottom = style.color;
+    if (mask & 0x08) style.border_color.left = style.color;
+    style.border_color_currentcolor = 0;
+}
+
 ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
                                                  const ComputedStyle& base,
                                                  const ComputedStyle* inherit_from) const {
@@ -7129,6 +7369,7 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     // where Chromium 158 leaves the word where it was
     // (docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md).
     if (pseudo.is_out_of_flow()) pseudo.float_type = FloatType::None;
+    resolve_currentcolor_borders(pseudo);
     return pseudo;
 }
 
@@ -7619,6 +7860,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
     if (style.has_transform && !style.transform_str.empty()) {
         style.transform_matrix = parse_transform_matrix(style.transform_str);
     }
+    resolve_currentcolor_borders(style);
     return style;
 }
 
@@ -8533,6 +8775,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     style.border_width = inline_base->border_width;
                     style.border_style = inline_base->border_style;
                     style.border_color = inline_base->border_color;
+                    // With it, which edges are still `currentcolor`: the
+                    // restored colours are the base's resolved ones, and a
+                    // bit left set would resolve them against this element's
+                    // own `color` in the final pass (finding 1302).
+                    style.border_color_currentcolor = inline_base->border_color_currentcolor;
                     style.border_collapse = inline_base->border_collapse;
                 } else {
                     for (const auto& hint : table_hints) apply_declaration(style, hint.property, hint.value);
@@ -8755,6 +9002,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
     }
 
+    resolve_currentcolor_borders(style);
     return style;
 }
 

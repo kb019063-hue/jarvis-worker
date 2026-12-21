@@ -1,5 +1,5 @@
 #include "litebird/layout/LayoutBox.hpp"
-#include <cstdio>
+#include "litebird/css/Calc.hpp"
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/common/TerminalText.hpp"
@@ -940,6 +940,68 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     // is `percentage_floor_holds` in `layout_image`.
     const bool width_share_indefinite =
         parent.lock() && parent.lock()->box_type == BoxType::TableCellNode;
+
+    // A `min()`, `max()` or `clamp()` comparing a percentage against a length
+    // was kept whole by the cascade (`CalcParts::deferred`), because the
+    // comparison is of magnitudes and a percentage is not one until it has the
+    // containing block to be a share of. It is answered here, where the block
+    // is named: the expression is evaluated with the basis and its answer is
+    // written into the field the way `apply` would have written it, with the
+    // percentage left `kNoPercent` so the `apply` calls below leave it alone.
+    // An indefinite basis leaves a dimension `auto`, exactly as a bare
+    // percentage does (CSS Values 4 §10.1: a min() is indefinite as a whole
+    // when its percentage is), and an inset the zero its share has always been
+    // worth against no height. A `min-height` is the exception: its
+    // percentage against no height is `auto`, which is worth 0, so the
+    // comparison is still made and `max(50%, 100px)` is 100 and not `auto`
+    // (Chromium 158; CSS 2.1 §10.7).
+    if (style->calc_parts.deferred) {
+        using Slot = ComputedStyle::CalcParts::Deferred::Slot;
+        const auto& expr = style->calc_parts.deferred->expr;
+        const auto fill = [&](const std::string& text, float& pixels, float basis, bool non_negative,
+                              bool indefinite_zero = false) {
+            if (text.empty()) return;
+            if (basis < 0.0f) {
+                if (!indefinite_zero) { pixels = -1.0f; return; }
+                basis = 0.0f;
+            }
+            litebird::CalcNode node;
+            if (!litebird::calc_parse(text, node)) return;
+            litebird::CalcContext ctx;
+            ctx.percent_basis = basis;
+            litebird::CalcTriple triple;
+            if (!litebird::calc_eval(node, ctx, triple) || !triple.dimension) return;
+            float answer = static_cast<float>(basis * triple.percent / 100.0 + triple.px);
+            if (non_negative && answer < 0.0f) answer = 0.0f;
+            pixels = answer;
+        };
+        const float inset_height_basis = std::max(0.0f, height_basis);
+        // A `min()`/`max()`/`clamp()` width is answered here even in a table
+        // cell, where a plain percentage width is left `auto` for the cell's
+        // own content to settle (`width_share_indefinite`): the comparison is
+        // of magnitudes and the column width the cell was laid out in is a
+        // definite basis, so `min(50%, 400px)` in a 400px column is 200 in
+        // Chromium 158 and not the intrinsic width.
+        fill(expr[Slot::kWidth], updated.width, width_basis, true);
+        fill(expr[Slot::kMinWidth], updated.min_width, width_basis, true);
+        fill(expr[Slot::kMaxWidth], updated.max_width, width_basis, true);
+        fill(expr[Slot::kHeight], updated.height, height_basis, true);
+        fill(expr[Slot::kMinHeight], updated.min_height, height_basis, true, true);
+        fill(expr[Slot::kMaxHeight], updated.max_height, height_basis, true);
+        fill(expr[Slot::kMarginTop], updated.margin.top, width_basis, false);
+        fill(expr[Slot::kMarginRight], updated.margin.right, width_basis, false);
+        fill(expr[Slot::kMarginBottom], updated.margin.bottom, width_basis, false);
+        fill(expr[Slot::kMarginLeft], updated.margin.left, width_basis, false);
+        fill(expr[Slot::kPaddingTop], updated.padding.top, width_basis, true);
+        fill(expr[Slot::kPaddingRight], updated.padding.right, width_basis, true);
+        fill(expr[Slot::kPaddingBottom], updated.padding.bottom, width_basis, true);
+        fill(expr[Slot::kPaddingLeft], updated.padding.left, width_basis, true);
+        fill(expr[Slot::kInsetTop], updated.calc_parts.inset.top, inset_height_basis, false);
+        fill(expr[Slot::kInsetBottom], updated.calc_parts.inset.bottom, inset_height_basis, false);
+        fill(expr[Slot::kInsetRight], updated.calc_parts.inset.right, width_basis, false);
+        fill(expr[Slot::kInsetLeft], updated.calc_parts.inset.left, width_basis, false);
+    }
+
     if (!width_share_indefinite) {
         apply(updated.width, updated.width_percent, updated.calc_parts.width, width_basis, true);
     }
@@ -1530,6 +1592,12 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic) {
                 dimensions.margin.right += free_space;
             }
         }
+        // The equation solved `auto` margins into the lengths above; CSSOM's
+        // resolved value for a margin is the used one (row 825, Phase 1291).
+        if (node && node->is_element()) {
+            node->as_element()->set_used_margins(dimensions.margin.left, dimensions.margin.top,
+                                                 dimensions.margin.right, dimensions.margin.bottom);
+        }
     }
 
     // A definite height gives descendants a basis for percentage heights.
@@ -1842,7 +1910,8 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic) {
         // auto margins stayed 0 and the picture sat at 0.
         if ((child->box_type == BoxType::FlexNode || child->box_type == BoxType::GridNode ||
              child->box_type == BoxType::BlockNode || child->box_type == BoxType::ImageNode) &&
-            (child->style->margin_left_auto || child->style->margin_right_auto)) {
+            (child->style->margin_left_auto || child->style->margin_right_auto ||
+             child->style->margin_top_auto || child->style->margin_bottom_auto)) {
             float child_h_pb = child->dimensions.border.left + child->dimensions.border.right + child->dimensions.padding.left + child->dimensions.padding.right;
             float child_fixed = 0.0f;
             if (!child->style->margin_left_auto) child_fixed += child->dimensions.margin.left;
@@ -1855,6 +1924,13 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic) {
                 child->dimensions.margin.left = child_remaining;
             } else if (child->style->margin_right_auto) {
                 child->dimensions.margin.right = child_remaining;
+            }
+            // The solved margins are the used ones for CSSOM's resolved value
+            // (row 825, Phase 1291).
+            if (child->node && child->node->is_element()) {
+                child->node->as_element()->set_used_margins(
+                    child->dimensions.margin.left, child->dimensions.margin.top,
+                    child->dimensions.margin.right, child->dimensions.margin.bottom);
             }
         }
         float new_x = dimensions.content.x +
@@ -2649,8 +2725,42 @@ void LayoutBox::layout_flex(float containing_width) {
             auto& line = lines[li];
             float lh = line_cross[li];
 
+            // CSS Flexbox §9.5: when free space is positive and the line's
+            // items have auto main margins, the free space goes to those
+            // margins and `justify-content` is ignored (row 825, Phase 1291:
+            // a flex item with `margin: 0 auto` was laid out at x=0 where the
+            // browser centres it). Each auto margin takes an equal share.
+            const float main_free = line_remaining_w[li];
+            int auto_margins = 0;
+            for (const auto& item : line.items) {
+                if (item->style->margin_left_auto) ++auto_margins;
+                if (item->style->margin_right_auto) ++auto_margins;
+            }
+            const bool margins_absorb = main_free > 0.0f && auto_margins > 0;
+            if (margins_absorb) {
+                const float share = main_free / static_cast<float>(auto_margins);
+                for (const auto& item : line.items) {
+                    if (item->style->margin_left_auto) item->dimensions.margin.left = share;
+                    if (item->style->margin_right_auto) item->dimensions.margin.right = share;
+                }
+            }
+            // Free space that was zero or negative leaves an auto margin at 0
+            // (it absorbs only a positive remainder), and every item's
+            // resolution is the used margin CSSOM reads back (row 825).
+            for (const auto& item : line.items) {
+                if (!margins_absorb) {
+                    if (item->style->margin_left_auto) item->dimensions.margin.left = 0.0f;
+                    if (item->style->margin_right_auto) item->dimensions.margin.right = 0.0f;
+                }
+                if (item->node && item->node->is_element()) {
+                    item->node->as_element()->set_used_margins(
+                        item->dimensions.margin.left, item->dimensions.margin.top,
+                        item->dimensions.margin.right, item->dimensions.margin.bottom);
+                }
+            }
             AxisDistribution main_dist = distribute_justify(
-                eff_justify, line_remaining_w[li], line.items.size(), col_gap);
+                margins_absorb ? JustifyContent::FlexStart : eff_justify,
+                margins_absorb ? 0.0f : main_free, line.items.size(), col_gap);
             float x_cursor = main_dist.start;
             float gap_spacing = main_dist.gap;
 
@@ -2662,7 +2772,30 @@ void LayoutBox::layout_flex(float containing_width) {
                 float child_h = child->dimensions.margin_box().height;
                 AlignItems eff_align = resolve_item_align(cs.align_self, s.align_items);
 
-                switch (eff_align) {
+                // Box Alignment 3 §3.1: positive free space in the cross axis
+                // goes to the item's auto cross margins first, and
+                // `align-self` — stretch included — is then ignored in that
+                // axis: a picture with `margin: 0 auto` in a column is
+                // centred beside the line, not stretched across it (row 825).
+                const int cross_auto =
+                    (cs.margin_top_auto ? 1 : 0) + (cs.margin_bottom_auto ? 1 : 0);
+                const float cross_free =
+                    std::max(0.0f, lh - child->dimensions.margin_box().height);
+                if (cross_auto > 0 && cross_free > 0.0f) {
+                    const float share = cross_free / static_cast<float>(cross_auto);
+                    if (cs.margin_top_auto) child->dimensions.margin.top = share;
+                    if (cs.margin_bottom_auto) child->dimensions.margin.bottom = share;
+                } else if (cross_auto > 0) {
+                    if (cs.margin_top_auto) child->dimensions.margin.top = 0.0f;
+                    if (cs.margin_bottom_auto) child->dimensions.margin.bottom = 0.0f;
+                }
+                if (child->node && child->node->is_element()) {
+                    child->node->as_element()->set_used_margins(
+                        child->dimensions.margin.left, child->dimensions.margin.top,
+                        child->dimensions.margin.right, child->dimensions.margin.bottom);
+                }
+
+                switch (cross_auto > 0 ? AlignItems::FlexStart : eff_align) {
                     case AlignItems::Stretch:
                         if (cs.height < 0.0f && lh > 0.0f) {
                             float child_v_extra = child->dimensions.margin.top + child->dimensions.margin.bottom +
@@ -2866,8 +2999,36 @@ void LayoutBox::layout_flex(float containing_width) {
             auto& line = lines[li];
             float lw = line_cross[li];
 
+            // CSS Flexbox §9.5 for the column axis: auto main margins take the
+            // positive free space (row 825, Phase 1291).
+            const float main_free = line_remaining_h[li];
+            int auto_margins = 0;
+            for (const auto& item : line.items) {
+                if (item->style->margin_top_auto) ++auto_margins;
+                if (item->style->margin_bottom_auto) ++auto_margins;
+            }
+            const bool margins_absorb = main_free > 0.0f && auto_margins > 0;
+            if (margins_absorb) {
+                const float share = main_free / static_cast<float>(auto_margins);
+                for (const auto& item : line.items) {
+                    if (item->style->margin_top_auto) item->dimensions.margin.top = share;
+                    if (item->style->margin_bottom_auto) item->dimensions.margin.bottom = share;
+                }
+            }
+            for (const auto& item : line.items) {
+                if (!margins_absorb) {
+                    if (item->style->margin_top_auto) item->dimensions.margin.top = 0.0f;
+                    if (item->style->margin_bottom_auto) item->dimensions.margin.bottom = 0.0f;
+                }
+                if (item->node && item->node->is_element()) {
+                    item->node->as_element()->set_used_margins(
+                        item->dimensions.margin.left, item->dimensions.margin.top,
+                        item->dimensions.margin.right, item->dimensions.margin.bottom);
+                }
+            }
             AxisDistribution main_dist = distribute_justify(
-                eff_justify, line_remaining_h[li], line.items.size(), row_gap);
+                margins_absorb ? JustifyContent::FlexStart : eff_justify,
+                margins_absorb ? 0.0f : main_free, line.items.size(), row_gap);
             float y_cursor = main_dist.start;
             float gap_spacing = main_dist.gap;
 
@@ -2883,10 +3044,31 @@ void LayoutBox::layout_flex(float containing_width) {
                 const ComputedStyle& cs = *cs_keep_alive;
                 AlignItems eff_align = resolve_item_align(cs.align_self, s.align_items);
 
+                // Box Alignment 3 §3.1 for the column's cross axis: auto
+                // margins take the positive free space and `align-self` is
+                // ignored beside them (row 825).
+                const int cross_auto =
+                    (cs.margin_left_auto ? 1 : 0) + (cs.margin_right_auto ? 1 : 0);
+                const float cross_free =
+                    std::max(0.0f, lw - child->dimensions.margin_box().width);
+                if (cross_auto > 0 && cross_free > 0.0f) {
+                    const float share = cross_free / static_cast<float>(cross_auto);
+                    if (cs.margin_left_auto) child->dimensions.margin.left = share;
+                    if (cs.margin_right_auto) child->dimensions.margin.right = share;
+                } else if (cross_auto > 0) {
+                    if (cs.margin_left_auto) child->dimensions.margin.left = 0.0f;
+                    if (cs.margin_right_auto) child->dimensions.margin.right = 0.0f;
+                }
+                if (child->node && child->node->is_element()) {
+                    child->node->as_element()->set_used_margins(
+                        child->dimensions.margin.left, child->dimensions.margin.top,
+                        child->dimensions.margin.right, child->dimensions.margin.bottom);
+                }
+
                 // `align-self` (falling back to `align-items`) on a column
                 // container places the item across the line's horizontal cross
                 // size. Stretch fills an auto width; an explicit width keeps it.
-                if (eff_align == AlignItems::Stretch && cs.width < 0.0f) {
+                if (eff_align == AlignItems::Stretch && cs.width < 0.0f && cross_auto == 0) {
                     float child_h_extra = child->dimensions.margin.left + child->dimensions.margin.right +
                                           child->dimensions.border.left + child->dimensions.border.right +
                                           child->dimensions.padding.left + child->dimensions.padding.right;
@@ -2894,7 +3076,7 @@ void LayoutBox::layout_flex(float containing_width) {
                 }
 
                 float x_offset = 0.0f;
-                switch (eff_align) {
+                switch (cross_auto > 0 ? AlignItems::FlexStart : eff_align) {
                     case AlignItems::Center:
                         x_offset = (lw - child->dimensions.margin_box().width) / 2.0f;
                         break;
@@ -4579,6 +4761,24 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     if (s.text_indent_percent != kNoPercent) {
         text_indent = dimensions.content.width * s.text_indent_percent / 100.0f +
                       s.text_indent_calc;
+    } else if (s.calc_parts.deferred &&
+               !s.calc_parts.deferred->expr[ComputedStyle::CalcParts::Deferred::kTextIndent]
+                    .empty()) {
+        // `text-indent: min(50%, 400px)`: the comparison is of magnitudes, so
+        // the cascade kept the expression whole and this block's own content
+        // width is the basis it was waiting for (CSS Values 4 §10.1).
+        const std::string& text =
+            s.calc_parts.deferred->expr[ComputedStyle::CalcParts::Deferred::kTextIndent];
+        litebird::CalcNode node;
+        litebird::CalcTriple triple;
+        if (litebird::calc_parse(text, node)) {
+            litebird::CalcContext ctx;
+            ctx.percent_basis = dimensions.content.width;
+            if (litebird::calc_eval(node, ctx, triple) && triple.dimension) {
+                text_indent = static_cast<float>(dimensions.content.width * triple.percent / 100.0 +
+                                                 triple.px);
+            }
+        }
     }
     // CSS 2.1 §16.1: the indentation is the element's first line box, so an
     // anonymous block carries the inherited indent only when it is its
@@ -5698,10 +5898,18 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                     margin_right = space - outer_w - margin_left;
                 }
             }
+            // The solved margins are the used ones — CSSOM's resolved value
+            // for a margin (row 825, Phase 1291) — and `measured_left` below
+            // must read back the same numbers the placement used.
+            box->dimensions.margin.left = margin_left;
+            box->dimensions.margin.right = margin_right;
+            float margin_top = d.margin.top;
+            float margin_bottom = d.margin.bottom;
             if (bs.has_top && bs.has_bottom && bs.margin_top_auto && bs.margin_bottom_auto &&
                 !solved_height) {
                 const float space = cb.height - inset.top - inset.bottom;
-                y = cb.y + inset.top + std::max(0.0f, (space - outer_h) / 2.0f) + d.border.top + d.padding.top;
+                margin_top = margin_bottom = std::max(0.0f, (space - outer_h) / 2.0f);
+                y = cb.y + inset.top + margin_top + d.border.top + d.padding.top;
             } else if (bs.has_top) {
                 y = cb.y + d.margin.top + d.border.top + d.padding.top + inset.top;
             } else if (bs.has_bottom) {
@@ -5764,6 +5972,8 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             const float used_bottom = bs.has_bottom ? inset.bottom : measured_bottom;
             if (box->node && box->node->is_element()) {
                 box->node->as_element()->set_used_insets(used_left, used_top, used_right, used_bottom);
+                box->node->as_element()->set_used_margins(margin_left, margin_top, margin_right,
+                                                          margin_bottom);
             }
         }
 

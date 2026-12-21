@@ -113,7 +113,15 @@ enum class OpCode : uint8_t {
     // `delete super.x` / `delete super[k]`: throws ReferenceError. The
     // compiler evaluates a computed key expression first, without converting
     // it to a property key. This opcode has no operands.
-    OpDeleteSuper
+    OpDeleteSuper,
+
+    // Closures & upvalues
+    OpClosure,           // operands: fn_const_idx, upvalue_count, (is_local, index)*
+    OpGetUpvalue,        // operand: upval_idx
+    OpGetUpvalueChecked, // operands: upval_idx, name_const_idx (TDZ check)
+    OpSetUpvalue,        // operand: upval_idx
+    OpSetUpvalueChecked, // operands: upval_idx, name_const_idx (TDZ/const check)
+    OpCloseUpvalues      // operand: from_slot (close open upvalues >= slots_offset + from_slot)
 };
 
 inline std::string_view opcode_name(OpCode op) {
@@ -187,6 +195,12 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpDup2:         return "OP_DUP2";
         case OpCode::OpRotate4:      return "OP_ROTATE4";
         case OpCode::OpDeleteSuper:  return "OP_DELETE_SUPER";
+        case OpCode::OpClosure:           return "OP_CLOSURE";
+        case OpCode::OpGetUpvalue:        return "OP_GET_UPVALUE";
+        case OpCode::OpGetUpvalueChecked: return "OP_GET_UPVALUE_CHECKED";
+        case OpCode::OpSetUpvalue:        return "OP_SET_UPVALUE";
+        case OpCode::OpSetUpvalueChecked: return "OP_SET_UPVALUE_CHECKED";
+        case OpCode::OpCloseUpvalues:     return "OP_CLOSE_UPVALUES";
     }
     return "UNKNOWN_OPCODE";
 }

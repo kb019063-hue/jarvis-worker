@@ -70,7 +70,7 @@ const JsValue& VM::peek(size_t distance) const {
 
 GCStats VM::collect_garbage() {
     std::vector<JsValue*> roots;
-    roots.reserve(m_stack.size() + m_globals.size() + m_object_patterns.size());
+    roots.reserve(m_stack.size() + m_globals.size() + m_object_patterns.size() + m_open_upvalues.size());
     for (auto& v : m_stack) {
         roots.push_back(&v);
     }
@@ -80,7 +80,103 @@ GCStats VM::collect_garbage() {
     for (auto& state : m_object_patterns) {
         roots.push_back(&state.source);
     }
+    for (auto& uv : m_open_upvalues) {
+        roots.push_back(&uv.cell);
+    }
     return Heap::default_heap().collect_garbage(roots);
+}
+
+JsValue VM::capture_upvalue(size_t frame_idx, size_t stack_slot, uint8_t local_slot) {
+    size_t pos = m_open_upvalues.size();
+    while (pos > 0 && m_open_upvalues[pos - 1].stack_slot > stack_slot) {
+        --pos;
+    }
+    if (pos > 0 && m_open_upvalues[pos - 1].stack_slot == stack_slot) {
+        return m_open_upvalues[pos - 1].cell;
+    }
+    JsValue cell = JsValue::make_object();
+    m_open_upvalues.insert(m_open_upvalues.begin() + static_cast<ptrdiff_t>(pos),
+                           OpenUpvalue{cell, frame_idx, stack_slot, local_slot});
+    return cell;
+}
+
+void VM::close_upvalues(size_t from_slot) {
+    while (!m_open_upvalues.empty() && m_open_upvalues.back().stack_slot >= from_slot) {
+        OpenUpvalue uv = std::move(m_open_upvalues.back());
+        m_open_upvalues.pop_back();
+        JsValue val = uv.stack_slot < m_stack.size() ? m_stack[uv.stack_slot] : JsValue::make_undefined();
+        const bool tdz = uv.frame_idx < m_frames.size() ? m_frames[uv.frame_idx].is_tdz(uv.local_slot) : false;
+        const bool cst = uv.frame_idx < m_frames.size() ? m_frames[uv.frame_idx].is_const(uv.local_slot) : false;
+        uv.cell.define_property("__v__", std::move(val), PropertyMap::Writable);
+        uv.cell.define_property("__tdz__", JsValue::make_boolean(tdz), PropertyMap::Writable);
+        uv.cell.define_property("__const__", JsValue::make_boolean(cst), PropertyMap::Writable);
+    }
+}
+
+VM::OpenUpvalue* VM::find_open_upvalue(const JsValue& cell) {
+    const void* id = cell.identity();
+    for (size_t i = m_open_upvalues.size(); i-- > 0;) {
+        if (m_open_upvalues[i].cell.identity() == id) {
+            return &m_open_upvalues[i];
+        }
+    }
+    return nullptr;
+}
+
+JsValue VM::read_upvalue(const JsValue& callee, uint8_t idx, bool checked, const std::string* name) {
+    JsValue upvals = callee.get_property("__upvalues__");
+    if (!upvals.is_array()) {
+        throw std::runtime_error("Closure missing upvalue storage");
+    }
+    const auto& elems = upvals.array_elements();
+    if (idx >= elems.size()) {
+        throw std::runtime_error("Upvalue index out of bounds");
+    }
+    JsValue cell = elems[idx];
+    if (OpenUpvalue* uv = find_open_upvalue(cell)) {
+        if (checked && m_frames[uv->frame_idx].is_tdz(uv->local_slot)) {
+            js_throw_error(JsErrorKind::ReferenceError,
+                           "Cannot access '" + (name ? *name : std::string()) + "' before initialization");
+        }
+        return m_stack[uv->stack_slot];
+    }
+    if (checked && cell.get_property("__tdz__").is_truthy()) {
+        js_throw_error(JsErrorKind::ReferenceError,
+                       "Cannot access '" + (name ? *name : std::string()) + "' before initialization");
+    }
+    return cell.get_property("__v__");
+}
+
+void VM::write_upvalue(const JsValue& callee, uint8_t idx, const JsValue& value,
+                       bool checked, const std::string* name) {
+    JsValue upvals = callee.get_property("__upvalues__");
+    if (!upvals.is_array()) {
+        throw std::runtime_error("Closure missing upvalue storage");
+    }
+    const auto& elems = upvals.array_elements();
+    if (idx >= elems.size()) {
+        throw std::runtime_error("Upvalue index out of bounds");
+    }
+    JsValue cell = elems[idx];
+    if (OpenUpvalue* uv = find_open_upvalue(cell)) {
+        if (checked && m_frames[uv->frame_idx].is_tdz(uv->local_slot)) {
+            js_throw_error(JsErrorKind::ReferenceError,
+                           "Cannot access '" + (name ? *name : std::string()) + "' before initialization");
+        }
+        if (checked && m_frames[uv->frame_idx].is_const(uv->local_slot)) {
+            js_throw_type_error("Assignment to constant variable.");
+        }
+        m_stack[uv->stack_slot] = value;
+        return;
+    }
+    if (checked && cell.get_property("__tdz__").is_truthy()) {
+        js_throw_error(JsErrorKind::ReferenceError,
+                       "Cannot access '" + (name ? *name : std::string()) + "' before initialization");
+    }
+    if (checked && cell.get_property("__const__").is_truthy()) {
+        js_throw_type_error("Assignment to constant variable.");
+    }
+    cell.define_property("__v__", value, PropertyMap::Writable);
 }
 
 void VM::init_builtins() {
@@ -476,9 +572,22 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
 
     m_stack.clear();
     m_frames.clear();
+    m_open_upvalues.clear();
     m_iterators.clear();
     m_object_patterns.clear();
     m_handlers.clear();
+
+    struct VmRootGuard {
+        VM& vm;
+        explicit VmRootGuard(VM& self) : vm(self) {
+            Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+                for (auto& v : vm.m_stack) roots.push_back(&v);
+                for (auto& state : vm.m_object_patterns) roots.push_back(&state.source);
+                for (auto& uv : vm.m_open_upvalues) roots.push_back(&uv.cell);
+            });
+        }
+        ~VmRootGuard() { Heap::default_heap().remove_root_provider(this); }
+    } root_guard(*this);
 
     // Script vars exist before execution, including declarations in skipped
     // blocks and empty loops. Never overwrite an existing global value.
@@ -499,8 +608,13 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
     // before the exception leaves the machine. `close_quietly` swallows what
     // the close itself says, which is the abrupt-completion rule (7.4.11).
     try {
-        return run();
+        JsValue result = run();
+        close_upvalues(0);
+        m_open_upvalues.clear();
+        return result;
     } catch (...) {
+        close_upvalues(0);
+        m_open_upvalues.clear();
         while (!m_iterators.empty()) {
             auto cursor = std::move(m_iterators.back());
             m_iterators.pop_back();
@@ -541,6 +655,7 @@ JsValue VM::call_compiled(const JsValue& function, const std::vector<JsValue>& a
         return result;
     } catch (...) {
         set_global("this", saved_this);
+        close_upvalues(stack_size);
         while (m_iterators.size() > iterator_count) {
             auto cursor = std::move(m_iterators.back());
             m_iterators.pop_back();
@@ -1083,6 +1198,68 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpDeleteSuper:
                 js_throw_error(JsErrorKind::ReferenceError, "Unsupported reference to 'super'");
 
+            case OpCode::OpClosure: {
+                const JsValue fn_proto = read_constant();
+                const uint8_t upval_count = read_byte();
+                JsValue closure;
+                closure.type = JsType::Function;
+                if (const auto* fd = fn_proto.function_data()) {
+                    closure.ensure_function_data() = *fd;
+                }
+                closure.set_property("__fn_ptr__", fn_proto.get_property("__fn_ptr__"));
+                closure.set_property("__fn_name__", fn_proto.get_property("__fn_name__"));
+                if (fn_proto.has_own_property("name")) {
+                    closure.define_property("name", fn_proto.get_property("name"), PropertyMap::Configurable);
+                }
+                const size_t cur_frame_idx = m_frames.size() - 1;
+                const size_t cur_base = m_frames[cur_frame_idx].slots_offset;
+                JsValue parent_upvals = m_stack[cur_base].get_property("__upvalues__");
+                std::vector<JsValue> captured;
+                captured.reserve(upval_count);
+                for (uint8_t i = 0; i < upval_count; ++i) {
+                    const uint8_t is_local = read_byte();
+                    const uint8_t index = read_byte();
+                    if (is_local) {
+                        captured.push_back(capture_upvalue(cur_frame_idx, cur_base + index, index));
+                    } else {
+                        if (!parent_upvals.is_array() || index >= parent_upvals.array_elements().size()) {
+                            throw std::runtime_error("Parent closure missing forwarded upvalue");
+                        }
+                        captured.push_back(parent_upvals.array_elements()[index]);
+                    }
+                }
+                closure.define_property("__upvalues__", JsValue::make_array(captured), 0);
+                push(std::move(closure));
+                break;
+            }
+            case OpCode::OpGetUpvalue: {
+                const uint8_t idx = read_byte();
+                push(read_upvalue(m_stack[frame->slots_offset], idx, false, nullptr));
+                break;
+            }
+            case OpCode::OpGetUpvalueChecked: {
+                const uint8_t idx = read_byte();
+                const std::string name = read_constant().string_val.str();
+                push(read_upvalue(m_stack[frame->slots_offset], idx, true, &name));
+                break;
+            }
+            case OpCode::OpSetUpvalue: {
+                const uint8_t idx = read_byte();
+                write_upvalue(m_stack[frame->slots_offset], idx, peek(0), false, nullptr);
+                break;
+            }
+            case OpCode::OpSetUpvalueChecked: {
+                const uint8_t idx = read_byte();
+                const std::string name = read_constant().string_val.str();
+                write_upvalue(m_stack[frame->slots_offset], idx, peek(0), true, &name);
+                break;
+            }
+            case OpCode::OpCloseUpvalues: {
+                const uint8_t from_slot = read_byte();
+                close_upvalues(frame->slots_offset + from_slot);
+                break;
+            }
+
             case OpCode::OpThrow:
                 js_throw(pop());
 
@@ -1141,6 +1318,7 @@ JsValue VM::run(size_t stop_depth) {
                 JsValue result = pop();
                 size_t return_slot = frame->slots_offset;
 
+                close_upvalues(return_slot);
                 m_frames.pop_back();
                 if (m_stack.size() > return_slot) {
                     m_stack.resize(return_slot);
@@ -1161,6 +1339,7 @@ JsValue VM::run(size_t stop_depth) {
             JsValue value = js_value_from_exception(error);
             Handler handler = m_handlers.back();
             m_handlers.pop_back();
+            close_upvalues(handler.stack_size);
             while (m_iterators.size() > handler.iterator_count) {
                 auto cursor = std::move(m_iterators.back());
                 m_iterators.pop_back();

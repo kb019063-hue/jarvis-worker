@@ -1159,6 +1159,26 @@ AGREES: list[Case] = [
     Case("function o() { let x = 1; function f() { var x = 2; return x; } return f() + ':' + x; } o()", "inner var shadowing outer let does not capture"),
     Case("function o() { let x = 1; function f(x) { return x; } return f(2) + ':' + x; } o()", "inner parameter shadowing outer let does not capture"),
     Case("function fact(n) { return n <= 1 ? 1 : n * fact(n - 1); } fact(4)", "top-level script recursion stays on VM"),
+    # Phase 1312: closures over enclosing local bindings and named function
+    # expression self-references now execute on the VM via upvalue cells.
+    Case("{ function f() { return x; } let x = 1; f() }", "block function reading block let"),
+    Case("{ var f = function () { return x; }; let x = 2; f() }", "function expression reading block let"),
+    Case("{ let f = () => x; let x = 3; f() }", "arrow function reading block let"),
+    Case("{ let x = 1; var f = () => { x++; return x; }; f(); f() }", "arrow function updating block let"),
+    Case("function f() { let x = 1; function g() { return x; } x = 7; return g(); } f()", "nested function reading enclosing function let"),
+    Case("{ let x = 1; function f() { return typeof x; } f() }", "typeof on enclosing block let"),
+    Case("{ let x = 1; function f() { x = 9; } f(); x }", "assignment to enclosing block let"),
+    Case("{ let x = 1; function f() { x += 2; } f(); x }", "compound assignment to enclosing block let"),
+    Case("{ let x = 1; function f() { for (x of [4, 5]) {} } f(); x }", "for-of assignment to enclosing block let"),
+    Case("{ const x = 5; function f() { return x; } f() }", "block function reading block const"),
+    Case("function f(a) { function g() { return a; } return g(); } f(4)", "nested function reading enclosing parameter"),
+    Case("function f() { var a = 4; function g() { return a; } return g(); } f()", "nested function reading enclosing function var"),
+    Case("function f() { let x = 1; function g() { function h() { return x; } return h(); } return g(); } f()", "multi-level closure reading outer let"),
+    Case("{ function f() { return g(); } function g() { return 42; } f() }", "sibling hoisted block function capture"),
+    Case("{ function f() { return typeof f; } f() }", "self-referencing block function"),
+    Case("function o() { function f() { return g(); } function g() { return 42; } return f(); } o()", "sibling hoisted inner function capture"),
+    Case("switch (1) { case 1: let x = 9; function f() { return x; } f(); }", "function reading switch-scope let"),
+    Case("var f = function self(n) { return n <= 1 ? 1 : n * self(n - 1); }; f(4)", "named function expression self-reference"),
 ]
 
 # Whole methods/classes are not yet compiled; the compiler-body test is not
@@ -1195,27 +1215,8 @@ REFUSES: list[Case] = [
     Case("try{throw 3}catch(e){function f(){return e}f()}", "function in catch would capture its binding"),
     Case("while(true){try{1;throw 2}catch(e){break}}", "script catch jump with expression completion"),
     Case("while(true){try{1;try{break}finally{}}catch(e){}}", "script live-handler jump with expression completion"),
-    # Phase 958: closures over enclosing local bindings and named function
-    # expression self-references (the VM has no closure cells and must refuse
-    # rather than fall back to globals).
-    Case("{ function f() { return x; } let x = 1; f() }", "block function reading block let"),
-    Case("{ var f = function () { return x; }; let x = 2; f() }", "function expression reading block let"),
-    Case("{ let f = () => x; let x = 3; f() }", "arrow function reading block let"),
-    Case("{ let x = 1; var f = () => { x++; return x; }; f(); f() }", "arrow function updating block let"),
-    Case("function f() { let x = 1; function g() { return x; } x = 7; return g(); } f()", "nested function reading enclosing function let"),
-    Case("{ let x = 1; function f() { return typeof x; } f() }", "typeof on enclosing block let"),
-    Case("{ let x = 1; function f() { x = 9; } f(); x }", "assignment to enclosing block let"),
-    Case("{ let x = 1; function f() { x += 2; } f(); x }", "compound assignment to enclosing block let"),
-    Case("{ let x = 1; function f() { for (x of [4, 5]) {} } f(); x }", "for-of assignment to enclosing block let"),
-    Case("{ const x = 5; function f() { return x; } f() }", "block function reading block const"),
-    Case("function f(a) { function g() { return a; } return g(); } f(4)", "nested function reading enclosing parameter"),
-    Case("function f() { var a = 4; function g() { return a; } return g(); } f()", "nested function reading enclosing function var"),
-    Case("function f() { let x = 1; function g() { function h() { return x; } return h(); } return g(); } f()", "multi-level closure reading outer let"),
-    Case("{ function f() { return g(); } function g() { return 42; } f() }", "sibling hoisted block function capture"),
-    Case("{ function f() { return typeof f; } f() }", "self-referencing block function"),
-    Case("function o() { function f() { return g(); } function g() { return 42; } return f(); } o()", "sibling hoisted inner function capture"),
-    Case("switch (1) { case 1: let x = 9; function f() { return x; } f(); }", "function reading switch-scope let"),
-    Case("var f = function self(n) { return n <= 1 ? 1 : n * self(n - 1); }; f(4)", "named function expression self-reference"),
+    # Eighteen closure and named-function-expression cases moved to AGREE in
+    # Phase 1312 when the VM gained upvalue cells.
 ]
 
 

@@ -675,6 +675,16 @@ struct ComputedStyle {
     /// are different declarations and Chromium keeps their values apart, where
     /// one colour field let the last one written paint all four edges.
     EdgeColors border_color{Color::black()};
+    /// Which edges' `border-color` is still the keyword `currentcolor` — one
+    /// bit per edge (top, right, bottom, left), which is also the initial
+    /// value (CSS Backgrounds 3 §2.1): an edge no declaration coloured is
+    /// `currentcolor`, and it resolves against the cascade's *final* `color`,
+    /// after every declaration has been read, in any order. A declaration
+    /// that colours the edge clears its bit; `currentcolor`, `initial` and
+    /// `unset` set it back; the final pass of `resolve_style` paints the
+    /// keyword against the final `color` and zeroes the whole mask, so a
+    /// style the cascade has finished carries no keyword (finding 1302).
+    uint8_t border_color_currentcolor{0x0F};
     /// `outline`, which a box draws around its border box without taking any
     /// room (`outline-offset` moves it out; a negative one pulls it in). It is
     /// not part of the box model, so it is not an `EdgeSizes`: it is one ring

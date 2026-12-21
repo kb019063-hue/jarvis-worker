@@ -108,11 +108,18 @@ makes most often:
   `main` (the run needs `ulimit -s 65536` on this sandbox: suite 901 walks ten
   thousand frames, and the default 8 MB stack is below it — unrelated to this
   phase, and it passes alone under a raised limit).
-- The corpora are unchanged from 1311 (HTML 1973/1973, JS 1154/1158, DOM
-  678/678, URL 1188/1188, WPT 9570/9824, reftests 108/109, test262
-  39,175/47,967), which is the honest measure of this phase: no corpus this
-  repository vendors prints a localized date, so the score could not move. See
-  finding 1321.
+- The corpora, re-run on this tree: HTML tree construction **1973/1973**, DOM
+  **678/678**, URL **1188/1188**, WPT **9570/9824** — every one the number
+  phase 1311 recorded — and JavaScript **1152/1158** against the 1154/1158 in
+  `docs/metrics.json`, the difference being two cases that **time out** rather
+  than answer (the Proxy, `Symbol.iterator` and BigInt gaps), which time out
+  differently on two runs of the same binary. Reftests: **367 of 502 pairs
+  agree**, the 135 disagreements being CSS pairs the pinned manifest already
+  lists. `test262` was not re-run here (47,967 cases, CI's lane); no directory
+  this repository vendored from it contains `Intl`.
+
+  That is the honest measure of this phase: no corpus this repository vendors
+  prints a localized date, so the score could not move. See finding 1321.
 - The engine was built `-O0` (`CXXFLAGS="-std=c++20 -O0 -Iinclude -MMD -MP"`);
   the `-O2` default does not finish a full build in a working session on this
   sandbox's two cores.

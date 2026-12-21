@@ -1789,21 +1789,20 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             color: #222222;
             font-size: 16px;
         }
-        h1 {
-            font-size: 28px;
+        /* HTML §Rendering 15.3.1: the six headings are bold, sized and
+           margined in em of the heading's own font (0.67em of 2em's 32px is
+           the 21.44px the standard's sheet answers). The old fixed 28/22/18px
+           sizes and 16/12/10px margins were the numbers of an older survey;
+           h4, h5 and h6 were left 16px, upright and unmargined. */
+        h1, h2, h3, h4, h5, h6 {
             font-weight: 700;
-            margin: 16px 0;
         }
-        h2 {
-            font-size: 22px;
-            font-weight: 700;
-            margin: 12px 0;
-        }
-        h3 {
-            font-size: 18px;
-            font-weight: 700;
-            margin: 10px 0;
-        }
+        h1 { font-size: 2em; margin: 0.67em 0; }
+        h2 { font-size: 1.5em; margin: 0.83em 0; }
+        h3 { font-size: 1.17em; margin: 1em 0; }
+        h4 { margin: 1.33em 0; }
+        h5 { font-size: 0.83em; margin: 1.67em 0; }
+        h6 { font-size: 0.67em; margin: 2.33em 0; }
         /* HTML's Rendering section gives `p` `margin-block: 1em`, resolved
            against the element's own font size: 16px at the default text size,
            and 10px inside a `font-size:10px` block, which is what Chromium
@@ -1816,23 +1815,55 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         }
         /* HTML §Rendering: a list has the margins of a block and its indent is
            its padding, so `<ul><li>` is indented as a browser draws it, not two
-           bare lines at the page's edge (Phase 1130). */
-        ul, ol {
-            margin: 16px 0;
+           bare lines at the page's edge (Phase 1130); the margin is 1em of the
+           list's own font, and `menu` and `dir` are lists the same way
+           (Phase 1299). */
+        ul, ol, menu, dir {
+            margin: 1em 0;
             padding-left: 40px;
         }
-        /* HTML §Rendering: a list inside a list has no vertical margin. */
-        ul ul, ul ol, ol ul, ol ol {
+        /* HTML §Rendering: a list inside a list has no vertical margin. The
+           :is() form is the standard's sheet's own rule and covers every
+           pairing of the four list elements, not only ul and ol (Phase 1299). */
+        :is(ol, ul, menu, dir) :is(ol, ul, menu, dir) {
             margin-top: 0;
             margin-bottom: 0;
         }
-        /* HTML §Rendering: a blockquote is indented on both sides and a pre has
-           a block's vertical margin; both were drawn with none (Phase 1146). */
-        blockquote {
-            margin: 16px 40px;
+        /* HTML §Rendering: a blockquote and a figure are indented on both
+           sides and carry a block's vertical margin; a pre, a listing and a
+           dl carry the vertical margin alone; they were drawn with none
+           (Phase 1146, Phase 1299). */
+        blockquote, figure {
+            margin: 1em 40px;
         }
-        pre {
-            margin: 16px 0;
+        pre, listing, dl {
+            margin: 1em 0;
+        }
+        /* HTML §Rendering: a dd is indented by its definition list's 40px,
+           where the layout drew it at the page's edge (Phase 1299). */
+        dd {
+            margin-left: 40px;
+        }
+        /* HTML §Rendering 15.3.1: the relative sizes of the standard's sheet.
+           The keywords compose -- a small inside a small is smaller again --
+           where a fixed pixel size would not (Phase 1299). */
+        small, sub, sup {
+            font-size: smaller;
+        }
+        big {
+            font-size: larger;
+        }
+        /* HTML §Rendering 15.3.11: a fieldset keeps 2px of margin on its
+           sides and its own padding inside its border, and a legend 2px of
+           padding on its sides; the layout drew none of it (Phase 1299). */
+        fieldset {
+            margin-left: 2px;
+            margin-right: 2px;
+            padding: 0.35em 0.75em 0.625em;
+        }
+        legend {
+            padding-left: 2px;
+            padding-right: 2px;
         }
         dialog p {
             margin: 16px 0;

@@ -36,4 +36,10 @@ recovery has not been brought into alignment here.
 ## Checks
 
 - Focused suite `make -j2 suite SUITE=tests/suites/1307-media-prelude-component-values.cpp`: passed.
-- The full verification and sanitizer results are recorded on the pull request.
+- `make -j2 test`: 1,152 suites passed; cross-origin 114 checks, 0 failures.
+- `make -j2 conformance js-conformance dom-conformance url-conformance xml-conformance` (each target separately): tree construction 1,973/1,973; JS 1,154/1,158; DOM 678/678; URL 1,188/1,188; XML 1,718/1,718.
+- `make -j2 wpt`: 9,570/9,824, 254 listed failures and no unlisted failures.
+- `make -j2 diff-trees`: four 1,500-page sets, 0 differences from corrected parse5. `make -j2 diff-xml`: 0 differences, 3,000/3,000 round trips (after installing `lxml`).
+- `make -j2 -l1 asan-suite SUITE=tests/suites/1307-media-prelude-component-values.cpp`: passed under ASan/UBSan.
+- `make -j1 fuzz`: passed, including 2,400 media cases and network, color and Brotli fuzz.
+- `python3 tools/ci/check_suites.py` and `python3 tools/ci/check_docs.py --base origin/main`: passed.

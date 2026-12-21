@@ -13003,6 +13003,73 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             if (own->value.empty()) return "normal";
         }
     }
+    // Phase 1310, CSS UI 4 §3.2: a border's or an outline's used width is
+    // floored to a whole pixel of the page, and the computed value answers
+    // that in the element's own units -- `border-width: 3px` under `zoom: 0.5`
+    // reads `2px`, and `1.5px` at any zoom reads the whole pixel it paints
+    // in. Only a declared width of a drawn border takes the floor: an
+    // initial `medium` reads `3px` at any zoom and an undrawn border reads
+    // `0px`, which the paths below this say, and answering `medium` here
+    // would put a border where the layout paints none. A value this does not
+    // parse -- a `calc()`, an `em`, a `var()` still waiting on its custom
+    // property -- takes the path it takes today.
+    if (one_of(name, {"outline-width", "outline-offset", "border-top-width", "border-right-width",
+                      "border-bottom-width", "border-left-width"})) {
+        std::string text = value;
+        if (text.empty()) {
+            // An initial outline width is `medium` and paints its floor; an
+            // initial border width is left to the paths below this, which
+            // zero a border that is not drawn.
+            if (name == "outline-width") text = "medium";
+            else if (name == "outline-offset") text = "0px";
+        }
+        bool may_floor = !text.empty();
+        if (may_floor && name.compare(0, 7, "border-") == 0) {
+            // CSS Backgrounds 3 §4.1: a border that is not drawn has no
+            // width, whatever was declared for it.
+            const std::string style_name = name.substr(0, name.size() - 5) + "style";
+            std::string style_text;
+            const Found style_found = declared_in(block, style_name, style_text);
+            if (style_found == Found::No) may_floor = false;
+            else if (style_found == Found::Yes) {
+                const std::string style_lower = ascii_lower(style_text);
+                if (one_of(style_lower, {"none", "hidden", "initial", "unset", "revert", "revert-layer"})) {
+                    may_floor = false;
+                }
+            }
+        }
+        if (may_floor) {
+            double own = 0.0;
+            bool parsed = false;
+            const std::string lower_text = ascii_lower(trim(text));
+            if (lower_text == "thin") { own = 1.0; parsed = true; }
+            else if (lower_text == "medium") { own = 3.0; parsed = true; }
+            else if (lower_text == "thick") { own = 5.0; parsed = true; }
+            else if (!lower_text.empty()) {
+                const char* head = lower_text.c_str();
+                char* end = nullptr;
+                own = std::strtod(head, &end);
+                if (end != head && std::string(end) == "px") parsed = true;
+            }
+            if (parsed) {
+                const float zoom = element.effective_zoom();
+                double answer = own;
+                if (zoom > 0.0f) {
+                    const double used = std::floor(own * zoom);
+                    if (used >= 1.0) {
+                        answer = used / zoom;
+                    } else if (own > 0.0 && name != "outline-offset") {
+                        // A drawn width is at least one pixel wide -- `0.4px`
+                        // reads `1px`, and `1px` under `zoom: 0.5` paints one
+                        // pixel and reads `2px`. An offset is a position, not
+                        // a width, and keeps its declared sub-pixel value.
+                        answer = 1.0 / zoom;
+                    }
+                }
+                return px_text(answer);
+            }
+        }
+    }
     if (one_of(name, {"top", "right", "bottom", "left", "inset-block-start", "inset-block-end",
                       "inset-inline-start", "inset-inline-end"})) {
         // A logical inset and its physical side are two spellings of one
@@ -14149,6 +14216,14 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
                                     cb_height_definite)) {
         return false;
     }
+    // Phase 1310: the containing block came from painted pixels, and every
+    // other input this computer reads — a declared length, the font — is in
+    // the element's own units, so the basis comes back to them here and the
+    // answer needs no division of its own.
+    {
+        const float zoom = element.effective_zoom();
+        if (zoom != 1.0f && zoom > 0.0f) { cb_width /= zoom; cb_height /= zoom; }
+    }
 
     // The box's own edges, in px; a percentage is of the containing block's
     // width (CSS 2.1 §8.3). An `auto` margin is worth nothing to the size of
@@ -14485,7 +14560,14 @@ bool used_insets_of(Realm& realm, const Element& element, const Block& block,
     // says `auto`); the cascade is the answer, as it is for a box the layout
     // never placed. Ask it first.
     if (!cascade_keeps_box_out_of_flow(realm, element)) return false;
-    return element.used_insets(out);
+    if (!element.used_insets(out)) return false;
+    // Phase 1310: the stored insets are painted pixels; a script asks in the
+    // element's own units, which is those divided by the effective zoom.
+    const float zoom = element.effective_zoom();
+    if (zoom != 1.0f && zoom > 0.0f) {
+        out[0] /= zoom; out[1] /= zoom; out[2] /= zoom; out[3] /= zoom;
+    }
+    return true;
 }
 
 bool used_content_size(Realm& realm, const Element& element, const Block& block, bool horizontal, float& out) {
@@ -14528,12 +14610,22 @@ bool used_content_size(Realm& realm, const Element& element, const Block& block,
     // `border-box`, and in both the content box is what the declaration sized.
     if (ascii_lower(block.get("box-sizing", true)) == "border-box") {
         out = horizontal ? border_box.width : border_box.height;
+        // Phase 1310: the box is painted pixels; a script asks in the
+        // element's own units, which is those divided by the effective zoom.
+        const float zoom = element.effective_zoom();
+        if (zoom != 1.0f && zoom > 0.0f) out /= zoom;
         return out >= 0.0f;
     }
     const EdgeSizes border = element.layout_border();
     const EdgeSizes padding = element.layout_padding();
     out = horizontal ? border_box.width - border.left - border.right - padding.left - padding.right
                      : border_box.height - border.top - border.bottom - padding.top - padding.bottom;
+    {
+        // Phase 1310: painted pixels again, answered in the element's own
+        // units (the box-sizing branch above divides for the same reason).
+        const float zoom = element.effective_zoom();
+        if (zoom != 1.0f && zoom > 0.0f) out /= zoom;
+    }
     return out >= 0.0f;
 }
 
@@ -14601,6 +14693,9 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         float used = 0.0f;
         if (ascii_lower(computed) == "auto" &&
             used_auto_margin_of_image(realm, element, block, name == "margin-left", used)) {
+            // Phase 1310: painted pixels, answered in the element's own units.
+            const float zoom = element.effective_zoom();
+            if (zoom != 1.0f && zoom > 0.0f) used /= zoom;
             return px_text(used);
         }
         return computed;

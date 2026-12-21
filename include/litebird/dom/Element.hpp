@@ -117,6 +117,13 @@ public:
         m_has_layout_box = (r.width > 0.0f || r.height > 0.0f || r.x != 0.0f || r.y != 0.0f);
     }
     bool has_layout_box() const { return m_has_layout_box; }
+    /// The effective zoom the cascade settled for this element's subtree
+    /// (Phase 1310): layout paints in those pixels, and the readers that
+    /// answer in the element's own units — the used-size computed values,
+    /// `offsetWidth`, `clientWidth` — divide by it. Set as the style is
+    /// resolved, before any of them asks;1 when nothing has.
+    float effective_zoom() const { return m_effective_zoom; }
+    void set_effective_zoom(float zoom) { m_effective_zoom = zoom > 0.0f ? zoom : 1.0f; }
     /// True when the box above was assembled from inline fragments rather than
     /// being one box the layout made: a non-replaced inline element. CSSOM's
     /// resolved `width` is the computed value for one of those (CSS 2.1
@@ -607,6 +614,7 @@ public:
     }
     std::shared_ptr<FormControlState> m_form_state;
     Rect m_bounding_box;
+    float m_effective_zoom{1.0f};
     bool m_is_hovered{false};
     bool m_is_focused{false};
     bool m_is_active{false};

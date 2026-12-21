@@ -628,6 +628,19 @@ struct ComputedStyle {
     /// border box — while its painting area stays the box's own clip.
     std::vector<BackgroundAttachment> background_attachment_layers{BackgroundAttachment::Scroll};
     bool dark_color_scheme{false};
+    /// The element's own `zoom` as a number (CSS Viewport 1 §5.3, Phase 1310):
+    /// `normal` is 1, a percentage is its share, and a zoom that is not a
+    /// positive finite number lays out as 1. The declaration's text still
+    /// answers `getComputedStyle().zoom` as it was written (Phase 1259);
+    /// this is the number the layout half scales by.
+    float zoom{1.0f};
+    /// What this element's subtree lays out at: its own `zoom` times its
+    /// ancestor's `effective_zoom`. Every length in this style is stored
+    /// multiplied by it, so layout works in the pixels the page paints and
+    /// never asks about `zoom` (Phase 1310); the computed-style reader
+    /// divides by it again for the values a script asks for in the
+    /// element's own units.
+    float effective_zoom{1.0f};
     float width{-1.0f};  // -1 indicates auto
     float height{-1.0f}; // -1 indicates auto
     /// `width: fit-content`. CSS Sizing 3 clamps the max-content size between

@@ -86,6 +86,40 @@ CUSTOM = (
 #: Names no implementation knows, and names one of them knows by another name.
 UNKNOWN = ("-moz-appearance: 7px", "-webkit-box-shadow: 7px", "foo: 3", "floaty: left")
 
+#: Declaration boundaries where tokenization, recovery and priority interact.
+# The four-component margin with comments is deliberately not in this lane yet:
+# Litebird rejects it while both references accept it, so it needs an engine fix
+# before it can join a zero-debt corpus. The one-reference-only custom-property
+# !important+junk case is excluded for the opposite reason: the oracles disagree.
+BOUNDARIES = (
+    "color:red;color:blue", "color:red; width: 1px", "color:red width:1px",
+    "color: red; nonsense; width: 2px", "color: red; : blue; width: 2px",
+    "color: red; width:; height: 3px", "color: red;;; width: 2px",
+    "color: red /* before semicolon */ ; width: 2px",
+    "color/**/:/**/red", "color: red/**/!important",
+    "color: red !important/**/", "color: red !important/**/ junk",
+    "color: red ! IMPORTANT", "color: red !important !important",
+    "color: red ! important", "color: red !important; color: blue",
+    "color: red; color: blue !important; color: green",
+    'content: "a;b:c"', 'content: "x !important"; color: red',
+    'font-family: "A; B", serif', 'content: "a\\\";b:c"',
+    "width: calc(1px + (2px * 3))", "width: calc(1px + 2px); height: 3px",
+    "color: red; /* unterminated",
+    "color: red; /* ; : !important */ width: 2px",
+)
+
+#: Custom properties preserve token streams that ordinary declarations reject.
+# Block-valued declarations and a repeated custom property after another name
+# are held back: the references agree but Litebird currently serializes them
+# differently. Keep each out until that engine behavior can be fixed and tested.
+CUSTOM_BOUNDARIES = (
+    "--x: red; color: var(--x)", "--x: func(a;b)",
+    '--x: "a;b:c"', "--x: !important", "--x: red !important",
+    "--x: ;", "--x: {}", "--x: {", "--x: (a; b)",
+    "--x: red; --x: blue", "--x: red; --X: blue",
+    "--x: red!important", "--x: red ! important",
+)
+
 
 def _first_property(text: str) -> str:
     """The property the first declaration names, for the value questions.
@@ -108,7 +142,9 @@ def vocabulary() -> list[dict]:
     out = []
     for group, texts in (("valid", VALID), ("duplicates", DUPLICATES),
                          ("malformed", MALFORMED), ("furniture", FURNITURE),
-                         ("escapes", ESCAPES), ("custom", CUSTOM), ("unknown", UNKNOWN)):
+                         ("escapes", ESCAPES), ("custom", CUSTOM),
+                         ("unknown", UNKNOWN), ("boundaries", BOUNDARIES),
+                         ("custom-boundaries", CUSTOM_BOUNDARIES)):
         for text in texts:
             out.append({"group": group, "text": text, "prop": _first_property(text)})
     return out

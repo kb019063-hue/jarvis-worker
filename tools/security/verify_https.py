@@ -386,6 +386,46 @@ def confirm_verify_names(root: Path) -> None:
     outside_ip_probe_chain = chain_file(
         root, 'names-outside-ip-chain',
         [outside_ip_probe[0], outside_ip_probe_int[0]])
+    # Phase 1301: earn the existing subtree error names from RFC822 and URI
+    # SANs too, rather than relying only on the DNS/iPAddress probe forms.
+    outside_email_probe_int = issued(
+        root, 'names-outside-email-int', 'names-root', *root_ca, is_ca=True,
+        name_constraints='permitted;email:.example.test')
+    outside_email_probe = issued(
+        root, 'names-outside-email-leaf', 'names-outside-email-int',
+        *outside_email_probe_int, san='DNS:localhost,email:ops@outside.test')
+    outside_email_probe_chain = chain_file(
+        root, 'names-outside-email-chain',
+        [outside_email_probe[0], outside_email_probe_int[0]])
+    excluded_email_probe_int = issued(
+        root, 'names-excluded-email-int', 'names-root', *root_ca, is_ca=True,
+        name_constraints='excluded;email:blocked.test')
+    excluded_email_probe = issued(
+        root, 'names-excluded-email-leaf', 'names-excluded-email-int',
+        *excluded_email_probe_int, san='DNS:localhost,email:ops@blocked.test')
+    excluded_email_probe_chain = chain_file(
+        root, 'names-excluded-email-chain',
+        [excluded_email_probe[0], excluded_email_probe_int[0]])
+    outside_uri_probe_int = issued(
+        root, 'names-outside-uri-int', 'names-root', *root_ca, is_ca=True,
+        name_constraints='permitted;URI:.example.test')
+    outside_uri_probe = issued(
+        root, 'names-outside-uri-leaf', 'names-outside-uri-int',
+        *outside_uri_probe_int,
+        san='DNS:localhost,URI:https://outside.test/resource')
+    outside_uri_probe_chain = chain_file(
+        root, 'names-outside-uri-chain',
+        [outside_uri_probe[0], outside_uri_probe_int[0]])
+    excluded_uri_probe_int = issued(
+        root, 'names-excluded-uri-int', 'names-root', *root_ca, is_ca=True,
+        name_constraints='excluded;URI:blocked.test')
+    excluded_uri_probe = issued(
+        root, 'names-excluded-uri-leaf', 'names-excluded-uri-int',
+        *excluded_uri_probe_int,
+        san='DNS:localhost,URI:https://blocked.test/resource')
+    excluded_uri_probe_chain = chain_file(
+        root, 'names-excluded-uri-chain',
+        [excluded_uri_probe[0], excluded_uri_probe_int[0]])
     critical_probe = issued(root, 'names-critical-leaf', 'names-root', *root_ca,
                             san='DNS:localhost',
                             extra_line='1.2.3.4.5.6.7.8.901 = critical,ASN1:UTF8STRING:probe')
@@ -419,6 +459,12 @@ def confirm_verify_names(root: Path) -> None:
         (excluded_probe, root_ca[0], 'localhost', excluded_probe_chain, []),
         (outside_ip_probe, root_ca[0], 'localhost', outside_ip_probe_chain, []),
         (excluded_ip_probe, root_ca[0], 'localhost', excluded_ip_probe_chain, []),
+        # Phase 1301: 47 and 48 are confirmed on RFC822 and URI SANs as well;
+        # name constraints inspect each GeneralName form independently.
+        (outside_email_probe, root_ca[0], 'localhost', outside_email_probe_chain, []),
+        (excluded_email_probe, root_ca[0], 'localhost', excluded_email_probe_chain, []),
+        (outside_uri_probe, root_ca[0], 'localhost', outside_uri_probe_chain, []),
+        (excluded_uri_probe, root_ca[0], 'localhost', excluded_uri_probe_chain, []),
         (critical_probe, root_ca[0], 'localhost', None, []),
         ((tampered_probe, tampered_probe_pair[1]), root_ca[0], 'localhost', None, []),
     ]
@@ -884,6 +930,46 @@ def main() -> int:
                              'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
         excluded_ip6_leaf = issued(root, 'excluded-ip6-leaf', 'excluded-ip6-inter',
                                    *excluded_ip6_inter, san='IP:0:0:0:0:0:0:0:1')
+        # Phase 1301: exercise the rfc822Name and uniformResourceIdentifier
+        # forms independently of the DNS name used for TLS identity. A
+        # leading-dot constraint admits a subdomain, while the outside and
+        # excluded SANs must fail with the corresponding subtree errors.
+        permitted_email_inter = issued(
+            root, 'permitted-email-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='permitted;email:.example.test')
+        permitted_email_leaf = issued(
+            root, 'permitted-email-leaf', 'permitted-email-inter',
+            *permitted_email_inter,
+            san='DNS:localhost,email:ops@api.example.test')
+        outside_email_leaf = issued(
+            root, 'outside-email-leaf', 'permitted-email-inter',
+            *permitted_email_inter,
+            san='DNS:localhost,email:ops@outside.test')
+        excluded_email_inter = issued(
+            root, 'excluded-email-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='excluded;email:blocked.test')
+        excluded_email_leaf = issued(
+            root, 'excluded-email-leaf', 'excluded-email-inter',
+            *excluded_email_inter,
+            san='DNS:localhost,email:ops@blocked.test')
+        permitted_uri_inter = issued(
+            root, 'permitted-uri-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='permitted;URI:.example.test')
+        permitted_uri_leaf = issued(
+            root, 'permitted-uri-leaf', 'permitted-uri-inter',
+            *permitted_uri_inter,
+            san='DNS:localhost,URI:https://api.example.test/resource')
+        outside_uri_leaf = issued(
+            root, 'outside-uri-leaf', 'permitted-uri-inter',
+            *permitted_uri_inter,
+            san='DNS:localhost,URI:https://outside.test/resource')
+        excluded_uri_inter = issued(
+            root, 'excluded-uri-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='excluded;URI:blocked.test')
+        excluded_uri_leaf = issued(
+            root, 'excluded-uri-leaf', 'excluded-uri-inter',
+            *excluded_uri_inter,
+            san='DNS:localhost,URI:https://blocked.test/resource')
         tampered_leaf = issued(root, 'tampered-leaf', 'root', *root_ca,
                                san='DNS:localhost')
         tampered_copy = tamper_signature(tampered_leaf[0], root / 'tampered-leaf-bad.crt')
@@ -941,6 +1027,24 @@ def main() -> int:
                 root, 'outside-ip6-chain', [outside_ip6_leaf[0], outside_ip6_inter[0]]),
             'excluded-ip6-chain': chain_file(
                 root, 'excluded-ip6-chain', [excluded_ip6_leaf[0], excluded_ip6_inter[0]]),
+            'permitted-email-chain': chain_file(
+                root, 'permitted-email-chain',
+                [permitted_email_leaf[0], permitted_email_inter[0]]),
+            'outside-email-chain': chain_file(
+                root, 'outside-email-chain',
+                [outside_email_leaf[0], permitted_email_inter[0]]),
+            'excluded-email-chain': chain_file(
+                root, 'excluded-email-chain',
+                [excluded_email_leaf[0], excluded_email_inter[0]]),
+            'permitted-uri-chain': chain_file(
+                root, 'permitted-uri-chain',
+                [permitted_uri_leaf[0], permitted_uri_inter[0]]),
+            'outside-uri-chain': chain_file(
+                root, 'outside-uri-chain',
+                [outside_uri_leaf[0], permitted_uri_inter[0]]),
+            'excluded-uri-chain': chain_file(
+                root, 'excluded-uri-chain',
+                [excluded_uri_leaf[0], excluded_uri_inter[0]]),
         }
         # A virtual host for the SNI cases: the name `localhost` is answered by the
         # chain above, and anything else — or no name at all — by this certificate.
@@ -1063,6 +1167,26 @@ def main() -> int:
             ('IPv6 name constraint rejects its excluded address',
              served['excluded-ip6-chain'], excluded_ip6_leaf[1], '::1', root_ca[0],
              'excluded subtree violation', None, None),
+            # Phase 1301: RFC822 and URI constraints apply to their respective
+            # SAN forms, independently of the localhost DNS identity.
+            ('RFC822 name constraint permits a mailbox in a permitted subdomain',
+             served['permitted-email-chain'], permitted_email_leaf[1], 'localhost',
+             root_ca[0], None, None, None),
+            ('RFC822 name constraint rejects a mailbox outside the permitted subtree',
+             served['outside-email-chain'], outside_email_leaf[1], 'localhost',
+             root_ca[0], 'permitted subtree violation', None, None),
+            ('RFC822 name constraint rejects a mailbox in an excluded domain',
+             served['excluded-email-chain'], excluded_email_leaf[1], 'localhost',
+             root_ca[0], 'excluded subtree violation', None, None),
+            ('URI name constraint permits a URI in a permitted subdomain',
+             served['permitted-uri-chain'], permitted_uri_leaf[1], 'localhost',
+             root_ca[0], None, None, None),
+            ('URI name constraint rejects a URI outside the permitted subtree',
+             served['outside-uri-chain'], outside_uri_leaf[1], 'localhost',
+             root_ca[0], 'permitted subtree violation', None, None),
+            ('URI name constraint rejects a URI in an excluded domain',
+             served['excluded-uri-chain'], excluded_uri_leaf[1], 'localhost',
+             root_ca[0], 'excluded subtree violation', None, None),
             ('certificate signature is not the issuer\'s', tampered_copy, tampered_leaf[1],
              'localhost', root_ca[0], 'certificate signature failure', None, None),
             ('unhandled critical extension', unhandled_leaf[0], unhandled_leaf[1],

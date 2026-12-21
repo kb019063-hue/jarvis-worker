@@ -62,6 +62,20 @@ private:
     void init_builtins();
     JsValue run(size_t stop_depth = 0);
 
+    struct OpenUpvalue {
+        JsValue cell;       // GC'd JS object representing this upvalue slot
+        size_t frame_idx{0};
+        size_t stack_slot{0};
+        uint8_t local_slot{0};
+    };
+
+    JsValue capture_upvalue(size_t frame_idx, size_t stack_slot, uint8_t local_slot);
+    void close_upvalues(size_t from_slot);
+    OpenUpvalue* find_open_upvalue(const JsValue& cell);
+    JsValue read_upvalue(const JsValue& callee, uint8_t idx, bool checked, const std::string* name);
+    void write_upvalue(const JsValue& callee, uint8_t idx, const JsValue& value,
+                       bool checked, const std::string* name);
+
     struct ObjectPatternState {
         JsValue source;
         std::vector<std::string> used;
@@ -78,6 +92,9 @@ private:
     std::vector<Handler> m_handlers;
     std::vector<CallFrame> m_frames;
     std::vector<JsValue> m_stack;
+    /// Currently open closure upvalues, sorted ascending by stack_slot so
+    /// closing everything at or above `from_slot` pops from the back.
+    std::vector<OpenUpvalue> m_open_upvalues;
     /// The array-destructuring cursors this script left open, one per
     /// `OpIteratorInit` without its close yet. Nested patterns stack, so a
     /// default expression that destructures again opens its own cursor on

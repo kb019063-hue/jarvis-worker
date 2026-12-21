@@ -38,12 +38,19 @@ The first trial exposed four losses with `inherit/**/initial`: splitting the
 new components exposed the old margin expansion's acceptance of a CSS-wide
 keyword as just one side. Margin expansion now rejects a global keyword beside
 another component, reusing the already normalized spelling. The whole-value
-keyword path is unchanged. The completed trial has **zero losses**.
+keyword path is unchanged. Virel's early independent trial then found the same
+grammar hole in the separate `Block::expand` FourSides path: inline CSSOM
+rejected `10px/*c*/initial`, but computed margin-top became 10px instead of 0px.
+The computed expansion now applies the same mixed-global rule. The added 55
+computed snapshots test that path through all five doors; with only that guard
+removed, the suite fails on the computed mixed-initial case. With it restored,
+the completed trial has **zero losses**.
 
 ## Tests and browser trial
 
-`tests/suites/1315-a-margin-comment-separates-components.cpp` pins **157 margin
-snapshots**, **five replacement checks** and a quoted-comment control. It covers
+`tests/suites/1315-a-margin-comment-separates-components.cpp` pins **157 declaration
+snapshots**, **55 computed snapshots**, **five replacement checks** and a
+quoted-comment control. It covers
 one through four values, repeated values, auto, negatives, percentages, zero,
 leading/trailing/consecutive comments, punctuation inside comments, invalid
 counts/units/numbers/keywords, priorities and hex escapes. It measures cssText,
@@ -54,7 +61,7 @@ The suite does not pin known wrong boundary answers. Its explicit omissions
 are retained in the independent fixture
 `tests/computed/1315-comment-separated-margin.{html,js}`, including other
 properties and custom values. Each answer is one declaration collection,
-not an aggregate of unrelated cases. The fixture has **204 snapshots**;
+not an aggregate of unrelated cases. The fixture has **259 snapshots**;
 **both references agree on every expectation**.
 
 Base and fixed browser comparison (no standard exceptions):
@@ -63,15 +70,16 @@ Base and fixed browser comparison (no standard exceptions):
 # Put the saved base executable at $WATCH_STATE/pm/litebird;
 # TRY_LOT names this branch's built executable.
 bash tools/watch/try.sh tests/computed/1315-comment-separated-margin
-1315-comment-separated-margin: 204 lines; differ from the browser: main 105, with it 27; mended 78, LOST 0
+1315-comment-separated-margin: 259 lines; differ from the browser: main 122, with it 27; mended 95, LOST 0
 ```
 
-The same program was run through `tools/conformance/jsdom_run.mjs`; all 204
-Chromium/jsdom answers agree, and the fixed engine matches 177. The remaining
+The same program was run through `tools/conformance/jsdom_run.mjs`; all 259
+Chromium/jsdom answers agree, and the fixed engine matches 232. The remaining
 27 are documented below, not installed as expected debt in a lane.
-Implementation `2654890` and the normalized-keyword guard optimization
-`7119c3e` give the same completed browser result; cost figures below use
-`7119c3e`.
+Implementation `d6d45ea` includes the inline and computed guards. The completed
+trial, plain regression checks, expanded declaration runs and final cost
+measurements below use that implementation. The earlier 204-line trial had
+78 mended and zero lost, but did not ask the computed edge that Virel found.
 
 ```
 make suite SUITE=a_margin_comment_separates_components
@@ -98,6 +106,11 @@ disagreements, unanswered questions and refusals:
 | `make diff-computed` | 2,646 | 36 |
 | `make diff-collections` | 14,012 | 0 |
 
+The expanded declaration runs pass too: `--count 400 --seed 3` gives **11,764
+graded / 331 excluded**, and `--count 1000 --seed 2` gives **29,563 graded / 847
+excluded**, both zero disagreements/unanswered/refusals and exact empty ledger.
+The default 200-case run was restored afterward.
+
 Other plain checks pass: HTML tree construction 1,973/1,973; JS 1,154/1,158
 (the existing four failures); DOM 678/678; URL 1,188/1,188; XML 1,718/1,718;
 WPT 9,570/9,824 (only the 254 listed failures). `make diff-trees` passes four
@@ -110,16 +123,16 @@ phase's own isolated sanitizer suite is attempted locally.
 
 ## Cost
 
-Measured alone before the sanitizer build, at `7119c3e`, against two separate
+Measured alone before resuming the sanitizer build, at `d6d45ea`, against two separate
 runs of the saved base `85b1881` executable. Each case is three batches of
 5,000 operations, clearing the style and calling `gc()` before each batch;
 elapsed milliseconds use `Date.now()`:
 
 | case | main A ms | main B ms | fixed ms | sum A/B → fixed |
 | --- | --- | --- | --- | --- |
-| plain margin cssText | 67/63/63 | 50/50/63 | 62/61/65 | 25,000 → 25,000 |
-| commented margin cssText | 39/32/28 | 43/32/40 | 66/55/50 | 5,000 → 25,000 |
-| plain margin IDL write | 28/27/32 | 36/60/38 | 43/41/36 | 20,000 → 20,000 |
+| plain margin cssText | 36/37/37 | 39/36/35 | 44/37/38 | 25,000 → 25,000 |
+| commented margin cssText | 24/23/22 | 26/31/30 | 45/41/37 | 5,000 → 25,000 |
+| plain margin IDL write | 24/24/25 | 31/33/42 | 18/22/21 | 20,000 → 20,000 |
 
 The parse inputs are `margin:1px 2px; color:red;` and
 `margin:1px/**/2px; color:red;`; each iteration assigns cssText and sums
@@ -127,7 +140,7 @@ The parse inputs are `margin:1px 2px; color:red;` and
 same length. The commented case now performs four longhand writes instead of
 rejecting the margin, so its extra work is intentional, not an equal-work
 speed comparison. The base differs substantially from itself in these short
-runs (notably 28/27/32 versus 36/60/38 for IDL); no general speed improvement
+runs (notably 24/24/25 versus 31/33/42 for IDL); no general speed improvement
 or tight percentage bound is claimed. The no-comment path does an early
 substring check; the keyword guard reuses normalized strings instead of
 lowercasing the components a second time.

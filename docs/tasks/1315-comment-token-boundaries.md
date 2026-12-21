@@ -25,7 +25,7 @@ comment token-stream serialization and covered-longhand enumeration. The enumera
 already in [the duplicate-order task](1256-duplicate-declarations-keep-their-first-index.md);
 do not claim it twice. It is deliberately untouched by Phase 1315.
 
-These are **27 remaining snapshots** in the 204-snapshot fixture, not new allowed debt in a
+These are **27 remaining snapshots** in the 259-snapshot fixture, not new allowed debt in a
 ledger. No difference was lost by Phase 1315; it fixes only top-level concrete margin comment
 separators and the mixed-CSS-wide-keyword acceptance that those new components exposed.
 

@@ -10,8 +10,8 @@ A probe run before the pull request was opened, over 25 declaration lists, found
 [finding](../findings/1315-margin-comments.md)): concrete `margin` components separated by comments
 now remain separate at the cssText/attribute/script doors, before escape decoding. The first
 example below is accepted and expands correctly through all five measured doors. A mixed
-CSS-wide keyword is rejected rather than accepted as one side. The 204-snapshot trial has
-**78 mended, LOST 0**, with both references agreeing on all 204 expectations. The suite fails on
+CSS-wide keyword is rejected rather than accepted as one side. The 259-snapshot trial has
+**95 mended, LOST 0**, with both references agreeing on all 259 expectations. The suite fails on
 base `85b1881` and passes fixed. The repeated-custom-property order cause was independently
 resolved in Phase 1278; it is not changed by Phase 1315.
 

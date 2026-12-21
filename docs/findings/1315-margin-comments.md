@@ -14,7 +14,8 @@ Both jsdom 31.0.0 and Chromium 158.0.0 accept separate components.
 margin comment separators from source before escape decoding. A second
 separator space survives hexadecimal escape termination. The existing
 shorthand validation/expansion then handles the parts; mixed CSS-wide
-keywords are rejected rather than accepted as individual sides.
+keywords are rejected rather than accepted as individual sides, in both the
+inline and separate computed FourSides expansion paths.
 
 Strings/escaped delimiters are not comments. Nested-function comments,
 unbalanced functions and pending variable token streams retain their
@@ -22,11 +23,12 @@ existing paths. No general tokenizer, layout or custom-property rewrite.
 
 ## Verification
 
-- Dedicated suite: **157 margin snapshots + five replacement checks + one
-  quoted-comment control**. Fails on the base's first four-value cssText
-  assertion; passes with the implementation restored.
-- Committed browser fixture: **204 snapshots**, reference agreement on all;
-  base **105** differences, fixed **27**; **78 mended, LOST 0**, no standard
+- Dedicated suite: **157 declaration snapshots + 55 computed snapshots +
+  five replacement checks + one quoted-comment control**. Fails on the base's first four-value cssText
+  assertion; it also fails on the computed mixed-global case if only the
+  computed-expansion guard is removed. Passes with both guards restored.
+- Committed browser fixture: **259 snapshots**, reference agreement on all;
+  base **122** differences, fixed **27**; **95 mended, LOST 0**, no standard
   exceptions or expectation-ledger edits.
 - `make -j2 test`: **1,160 suites + 114 cross-origin checks**, all pass.
 - Declaration/style-API/rule/computed/collection differential lanes pass

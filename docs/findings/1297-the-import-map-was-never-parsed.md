@@ -59,8 +59,8 @@ runs the suite under the sanitizer.
 
 ## Still open
 
-- Top-level `await` — the other Still-open item of the task's row — is
-  untouched.
+- Top-level `await` — the other Still-open item of the task's row — landed
+  in Phase 874 while this was in review.
 - Unmeasured against Chromium: `<base>` before the map, whitespace
   around `type`, a dynamically inserted map, and whether a failed `src`
   map counts as the document's first map.

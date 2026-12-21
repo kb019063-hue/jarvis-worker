@@ -1,5 +1,6 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/common/TerminalText.hpp"
+#include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/Event.hpp"
@@ -1233,6 +1234,9 @@ void JsInterpreter::init_builtins() {
     // TextDecoder and TextEncoder need the typed arrays: `encode()` answers a
     // Uint8Array and `decode()` takes an ArrayBufferView.
     install_text_codec_builtins(*m_global_env);
+    // `Intl` needs nothing above it: it reads a Number and answers a string
+    // (Phase 1311, a bounded NumberFormat).
+    install_intl_builtins(*m_global_env);
 
     m_global_env->define("Headers", HeadersObject::create_constructor());
     m_global_env->define("Response", ResponseObject::create_constructor());

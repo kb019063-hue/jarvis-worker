@@ -1,0 +1,23 @@
+// After tools/watch/chrome.sh installs Chromium, run with absolute NODE_PATH
+// to build/reference/node_modules and LD_LIBRARY_PATH to build/reference/lib/lib.
+const puppeteer = require('puppeteer-core');
+const chromium = require('@sparticuz/chromium').default;
+(async () => {
+  const browser = await puppeteer.launch({executablePath: await chromium.executablePath(), args: chromium.args.filter(a => a !== '--single-process'), headless: true});
+  const page = await browser.newPage(); await page.setContent('<!doctype html><body></body>');
+  for (const kind of ['html', 'off']) {
+    await page.evaluate(kind => {
+      const f=document.createElement('iframe');document.body.appendChild(f);const w=f.contentWindow;
+      const create=()=> (kind==='html'?w.document.createElement('canvas'):new w.OffscreenCanvas(32,32)).getContext('2d');
+      const x=create(),y=create();window.test1300={f,x,y,saved:x.ellipse,probe:x.isPointInStroke,D:w.DOMException};
+    }, kind);
+    await page.evaluate(() => new Promise(resolve => {const f=window.test1300.f;f.onload=resolve;f.src='about:blank';}));
+    console.log(kind+' navigation => '+await page.evaluate(kind => {
+      const {x,y,saved,probe,D}=window.test1300;const local=(kind==='html'?CanvasRenderingContext2D:OffscreenCanvasRenderingContext2D).prototype.ellipse;
+      saved.call(x,8,8,6,6,0,0,Math.PI*2);local.call(y,8,8,6,6,0,0,Math.PI*2);let error='none';
+      try{saved.call(x,8,8,6,-1,0,0,1);}catch(e){error=e.name+','+(e instanceof D);}
+      return probe.call(x,14,8)+','+probe.call(y,14,8)+','+error;
+    },kind));
+  }
+  await browser.close();
+})().catch(e=>{console.error(e);process.exit(1);});

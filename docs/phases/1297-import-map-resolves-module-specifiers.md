@@ -89,8 +89,9 @@ branch; the suite is also run under the sanitizer with
 
 ## Still open
 
-- **Top-level `await`** stays open (row 8 of the task's Still-open
-  list); this phase took only the import map.
+- **Top-level `await`** landed in Phase 874
+  (`docs/phases/874-top-level-await-in-modules.md`) while this phase was in
+  review; this phase took only the import map.
 - Unmeasured against Chromium: a `<base>` element before the map (the
   implementation resolves addresses against
   `document_base_url`, which is `<base>`-aware, but no probe case

@@ -60,3 +60,13 @@ stretches takes its other size from the ratio before any margin is split —
 follows the ratio, and the free space the margins then split is the
 browser's (that sizing is a question of its own). Grid items' auto margins
 keep the keyword as before.
+
+One corpus case asked after the point jsdom answers differently:
+`style.dat`'s "a length comes back in px" read a block `div`'s
+`margin-left: auto` back, and jsdom — the corpus's recorded reference —
+answers the computed keyword where the standard and Chromium 158 answer the
+used length. The case now asks what jsdom and the standard agree on (the
+row's rule of `tests/dom-conformance/README.md`, "Where jsdom is not the
+standard"; its table gains the row), and the used length is asserted in the
+1291 suite instead. `run_dom_conformance.py --reference` agrees with the
+recorded expectation, and the floor reads 678/678.

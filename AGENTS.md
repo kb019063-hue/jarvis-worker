@@ -967,7 +967,7 @@ was when the last watch ended.
 | | | | |
 | **`aspect-ratio` had no grammar: `red`, `-1`, `16/` and `50%` were declarations, `16/9` was never `16 / 9`, and `CSS.supports` said true to `red`** ([task](docs/tasks/1267-aspect-ratio-is-a-ratio-with-spaces.md)) | | | |
 | | | | |
-| **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` is `0.3333333333333333` here, `0.333333` there** ([task](docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
+| **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` is `0.3333333333333333` here, `0.333333` there** **Phase 1284** ([phase](docs/phases/1284-six-significant-digits.md)) ([task](docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
 | | | | |
 | **The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |

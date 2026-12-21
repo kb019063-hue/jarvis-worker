@@ -59,17 +59,27 @@ struct CalcTriple {
     bool dimension = false; // true when the result is a length-percentage
 };
 
+// A number, written the way CSSOM writes one: six significant digits, and an
+// exponent once the value needs one (CSSOM "serialize a number"; Chromium 158
+// writes `calc(1/3)` as `calc(0.333333)`, `calc(2/3)` as `calc(0.666667)`,
+// `calc(33.33333333)` as `calc(33.3333)`, `calc(1234567)` as
+// `calc(1.23457e+06)`, `calc(1000000)` as `calc(1e+06)` and `calc(0.000001)` as
+// `calc(1e-06)`). The shortest text that round trips, which this was, printed
+// `calc(0.3333333333333333)` — Phase 1284, finding 1284. A zero is written
+// without its sign, as `%.6g` would keep the sign of a negative zero.
 inline std::string calc_num_text(double value) {
-    if (value == std::floor(value) && std::fabs(value) < 1e15) {
-        char buffer[32];
-        std::snprintf(buffer, sizeof(buffer), "%.0f", value);
-        return buffer;
-    }
     char buffer[40];
-    for (int precision = 1; precision <= 17; ++precision) {
-        std::snprintf(buffer, sizeof(buffer), "%.*g", precision, value);
-        if (std::strtod(buffer, nullptr) == value) break;
-    }
+    std::snprintf(buffer, sizeof(buffer), "%.6g", value == 0.0 ? 0.0 : value);
+    return buffer;
+}
+
+// An integer, written exactly: CSSOM serialises an <integer> as its digits, not
+// with a number's six significant ones (Chromium 158 reads `z-index: 1234567`
+// back as `1234567` and its computed value as `1234567`, where
+// `tab-size: 1234567`, a `<number>`, reads `1.23457e+06`).
+inline std::string calc_integer_text(double value) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%.0f", value == 0.0 ? 0.0 : value);
     return buffer;
 }
 
@@ -894,8 +904,11 @@ inline bool folded_unit(const std::string& unit, std::string& key, double& facto
     if (unit == "rad") { key = "deg"; factor = 180.0 / 3.14159265358979323846; return true; }
     if (unit == "grad") { key = "deg"; factor = 0.9; return true; }
     if (unit == "turn") { key = "deg"; factor = 360.0; return true; }
+    // Snipe: the container units are lengths too (grid_length_unit knows
+    // them), so a value holding one is kept, not called a type error.
     static const char* const kRelative[] = {"em", "rem", "ex", "ch", "vh", "vw", "vmin", "vmax",
-                                            "dvh", "dvw", "svh", "svw", "lvh", "lvw"};
+                                            "dvh", "dvw", "svh", "svw", "lvh", "lvw",
+                                            "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"};
     for (const char* known : kRelative) {
         if (unit == known) { key = unit; factor = 1.0; return true; }
     }
@@ -1016,7 +1029,15 @@ inline unsigned type_mask(const CalcNode& node) {
                 if (mask & ~(kLength | kPercent)) return 0;
                 return mask;
             }
-            return 0;   // abs(), sign(), var(), ... : filtered before this walk
+            // abs() keeps its argument's type and sign() is a number
+            // (CSS Values 4 §10.9 and §10.10).
+            if (name == "abs") {
+                return node.children.size() == 1 ? type_mask(node.children.front()) : 0;
+            }
+            if (name == "sign") {
+                return node.children.size() == 1 && type_mask(node.children.front()) != 0 ? kNumber : 0;
+            }
+            return 0;   // var(), env(), round(): filtered before this walk
         }
         case CalcNode::Product: {
             unsigned mask = 0;
@@ -1095,22 +1116,28 @@ inline bool folded_body(const Folded& value, std::string& out) {
         const double coefficient = term.coeff == 0.0 ? 0.0 : term.coeff;
         std::string magnitude;
         if (!folded_number(std::fabs(coefficient), magnitude)) return false;
+        // Snipe: a kept `sign()` with a unit is a product (`5px * sign(1em)`),
+        // and a product is a term of a sum in parentheses: Chromium 158 writes
+        // `calc(10px + (5px * sign(1em)))`, not `calc(10px + 5px * sign(1em))`.
+        const bool product_term = term.text.find(" * ") != std::string::npos;
+        const bool lone = first && value.plain.empty() && value.rest.size() == 1;
+        const bool bracketed = product_term && !lone;
         if (coefficient == 1.0) {
             if (!first) body += " + ";
-            body += term.text;
+            body += bracketed ? "(" + term.text + ")" : term.text;
         } else if (coefficient == -1.0) {
             // A leading minus on a function is refused before this (a unary
             // sign is followed by a number, not by a name); inside a sum the
             // term is written with ` - `.
-            if (first) body += "-";
-            else body += " - ";
+            if (first) body += bracketed ? "-(" : "-";
+            else body += bracketed ? " - (" : " - ";
             body += term.text;
+            if (bracketed) body += ")";
         } else {
             // A product is a term of a sum in parentheses, and the whole
             // value without them: `1px + (2 * min(...))`, `2 * min(...)`,
             // `(2 * min(...)) + (3 * max(...))`.
             const std::string product = magnitude + " * " + term.text;
-            const bool lone = first && value.plain.empty() && value.rest.size() == 1;
             if (first) {
                 if (coefficient < 0.0) body += "-";
                 body += lone ? product : "(" + product + ")";
@@ -1126,6 +1153,47 @@ inline bool folded_body(const Folded& value, std::string& out) {
 }
 
 inline bool linearize(const CalcNode& node, Folded& out);
+
+// A folded value an abs() or a sign() folds over: one whose terms are numbers
+// or absolute spaces, so that its value — and therefore its sign — is known
+// at declaration time. A relative unit (`4em`), a percentage and a kept
+// function are not: Chromium 158 keeps `abs(4em)`, `abs(-50%)` and
+// `sign(50%)` whole, and folds `abs(-1px)`, `abs(1px - 3px)` and
+// `sign(0px)`.
+inline bool is_absolute(const Folded& value) {
+    if (!value.rest.empty() || value.plain.empty()) return false;
+    for (const auto& term : value.plain) {
+        if (!term.first.empty() && term.first != "px" && term.first != "s" && term.first != "deg") {
+            return false;
+        }
+    }
+    return true;
+}
+
+// abs() and sign() (CSS Values 4 §10.9, §10.10). An argument that is absolute
+// folds into its value — abs() the magnitude, sign() the number -1, 0 or 1 —
+// and any other stays whole, with its own argument folded.
+inline bool abs_sign_term(const CalcNode& node, Folded& out) {
+    if (node.children.size() != 1) return false;
+    Folded inner;
+    if (!linearize(node.children.front(), inner)) return false;
+    if (is_absolute(inner)) {
+        if (node.function == "abs") {
+            for (auto& term : inner.plain) term.second = std::fabs(term.second);
+            out = std::move(inner);
+            return true;
+        }
+        // sign() is -1, 0 or 1; a sum of one space has folded into one term.
+        const double value = inner.plain.begin()->second;
+        out = Folded{Linear{{"", value > 0.0 ? 1.0 : (value < 0.0 ? -1.0 : 0.0)}}, {}};
+        return true;
+    }
+    std::string text;
+    if (!folded_body(inner, text)) return false;
+    out = Folded{};
+    out.rest.push_back({1.0, node.function + "(" + text + ")"});
+    return true;
+}
 
 // min(), max() or clamp(). Every argument is folded first. When every
 // argument is one absolute space, the function is that value; otherwise it
@@ -1223,6 +1291,10 @@ inline bool linearize(const CalcNode& node, Folded& out) {
             double scalar = 1.0;
             Folded factor;
             bool have_factor = false;
+            // A kept sign() is a number (CSS Values 4 §10.10): it multiplies
+            // the one length beside it, and the references write that product
+            // with the length first — `2em * sign(2em + 1px)`.
+            std::string sign_text;
             for (const auto& child : node.children) {
                 if (child.kind == CalcNode::Invert) {
                     Folded inner;
@@ -1240,9 +1312,39 @@ inline bool linearize(const CalcNode& node, Folded& out) {
                     scalar *= scalar_of(part);
                     continue;
                 }
+                if (part.plain.empty() && part.rest.size() == 1 && part.rest[0].coeff == 1.0 &&
+                    part.rest[0].text.compare(0, 5, "sign(") == 0) {
+                    if (!sign_text.empty()) return false;  // two of them: not measured
+                    sign_text = part.rest[0].text;
+                    continue;
+                }
                 if (have_factor) return false;             // two lengths: the types refuse it
                 factor = std::move(part);
                 have_factor = true;
+            }
+            if (!sign_text.empty()) {
+                if (!have_factor) {
+                    out = Folded{};
+                    out.rest.push_back({scalar, sign_text});
+                    return true;
+                }
+                // One length times one sign(): `2em * sign(...)`, and a
+                // scalar folds into the length's own coefficient, the way
+                // Chromium folds `2 * (sign(1em) * 5px)` to `10px * sign(1em)`.
+                if (!factor.rest.empty() || factor.plain.size() != 1) return false;
+                std::string body;
+                {
+                    const auto& only = *factor.plain.begin();
+                    std::string magnitude;
+                    const double product = only.second * scalar;
+                    if (product == 0.0) return false;
+                    if (!folded_number(std::fabs(product), magnitude)) return false;
+                    if (product < 0.0) magnitude.insert(magnitude.begin(), '-');
+                    body = magnitude + only.first;
+                }
+                out = Folded{};
+                out.rest.push_back({1.0, body + " * " + sign_text});
+                return true;
             }
             if (!have_factor) {
                 out = Folded{Linear{{"", scalar}}, {}};
@@ -1278,6 +1380,9 @@ inline bool linearize(const CalcNode& node, Folded& out) {
             if (node.function == "min" || node.function == "max" || node.function == "clamp") {
                 return minmax_term(node, out);
             }
+            if (node.function == "abs" || node.function == "sign") {
+                return abs_sign_term(node, out);
+            }
             return false;
     }
     return false;
@@ -1286,7 +1391,8 @@ inline bool linearize(const CalcNode& node, Folded& out) {
 // The functions a folded value may contain: calc(), min(), max() and clamp().
 inline bool only_math_functions(const CalcNode& node) {
     if (node.kind == CalcNode::Function && node.function != "calc" && node.function != "min" &&
-        node.function != "max" && node.function != "clamp") {
+        node.function != "max" && node.function != "clamp" && node.function != "abs" &&
+        node.function != "sign") {
         return false;
     }
     for (const auto& child : node.children) {
@@ -1357,6 +1463,28 @@ inline bool calc_integer_round(const std::string& text, double& out) {
 // `require_length` is for a caller that wants a length: a time, an angle or
 // a number is refused there (`width: calc(1s)`), and the same value is
 // written for a caller that wants a time.
+// A body that is one function call and nothing else: `min(1px, 2em)`,
+// `abs(4em)`, `sign(50%)`. Chromium 158 writes such a value without its
+// calc(); a product that begins with a number or a length (`2 * abs(4em)`,
+// `2em * sign(4em)`) it writes inside one.
+inline bool single_call_body(const std::string& body) {
+    if (body.size() < 3 || body.back() != ')') return false;
+    const std::size_t open = body.find('(');
+    if (open == std::string::npos || open == 0 || open + 1 >= body.size()) return false;
+    for (std::size_t i = 0; i < open; ++i) {
+        const char c = body[i];
+        if (!std::isalpha(static_cast<unsigned char>(c)) && c != '-') return false;
+    }
+    int depth = 0;
+    for (std::size_t i = open; i < body.size(); ++i) {
+        if (body[i] == '(') ++depth;
+        else if (body[i] == ')') {
+            if (--depth == 0) return i + 1 == body.size();
+        }
+    }
+    return false;
+}
+
 inline bool canonicalize_calc_folded(const std::string& text, std::string& out,
                                      bool require_length = false) {
     CalcNode root;
@@ -1377,8 +1505,10 @@ inline bool canonicalize_calc_folded(const std::string& text, std::string& out,
     if (value.rest.empty() && calc_detail::is_scalar(value)) return false;   // a bare number
     std::string body;
     if (!calc_detail::folded_body(value, body)) return false;
-    // A value that is one min()/max()/clamp() is written without a calc().
-    if (value.plain.empty() && value.rest.size() == 1 && value.rest[0].coeff == 1.0) {
+    // A value that is one function call is written without a calc():
+    // `min(1px, 2em)`, `abs(4em)`, `sign(50%)`.
+    if (value.plain.empty() && value.rest.size() == 1 && value.rest[0].coeff == 1.0 &&
+        single_call_body(body)) {
         out = body;
     } else {
         out = "calc(" + body + ")";

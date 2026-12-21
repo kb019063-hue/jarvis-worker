@@ -4797,20 +4797,21 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
-    for (const char* name : {"moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo"}) {
+    for (const char* name : {"moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse"}) {
         const bool move = std::string_view(name) == "moveTo";
         const bool rect = std::string_view(name) == "rect";
         const bool bezier = std::string_view(name) == "bezierCurveTo";
         const bool quadratic = std::string_view(name) == "quadraticCurveTo";
         const bool arc = std::string_view(name) == "arc";
         const bool arc_to = std::string_view(name) == "arcTo";
-        const int count = bezier ? 6 : (arc || arc_to) ? 5 : (rect || quadratic) ? 4 : 2;
+        const bool ellipse = std::string_view(name) == "ellipse";
+        const int count = ellipse ? 7 : bezier ? 6 : (arc || arc_to) ? 5 : (rect || quadratic) ? 4 : 2;
         // Numeric CanvasPath operations need no native Realm. In particular a
         // saved function remains callable after its originating frame ends;
         // receiver validation/conversion and OffscreenCanvas drawing still run.
         // Retain no interpreter pointer and use the usual method descriptors.
         JsValue operation = js_make_method(name, count,
-            [owner_slot, interface_name, name, move, rect, bezier, quadratic, arc, arc_to, count, offscreen](Args args) {
+            [owner_slot, interface_name, name, move, rect, bezier, quadratic, arc, arc_to, ellipse, count, offscreen](Args args) {
             const JsValue receiver = JsValue::current_this();
             // This JS edge is traced with the function, including after realm
             // shutdown. Never capture a raw interpreter or an entire context.
@@ -4826,25 +4827,29 @@ void setup_canvas_2d_context(Iface& I) {
             // order, then let the existing native operation ignore non-finites.
             // Only engine-created conversion errors use this operation's realm;
             // authored exceptions keep their original object and prototype.
-            double values[6] = {};
+            double values[7] = {};
             for (int i = 0; i < count; ++i) values[i] = js_to_number(args[i], error_prototype);
-            // Chromium narrows arc and arcTo coordinates before checking for finite
+            // Chromium narrows arc, arcTo and ellipse coordinates before checking for finite
             // values and a negative radius: overflow is ignored and a negative
             // radius underflowing to -0 does not throw. Validation still runs
             // after all IDL conversions and before the HTML drawing-loss check.
             // The operation realm's DOMException prototype is a traced capture.
-            float arc_values[5] = {};
-            if (arc || arc_to) {
+            float arc_values[7] = {};
+            if (arc || arc_to || ellipse) {
                 for (int i = 0; i < count; ++i) {
                     arc_values[i] = static_cast<float>(values[i]);
                     if (!std::isfinite(arc_values[i])) return undefined();
                 }
-                if (arc_values[arc_to ? 4 : 2] < 0) {
+                const int radius_index = arc_to ? 4 : 2;
+                const int invalid_radius = arc_values[radius_index] < 0 ? radius_index :
+                    (ellipse && arc_values[3] < 0 ? 3 : -1);
+                if (invalid_radius >= 0) {
                     char radius[64];
-                    std::snprintf(radius, sizeof(radius), "%g", static_cast<double>(arc_values[arc_to ? 4 : 2]));
+                    std::snprintf(radius, sizeof(radius), "%g", static_cast<double>(arc_values[invalid_radius]));
+                    const char* axis = ellipse ? (invalid_radius == 2 ? "major-axis " : "minor-axis ") : "";
                     js_throw(make_dom_exception_with_prototype(JsValue::current_captured()[1].property_cell(),
                         "IndexSizeError", std::string("Failed to execute '") + name + "' on '" + interface_name +
-                        "': The radius provided (" + radius + ") is negative."));
+                        "': The " + axis + "radius provided (" + radius + ") is negative."));
                 }
             }
             // HTML drawing state is lost when its document is discarded, not
@@ -4857,7 +4862,10 @@ void setup_canvas_2d_context(Iface& I) {
                     std::dynamic_pointer_cast<CanvasCoordinateLifetime>(value->property_cell()->exotic) : nullptr;
                 if (state && state->lost) return undefined();
             }
-            if (arc_to) context->arc_to(arc_values[0], arc_values[1], arc_values[2], arc_values[3], arc_values[4]);
+            if (ellipse) context->ellipse(arc_values[0], arc_values[1], arc_values[2], arc_values[3],
+                                          arc_values[4], arc_values[5], arc_values[6],
+                                          args.size() >= 8 && args[7].is_truthy());
+            else if (arc_to) context->arc_to(arc_values[0], arc_values[1], arc_values[2], arc_values[3], arc_values[4]);
             else if (arc) context->arc(arc_values[0], arc_values[1], arc_values[2], arc_values[3], arc_values[4],
                                   args.size() >= 6 && args[5].is_truthy());
             else if (bezier) context->bezier_curve_to(static_cast<float>(values[0]), static_cast<float>(values[1]),
@@ -4873,7 +4881,7 @@ void setup_canvas_2d_context(Iface& I) {
         });
         const JsValue type_error_prototype = JsValue::make_object(
             I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
-        if (arc || arc_to) operation.set_payload_captured({type_error_prototype, JsValue::make_object(I.realm.proto("DOMException"))});
+        if (arc || arc_to || ellipse) operation.set_payload_captured({type_error_prototype, JsValue::make_object(I.realm.proto("DOMException"))});
         else operation.set_payload_captured({type_error_prototype});
         define_method_value(I.proto, name, std::move(operation));
     }
@@ -4941,7 +4949,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse"})
         context.property_cell()->properties.erase(name);
 }
 

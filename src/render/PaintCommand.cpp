@@ -639,6 +639,8 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     text_cmd.font_italic = fs.font_style != FontStyle::Normal;
     text_cmd.font_kerning = fs.kerning_enabled();
     text_cmd.font_ligatures = fs.ligature_flags();
+    text_cmd.letter_spacing = fs.letter_spacing_px;
+    text_cmd.word_spacing = fs.word_spacing_px;
     text_cmd.is_rtl_visual = frag.is_rtl_visual;
     text_cmd.script_context = frag.script_context;
     return text_cmd;
@@ -694,6 +696,11 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_family = fs.font_family;
                 cmd.font_italic = fs.font_style != FontStyle::Normal;
                 cmd.font_kerning = fs.kerning_enabled();
+                // The two word separations ride with the run, for the reason
+                // `font-kerning` does: layout measured with them, so the pen has
+                // to move with them.
+                cmd.letter_spacing = fs.letter_spacing_px;
+                cmd.word_spacing = fs.word_spacing_px;
                 cmd.font_ligatures = fs.ligature_flags();
                 cmd.is_rtl_visual = frag.is_rtl_visual;
                 cmd.script_context = frag.script_context;
@@ -720,6 +727,11 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_family = s.font_family;
                 cmd.font_italic = s.font_style != FontStyle::Normal;
                 cmd.font_kerning = s.kerning_enabled();
+                // The two word separations ride with the run, for the reason
+                // `font-kerning` does: layout measured with them, so the pen has
+                // to move with them.
+                cmd.letter_spacing = s.letter_spacing_px;
+                cmd.word_spacing = s.word_spacing_px;
                 cmd.font_ligatures = s.ligature_flags();
                 out.push_back(std::move(cmd));
             }
@@ -733,6 +745,11 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
             cmd.font_family = s.font_family;
             cmd.font_italic = s.font_style != FontStyle::Normal;
             cmd.font_kerning = s.kerning_enabled();
+            // The two word separations ride with the run, for the reason
+            // `font-kerning` does: layout measured with them, so the pen has
+            // to move with them.
+            cmd.letter_spacing = s.letter_spacing_px;
+            cmd.word_spacing = s.word_spacing_px;
             cmd.font_ligatures = s.ligature_flags();
             out.push_back(std::move(cmd));
         }
@@ -1275,6 +1292,11 @@ if (!box->line_boxes.empty()) {
         cmd.font_family = ms.font_family;
         cmd.font_italic = ms.font_style != FontStyle::Normal;
         cmd.font_kerning = ms.kerning_enabled();
+        // The two word separations ride with the run, for the reason
+        // `font-kerning` does: layout measured with them, so the pen has
+        // to move with them.
+        cmd.letter_spacing = ms.letter_spacing_px;
+        cmd.word_spacing = ms.word_spacing_px;
         cmd.font_ligatures = ms.ligature_flags();
         list.add(std::move(cmd));
     }
@@ -1819,6 +1841,11 @@ if (box->box_type == BoxType::TextNode) {
             cmd.font_family = s.font_family;
             cmd.font_italic = s.font_style != FontStyle::Normal;
             cmd.font_kerning = s.kerning_enabled();
+            // The two word separations ride with the run, for the reason
+            // `font-kerning` does: layout measured with them, so the pen has
+            // to move with them.
+            cmd.letter_spacing = s.letter_spacing_px;
+            cmd.word_spacing = s.word_spacing_px;
             cmd.font_ligatures = s.ligature_flags();
             list.add(cmd);
             // A text node outside an inline formatting context used to get no
@@ -1836,6 +1863,11 @@ if (box->box_type == BoxType::TextNode) {
         cmd.font_family = s.font_family;
         cmd.font_italic = s.font_style != FontStyle::Normal;
         cmd.font_kerning = s.kerning_enabled();
+        // The two word separations ride with the run, for the reason
+        // `font-kerning` does: layout measured with them, so the pen has
+        // to move with them.
+        cmd.letter_spacing = s.letter_spacing_px;
+        cmd.word_spacing = s.word_spacing_px;
         cmd.font_ligatures = s.ligature_flags();
         list.add(cmd);
         emit_text_decoration(

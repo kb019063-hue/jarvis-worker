@@ -1360,6 +1360,11 @@ std::size_t ComputedStyle::hash() const {
     // cached style any more than they may share a cache of measured text.
     hash_combine(h, static_cast<std::size_t>(font_kerning));
     hash_combine(h, static_cast<std::size_t>(ligature_flags()));
+    // And the two word separations, for the same reason: they are part of
+    // what the text measures, so two styles that differ only there may not
+    // share a cache entry.
+    hash_combine(h, hash_float(letter_spacing_px));
+    hash_combine(h, hash_float(word_spacing_px));
     if (!font_family.empty()) hash_combine(h, std::hash<std::string>{}(font_family));
     hash_combine(h, hash_float(line_height));
     hash_combine(h, hash_float(line_height_number));
@@ -1685,6 +1690,8 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // said it was.
     s.font_style = key->font_style;
     s.font_kerning = key->font_kerning;
+    s.letter_spacing_px = key->letter_spacing_px;
+    s.word_spacing_px = key->word_spacing_px;
     s.font_variant_ligatures = key->font_variant_ligatures;
     s.font_feature_lig_enable = key->font_feature_lig_enable;
     s.font_feature_lig_disable = key->font_feature_lig_disable;
@@ -6027,6 +6034,29 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val_lower == "none") style.font_kerning = FontKerning::None;
         else if (val_lower == "normal") style.font_kerning = FontKerning::Normal;
         else if (val_lower == "auto" || val_lower == "initial") style.font_kerning = FontKerning::Auto;
+    } else if (prop == "letter-spacing" || prop == "word-spacing") {
+        // CSS Text 3 §3.1. `normal` is the initial value and adds nothing; a
+        // length is resolved here, where the element's own font size is known,
+        // because `em` is relative to it. A percentage is not a value of
+        // either property and leaves the inherited one alone. Both inherit:
+        // `letter-spacing` on a `<p>` spaces its `<span>`s too.
+        float& value = prop == "letter-spacing" ? style.letter_spacing_px
+                                                : style.word_spacing_px;
+        if (val_lower == "initial" || val_lower == "unset") {
+            value = 0.0f;
+        } else if (val_lower != "inherit") {
+            // A share is of the element's own font size, which is known here,
+            // and it is resolved now: Chromium 158 lays `letter-spacing: 10%`
+            // out at 2px a character under a 20px font, and `word-spacing:
+            // 50%` at 10px, while `getComputedStyle` keeps answering the
+            // share as written. `parse_length` leaves a percentage's number
+            // behind, which is what this multiplies.
+            if (val.find('%') != std::string::npos) {
+                value = parse_length(val, 0.0f) * style.font_size / 100.0f;
+            } else {
+                value = parse_length(val, 0.0f);
+            }
+        }
     } else if (prop == "font-variant-ligatures") {
         if (val_lower == "inherit" || val_lower == "unset") {
             style.font_variant_ligatures = m_inherit_parent ? m_inherit_parent->font_variant_ligatures : FontVariantLigatures::Normal;
@@ -7618,6 +7648,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_weight = parent_style->font_weight;
         style.font_style = parent_style->font_style;
         style.font_kerning = parent_style->font_kerning;
+        style.letter_spacing_px = parent_style->letter_spacing_px;
+        style.word_spacing_px = parent_style->word_spacing_px;
         style.font_variant_ligatures = parent_style->font_variant_ligatures;
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
@@ -7968,6 +8000,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const float inherited_font_size = style.font_size;
     const std::string inherited_font_family = style.font_family;
     const FontKerning inherited_font_kerning = style.font_kerning;
+    const float inherited_letter_spacing = style.letter_spacing_px;
+    const float inherited_word_spacing = style.word_spacing_px;
     const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
     const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
     const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
@@ -8424,6 +8458,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     else if (longhand == "color-scheme") style.dark_color_scheme = inherited_dark_color_scheme;
                     else if (longhand == "font-family") style.font_family = inherited_font_family;
                     else if (longhand == "font-kerning") style.font_kerning = inherited_font_kerning;
+                    else if (longhand == "letter-spacing") style.letter_spacing_px = inherited_letter_spacing;
+                    else if (longhand == "word-spacing") style.word_spacing_px = inherited_word_spacing;
                     else if (longhand == "font-variant-ligatures") style.font_variant_ligatures = inherited_font_variant_ligatures;
                     else if (longhand == "font-feature-settings") {
                         style.font_feature_lig_enable = inherited_font_feature_lig_enable;

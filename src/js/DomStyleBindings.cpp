@@ -5130,16 +5130,13 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         name == "border-color" || name == "inset" || name == "scroll-margin" ||
         name == "scroll-padding") {
         if (parts.size() > 4) return false;
-        // A CSS-wide keyword is the whole margin shorthand, never one side
-        // beside another component (including a comment-separated one).
-        if (name == "margin" && parts.size() > 1 &&
-            std::any_of(parts.begin(), parts.end(), [](const std::string& part) {
-                return is_global_keyword(ascii_lower(part));
-            })) return false;
         std::vector<std::string> sides;
         for (const auto& part : parts) {
             std::string normalized;
             if (!normalize_value(def.longhands[0], part, normalized, true, true)) return false;
+            // A CSS-wide keyword is the whole margin shorthand, never one
+            // side beside another component. Reuse its normalized spelling.
+            if (name == "margin" && parts.size() > 1 && is_global_keyword(normalized)) return false;
             sides.push_back(normalized);
         }
         const std::string& top = sides[0];

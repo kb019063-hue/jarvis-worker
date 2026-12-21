@@ -98,7 +98,7 @@ named here rather than mended in passing:
   `line-height: calc(1/3)` computes `calc(0.333333)` here and `5.33333px` there
   (a number `line-height` computes to a length). A `<number>` property's
   computed value should be the number, not the text it was declared with —
-  a row of its own.
+  the first item of the task file's `What is left`.
 - **Four integer calculations above a million** keep their own digits in the
   declaration (`calc(1234567)` reads `calc(1234567)`) where the browser writes
   `calc(1.23457e+06)`: the browser writes six digits *and* computes the exact

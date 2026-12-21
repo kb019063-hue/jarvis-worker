@@ -9,6 +9,15 @@ page inline before the page is run; nothing else of a test is changed. In
 place of resources/testharnessreport.js the page gets a reporter that prints
 one line for each subtest.
 
+A `.any.js` test is not a page: wptrunner reads its `// META:` lines, picks a
+global to run it in, and serves a page holding the harness, the file's
+prerequisites and the file. The runner makes that page instead — the harness,
+the prerequisites as `<script src>` from the suite root, then the file as a
+script — so a script test is run the way an HTML one is. A file that asks for a
+global other than a window, or that has `META: variant=`, is reported as one
+`(harness)` row and not run: this engine has no worker tests, and a variant is
+another run of the page with a query string.
+
 A subtest that fails is either listed in tests/wpt/expected-failures.txt with
 the reason, or it is an error. A listed subtest that passes is an error too:
 the list says what is wrong today, and has to be kept true.
@@ -109,6 +118,12 @@ SCRIPT_SRC = re.compile(
 HARNESS_ROW = "(harness)"
 CRASH_ROW = "(does not crash)"
 
+# A test whose page wptrunner makes from the script itself: `foo.any.js` runs in
+# whatever global the file's `// META: global=` names, in a page that includes
+# the harness. There is no page in the tree to run, so one is made here.
+ANY_TEST = re.compile(r"\.any\.js$")
+META_LINE = re.compile(r"^//\s*META:\s*(.*)$")
+
 
 @dataclass
 class Subtest:
@@ -158,7 +173,67 @@ def is_test_file(path: Path, suite: Path) -> bool:
         return False
     if any(part in ("resources", "support") for part in relative[:-1]):
         return False
+    if path.name.endswith(".any.js"):
+        return True
     return path.suffix in (".html", ".xhtml")
+
+
+def any_test_page(page: Path, suite: Path) -> tuple[bytes | None, str]:
+    """The page a `.any.js` test is, with the harness; or why it cannot be run.
+
+    wptrunner reads the `// META:` lines at the top of the file, picks a global
+    it runs the file in, and serves a page that includes the harness, the
+    file's own `script=` prerequisites and the file. This makes that page: the
+    harness, the prerequisites, then the test's text as a script. The scripts
+    are written as paths from the suite root so that `inline_scripts()` finds
+    them whatever directory the page is staged in.
+
+    Two things are refused rather than run wrong: a file that asks for a global
+    other than a window (Litebird runs no worker tests), and a file with
+    `META: variant=` (each variant is another run with a query string, and a
+    page run once would report one variant's subtests and silently lose the
+    rest)."""
+    text = page.read_text(encoding="utf-8", errors="replace")
+    directory = page.parent.relative_to(suite).as_posix()
+    scripts: list[str] = []
+    title = page.name
+    long_timeout = False
+    for line in text.split("\n"):
+        match = META_LINE.match(line.strip())
+        if not match:
+            if line.strip() and not line.strip().startswith("//"):
+                break
+            continue
+        for pair in match.group(1).split(";"):
+            if "=" not in pair:
+                continue
+            key, value = pair.split("=", 1)
+            key, value = key.strip(), value.strip()
+            if key == "global":
+                if "window" not in [name.strip() for name in value.split(",")]:
+                    return None, f"this runner has no {value} global to run the file in"
+            elif key == "variant":
+                return None, "the file has META: variant=, which needs more than one run"
+            elif key == "script":
+                source = value if value.startswith("/") else "/" + (directory + "/" if directory else "") + value
+                scripts.append(source)
+            elif key == "title":
+                title = value
+            elif key == "timeout":
+                long_timeout = value == "long"
+    head = [
+        "<!DOCTYPE html>",
+        '<meta charset="utf-8">',
+        f"<title>{title}</title>",
+    ]
+    if long_timeout:
+        head.append('<meta name="timeout" content="long">')
+    head.append('<script src="/resources/testharness.js"></script>')
+    head.append('<script src="/resources/testharnessreport.js"></script>')
+    for source in scripts:
+        head.append(f'<script src="{source}"></script>')
+    body = re.sub(r"</(script)", r"<\\/\1", text, flags=re.IGNORECASE)
+    return ("\n".join(head) + "\n<script>\n" + body + "\n</script>\n").encode("utf-8"), ""
 
 
 def harness_timeout_multiplier(timeout: float) -> int:
@@ -210,8 +285,16 @@ def sidecar_content_type(page: Path) -> str | None:
 def run_file(binary: str, suite: Path, page: Path, workdir: Path, timeout: float) -> FileResult:
     relative = page.relative_to(suite).as_posix()
     result = FileResult(relative)
-    raw, uses_harness = inline_scripts(page, suite, harness_timeout_multiplier(timeout))
-    staged = workdir / (relative.replace("/", "__"))
+    staged = workdir / (relative.replace("/", "__") + (".html" if page.name.endswith(".any.js") else ""))
+    source = page
+    if page.name.endswith(".any.js"):
+        generated, problem = any_test_page(page, suite)
+        if generated is None:
+            result.subtests.append(Subtest(HARNESS_ROW, "ERROR", problem))
+            return result
+        staged.write_bytes(generated)
+        source = staged
+    raw, uses_harness = inline_scripts(source, suite, harness_timeout_multiplier(timeout))
     staged.write_bytes(raw)
     empty = workdir / "empty.js"
     command = [

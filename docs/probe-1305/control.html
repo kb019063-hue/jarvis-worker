@@ -1,0 +1,14 @@
+<!DOCTYPE html><html><head></head><body></body><script>
+document.body.setAttribute('style', 'margin:0;width:800px');
+document.documentElement.setAttribute('style', 'margin:0');
+var w = document.createElement('div');
+w.setAttribute('style', 'width:800px;position:relative;display:flow-root');
+var host = document.createElement('div');
+host.setAttribute('style', 'float:right');
+host.textContent = 'fl';
+w.appendChild(host);
+document.body.appendChild(w);
+var o = document.createElement('pre'); o.setAttribute('style','margin:0'); document.body.appendChild(o);
+var r = host.getBoundingClientRect();
+o.textContent = 'real ' + r.width.toFixed(4) + 'x' + r.height;
+</script></html>

@@ -2,12 +2,14 @@
 
 #include "litebird/dom/Node.hpp"
 #include "litebird/dom/Element.hpp"
+#include "litebird/dom/ImportMap.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <unordered_map>
 
@@ -112,6 +114,19 @@ public:
     /// script made.
     const std::string& url() const { return m_url; }
     void set_url(std::string url) { m_url = std::move(url); }
+    /// The document's import map — `<script type=importmap>` text parsed
+    /// by `register_import_map` — or an empty one while the document has
+    /// none. The first map that parses is the document's; a text that is
+    /// not a map (broken JSON, a top-level array, `imports` that is not
+    /// an object) sets nothing, so a later map still counts. Chromium's
+    /// answers for each shape: tools/importmap/probe.py.
+    const dom::ImportMap& import_map() const { return m_import_map; }
+    bool has_import_map() const { return m_has_import_map; }
+    void set_import_map(dom::ImportMap map) {
+        if (m_has_import_map) return;
+        m_import_map = std::move(map);
+        m_has_import_map = true;
+    }
     /// "loading", "interactive" or "complete".
     const std::string& ready_state() const { return m_ready_state; }
     void set_ready_state(std::string state) { m_ready_state = std::move(state); }
@@ -423,6 +438,11 @@ private:
     QuirksMode m_quirks_mode{QuirksMode::NoQuirks};
     std::shared_ptr<DocumentTypeNode> m_doctype_node;
     std::string m_url{"about:blank"};
+    /// The parsed import map of the document's first
+    /// `<script type=importmap>`; `m_has_import_map` says one parsed
+    /// (an empty map still counts — it beats any map after it).
+    dom::ImportMap m_import_map;
+    bool m_has_import_map{false};
     std::string m_ready_state{"complete"};
     std::weak_ptr<Element> m_focused;
     std::weak_ptr<Element> m_modal_dialog;

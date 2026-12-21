@@ -23,6 +23,7 @@ SRCS = src/common/Color.cpp \
        src/dom/Selector.cpp \
        src/dom/FormState.cpp \
        src/dom/Document.cpp \
+       src/dom/ImportMap.cpp \
        src/dom/Comment.cpp \
        src/dom/ShadowRoot.cpp \
        src/dom/CustomElementRegistry.cpp \

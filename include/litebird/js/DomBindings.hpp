@@ -974,11 +974,16 @@ void run_inserted_script(Realm& realm, Element& script);
 /// True for a <script> whose content is JavaScript to run as a classic
 /// script: no type (and no language), or one of the JavaScript types. A
 /// module, JSON data or a template is not. The type is compared whole:
-/// "text/javascript; charset=utf-8" is not a JavaScript type.
+/// "text/javascript; charset=utf-8" is not a JavaScript type. An
+/// import map (`type=importmap`) is neither: it is parsed into the
+/// document's specifier table and never runs — see
+/// `litebird::dom::ImportMap`, consulted when module specifiers resolve
+/// (tools/importmap), compared case-insensitively like `module`.
 enum class ScriptElementKind {
     Unsupported,
     Classic,
-    Module
+    Module,
+    ImportMap
 };
 
 /// HTML §4.12.1.1 script block type classification:
@@ -987,6 +992,13 @@ enum class ScriptElementKind {
 /// - `Unsupported`: any other `type` or `language`.
 ScriptElementKind classify_script_element(const Element& script);
 bool is_classic_script(const Element& script);
+/// Parses a `<script type=importmap>` element's text into the document's
+/// import map (base = the document's base URL): the first map that parses
+/// is the document's, and a map that is not a map — broken JSON, a
+/// top-level array, `imports` that is not an object — sets nothing,
+/// leaving a later map free to stand. Chromium's answers for each shape:
+/// tools/importmap/probe.py.
+void register_import_map(Realm& realm, Document& document, std::string_view text);
 using ScriptRunner = std::function<void(const std::string& source)>;
 void set_script_runner(Realm& realm, ScriptRunner runner);
 /// Initializes or clears the Document realm's ES module map and installs the

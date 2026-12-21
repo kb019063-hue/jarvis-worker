@@ -356,6 +356,13 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
         if (!script->is_connected() || script->owner_document() != document) return;
         const dom::ScriptElementKind kind = dom::classify_script_element(*script);
         if (kind == dom::ScriptElementKind::Unsupported) return;
+        if (kind == dom::ScriptElementKind::ImportMap) {
+            // `<script type=importmap>` parses into the document's import
+            // map — it never runs (tools/importmap).
+            dom::Realm& realm = dom::realm_of(*m_realm);
+            dom::register_import_map(realm, *document, script->text_content());
+            return;
+        }
 
         if (kind == dom::ScriptElementKind::Module) {
             dom::Realm& realm = dom::realm_of(*m_realm);
@@ -688,6 +695,14 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
         if (!script->is_connected() || script->owner_document() != document) continue;
         const dom::ScriptElementKind kind = dom::classify_script_element(*script);
         if (kind == dom::ScriptElementKind::Unsupported) continue;
+        if (kind == dom::ScriptElementKind::ImportMap) {
+            // `<script type=importmap>` parses into the document's import
+            // map — it never runs; XHTML registers it the same way
+            // (tools/importmap).
+            dom::Realm& realm = dom::realm_of(*m_realm);
+            dom::register_import_map(realm, *document, script->text_content());
+            continue;
+        }
 
         if (kind == dom::ScriptElementKind::Module) {
             dom::Realm& realm = dom::realm_of(*m_realm);

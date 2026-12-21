@@ -664,6 +664,17 @@ bool LayoutBox::establishes_bfc() const {
     if (s.overflow != Overflow::Visible) return true;
     if (s.is_flex() || s.is_grid()) return true;
     if (s.is_table() || s.is_table_cell() || s.is_inline_block()) return true;
+    // An in-flow child of a flex container lays its contents out in an
+    // independent formatting context (CSS Flexbox 1 §4), so a float inside a
+    // flex item is contained by the item: its auto height grows to the lowest
+    // one, as an `overflow` box's does. Chromium 158 gives an item holding a
+    // 25px float 25px high where the item's own line is 20. A grid item is
+    // the same rule, and `layout_block` already blocks margin collapse across
+    // a flex or grid item for it; the row this was measured on is the flex
+    // one, so only a flex item is answered here.
+    if (auto p = parent.lock()) {
+        if (p->box_type == BoxType::FlexNode) return true;
+    }
     return false;
 }
 

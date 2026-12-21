@@ -254,6 +254,50 @@ std::string trim(const std::string& text) {
     return strip_ascii_space(text);
 }
 
+// A comment between concrete margin components separates tokens; deleting it
+// would join `1px/**/2px` into one invalid dimension. Keep this bounded to
+// top-level separators: comments inside functions and pending substitutions
+// retain their existing token-stream path, not whitespace manufactured here.
+bool margin_comment_separators(const std::string& source, std::string& out) {
+    if (source.find("/*") == std::string::npos || css_holds_var_function(source)) return false;
+    out.clear();
+    int depth = 0;
+    char quote = 0;
+    bool changed = false;
+    for (std::size_t i = 0; i < source.size();) {
+        const char c = source[i];
+        if (c == '\\') {
+            const std::size_t begin = i;
+            std::string ignored;
+            css_consume_escape(source, i, ignored);
+            out.append(source, begin, i - begin);
+            continue;
+        }
+        if (quote) {
+            out += c;
+            ++i;
+            if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '\'' || c == '"') quote = c;
+        else if (c == '/' && i + 1 < source.size() && source[i + 1] == '*') {
+            if (depth != 0) return false;
+            // One space may terminate a preceding hex escape; a second
+            // still separates the next component after escape decoding.
+            out += "  ";
+            changed = true;
+            const auto end = source.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 2;
+            continue;
+        } else if (c == '(' || c == '[' || c == '{') ++depth;
+        else if (c == ')' || c == ']' || c == '}') --depth;
+        out += c;
+        ++i;
+    }
+    return changed && depth == 0 && quote == 0;
+}
+
 bool is_global_keyword(const std::string& lower) {
     return lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer";
 }
@@ -5086,6 +5130,12 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         name == "border-color" || name == "inset" || name == "scroll-margin" ||
         name == "scroll-padding") {
         if (parts.size() > 4) return false;
+        // A CSS-wide keyword is the whole margin shorthand, never one side
+        // beside another component (including a comment-separated one).
+        if (name == "margin" && parts.size() > 1 &&
+            std::any_of(parts.begin(), parts.end(), [](const std::string& part) {
+                return is_global_keyword(ascii_lower(part));
+            })) return false;
         std::vector<std::string> sides;
         for (const auto& part : parts) {
             std::string normalized;
@@ -7588,6 +7638,12 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             if (open_calc) declaration.value = source_value;
             else if (rule_comments_as_space && !old_var_path && contains_unclosed_calc(source_value))
                 declaration.value = trim(declaration_without_comments(source_value));
+            // Preserve concrete margin token boundaries before the common
+            // escape/priority processing, rather than joining the tokens when
+            // parse_declarations removes comments from its general buffer.
+            std::string margin_source;
+            if (declaration.name == "margin" && margin_comment_separators(source_value, margin_source))
+                declaration.value = trim(margin_source);
             // "!important", in any case, with or without space after the "!".
             const auto bang = declaration.value.rfind('!');
             // A bang inside a function still open at EOF is part of its
@@ -15327,10 +15383,15 @@ struct StyleState : JsExotic {
         // is a value, not the empty one that removes the property. A grid
         // property's value keeps its source for GridGrammar, which reads the
         // escapes itself and needs them to tell `\31st` from `1st`.
+        // Separate comments before decoding escapes: an escaped slash or
+        // asterisk is not the start of a source comment.
+        std::string margin_source;
+        const std::string& source = name == "margin" && margin_comment_separators(raw, margin_source)
+                                        ? margin_source : raw;
         const std::string text = (is_grid_property(name) || css_is_custom_name(name) ||
                                   (eof_length_math_property(name) && unclosed_calc_source(raw) &&
                                    !eof_existing_var_path(raw)))
-                                     ? raw : css_decode_escapes(raw);
+                                     ? source : css_decode_escapes(source);
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();

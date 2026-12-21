@@ -12706,6 +12706,50 @@ std::size_t background_layer_count(Realm& realm, const Element& element, const B
     return entries.empty() ? 1 : entries.size();
 }
 
+// Snipe: a length the property's grammar refuses a negative of is a zero
+// when it computes: `min-width: calc(1px - 3px)` reads `0px` in Chromium 158,
+// not `-2px`, and so do the paddings, the border widths, `font-size`,
+// `line-height`, the gaps, a radius, `column-width`, `stroke-width`,
+// `perspective` and `tab-size`. A margin, an inset, `letter-spacing`,
+// `word-spacing`, `text-indent`, `outline-offset`, `scroll-margin` and
+// `text-decoration-thickness` keep the negative they were given. Measured
+// whole on 41 properties, five values each, in Chromium 158.0.8127.0
+// (finding 1294).
+bool length_refuses_negative(const std::string& name) {
+    static const char* const kExact[] = {
+        "min-width", "min-height", "max-width", "max-height",
+        "outline-width", "column-rule-width", "column-width", "border-spacing",
+        "font-size", "line-height", "gap", "row-gap", "column-gap",
+        "flex-basis", "tab-size", "stroke-width", "perspective",
+        "border-top-left-radius", "border-top-right-radius",
+        "border-bottom-right-radius", "border-bottom-left-radius",
+        "border-start-start-radius", "border-start-end-radius",
+        "border-end-start-radius", "border-end-end-radius",
+    };
+    for (const char* known : kExact) {
+        if (name == known) return true;
+    }
+    static const std::string kPadding = "padding-";
+    if (name.rfind(kPadding, 0) == 0) return true;
+    static const std::string kBorderWidth = "border-";
+    if (name.rfind(kBorderWidth, 0) == 0 && name.size() > 7 &&
+        name.compare(name.size() - 6, 6, "-width") == 0) {
+        return true;
+    }
+    return false;
+}
+
+/// The text of a computed length, clamped to zero where the property has no
+/// negative: `"-2px"` is `"0px"` and every other text is itself.
+std::string length_clamped_to_zero(const std::string& text) {
+    std::size_t at = 0;
+    double number = 0;
+    if (!parse_css_number(text, at, number)) return text;
+    if (at == text.size() || text.substr(at) != "px") return text;
+    if (number >= 0.0) return text;
+    return "0px";
+}
+
 std::string resolved(Realm& realm, const Element& subject, const Element& from, const Block& block,
                      const std::string& name, const std::string& value, int depth,
                      const std::string* images_hint = nullptr, bool background_list_done = false) {
@@ -13850,6 +13894,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     const std::string* hint = from_block == &block ? images_hint : nullptr;
     std::string computed = subject_color ? resolved(realm, element, element, block, name, value, depth, hint)
                                          : resolved(realm, element, *from, *from_block, name, value, depth, hint);
+    if (length_refuses_negative(name)) computed = length_clamped_to_zero(computed);
     if (takes_url_value(name)) computed = absolute_url_tokens(realm, element, computed);
     if (name == "float") {
         // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed',

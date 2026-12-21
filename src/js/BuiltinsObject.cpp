@@ -1324,6 +1324,10 @@ std::string object_tag(const JsValue& value) {
         case JsType::Boolean: return "Boolean";
         case JsType::Number: return "Number";
         case JsType::String: return "String";
+        // §20.3.3.4's builtin tag for a BigInt value, reached when
+        // BigInt.prototype's own @@toStringTag has been deleted — the same
+        // fallback Boolean and Number have.
+        case JsType::BigInt: return "BigInt";
         // No "Symbol" here: §20.5.1.2 puts the brand on Symbol.prototype as
         // its @@toStringTag, so a Symbol whose tag has been deleted is an
         // Object, as it is in Node v22.22.3.
@@ -2182,6 +2186,7 @@ void install_object_builtins(JsIntrinsics& realm) {
             case JsType::Number: proto = intrinsics.number_proto; break;
             case JsType::Boolean: proto = intrinsics.boolean_proto; break;
             case JsType::Symbol: proto = intrinsics.symbol_proto; break;
+            case JsType::BigInt: proto = intrinsics.bigint_proto; break;
             default: proto = object.prototype_object(); break;
         }
         return proto ? JsValue::make_object(proto) : JsValue::make_null();

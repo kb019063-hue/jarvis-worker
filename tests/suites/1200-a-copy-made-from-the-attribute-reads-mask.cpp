@@ -31,7 +31,9 @@ TEST(a_copy_made_from_the_attribute_reads_mask) {
     set("mask", "none, none");
     js.eval("c.style.maskImage='none'");
     assert(ev("c.getAttribute('style')") == "mask: none, none; mask-image: none;");
-    assert(ev("c.style.cssText") == "mask: none, none; mask-image: none;");
+    // `cssText` is the shorthand alone, as Chromium 158's is; the attribute
+    // is what carries the longhand after it, because it is read again.
+    assert(ev("c.style.cssText") == "mask: none, none;");
     assert(d("mask") == "none, none");
     assert(d("mask-image") == "none");
     assert(d("mask-repeat") == "repeat, repeat");
@@ -44,7 +46,7 @@ TEST(a_copy_made_from_the_attribute_reads_mask) {
     assert(ev("a.getAttribute('style')") == "mask: none, none; mask-image: none;");
     assert(ev("getComputedStyle(a).getPropertyValue('mask-image')") == "none");
     assert(ev("getComputedStyle(a).getPropertyValue('mask-repeat')") == "repeat");
-    assert(ev("a.style.length") == "2");
+    assert(ev("a.style.length") == "8");
 
     // The longhand that differs need not be `mask-image`: a `mask-repeat`
     // written after the shorthand is the one the composed text does not give
@@ -79,6 +81,7 @@ TEST(a_copy_made_from_the_attribute_reads_mask) {
 
     // `-webkit-mask` is the other name of the same property, and the same text.
     js.eval("c.style.cssText='';c.style.webkitMask='none, none';c.style.webkitMaskImage='none'");
+    assert(ev("c.style.cssText") == "mask: none, none;");
     assert(ev("c.getAttribute('style')") == "mask: none, none; mask-image: none;");
     js.eval("var g=shoot()");
     assert(ev("g.style.mask") == "none, none");
@@ -104,15 +107,16 @@ TEST(a_copy_made_from_the_attribute_reads_mask) {
     js.eval("c.style.mask='none'");
     assert(ev("c.getAttribute('style')") == "mask: none;");
 
-    // A rule's text is a declaration list too, and it reads back the same way:
-    // the shorthand stands and the longhand that differs follows it, so the
-    // rule's own style object reads `mask` as the browser does.
+    // A rule's text is not read back from a string the way the attribute is:
+    // the declarations live in the rule, so its text is the shorthand alone --
+    // `#r1 { mask: none, none; }`, Chromium 158's answer, though the longhand
+    // it does not write is still the rule's.
     js.eval("var sh=document.styleSheets[0]");
-    assert(ev("sh.cssRules[0].cssText") == "#r1 { mask: none, none; mask-image: none; }");
+    assert(ev("sh.cssRules[0].cssText") == "#r1 { mask: none, none; }");
     assert(ev("sh.cssRules[0].style.mask") == "none, none");
     assert(ev("sh.cssRules[0].style.maskImage") == "none");
     assert(ev("sh.cssRules[0].style.maskRepeat") == "repeat, repeat");
-    assert(ev("sh.cssRules[1].cssText") == "#r2 { mask: space, none; mask-repeat: space; }");
+    assert(ev("sh.cssRules[1].cssText") == "#r2 { mask: space, none; }");
     assert(ev("sh.cssRules[1].style.mask") == "space, none");
     // The cascade is untouched: a sheet's `mask` still computes its longhands.
     assert(ev("getComputedStyle(document.getElementById('r1')).maskImage") == "none");

@@ -166,12 +166,31 @@ width is not clamped where the browser clamps it:
 | --- | --- | --- |
 | `width: calc(abs(4em))` | declared `abs(4em)`, computed `0px` | `64px` |
 | `width: abs(-4em)` | declared `abs(-4em)`, computed `784px` | `64px` |
-| `width: calc(1px - 3px)` | declared `calc(-2px)`, computed `784px` | `0px` |
+| ~~`width: calc(1px - 3px)`~~ | ~~declared `calc(-2px)`, computed `784px`~~ | ~~`0px`~~ |
 | `height: calc(abs(-4em))` | declared `abs(-4em)`, computed `0px` | `64px` |
 | `width: min(1px, 2em)` | `1px` | `1px` (already agrees) |
 
-The `784px` is the used width of an `auto` box, so a negative computed width is
-being treated as `auto` where CSS 2.1 §10.4 clamps it to zero.
+The `784px` was the used width of an `auto` box: a negative computed width was
+treated as `auto` where CSS 2.1 §10.4 clamps it to zero.
+
+**The negative half is mended in Phase 1313**
+([phase](../phases/1313-a-computed-length-holds-its-property-s-range.md),
+[finding](../findings/1313-a-negative-length-is-the-zero-the-property-clamps-to.md)):
+the clamp is the property's range, not only `width`'s. 34 properties with five
+shapes of calculation each — `min-width`, all four paddings, `font-size`,
+`line-height`, the gaps, a radius, `column-width`, `stroke-width`,
+`perspective`, `tab-size` and the rest — answer `0px` where this engine
+answered the negative, and a margin, an inset, the two spacings, an indent and
+`outline-offset` keep `-2px` as the browser keeps them; a **used** padding, a
+used `width` and a grid's gap are the zero too (a padded box 10 tall with its
+child at 0,0, a box 0 wide, two 10px rows 20 tall). 100 of the 170 readings
+differed on `main` and none differ now.
+
+The **math-function half is still open**: the layout's own calculator
+(`StyleResolver::parse_calc_primary`) knows `calc()`, `min()`, `max()` and
+`clamp()` and neither `abs()` nor `sign()`, so `width: abs(-4em)` is laid out as
+`auto` and `width: calc(abs(4em))` computes `0px` where Chromium answers `64px`
+for both. That is where to start, and it is a lane of its own.
 
 **Measure first**: which properties resolve a percentage against the containing
 block's width and which against its height (`margin-top: 10%` is of the

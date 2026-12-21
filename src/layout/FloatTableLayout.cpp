@@ -744,7 +744,11 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
         float largest = 0.0f;
         std::size_t count = 0;
         for (const auto& child : box.children) {
-            if (!child || child->style->is_out_of_flow()) continue;
+            // A marker box stands outside its principal box (CSS Lists 3):
+            // it is no part of anything's intrinsic width, and the space for
+            // it is the list's padding, not the item's content. Chromium 158
+            // reads the same: a `li`'s widths exclude the bullet.
+            if (!child || child->is_marker || child->style->is_out_of_flow()) continue;
             const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
                                                              : min_content_width(*child, 0.0f);
             const float item = base + child->style->margin.left + child->style->margin.right;
@@ -765,7 +769,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     if (items_in_column(box)) {
         float widest = 0.0f;
         for (const auto& child : box.children) {
-            if (!child || child->style->is_out_of_flow()) continue;
+            if (!child || child->is_marker || child->style->is_out_of_flow()) continue;
             const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
                                                              : min_content_width(*child, 0.0f);
             widest = std::max(widest, base + child->style->margin.left + child->style->margin.right);
@@ -803,7 +807,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     // `::before` with `margin: 0 5px` before `host` adds 10px to that line's
     // min-content width.
     for (const auto& child : box.children) {
-        if (!child || child->style->is_out_of_flow()) continue;
+        if (!child || child->is_marker || child->style->is_out_of_flow()) continue;
         if (child->box_type == BoxType::TextNode) {
             has_inline_text = true;
             const WordWidthSummary words = summarize_words(child->text, *child->style);
@@ -873,7 +877,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
         float run_line = 0.0f;         // the line of the content before, with the floats on it
         bool after_run = false;        // a run of inline content precedes
         for (const auto& child : box.children) {
-            if (!child || child->style->is_out_of_flow()) continue;
+            if (!child || child->is_marker || child->style->is_out_of_flow()) continue;
             if (child->style->is_floated()) {
                 const float width = float_floor(*child);
                 if (after_run) {
@@ -1110,7 +1114,9 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         float total = 0.0f;
         std::size_t count = 0;
         for (const auto& child : box.children) {
-            if (!child || child->style->is_out_of_flow()) continue;
+            // A marker box is no part of anything's intrinsic width (see
+            // `min_content_width`).
+            if (!child || child->is_marker || child->style->is_out_of_flow()) continue;
             total += max_content_width(*child, 0.0f) +
                      child->style->margin.left + child->style->margin.right;
             ++count;
@@ -1133,7 +1139,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
     if (items_in_column(box)) {
         float widest = 0.0f;
         for (const auto& child : box.children) {
-            if (!child || child->style->is_out_of_flow()) continue;
+            if (!child || child->is_marker || child->style->is_out_of_flow()) continue;
             widest = std::max(widest, max_content_width(*child, 0.0f) +
                                        child->style->margin.left + child->style->margin.right);
         }
@@ -1202,7 +1208,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
     measure_children = [&](const LayoutBox& container) {
         const bool inline_box = container.box_type == BoxType::InlineNode;
         for (const auto& child : container.children) {
-            if (!child || child->style->is_out_of_flow()) continue;
+            if (!child || child->is_marker || child->style->is_out_of_flow()) continue;
             if (child->style->is_floated()) {
                 if (inline_box) {
                     // Inside an inline box the float is on the line being

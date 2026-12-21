@@ -531,7 +531,11 @@ void normalize_block_children(
     // block here would wrap each side of it into its own anonymous block and
     // break the line in two.
     auto in_flow = [](const std::shared_ptr<LayoutBox>& ch) {
-        return !(ch && ch->style && ch->style->is_out_of_flow());
+        // A `list-item`'s marker box is out of the flow as an out-of-flow box
+        // is (finding 940's rule for it): it neither joins an inline run nor
+        // splits one, and the wrapping below keeps it where it stands.
+        return !(ch && ch->style && ch->style->is_out_of_flow()) &&
+               !(ch && ch->is_marker);
     };
 
     bool has_block = false;
@@ -1357,6 +1361,38 @@ void LayoutTree::build_boxes(
             if (any_url) load_background_image_for_element(*element, *style);
         }
 
+        // CSS Lists 3: a `list-item` generates a marker box outside its
+        // principal box, its content from `list-style-type`. The box is made
+        // here, as a first child of the principal box; every flow that lays
+        // the principal box's children skips it (`is_marker`), and
+        // `resolve_list_markers` numbers it (`decimal`), measures it and
+        // places it after the layout has been placed. The marker inherits
+        // what inherits from the item -- the font and the colour it is drawn
+        // with -- and has the initial value of everything else, the same
+        // rule a generated `::before` follows (Phase 215).
+        // Display 3 §2.7: the children of a flex or grid container
+        // blockify, and Chromium 158 grows no marker for a `list-item`
+        // flex/grid item -- the marker belongs to a list's flow, not to an
+        // item the container places on its own.
+        if (style->is_list_item() && parent_style && !parent_style->is_flex() && !parent_style->is_grid()) {
+            std::string marker_text;
+            switch (style->list_style_type) {
+                case ListStyleType::Disc:   marker_text = "\u2022 "; break;
+                case ListStyleType::Circle: marker_text = "\u25E6 "; break;
+                case ListStyleType::Square: marker_text = "\u25AA "; break;
+                case ListStyleType::Decimal: marker_text = "0. "; break;
+                default: break;  // `none`, and keywords whose marker is not drawn here
+            }
+            if (!marker_text.empty()) {
+                ComputedStyle marker_style = *pool.inherited_only(style, Display::Inline);
+                marker_style.list_style_type = style->list_style_type;
+                auto marker = LayoutBox::create_text(
+                    nullptr, std::move(marker_text), pool.intern(std::move(marker_style)));
+                marker->is_marker = true;
+                box->append_child(std::move(marker));
+            }
+        }
+
         // Synthesize visual content for void/form controls (<input>, <select>, dirty <textarea>).
         if (!element->is_foreign() && tag == "input") {
             const std::string itype = forms::input_type(*element);
@@ -1955,6 +1991,7 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
         place_document_body(*root_box, viewport_width, viewport_height, nullptr);
     }
     LayoutBox::resolve_out_of_flow_positions(root_box, viewport_width, viewport_height);
+    LayoutBox::resolve_list_markers(root_box);
 
     // Non-recursive box-to-DOM geometry synchronization.
     // An inline box's fragments grow to their border box one edge at a time

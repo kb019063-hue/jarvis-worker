@@ -151,10 +151,16 @@ TEST(font_stretch_selects_the_face_the_page_asked_for) {
                 "') format('truetype');font-stretch:50% 200%}" +
             "@font-face{font-family:Pct1325;src:url('" + data_url(width_class_bytes[3]) +
                 "') format('truetype');font-stretch:75%}" +
-            // Not in the grammar: the descriptor falls back to `normal`, and
-            // the rule is still a rule.
-            "@font-face{font-family:Bad1325;src:url('" + data_url(width_class_bytes[7]) +
+            // CSS Fonts 4 §2.4's grammar is `<percentage [0,∞]>`: a face may
+            // say it is narrower than ultra-condensed or wider than
+            // ultra-expanded, and Chromium 158 registers both. Only a negative
+            // percentage (and a non-percentage) falls back to `normal`.
+            "@font-face{font-family:Narrow1325;src:url('" + data_url(width_class_bytes[3]) +
                 "') format('truetype');font-stretch:30%}" +
+            "@font-face{font-family:Wide1325;src:url('" + data_url(width_class_bytes[7]) +
+                "') format('truetype');font-stretch:300%}" +
+            "@font-face{font-family:Neg1325;src:url('" + data_url(width_class_bytes[7]) +
+                "') format('truetype');font-stretch:-10%}" +
             "@font-face{font-family:Bad21325;src:url('" + data_url(width_class_bytes[7]) +
                 "') format('truetype');font-stretch:sideways}";
         auto doc = HtmlParser::parse("<!doctype html><style>" + style + "</style><div id=x>XX</div>");
@@ -173,7 +179,9 @@ TEST(font_stretch_selects_the_face_the_page_asked_for) {
                  std::vector<std::pair<int, int>>{{3, 3}, {5, 5}, {7, 7}}));
         require((facts_of("Range1325") == std::vector<std::pair<int, int>>{{1, 9}}));
         require((facts_of("Pct1325") == std::vector<std::pair<int, int>>{{3, 3}}));
-        require((facts_of("Bad1325") == std::vector<std::pair<int, int>>{{5, 5}}));
+        require((facts_of("Narrow1325") == std::vector<std::pair<int, int>>{{1, 1}}));
+        require((facts_of("Wide1325") == std::vector<std::pair<int, int>>{{9, 9}}));
+        require((facts_of("Neg1325") == std::vector<std::pair<int, int>>{{5, 5}}));
         require((facts_of("Bad21325") == std::vector<std::pair<int, int>>{{5, 5}}));
 
         // --- 2. layout asks for it -----------------------------------------
@@ -198,6 +206,36 @@ TEST(font_stretch_selects_the_face_the_page_asked_for) {
         // Fonts 4 §5.2 searches: wider first above normal, narrower first below.
         require(text_width("u") == two_glyph_width[7]);
         require(text_width("uc") == two_glyph_width[3]);
+
+        // The same family served by descriptors that are not rungs at all:
+        // 30% / 100% / 300% over the same three files, asked for at 30%, 0%,
+        // 100% and 300%. Chromium 158 answers 52/60/68 for the three rung-less
+        // requests and 52 for `0%`, which is the trial that sent this phase
+        // back once already.
+        const std::string ends =
+            "@font-face{font-family:Ends1325;src:url('" + data_url(width_class_bytes[3]) +
+                "') format('truetype');font-stretch:30%}" +
+            "@font-face{font-family:Ends1325;src:url('" + data_url(width_class_bytes[5]) +
+                "') format('truetype');font-stretch:100%}" +
+            "@font-face{font-family:Ends1325;src:url('" + data_url(width_class_bytes[7]) +
+                "') format('truetype');font-stretch:300%}";
+        auto doc3 = HtmlParser::parse(
+            "<!doctype html><style>" + ends +
+            "body{margin:0}div{font:20px Ends1325;height:24px}"
+            "#n30{font-stretch:30%}#n0{font-stretch:0%}#n100{font-stretch:100%}"
+            "#n300{font-stretch:300%}</style>"
+            "<div id=n30>XX</div><div id=n0>XX</div><div id=n100>XX</div><div id=n300>XX</div>");
+        auto resolver3 = DocumentStyles::build_resolver(*doc3, nullptr, 800, 600);
+        auto root3 = LayoutTree::build(doc3, resolver3, 800, 600);
+        auto text_width3 = [&](const char* id) {
+            auto el = doc3->get_element_by_id(id);
+            require(bool(el));
+            return laid_out_width(root3, el->first_child());
+        };
+        require(text_width3("n30") == two_glyph_width[3]);
+        require(text_width3("n0") == two_glyph_width[3]);
+        require(text_width3("n100") == two_glyph_width[5]);
+        require(text_width3("n300") == two_glyph_width[7]);
     }
 
     // --- 3. paint asks for the same face --------------------------------
@@ -266,8 +304,10 @@ TEST(font_stretch_selects_the_face_the_page_asked_for) {
             "<!doctype html><style>body{margin:0}div{font:20px ListFirst661;height:24px}"
             "#c{font-stretch:condensed}#n{font-stretch:normal}#e{font-stretch:expanded}"
             "#s{font-stretch:semi-condensed}#x{font-stretch:ultra-expanded}"
+            "#narrow{font-stretch:30%}#zero{font-stretch:0%}#wide{font-stretch:300%}"
             "</style><div id=c>XX</div><div id=n>XX</div><div id=e>XX</div>"
-            "<div id=s>XX</div><div id=x>XX</div>");
+            "<div id=s>XX</div><div id=x>XX</div><div id=narrow>XX</div>"
+            "<div id=zero>XX</div><div id=wide>XX</div>");
         auto resolver = DocumentStyles::build_resolver(*doc, nullptr, 800, 600);
         auto root = LayoutTree::build(doc, resolver, 800, 600);
         auto text_width = [&](const char* id) {
@@ -282,6 +322,11 @@ TEST(font_stretch_selects_the_face_the_page_asked_for) {
         // the narrower class 3 answers before the wider class 5 does.
         require(text_width("s") == two_glyph_width[3]);
         require(text_width("x") == two_glyph_width[7]);
+        // Below `ultra-condensed` and above `ultra-expanded` are widths a page
+        // may ask for (`<percentage [0,∞]>`), and they take the end rungs.
+        require(text_width("narrow") == two_glyph_width[3]);
+        require(text_width("zero") == two_glyph_width[3]);
+        require(text_width("wide") == two_glyph_width[7]);
     }
 
     // --- 5. the cascade's own semantics ------------------------------------
@@ -292,18 +337,22 @@ TEST(font_stretch_selects_the_face_the_page_asked_for) {
             #inh{}
             #pct{font-stretch:68.75%}
             #tie_wide{font-stretch:118.75%}
-            #bad{font-stretch:30%}
+            #bad{font-stretch:-10%}
             #low{font-stretch:50%}
             #high{font-stretch:200%}
             #sh{font:condensed 20px serif}
             #sh_reset{font:20px serif}
             #all{all:unset}
             #init{font-stretch:initial}
+            #zero{font-stretch:0%}
+            #narrow{font-stretch:30%}
+            #wide{font-stretch:300%}
         </style>
         <div id="outer"><div id="inh">x</div><div id="pct">x</div>
           <div id="tie_wide">x</div><div id="bad">x</div><div id="low">x</div>
           <div id="high">x</div><div id="sh">x</div><div id="sh_reset">x</div>
-          <div id="all">x</div><div id="init">x</div></div>)");
+          <div id="all">x</div><div id="init">x</div><div id="zero">x</div>
+          <div id="narrow">x</div><div id="wide">x</div></div>)");
         StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800, 600);
         auto root = LayoutTree::build(doc, resolver, 800, 600);
         std::function<std::shared_ptr<LayoutBox>(const std::shared_ptr<LayoutBox>&, const std::string&)> find =
@@ -325,7 +374,12 @@ TEST(font_stretch_selects_the_face_the_page_asked_for) {
         // below normal goes to the narrower rung.
         require(width_class_of("pct") == 2);
         require(width_class_of("tie_wide") == 7);     // halfway above normal goes wider
-        require(width_class_of("bad") == 3);          // outside 50%..200%: dropped, inherited
+        require(width_class_of("bad") == 3);          // negative: dropped, inherited
+        // `<percentage [0,∞]>`: 0% and 30% are narrower than the ladder's
+        // first rung and 300% is wider than its last, and all three are legal.
+        require(width_class_of("zero") == 1);
+        require(width_class_of("narrow") == 1);
+        require(width_class_of("wide") == 9);
         require(width_class_of("low") == 1);
         require(width_class_of("high") == 9);
         require(width_class_of("sh") == 3);           // `font: condensed 20px serif`
@@ -341,10 +395,15 @@ TEST(font_stretch_selects_the_face_the_page_asked_for) {
         // property, and a page that reads 68.75% back must also be laid out at
         // the width that percentage selects.
         TestPage page(TestPage::WithUrl{});
-        page.load(R"(<!doctype html><style>#a{font-stretch:68.75%}#b{font-stretch:condensed}</style>
-                    <div id="a">x</div><div id="b">x</div>)");
+        page.load(R"(<!doctype html><style>#a{font-stretch:68.75%}#b{font-stretch:condensed}
+                    #c{font-stretch:300%}#d{font-stretch:-10%}</style>
+                    <div id="a">x</div><div id="b">x</div><div id="c">x</div><div id="d">x</div>)");
         require(page.js.eval("getComputedStyle(document.getElementById('a')).fontStretch").to_string() == "68.75%");
         require(page.js.eval("getComputedStyle(document.getElementById('b')).fontStretch").to_string() == "75%");
+        // A percentage past the ladder is still the computed value; a negative
+        // one is not a declaration and the initial value stands.
+        require(page.js.eval("getComputedStyle(document.getElementById('c')).fontStretch").to_string() == "300%");
+        require(page.js.eval("getComputedStyle(document.getElementById('d')).fontStretch").to_string() == "100%");
     }
 
     fonts.clear_webfonts();

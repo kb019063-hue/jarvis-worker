@@ -5594,7 +5594,7 @@ bool parse_font_face_stretch_value(const std::string& word, int& out_class) {
     char* end = nullptr;
     const double percent = std::strtod(number.c_str(), &end);
     if (end == number.c_str() || *end != '\0') return false;
-    if (!(percent >= 50.0 && percent <= 200.0)) return false;
+    if (!std::isfinite(percent) || percent < 0.0) return false;
     static constexpr double kRungs[9] = {50.0, 62.5, 75.0, 87.5, 100.0, 112.5, 125.0, 150.0, 200.0};
     const bool prefer_wider = percent > 100.0;
     int best = 5;

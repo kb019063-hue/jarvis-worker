@@ -13070,6 +13070,29 @@ std::string computed_transition(Realm& realm, const Element& element, const Bloc
     return out;
 }
 
+// CSS Fonts 4 §2.4's `font-stretch`: the nine keywords, or
+// `<percentage [0,∞]>` -- any non-negative percentage, from `0%` to `300%`
+// and beyond. A word that is neither, and a negative percentage, are not
+// values this property can have, and a declaration of one is no declaration
+// at all: the property inherits (Chromium 158 reads `-10%` and `sideways` back
+// as the parent's computed value). The layout cascade drops such a value too
+// (Phase 1325) -- this is the same grammar, asked by the script-facing reader
+// so that the value a page reads back and the face it is drawn in cannot
+// disagree.
+bool is_font_stretch_value(const std::string& text) {
+    const std::string lower = ascii_lower(text);
+    if (one_of(lower, {"ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+                       "normal", "semi-expanded", "expanded", "extra-expanded",
+                       "ultra-expanded"})) {
+        return true;
+    }
+    if (lower.size() < 2 || !lower.ends_with('%')) return false;
+    const std::string number = lower.substr(0, lower.size() - 1);
+    char* end = nullptr;
+    const double percent = std::strtod(number.c_str(), &end);
+    return end != number.c_str() && *end == '\0' && std::isfinite(percent) && percent >= 0.0;
+}
+
 std::string computed_longhand(Realm& realm, const Element& element, const Block& block, const std::string& name,
                               int depth, const std::string* images_hint) {
     const bool inherited = is_inherited(name);
@@ -13162,6 +13185,14 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         }
     }
     if (found == Found::Unknown) return std::string();
+    if (name == "font-stretch" && found == Found::Yes && kind_of(value) == 0 &&
+        !is_font_stretch_value(value)) {
+        // Not a value of this property: no declaration of it reached the
+        // cascade, and the property inherits like any other. `kind_of` has
+        // already answered the CSS-wide keywords, so only a plain value
+        // arrives here.
+        found = Found::No;
+    }
     int kind = found == Found::Yes ? kind_of(value) : (inherited ? 1 : 2);
 
     const Element* from = &element;

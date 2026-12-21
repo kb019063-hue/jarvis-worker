@@ -72,7 +72,13 @@ half hid the other.
 - It is not a claim that percentages are matched continuously. They are snapped
   to the nine rungs for matching, as CSS Fonts 4's own face-selection algorithm
   is written to; `63%` and `62.5%` select the same face here, which a
-  continuous axis would distinguish.
+  continuous axis would distinguish. What *is* claimed is the grammar: any
+  non-negative percentage is a value, so `0%`, `30%` and `300%` are kept and
+  select the end rungs — the first draft of this phase got that wrong in both
+  halves, called the ladder's edges the grammar, and the landing session's
+  trial sent it back with **LOST 1** and a descriptor bug for it. The write-up
+  keeps the mistake because it is the kind a spec skim makes: the nine keywords
+  look like a range and are nine points on an axis.
 - It does not say the canvas path was wrong. `ctx.fontStretch` was and remains
   correct; this phase added the CSS half beside it and left the canvas half
   alone, including its own keyword-only parser.

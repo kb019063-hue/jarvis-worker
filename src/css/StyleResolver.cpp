@@ -6075,7 +6075,14 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             }
         }
     } else if (prop == "font-stretch") {
-        // CSS Fonts 4 §2.2: nine keywords, or a percentage in 50%..200%.
+        // CSS Fonts 4 §2.2 and §2.4: nine keywords, or `<percentage [0,∞]>`
+        // -- any non-negative percentage, not only the nine rungs' own values
+        // and not only 50%..200%. Chromium 158 takes `0%` and `300%` and
+        // reports them back as computed values; what they *select* is the end
+        // of the ladder (rung 1 and rung 9, see `font_width_class`). Only a
+        // negative percentage is outside the grammar, and a negative one
+        // leaves the inherited value standing -- the landing session's trial
+        // measured both halves of that on Chromium 158.0.8127.0.
         // Inherited, so `inherit` and `unset` are the parent's value; the
         // computed value is the percentage, which is what this keeps, and what
         // `font_width_class()` turns into the width class the font layer
@@ -6098,10 +6105,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             const std::string number = val_lower.substr(0, val_lower.size() - 1);
             char* end = nullptr;
             const double percent = std::strtod(number.c_str(), &end);
-            // Out of the grammar is not a value the element can have: 30% and
-            // 300% are dropped and the inherited value stands, as a browser
-            // does, rather than being clamped into looking valid.
-            if (end != number.c_str() && *end == '\0' && percent >= 50.0 && percent <= 200.0) {
+            // Out of the grammar is not a value the element can have: a
+            // negative percentage is dropped and the inherited value stands,
+            // as a browser does, rather than being clamped into looking valid.
+            // `0%` and `300%` are in the grammar and are kept as computed.
+            if (end != number.c_str() && *end == '\0' && std::isfinite(percent) && percent >= 0.0) {
                 style.font_stretch = static_cast<float>(percent);
             }
         }

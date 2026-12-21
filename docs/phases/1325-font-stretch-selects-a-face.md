@@ -55,10 +55,12 @@ Phase 902's canvas suite does, and the fixture stays fontTools-free.
 - `include/litebird/css/StyleSheet.hpp` — `FontFaceRule` carries the
   descriptor as `width_min`/`width_max`, rungs 1..9, both ends inclusive.
 - `src/css/CssParser.cpp` — `parse_font_face_stretch`: the nine keywords, a
-  percentage, or a range of two, which is CSS Fonts 4 §2.2's grammar for the
-  descriptor. A value outside 50%..200% is not in the grammar and the
-  descriptor keeps its initial `normal`, the way `font-weight`'s parser already
-  treats an unreadable one.
+  percentage, or a range of two, which is CSS Fonts 4 §2.4's grammar for the
+  descriptor — `<percentage [0,∞]>`, so `30%` and `300%` are values and only a
+  negative percentage is not. The nearest rung stands for a value between
+  rungs (`30%` is rung 1, `300%` is rung 9), and an unreadable value leaves the
+  descriptor's initial `normal`, the way `font-weight`'s parser already treats
+  one.
 - `src/css/DocumentStyles.cpp` — the range reaches `register_webfont`.
 - `include/litebird/render/FontRenderer.hpp`, `src/render/FontRenderer.cpp` —
   `FaceEntry::width_class` becomes `width_min_class`/`width_max_class`
@@ -74,9 +76,10 @@ Phase 902's canvas suite does, and the fixture stays fontTools-free.
   style hash and of `ComputedStylePool::inherited_only`, without which two
   boxes that differ only in width would share a cached style and one of them
   would be measured in the other's face.
-- `src/css/StyleResolver.cpp` — the parse branch (keywords, percentages,
-  `inherit`/`unset`/`initial`, out-of-grammar values dropped), inherited from
-  the parent, restored by `all: unset` beside the other font longhands, and the
+- `src/css/StyleResolver.cpp` — the parse branch (keywords, any non-negative
+  percentage, `inherit`/`unset`/`initial`, a negative percentage dropped),
+  inherited from the parent, restored by `all: unset` beside the other font
+  longhands, and the
   `font` shorthand sets `font-stretch` when it names a width keyword
   (`font: condensed 12px serif`) and resets it to `normal` when it does not.
 - `src/layout/LayoutBox.cpp`, `src/layout/FloatTableLayout.cpp`,
@@ -98,10 +101,12 @@ rung, which the code did and the first expectation did not.
 ## What it was measured with
 
 - `tests/suites/1325-font-stretch-selects-the-face-the-page-asked-for.cpp`,
-  90 checks over the three patched faces:
+  116 checks over the three patched faces:
   - the descriptor reaches the registry: `Row1325` is `{3,3},{5,5},{7,7}`,
-    `font-stretch: 50% 200%` is one face of `{1,9}`, `75%` is `{3,3}`, and
-    `30%` and `sideways` are `{5,5}` (the descriptor's initial value);
+    `font-stretch: 50% 200%` is one face of `{1,9}`, `75%` is `{3,3}`, `30%` is
+    `{1,1}` and `300%` is `{9,9}` (the grammar is `<percentage [0,∞]>`), and a
+    negative percentage or `sideways` is `{5,5}` (the descriptor's initial
+    value);
   - layout asks for it: `condensed`/`normal`/`expanded` measure 52/60/68, and
     a request no face covers takes the nearest rung in the standard's direction
     (`ultra-expanded` → 7, `ultra-condensed` → 3);
@@ -112,10 +117,12 @@ rung, which the code did and the first expectation did not.
     52/60/68, `semi-condensed` (class 4, no face) taking class 3 and
     `ultra-expanded` class 7;
   - the cascade's own semantics: inheritance, `68.75%` → rung 2, `118.75%` →
-    rung 7, `30%` dropped in favour of the inherited value, `50%` → 1,
-    `200%` → 9, `font: condensed 20px serif` → 3 with family `serif`, `font`
-    alone → 5, `all: unset` → inherited, `initial` → 5, and `getComputedStyle`
-    still answering `68.75%` and `75%` for the same elements.
+    rung 7, `-10%` dropped in favour of the inherited value, `0%` → 1,
+    `30%` → 1, `50%` → 1, `200%` → 9, `300%` → 9,
+    `font: condensed 20px serif` → 3 with family `serif`, `font` alone → 5,
+    `all: unset` → inherited, `initial` → 5, and `getComputedStyle` answering
+    `68.75%`, `75%`, `300%` for the same elements and the inherited `75%` where
+    a negative percentage was dropped.
 - The same page in **Chromium 158.0.0** — the build
   `tools/reference/diff_reference.py` pins — through the reference harness'
   own `@sparticuz/chromium` package: `getComputedStyle` `75%`/`100%`/`125%` and
@@ -125,6 +132,44 @@ rung, which the code did and the first expectation did not.
   else on the board moved: no WPT or test262 score is touched by a font-matching
   change, and `make render-conformance`'s corpus is font-independent by design
   (it draws with the fallback bitmap face).
+
+## What the trial sent back
+
+The first watch's trial (Virel, Chromium 158.0.8127.0) sent this phase back
+with **LOST 1** and a descriptor bug, both the same mistake: the phase read
+CSS Fonts 4's *keyword* ladder as the property's grammar. §2.4's grammar for
+both the property and the descriptor is `<percentage [0,∞]>` — a *continuous*
+axis, from `0%` upward with no upper end — and the nine keywords are nine
+points on it, not its edges.
+
+| the page asks for | Chromium 158.0.8127.0 | before the mend | after |
+| :--- | ---: | ---: | ---: |
+| `font-stretch: 300%` (host faces 3/5/7) | 68, computed `300%` | 60 (dropped) | 68 |
+| `font-stretch: 30%` | 52, computed `30%` | 60 (dropped) | 52 |
+| `font-stretch: 0%` | 52, computed `0%` | 60 (dropped) | 52 |
+| `@font-face { font-stretch: 30% }` | registers a narrow face | collapsed to `normal` | rung 1 |
+| `@font-face { font-stretch: 300% }` | registers a wide face | collapsed to `normal` | rung 9 |
+
+Fixed by accepting any finite non-negative percentage in
+`StyleResolver.cpp` and `CssParser.cpp` (a value below the ladder is rung 1,
+above it rung 9; only a *negative* percentage is outside the grammar), by
+using `-10%` for the suite's invalid-grammar case, and by adding the
+`<percentage [0,∞]>` cases to both halves of the suite. The descriptor page the
+trial used — one family, three files, descriptors `30% / 100% / 300%`, elements
+asking for `30%`, `0%`, `45%`, `100%` and `300%` — now agrees with Chromium 158
+on all five rows: **52 / 52 / 52 / 60 / 68**, computed `30% / 0% / 45% / 100% /
+300%` on both sides.
+
+The mend also turned up a second consumer that had to be told the same grammar:
+`getComputedStyle(el).fontStretch` answered `-10%` and `sideways` back
+verbatim, because `src/js/DomStyleBindings.cpp` echoes a declaration it does
+not understand for every property. Chromium inherits there (`75%` inside a
+`condensed` parent), and the layout cascade now drops the value, so the reader
+and the font would have disagreed about the same element. The reader validates
+`font-stretch` against §2.4 and hands an invalid value to the inheritance walk
+it already has; `getComputedStyle` now answers `75%`/`300%`/`75%` for
+`-10%`/`300%`/`sideways` inside a `condensed` parent, which is what Chromium
+158 answers.
 
 ## What is still open
 

@@ -44,15 +44,15 @@ ignored (4).
   which also found that `vendor.py` matched no `url()` and so had never fetched
   the support images 27 of those pairs were waiting on: ledger 145 down to 140,
   corpus 856 files up to 881.)
-- **A gradient layer is not sized, positioned or tiled.** `background-size`,
-  `background-position` and `background-repeat` are read for a `url()` layer
-  and ignored for a gradient, which fills its clip with one rectangle. Nine
-  `space`/`round` pairs and `background-gradient-subpixel-fills-area` wait on
-  it. `background_tile_geometry` in `PaintCommand.cpp` already answers the
-  question for both paths; before the gradient path can use it, the root box
-  must stop painting the layers its propagated canvas already painted, or the
-  gradient lands twice (Phase 952 tried it and took it back: eight pairs red,
-  the five `background-*-root` pages among them).
+- **Gradient background tiling is partially fixed.** Phase 1303 routes
+  gradients with non-default size, position or repeat through
+  `background_tile_geometry`, while keeping default gradients and full-viewport
+  clips on the prior whole-rectangle path. Six pairs now agree:
+  `background-repeat-space-1a`, `-1c`, `-4`, `-5`, `-6` and `-7` ([phase](../phases/1303-gradient-backgrounds-use-tile-geometry.md),
+  [finding](../findings/1303-the-gradient-path-left-background-tile-properties-unread.md)).
+  The ledger run grades 373/502 pairs as agreeing. **Still open:**
+  `background-repeat-space-1b`, `-2`, `-3` and other named background-size and
+  repeat pairs; the task remains open.
 - **The painted edge is fixed.** `hsl-clamp-negative-saturation` and
   `hsla-clamp-negative-saturation` used to differ from their references in the
   pixel column `x = 112`, where two table cells painted beside each other ended

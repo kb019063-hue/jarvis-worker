@@ -197,4 +197,45 @@ TEST(the_corner_where_two_border_colours_meet_splits_diagonally) {
         assert(bmp.get_pixel(386, 24) == bmp.get_pixel(420, 24));
         assert(bmp.get_pixel(420, 24) != top_outer);     // the top band's inner half
     }
+
+    // --- A transparent edge shows the page through its half ---------------
+    // The corner pass composites each edge's tone over the background saved
+    // before the bands painted, so a transparent edge leaves the page there
+    // instead of the other edge's paint (the CSS triangle) or the
+    // transparent-black hole a raw write punched (the landing review's two
+    // cases, Chromium 158 measured on both).
+    {
+        // A transparent top over a 2%-red left: the left's half of the
+        // diagonal is 2% red over the white page, the top's half the page.
+        const BitmapRenderer bmp = render(
+            "#a{position:absolute;left:20px;top:20px;width:120px;height:80px;box-sizing:border-box;"
+            "border-top:20px solid transparent;border-left:20px solid rgba(255,0,0,0.02);"
+            "border-bottom:20px solid transparent;border-right:20px solid transparent}",
+            "<div id=a></div>");
+        const Color page(255, 255, 255, 255);
+        const Color red2(255, 250, 250, 255);   // 2% red over the page
+        for (int y = 20; y < 40; ++y)
+            for (int x = 20; x < 40; ++x)
+                assert(!(bmp.get_pixel(x, y) == Color(0, 0, 0, 255)));
+        assert(bmp.get_pixel(20, 39) == red2);  // the left's half
+        assert(bmp.get_pixel(39, 20) == page);  // the top's half
+        assert(near_colour(bmp.get_pixel(25, 25), Color(255, 253, 253, 255), 2));
+    }
+    {
+        // The CSS triangle: transparent sides, red bottom. The corner
+        // squares are the whole box, and each transparent side's half is
+        // the page, not the red the bottom band painted over it.
+        const BitmapRenderer bmp = render(
+            "#b{position:absolute;left:200px;top:20px;width:0;height:0;"
+            "border-left:20px solid transparent;border-right:20px solid transparent;"
+            "border-bottom:30px solid #ff0000}",
+            "<div id=b></div>");
+        const Color page(255, 255, 255, 255);
+        const Color red(255, 0, 0, 255);
+        assert(bmp.get_pixel(190, 30) == page);  // the left's transparent half
+        assert(bmp.get_pixel(210, 30) == page);  // the right's
+        assert(bmp.get_pixel(195, 45) == page);
+        assert(bmp.get_pixel(205, 45) == red);   // the bottom's half
+        assert(bmp.get_pixel(215, 45) == red);
+    }
 }

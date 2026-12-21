@@ -7,7 +7,7 @@ TEST(attribute_selector_values_are_serialized_as_strings) {
     assert(serialize_selector_attribute_values(":not([a='x']):is([b=foo], [c~=bar i])") ==
            ":not([a=\"x\"]):is([b=\"foo\"], [c~=\"bar\" i])");
     assert(serialize_selector_attribute_values("[*|lang='en'][|x=foo][ns|x='v']") ==
-           "[*|lang=\"en\"][|x=\"foo\"][ns|x=\"v\"]");
+           "[*|lang=\"en\"][x=\"foo\"][ns|x=\"v\"]");
     assert(serialize_selector_attribute_values("[a='a\"b'][b='a\\'b'][c='\\41 BC']") ==
            "[a=\"a\\\"b\"][b=\"a'b\"][c=\"ABC\"]");
     assert(serialize_selector_attribute_values("[a=\\31 a][b='a]b'][c='\\a x']") ==

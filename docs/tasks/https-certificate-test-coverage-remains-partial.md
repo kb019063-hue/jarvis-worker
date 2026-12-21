@@ -20,9 +20,28 @@ the same bytes, each name earned live by `confirm_verify_names` (26 only under
 code: no engine change was needed, which is the honest result — the finding is
 the blind spot, not a bug behind it. The in-process suite holds the purpose
 pair (refused with `code 26` and no HTTP byte; the `serverAuth` sibling
-accepted). `make security-https` runs **54** cases with 0 failures (45
-before). Still open of this shape: name constraints on the other name forms
-(`iPAddress`, RFC822, URI, the subject DN) and a critical `nameConstraints`.
+accepted). `make security-https` runs **54** cases with 0 failures (45 before).
+
+**The `iPAddress` name-constraint form is measured since Phase 1285**
+([phase](../phases/1285-https-name-constraints-cover-ip-addresses.md),
+[finding](../findings/1285-name-constraint-coverage-had-no-ip-addresses.md)):
+Six IPv4 and IPv6 SAN fixtures now exercise both address widths and both
+sides of the mask-based rule. For IPv4, `127.0.0.1` is admitted by
+`127.0.0.0/255.255.255.0`, rejected outside permitted
+`192.0.2.0/255.255.255.0` (code 47), and rejected inside excluded
+`127.0.0.0/255.0.0.0` (code 48). For IPv6, `::1` is admitted by its exact
+`/128` mask, rejected outside permitted `2001:db8::/64` (code 47), and
+rejected inside an excluded `::1/128` (code 48). All are built as `IP:`
+subjectAltName entries and visited through IP-literal URLs, not DNS names that
+merely look numeric. Python `ssl` and Litebird agree on acceptance or the exact
+refusal; each accepted control reaches HTTP, and each rejected case is refused
+before a request. `make security-https` runs **60** cases with 0 failures (54
+before).
+
+Still open of this shape: name constraints on RFC822 addresses, URIs and the
+subject DN, and a critical `nameConstraints`. Online OCSP/CRL retrieval,
+default-on revocation, pinning, TLS 1.3 resumption and an independent TLS
+implementation also remain open.
 
 ## Files
 
@@ -30,7 +49,7 @@ before). Still open of this shape: name constraints on the other name forms
 
 ## Described in
 
-`docs/phases/89-https-certificate-identity.md`, `docs/findings/95-https-ip-identity.md`, `docs/phases/100-https-certificate-chains-dates-and-ipv6.md`, `docs/findings/106-the-tls-fixtures-never-chained.md`, `docs/findings/153-every-certificate-refusal-said-the-same-thing.md`, `docs/phases/867-https-local-crl-revocation-checking.md`, `docs/findings/867-https-revoked-leaves-need-an-explicit-crl-check.md`, [`docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md`](docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md), [`docs/findings/1096-the-crl-check-was-the-leaf-s-only.md`](docs/findings/1096-the-crl-check-was-the-leaf-s-only.md), [`docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md`](docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md), [`docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md`](docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md)
+`docs/phases/89-https-certificate-identity.md`, `docs/findings/95-https-ip-identity.md`, `docs/phases/100-https-certificate-chains-dates-and-ipv6.md`, `docs/findings/106-the-tls-fixtures-never-chained.md`, `docs/findings/153-every-certificate-refusal-said-the-same-thing.md`, `docs/phases/867-https-local-crl-revocation-checking.md`, `docs/findings/867-https-revoked-leaves-need-an-explicit-crl-check.md`, [`docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md`](docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md), [`docs/findings/1096-the-crl-check-was-the-leaf-s-only.md`](docs/findings/1096-the-crl-check-was-the-leaf-s-only.md), [`docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md`](docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md), [`docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md`](docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md), [`docs/phases/1285-https-name-constraints-cover-ip-addresses.md`](docs/phases/1285-https-name-constraints-cover-ip-addresses.md), [`docs/findings/1285-name-constraint-coverage-had-no-ip-addresses.md`](docs/findings/1285-name-constraint-coverage-had-no-ip-addresses.md)
 
 ## Note
 

@@ -63,7 +63,12 @@ enum class Display : uint8_t {
     /// element had been replaced by them. It is not `None` -- `None` throws the
     /// children away too -- and it is not `Block`, which is what the engine used
     /// to fall back to because the value was never parsed.
-    Contents
+    Contents,
+    /// CSS Display 3: `list-item` -- a block-level principal box that also
+    /// generates a marker box outside it (CSS Lists 3). Layout keeps the value
+    /// distinct from `Block` so the marker is made where layout builds the box,
+    /// and the principal box itself lays out as a block.
+    ListItem
 };
 
 /// CSS `overflow` values (only "does this establish a BFC" matters to layout).
@@ -553,6 +558,19 @@ struct BackgroundImageLayer {
 /// can be. Minus infinity cannot: no parsed percentage is infinite, and
 /// `==` and the hash both answer for it.
 inline constexpr float kNoPercent = -std::numeric_limits<float>::infinity();
+
+/// The `list-style-type` keywords layout draws (CSS Lists 3 §3): the four the
+/// row names plus `none`, which draws no marker at all. Any other keyword
+/// leaves the field `Other` -- a marker whose glyph is the keyword's own text
+/// (the alphabets, the CJK styles) is not part of this change.
+enum class ListStyleType : uint8_t {
+    Disc,
+    Circle,
+    Square,
+    Decimal,
+    None,
+    Other
+};
 
 struct ComputedStyle {
     Display display{Display::Inline};
@@ -1055,7 +1073,8 @@ struct ComputedStyle {
     bool is_block_level() const {
         if (inline_outside && (display == Display::Flex || display == Display::Grid ||
                                display == Display::InlineFlex || display == Display::InlineGrid)) return false;
-        return display == Display::Block || display == Display::Flex ||
+        return display == Display::Block || display == Display::ListItem ||
+               display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
                display == Display::TableRow || display == Display::TableCell ||
                display == Display::TableRowGroup;
@@ -1080,6 +1099,10 @@ struct ComputedStyle {
     /// `display: contents` -- no box of its own, children spliced into the
     /// parent. See `Display::Contents`.
     bool is_contents() const { return display == Display::Contents; }
+    /// `list-item` -- a block-level principal box with a marker box outside it
+    /// (CSS Lists 3). The principal box lays out as a block; `is_block_level`
+    /// says so for every question that is only about the level.
+    bool is_list_item() const { return display == Display::ListItem; }
 
     bool is_positioned() const { return position != Position::Static; }
     bool is_out_of_flow() const { return position == Position::Absolute || position == Position::Fixed; }
@@ -1091,6 +1114,9 @@ struct ComputedStyle {
     // property that every such box silently took from another (font_style,
     // when Phase 78 met Phase 71). hash() is still by hand, and a member
     // missing there costs a longer bucket and nothing else.
+    /// The `list-style-type` the marker box of a `list-item` draws (CSS Lists
+    /// 3 §3). It inherits, and its initial value is `disc`.
+    ListStyleType list_style_type = ListStyleType::Disc;
     bool operator==(const ComputedStyle& other) const = default;
     std::size_t hash() const;
 };

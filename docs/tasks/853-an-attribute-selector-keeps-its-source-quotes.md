@@ -34,12 +34,16 @@ including comments in attribute selectors and literal comment-looking text in
 quoted values ([phase](../phases/1252-css-comments-in-selector-input.md),
 [finding](../findings/1252-comments-in-selector-input-were-not-handled.md)).
 
-**Still open:** namespace resolution, including empty-prefix serialization.
-Attribute-name case is not a known divergence: Phase 1047 measured that the
-engine preserves it, as CSSOM does. The value pass is deliberately not a
-complete selector serializer. The references disagree on unquoted values and
-on the tested `s` flag; investigate these separately before changing the
-chosen Chromium/CSSOM behavior.
+Phase 1264 resolves declared namespace prefixes on attribute selectors,
+compares their namespace URIs during matching, and serializes an explicit
+empty prefix as an unprefixed attribute name ([phase](../phases/1264-attribute-selector-namespace-resolution.md),
+[finding](../findings/1264-attribute-selector-namespaces-were-not-resolved.md)).
+
+**Still open:** the value pass is deliberately not a complete selector
+serializer. The references disagree on unquoted values and on the tested `s`
+flag; investigate these separately before changing the chosen Chromium/CSSOM
+behavior. Attribute-name case is not a known divergence: Phase 1047 measured
+that the engine preserves it, as CSSOM does.
 
 ## Files
 

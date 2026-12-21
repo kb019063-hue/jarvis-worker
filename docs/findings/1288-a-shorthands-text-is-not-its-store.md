@@ -1,6 +1,6 @@
 # Finding 1288 — A shorthand's text is not its store
 
-- **Phase:** [1288 — The rest of `mask`'s longhands](../phases/1288-the-rest-of-masks-longhands.md)
+- **Phase:** [1288 — The rest of `mask`'s longhands](../phases/1288-masks-longhands.md)
 - **Task:** [The rest of `mask`'s longhands](../tasks/1100-the-rest-of-masks-longhands.md)
 - **Suite:** `tests/suites/1288-the-rest-of-masks-longhands.cpp`
 - **Date:** 2026-12-20

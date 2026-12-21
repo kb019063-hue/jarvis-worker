@@ -30,7 +30,7 @@ it wrote; that belongs with the same work. Painting of a mask is separate again
 and is not asked for here.
 
 **Done in Phase 1288**
-(`docs/phases/1288-the-rest-of-masks-longhands.md`, finding 1288): the six are
+(`docs/phases/1288-masks-longhands.md`, finding 1288): the six are
 properties with their own grammars, initial values and computed values, `mask`
 writes them and reads a layer back out of them, and the lists are cut or
 repeated to the number of computed images as the browser's are.

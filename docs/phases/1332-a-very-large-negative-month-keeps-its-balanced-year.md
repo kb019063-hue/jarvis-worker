@@ -76,7 +76,12 @@ the same function on the values each receives.
   command against a binary built from `main` at `1c5fed9` prints the same
   two numbers.
 - `make -j2 suite SUITE=tests/suites/1332-a-very-large-negative-month-keeps-its-balanced-year.cpp`:
-  the suite passes alone (124 readings over 62 cases).
+  the suite passes alone (124 readings over 62 cases), and alone in the
+  sanitizer build by `make asan-suite SUITE=tests/suites/1332-a-very-large-negative-month-keeps-its-balanced-year.cpp`
+  (the first attempt at `-j2` was OOM-killed in this sandbox with two
+  sanitizer compiles side by side; serial, it passes).
+- `make -j1 fuzz`: every part clean (parser, media 2,400 cases, colour, brotli,
+  network 57 curated + 150 mutations, 0 findings).
 - `TZ=UTC python3 tools/conformance/run_test262.py --jobs 2 --binary before=<main binary> --binary after=build/litebird built-ins/Date`:
   **602/610** on both, 0 gained and 0 lost.
 - `make -j2 test`: **1170/1170** engine suites and **114/114** cross-origin

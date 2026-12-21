@@ -173,6 +173,12 @@ enum class JsPrimitiveHint { Default, Number, String };
 /// ToPrimitive: objects are converted through valueOf()/toString(). The hint
 /// picks which is tried first; with Default, dates prefer toString().
 JsValue js_to_primitive(const JsValue& value, JsPrimitiveHint hint = JsPrimitiveHint::Default);
+/// ECMA-262 §6.1.6.3 ToFloat16: the binary16 value nearest to `x`, in binary64, ties
+/// to even. `Math.f16round`'s answer, and what a store of a binary16 element
+/// keeps before it is split into two bytes. Rounding goes from binary64 to
+/// binary16 directly, so a value just off a midpoint cannot be double-rounded.
+double js_to_float16(double x);
+
 /// ToNumber. Unlike JsValue::to_number(), undefined and unparsable strings are NaN.
 double js_to_number(const JsValue& value);
 /// Same ToNumber, selecting the prototype only for errors conversion itself
@@ -536,6 +542,9 @@ struct JsIntrinsics {
     JsObject* number_proto{nullptr};
     JsObject* boolean_proto{nullptr};
     JsObject* symbol_proto{nullptr};
+    /// §32.6.4: `Object(1n)`'s prototype, and what a BigInt wrapper's
+    /// `@@toStringTag` and `valueOf` hang off.
+    JsObject* bigint_proto{nullptr};
     JsObject* iterator_proto{nullptr};
     JsObject* async_iterator_proto{nullptr};
     /// One prototype for each kind of iterator object, between the iterator

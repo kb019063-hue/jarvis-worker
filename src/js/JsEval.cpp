@@ -8,6 +8,7 @@
 //    engine to fall back to, so a script can never run twice.
 
 #include "litebird/js/JsInterpreter.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/IterationCursor.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/DomBindings.hpp"
@@ -4747,26 +4748,119 @@ std::vector<JsValue> JsInterpreter::eval_arguments(const std::vector<std::unique
     return values;
 }
 
-JsValue JsInterpreter::apply_binary(JsTokenType op, const JsValue& left, const JsValue& right) {
+namespace {
+
+// §32's arithmetic over two ToNumeric operands, at least one a BigInt: exact
+// digits when both are one, and the standard's refusal when they mix — never
+// a silent Number conversion. `lp` and `rp` are already primitives (the
+// caller ToPrimitive'd them with the Number hint, as ToNumeric does).
+JsValue apply_bigint_binary(JsTokenType op, const JsValue& lp, const JsValue& rp) {
+    if (lp.is_bigint() && rp.is_bigint()) {
+        const BigIntData& l = *lp.big_int_value();
+        const BigIntData& r = *rp.big_int_value();
+        switch (op) {
+            case JsTokenType::Minus: return bigint_sub(l, r);
+            case JsTokenType::Star: return bigint_mul(l, r);
+            case JsTokenType::Slash: return bigint_divmod(l, r, nullptr);
+            case JsTokenType::Percent: {
+                BigIntData remainder;
+                bigint_divmod(l, r, &remainder);
+                return bigint_make(remainder.negative, std::move(remainder.limbs));
+            }
+            case JsTokenType::Power: return bigint_pow(l, r);
+            case JsTokenType::Amp: return bigint_bit_and(l, r);
+            case JsTokenType::Pipe: return bigint_bit_or(l, r);
+            case JsTokenType::Caret: return bigint_bit_xor(l, r);
+            case JsTokenType::ShiftLeft: return bigint_shift_left(l, r);
+            case JsTokenType::ShiftRight: return bigint_shift_right(l, r);
+            case JsTokenType::ShiftRightUnsigned:
+                js_throw_type_error("BigInts have no unsigned right shift, use >> instead");
+            default: break;
+        }
+    }
+    js_throw_type_error("Cannot mix BigInt and other types, use explicit conversions");
+}
+
+// The Number arithmetic of the operators apply_binary dispatches: `l` and `r`
+// are the ToPrimitive results, which for a primitive operand is the operand
+// itself, so the hot path converts nothing twice.
+JsValue apply_number_binary(JsTokenType op, const JsValue& l, const JsValue& r) {
     switch (op) {
-        case JsTokenType::Plus:
-            return js_add(left, right);
         case JsTokenType::Minus:
-            return JsValue::make_number(js_to_number(left) - js_to_number(right));
+            return JsValue::make_number(js_to_number(l) - js_to_number(r));
         case JsTokenType::Star:
-            return JsValue::make_number(js_to_number(left) * js_to_number(right));
+            return JsValue::make_number(js_to_number(l) * js_to_number(r));
         case JsTokenType::Slash:
-            return JsValue::make_number(js_to_number(left) / js_to_number(right));
+            return JsValue::make_number(js_to_number(l) / js_to_number(r));
         case JsTokenType::Percent:
-            return JsValue::make_number(std::fmod(js_to_number(left), js_to_number(right)));
+            return JsValue::make_number(std::fmod(js_to_number(l), js_to_number(r)));
         case JsTokenType::Power: {
-            double base = js_to_number(left);
-            double exponent = js_to_number(right);
+            double base = js_to_number(l);
+            double exponent = js_to_number(r);
             // C's pow(1, Infinity) is 1; ECMAScript says NaN.
             if (std::isnan(exponent) || (std::fabs(base) == 1.0 && std::isinf(exponent))) {
                 return JsValue::make_number(std::numeric_limits<double>::quiet_NaN());
             }
             return JsValue::make_number(std::pow(base, exponent));
+        }
+        case JsTokenType::Amp:
+            return JsValue::make_number(js_to_int32(js_to_number(l)) & js_to_int32(js_to_number(r)));
+        case JsTokenType::Pipe:
+            return JsValue::make_number(js_to_int32(js_to_number(l)) | js_to_int32(js_to_number(r)));
+        case JsTokenType::Caret:
+            return JsValue::make_number(js_to_int32(js_to_number(l)) ^ js_to_int32(js_to_number(r)));
+        case JsTokenType::ShiftLeft: {
+            uint32_t value = js_to_uint32(js_to_number(l));
+            uint32_t count = js_to_uint32(js_to_number(r)) & 31u;
+            return JsValue::make_number(static_cast<int32_t>(value << count));
+        }
+        case JsTokenType::ShiftRight: {
+            int32_t value = js_to_int32(js_to_number(l));
+            uint32_t count = js_to_uint32(js_to_number(r)) & 31u;
+            // Arithmetic shift, spelled out so it does not depend on the compiler.
+            int32_t shifted = value < 0 ? ~(~value >> count) : value >> count;
+            return JsValue::make_number(shifted);
+        }
+        case JsTokenType::ShiftRightUnsigned: {
+            uint32_t value = js_to_uint32(js_to_number(l));
+            uint32_t count = js_to_uint32(js_to_number(r)) & 31u;
+            return JsValue::make_number(value >> count);
+        }
+        default:
+            return JsValue::make_undefined();
+    }
+}
+
+}  // namespace
+
+JsValue JsInterpreter::apply_binary(JsTokenType op, const JsValue& left, const JsValue& right) {
+    switch (op) {
+        case JsTokenType::Plus:
+            return js_add(left, right);
+        // §13.5.5–13.5.14: ToNumeric the left operand completely — ToPrimitive
+        // then ToNumber — before the right operand is touched at all, so a
+        // Symbol out of the left valueOf stops the run before the right
+        // valueOf can fire (test262's order-of-evaluation). Then the BigInt
+        // rules when either result is a BigInt (two of them run the exact
+        // operators; a mix is the standard's TypeError), or the Number
+        // arithmetic below. valueOf runs exactly once either way.
+        case JsTokenType::Minus:
+        case JsTokenType::Star:
+        case JsTokenType::Slash:
+        case JsTokenType::Percent:
+        case JsTokenType::Power:
+        case JsTokenType::Amp:
+        case JsTokenType::Pipe:
+        case JsTokenType::Caret:
+        case JsTokenType::ShiftLeft:
+        case JsTokenType::ShiftRight:
+        case JsTokenType::ShiftRightUnsigned: {
+            JsValue lp = js_to_primitive(left, JsPrimitiveHint::Number);
+            JsValue ln = lp.is_bigint() ? lp : JsValue::make_number(js_to_number(lp));
+            JsValue rp = js_to_primitive(right, JsPrimitiveHint::Number);
+            JsValue rn = rp.is_bigint() ? rp : JsValue::make_number(js_to_number(rp));
+            if (ln.is_bigint() || rn.is_bigint()) return apply_bigint_binary(op, ln, rn);
+            return apply_number_binary(op, ln, rn);
         }
         case JsTokenType::EqualEqual:
             return JsValue::make_boolean(js_loose_equals(left, right));
@@ -4784,29 +4878,6 @@ JsValue JsInterpreter::apply_binary(JsTokenType op, const JsValue& left, const J
             return JsValue::make_boolean(js_less_than(right, left) == 0);
         case JsTokenType::GreaterEqual:
             return JsValue::make_boolean(js_less_than(left, right) == 0);
-        case JsTokenType::Amp:
-            return JsValue::make_number(js_to_int32(js_to_number(left)) & js_to_int32(js_to_number(right)));
-        case JsTokenType::Pipe:
-            return JsValue::make_number(js_to_int32(js_to_number(left)) | js_to_int32(js_to_number(right)));
-        case JsTokenType::Caret:
-            return JsValue::make_number(js_to_int32(js_to_number(left)) ^ js_to_int32(js_to_number(right)));
-        case JsTokenType::ShiftLeft: {
-            uint32_t value = js_to_uint32(js_to_number(left));
-            uint32_t count = js_to_uint32(js_to_number(right)) & 31u;
-            return JsValue::make_number(static_cast<int32_t>(value << count));
-        }
-        case JsTokenType::ShiftRight: {
-            int32_t value = js_to_int32(js_to_number(left));
-            uint32_t count = js_to_uint32(js_to_number(right)) & 31u;
-            // Arithmetic shift, spelled out so it does not depend on the compiler.
-            int32_t shifted = value < 0 ? ~(~value >> count) : value >> count;
-            return JsValue::make_number(shifted);
-        }
-        case JsTokenType::ShiftRightUnsigned: {
-            uint32_t value = js_to_uint32(js_to_number(left));
-            uint32_t count = js_to_uint32(js_to_number(right)) & 31u;
-            return JsValue::make_number(value >> count);
-        }
         case JsTokenType::In: {
             if (!right.is_object_like()) {
                 js_throw_type_error("Cannot use 'in' operator to search for a key in " + js_describe_thrown(right));
@@ -5145,12 +5216,21 @@ JsValue JsInterpreter::eval_unary(const UnaryExpr* expr, const EnvPtr& env) {
             return JsValue::make_undefined();
         case JsTokenType::Bang:
             return JsValue::make_boolean(!evaluate(operand, env).is_truthy());
-        case JsTokenType::Minus:
-            return JsValue::make_number(-js_to_number(evaluate(operand, env)));
+        case JsTokenType::Minus: {
+            // ToNumeric: a BigInt negates over the digits; anything else
+            // converts to a Number, where a BigInt refuses (js_to_number).
+            JsValue value = js_to_primitive(evaluate(operand, env), JsPrimitiveHint::Number);
+            if (value.is_bigint()) return bigint_negate(*value.big_int_value());
+            return JsValue::make_number(-js_to_number(value));
+        }
         case JsTokenType::Plus:
+            // ToNumber, and a BigInt refuses it — `+1n` is a TypeError.
             return JsValue::make_number(js_to_number(evaluate(operand, env)));
-        case JsTokenType::Tilde:
-            return JsValue::make_number(~js_to_int32(js_to_number(evaluate(operand, env))));
+        case JsTokenType::Tilde: {
+            JsValue value = js_to_primitive(evaluate(operand, env), JsPrimitiveHint::Number);
+            if (value.is_bigint()) return bigint_bit_not(*value.big_int_value());
+            return JsValue::make_number(~js_to_int32(js_to_number(value)));
+        }
         default:
             return evaluate(operand, env);
     }
@@ -5906,6 +5986,17 @@ JsValue JsInterpreter::eval_update(const UpdateExpr* update, const EnvPtr& env) 
                         binding->value = JsValue::make_number(after);
                         return JsValue::make_number(update->prefix ? after : before);
                     }
+                    case JsType::BigInt: {
+                        // `x++` over the digits: the step is an exact ±1n and
+                        // the answer before the write is the old value.
+                        JsValue before = binding->value;
+                        JsValue one = bigint_make(false, {1});
+                        JsValue after = delta > 0
+                                            ? bigint_add(*before.big_int_value(), *one.big_int_value())
+                                            : bigint_sub(*before.big_int_value(), *one.big_int_value());
+                        binding->value = after;
+                        return update->prefix ? after : before;
+                    }
                     case JsType::Object:
                     case JsType::Function:
                     case JsType::NativeFunction:
@@ -5928,6 +6019,15 @@ JsValue JsInterpreter::eval_update(const UpdateExpr* update, const EnvPtr& env) 
                         property->second = JsValue::make_number(after);
                         return JsValue::make_number(update->prefix ? after : before);
                     }
+                    case JsType::BigInt: {
+                        JsValue before = property->second;
+                        JsValue one = bigint_make(false, {1});
+                        JsValue after = delta > 0
+                                            ? bigint_add(*before.big_int_value(), *one.big_int_value())
+                                            : bigint_sub(*before.big_int_value(), *one.big_int_value());
+                        property->second = after;
+                        return update->prefix ? after : before;
+                    }
                     case JsType::Object:
                     case JsType::Function:
                     case JsType::NativeFunction:
@@ -5939,7 +6039,18 @@ JsValue JsInterpreter::eval_update(const UpdateExpr* update, const EnvPtr& env) 
     }
     // The target is resolved once, so `a[i++]++` evaluates `i++` once.
     Reference ref = resolve_reference(update->target.get(), env);
-    double before = js_to_number(read_reference(ref, env));
+    JsValue old_value = read_reference(ref, env);
+    if (old_value.is_object_like()) old_value = js_to_primitive(old_value, JsPrimitiveHint::Number);
+    if (old_value.is_bigint()) {
+        // ToNumeric: an exact ±1n step for a BigInt — `x++` never rounds it
+        // through a double (9007199254740992n++ must stay exact).
+        JsValue one = bigint_make(false, {1});
+        JsValue after = delta > 0 ? bigint_add(*old_value.big_int_value(), *one.big_int_value())
+                                  : bigint_sub(*old_value.big_int_value(), *one.big_int_value());
+        write_reference(ref, after, env);
+        return update->prefix ? after : old_value;
+    }
+    double before = js_to_number(old_value);
     double after = before + delta;
     write_reference(ref, JsValue::make_number(after), env);
     return JsValue::make_number(update->prefix ? after : before);

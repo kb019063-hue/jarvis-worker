@@ -518,14 +518,11 @@ python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take
   engine's real-time limit of 10 seconds, which says so on standard error:
   look for that line before you call it chance.
 - **Whoever changes CI or writes a suite**: a suite must not need a suite
-  before it. A suite that measures time gives itself room in the sanitizer
-  build (`#if defined(__SANITIZE_ADDRESS__)`), and a check that measures
-  time is given the machine to itself once before it fails. A new check of
-  the sanitizer build goes into the part of `make asan-core` it belongs
-  with, and `tools/ci/check_ci_parts.py` fails a part that no job runs. What
-  a run takes depends on the machine by a factor of two: read
-  `python3 tools/ci/run_report.py N --times` for several runs before you
-  change anything.
+  before it; one that measures time gives itself room in the sanitizer
+  build (`#if defined(__SANITIZE_ADDRESS__)`) and the machine to itself
+  once before it fails; a new check goes into the part of `make asan-core`
+  it belongs with, which `tools/ci/check_ci_parts.py` fails when no job
+  runs it. A run's time varies twofold: read `run_report.py N --times`.
 
 - **A test with a date written into it fails for everybody on the day the
   clock passes it**: give the tool its "now" from the test.
@@ -585,9 +582,9 @@ python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take
   `origin` has everything and the pull request lists it. That is the
   sandbox, not lost work: `git rev-parse HEAD` against
   `git ls-remote origin refs/heads/BRANCH` says so before you redo
-  anything. Nothing reads your tree before it merges — `check_pr.py merge
-  N` asks GitHub, which knows only the pushed commit — so a tree that
-  does not hold what CI tested signs nothing.
+  anything. Nothing reads your tree before it merges (`check_pr.py merge
+  N` asks GitHub), so a tree that does not hold what CI tested signs
+  nothing.
 - **The clone is shallow: `git fetch --unshallow origin` before a merge, a
   `git merge-base` or a `git log`.** "refusing to merge unrelated
   histories", or a commit of `main` that "is not an ancestor", is that and
@@ -683,8 +680,6 @@ was when the last watch ended.
 | | | | |
 | **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
 | | | | |
-| ~~**`word-wrap` alias**~~ **Done in Phase 1296** ([phase](docs/phases/1296-word-wrap.md), [finding](docs/findings/1296-word-wrap.md)) ([task](docs/tasks/1278-word-wrap-and-overflow-wrap-have-separate-slots.md)) | | | |
-| | | | |
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
@@ -771,7 +766,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`**~~ **Done in Phase 1187** ([phase](docs/phases/1187-the-rows-that-were-already-done.md), [finding](docs/findings/1187-the-board-offered-finished-work.md)) ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) — done in [Phase 1131](docs/phases/1131-reflect-ownkeys-lists-the-symbol-keys-of-a-native-function.md): the list asked the property cell for the symbols, and a native function keeps its properties loose until a cell is made, so the five constructors listed no symbol key at all | | | |
 | | | | |
-| **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
+| ~~**What the DOM corpus cannot ask**~~ **Done in Phase 1270** ([phase](docs/phases/1270-a-min-max-clamp-percentage-compares-against-the-containing-block.md), [finding](docs/findings/1270-the-comparison-was-made-against-the-viewport.md)) ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
@@ -805,7 +800,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear**~~ **Done in Phase 1260** ([phase](docs/phases/1260-canvas-subpixel-coverage-and-aa.md), [finding](docs/findings/1260-canvas-edge-coverage-and-shader-blending.md)) ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
 | | | | |
-| **The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset** ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
+| ~~**The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset**~~ **Done in Phase 1288** ([phase](docs/phases/1288-masks-longhands.md)) ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
 | | | | |
 | **The canvas interfaces keep their members on the object** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |
@@ -820,8 +815,6 @@ was when the last watch ended.
 | **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
 | | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
-| | | | |
-| ~~**The used size of an image is read back for an inline picture, and an auto margin of an image reads back as its length; still open: the auto margins of a flex-item or absolutely positioned picture (a flex item with auto margins is also laid out at `x=0` where the browser centres it), and the auto margins of a block `div`**~~ #1291 ([task](docs/tasks/the-used-size-of-an-image-is-read-back-for-an-inline.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
@@ -970,5 +963,5 @@ was when the last watch ended.
 | **The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
 | | | | |
-| **A cross-realm `RegExp` constructor is accepted by the legacy getters, where B.2.5.2 asks for this realm's `%RegExp%`: the six `this-cross-realm-constructor.js` tests fail with "Expected a TypeError to be thrown but no exception was thrown at all"** ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
+| ~~**A cross-realm `RegExp` constructor is accepted by the legacy getters**~~ **Closed in Phase 1290: Chromium 158 answers as the engine does** ([phase](docs/phases/1290-the-browser-does-not-brand-the-legacy-accessors.md)) ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
 | | | | |

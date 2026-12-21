@@ -1117,6 +1117,47 @@ JsValue construct_data_view(Args args) {
     return JsValue::make_object(cell);
 }
 
+// Binary16, ES2025's half-width data-view pair (§25.3.4.6 `getFloat16`,
+// §25.3.4.29 `setFloat16`). The value a store keeps is ToFloat16 of the
+// number, which is what `Math.f16round` answers (`js_to_float16`), and the two
+// bytes it writes are that value's IEEE 754 binary16 encoding. Rounding is not
+// done here: a binary16 value is exact in binary64, so the split below only
+// rearranges bits.
+std::uint16_t binary16_bits(double x) {
+    const double value = js_to_float16(x);
+    if (std::isnan(value)) return 0x7e00;  // one quiet NaN; no payload is fixed
+    const std::uint16_t sign = std::signbit(value) ? 0x8000 : 0;
+    if (value == 0.0) return sign;
+    if (std::isinf(value)) return static_cast<std::uint16_t>(sign | 0x7c00);
+    const double magnitude = std::fabs(value);
+    int exponent = 0;
+    const double fraction = std::frexp(magnitude, &exponent);
+    if (exponent >= -13) {  // 2^-14 and up: a normal number, 1.xxx * 2^(exponent-1)
+        const int field = exponent - 1 + 15;
+        const int significand = static_cast<int>(std::ldexp(fraction * 2.0 - 1.0, 10));
+        return static_cast<std::uint16_t>(sign | (field << 10) | (significand & 0x3ff));
+    }
+    // Below 2^-14 there is no exponent field: the value is significand * 2^-24.
+    const int significand = static_cast<int>(std::ldexp(magnitude, 24));
+    return static_cast<std::uint16_t>(sign | (significand & 0x3ff));
+}
+
+double binary16_value(std::uint16_t bits) {
+    const bool negative = (bits & 0x8000) != 0;
+    const int field = (bits >> 10) & 0x1f;
+    const int significand = bits & 0x3ff;
+    double value;
+    if (field == 0) {
+        value = std::ldexp(static_cast<double>(significand), -24);
+    } else if (field == 31) {
+        value = significand ? std::numeric_limits<double>::quiet_NaN()
+                            : std::numeric_limits<double>::infinity();
+    } else {
+        value = std::ldexp(static_cast<double>(significand | 0x400), field - 15 - 10);
+    }
+    return negative ? -value : value;
+}
+
 void install_data_view(JsIntrinsics& intrinsics, JsEnvironment& global) {
     JsObject* proto = Heap::default_heap().allocate_object();
     proto->prototype = intrinsics.object_proto;
@@ -1191,6 +1232,32 @@ void install_data_view(JsIntrinsics& intrinsics, JsEnvironment& global) {
     define_set("setUint32", ElementType::Uint32);
     define_set("setFloat32", ElementType::Float32);
     define_set("setFloat64", ElementType::Float64);
+
+    // Two bytes wide, so the byte-order argument is read here as it is for
+    // every other pair, and the sixteen-element table above is not one they
+    // belong in: a binary16 is stored through `getUint16`/`setUint16`'s own
+    // read and write. The order of the steps is the standard's: a setter
+    // converts the value before it checks the bounds, so `valueOf` runs (and
+    // can detach) first, and the getter checks the bounds after ToIndex.
+    js_define_method(proto, "getFloat16", 1, [](Args args) {
+        auto data = require_dataview_slot(JsValue::current_this(), "getFloat16");
+        const std::size_t offset = to_index(js_arg(args, 0), "getFloat16");
+        const bool little = little_endian_of(args, 1);
+        check_dataview_range(*data, offset, 2, "getFloat16");
+        const double bits = dataview_load(dataview_bytes(*data) + offset, ElementType::Uint16, little);
+        return JsValue::make_number(binary16_value(static_cast<std::uint16_t>(bits)));
+    });
+    js_define_method(proto, "setFloat16", 2, [](Args args) {
+        auto data = require_dataview_slot(JsValue::current_this(), "setFloat16");
+        if (data->buffer->immutable) js_throw_type_error("setFloat16: the buffer is immutable");
+        const std::size_t offset = to_index(js_arg(args, 0), "setFloat16");
+        const double value = js_to_number(js_arg(args, 1));
+        const bool little = little_endian_of(args, 2);
+        check_dataview_range(*data, offset, 2, "setFloat16");
+        dataview_store(dataview_bytes(*data) + offset, ElementType::Uint16,
+                       static_cast<double>(binary16_bits(value)), little);
+        return JsValue::make_undefined();
+    });
 
     global.define("DataView", constructor);
 }

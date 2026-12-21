@@ -50,10 +50,12 @@ enum class JsType {
     Object,
     Function,
     NativeFunction,
-    Symbol
+    Symbol,
+    BigInt
 };
 
 class JsEnvironment;
+struct BigIntData;
 class AstNode;
 class JsObject;
 class PropertyMap;
@@ -249,7 +251,8 @@ public:
                                      std::shared_ptr<CanvasPattern>,
                                      std::shared_ptr<Path2D>,
                                      std::shared_ptr<struct PromiseData>,
-                                     std::shared_ptr<struct GeneratorData>>;
+                                     std::shared_ptr<struct GeneratorData>,
+                                     std::shared_ptr<const BigIntData>>;
         Payload payload;
         /// JsValues the entry point `native_fn` refers to, kept out of the
         /// callable itself. A std::function's captures are invisible to the
@@ -393,6 +396,9 @@ public:
     /// A symbol. `key` is the unique property key it stands for; `description`
     /// is what `Symbol(...)` was called with.
     static JsValue make_symbol(std::string key, std::string description);
+    /// A BigInt (§32): the digits shared, never mutated — a copy of the value
+    /// holds the same cell.
+    static JsValue make_bigint(std::shared_ptr<const BigIntData> data);
 
     bool is_truthy() const;
     bool is_array() const;
@@ -401,6 +407,9 @@ public:
     bool is_function() const { return type == JsType::Function || type == JsType::NativeFunction; }
     bool is_callable() const { return is_function(); }
     bool is_symbol() const { return type == JsType::Symbol; }
+    bool is_bigint() const { return type == JsType::BigInt; }
+    /// The digits of a BigInt; null for any other type.
+    const BigIntData* big_int_value() const;
     bool is_nullish() const { return type == JsType::Undefined || type == JsType::Null; }
     /// Objects, arrays and functions: anything with identity.
     bool is_object_like() const {

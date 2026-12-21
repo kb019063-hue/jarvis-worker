@@ -23,6 +23,18 @@ commonest idiom of a style sheet does nothing:
 In Chromium 158 the first block is 40px high and "next" begins under the
 float. Here it is 0 high and "next" is painted at the top, over the float.
 
+The claim of
+[Phase 1305](../phases/1305-a-generated-box-is-laid-out-as-what-its-rule-says.md)
+measured this page on the `main` of 21 December and the whole table answered
+Chromium 158.0.8127.0: Phases 990, 1129 and 1263 had carried every line of
+it, the row's seven lines and the floated one included, and the floated
+generated box is painted now, on the line of the text it floats beside. The
+two probes of the phase (this page, and the suite's page, where the lines
+are 19px ones) answer the browser on all eleven and all twelve cases, and
+the suite
+(`tests/suites/1305-a-generated-box-is-laid-out-as-what-its-rule-says.cpp`)
+pins the twelve.
+
 The page: each block below in a body of 800px, `font: 10px/12px monospace`,
 one after the other; the box of the element (left, top, width, height) by
 `getBoundingClientRect()`. Its height is what tells.
@@ -44,9 +56,13 @@ position: absolute; right: 0; top: 0 }` is painted at the right edge). A
 floated one is not painted at all: with `::before { content: "fl"; float:
 right }`, `--dump-paint` draws no `fl`.
 
-**Still open:** the first seven lines of the table, and the floated one.
-The last two lines are other matters, listed for whoever looks (the line of
-an inline-block is 2px taller here, a flex container 1px). The computed
-style of a generated box is another row
+**Still open:** the floated generated box's own rectangle — `10.6719x20`
+here, `10.0781x19` in the browser, on the page of Phase 1305, where a real
+floated element of the same text answers the browser to the fourth decimal
+on that page and on the row's own `10px/12px` one
+([finding](../findings/1305-a-floated-generated-box-is-bigger-than-its-text-should-make-it.md)).
+It costs the row nothing the table asks: the float still stands at the
+right edge of its line and the text beside it is where the browser puts
+it. The computed style of a generated box is another row
 (`docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md`,
 #930).

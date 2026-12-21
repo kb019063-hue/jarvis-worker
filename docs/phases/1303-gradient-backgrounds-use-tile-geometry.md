@@ -43,6 +43,10 @@ $ make reftests-write
   ledger.txt rewritten: 129 pair(s) this engine paints apart
 ```
 
+The allowed sanitizer-suite attempt timed out after 20 minutes while the
+compiler was killed building `src/js/DomStyleBindings.cpp`; it produced no
+sanitizer test result and was not retried.
+
 ## Still open
 
 The reftest pairs `background-repeat-space-1b`, `background-repeat-space-2` and

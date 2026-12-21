@@ -67,7 +67,9 @@ TEST(font_initial_and_revert_restore_the_correct_layout_font) {
     assert(span.font_weight == parent.font_weight && span.font_style == parent.font_style);
     assert(span.line_height == parent.line_height && span.font_kerning == parent.font_kerning);
     const auto& heading = style("heading");
-    assert(heading.font_size == 28 && heading.font_weight == 700);
+    // The UA heading font is the standard's `2em` (Phase 1299): 2em of this
+    // h1's inherited 18px is 36, where the sheet used to answer a fixed 28.
+    assert(heading.font_size == 36 && heading.font_weight == 700);
     assert(heading.font_family == parent.font_family && heading.font_style == parent.font_style);
     const auto& after = style("after");
     assert(after.font_size == 22 && after.font_weight == 700 && after.line_height_number == 2);

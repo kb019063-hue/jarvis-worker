@@ -1,4 +1,5 @@
 #include "litebird/layout/LayoutBox.hpp"
+#include "litebird/css/Calc.hpp"
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/common/TerminalText.hpp"
@@ -947,6 +948,68 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     // is `percentage_floor_holds` in `layout_image`.
     const bool width_share_indefinite =
         parent.lock() && parent.lock()->box_type == BoxType::TableCellNode;
+
+    // A `min()`, `max()` or `clamp()` comparing a percentage against a length
+    // was kept whole by the cascade (`CalcParts::deferred`), because the
+    // comparison is of magnitudes and a percentage is not one until it has the
+    // containing block to be a share of. It is answered here, where the block
+    // is named: the expression is evaluated with the basis and its answer is
+    // written into the field the way `apply` would have written it, with the
+    // percentage left `kNoPercent` so the `apply` calls below leave it alone.
+    // An indefinite basis leaves a dimension `auto`, exactly as a bare
+    // percentage does (CSS Values 4 §10.1: a min() is indefinite as a whole
+    // when its percentage is), and an inset the zero its share has always been
+    // worth against no height. A `min-height` is the exception: its
+    // percentage against no height is `auto`, which is worth 0, so the
+    // comparison is still made and `max(50%, 100px)` is 100 and not `auto`
+    // (Chromium 158; CSS 2.1 §10.7).
+    if (style->calc_parts.deferred) {
+        using Slot = ComputedStyle::CalcParts::Deferred::Slot;
+        const auto& expr = style->calc_parts.deferred->expr;
+        const auto fill = [&](const std::string& text, float& pixels, float basis, bool non_negative,
+                              bool indefinite_zero = false) {
+            if (text.empty()) return;
+            if (basis < 0.0f) {
+                if (!indefinite_zero) { pixels = -1.0f; return; }
+                basis = 0.0f;
+            }
+            litebird::CalcNode node;
+            if (!litebird::calc_parse(text, node)) return;
+            litebird::CalcContext ctx;
+            ctx.percent_basis = basis;
+            litebird::CalcTriple triple;
+            if (!litebird::calc_eval(node, ctx, triple) || !triple.dimension) return;
+            float answer = static_cast<float>(basis * triple.percent / 100.0 + triple.px);
+            if (non_negative && answer < 0.0f) answer = 0.0f;
+            pixels = answer;
+        };
+        const float inset_height_basis = std::max(0.0f, height_basis);
+        // A `min()`/`max()`/`clamp()` width is answered here even in a table
+        // cell, where a plain percentage width is left `auto` for the cell's
+        // own content to settle (`width_share_indefinite`): the comparison is
+        // of magnitudes and the column width the cell was laid out in is a
+        // definite basis, so `min(50%, 400px)` in a 400px column is 200 in
+        // Chromium 158 and not the intrinsic width.
+        fill(expr[Slot::kWidth], updated.width, width_basis, true);
+        fill(expr[Slot::kMinWidth], updated.min_width, width_basis, true);
+        fill(expr[Slot::kMaxWidth], updated.max_width, width_basis, true);
+        fill(expr[Slot::kHeight], updated.height, height_basis, true);
+        fill(expr[Slot::kMinHeight], updated.min_height, height_basis, true, true);
+        fill(expr[Slot::kMaxHeight], updated.max_height, height_basis, true);
+        fill(expr[Slot::kMarginTop], updated.margin.top, width_basis, false);
+        fill(expr[Slot::kMarginRight], updated.margin.right, width_basis, false);
+        fill(expr[Slot::kMarginBottom], updated.margin.bottom, width_basis, false);
+        fill(expr[Slot::kMarginLeft], updated.margin.left, width_basis, false);
+        fill(expr[Slot::kPaddingTop], updated.padding.top, width_basis, true);
+        fill(expr[Slot::kPaddingRight], updated.padding.right, width_basis, true);
+        fill(expr[Slot::kPaddingBottom], updated.padding.bottom, width_basis, true);
+        fill(expr[Slot::kPaddingLeft], updated.padding.left, width_basis, true);
+        fill(expr[Slot::kInsetTop], updated.calc_parts.inset.top, inset_height_basis, false);
+        fill(expr[Slot::kInsetBottom], updated.calc_parts.inset.bottom, inset_height_basis, false);
+        fill(expr[Slot::kInsetRight], updated.calc_parts.inset.right, width_basis, false);
+        fill(expr[Slot::kInsetLeft], updated.calc_parts.inset.left, width_basis, false);
+    }
+
     if (!width_share_indefinite) {
         apply(updated.width, updated.width_percent, updated.calc_parts.width, width_basis, true);
     }
@@ -4525,6 +4588,24 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     if (s.text_indent_percent != kNoPercent) {
         text_indent = dimensions.content.width * s.text_indent_percent / 100.0f +
                       s.text_indent_calc;
+    } else if (s.calc_parts.deferred &&
+               !s.calc_parts.deferred->expr[ComputedStyle::CalcParts::Deferred::kTextIndent]
+                    .empty()) {
+        // `text-indent: min(50%, 400px)`: the comparison is of magnitudes, so
+        // the cascade kept the expression whole and this block's own content
+        // width is the basis it was waiting for (CSS Values 4 §10.1).
+        const std::string& text =
+            s.calc_parts.deferred->expr[ComputedStyle::CalcParts::Deferred::kTextIndent];
+        litebird::CalcNode node;
+        litebird::CalcTriple triple;
+        if (litebird::calc_parse(text, node)) {
+            litebird::CalcContext ctx;
+            ctx.percent_basis = dimensions.content.width;
+            if (litebird::calc_eval(node, ctx, triple) && triple.dimension) {
+                text_indent = static_cast<float>(dimensions.content.width * triple.percent / 100.0 +
+                                                 triple.px);
+            }
+        }
     }
     // CSS 2.1 §16.1: the indentation is the element's first line box, so an
     // anonymous block carries the inherited indent only when it is its

@@ -5,6 +5,7 @@
 // iterator stays valid while entries are added or deleted under it.
 
 #include "litebird/js/JsBuiltins.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
 #include <algorithm>
 #include <cmath>
@@ -57,6 +58,13 @@ struct CollectionData {
                 return "n" + js_number_to_string(key.number_val);
             case JsType::String: return "s" + key.string_val.str();
             case JsType::Symbol: return "y" + key.string_val.str();
+            case JsType::BigInt: {
+                // By mathematical value, like every other equality: `m.set(1n)`
+                // and `m.get(10n ** 3n)` are one entry only when the digits
+                // say so. The decimal form is that value's own spelling.
+                const BigIntData* digits = key.big_int_value();
+                return digits ? "g" + bigint_to_string(*digits) : "g?";
+            }
             default: {
                 char buffer[32];
                 std::snprintf(buffer, sizeof(buffer), "o%p", key.identity());

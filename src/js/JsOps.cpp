@@ -1,4 +1,5 @@
 #include "litebird/js/DomBindings.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/TypedArray.hpp"
@@ -90,6 +91,7 @@ std::string primitive_text(const JsValue& value) {
         case JsType::Boolean: return value.bool_val ? "true" : "false";
         case JsType::Number: return js_number_to_string(value.number_val);
         case JsType::String: return value.string_val.str();
+        case JsType::BigInt: return bigint_to_string(*value.big_int_value());
         default: return "";
     }
 }
@@ -546,6 +548,7 @@ const JsValue* js_wrapped_primitive(const JsValue& value) {
         case ObjectClass::Number:
         case ObjectClass::Boolean:
         case ObjectClass::Symbol:
+        case ObjectClass::BigInt:
             return static_cast<const JsValue*>(value.object_val->internal.get());
         default:
             return nullptr;
@@ -576,6 +579,10 @@ JsValue js_to_object(const JsValue& value) {
         case JsType::Boolean:
             cell->prototype = realm.boolean_proto;
             cell->klass = ObjectClass::Boolean;
+            break;
+        case JsType::BigInt:
+            cell->prototype = realm.bigint_proto;
+            cell->klass = ObjectClass::BigInt;
             break;
         default:
             cell->prototype = realm.symbol_proto;
@@ -630,6 +637,10 @@ double js_to_number(const JsValue& value, JsObject* error_prototype) {
         case JsType::Number: return value.number_val;
         case JsType::String: return js_string_to_number(value.string_val.view());
         case JsType::Symbol: js_throw_type_error("Cannot convert a Symbol value to a number", error_prototype);
+        case JsType::BigInt:
+            // Number(bigint) is not this function's caller — it narrows the
+            // exact digits itself; arithmetic and the unary `+` refuse.
+            js_throw_type_error("Cannot convert a BigInt value to a number", error_prototype);
         default: return js_to_number(to_primitive(value, JsPrimitiveHint::Number, error_prototype), error_prototype);
     }
 }
@@ -659,6 +670,7 @@ std::string js_to_string(const JsValue& value) {
         case JsType::Boolean: return value.bool_val ? "true" : "false";
         case JsType::Number: return js_number_to_string(value.number_val);
         case JsType::String: return value.string_val.str();
+        case JsType::BigInt: return bigint_to_string(*value.big_int_value());
         case JsType::Symbol: js_throw_type_error("Cannot convert a Symbol value to a string");
         default: return js_to_string(js_to_primitive(value, JsPrimitiveHint::String));
     }
@@ -711,6 +723,7 @@ const char* js_typeof(const JsValue& value) {
         case JsType::Number: return "number";
         case JsType::String: return "string";
         case JsType::Symbol: return "symbol";
+        case JsType::BigInt: return "bigint";
         case JsType::Function:
         case JsType::NativeFunction: return "function";
         case JsType::Object: return "object";
@@ -728,6 +741,7 @@ JsValue js_typeof_value(const JsValue& value) {
         JsValue number_{JsValue::make_string("number")};
         JsValue string_{JsValue::make_string("string")};
         JsValue symbol_{JsValue::make_string("symbol")};
+        JsValue bigint_{JsValue::make_string("bigint")};
         JsValue function_{JsValue::make_string("function")};
     };
     // Never destroyed: a value can ask for its type during static destruction.
@@ -738,6 +752,7 @@ JsValue js_typeof_value(const JsValue& value) {
         case JsType::Number: return answers->number_;
         case JsType::String: return answers->string_;
         case JsType::Symbol: return answers->symbol_;
+        case JsType::BigInt: return answers->bigint_;
         case JsType::Function:
         case JsType::NativeFunction: return answers->function_;
         case JsType::Null:
@@ -757,6 +772,26 @@ bool js_loose_equals(const JsValue& a, const JsValue& b) {
 
     if (a.type == JsType::Number && b.type == JsType::String) return a.number_val == js_string_to_number(b.string_val.view());
     if (a.type == JsType::String && b.type == JsType::Number) return js_string_to_number(a.string_val.view()) == b.number_val;
+    // A BigInt beside a String goes through StringToBigInt: a string that is
+    // not a StrIntegerLiteral is equal to no BigInt (`'1e0' == 1n` is false).
+    if (a.type == JsType::BigInt && b.type == JsType::String) {
+        BigIntData parsed;
+        return bigint_try_parse(b.string_val.view(), &parsed) && bigint_equal(*a.big_int_value(), parsed);
+    }
+    if (a.type == JsType::String && b.type == JsType::BigInt) {
+        BigIntData parsed;
+        return bigint_try_parse(a.string_val.view(), &parsed) && bigint_equal(*b.big_int_value(), parsed);
+    }
+    // Beside a Number the mathematics decide, never a rounded double:
+    // 9007199254740993n == 9007199254740992 is false.
+    if (a.type == JsType::BigInt && b.type == JsType::Number) {
+        if (std::isnan(b.number_val)) return false;
+        return bigint_compare_double(*a.big_int_value(), b.number_val) == 0;
+    }
+    if (a.type == JsType::Number && b.type == JsType::BigInt) {
+        if (std::isnan(a.number_val)) return false;
+        return bigint_compare_double(*b.big_int_value(), a.number_val) == 0;
+    }
     if (a.type == JsType::Boolean) return js_loose_equals(JsValue::make_number(a.bool_val ? 1 : 0), b);
     if (b.type == JsType::Boolean) return js_loose_equals(a, JsValue::make_number(b.bool_val ? 1 : 0));
 
@@ -795,6 +830,39 @@ int js_less_than(const JsValue& a, const JsValue& b) {
         // By UTF-16 code unit, which is not the order of the UTF-8 bytes.
         return JsString::compare(pa.string_val.view(), pb.string_val.view()) < 0 ? 1 : 0;
     }
+    // Abstract Relational's BigInt clauses: beside a String the other side
+    // parses through StringToBigInt — and a string that will not parse makes
+    // the relation indeterminate (NaN-like), never a rounded number compare.
+    if (pa.type == JsType::BigInt || pb.type == JsType::BigInt) {
+        if (pa.type == JsType::String || pb.type == JsType::String) {
+            const JsValue& s = pa.type == JsType::String ? pa : pb;
+            const JsValue& big = pa.type == JsType::String ? pb : pa;
+            BigIntData parsed;
+            if (!bigint_try_parse(s.string_val.view(), &parsed)) return -1;
+            int cmp = big.type == JsType::BigInt
+                          ? bigint_compare(parsed, *big.big_int_value())
+                          : -1;
+            // s is a String, so `big` must be the BigInt: px < py asks the
+            // parsed string against it, with px first.
+            if (pa.type == JsType::String) return cmp < 0 ? 1 : 0;
+            return cmp > 0 ? 1 : 0;
+        }
+        if (pa.type == JsType::BigInt && pb.type == JsType::BigInt) {
+            return bigint_compare(*pa.big_int_value(), *pb.big_int_value()) < 0 ? 1 : 0;
+        }
+        // BigInt beside Number, Boolean, null or undefined: the other side
+        // converts to a number (these primitives never throw), and the
+        // comparison stays exact — 9007199254740993n > 9007199254740992.
+        if (pa.type == JsType::BigInt) {
+            double other = js_to_number(pb);
+            if (std::isnan(other)) return -1;
+            return bigint_compare_double(*pa.big_int_value(), other) < 0 ? 1 : 0;
+        }
+        double other = js_to_number(pa);
+        if (std::isnan(other)) return -1;
+        // pa is the number: pa < pb exactly when the BigInt is greater.
+        return bigint_compare_double(*pb.big_int_value(), other) > 0 ? 1 : 0;
+    }
     double na = js_to_number(pa);
     double nb = js_to_number(pb);
     if (std::isnan(na) || std::isnan(nb)) return -1;
@@ -829,6 +897,15 @@ JsValue js_add(const JsValue& a, const JsValue& b) {
     }
     if (pb.type == JsType::String) {
         return JsValue::make_string(JsString::concat(std::string_view(js_to_string(pa)), pb.string_val));
+    }
+    // Strings first (as `'a' + 1n` shows), then BigInt: two of them add over
+    // the mathematics, and one beside anything else is the standard's refusal
+    // — never a silent Number conversion.
+    bool a_big = pa.type == JsType::BigInt;
+    bool b_big = pb.type == JsType::BigInt;
+    if (a_big || b_big) {
+        if (a_big && b_big) return bigint_add(*pa.big_int_value(), *pb.big_int_value());
+        js_throw_type_error("Cannot mix BigInt and other types, use explicit conversions");
     }
     return JsValue::make_number(js_to_number(pa) + js_to_number(pb));
 }
@@ -2479,6 +2556,15 @@ JsIntrinsics::JsIntrinsics() {
         // §20.5.1.2's table: non-writable, non-enumerable, configurable.
         tag.flags = PropertyMap::Configurable;
     }
+    // §32.6.4: BigInt.prototype is an ordinary object with no [[BigIntData]]
+    // (`BigInt.prototype.valueOf()` refuses the receiver) — Plain, with the
+    // tag that answers Object.prototype.toString's brand.
+    bigint_proto = make(object_proto);
+    {
+        auto& tag = bigint_proto->properties.entry("@@toStringTag");
+        tag.second = JsValue::make_string("BigInt");
+        tag.flags = PropertyMap::Configurable;
+    }
     iterator_proto = make(object_proto);
     async_iterator_proto = make(object_proto);
     array_iterator_proto = make(iterator_proto);
@@ -2501,7 +2587,7 @@ JsIntrinsics::JsIntrinsics() {
     for (JsObject* cell : {object_proto, function_proto, async_function_proto, generator_function_proto,
                            async_generator_function_proto,
                            array_proto, string_proto, number_proto,
-                           boolean_proto, symbol_proto, iterator_proto, async_iterator_proto,
+                           boolean_proto, symbol_proto, bigint_proto, iterator_proto, async_iterator_proto,
                            array_iterator_proto,
                            map_iterator_proto, set_iterator_proto, string_iterator_proto,
                            regexp_string_iterator_proto, url_search_params_iterator_proto,
@@ -2572,6 +2658,7 @@ void JsIntrinsics::install() {
     array_iterator_next = js_object_value(array_iterator_proto).get_property("next");
     string_iterator_next = js_object_value(string_iterator_proto).get_property("next");
     install_number_builtins(*this);
+    install_bigint_builtins(*this);
     install_collection_builtins(*this);
     install_regexp_builtins(*this);
     install_date_builtins(*this);

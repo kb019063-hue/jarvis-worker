@@ -1,5 +1,18 @@
 # A cross-realm `RegExp` constructor is the `%RegExp%` the legacy getters check for
 
+**Closed in Phase 1290** ([phase](../phases/1290-the-browser-does-not-brand-the-legacy-accessors.md),
+[finding](../findings/1290-the-standard-and-the-browser-disagree.md)): **no
+engine change.** B.2.5.2's `SameValue(C, thisValue)` step is real, and V8 does
+not implement it — Chromium `158.0.8127.0` answers `Reflect.get(RegExp,
+'input', other.RegExp)` with the stored string, as Node v22.22.3 does, and as
+this engine already does. A brand check was written and trialed: 41 probes,
+**main 0 differ, with it 26 differ and 0 mended** — a loss with no mend on any
+graded lane, so it was withdrawn. The six `this-cross-realm-constructor.js`
+tests stay failing, which is the browser's answer and not the engine's fault.
+What the same boards measured (a second realm's accessors reading the first
+realm's statics in the harness; `Reflect.get` with the receiver omitted) is on
+the phase page for whoever takes either.
+
 **Six tests of B.2.5.2's legacy accessors now run, and all six fail: the
 getters of this realm accept a `RegExp` constructor of another realm as their
 receiver, where the standard asks for this realm's `%RegExp%` and nothing
@@ -34,8 +47,10 @@ two: `this-not-regexp-constructor.js` and `this-subclass-constructor.js` pass
 in both the engine and Node v22.22.3, so the getters do refuse what is not a
 `RegExp` constructor at all; they accept one from the wrong realm.
 
-**Still open:** all of it — the receiver test is an identity test against this
-realm's `%RegExp%`, and the six places it is asked are one helper.
+~~**Still open:** all of it — the receiver test is an identity test against this
+realm's `%RegExp%`, and the six places it is asked are one helper.~~ **Not the
+engine's:** the test is the standard's and the browser does not make it; see the
+closing paragraph above and finding 1290.
 
 ## Files
 

@@ -421,6 +421,7 @@ JsToken JsLexer::scan_number() {
     t.line = m_line;
     size_t start = m_cursor;
     bool is_legacy_octal = false;
+    bool fraction_or_exponent = false;  // rules out the `n` suffix of a BigInt
 
     auto read_radix = [&](int radix) {
         m_cursor += 2;
@@ -497,12 +498,14 @@ JsToken JsLexer::scan_number() {
 
         if (allow_fraction_and_exponent) {
             if (peek() == '.') {
+                fraction_or_exponent = true;
                 digits += advance();
                 if (peek() == '_') fail("Numeric separator is not allowed immediately after '.'");
                 if (is_digit(peek())) read_decimal_digits(digits);
             }
             if ((peek() == 'e' || peek() == 'E') &&
                 (is_digit(peek(1)) || ((peek(1) == '+' || peek(1) == '-') && is_digit(peek(2))))) {
+                fraction_or_exponent = true;
                 digits += advance();
                 if (peek() == '+' || peek() == '-') digits += advance();
                 read_decimal_digits(digits);
@@ -511,7 +514,15 @@ JsToken JsLexer::scan_number() {
         }
     }
 
-    if (peek() == 'n') fail("BigInt literals are not supported");
+    if (peek() == 'n') {
+        // §12.8.3: only an integer literal takes the suffix. `1.0n`, `1e3n`
+        // and a legacy octal (`07n`, `08n`, `018n`) with it are all
+        // SyntaxErrors; `0x10n`, `0b1n`, `0o7n` and `1_0n` are the literals
+        // the standard spells.
+        if (fraction_or_exponent || is_legacy_octal) fail("Invalid or unexpected token");
+        advance();
+        t.is_bigint = true;
+    }
     if (starts_identifier_at(m_cursor) || is_digit(peek())) fail("Invalid or unexpected token");
     t.is_legacy_octal = is_legacy_octal;
     t.text = std::string(m_source.substr(start, m_cursor - start));

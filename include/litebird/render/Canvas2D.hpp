@@ -446,6 +446,11 @@ private:
 
     TransformMatrix2D m_ctm{TransformMatrix2D::identity()};
     std::vector<uint8_t> m_clip_mask; // Empty = unclipped; otherwise m_width * m_height coverage (0..255)
+    bool m_clip_is_single_rect{false};
+    float m_clip_x0{0.0f};
+    float m_clip_y0{0.0f};
+    float m_clip_x1{0.0f};
+    float m_clip_y1{0.0f};
 
     struct SavedState {
         Color fill_style;
@@ -486,6 +491,11 @@ private:
         std::vector<FilterFunction> filter_list;
         TransformMatrix2D ctm;
         std::vector<uint8_t> clip_mask;
+        bool clip_is_single_rect{false};
+        float clip_x0{0.0f};
+        float clip_y0{0.0f};
+        float clip_x1{0.0f};
+        float clip_y1{0.0f};
     };
     std::vector<SavedState> m_state_stack;
 
@@ -615,8 +625,35 @@ private:
     struct SubPath {
         std::vector<Point> points; // Stored in device space
         bool closed{false};
+        bool is_circle{false};
+        Point circle_center{};
+        float circle_radius{0.0f};
     };
     std::vector<SubPath> m_paths;
+
+    bool fill_axis_aligned_rect_shader(
+        float x0, float y0, float x1, float y1,
+        const Color& solid_color,
+        const std::shared_ptr<CanvasGradient>& gradient,
+        const TransformMatrix2D& grad_inv_ctm,
+        const std::shared_ptr<CanvasPattern>& pattern
+    );
+    bool fill_quad_shader(
+        const Point pts[4],
+        bool use_q16,
+        float scale,
+        const Color& solid_color,
+        const std::shared_ptr<CanvasGradient>& gradient,
+        const TransformMatrix2D& grad_inv_ctm,
+        const std::shared_ptr<CanvasPattern>& pattern
+    );
+    bool fill_circle_shader(
+        float cx, float cy, float r,
+        const Color& solid_color,
+        const std::shared_ptr<CanvasGradient>& gradient,
+        const TransformMatrix2D& grad_inv_ctm,
+        const std::shared_ptr<CanvasPattern>& pattern
+    );
 
     void rasterize_paths(
         const std::vector<SubPath>& paths,
@@ -675,6 +712,10 @@ private:
         std::vector<uint8_t>& out_mask
     ) const;
     void stroke_paths(const std::vector<SubPath>& paths);
+    void composite_pixel_at(long long x, long long y, Color c, uint8_t shape_coverage,
+                            uint8_t eff_cov, uint8_t clip_share, bool image_source);
+    void set_pixel_shader_cov(long long x, long long y, Color c, float cov_f,
+                              bool clip_handled = false);
     /// Coordinates are 64-bit: a shadow capture walks pixels beyond the
     /// bitmap, as far as the primitive's own coordinates reach.
     void set_pixel_safe(long long x, long long y, Color c, uint8_t coverage = 255,

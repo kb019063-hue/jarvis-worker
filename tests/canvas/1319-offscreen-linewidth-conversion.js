@@ -27,6 +27,14 @@ x.lineWidth = convertedWidth;
 report('object', x);
 OUT('object conversion order => ' + conversionLog.join(','));
 
+x = make(); x.lineWidth = 4;
+var conversionSentinel = {marker: 'conversion error'};
+var caughtConversion = false, sameConversionError = false;
+try { x.lineWidth = {valueOf: function() { throw conversionSentinel; }}; }
+catch (error) { caughtConversion = true; sameConversionError = error === conversionSentinel; }
+x.beginPath(); x.moveTo(8, 2); x.lineTo(8, 14);
+OUT('throwing conversion => ' + caughtConversion + ':' + sameConversionError + ':' + typeof x.lineWidth + ':' + x.lineWidth + ':' + x.isPointInStroke(9.5, 8));
+
 x = make(); x.lineWidth = 6; x.lineWidth = '3px'; report('invalid px', x);
 x.lineWidth = '3.5abc'; report('invalid suffix', x);
 x.lineWidth = false; report('invalid zero boolean', x);

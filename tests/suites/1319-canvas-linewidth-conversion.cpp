@@ -56,6 +56,22 @@ TEST(canvas_linewidth_assignment_uses_webidl_conversion) {
     assert(js.eval("conversionLog.join(',')").to_string() == "get valueOf,call valueOf");
 
     js.eval(R"JS(
+        x = fresh(); x.lineWidth = 4;
+        var conversionSentinel = { marker: 'conversion error' };
+        var caughtConversion;
+        try {
+            x.lineWidth = { valueOf: function() { throw conversionSentinel; } };
+        } catch (error) {
+            caughtConversion = error;
+        }
+        x.beginPath(); x.moveTo(8, 2); x.lineTo(8, 14);
+    )JS");
+    assert(js.eval("caughtConversion === conversionSentinel").is_truthy());
+    assert(js.eval("typeof x.lineWidth").to_string() == "number");
+    assert(js.eval("x.lineWidth").to_number() == 4.0);
+    assert(js.eval("x.isPointInStroke(9.5, 8)").is_truthy());
+
+    js.eval(R"JS(
         x = fresh(); x.lineWidth = 6;
         x.lineWidth = '3px';
         x.lineWidth = '3.5abc';

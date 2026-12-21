@@ -1479,40 +1479,22 @@ void LayoutTree::build_boxes(
                                                  decode_background_images(*element, box_style, true));
                 };
                 if (pseudo.is_inline()) {
-                    if (!has_text) {
-                        // An inline box with no text in it is not generated.
-                        // In a flex or grid container the box is blockified
-                        // (CSS Display 3 §2.7), and a block-level box is
-                        // generated with no text in it, as the engine's
-                        // computed `display` for it already says: Chromium
-                        // 158 gives a `display: grid` host with
-                        // `::before { content: ""; display: inline; height:
-                        // 10px }` a height of 69px, a 10px item over the
-                        // 20px, 13px and 20px of its other items, where no
-                        // box at all gives 59px; and in a flex host it puts
-                        // a `padding: 4px; border: 1px solid` one, 10px
-                        // wide, before the first item of the host's text.
-                        if (box->box_type != BoxType::FlexNode && box->box_type != BoxType::GridNode) {
-                            return nullptr;
-                        }
+                    if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;
+                    const bool flex_or_grid_host = box->box_type == BoxType::FlexNode ||
+                                                   box->box_type == BoxType::GridNode;
+                    if (!has_text && flex_or_grid_host) {
+                        // In a flex or grid container the inline box is
+                        // blockified (CSS Display 3 §2.7), so it is still an
+                        // item when its content is empty. Chromium 158 gives
+                        // a grid host with `content: ""; display: inline;
+                        // height: 10px` a 10px item before its other items.
                         ComputedStyle item_style = pseudo;
                         item_style.display = Display::Block;
                         return LayoutBox::create_block(nullptr, own_style(std::move(item_style)));
                     }
-                    // In a flex or grid container the run becomes an item of
-                    // its own (`blockified_generated_box`), which paints the
-                    // box's background; in any other host it is a run of the
-                    // host's line, and the painter tiles its picture behind
-                    // the run's fragments. Either way its style carries the
-                    // images.
-                    // The run's text is laid out as a text node of an
-                    // element is: `white-space: pre` and `pre-wrap` keep the
-                    // spaces and the newlines, `pre-line` keeps the newlines,
-                    // anything else collapses (finding 1217). The block-level
-                    // box below is the pattern — Phase 990 gave it these
-                    // three cases and left this branch sending every
-                    // generated inline's text through `collapse_whitespace`,
-                    // whatever its `white-space` says.
+                    // The run's text is a text node of an element, so keep
+                    // preserved spaces and newlines according to its
+                    // white-space value (finding 1217).
                     std::string text;
                     if (pseudo.preserves_spaces()) {
                         text = normalize_preserved_newlines(final_content);
@@ -1524,8 +1506,45 @@ void LayoutTree::build_boxes(
                         text = collapse_whitespace(final_content);
                     }
                     SharedComputedStyle run_style = own_style(pseudo);
-                    return LayoutBox::create_text(nullptr, std::move(text),
-                                                  std::move(run_style));
+                    if (flex_or_grid_host) {
+                        return LayoutBox::create_text(nullptr, std::move(text),
+                                                      std::move(run_style));
+                    }
+                    // Elsewhere this is an inline box in the host's IFC, not
+                    // a bare text node: keeping the box lets collect_items
+                    // account for its margins, padding and border, including
+                    // on an empty generated inline box.
+                    auto run = LayoutBox::create_inline(nullptr, run_style);
+                    if (has_text) {
+                        SharedComputedStyle text_style = pool.inherited_only(run_style, Display::Inline);
+                        // Keep the generated inline's image layers on its text
+                        // fragments as before; the other non-inherited box
+                        // decorations belong to the InlineNode wrapper.
+                        if (std::get_deleter<GeneratedBackgroundDeleter>(run_style)) {
+                            ComputedStyle image_style = *text_style;
+                            image_style.background_layers = run_style->background_layers;
+                            image_style.has_background_image = run_style->has_background_image;
+                            image_style.background_repeat = run_style->background_repeat;
+                            image_style.background_clip_layers = run_style->background_clip_layers;
+                            image_style.background_image_layers = run_style->background_image_layers;
+                            image_style.background_origin_layers = run_style->background_origin_layers;
+                            image_style.background_position_x_layers = run_style->background_position_x_layers;
+                            image_style.background_position_y_layers = run_style->background_position_y_layers;
+                            image_style.background_size_layers = run_style->background_size_layers;
+                            image_style.background_repeat_layers = run_style->background_repeat_layers;
+                            image_style.background_repeat_axes_layers = run_style->background_repeat_axes_layers;
+                            image_style.background_attachment_layers = run_style->background_attachment_layers;
+                            // The image painter suppresses a generated box's
+                            // picture when that box declares a transform.
+                            image_style.has_transform = run_style->has_transform;
+                            image_style.transform_str = run_style->transform_str;
+                            text_style = pool.intern_generated(
+                                std::move(image_style), generated_background_images(run_style));
+                        }
+                        run->append_child(LayoutBox::create_text(
+                            nullptr, std::move(text), std::move(text_style)));
+                    }
+                    return run;
                 }
                 if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;
                 SharedComputedStyle box_style = own_style(pseudo);
@@ -1991,7 +2010,14 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             std::map<Element*, std::vector<PendingEdgeRect>> pending_edges;
             for (const auto& line : box->line_boxes) {
                 for (const auto& frag : line.fragments) {
-                    if (!frag.box || frag.is_space) continue;
+                    // Text spaces have no border box, but positive edge
+                    // spacers from an empty generated inline can be its only
+                    // fragments. Keep those in the geometry walk so the real
+                    // inline owner unions the generated margin run.
+                    const bool generated_inline_edge = frag.is_space && frag.box &&
+                        frag.box->box_type == BoxType::InlineNode && !frag.box->node &&
+                        frag.rect.width > 0.0f;
+                    if (!frag.box || (frag.is_space && !generated_inline_edge)) continue;
                     if (frag.box->box_type == BoxType::ImageNode && frag.box->node && frag.box->node->is_element()) {
                         // An image's fragment is its margin box (the line
                         // advanced over it), and `getBoundingClientRect` is
@@ -2041,6 +2067,30 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 Rect border_rect = frag.rect;
                                 border_rect.x -= descendant_shift_x;
                                 border_rect.y -= descendant_shift_y;
+                                if (generated_inline_edge && frag.rect.height < line.rect.height) {
+                                    // Zero-height margin spacers are vertically
+                                    // aligned like spaces in the line, but they
+                                    // only extend the owning inline's horizontal
+                                    // rectangle. Remove that item alignment
+                                    // before deriving the owner's content box,
+                                    // or its vertical union can grow by half a
+                                    // line (Chromium's owner rect stays tied to
+                                    // the text fragment).
+                                    const VerticalAlign va = frag.style
+                                        ? frag.style->vertical_align : VerticalAlign::Baseline;
+                                    switch (va) {
+                                        case VerticalAlign::Top:
+                                        case VerticalAlign::TextTop:
+                                            break;
+                                        case VerticalAlign::Bottom:
+                                        case VerticalAlign::TextBottom:
+                                            border_rect.y -= line.rect.height - frag.rect.height;
+                                            break;
+                                        default:
+                                            border_rect.y -= (line.rect.height - frag.rect.height) * 0.5f;
+                                            break;
+                                    }
+                                }
                                 // The fragment stands in the line box, which
                                 // is as tall as the line; the inline box's own
                                 // rectangle is its content area, the face's

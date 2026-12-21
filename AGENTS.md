@@ -377,19 +377,16 @@ the same time will both have changed them. So:
 
 ### The numbers are generated, not copied
 
-A pull request that moved a score or a corpus refreshes the published
-figures with `make metrics`: every live figure in `README.md` and
-`ROADMAP.md` carries a marker that names it, and is rewritten from
-`docs/metrics.json` and from the tree. `make check-numbers` fails when a
-marked figure disagrees. It never lowers a floor: a floor that would go down
-is a regression, and is reported instead. A number without a marker is
-history, and is left alone. The suite count is the landing session's
-(`make metrics-suites`). `XML_FLOOR` and the two ASan floors are a person's
-to correct, and `docs/metrics.json` says why.
+Score/corpus: `make metrics` rewrites marked `README.md`/`ROADMAP.md` figures
+from `docs/metrics.json` and the tree; `make check-numbers` verifies them and
+never lowers floors. Unmarked figures are history. Landing refreshes suite
+counts (`make metrics-suites`). People maintain `XML_FLOOR` and both ASan
+floors; see `docs/metrics.json`.
 
-A figure that is derived stays derived. `unit_suites` is in the ledger with a
-`"derived"` marker, not a number, because `tools/ci/check_numbers.py` counts it
-from the tree and lists it in `LANDING_SESSIONS`. 
+A figure that is derived stays derived. `unit_suites` stays marked `"derived"`
+in the ledger, not a number: `tools/ci/check_numbers.py` counts it from the
+tree and lists it in `LANDING_SESSIONS`. Never copy a count; suite additions
+make it stale.
 
 ## What "done" means
 
@@ -686,6 +683,8 @@ was when the last watch ended.
 | | | | |
 | **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
 | | | | |
+| **`word-wrap` and `overflow-wrap` occupy separate declaration slots** ([task](docs/tasks/1278-word-wrap-and-overflow-wrap-have-separate-slots.md)) | | | |
+| | | | |
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
@@ -808,7 +807,7 @@ was when the last watch ended.
 | | | | |
 | **What is painted and what `getComputedStyle` says disagree about cascade layers, `revert-layer` and `revert`: each is right where the other is wrong** ([task](docs/tasks/999-what-is-painted-and-what-getcomputedstyle-says-disagree-about-layers.md)) | | [phase 1218](docs/phases/1218-getcomputedstyle-ranks-a-rule-by-its-layer.md) | Both cascades rank by layer and read `revert-layer` and `revert` since Phase 1218, ten of the row's eleven rows agreeing with Chromium 158; a paused animation's value still differs in both |
 | | | | |
-| **A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear** ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
+| ~~**A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear**~~ **Done in Phase 1260** ([phase](docs/phases/1260-canvas-subpixel-coverage-and-aa.md), [finding](docs/findings/1260-canvas-edge-coverage-and-shader-blending.md)) ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
 | | | | |
 | **The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset** ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
 | | | | |
@@ -870,13 +869,13 @@ was when the last watch ended.
 | | | | |
 | ~~**The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th**~~ **Done in Phase 1230** ([phase](docs/phases/1230-a-document-reads-all-its-stylesheets.md), [finding](docs/findings/1230-the-256th-sheet-was-the-last-one-read.md)) ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
 | | | | |
-| **An inline generated box takes no padding, border or margin: it is laid out as its text alone** ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
+| ~~**An inline generated box takes no padding, border or margin: it is laid out as its text alone**~~ **Done in Phase 1172** ([phase](docs/phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](docs/findings/1172-an-inline-pseudo-was-only-a-text-run.md)) ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
 | ~~**A generated box's text is not joined to the text after it when a line breaks**~~ **Done in Phase 1240** ([phase](docs/phases/1240-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md), [finding](docs/findings/1240-generated-boxs-text-is-not-joined-to-the-text-after-it.md)) ([task](docs/tasks/1106-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md)) | | | |
 | | | | |
 | **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
 | | | | |
-| **A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height** ([task](docs/tasks/990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md)) | | | |
+| ~~**A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height**~~ **Done in Phase 1273** ([phase](docs/phases/1273-a-flex-items-block-child-is-laid-out-at-the-flex-containers-width.md), [finding](docs/findings/1273-a-flex-items-block-child-was-laid-out-at-the-flex-containers-width.md)) ([task](docs/tasks/990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md)) | | | |
 | | | | |
 | ~~**A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it**~~ **Done in Phase 1226** ([phase](docs/phases/1226-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md), [finding](docs/findings/1226-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
 | | | | |

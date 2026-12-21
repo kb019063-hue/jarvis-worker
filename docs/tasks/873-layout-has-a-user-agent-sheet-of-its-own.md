@@ -56,9 +56,10 @@ Neither sheet has two things the standard's has: `center` does not centre
    `p`, `blockquote`, `pre`, lists, `dd`, `small` and the others. Every page
    of the corpora that has a heading or a paragraph moves with this one, so
    the reference numbers are measured again in the same pull request;
-3. a list item has a marker: `display: list-item` makes the marker box,
+3. ~~a list item has a marker: `display: list-item` makes the marker box,
    `list-style-type` says what is in it (`disc`, `circle`, `square`,
-   `decimal`, the nesting rules of the sheet), outside the principal box;
+   `decimal`, the nesting rules of the sheet), outside the principal box~~ —
+   **done in Phase 1238**;
 4. `u`, `ins`, `s`, `del` are drawn with their lines, `mark` with its
    background, `a[href]` in the standard's colour, `code` without one;
 5. `hr` is a box with its border.
@@ -116,3 +117,14 @@ element after each other stand one line apart, `dt` stands above `dd`, and `hr`
 has a box in the flow (see [phase 1229](../phases/1229-the-elements-the-standard-makes-blocks-are-blocks-in-layout.md)).
 Still open: their margins and padding and the rest of step 2, the markers, and
 steps 3, 4 and 5.
+
+**Done in Phase 1238:** step 3: a list item has a marker — the layout sheet
+says `list-item` for `li` and carries the standard's list-style rules, the
+marker box stands outside the principal box (its inline-end edge at the item's
+border edge, on the item's first line), `disc`, `circle`, `square` and
+`decimal` are drawn with the sheet's nesting rules and the list-item counter,
+`none` draws nothing, and `list-style` is a shorthand the layout cascade now
+expands (see [phase 1238](../phases/1238-a-list-item-has-a-marker.md)).
+Still open: the margins and padding and the rest of step 2, the keywords
+whose marker is their own text (`lower-alpha` and the rest), and steps 4
+and 5.

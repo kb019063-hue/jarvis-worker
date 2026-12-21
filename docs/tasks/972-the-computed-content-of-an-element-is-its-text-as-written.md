@@ -43,9 +43,16 @@ Phase 1056 combines string and supported attribute runs around simple URL
 tokens and serializes those URLs, with 165 mended and none lost in an
 891-answer Chromium matrix; see [phase 1056](docs/phases/1056-computed-content-url.md).
 
+Phase 1274 takes two rows of the table: the slash of alternative text is
+written with a space either side (`\"a\" / \"alt\"`), and a declaration that is
+no `content` value (a bare word, a digit, a second slash, a dangling slash)
+is dropped, in a style attribute, through the setter and in a rule, so the
+value before it stays. Measured against Chromium 158 and identical line for
+line (`docs/probe-1274/`); see [phase 1274](docs/phases/1274-the-computed-content-keeps-its-text-as-written.md)
+and [finding 1274](docs/findings/1274-a-content-value-that-is-not-content-was-kept-and-its-slash-was-not-spaced.md).
+
 **Still open:** relative URLs need their parse-time base, and escaped,
-non-ASCII or whitespace-bearing URLs remain unsupported; the other rows of
-the table include slash spacing and invalid declaration rejection; also
+non-ASCII or whitespace-bearing URLs remain unsupported; also
 counter argument serialization, alternative text, replacement-element/pseudo inheritance and
 typed, non-string-fallback or escaped-name `attr()` values, and uppercase
 SVG names lost by declaration storage.

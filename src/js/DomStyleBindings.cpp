@@ -565,7 +565,7 @@ std::string fold_math_functions(const std::string& property, const std::string& 
 bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
     if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
-        is_function_value(lower, "clamp")) {
+        is_function_value(lower, "clamp") || is_function_value(lower, "abs") || is_function_value(lower, "sign")) {
         // The echo is the folded, sorted form both references write (Phase 932,
         // include/litebird/css/Calc.hpp), with the products of a sum and the
         // forms both refuse (Phase 1142). A form that form does not cover keeps
@@ -577,7 +577,7 @@ bool normalize_length(const std::string& text, std::string& out) {
             // var() or env() not yet replaced (the `-` of a custom property's
             // name is no sign, so the check waits for the substituted text, the
             // computed value is checked by), a division by zero (Phase 1057), a
-            // number an exponent would write, abs() — the text is kept as it was
+            // number an exponent would write — the text is kept as it was
             // written. (Depth is not asked here: a calc() nested past the
             // parser's limit keeps its text.)
             const bool unresolved = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
@@ -2861,6 +2861,118 @@ bool computed_content_mixed(const Element& element, const std::string& value, st
 // Defined below, beside the parser of a declaration list.
 std::string trim_declaration_value(const std::string& text);
 
+// The `content` grammar, as far as a declaration is checked here (CSS
+// Generated Content 3 §2): strings, functions (whose arguments are another
+// grammar, read where they are used), the quote keywords, `normal` and
+// `none` alone, and one `/` that gives the alternative text. A bare word
+// (`\"a\" b`, `a`) or any other character at the top level makes the
+// declaration invalid, and Chromium 158 drops it (task 972). Quoted strings
+// and parentheses are skipped whole.
+std::size_t content_skip_string(const std::string& value, std::size_t i) {
+    const char quote = value[i++];
+    while (i < value.size() && value[i] != quote) {
+        if (value[i] == '\\' && i + 1 < value.size()) ++i;
+        ++i;
+    }
+    return i < value.size() ? i + 1 : i;
+}
+
+// `i` is at the `(` of a function: the index after its closing parenthesis.
+std::size_t content_skip_parens(const std::string& value, std::size_t i) {
+    int depth = 0;
+    while (i < value.size()) {
+        const char c = value[i];
+        if (c == '"' || c == '\'') {
+            i = content_skip_string(value, i);
+            continue;
+        }
+        ++i;
+        if (c == '(') ++depth;
+        else if (c == ')' && --depth == 0) break;
+    }
+    return i;
+}
+
+// The index of the one top-level `/` of a `content` value, or npos.
+std::size_t content_top_level_slash(const std::string& value) {
+    std::size_t i = 0;
+    while (i < value.size()) {
+        const char c = value[i];
+        if (c == '"' || c == '\'') {
+            i = content_skip_string(value, i);
+        } else if (c == '(') {
+            i = content_skip_parens(value, i);
+        } else if (c == '/') {
+            return i;
+        } else {
+            ++i;
+        }
+    }
+    return std::string::npos;
+}
+
+bool content_is_valid(const std::string& value) {
+    std::size_t i = 0, tokens = 0, slashes = 0;
+    bool keyword_alone = false;   // `normal` or `none`: no other token may stand beside it
+    while (i < value.size()) {
+        const char c = value[i];
+        if (is_ascii_space(c)) {
+            ++i;
+            continue;
+        }
+        ++tokens;
+        if (c == '"' || c == '\'') {
+            i = content_skip_string(value, i);
+            continue;
+        }
+        if (c == '/') {
+            if (++slashes > 1) return false;
+            ++i;
+            continue;
+        }
+        const auto word_char = [](char x) {
+            return (x >= 'a' && x <= 'z') || (x >= 'A' && x <= 'Z') || (x >= '0' && x <= '9') || x == '-' ||
+                   x == '_' || static_cast<unsigned char>(x) >= 0x80;
+        };
+        if (!word_char(c) || (c >= '0' && c <= '9')) return false;
+        const std::size_t begin = i;
+        while (i < value.size() && word_char(value[i])) ++i;
+        if (i < value.size() && value[i] == '(') {
+            i = content_skip_parens(value, i);
+            continue;
+        }
+        const std::string word = ascii_lower(value.substr(begin, i - begin));
+        if (word == "normal" || word == "none") {
+            keyword_alone = true;
+            continue;
+        }
+        if (word == "open-quote" || word == "close-quote" || word == "no-open-quote" || word == "no-close-quote") {
+            continue;
+        }
+        return false;
+    }
+    if (tokens == 0 || (keyword_alone && tokens > 1)) return false;
+    // A slash needs a value on each side: `\"a\" /` is no content.
+    if (slashes == 1) {
+        const std::size_t at = content_top_level_slash(value);
+        if (trim(value.substr(0, at)).empty() || trim(value.substr(at + 1)).empty()) return false;
+    }
+    return true;
+}
+
+// `\"a\"/\"alt\"` is written `\"a\" / \"alt\"`: each side as its strings are
+// written, and a side that is no string list (a counter, an attr(), a url())
+// as it is. The value is only re-spaced here; the checks that follow in
+// normalize_value still see all of it.
+std::string content_with_spaced_slash(const std::string& value) {
+    const std::size_t at = content_top_level_slash(value);
+    if (at == std::string::npos) return value;
+    std::string l = trim(value.substr(0, at)), r = trim(value.substr(at + 1)), canonical;
+    if (canonical_content_strings(l, canonical)) l = canonical;
+    if (canonical_content_strings(r, canonical)) r = canonical;
+    return l + " / " + r;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped. EOF recovery is
 // only for a declaration's original input, not text produced by later var()
@@ -2915,6 +3027,11 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (is_function_value(lower, "var")) {
         out = value;
         return true;
+    }
+    if (property == "content") {
+        if (!content_is_valid(value)) return false;
+        const std::string spaced = content_with_spaced_slash(value);
+        if (spaced != value) return normalize_value(property, spaced, out, inline_mode, at_declaration_eof);
     }
     if (property == "background-position") {
         // The store keeps what the declaration wrote, with each entry in the
@@ -5686,6 +5803,16 @@ public:
         return const_cast<Entry*>(static_cast<const Block*>(this)->find(name));
     }
 
+    // A parsed declaration list keeps each winner at its application place,
+    // including longhands expanded from a shorthand. store() deliberately
+    // replaces in place for script writes; only the completed parse sorts.
+    // Restoring an earlier important winner also restores its cascade_order.
+    void finish_parse_order() {
+        std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+            return a.cascade_order < b.cascade_order;
+        });
+    }
+
     // A value carrying var() cannot be told apart into components, so the
     // shorthand stays whole under its own name (set() below). Both references
     // still list its covered longhands for it: `transition: var(--x)` answers
@@ -7687,6 +7814,7 @@ void apply_declarations(Block& block, const std::string& text, bool inline_mode 
         if (!is_css_property(declaration.name)) continue;
         set_while_parsing(block, declaration.name, declaration.value, declaration.important, inline_mode);
     }
+    block.finish_parse_order();
 }
 
 // ---------------------------------------------------------------------------
@@ -12557,7 +12685,26 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     // A calc() of lengths is a length. With a percentage in it there is
     // nothing more to do without layout, and it is written the short way.
     std::string text = lower;
-    if (is_function_value(lower, "calc")) {
+    // A min(), max(), clamp(), abs() or sign() at the top of a length is a
+    // length too (CSS Values 4 §10), and both references resolve it at
+    // computed-value time: `min(1px, 2em)` is `1px`, `clamp(1px, 2em, 3px)`
+    // is `3px` and `abs(-4em)` is `64px`. One that holds a percentage needs
+    // the containing block and keeps its text, as a `calc()` holding one does.
+    bool is_math_call = false;
+    for (const char* fn : {"min", "max", "clamp", "abs", "sign"}) {
+        if (is_function_value(lower, fn)) { is_math_call = true; break; }
+    }
+    if (is_math_call) {
+        // What this can resolve here it resolves; what it cannot — a number
+        // where a length is wanted, a percentage waiting for the containing
+        // block — is left to the rest of this function, which knows the
+        // bases a `line-height` has and the pieces of a length.
+        litebird::CalcTriple triple;
+        if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple) && triple.dimension &&
+            triple.percent == 0) {
+            text = (name == "flex-basis" && triple.px < 0) ? "0px" : px_text(triple.px);
+        }
+    } else if (is_function_value(lower, "calc")) {
         // A calc() of a length is a computed length; resolve it against what
         // the tree knows (fonts, the query container). A number-typed calc
         // stays as written — the plain-number paths handle those.
@@ -12711,6 +12858,24 @@ std::string blockified_display(const std::string& display) {
         return "block";
     }
     return display;
+}
+
+/// Whether the element is an item of a flex or grid container: its parent
+/// element's computed `display` is one of the four container values (CSS
+/// Flexbox 1 §4, CSS Grid 1 §4). A generated box has its own question
+/// (`generated_box_is_item`): a generated box is a child of its originating
+/// element, an element a child of its parent element.
+bool element_is_flex_or_grid_item(Realm& realm, const Element& element, int depth) {
+    const std::shared_ptr<Node> parent = element.parent();
+    if (!parent || !parent->is_element()) return false;
+    const Element& parent_element = static_cast<const Element&>(*parent);
+    const Node* root = tree_root_of(parent_element);
+    Block own;
+    compute_block(realm, parent_element, own, root);
+    const std::string display =
+        ascii_lower(trim(computed_value(realm, parent_element, own, "display", depth + 1)));
+    return display == "flex" || display == "inline-flex" || display == "grid" ||
+           display == "inline-grid";
 }
 
 /// Whether the originating element of a generated box is a flex or grid
@@ -13147,6 +13312,20 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // too. Chromium 158 does that for the box; for an element the engine
         // has not blockified an item yet, and that is left as it is.
         if (block.generated && (out_of_flow || floated || generated_box_is_item(realm, element, depth))) {
+            out = blockified_display(out);
+        }
+        // An element child of a flex or grid container is an item (CSS
+        // Flexbox 1 §4, CSS Grid 1 §4) and an item is blockified as an
+        // out-of-flow box is (CSS Display 3 §2.7): Chromium 158 answers
+        // `block` for the `span` of `nav { display: flex }`, `inline-flex`
+        // reads `flex`. The layout makes the item a block since Phase 1160;
+        // this is the read path's same rule, which answers from the
+        // declarations. An out-of-flow or floated child is blockified above
+        // already, and is not an item.
+        if (!block.generated && !out_of_flow && !floated &&
+            (out == "inline" || out == "inline-block" || out == "inline-flex" ||
+             out == "inline-grid" || out == "inline-table") &&
+            element_is_flex_or_grid_item(realm, element, depth)) {
             out = blockified_display(out);
         }
         return out;
@@ -14919,6 +15098,7 @@ struct StyleState : JsExotic {
                     set_while_parsing(block, declaration.name, declaration.value, declaration.important, true);
                 }
             }
+            if (!font_face()) block.finish_parse_order();
             source = block_text();
             if (font_face() && !rule->rule->font_face_parsed) {
                 *declarations = parse_declarations(source);

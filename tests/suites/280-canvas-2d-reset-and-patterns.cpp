@@ -1,3 +1,5 @@
+// Phase 1260: gradients sample at pixel centers (px + 0.5, py + 0.5); place
+// the conic centre at (10.5, 10.5) so cardinal pixels lie on the axis rays.
 // Phase 1068: use DOMMatrix2DInit, not the old nonstandard six-number pattern overload.
 // All sampling/paint expectations below are unchanged.
 // Phase 280, finding 285: four methods the 2D context did not have.
@@ -110,7 +112,7 @@ TEST(the_2d_context_resets_tests_points_on_a_stroke_and_makes_patterns_and_conic
     // --- `createConicGradient`. A ramp whose 0 is at the positive x axis, so a
     // point to the right of the centre is the first stop and a point below the
     // centre (y grows down, so this is +90°) is a quarter of the way round.
-    js.eval("var cg = g.createConicGradient(0, 10, 10);"
+    js.eval("var cg = g.createConicGradient(0, 10.5, 10.5);"
             "cg.addColorStop(0, '#ff0000'); cg.addColorStop(0.5, '#00ff00');"
             "cg.addColorStop(1, '#ff0000');"
             "g.fillStyle = cg; g.fillRect(0, 0, 20, 20);");
@@ -127,7 +129,7 @@ TEST(the_2d_context_resets_tests_points_on_a_stroke_and_makes_patterns_and_conic
     // north each other's colour while still answering red at east, so it must
     // be asserted on both sides of the centre.
     js.eval("g.fillStyle = '#000000'; g.fillRect(0,0,20,20);"
-            "var cgq = g.createConicGradient(0, 10, 10);"
+            "var cgq = g.createConicGradient(0, 10.5, 10.5);"
             "cgq.addColorStop(0, '#ff0000'); cgq.addColorStop(0.25, '#00ff00');"
             "cgq.addColorStop(0.5, '#0000ff'); cgq.addColorStop(0.75, '#ffffff');"
             "g.fillStyle = cgq; g.fillRect(0, 0, 20, 20);");
@@ -138,7 +140,7 @@ TEST(the_2d_context_resets_tests_points_on_a_stroke_and_makes_patterns_and_conic
 
     // The start angle moves the ramp: 90° puts the first stop at the bottom.
     js.eval("g.fillStyle = '#000000'; g.fillRect(0,0,20,20);"
-            "var cg2 = g.createConicGradient(Math.PI / 2, 10, 10);"
+            "var cg2 = g.createConicGradient(Math.PI / 2, 10.5, 10.5);"
             "cg2.addColorStop(0, '#ff0000'); cg2.addColorStop(1, '#0000ff');"
             "g.fillStyle = cg2; g.fillRect(0, 0, 20, 20);");
     assert(canvas_pixel(js, "g", 10, 19) == "255,0,0,255");     // now t = 0 here

@@ -1,0 +1,24 @@
+s1 decl="\"a\" / \"alt\"" computed="\"a\" / \"alt\""
+s2 decl="" computed="normal"
+s3 decl="" computed="normal"
+s4 decl="\"q\" \"r\"" computed="\"qr\""
+s5 decl="attr(title)" computed="\"\""
+s6 decl="counter(x) / \"alt\"" computed="counter(x) / \"alt\""
+r1 before="\"a\" / \"alt\""
+r2 before="none"
+r3 before="counter(x) / \"alt\""
+r4 before="url(\"a/b\")"
+r5 before="\"a\" open-quote"
+r6 before="none"
+rule 0 #r1::before { content: "a" / "alt"; }
+rule 1 #r2::before { }
+rule 2 #r3::before { content: counter(x) / "alt"; }
+rule 3 #r4::before { content: url("a/b"); }
+rule 4 #r5::before { content: "a" open-quote; }
+rule 5 #r6::before { }
+p after invalid="\"x\""
+p inherit="inherit"
+p none="none"
+p slash="\"p\" / \"q\"" computed="\"p\" / \"q\""
+p dangling="\"p\" / \"q\""
+p normal="normal"

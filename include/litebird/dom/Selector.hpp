@@ -56,8 +56,10 @@ namespace selector_detail {
 /// no HTML element), which is what `uri` stands for here.
 enum class NamespaceForm { none, any, uri };
 
+enum class AttributeNamespaceForm { none, any, uri };
+
 struct AttributePart {
-    std::string name;           // as written; compared lowercased on HTML elements
+    std::string name;           // local name, compared lowercased on HTML elements
     std::string name_lower;
     char op{0};                 // 0 presence, '=' exact, '~' word, '|' prefix-dash, '^', '$', '*'
     std::string value;
@@ -66,10 +68,11 @@ struct AttributePart {
     /// attribute names even where no `i` was written; `s` asks for that
     /// folding to be undone and the comparison made case-sensitive again.
     bool case_sensitive{false};
-    /// `[*|name]`: an attribute with this local name in any namespace, or
-    /// in none. Without it (`[name]` and `[|name]`) only an attribute in no
-    /// namespace: `[xlink\:href]` is not the xlink:href of an SVG element.
-    bool any_namespace{false};
+    /// An attribute namespace qualifier: `[*|name]` matches any namespace,
+    /// while `[name]` and `[|name]` match no namespace; declared prefixes
+    /// resolve to their stylesheet's namespace URI.
+    AttributeNamespaceForm namespace_form{AttributeNamespaceForm::none};
+    std::string namespace_uri;
 };
 
 enum class Pseudo {

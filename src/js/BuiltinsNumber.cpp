@@ -451,7 +451,10 @@ void install_number_builtins(JsIntrinsics& realm) {
             number = JsValue::make_number(args.empty() ? 0.0 : js_to_number(args[0]));
         }
         // `new Number(5)` is an object that wraps the number; `Number(5)` converts.
-        return JsValue::current_is_construct() ? js_to_object(number) : number;
+        // The wrapper's prototype is §10.1.14's question (the newTarget's
+        // realm), not the current realm's.
+        return JsValue::current_is_construct() ? js_to_object(number, JsValue::default_proto_realm())
+                                               : number;
     });
     number_ctor.define_property("prototype", js_object_value(np), 0);
     js_define_hidden(np, "constructor", number_ctor);

@@ -555,7 +555,11 @@ std::shared_ptr<double> time_slot(const JsValue& value, const char* method) {
 
 JsValue make_date(double t) {
     JsObject* cell = Heap::default_heap().allocate_object();
-    cell->prototype = JsIntrinsics::get().date_proto;
+    // §20.3.3.1 through §10.1.14: the constructor's default prototype comes
+    // from the realm the newTarget names — GetFunctionRealm walks a bound
+    // newTarget to its target's realm (`bind/get-fn-realm.js`) — not from
+    // whichever realm is current.
+    cell->prototype = JsValue::default_proto_realm()->date_proto;
     cell->klass = ObjectClass::Date;
     cell->internal = std::make_shared<double>(t);
     return JsValue::make_object(cell);

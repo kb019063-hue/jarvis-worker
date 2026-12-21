@@ -108,6 +108,40 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
             os << " entries=" << (int)count << "\n";
             return offset + 2;
         }
+        case OpCode::OpClosure: {
+            uint8_t const_idx = code[offset + 1];
+            uint8_t upval_count = code[offset + 2];
+            os << " fn_idx=" << (int)const_idx << " upvalues=" << (int)upval_count << "\n";
+            size_t cursor = offset + 3;
+            for (uint8_t i = 0; i < upval_count; ++i) {
+                uint8_t is_local = code[cursor];
+                uint8_t index = code[cursor + 1];
+                os << "          |                     "
+                   << (is_local ? "local" : "upvalue") << " " << (int)index << "\n";
+                cursor += 2;
+            }
+            return cursor;
+        }
+        case OpCode::OpGetUpvalue:
+        case OpCode::OpSetUpvalue: {
+            uint8_t slot = code[offset + 1];
+            os << " upval=" << (int)slot << "\n";
+            return offset + 2;
+        }
+        case OpCode::OpGetUpvalueChecked:
+        case OpCode::OpSetUpvalueChecked: {
+            uint8_t slot = code[offset + 1];
+            uint8_t const_idx = code[offset + 2];
+            os << " upval=" << (int)slot << " '"
+               << terminal_safe(js_output_text(constants[const_idx].to_string()))
+               << "' (idx=" << (int)const_idx << ")\n";
+            return offset + 3;
+        }
+        case OpCode::OpCloseUpvalues: {
+            uint8_t slot = code[offset + 1];
+            os << " from_slot=" << (int)slot << "\n";
+            return offset + 2;
+        }
         default:
             os << "\n";
             return offset + 1;

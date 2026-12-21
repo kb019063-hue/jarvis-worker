@@ -60,8 +60,13 @@ written either, and the drawing state a `save()` copies is one the browser
 could have had. The pre-1209 path for saved invalid values is now reached only
 by a value that was valid when it was assigned.
 
-**Still open:** width values accepted after numeric conversion (the mirror a
-`save()` records for `x.lineWidth = '7'`), wide-gamut and `currentColor`
-serialization (`x.fillStyle = 'currentColor'` reads back the text where the
-browser writes `#000000`), and the interface/property-shape and prototype
-controls.
+**Phase 1287:** `save()` records a numeric width for a primitive string or
+boolean when Web IDL's conversion agrees with the native value; `restore()`
+then restores that mirror ([phase](../phases/1287-offscreen-restores-converted-widths.md),
+[finding](../findings/1287-converted-widths-were-not-saved.md)).
+
+**Still open:** direct `lineWidth` readback after conversion, object numeric
+conversion, and the legacy setter's invalid-string grammar (for example,
+`'3px'` is accepted here); wide-gamut and `currentColor` serialization
+(`x.fillStyle = 'currentColor'` reads back the text where the browser writes
+`#000000`); and the interface/property-shape and prototype controls.

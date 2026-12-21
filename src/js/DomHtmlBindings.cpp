@@ -3492,10 +3492,20 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
                                 frame[i] = HtmlPaintMirrors::colour(colour);
                         }
                     }
-                } else if (i == 2 && own->second.type == JsType::Number) {
-                    double width = own->second.to_number();
-                    if (std::isfinite(width) && width > 0 && std::isfinite(context->line_width) && context->line_width > 0)
-                        frame[i] = num(context->line_width);
+                } else if (i == 2 && (own->second.type == JsType::Number ||
+                                      own->second.type == JsType::String ||
+                                      own->second.type == JsType::Boolean)) {
+                    // The legacy setter stores its original value in the
+                    // mirror, even when it converted a string or boolean to
+                    // the native width. Only use it when both conversions
+                    // agree: the legacy parser accepts e.g. "3px", which
+                    // Web IDL's number conversion rejects. No object is
+                    // converted here, so save() cannot call valueOf again.
+                    const double width = js_to_number(own->second);
+                    const float native = context->line_width;
+                    if (std::isfinite(width) && width > 0 && std::isfinite(native) &&
+                        native > 0 && static_cast<float>(width) == native)
+                        frame[i] = num(native);
                 } else if (i == 3 && own->second.type == JsType::String) {
                     static const std::array<const char*, 26> operations = {
                         "source-over", "source-in", "source-out", "source-atop",
@@ -4787,17 +4797,20 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
-    for (const char* name : {"moveTo", "lineTo", "rect", "bezierCurveTo"}) {
+    for (const char* name : {"moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo"}) {
         const bool move = std::string_view(name) == "moveTo";
         const bool rect = std::string_view(name) == "rect";
         const bool bezier = std::string_view(name) == "bezierCurveTo";
-        const int count = bezier ? 6 : rect ? 4 : 2;
+        const bool quadratic = std::string_view(name) == "quadraticCurveTo";
+        const bool arc = std::string_view(name) == "arc";
+        const bool arc_to = std::string_view(name) == "arcTo";
+        const int count = bezier ? 6 : (arc || arc_to) ? 5 : (rect || quadratic) ? 4 : 2;
         // Numeric CanvasPath operations need no native Realm. In particular a
         // saved function remains callable after its originating frame ends;
         // receiver validation/conversion and OffscreenCanvas drawing still run.
         // Retain no interpreter pointer and use the usual method descriptors.
         JsValue operation = js_make_method(name, count,
-            [owner_slot, interface_name, name, move, rect, bezier, count, offscreen](Args args) {
+            [owner_slot, interface_name, name, move, rect, bezier, quadratic, arc, arc_to, count, offscreen](Args args) {
             const JsValue receiver = JsValue::current_this();
             // This JS edge is traced with the function, including after realm
             // shutdown. Never capture a raw interpreter or an entire context.
@@ -4815,6 +4828,25 @@ void setup_canvas_2d_context(Iface& I) {
             // authored exceptions keep their original object and prototype.
             double values[6] = {};
             for (int i = 0; i < count; ++i) values[i] = js_to_number(args[i], error_prototype);
+            // Chromium narrows arc and arcTo coordinates before checking for finite
+            // values and a negative radius: overflow is ignored and a negative
+            // radius underflowing to -0 does not throw. Validation still runs
+            // after all IDL conversions and before the HTML drawing-loss check.
+            // The operation realm's DOMException prototype is a traced capture.
+            float arc_values[5] = {};
+            if (arc || arc_to) {
+                for (int i = 0; i < count; ++i) {
+                    arc_values[i] = static_cast<float>(values[i]);
+                    if (!std::isfinite(arc_values[i])) return undefined();
+                }
+                if (arc_values[arc_to ? 4 : 2] < 0) {
+                    char radius[64];
+                    std::snprintf(radius, sizeof(radius), "%g", static_cast<double>(arc_values[arc_to ? 4 : 2]));
+                    js_throw(make_dom_exception_with_prototype(JsValue::current_captured()[1].property_cell(),
+                        "IndexSizeError", std::string("Failed to execute '") + name + "' on '" + interface_name +
+                        "': The radius provided (" + radius + ") is negative."));
+                }
+            }
             // HTML drawing state is lost when its document is discarded, not
             // when this function's realm ends. Check after conversion: authored
             // valueOf may remove/navigate the receiver's frame. Offscreen state
@@ -4825,17 +4857,24 @@ void setup_canvas_2d_context(Iface& I) {
                     std::dynamic_pointer_cast<CanvasCoordinateLifetime>(value->property_cell()->exotic) : nullptr;
                 if (state && state->lost) return undefined();
             }
-            if (bezier) context->bezier_curve_to(static_cast<float>(values[0]), static_cast<float>(values[1]),
+            if (arc_to) context->arc_to(arc_values[0], arc_values[1], arc_values[2], arc_values[3], arc_values[4]);
+            else if (arc) context->arc(arc_values[0], arc_values[1], arc_values[2], arc_values[3], arc_values[4],
+                                  args.size() >= 6 && args[5].is_truthy());
+            else if (bezier) context->bezier_curve_to(static_cast<float>(values[0]), static_cast<float>(values[1]),
                                                static_cast<float>(values[2]), static_cast<float>(values[3]),
                                                static_cast<float>(values[4]), static_cast<float>(values[5]));
+            else if (quadratic) context->quadratic_curve_to(static_cast<float>(values[0]), static_cast<float>(values[1]),
+                                                        static_cast<float>(values[2]), static_cast<float>(values[3]));
             else if (rect) context->rect(static_cast<float>(values[0]), static_cast<float>(values[1]),
                                     static_cast<float>(values[2]), static_cast<float>(values[3]));
             else if (move) context->move_to(static_cast<float>(values[0]), static_cast<float>(values[1]));
             else context->line_to(static_cast<float>(values[0]), static_cast<float>(values[1]));
             return undefined();
         });
-        operation.set_payload_captured({JsValue::make_object(
-            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)])});
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        if (arc || arc_to) operation.set_payload_captured({type_error_prototype, JsValue::make_object(I.realm.proto("DOMException"))});
+        else operation.set_payload_captured({type_error_prototype});
         define_method_value(I.proto, name, std::move(operation));
     }
     for (const char* name : {"beginPath", "closePath"}) {
@@ -4902,7 +4941,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo"})
         context.property_cell()->properties.erase(name);
 }
 

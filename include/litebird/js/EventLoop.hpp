@@ -18,7 +18,7 @@ namespace litebird {
 
 /// Safety ceiling for one-shot page settlement. The wall-time limit remains
 /// the second bound for a page that continuously queues work.
-inline constexpr size_t kPageSettleCallbackLimit = 750000;
+inline constexpr size_t kPageSettleCallbackLimit = 1'000'000;
 
 using TimerCallback = std::function<void()>;
 

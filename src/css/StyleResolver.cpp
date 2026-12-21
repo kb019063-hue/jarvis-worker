@@ -1297,6 +1297,7 @@ bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uin
 
 std::size_t ComputedStyle::hash() const {
     std::size_t h = static_cast<std::size_t>(display);
+    h = h * 7u + static_cast<std::size_t>(list_style_type);
     hash_color(h, color);
     hash_color(h, background_color);
     hash_combine(h, dark_color_scheme ? 1u : 0u);
@@ -1341,7 +1342,10 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, static_cast<std::size_t>(border_style.right));
     hash_combine(h, static_cast<std::size_t>(border_style.bottom));
     hash_combine(h, static_cast<std::size_t>(border_style.left));
-    hash_color(h, border_color);
+    hash_color(h, border_color.top);
+    hash_color(h, border_color.right);
+    hash_color(h, border_color.bottom);
+    hash_color(h, border_color.left);
     hash_combine(h, hash_float(border_radius));
     hash_combine(h, hash_float(border_radius_percent));
     // The outline is part of the key: two boxes that differ only in it paint
@@ -1751,12 +1755,16 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         td, th { display: table-cell; }
         th { font-weight: 700; text-align: center; }
 
-        html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, li,
+        html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol,
         section, article, header, footer, nav, main, pre, blockquote, details, summary,
         form, aside, figure, figcaption, fieldset, legend, dl, dt, dd, address,
         center, hgroup, menu, dir, search, listing, hr {
             display: block;
         }
+        li { display: list-item; }
+        ol { list-style-type: decimal; }
+        :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: circle; }
+        :is(ol, ul, menu, dir) :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: square; }
         span, a, strong, b, em, i, code {
             display: inline;
         }
@@ -2191,30 +2199,48 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
     // Match pseudo-classes
     if (!sel.pseudo_classes.empty()) {
         auto parent = element->parent();
+        // The sibling list is materialized only when a pseudo-class asks for
+        // it. Building it eagerly cost one walk of the parent's children per
+        // rule per element: a page whose elements share one parent of 120,000
+        // children paid that walk for the sheet's own `:is()` rules, and the
+        // cascade was quadratic in the page's element count (Phase 1238: the
+        // list-nesting rules were the first sheet rules with a
+        // pseudo-class). What a branch reads below is what it read before.
         std::vector<std::shared_ptr<Element>> sibling_elements;
-        if (parent) {
-            for (const auto& child : parent->children()) {
-                if (auto el_child = std::dynamic_pointer_cast<Element>(child)) {
-                    sibling_elements.push_back(el_child);
+        bool sibling_elements_ready = false;
+        auto the_sibling_elements = [&]() -> const std::vector<std::shared_ptr<Element>>& {
+            if (!sibling_elements_ready) {
+                if (parent) {
+                    for (const auto& child : parent->children()) {
+                        if (auto el_child = std::dynamic_pointer_cast<Element>(child)) {
+                            sibling_elements.push_back(el_child);
+                        }
+                    }
                 }
+                sibling_elements_ready = true;
             }
-        }
+            return sibling_elements;
+        };
 
         for (const auto& pc : sel.pseudo_classes) {
             const std::string& name = pc.name;
             const std::string& arg = pc.argument;
 
             if (name == "first-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.empty() || sibling_elements.front() != element) return false;
             } else if (name == "last-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.empty() || sibling_elements.back() != element) return false;
             } else if (name == "only-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.size() != 1 || sibling_elements.front() != element) return false;
             } else if (name == "nth-child" || name == "nth-last-child") {
                 if (pc.compiled_arg) {
                     if (!pc.compiled_arg->matches(*element)) return false;
                     continue;
                 }
+                const auto& sibling_elements = the_sibling_elements();
                 int idx = 1;
                 bool found = false;
                 for (size_t i = 0; i < sibling_elements.size(); ++i) {
@@ -2229,20 +2255,20 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (!found || !match_nth_formula(idx, arg)) return false;
             } else if (name == "first-of-type") {
                 std::shared_ptr<Element> first;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) { first = sib; break; }
                 }
                 if (first != element) return false;
             } else if (name == "last-of-type") {
                 std::shared_ptr<Element> last;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) last = sib;
                 }
                 if (last != element) return false;
             } else if (name == "only-of-type") {
                 int count = 0;
                 bool mine = false;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) {
                         ++count;
                         if (sib == element) mine = true;
@@ -2251,7 +2277,7 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (!mine || count != 1) return false;
             } else if (name == "nth-of-type" || name == "nth-last-of-type") {
                 std::vector<std::shared_ptr<Element>> of_type;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) of_type.push_back(sib);
                 }
                 int idx = 1;
@@ -3523,6 +3549,44 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         return Color::looks_like_color(token);
     };
 
+    // CSS Lists 3 §3: `list-style` is `<'list-style-position'> ||
+    // <'list-style-image'> || <'list-style-type'>`, in any order, any of the
+    // three omitted. `none` alone sets the image and the type both to `none`
+    // (CSS Lists 3 §3: "if one `none` is present, it sets both"). The layout
+    // draws the type, so the expansion reaches `list-style-type` at least;
+    // the position and the image are set from what the value named so an
+    // author declaration cannot leave them at the initial by accident.
+    if (prop == "list-style") {
+        const auto tokens = split_tokens(val);
+        std::string type, image, position;
+        int nones = 0;
+        for (const auto& token : tokens) {
+            std::string low = token;
+            for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (low == "inside" || low == "outside") {
+                position = low;
+            } else if (low.rfind("url(", 0) == 0 || low == "none") {
+                // A `url()` names the image; a bare `none` is kept for the
+                // both-of-them rule below.
+                if (low.rfind("url(", 0) == 0) image = token;
+                else ++nones;
+            } else {
+                type = token;
+            }
+        }
+        if (nones > 0 && type.empty() && image.empty()) {
+            type = "none";
+            image = "none";
+        } else if (nones > 0) {
+            // `none url(x)` or `none disc`: the `none` is the image's.
+            if (image.empty()) image = "none";
+        }
+        out.emplace_back("list-style-type", type.empty() ? (nones > 0 ? "none" : "disc") : type);
+        out.emplace_back("list-style-image", image.empty() ? "none" : image);
+        out.emplace_back("list-style-position", position.empty() ? "outside" : position);
+        return true;
+    }
+
     // One-to-four value box shorthands: top, right, bottom, left.
     if (prop == "margin" || prop == "padding" || prop == "border-width" || prop == "border-color" ||
         prop == "border-style" || prop == "inset") {
@@ -4424,10 +4488,17 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
 std::string StyleResolver::evaluate_content(const std::string& raw_in,
                                             const Element* element,
                                             const std::unordered_map<std::string, std::string>& vars,
-                                            const std::unordered_map<std::string, std::vector<int>>* counters) const {
+                                            const std::unordered_map<std::string, std::vector<int>>* counters,
+                                            bool* plain) const {
+    if (plain) *plain = true;
     std::string raw = raw_in;
     if (raw.find("var(") != std::string::npos && !vars.empty()) {
-        raw = resolve_var_functions(raw, vars);
+        // A reference that is not set and has no fallback makes the
+        // declaration invalid at computed-value time (CSS Variables 1 §3): the
+        // text is evaluated as before, and a reader is told.
+        bool invalid = false;
+        raw = resolve_var_functions(raw, vars, 0, &invalid);
+        if (invalid && plain) *plain = false;
     }
     std::string trimmed = css_trim_copy(raw);
     std::string lower = css_to_lower(trimmed);
@@ -4447,6 +4518,7 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
             if (css_decode_string_at(raw, i, text)) {
                 result += text;
             } else {
+                if (plain) *plain = false;
                 ++i;
             }
             continue;
@@ -4484,8 +4556,13 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
                 } else if (lower_ident == "counters") {
                     result += eval_counters_function(inner, counters);
                 } else if (lower_ident == "url") {
+                    if (plain) *plain = false;
                 } else if (lower_ident == "var") {
+                    // A `var()` the substitution did not take out: there were
+                    // no custom properties to substitute it with.
+                    if (plain) *plain = false;
                 } else {
+                    if (plain) *plain = false;
                 }
                 i = k;
                 continue;
@@ -4494,9 +4571,16 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
             else if (lower_ident == "close-quote") result += "\"";
             else if (lower_ident == "no-open-quote" || lower_ident == "no-close-quote") { }
             else if (lower_ident == "normal" || lower_ident == "none") { }
-            else { }
+            else {
+                // An ident that is no component of a content list: the
+                // declaration is not one (CSS Generated Content 3 §2).
+                if (plain) *plain = false;
+            }
             continue;
         }
+        // A character that is no part of a component -- the `/` of an
+        // alternative text, say, which this evaluator does not read.
+        if (plain) *plain = false;
         ++i;
     }
     return result;
@@ -4927,7 +5011,8 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.display = Display::Block;
         } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
             style.display = Display::Inline;
-        } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
+        } else if (val_lower == "block") style.display = Display::Block;
+        else if (val_lower == "list-item") style.display = Display::ListItem;
         else if (val_lower == "inline") style.display = Display::Inline;
         else if (val_lower == "flex") style.display = Display::Flex;
         else if (val_lower == "inline-flex") { style.display = Display::InlineFlex; style.inline_outside = true; }
@@ -5917,7 +6002,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             Color parsed;
             if (Color::looks_like_color(part) &&
                 Color::try_parse(part, parsed, style.color, style.dark_color_scheme)) {
-                style.border_color = parsed;
+                style.border_color = EdgeColors(parsed);
             } else if (std::isdigit(static_cast<unsigned char>(part[0]))) {
                 style.border_width = EdgeSizes(parse_length(part, 0.0f));
             }
@@ -5947,7 +6032,14 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                prop == "border-bottom-color" || prop == "border-left-color") {
         Color parsed;
         if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
-            style.border_color = parsed;
+            // One value for `border-color` (the one-to-four split reached the
+            // longhands through expand_shorthand first); a longhand colours
+            // its own edge and leaves the other three as they are.
+            if (prop == "border-top-color") style.border_color.top = parsed;
+            else if (prop == "border-right-color") style.border_color.right = parsed;
+            else if (prop == "border-bottom-color") style.border_color.bottom = parsed;
+            else if (prop == "border-left-color") style.border_color.left = parsed;
+            else style.border_color = EdgeColors(parsed);
         }
     } else if (prop == "border-style" || prop == "border-top-style" || prop == "border-right-style" ||
                prop == "border-bottom-style" || prop == "border-left-style") {
@@ -6266,6 +6358,28 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.text_underline_offset_kind = kind;
                 style.text_underline_offset = value;
             }
+        }
+    } else if (prop == "list-style-type") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.list_style_type =
+                m_inherit_parent ? m_inherit_parent->list_style_type : ListStyleType::Disc;
+        } else if (val_lower == "initial") {
+            style.list_style_type = ListStyleType::Disc;
+        } else if (val_lower == "disc") {
+            style.list_style_type = ListStyleType::Disc;
+        } else if (val_lower == "circle") {
+            style.list_style_type = ListStyleType::Circle;
+        } else if (val_lower == "square") {
+            style.list_style_type = ListStyleType::Square;
+        } else if (val_lower == "decimal") {
+            style.list_style_type = ListStyleType::Decimal;
+        } else if (val_lower == "none") {
+            style.list_style_type = ListStyleType::None;
+        } else {
+            // A keyword whose glyph is its own text (the alphabets, the CJK
+            // styles) is recognised by the computed style's sheet but is not
+            // drawn here: this change covers the four the row names.
+            style.list_style_type = ListStyleType::Other;
         }
     } else if (prop == "white-space") {
         if (val_lower == "initial") {
@@ -7151,7 +7265,7 @@ bool StyleResolver::get_inline_property(const Element& el, const std::string& pr
     return found;
 }
 
-ContainerType StyleResolver::fast_container_type(const Element& el) const {
+ContainerType StyleResolver::fast_container_type(const std::shared_ptr<Element>& el) const {
     // Inline style has highest priority (except !important which we ignore for container-type)
     std::string inline_val;
     ContainerType result = ContainerType::Normal;
@@ -7170,35 +7284,36 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
             bool has_ct_decl = false;
             for (const auto& d : rule.declarations) if (d.property == "container-type" || d.property == "container") { has_ct_decl = true; break; }
             if (!has_ct_decl) continue;
-            // We need to know if rule matches el. Use matches_selector if we can get shared_ptr.
-            // Try to get shared_ptr via element's parent's children list? Heavy.
-            // Instead, we will conservatively assume that if there's only one id selector and it matches el's id, it's a match.
-            // This is sufficient for the test suite where container is #container.
+            // Does the rule match el? A selector carrying the element's id is
+            // the quick answer the #820 nest of fourteen `div`s was made fast
+            // on; what that cannot say — a class, a type selector, any other
+            // way of naming the container — the matcher says (finding 1275).
             for (const auto& sel : rule.selectors) {
-                // Quick id check
+                bool match = false;
                 for (const auto& part : sel.parts) {
-                    if (!part.id.empty() && part.id == el.get_attribute("id")) {
-                        // Consider it a match and apply its declarations
-                        for (const auto& d : rule.declarations) {
-                            if (d.property == "container-type") {
-                                std::string v = d.value;
-                                for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                                if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
-                                else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
-                                else if (v.find("normal") != std::string::npos || v.find("none") != std::string::npos) { result = ContainerType::Normal; has_result = true; }
-                            } else if (d.property == "container") {
-                                std::string v = d.value;
-                                for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                                if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
-                                else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
-                            }
-                        }
+                    if (!part.id.empty() && part.id == el->get_attribute("id")) { match = true; break; }
+                }
+                if (!match) match = matches_selector(el, sel);
+                if (!match) continue;
+                // Consider it a match and apply its declarations
+                for (const auto& d : rule.declarations) {
+                    if (d.property == "container-type") {
+                        std::string v = d.value;
+                        for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
+                        else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
+                        else if (v.find("normal") != std::string::npos || v.find("none") != std::string::npos) { result = ContainerType::Normal; has_result = true; }
+                    } else if (d.property == "container") {
+                        std::string v = d.value;
+                        for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
+                        else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
                     }
                 }
             }
         }
     }
-    if (get_inline_property(el, "container-type", inline_val)) {
+    if (get_inline_property(*el, "container-type", inline_val)) {
         std::string v = inline_val;
         for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (v.find("inline-size") != std::string::npos) return ContainerType::InlineSize;
@@ -7206,7 +7321,7 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
         if (v.find("normal") != std::string::npos || v.find("none") != std::string::npos) return ContainerType::Normal;
         return ContainerType::Normal;
     }
-    if (get_inline_property(el, "container", inline_val)) {
+    if (get_inline_property(*el, "container", inline_val)) {
         std::string v = inline_val;
         for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (v.find("inline-size") != std::string::npos) return ContainerType::InlineSize;
@@ -7216,35 +7331,69 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
     return ContainerType::Normal;
 }
 
-float StyleResolver::fast_width_px(const Element& el) const {
+float StyleResolver::fast_width_px(const std::shared_ptr<Element>& el) const {
+    // The width the box declares: its inline style first, then the last
+    // author rule that names it and declares one.
+    std::string declared;
+    bool have = false;
     std::string inline_val;
-    if (get_inline_property(el, "width", inline_val)) {
-        float w = parse_length(inline_val, -1.0f);
-        if (w >= 0) return w;
-        // try directly parsing px
-        try { std::string low=inline_val; for(char& c:low) c=std::tolower((unsigned char)c); size_t pos=low.find("px"); if(pos!=std::string::npos){ return std::stof(low.substr(0,pos)); } } catch(...){}
-    }
-    // Author sheets: last matching width wins
-    float found = -1;
-    for (const auto& sheet : m_author_sheets) {
-        for (const auto& rule : sheet.rules) {
-            if (!rule.container_queries.empty()) continue;
-            if (!rule.media_queries.empty()) {
-                bool ok=true; for(auto& mq: rule.media_queries) if(!mq.matches(m_viewport_width,m_viewport_height,"screen",device_width(),device_height())){ ok=false; break; } if(!ok) continue;
-            }
-            bool has_w=false; for(auto& d: rule.declarations) if(d.property=="width") has_w=true; if(!has_w) continue;
-            for (const auto& sel : rule.selectors) {
-                for (const auto& part : sel.parts) if(!part.id.empty() && part.id==el.get_attribute("id")) {
-                    for(auto& d: rule.declarations) if(d.property=="width"){ float w=parse_length(d.value,-1); if(w>=0) found=w; }
+    if (get_inline_property(*el, "width", inline_val)) {
+        declared = inline_val;
+        have = true;
+    } else {
+        // Author sheets: last matching width wins
+        for (const auto& sheet : m_author_sheets) {
+            for (const auto& rule : sheet.rules) {
+                if (!rule.container_queries.empty()) continue;
+                if (!rule.media_queries.empty()) {
+                    bool ok=true; for(auto& mq: rule.media_queries) if(!mq.matches(m_viewport_width,m_viewport_height,"screen",device_width(),device_height())){ ok=false; break; } if(!ok) continue;
+                }
+                bool has_w=false; for(auto& d: rule.declarations) if(d.property=="width") has_w=true; if(!has_w) continue;
+                for (const auto& sel : rule.selectors) {
+                    // The id quick answer first, the matcher for what it
+                    // cannot say — a class, a type selector, the rest
+                    // (finding 1275).
+                    bool match = false;
+                    for (const auto& part : sel.parts) if(!part.id.empty() && part.id==el->get_attribute("id")) { match = true; break; }
+                    if (!match) match = matches_selector(el, sel);
+                    if (!match) continue;
+                    for(auto& d: rule.declarations) if(d.property=="width"){ declared = d.value; have = true; }
                 }
             }
         }
     }
-    if (found >=0) return found;
-    return -1;
+    // A percentage and `auto` resolve against the containing block's own
+    // inline size, itself read the same way up the tree, the initial
+    // containing block being the viewport. `auto` is the containing block's
+    // width: the box's own decoration is not subtracted from it — the row's
+    // cases have none (finding 1275).
+    const auto containing = [&]() -> float {
+        std::shared_ptr<Node> up = el->parent();
+        while (up && !up->is_element()) up = up->parent();
+        if (!up) return m_viewport_width;
+        return fast_width_px(std::dynamic_pointer_cast<Element>(up));
+    };
+    if (!have) return containing();
+    std::string value = declared;
+    for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    value = std::string(css_trim_view(value));
+    if (!value.empty() && value.back() == '%') {
+        // A percentage of the containing block's width.
+        try {
+            const float pct = std::stof(value.substr(0, value.size() - 1));
+            const float base = containing();
+            return (base >= 0.0f) ? base * pct / 100.0f : -1.0f;
+        } catch (...) { return -1.0f; }
+    }
+    if (value.empty() || value == "auto" || value == "normal" || value == "none") return containing();
+    float w = parse_length(declared, -1.0f);
+    if (w >= 0) return w;
+    // try directly parsing px
+    try { size_t pos=value.find("px"); if(pos!=std::string::npos){ return std::stof(value.substr(0,pos)); } } catch(...){}
+    return -1.0f;
 }
 
-std::vector<std::string> StyleResolver::fast_container_names(const Element& el) const {
+std::vector<std::string> StyleResolver::fast_container_names(const std::shared_ptr<Element>& el) const {
     // The names of a query container, read the way `fast_container_type`
     // reads its type: the element's own `container-name` or `container`
     // shorthand first, then the author sheets, last match wins.
@@ -7269,8 +7418,8 @@ std::vector<std::string> StyleResolver::fast_container_names(const Element& el) 
         return names;
     };
     std::string inline_val;
-    if (get_inline_property(el, "container-name", inline_val)) return names_of(inline_val, false);
-    if (get_inline_property(el, "container", inline_val)) return names_of(inline_val, true);
+    if (get_inline_property(*el, "container-name", inline_val)) return names_of(inline_val, false);
+    if (get_inline_property(*el, "container", inline_val)) return names_of(inline_val, true);
     std::vector<std::string> result;
     for (const auto& sheet : m_author_sheets) {
         for (const auto& rule : sheet.rules) {
@@ -7285,16 +7434,18 @@ std::vector<std::string> StyleResolver::fast_container_names(const Element& el) 
                 if (d.property == "container-name" || d.property == "container") { has_name_decl = true; break; }
             }
             if (!has_name_decl) continue;
-            // The same approximation `fast_container_type` makes: a selector
-            // that names the element's id is taken to match it.
+            // The id quick answer, then the matcher — the same two steps
+            // `fast_container_type` takes (finding 1275).
             for (const auto& sel : rule.selectors) {
+                bool match = false;
                 for (const auto& part : sel.parts) {
-                    if (!part.id.empty() && part.id == el.get_attribute("id")) {
-                        for (const auto& d : rule.declarations) {
-                            if (d.property == "container-name") result = names_of(d.value, false);
-                            else if (d.property == "container") result = names_of(d.value, true);
-                        }
-                    }
+                    if (!part.id.empty() && part.id == el->get_attribute("id")) { match = true; break; }
+                }
+                if (!match) match = matches_selector(el, sel);
+                if (!match) continue;
+                for (const auto& d : rule.declarations) {
+                    if (d.property == "container-name") result = names_of(d.value, false);
+                    else if (d.property == "container") result = names_of(d.value, true);
                 }
             }
         }
@@ -7317,19 +7468,19 @@ float StyleResolver::query_container_inline_size(const std::shared_ptr<Element>&
     auto parent = element->parent();
     while (parent) {
         if (parent->is_element()) {
-            auto* raw = static_cast<Element*>(parent.get());
-            ContainerType ct = fast_container_type(*raw);
+            auto raw = std::dynamic_pointer_cast<Element>(parent);
+            ContainerType ct = fast_container_type(raw);
             if (ct == ContainerType::InlineSize || ct == ContainerType::Size) {
                 // A name filters the query containers to those of that name
                 // (CSS Containment 3 §4.4); an unnamed query takes the nearest.
                 bool named_ok = name.empty();
                 if (!named_ok) {
-                    for (const auto& candidate : fast_container_names(*raw)) {
+                    for (const auto& candidate : fast_container_names(raw)) {
                         if (candidate == name) { named_ok = true; break; }
                     }
                 }
                 if (named_ok) {
-                    float w = fast_width_px(*raw);
+                    float w = fast_width_px(raw);
                     float res = (w >= 0 ? w : -1.0f);
                     if (named) (*named)[name] = res;
                     else m_container_inline_cache[key] = res;
@@ -7349,8 +7500,8 @@ bool StyleResolver::has_named_container_ancestor(const std::shared_ptr<Element>&
     auto parent = element->parent();
     while (parent) {
         if (parent->is_element()) {
-            auto* raw = static_cast<Element*>(parent.get());
-            for (const auto& candidate : fast_container_names(*raw)) {
+            auto raw = std::dynamic_pointer_cast<Element>(parent);
+            for (const auto& candidate : fast_container_names(raw)) {
                 if (candidate == name) return true;
             }
         }
@@ -7613,6 +7764,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         style.text_align = parent_style->text_align;
+        // `list-style-type` inherits (CSS Lists 3): an `ol` carries `decimal`
+        // from the sheet and its items carry it from the `ol`.
+        style.list_style_type = parent_style->list_style_type;
         style.text_indent = parent_style->text_indent;
         style.text_indent_percent = parent_style->text_indent_percent;
         style.text_indent_calc = parent_style->text_indent_calc;
@@ -8700,7 +8854,10 @@ void StyleResolver::interpolate_styles(ComputedStyle& target, const ComputedStyl
     target.opacity = lerp_f(from.opacity, to.opacity, t);
     target.color = lerp_color(from.color, to.color, t);
     target.background_color = lerp_color(from.background_color, to.background_color, t);
-    target.border_color = lerp_color(from.border_color, to.border_color, t);
+    target.border_color = EdgeColors(lerp_color(from.border_color.top, to.border_color.top, t),
+                                     lerp_color(from.border_color.right, to.border_color.right, t),
+                                     lerp_color(from.border_color.bottom, to.border_color.bottom, t),
+                                     lerp_color(from.border_color.left, to.border_color.left, t));
 
     if (from.width >= 0.0f && to.width >= 0.0f) target.width = lerp_f(from.width, to.width, t);
     if (from.height >= 0.0f && to.height >= 0.0f) target.height = lerp_f(from.height, to.height, t);

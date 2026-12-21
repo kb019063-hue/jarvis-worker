@@ -6,21 +6,68 @@ counts preserved segment breaks when it estimates the used height of supported
 text content with `white-space: pre-line`, including empty and final lines.
 Other whitespace modes and layout rectangles have independent limitations.
 
-**Still open:** `getComputedStyle(el, "::before").width` and `.height` answer
-`auto` for a block-level generated box whose `content` is `counter(c)`,
-`counters(c, ".")`, `open-quote`, `"a" counter(c) "b"` or `var(--x)`, where
-Chromium 158.0.8127.0 answers `300px` and `12px`; with `width: 50px` on the
-box the width is answered and the height is still `auto`. The layout has the
-box — the element is `24px` high, as in Chromium — but the reader's
-`generated_box_text` reads strings and `attr()` alone and gives up on the
-rest. Before Phase 1247, `content: "a\A b"; white-space: pre-line` was
-answered `12px` high where Chromium answers `24px`. Measured on 9 December
-2026 on the merge base `a7a3bcee` with Phase 990's layout.
+**Answered since Phase 1249**
+([phase](../phases/1249-a-generated-boxs-used-size-is-answered-for-counter-content-and-pre-line-text.md),
+[finding](../findings/1249-a-generated-boxs-used-size-was-not-answered-for-counter-content-or-pre-line-text.md)):
+a block-level `::before` of a 300px host in `font: 16px/12px monospace` whose
+`content` is `counter(c)`, `counters(c, ".")`, `open-quote`,
+`"a" counter(c) "b"` or `var(--x)` answers `300px` and `12px`, and `50px` and
+`12px` with `width: 50px`, as Chromium 158.0.0 does. The layout keeps the text
+it put in each of an element's two generated boxes, and the reader reads a
+list that holds a counter, a quote keyword or a `var()` from there, when every
+component of the list is a text component. The line count breaks at every
+preserved newline: `pre-line` as Phase 1247 left it, and `pre-wrap` and
+`break-spaces` beside it; and the newline that ends the text opens no line,
+which `pre` counted as one. Measured on 19 December 2026 on `main`
+`66cf073b`.
+
+How it was: `getComputedStyle(el, "::before").width` and `.height` answered
+`auto` for all five contents, where Chromium 158.0.8127.0 answers `300px` and
+`12px`; with `width: 50px` on the box the width was answered and the height
+was still `auto`. The layout had the box — the element was `24px` high, as in
+Chromium — but the reader's `generated_box_text` read strings and `attr()`
+alone and gave up on the rest. And `content: "a\A b"; white-space: pre-line`
+on a block box was answered `12px` high where Chromium answers `24px`: the
+reader counted a line for `pre` and not for `pre-line`. Measured on 9
+December 2026 on the merge base `a7a3bcee` with Phase 990's layout, and
+again on 19 December 2026 on `main` `66cf073b`.
+
+**Still open:** what Phase 1249 found and did not do.
+
+- A `counters()` that names no counter makes no text. The engine's layout
+  gives the box no line (the host is `0px` high) where Chromium gives one
+  (`12px`), and the reader has no text to read: `auto` / `auto` against
+  `300px` / `12px`. `counter()` is not affected: a counter that does not
+  exist is `0`.
+- A `close-quote` with no `open-quote` before it is painted by the engine's
+  layout and not by Chromium (CSS Generated Content 3 §2.4: at quote depth 0
+  a `close-quote` inserts nothing), and the engine takes no notice of the
+  `quotes` property. The reader answers what the engine laid out, so
+  `content: close-quote` reads `300px` / `12px` where Chromium answers
+  `300px` / `0px`. Before Phase 1249 the reader answered `auto` / `auto` for
+  it.
+- A list with a `url()` or an alternative text in it is not answered, as it
+  was not before: the engine paints no picture for `content`, and the box's
+  height would be the picture's. `counter(c) url(x.png)` and
+  `counter(c) / "alt"` answer `auto` / `auto` where Chromium answers `300px`
+  / `12px`.
+- A list that is not a content list is painted by the engine's layout and
+  generates no box in Chromium: `"a" var(--x) "b"` with `--x: mid` has a host
+  `12px` high here and `0px` there. The reader gives up on it.
+- The computed `content` of a list with a `var()` in it is still not read:
+  `content: var(--x)` with `--x: "hi"` answers `none` where Chromium answers
+  `"hi"`, because a `var()` in a pseudo-element's block does not see a
+  custom property set on the originating element. The used size does not
+  depend on it.
+
+The row stays open rather than struck through, for the first of these.
 
 ## Files
 
-`src/js/DomStyleBindings.cpp` (`generated_box_text`, `generated_used_size`),
-`tests/suites/`
+`src/js/DomStyleBindings.cpp` (`generated_box_text`, `generated_used_size`,
+`generated_line_count`), `include/litebird/dom/Element.hpp`
+(`generated_text`), `src/layout/LayoutTree.cpp` (`generated_box`),
+`src/css/StyleResolver.cpp` (`evaluate_content`), `tests/suites/`
 
 ## Described in
 
@@ -35,4 +82,6 @@ Akin to "A generated box's used size is not answered for a flex item that
 grows, a vertical writing mode or a legacy display keyword": the reader works
 the size out from the box's computed style, and says `auto` when it cannot.
 Start from what `generated_box_text` reads, or from the box the layout has
-kept for a generated box since Phase 990.
+kept for a generated box since Phase 990. Phase 1249 took the second: a
+counter is evaluated against the counter state of the place the box stands
+in, which the reader does not have.

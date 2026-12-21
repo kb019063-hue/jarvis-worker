@@ -1,13 +1,13 @@
 # A removed frame's HTML canvas still records paths
 
-**Still open beyond Phase 1251:** saved `arc` and `quadraticCurveTo`
-on an HTML context retained after its frame is removed still record paths.
-`tests/canvas/1251-other-path-control.js` measures both: Chromium 158 false,
-main and Phase 1251 true; offscreen true on both, with an end sentinel. Other
-legacy path operations have not been surveyed. Phase 1251 repairs `rect` and
-`bezierCurveTo` drawing lifetime, but does not claim a general retained-path
-repair. See [Phase 1251](../phases/1251-retained-rect-and-bezier.md) and
-[Finding 1251](../findings/1251-retained-path-operations.md).
+**Still open beyond Phase 1282:** saved `ellipse` and `roundRect` on an
+HTML canvas retained after frame removal still record paths. The independent
+`tests/canvas/1272-other-path-control.js` measures each: Chromium 158 false,
+main and Phase 1282 true; offscreen true on both. Other legacy path operations
+have not been surveyed. Phase 1282 repairs `arcTo`, Phase 1272 `arc`, Phase
+1258 `quadraticCurveTo`, and Phase 1251 `rect` and `bezierCurveTo`; none claims
+a general retained-path repair. See [Phase 1282](../phases/1282-retained-canvas-arcto.md)
+and [Finding 1282](../findings/1282-arcto-on-a-discarded-canvas.md).
 
 ## Coordinate repair after the second return
 
@@ -24,8 +24,8 @@ consulted, including removal inside `valueOf`.
 The original 17 questions are retained and must have **zero LOST**, with no
 landing-rule exception; all 113 expanded lifetime questions must match the
 browser. Other retained-object/operation faults, including task 1111, are not
-claimed fixed. Phase 1251 repairs the former `rect` control; the other path
-controls above keep this broader task open.
+claimed fixed. Phases 1251, 1258, 1272 and 1282 repair the former `rect`,
+`quadraticCurveTo`, `arc` and `arcTo` controls; the additional path controls above keep this broader task open.
 
 ## Historical fault
 

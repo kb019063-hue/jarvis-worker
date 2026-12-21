@@ -415,6 +415,134 @@ void build_edges(
     }
 }
 
+inline float quantize_q16(float v) {
+    return static_cast<float>(std::nearbyint(static_cast<double>(v) * 16.0) / 16.0);
+}
+
+inline float rect_aa_coverage(float x0, float y0, float x1, float y1, int px, int py) {
+    const float w = x1 - x0;
+    const float h = y1 - y0;
+    if (w <= 0.0f || h <= 0.0f) return 0.0f;
+    const float wx = std::min(w, 1.0f);
+    const float wy = std::min(h, 1.0f);
+    if (w < 1.0f) {
+        const float cx = 0.5f * (x0 + x1);
+        x0 = cx - 0.5f;
+        x1 = cx + 0.5f;
+    }
+    if (h < 1.0f) {
+        const float cy = 0.5f * (y0 + y1);
+        y0 = cy - 0.5f;
+        y1 = cy + 0.5f;
+    }
+    const float fx = std::max(0.0f, std::min(static_cast<float>(px) + 1.0f, x1) -
+                                     std::max(static_cast<float>(px), x0));
+    const float fy = std::max(0.0f, std::min(static_cast<float>(py) + 1.0f, y1) -
+                                     std::max(static_cast<float>(py), y0));
+    if (fx <= 0.0f || fy <= 0.0f) return 0.0f;
+    return std::min(quantize_q16(fx * wx), quantize_q16(fy * wy));
+}
+
+inline float quad_aa_coverage(const Point pts[4], int px, int py, bool use_q16) {
+    const float cx = 0.25f * (pts[0].x + pts[1].x + pts[2].x + pts[3].x);
+    const float cy = 0.25f * (pts[0].y + pts[1].y + pts[2].y + pts[3].y);
+    const float x = static_cast<float>(px) + 0.5f;
+    const float y = static_cast<float>(py) + 0.5f;
+    float cov = 1.0f;
+    for (int i = 0; i < 4; ++i) {
+        const Point& a = pts[i];
+        const Point& b = pts[(i + 1) & 3];
+        const float ex = b.x - a.x;
+        const float ey = b.y - a.y;
+        const float elen = std::hypot(ex, ey);
+        if (elen <= 1e-6f) return 0.0f;
+        float nx = -ey / elen;
+        float ny = ex / elen;
+        if (nx * (cx - a.x) + ny * (cy - a.y) < 0.0f) {
+            nx = -nx;
+            ny = -ny;
+        }
+        const float d = nx * (x - a.x) + ny * (y - a.y);
+        const float norm_l1 = std::abs(nx) + std::abs(ny);
+        float c = std::clamp(d / norm_l1 + 0.5f, 0.0f, 1.0f);
+        if (use_q16) c = quantize_q16(c);
+        if (c < cov) cov = c;
+        if (cov <= 0.0f) return 0.0f;
+    }
+    return cov;
+}
+
+inline float circle_aa_coverage(float cx, float cy, float r, int px, int py) {
+    const float xc = static_cast<float>(px) + 0.5f;
+    const float yc = static_cast<float>(py) + 0.5f;
+    if (xc < cx - r - 0.5f || xc >= cx + r + 0.5f ||
+        yc < cy - r - 0.5f || yc >= cy + r + 0.5f) {
+        return 0.0f;
+    }
+    const auto f = [cx, cy](int qx, int qy) {
+        const float dx = (static_cast<float>(qx) + 0.5f) - cx;
+        const float dy = (static_cast<float>(qy) + 0.5f) - cy;
+        return dx * dx + dy * dy;
+    };
+    const float f00 = f(px, py);
+    const float fx = f(px ^ 1, py);
+    const float fy = f(px, py ^ 1);
+    const float fw = std::abs(fx - f00) + std::abs(fy - f00);
+    if (fw <= 0.0f) return (f00 <= r * r) ? 1.0f : 0.0f;
+    return std::clamp(0.5f + (r * r - f00) / fw, 0.0f, 1.0f);
+}
+
+inline bool is_axis_aligned_ctm(const TransformMatrix2D& m) {
+    return (std::abs(m.b) < 1e-5f && std::abs(m.c) < 1e-5f) ||
+           (std::abs(m.a) < 1e-5f && std::abs(m.d) < 1e-5f);
+}
+
+inline bool is_axis_aligned_rect_poly(const std::vector<Point>& pts,
+                                      float& x0, float& y0, float& x1, float& y1) {
+    if (pts.size() != 4) return false;
+    for (const Point& p : pts) {
+        if (!is_finite_f(p.x) || !is_finite_f(p.y)) return false;
+    }
+    const auto edge_hv = [](const Point& a, const Point& b, bool horizontal) {
+        return horizontal ? (std::abs(a.y - b.y) < 1e-4f) : (std::abs(a.x - b.x) < 1e-4f);
+    };
+    const bool hv = edge_hv(pts[0], pts[1], true) && edge_hv(pts[1], pts[2], false) &&
+                    edge_hv(pts[2], pts[3], true) && edge_hv(pts[3], pts[0], false);
+    const bool vh = edge_hv(pts[0], pts[1], false) && edge_hv(pts[1], pts[2], true) &&
+                    edge_hv(pts[2], pts[3], false) && edge_hv(pts[3], pts[0], true);
+    if (!hv && !vh) return false;
+    float min_x = pts[0].x, max_x = pts[0].x;
+    float min_y = pts[0].y, max_y = pts[0].y;
+    for (int i = 1; i < 4; ++i) {
+        min_x = std::min(min_x, pts[i].x);
+        max_x = std::max(max_x, pts[i].x);
+        min_y = std::min(min_y, pts[i].y);
+        max_y = std::max(max_y, pts[i].y);
+    }
+    if (max_x - min_x <= 1e-5f || max_y - min_y <= 1e-5f) return false;
+    x0 = min_x;
+    y0 = min_y;
+    x1 = max_x;
+    y1 = max_y;
+    return true;
+}
+
+inline bool is_parallelogram_rect(const std::vector<Point>& pts) {
+    if (pts.size() != 4) return false;
+    for (const Point& p : pts) {
+        if (!is_finite_f(p.x) || !is_finite_f(p.y)) return false;
+    }
+    const float e0x = pts[1].x - pts[0].x;
+    const float e0y = pts[1].y - pts[0].y;
+    const float e1x = pts[2].x - pts[1].x;
+    const float e1y = pts[2].y - pts[1].y;
+    const float e2x = pts[3].x - pts[2].x;
+    const float e2y = pts[3].y - pts[2].y;
+    if (std::abs(e0x + e2x) > 1e-3f || std::abs(e0y + e2y) > 1e-3f) return false;
+    const float area2 = std::abs(e0x * e1y - e0y * e1x);
+    return area2 > 1e-4f;
+}
+
 } // namespace
 
 CanvasRenderingContext2D::CanvasRenderingContext2D(int width, int height) {
@@ -425,6 +553,8 @@ CanvasRenderingContext2D::CanvasRenderingContext2D(int width, int height) {
 
 void CanvasRenderingContext2D::resize(int w, int h) {
     m_clip_mask.clear();
+    m_clip_is_single_rect = false;
+    m_clip_x0 = m_clip_y0 = m_clip_x1 = m_clip_y1 = 0.0f;
     // Setting `width`/`height` gives the canvas a new bitmap, and a new bitmap
     // is origin-clean whatever the old one held (HTML §4.12.5.1).
     m_origin_clean = true;
@@ -502,6 +632,11 @@ void CanvasRenderingContext2D::save() {
     st.filter_list = filter_list;
     st.ctm = m_ctm;
     st.clip_mask = m_clip_mask;
+    st.clip_is_single_rect = m_clip_is_single_rect;
+    st.clip_x0 = m_clip_x0;
+    st.clip_y0 = m_clip_y0;
+    st.clip_x1 = m_clip_x1;
+    st.clip_y1 = m_clip_y1;
     m_state_stack.push_back(std::move(st));
 }
 
@@ -549,8 +684,15 @@ void CanvasRenderingContext2D::restore() {
     const size_t expected_mask_size = static_cast<size_t>(m_width) * static_cast<size_t>(m_height);
     if (st.clip_mask.size() == expected_mask_size) {
         m_clip_mask = std::move(st.clip_mask);
+        m_clip_is_single_rect = st.clip_is_single_rect;
+        m_clip_x0 = st.clip_x0;
+        m_clip_y0 = st.clip_y0;
+        m_clip_x1 = st.clip_x1;
+        m_clip_y1 = st.clip_y1;
     } else {
         m_clip_mask.clear();
+        m_clip_is_single_rect = false;
+        m_clip_x0 = m_clip_y0 = m_clip_x1 = m_clip_y1 = 0.0f;
     }
 }
 
@@ -609,6 +751,8 @@ void CanvasRenderingContext2D::reset_drawing_state() {
     filter_list.clear();
     m_ctm = TransformMatrix2D::identity();
     m_clip_mask.clear();
+    m_clip_is_single_rect = false;
+    m_clip_x0 = m_clip_y0 = m_clip_x1 = m_clip_y1 = 0.0f;
     m_state_stack.clear();
     m_paths.clear();
     // A reset inside a shadow/filter capture would leave the capture counting;
@@ -2080,6 +2224,79 @@ CompositePixelFunction composite_function_for(CompositeOp op) {
     return &compose_pixel_impl<CompositeOp::SourceOver>;
 }
 
+inline Color compose_shader_pixel(const Color& src, const Color& dst, float cov_f, float global_alpha) {
+    const float ga_c = std::clamp(global_alpha, 0.0f, 1.0f);
+    const int sa0 = (ga_c < 1.0f)
+        ? static_cast<int>(std::clamp(std::lround(static_cast<float>(src.a) * ga_c), 0l, 255l))
+        : static_cast<int>(src.a);
+    const double cov_d = static_cast<double>(cov_f);
+    const double sa0_d = static_cast<double>(sa0);
+    const double sa_d = (sa0_d / 255.0) * cov_d;
+    if (sa_d <= 0.0) return dst;
+    const double sp0[3] = {
+        static_cast<double>(premul_to_u8(static_cast<float>(src.r) * kInv255f * (static_cast<float>(sa0) * kInv255f))),
+        static_cast<double>(premul_to_u8(static_cast<float>(src.g) * kInv255f * (static_cast<float>(sa0) * kInv255f))),
+        static_cast<double>(premul_to_u8(static_cast<float>(src.b) * kInv255f * (static_cast<float>(sa0) * kInv255f))),
+    };
+    const int da = static_cast<int>(dst.a);
+    const double inv_sa = (255.0 - sa0_d * cov_d) / 255.0;
+    const auto round_up_byte = [](double v) {
+        return clamp_i255(static_cast<int>(std::floor(v + 0.5)));
+    };
+    const auto round_even_byte = [](double v) {
+        const double fl = std::floor(v);
+        const double frac = v - fl;
+        int r;
+        if (frac < 0.5) r = static_cast<int>(fl);
+        else if (frac > 0.5) r = static_cast<int>(fl + 1.0);
+        else r = (static_cast<long long>(fl) & 1LL) == 0 ? static_cast<int>(fl) : static_cast<int>(fl + 1.0);
+        return clamp_i255(r);
+    };
+    const int oa = da == 0
+        ? round_up_byte(sa0_d * cov_d)
+        : round_even_byte(sa0_d * cov_d + static_cast<double>(da) * inv_sa);
+    if (oa == 0) return Color(0, 0, 0, 0);
+    const uint8_t dch[3] = {dst.r, dst.g, dst.b};
+    int oc[3];
+    for (int i = 0; i < 3; ++i) {
+        const int dpc = da == 255
+            ? static_cast<int>(dch[i])
+            : static_cast<int>(std::floor(static_cast<double>(dch[i]) * static_cast<double>(da) / 255.0 + 0.5));
+        const double blended = sp0[i] * cov_d + static_cast<double>(dpc) * inv_sa;
+        oc[i] = dpc == 0 ? round_up_byte(blended) : round_even_byte(blended);
+    }
+    const double alpha = static_cast<double>(oa);
+    const auto unpremul = [alpha](int channel) {
+        const double value = std::floor(static_cast<double>(channel) * 255.0 / alpha + 0.5);
+        return static_cast<uint8_t>(value > 255.0 ? 255.0 : value);
+    };
+    return Color(unpremul(oc[0]), unpremul(oc[1]), unpremul(oc[2]), static_cast<uint8_t>(oa));
+}
+
+inline void clear_pixel_with_coverage(uint32_t& pixel, float cov_f) {
+    if (cov_f <= 0.0f) return;
+    if (cov_f >= 1.0f) {
+        pixel = 0;
+        return;
+    }
+    const Color dst = Color::from_argb(pixel);
+    if (dst.a == 0) return;
+    const float keep = 1.0f - cov_f;
+    const int da = static_cast<int>(dst.a);
+    const int oa = clamp_i255(static_cast<int>(round_half_even_f(static_cast<float>(da) * keep)));
+    if (oa == 0) {
+        pixel = 0;
+        return;
+    }
+    const auto clear_ch = [&](uint8_t ch) {
+        const int dp = (static_cast<int>(ch) * da + 127) / 255;
+        const int oc = clamp_i255(static_cast<int>(round_half_even_f(static_cast<float>(dp) * keep)));
+        const double val = std::floor(static_cast<double>(oc) * 255.0 / static_cast<double>(oa) + 0.5);
+        return static_cast<uint8_t>(val > 255.0 ? 255.0 : val);
+    };
+    pixel = Color(clear_ch(dst.r), clear_ch(dst.g), clear_ch(dst.b), static_cast<uint8_t>(oa)).to_argb();
+}
+
 }  // namespace
 
 namespace detail {
@@ -2937,37 +3154,10 @@ CanvasRenderingContext2D::TextMetrics CanvasRenderingContext2D::measure_text(con
     return metrics;
 }
 
-void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
-                                              uint8_t coverage, bool image_source) {
-    if (!has_backing_store()) return;
-    if (x < 0 || x >= m_width || y < 0 || y >= m_height) {
-        // Phases 677 and 693: a pixel the primitive drew outside the canvas is
-        // still a source — a shadow's offset or a filter's blur and
-        // `drop-shadow` can carry it back onto the bitmap. While a capture is
-        // alive, keep the pixel beside the capture instead of dropping it at
-        // the edge; `record_captured_off_pixel` refuses anything no source
-        // band wants (no visible shadow and no neighbour-reading filter), and
-        // a pixel with no coverage paints nothing, so it is not a source.
-        if (m_capture_depth > 0 && coverage != 0) {
-            record_captured_off_pixel(x, y, c, coverage);
-        }
-        return;
-    }
+void CanvasRenderingContext2D::composite_pixel_at(long long x, long long y, Color c,
+                                                  uint8_t shape_coverage, uint8_t eff_cov,
+                                                  uint8_t clip_share, bool image_source) {
     const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(m_width) + static_cast<size_t>(x);
-
-    uint32_t eff_cov = coverage;
-    uint8_t clip_share = 255;
-    // Captures describe the un-clipped source: a shadow or filter can move
-    // pixels from outside the clip into it. Apply the clip once, when each
-    // resulting pixel is composited during replay.
-    if (m_capture_depth == 0 && !m_clip_mask.empty()) {
-        const uint8_t clip_cov = m_clip_mask[idx];
-        if (clip_cov == 0) return;
-        clip_share = clip_cov;
-        eff_cov = (eff_cov * clip_cov + 127u) / 255u;
-    }
-    if (eff_cov == 0) return;
-
     if (m_capture_depth > 0) {
         // Inside a ShadowCapture: the primitive is not painted yet. Its colour
         // and coverage are kept, and the capture paints the shadow and then the
@@ -2977,7 +3167,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         recorded.a = static_cast<uint8_t>(std::clamp(
             std::lround(static_cast<float>(recorded.a) * ga_c * (static_cast<float>(eff_cov) / 255.0f)), 0l, 255l));
         m_captured_pixels[idx] = recorded.to_argb();
-        m_captured_coverage[idx] = static_cast<uint8_t>(std::min<uint32_t>(eff_cov, 255u));
+        m_captured_coverage[idx] = eff_cov;
         m_capture_min_x = std::min(m_capture_min_x, x);
         m_capture_min_y = std::min(m_capture_min_y, y);
         m_capture_max_x = std::max(m_capture_max_x, x);
@@ -3021,7 +3211,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
             }
         }
         const detail::CanvasCompositePixelMetadata metadata{
-            ga, unscaled.a, coverage, clip_share};
+            ga, unscaled.a, shape_coverage, clip_share};
         m_image->pixels[idx] = global_composite_operation.compositor()(
             c, dst, source_premul, source_alpha, true, image_source, metadata).to_argb();
         return;
@@ -3030,9 +3220,77 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     c.a = static_cast<uint8_t>(std::clamp(
         std::lround(static_cast<float>(c.a) * (static_cast<float>(eff_cov) / 255.0f)), 0l, 255l));
     const detail::CanvasCompositePixelMetadata metadata{
-        ga, original_alpha, coverage, clip_share};
+        ga, original_alpha, shape_coverage, clip_share};
     m_image->pixels[idx] = global_composite_operation.compositor()(
         c, dst, nullptr, static_cast<float>(c.a), false, image_source, metadata).to_argb();
+}
+
+void CanvasRenderingContext2D::set_pixel_shader_cov(long long x, long long y, Color c, float cov_f,
+                                                    bool clip_handled) {
+    if (!has_backing_store() || cov_f <= 0.0f) return;
+    const uint8_t cov_u8 = static_cast<uint8_t>(std::clamp(std::lround(cov_f * 255.0f), 0l, 255l));
+    if (m_capture_depth > 0) {
+        set_pixel_safe(x, y, c, cov_u8, false);
+        return;
+    }
+    if (x < 0 || x >= m_width || y < 0 || y >= m_height) return;
+    if (!clip_handled && !m_clip_mask.empty()) {
+        if (!m_clip_is_single_rect) {
+            set_pixel_safe(x, y, c, cov_u8, false);
+            return;
+        }
+        cov_f *= rect_aa_coverage(m_clip_x0, m_clip_y0, m_clip_x1, m_clip_y1,
+                                  static_cast<int>(x), static_cast<int>(y));
+        if (cov_f <= 0.0f) return;
+    }
+    if (cov_f >= 1.0f) {
+        composite_pixel_at(x, y, c, 255, 255, 255, false);
+        return;
+    }
+    if (global_composite_operation != "source-over") {
+        const uint8_t final_u8 = static_cast<uint8_t>(std::clamp(std::lround(cov_f * 255.0f), 0l, 255l));
+        if (final_u8 == 0) return;
+        composite_pixel_at(x, y, c, final_u8, final_u8, 255, false);
+        return;
+    }
+    const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(m_width) + static_cast<size_t>(x);
+    const Color dst = Color::from_argb(m_image->pixels[idx]);
+    m_image->pixels[idx] = compose_shader_pixel(c, dst, cov_f, global_alpha).to_argb();
+}
+
+void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
+                                              uint8_t coverage, bool image_source) {
+    if (!has_backing_store()) return;
+    if (x < 0 || x >= m_width || y < 0 || y >= m_height) {
+        // Phases 677 and 693: a pixel the primitive drew outside the canvas is
+        // still a source — a shadow's offset or a filter's blur and
+        // `drop-shadow` can carry it back onto the bitmap. While a capture is
+        // alive, keep the pixel beside the capture instead of dropping it at
+        // the edge; `record_captured_off_pixel` refuses anything no source
+        // band wants (no visible shadow and no neighbour-reading filter), and
+        // a pixel with no coverage paints nothing, so it is not a source.
+        if (m_capture_depth > 0 && coverage != 0) {
+            record_captured_off_pixel(x, y, c, coverage);
+        }
+        return;
+    }
+    const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(m_width) + static_cast<size_t>(x);
+
+    uint32_t eff_cov = coverage;
+    uint8_t clip_share = 255;
+    // Captures describe the un-clipped source: a shadow or filter can move
+    // pixels from outside the clip into it. Apply the clip once, when each
+    // resulting pixel is composited during replay.
+    if (m_capture_depth == 0 && !m_clip_mask.empty()) {
+        const uint8_t clip_cov = m_clip_mask[idx];
+        if (clip_cov == 0) return;
+        clip_share = clip_cov;
+        eff_cov = (eff_cov * clip_cov + 127u) / 255u;
+    }
+    if (eff_cov == 0) return;
+
+    composite_pixel_at(x, y, c, coverage, static_cast<uint8_t>(std::min<uint32_t>(eff_cov, 255u)),
+                       clip_share, image_source);
 }
 
 Color CanvasGradient::sample_at(float px, float py) const {
@@ -3609,6 +3867,464 @@ private:
     bool integer_{false};
 };
 
+bool CanvasRenderingContext2D::fill_axis_aligned_rect_shader(
+    float x0, float y0, float x1, float y1,
+    const Color& solid_color,
+    const std::shared_ptr<CanvasGradient>& gradient,
+    const TransformMatrix2D& grad_inv_ctm,
+    const std::shared_ptr<CanvasPattern>& pattern
+) {
+    if (!has_backing_store() || !is_finite_f(x0) || !is_finite_f(y0) ||
+        !is_finite_f(x1) || !is_finite_f(y1)) return true;
+    if (x1 <= x0 || y1 <= y0) return true;
+
+    const bool use_inv_ctm = (gradient != nullptr && !grad_inv_ctm.is_identity());
+    const TransformMatrix2D pattern_placement = pattern
+        ? pattern->transform.inverse().multiply(grad_inv_ctm) : TransformMatrix2D();
+    const PatternFillSampler sampler(pattern.get(), pattern_placement,
+        image_smoothing_enabled, image_smoothing_quality, m_width, m_height, m_capture_depth == 0);
+
+    const auto sample_paint = [&](long long px, long long py) -> Color {
+        if (!gradient && !pattern) return solid_color;
+        Point sample_pt(static_cast<float>(px) + 0.5f, static_cast<float>(py) + 0.5f);
+        if (gradient) {
+            if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
+            return gradient->sample_at(sample_pt.x, sample_pt.y);
+        }
+        return sampler.sample(sample_pt.x, sample_pt.y);
+    };
+
+    if (m_capture_depth > 0) {
+        const float rw = x1 - x0;
+        const float rh = y1 - y0;
+        const float bx0 = (rw < 1.0f) ? (0.5f * (x0 + x1) - 0.5f) : x0;
+        const float bx1 = (rw < 1.0f) ? (0.5f * (x0 + x1) + 0.5f) : x1;
+        const float by0 = (rh < 1.0f) ? (0.5f * (y0 + y1) - 0.5f) : y0;
+        const float by1 = (rh < 1.0f) ? (0.5f * (y0 + y1) + 0.5f) : y1;
+        std::vector<std::pair<long long, long long>> row_iv;
+        capture_axis_intervals(false, row_iv);
+        std::vector<std::pair<long long, long long>> col_iv;
+        capture_axis_intervals(true, col_iv);
+        const long long yr0 = canvas_llfloor_clamped(by0);
+        const long long yr1 = canvas_llceil_clamped(by1) - 1;
+        const long long xr0 = canvas_llfloor_clamped(bx0);
+        const long long xr1 = canvas_llceil_clamped(bx1) - 1;
+        for (const auto& row : row_iv) {
+            const long long py_lo = std::max(row.first, yr0);
+            const long long py_hi = std::min(row.second, yr1);
+            for (long long py = py_lo; py <= py_hi; ++py) {
+                for (const auto& col : col_iv) {
+                    const long long px_lo = std::max(col.first, xr0);
+                    const long long px_hi = std::min(col.second, xr1);
+                    for (long long px = px_lo; px <= px_hi; ++px) {
+                        const float cov = rect_aa_coverage(x0, y0, x1, y1,
+                                                           static_cast<int>(px), static_cast<int>(py));
+                        if (cov > 0.0f) {
+                            set_pixel_shader_cov(px, py, sample_paint(px, py), cov, false);
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    bool clip_handled = m_clip_mask.empty();
+    if (m_clip_is_single_rect) {
+        x0 = std::max(x0, m_clip_x0);
+        x1 = std::min(x1, m_clip_x1);
+        y0 = std::max(y0, m_clip_y0);
+        y1 = std::min(y1, m_clip_y1);
+        if (x1 <= x0 || y1 <= y0) return true;
+        clip_handled = true;
+    }
+
+    const float rw = x1 - x0;
+    const float rh = y1 - y0;
+    const float bx0 = (rw < 1.0f) ? (0.5f * (x0 + x1) - 0.5f) : x0;
+    const float bx1 = (rw < 1.0f) ? (0.5f * (x0 + x1) + 0.5f) : x1;
+    const float by0 = (rh < 1.0f) ? (0.5f * (y0 + y1) - 0.5f) : y0;
+    const float by1 = (rh < 1.0f) ? (0.5f * (y0 + y1) + 0.5f) : y1;
+
+    const int px0 = static_cast<int>(std::max(0LL, canvas_llfloor_clamped(bx0)));
+    const int px1 = static_cast<int>(std::min(static_cast<long long>(m_width) - 1,
+                                              canvas_llceil_clamped(bx1) - 1));
+    const int py0 = static_cast<int>(std::max(0LL, canvas_llfloor_clamped(by0)));
+    const int py1 = static_cast<int>(std::min(static_cast<long long>(m_height) - 1,
+                                              canvas_llceil_clamped(by1) - 1));
+    if (px0 > px1 || py0 > py1) return true;
+
+    const bool has_interior = (rw >= 1.0f && rh >= 1.0f);
+    const int full_x0 = has_interior
+        ? static_cast<int>(std::max<long long>(px0, canvas_llceil_clamped(x0)))
+        : px1 + 1;
+    const int full_x1 = has_interior
+        ? static_cast<int>(std::min<long long>(px1, canvas_llfloor_clamped(x1) - 1))
+        : px0 - 1;
+    const int full_y0 = has_interior
+        ? static_cast<int>(std::max<long long>(py0, canvas_llceil_clamped(y0)))
+        : py1 + 1;
+    const int full_y1 = has_interior
+        ? static_cast<int>(std::min<long long>(py1, canvas_llfloor_clamped(y1) - 1))
+        : py0 - 1;
+
+    const bool fast_opaque = (!gradient && !pattern && clip_handled &&
+                              solid_color.a == 255 && global_alpha >= 1.0f &&
+                              (global_composite_operation == "source-over" ||
+                               global_composite_operation == "copy"));
+    const uint32_t argb = solid_color.to_argb();
+
+    for (int py = py0; py <= py1; ++py) {
+        if (py >= full_y0 && py <= full_y1 && full_x0 <= full_x1) {
+            for (int px = px0; px < full_x0; ++px) {
+                const float cov = rect_aa_coverage(x0, y0, x1, y1, px, py);
+                if (cov > 0.0f) {
+                    set_pixel_shader_cov(px, py, sample_paint(px, py), cov, clip_handled);
+                }
+            }
+            if (fast_opaque) {
+                uint32_t* row_ptr = m_image->pixels.data() +
+                                    static_cast<size_t>(py) * static_cast<size_t>(m_width);
+                std::fill(row_ptr + full_x0, row_ptr + full_x1 + 1, argb);
+            } else if (!gradient && !pattern && clip_handled) {
+                for (int px = full_x0; px <= full_x1; ++px) {
+                    composite_pixel_at(px, py, solid_color, 255, 255, 255, false);
+                }
+            } else if (!gradient && !pattern) {
+                for (int px = full_x0; px <= full_x1; ++px) {
+                    set_pixel_safe(px, py, solid_color, 255);
+                }
+            } else if (clip_handled) {
+                for (int px = full_x0; px <= full_x1; ++px) {
+                    composite_pixel_at(px, py, sample_paint(px, py), 255, 255, 255, false);
+                }
+            } else {
+                for (int px = full_x0; px <= full_x1; ++px) {
+                    set_pixel_safe(px, py, sample_paint(px, py), 255);
+                }
+            }
+            for (int px = full_x1 + 1; px <= px1; ++px) {
+                const float cov = rect_aa_coverage(x0, y0, x1, y1, px, py);
+                if (cov > 0.0f) {
+                    set_pixel_shader_cov(px, py, sample_paint(px, py), cov, clip_handled);
+                }
+            }
+            continue;
+        }
+        for (int px = px0; px <= px1; ++px) {
+            const float cov = rect_aa_coverage(x0, y0, x1, y1, px, py);
+            if (cov > 0.0f) {
+                set_pixel_shader_cov(px, py, sample_paint(px, py), cov, clip_handled);
+            }
+        }
+    }
+    return true;
+}
+
+bool CanvasRenderingContext2D::fill_quad_shader(
+    const Point in_pts[4],
+    bool use_q16,
+    float scale,
+    const Color& solid_color,
+    const std::shared_ptr<CanvasGradient>& gradient,
+    const TransformMatrix2D& grad_inv_ctm,
+    const std::shared_ptr<CanvasPattern>& pattern
+) {
+    if (!has_backing_store()) return true;
+    Point pts[4] = {in_pts[0], in_pts[1], in_pts[2], in_pts[3]};
+    for (int i = 0; i < 4; ++i) {
+        if (!is_finite_f(pts[i].x) || !is_finite_f(pts[i].y)) return true;
+    }
+
+    // Handle sub-pixel thin parallelograms (< 1px perpendicular width) when scale == 1.0
+    if (scale >= 1.0f) {
+        const float e0x = pts[1].x - pts[0].x, e0y = pts[1].y - pts[0].y;
+        const float e1x = pts[3].x - pts[0].x, e1y = pts[3].y - pts[0].y;
+        const float l0 = std::hypot(e0x, e0y);
+        const float l1 = std::hypot(e1x, e1y);
+        if (l0 <= 1e-6f || l1 <= 1e-6f) return true;
+        const float area2 = std::abs(e0x * e1y - e0y * e1x);
+        if (area2 <= 1e-6f) return true;
+        const float w_perp0 = area2 / l1; // distance between edges (0->3) and (1->2)
+        const float w_perp1 = area2 / l0; // distance between edges (0->1) and (3->2)
+        if (w_perp0 < 1.0f || w_perp1 < 1.0f) {
+            const Point c(0.25f * (pts[0].x + pts[1].x + pts[2].x + pts[3].x),
+                          0.25f * (pts[0].y + pts[1].y + pts[2].y + pts[3].y));
+            const float s0 = (w_perp0 < 1.0f) ? (1.0f / w_perp0) : 1.0f;
+            const float s1 = (w_perp1 < 1.0f) ? (1.0f / w_perp1) : 1.0f;
+            if (w_perp0 < 1.0f) scale *= w_perp0;
+            if (w_perp1 < 1.0f) scale *= w_perp1;
+            const float u0x = 0.5f * ((pts[1].x - pts[0].x) * s0);
+            const float u0y = 0.5f * ((pts[1].y - pts[0].y) * s0);
+            const float u1x = 0.5f * ((pts[3].x - pts[0].x) * s1);
+            const float u1y = 0.5f * ((pts[3].y - pts[0].y) * s1);
+            pts[0] = Point(c.x - u0x - u1x, c.y - u0y - u1y);
+            pts[1] = Point(c.x + u0x - u1x, c.y + u0y - u1y);
+            pts[2] = Point(c.x + u0x + u1x, c.y + u0y + u1y);
+            pts[3] = Point(c.x - u0x + u1x, c.y - u0y + u1y);
+        }
+    }
+
+    const float cx = 0.25f * (pts[0].x + pts[1].x + pts[2].x + pts[3].x);
+    const float cy = 0.25f * (pts[0].y + pts[1].y + pts[2].y + pts[3].y);
+    float nx[4]{}, ny[4]{}, nl1[4]{};
+    float min_x = pts[0].x, max_x = pts[0].x;
+    float min_y = pts[0].y, max_y = pts[0].y;
+    for (int i = 0; i < 4; ++i) {
+        min_x = std::min(min_x, pts[i].x);
+        max_x = std::max(max_x, pts[i].x);
+        min_y = std::min(min_y, pts[i].y);
+        max_y = std::max(max_y, pts[i].y);
+        const Point& a = pts[i];
+        const Point& b = pts[(i + 1) & 3];
+        const float ex = b.x - a.x;
+        const float ey = b.y - a.y;
+        const float elen = std::hypot(ex, ey);
+        if (elen <= 1e-6f) return true;
+        nx[i] = -ey / elen;
+        ny[i] = ex / elen;
+        if (nx[i] * (cx - a.x) + ny[i] * (cy - a.y) < 0.0f) {
+            nx[i] = -nx[i];
+            ny[i] = -ny[i];
+        }
+        nl1[i] = std::abs(nx[i]) + std::abs(ny[i]);
+    }
+
+    const bool use_inv_ctm = (gradient != nullptr && !grad_inv_ctm.is_identity());
+    const TransformMatrix2D pattern_placement = pattern
+        ? pattern->transform.inverse().multiply(grad_inv_ctm) : TransformMatrix2D();
+    const PatternFillSampler sampler(pattern.get(), pattern_placement,
+        image_smoothing_enabled, image_smoothing_quality, m_width, m_height, m_capture_depth == 0);
+
+    const auto sample_paint = [&](long long px, long long py) -> Color {
+        if (!gradient && !pattern) return solid_color;
+        Point sample_pt(static_cast<float>(px) + 0.5f, static_cast<float>(py) + 0.5f);
+        if (gradient) {
+            if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
+            return gradient->sample_at(sample_pt.x, sample_pt.y);
+        }
+        return sampler.sample(sample_pt.x, sample_pt.y);
+    };
+
+    const auto row_x_bounds = [&](long long py, long long col_lo, long long col_hi,
+                                  long long& out_lo, long long& out_hi) -> bool {
+        const float y_c = static_cast<float>(py) + 0.5f;
+        float x_lo = min_x - 1.5f;
+        float x_hi = max_x + 1.5f;
+        for (int i = 0; i < 4; ++i) {
+            const float rhs = -(ny[i] * (y_c - pts[i].y) + 0.5f * nl1[i]);
+            if (std::abs(nx[i]) > 1e-6f) {
+                const float x_bound = pts[i].x + rhs / nx[i];
+                if (nx[i] > 0.0f) x_lo = std::max(x_lo, x_bound);
+                else x_hi = std::min(x_hi, x_bound);
+            } else if (rhs > 0.0f) {
+                return false;
+            }
+        }
+        if (x_lo > x_hi) return false;
+        out_lo = std::max(col_lo, canvas_llfloor_clamped(x_lo - 0.5f) - 1LL);
+        out_hi = std::min(col_hi, canvas_llceil_clamped(x_hi - 0.5f) + 1LL);
+        return out_lo <= out_hi;
+    };
+
+    const auto eval_quad_cov = [&](int px, int py) -> float {
+        const float x = static_cast<float>(px) + 0.5f;
+        const float y = static_cast<float>(py) + 0.5f;
+        float cov = 1.0f;
+        for (int i = 0; i < 4; ++i) {
+            const float d = nx[i] * (x - pts[i].x) + ny[i] * (y - pts[i].y);
+            float c = std::clamp(d / nl1[i] + 0.5f, 0.0f, 1.0f);
+            if (use_q16) c = quantize_q16(c);
+            if (c < cov) cov = c;
+            if (cov <= 0.0f) return 0.0f;
+        }
+        return cov;
+    };
+
+    if (m_capture_depth > 0) {
+        std::vector<std::pair<long long, long long>> row_iv;
+        capture_axis_intervals(false, row_iv);
+        std::vector<std::pair<long long, long long>> col_iv;
+        capture_axis_intervals(true, col_iv);
+        const long long yr0 = canvas_llfloor_clamped(min_y - 1.0f);
+        const long long yr1 = canvas_llceil_clamped(max_y + 1.0f) - 1;
+        for (const auto& row : row_iv) {
+            const long long py_lo = std::max(row.first, yr0);
+            const long long py_hi = std::min(row.second, yr1);
+            for (long long py = py_lo; py <= py_hi; ++py) {
+                for (const auto& col : col_iv) {
+                    long long px_lo = 0, px_hi = -1;
+                    if (!row_x_bounds(py, col.first, col.second - 1, px_lo, px_hi)) continue;
+                    for (long long px = px_lo; px <= px_hi; ++px) {
+                        const float cov = eval_quad_cov(static_cast<int>(px), static_cast<int>(py)) * scale;
+                        if (cov > 0.0f) {
+                            set_pixel_shader_cov(px, py, sample_paint(px, py), cov, false);
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    long long x_lo_clamp = 0;
+    long long x_hi_clamp = static_cast<long long>(m_width) - 1;
+    long long y_lo_clamp = 0;
+    long long y_hi_clamp = static_cast<long long>(m_height) - 1;
+    if (m_clip_is_single_rect) {
+        x_lo_clamp = std::max(x_lo_clamp, canvas_llfloor_clamped(m_clip_x0));
+        x_hi_clamp = std::min(x_hi_clamp, canvas_llceil_clamped(m_clip_x1) - 1);
+        y_lo_clamp = std::max(y_lo_clamp, canvas_llfloor_clamped(m_clip_y0));
+        y_hi_clamp = std::min(y_hi_clamp, canvas_llceil_clamped(m_clip_y1) - 1);
+    }
+    const long long py0 = std::max(y_lo_clamp, canvas_llfloor_clamped(min_y - 1.0f));
+    const long long py1 = std::min(y_hi_clamp, canvas_llceil_clamped(max_y + 1.0f) - 1);
+    if (py0 > py1 || x_lo_clamp > x_hi_clamp) return true;
+
+    for (long long py = py0; py <= py1; ++py) {
+        long long px_lo = 0, px_hi = -1;
+        if (!row_x_bounds(py, x_lo_clamp, x_hi_clamp, px_lo, px_hi)) continue;
+        for (long long px = px_lo; px <= px_hi; ++px) {
+            const float cov = eval_quad_cov(static_cast<int>(px), static_cast<int>(py)) * scale;
+            if (cov > 0.0f) {
+                set_pixel_shader_cov(px, py, sample_paint(px, py), cov, false);
+            }
+        }
+    }
+    return true;
+}
+
+bool CanvasRenderingContext2D::fill_circle_shader(
+    float cx, float cy, float r,
+    const Color& solid_color,
+    const std::shared_ptr<CanvasGradient>& gradient,
+    const TransformMatrix2D& grad_inv_ctm,
+    const std::shared_ptr<CanvasPattern>& pattern
+) {
+    if (!has_backing_store() || !is_finite_f(cx) || !is_finite_f(cy) ||
+        !is_finite_f(r) || r < 0.5f) return false;
+
+    const bool use_inv_ctm = (gradient != nullptr && !grad_inv_ctm.is_identity());
+    const TransformMatrix2D pattern_placement = pattern
+        ? pattern->transform.inverse().multiply(grad_inv_ctm) : TransformMatrix2D();
+    const PatternFillSampler sampler(pattern.get(), pattern_placement,
+        image_smoothing_enabled, image_smoothing_quality, m_width, m_height, m_capture_depth == 0);
+
+    const auto sample_paint = [&](long long px, long long py) -> Color {
+        if (!gradient && !pattern) return solid_color;
+        Point sample_pt(static_cast<float>(px) + 0.5f, static_cast<float>(py) + 0.5f);
+        if (gradient) {
+            if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
+            return gradient->sample_at(sample_pt.x, sample_pt.y);
+        }
+        return sampler.sample(sample_pt.x, sample_pt.y);
+    };
+
+    if (m_capture_depth > 0) {
+        std::vector<std::pair<long long, long long>> row_iv;
+        capture_axis_intervals(false, row_iv);
+        std::vector<std::pair<long long, long long>> col_iv;
+        capture_axis_intervals(true, col_iv);
+        const long long yr0 = canvas_llfloor_clamped(cy - r - 1.0f);
+        const long long yr1 = canvas_llceil_clamped(cy + r + 1.0f) - 1;
+        const long long xr0 = canvas_llfloor_clamped(cx - r - 1.0f);
+        const long long xr1 = canvas_llceil_clamped(cx + r + 1.0f) - 1;
+        for (const auto& row : row_iv) {
+            const long long py_lo = std::max(row.first, yr0);
+            const long long py_hi = std::min(row.second, yr1);
+            for (long long py = py_lo; py <= py_hi; ++py) {
+                for (const auto& col : col_iv) {
+                    const long long px_lo = std::max(col.first, xr0);
+                    const long long px_hi = std::min(col.second, xr1);
+                    for (long long px = px_lo; px <= px_hi; ++px) {
+                        const float cov = circle_aa_coverage(cx, cy, r,
+                                                             static_cast<int>(px), static_cast<int>(py));
+                        if (cov > 0.0f) {
+                            set_pixel_shader_cov(px, py, sample_paint(px, py), cov, false);
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    long long x_lo_clamp = 0;
+    long long x_hi_clamp = static_cast<long long>(m_width) - 1;
+    long long y_lo_clamp = 0;
+    long long y_hi_clamp = static_cast<long long>(m_height) - 1;
+    if (m_clip_is_single_rect) {
+        x_lo_clamp = std::max(x_lo_clamp, canvas_llfloor_clamped(m_clip_x0));
+        x_hi_clamp = std::min(x_hi_clamp, canvas_llceil_clamped(m_clip_x1) - 1);
+        y_lo_clamp = std::max(y_lo_clamp, canvas_llfloor_clamped(m_clip_y0));
+        y_hi_clamp = std::min(y_hi_clamp, canvas_llceil_clamped(m_clip_y1) - 1);
+    }
+    const long long py0 = std::max(y_lo_clamp, canvas_llfloor_clamped(cy - r - 1.0f));
+    const long long py1 = std::min(y_hi_clamp, canvas_llceil_clamped(cy + r + 1.0f) - 1);
+    if (py0 > py1 || x_lo_clamp > x_hi_clamp) return true;
+
+    const bool unclipped = m_clip_mask.empty();
+    const bool fast_opaque = (!gradient && !pattern && unclipped &&
+                              solid_color.a == 255 && global_alpha >= 1.0f &&
+                              (global_composite_operation == "source-over" ||
+                               global_composite_operation == "copy"));
+    const uint32_t argb = solid_color.to_argb();
+
+    for (long long py = py0; py <= py1; ++py) {
+        const float dy_c = static_cast<float>(py) + 0.5f - cy;
+        const float dy_min = std::max(0.0f, std::abs(dy_c) - 0.5f);
+        const float r_out = r + 1.5f;
+        if (dy_min > r_out) continue;
+        const float x_span = std::sqrt(std::max(0.0f, r_out * r_out - dy_min * dy_min)) + 1.5f;
+        const long long px_lo = std::max(x_lo_clamp, canvas_llfloor_clamped(cx - x_span));
+        const long long px_hi = std::min(x_hi_clamp, canvas_llceil_clamped(cx + x_span) - 1);
+        if (px_lo > px_hi) continue;
+
+        long long in_lo = px_hi + 1;
+        long long in_hi = px_lo - 1;
+        if (r >= 4.0f && (!m_clip_is_single_rect || (static_cast<float>(py) >= m_clip_y0 &&
+                                                      static_cast<float>(py) + 1.0f <= m_clip_y1))) {
+            const float dy_max = std::abs(dy_c) + 1.0f;
+            const float r_in = r - 1.5f;
+            if (r_in > dy_max) {
+                const float x_in = std::sqrt(r_in * r_in - dy_max * dy_max) - 1.0f;
+                if (x_in > 0.0f) {
+                    in_lo = std::max(px_lo, canvas_llceil_clamped(cx - x_in));
+                    in_hi = std::min(px_hi, canvas_llfloor_clamped(cx + x_in) - 1);
+                    if (m_clip_is_single_rect) {
+                        in_lo = std::max(in_lo, canvas_llceil_clamped(m_clip_x0));
+                        in_hi = std::min(in_hi, canvas_llfloor_clamped(m_clip_x1) - 1);
+                    }
+                }
+            }
+        }
+
+        const auto paint_full = [&](long long px) {
+            if (fast_opaque) {
+                m_image->pixels[static_cast<size_t>(py) * static_cast<size_t>(m_width) +
+                                static_cast<size_t>(px)] = argb;
+            } else if (unclipped || m_clip_is_single_rect) {
+                composite_pixel_at(px, py, sample_paint(px, py), 255, 255, 255, false);
+            } else {
+                set_pixel_safe(px, py, sample_paint(px, py), 255);
+            }
+        };
+
+        for (long long px = px_lo; px <= px_hi; ++px) {
+            if (px >= in_lo && px <= in_hi) {
+                paint_full(px);
+                continue;
+            }
+            const float cov = circle_aa_coverage(cx, cy, r,
+                                                 static_cast<int>(px), static_cast<int>(py));
+            if (cov > 0.0f) {
+                set_pixel_shader_cov(px, py, sample_paint(px, py), cov, false);
+            }
+        }
+    }
+    return true;
+}
+
 void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
     if (!has_backing_store()) return;
     if (!is_finite_f(x) || !is_finite_f(y) || !is_finite_f(w) || !is_finite_f(h)) return;
@@ -3620,130 +4336,25 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
     if (w < 0.0f) { x += w; w = -w; }
     if (h < 0.0f) { y += h; h = -h; }
 
-    if (m_ctm.is_identity() && m_clip_mask.empty()) {
-        // Two cases. No capture: the direct write is only safe when nothing
-        // needs to see the primitive's pixels one at a time — a shadow capture
-        // or a filter capture does, so while one is alive every pixel goes
-        // through `set_pixel_safe`. That is the third time in this file a fast
-        // path has hidden a new feature (Phase 249's element writes, Phase
-        // 370's pattern, this): the fast path is not wrong, it is blind. A
-        // capture: the walk extends past the canvas over the capture's source
-        // bands (Phase 693) — the shadow's source and a filter's input are the
-        // primitive's *pixels*, wherever they land: with an offset, even a
-        // rectangle drawn a hundred thousand pixels away casts its shadow onto
-        // the bitmap, and a blur or `drop-shadow` reads past the edge just the
-        // same. With no visible shadow and no neighbour-reading filter the
-        // bands are empty and the walk is canvas-clipped, exactly as it always
-        // was — `set_pixel_safe` captures, and nothing is visited that no
-        // consumer could read.
-        const bool capture_alive = (m_capture_depth > 0);
-
-        if (!capture_alive) {
-            const int x0 = std::max(0, static_cast<int>(std::round(x)));
-            const int y0 = std::max(0, static_cast<int>(std::round(y)));
-            const int x1 = std::min(m_width, static_cast<int>(std::round(x + w)));
-            const int y1 = std::min(m_height, static_cast<int>(std::round(y + h)));
-
-            if (fill_gradient || fill_pattern) {
-                // The fast path runs only under an identity CTM, so the
-                // placement inverse is the pattern's own transform's.
-                const TransformMatrix2D pattern_inv = fill_pattern
-                    ? fill_pattern->transform.inverse() : TransformMatrix2D();
-                const PatternFillSampler sampler(fill_pattern.get(), pattern_inv,
-                    image_smoothing_enabled, image_smoothing_quality, m_width, m_height, true);
-                for (int py = y0; py < y1; ++py) {
-                    for (int px = x0; px < x1; ++px) {
-                        // A gradient is sampled at the pixel's own point (the
-                        // fast path has no CTM to undo); a pattern through the
-                        // placement inverse, which here is its own transform's.
-                        const Color c = fill_gradient
-                            ? fill_gradient->sample_at(static_cast<float>(px), static_cast<float>(py))
-                            : sampler.sample(static_cast<float>(px) + 0.5f,
-                                             static_cast<float>(py) + 0.5f);
-                        set_pixel_safe(px, py, c);
-                    }
-                }
-                return;
-            }
-
-            const bool fast_opaque = (fill_style.a == 255 && global_alpha >= 1.0f &&
-                                      (global_composite_operation == "source-over" ||
-                                       global_composite_operation == "copy"));
-            const uint32_t argb = fill_style.to_argb();
-            for (int py = y0; py < y1; ++py) {
-                for (int px = x0; px < x1; ++px) {
-                    if (fast_opaque) {
-                        m_image->pixels[static_cast<size_t>(py) * static_cast<size_t>(m_width) +
-                                        static_cast<size_t>(px)] = argb;
-                    } else {
-                        set_pixel_safe(px, py, fill_style);
-                    }
-                }
-            }
-            return;
-        }
-
-        // The capture walk: rectangle ∩ (canvas ∪ every source band), visited
-        // as merged per-axis intervals (Phase 693) — the canvas part (every
-        // on-canvas pixel paints or is captured, whatever the shadow and
-        // filter say) plus each band's part on the axis, wherever the true
-        // offsets put them. Each interval is bounded (canvas-sized, or
-        // band-sized — a band is canvas + 2 * reach wide wherever it sits),
-        // and the merge means the walk never crosses the gap between the
-        // canvas and a distant band, which is neither paintable nor a source.
-        // `set_pixel_safe` routes each pixel: on-canvas it paints or captures,
-        // off-canvas `record_captured_off_pixel` keeps it when a band says a
-        // shadow or filter can carry it back and refuses it when none can.
-        std::vector<std::pair<long long, long long>> row_iv;
-        capture_axis_intervals(false, row_iv);
-        std::vector<std::pair<long long, long long>> col_iv;
-        capture_axis_intervals(true, col_iv);
-        const long long yr0 = canvas_llround_clamped(y);
-        const long long yr1 = canvas_llround_clamped(y + h) - 1;
-        const long long xr0 = canvas_llround_clamped(x);
-        const long long xr1 = canvas_llround_clamped(x + w) - 1;
-
-        // The fast path runs only under an identity CTM, so the placement
-        // inverse is the pattern's own transform's.
-        const TransformMatrix2D pattern_inv = fill_pattern
-            ? fill_pattern->transform.inverse() : TransformMatrix2D();
-        for (const auto& row : row_iv) {
-            const long long py_lo = std::max(row.first, yr0);
-            const long long py_hi = std::min(row.second, yr1);
-            for (long long py = py_lo; py <= py_hi; ++py) {
-                for (const auto& col : col_iv) {
-                    const long long px_lo = std::max(col.first, xr0);
-                    const long long px_hi = std::min(col.second, xr1);
-                    for (long long px = px_lo; px <= px_hi; ++px) {
-                        // A gradient is sampled at the pixel's own point (the
-                        // identity path has no CTM to undo); a pattern through
-                        // the placement inverse, here its own transform's.
-                        const Color c = fill_gradient
-                            ? fill_gradient->sample_at(static_cast<float>(px), static_cast<float>(py))
-                            : fill_pattern
-                                ? fill_pattern->sample_at_device(static_cast<float>(px) + 0.5f,
-                                                                 static_cast<float>(py) + 0.5f,
-                                                                 pattern_inv,
-                                                                 image_smoothing_enabled, image_smoothing_quality)
-                                : fill_style;
-                        set_pixel_safe(px, py, c);
-                    }
-                }
-            }
-        }
+    if (is_axis_aligned_ctm(m_ctm)) {
+        const Point p0 = m_ctm.map_point(x, y);
+        const Point p1 = m_ctm.map_point(x + w, y + h);
+        const float x0 = std::min(p0.x, p1.x);
+        const float x1 = std::max(p0.x, p1.x);
+        const float y0 = std::min(p0.y, p1.y);
+        const float y1 = std::max(p0.y, p1.y);
+        fill_axis_aligned_rect_shader(x0, y0, x1, y1, fill_style, fill_gradient,
+                                      m_ctm.inverse(), fill_pattern);
         return;
     }
 
-    SubPath sp;
-    sp.closed = true;
-    sp.points = {
+    const Point pts[4] = {
         m_ctm.map_point(x, y),
         m_ctm.map_point(x + w, y),
         m_ctm.map_point(x + w, y + h),
         m_ctm.map_point(x, y + h),
     };
-    std::vector<SubPath> tmp{std::move(sp)};
-    rasterize_paths(tmp, FillRule::NonZero, fill_style, fill_gradient, m_ctm.inverse(), fill_pattern);
+    fill_quad_shader(pts, false, 1.0f, fill_style, fill_gradient, m_ctm.inverse(), fill_pattern);
 }
 
 void CanvasRenderingContext2D::clear_rect(float x, float y, float w, float h) {
@@ -3753,15 +4364,87 @@ void CanvasRenderingContext2D::clear_rect(float x, float y, float w, float h) {
     if (w < 0.0f) { x += w; w = -w; }
     if (h < 0.0f) { y += h; h = -h; }
 
-    if (m_ctm.is_identity() && m_clip_mask.empty()) {
-        const int x0 = std::max(0, static_cast<int>(std::round(x)));
-        const int y0 = std::max(0, static_cast<int>(std::round(y)));
-        const int x1 = std::min(m_width, static_cast<int>(std::round(x + w)));
-        const int y1 = std::min(m_height, static_cast<int>(std::round(y + h)));
+    if (is_axis_aligned_ctm(m_ctm)) {
+        const Point p0 = m_ctm.map_point(x, y);
+        const Point p1 = m_ctm.map_point(x + w, y + h);
+        float x0 = std::min(p0.x, p1.x);
+        float x1 = std::max(p0.x, p1.x);
+        float y0 = std::min(p0.y, p1.y);
+        float y1 = std::max(p0.y, p1.y);
+        if (x1 <= x0 || y1 <= y0) return;
 
-        for (int py = y0; py < y1; ++py) {
-            for (int px = x0; px < x1; ++px) {
-                m_image->pixels[static_cast<size_t>(py) * static_cast<size_t>(m_width) + static_cast<size_t>(px)] = 0;
+        bool clip_handled = m_clip_mask.empty();
+        if (m_clip_is_single_rect) {
+            x0 = std::max(x0, m_clip_x0);
+            x1 = std::min(x1, m_clip_x1);
+            y0 = std::max(y0, m_clip_y0);
+            y1 = std::min(y1, m_clip_y1);
+            if (x1 <= x0 || y1 <= y0) return;
+            clip_handled = true;
+        }
+        const float rw = x1 - x0;
+        const float rh = y1 - y0;
+        const float bx0 = (rw < 1.0f) ? (0.5f * (x0 + x1) - 0.5f) : x0;
+        const float bx1 = (rw < 1.0f) ? (0.5f * (x0 + x1) + 0.5f) : x1;
+        const float by0 = (rh < 1.0f) ? (0.5f * (y0 + y1) - 0.5f) : y0;
+        const float by1 = (rh < 1.0f) ? (0.5f * (y0 + y1) + 0.5f) : y1;
+        const int px0 = static_cast<int>(std::max(0LL, canvas_llfloor_clamped(bx0)));
+        const int px1 = static_cast<int>(std::min(static_cast<long long>(m_width) - 1,
+                                                  canvas_llceil_clamped(bx1) - 1));
+        const int py0 = static_cast<int>(std::max(0LL, canvas_llfloor_clamped(by0)));
+        const int py1 = static_cast<int>(std::min(static_cast<long long>(m_height) - 1,
+                                                  canvas_llceil_clamped(by1) - 1));
+        for (int py = py0; py <= py1; ++py) {
+            for (int px = px0; px <= px1; ++px) {
+                float cov = rect_aa_coverage(x0, y0, x1, y1, px, py);
+                if (cov <= 0.0f) continue;
+                const size_t idx = static_cast<size_t>(py) * static_cast<size_t>(m_width) +
+                                   static_cast<size_t>(px);
+                if (!clip_handled) {
+                    const uint8_t clip_cov = m_clip_mask[idx];
+                    if (clip_cov == 0) continue;
+                    if (clip_cov < 255) cov *= static_cast<float>(clip_cov) * kInv255f;
+                }
+                clear_pixel_with_coverage(m_image->pixels[idx], cov);
+            }
+        }
+        return;
+    }
+
+    const Point pts[4] = {
+        m_ctm.map_point(x, y),
+        m_ctm.map_point(x + w, y),
+        m_ctm.map_point(x + w, y + h),
+        m_ctm.map_point(x, y + h),
+    };
+    const std::vector<Point> pts_vec(pts, pts + 4);
+    if (is_parallelogram_rect(pts_vec)) {
+        float min_x = pts[0].x, max_x = pts[0].x, min_y = pts[0].y, max_y = pts[0].y;
+        for (int i = 1; i < 4; ++i) {
+            min_x = std::min(min_x, pts[i].x); max_x = std::max(max_x, pts[i].x);
+            min_y = std::min(min_y, pts[i].y); max_y = std::max(max_y, pts[i].y);
+        }
+        const int px0 = static_cast<int>(std::max(0LL, canvas_llfloor_clamped(min_x - 1.0f)));
+        const int px1 = static_cast<int>(std::min(static_cast<long long>(m_width) - 1,
+                                                  canvas_llceil_clamped(max_x + 1.0f) - 1));
+        const int py0 = static_cast<int>(std::max(0LL, canvas_llfloor_clamped(min_y - 1.0f)));
+        const int py1 = static_cast<int>(std::min(static_cast<long long>(m_height) - 1,
+                                                  canvas_llceil_clamped(max_y + 1.0f) - 1));
+        for (int py = py0; py <= py1; ++py) {
+            for (int px = px0; px <= px1; ++px) {
+                float cov = quad_aa_coverage(pts, px, py, false);
+                if (cov <= 0.0f) continue;
+                const size_t idx = static_cast<size_t>(py) * static_cast<size_t>(m_width) +
+                                   static_cast<size_t>(px);
+                if (!m_clip_mask.empty()) {
+                    if (m_clip_is_single_rect) {
+                        cov *= rect_aa_coverage(m_clip_x0, m_clip_y0, m_clip_x1, m_clip_y1, px, py);
+                    } else {
+                        cov *= static_cast<float>(m_clip_mask[idx]) * kInv255f;
+                    }
+                    if (cov <= 0.0f) continue;
+                }
+                clear_pixel_with_coverage(m_image->pixels[idx], cov);
             }
         }
         return;
@@ -3769,26 +4452,17 @@ void CanvasRenderingContext2D::clear_rect(float x, float y, float w, float h) {
 
     SubPath sp;
     sp.closed = true;
-    sp.points = {
-        m_ctm.map_point(x, y),
-        m_ctm.map_point(x + w, y),
-        m_ctm.map_point(x + w, y + h),
-        m_ctm.map_point(x, y + h),
-    };
+    sp.points = std::move(pts_vec);
     std::vector<uint8_t> mask;
     rasterize_paths_to_mask({sp}, FillRule::NonZero, mask);
     for (size_t i = 0; i < mask.size(); ++i) {
-        uint8_t cov = mask[i];
+        if (mask[i] == 0) continue;
+        float cov = static_cast<float>(mask[i]) * kInv255f;
         if (!m_clip_mask.empty()) {
-            cov = static_cast<uint8_t>((static_cast<uint32_t>(cov) * m_clip_mask[i] + 127u) / 255u);
+            cov *= static_cast<float>(m_clip_mask[i]) * kInv255f;
+            if (cov <= 0.0f) continue;
         }
-        if (cov == 255) {
-            m_image->pixels[i] = 0;
-        } else if (cov > 0) {
-            Color dst = Color::from_argb(m_image->pixels[i]);
-            dst.a = static_cast<uint8_t>((static_cast<uint32_t>(dst.a) * (255u - cov) + 127u) / 255u);
-            m_image->pixels[i] = dst.to_argb();
-        }
+        clear_pixel_with_coverage(m_image->pixels[i], cov);
     }
 }
 
@@ -3796,6 +4470,126 @@ void CanvasRenderingContext2D::stroke_rect(float x, float y, float w, float h) {
     if (!has_backing_store()) return;
     if (!is_finite_f(x) || !is_finite_f(y) || !is_finite_f(w) || !is_finite_f(h)) return;
     if (w == 0.0f && h == 0.0f) return;
+
+    if (w < 0.0f) { x += w; w = -w; }
+    if (h < 0.0f) { y += h; h = -h; }
+
+    if (w > 0.0f && h > 0.0f && is_finite_f(line_width) && line_width > 0.0f &&
+        line_dash.empty() && line_join == "miter" && miter_limit >= 1.42f &&
+        is_axis_aligned_ctm(m_ctm)) {
+        const Point p0 = m_ctm.map_point(x, y);
+        const Point p1 = m_ctm.map_point(x + w, y + h);
+        const float rx0 = std::min(p0.x, p1.x);
+        const float rx1 = std::max(p0.x, p1.x);
+        const float ry0 = std::min(p0.y, p1.y);
+        const float ry1 = std::max(p0.y, p1.y);
+        const bool direct_axes = (std::abs(m_ctm.b) < 1e-5f && std::abs(m_ctm.c) < 1e-5f);
+        const float sx = direct_axes ? std::abs(m_ctm.a) : std::abs(m_ctm.c);
+        const float sy = direct_axes ? std::abs(m_ctm.d) : std::abs(m_ctm.b);
+        const float hx = line_width * sx * 0.5f;
+        const float hy = line_width * sy * 0.5f;
+        if (2.0f * hx >= 1.0f && 2.0f * hy >= 1.0f) {
+            float ox0 = rx0 - hx, oy0 = ry0 - hy, ox1 = rx1 + hx, oy1 = ry1 + hy;
+            float ix0 = rx0 + hx, iy0 = ry0 + hy, ix1 = rx1 - hx, iy1 = ry1 - hy;
+            ShadowCapture shadow_guard(this);
+            if (ix0 >= ix1 || iy0 >= iy1) {
+                fill_axis_aligned_rect_shader(ox0, oy0, ox1, oy1, stroke_style, stroke_gradient,
+                                              m_ctm.inverse(), stroke_pattern);
+                return;
+            }
+            bool clip_handled = m_clip_mask.empty();
+            if (m_capture_depth == 0 && m_clip_is_single_rect) {
+                ox0 = std::max(ox0, m_clip_x0);
+                ox1 = std::min(ox1, m_clip_x1);
+                oy0 = std::max(oy0, m_clip_y0);
+                oy1 = std::min(oy1, m_clip_y1);
+                if (ox1 <= ox0 || oy1 <= oy0) return;
+                ix0 = std::max(ix0, m_clip_x0);
+                ix1 = std::min(ix1, m_clip_x1);
+                iy0 = std::max(iy0, m_clip_y0);
+                iy1 = std::min(iy1, m_clip_y1);
+                clip_handled = true;
+            }
+            const TransformMatrix2D inv_ctm = m_ctm.inverse();
+            const bool use_inv_ctm = (stroke_gradient != nullptr && !inv_ctm.is_identity());
+            const TransformMatrix2D pattern_placement = stroke_pattern
+                ? stroke_pattern->transform.inverse().multiply(inv_ctm) : TransformMatrix2D();
+            const PatternFillSampler sampler(stroke_pattern.get(), pattern_placement,
+                image_smoothing_enabled, image_smoothing_quality, m_width, m_height, m_capture_depth == 0);
+            const auto sample_paint = [&](long long px, long long py) -> Color {
+                if (!stroke_gradient && !stroke_pattern) return stroke_style;
+                Point sample_pt(static_cast<float>(px) + 0.5f, static_cast<float>(py) + 0.5f);
+                if (stroke_gradient) {
+                    if (use_inv_ctm) sample_pt = inv_ctm.map_point(sample_pt);
+                    return stroke_gradient->sample_at(sample_pt.x, sample_pt.y);
+                }
+                return sampler.sample(sample_pt.x, sample_pt.y);
+            };
+            const auto eval_cov = [&](int px, int py) -> float {
+                const float oc = rect_aa_coverage(ox0, oy0, ox1, oy1, px, py);
+                if (oc <= 0.0f) return 0.0f;
+                const float ic = (ix1 > ix0 && iy1 > iy0)
+                    ? rect_aa_coverage(ix0, iy0, ix1, iy1, px, py) : 0.0f;
+                return std::max(0.0f, oc - ic);
+            };
+            if (m_capture_depth > 0) {
+                std::vector<std::pair<long long, long long>> row_iv;
+                capture_axis_intervals(false, row_iv);
+                std::vector<std::pair<long long, long long>> col_iv;
+                capture_axis_intervals(true, col_iv);
+                const long long yr0 = canvas_llfloor_clamped(oy0);
+                const long long yr1 = canvas_llceil_clamped(oy1) - 1;
+                const long long xr0 = canvas_llfloor_clamped(ox0);
+                const long long xr1 = canvas_llceil_clamped(ox1) - 1;
+                for (const auto& row : row_iv) {
+                    const long long py_lo = std::max(row.first, yr0);
+                    const long long py_hi = std::min(row.second, yr1);
+                    for (long long py = py_lo; py <= py_hi; ++py) {
+                        for (const auto& col : col_iv) {
+                            const long long px_lo = std::max(col.first, xr0);
+                            const long long px_hi = std::min(col.second, xr1);
+                            for (long long px = px_lo; px <= px_hi; ++px) {
+                                const float cov = eval_cov(static_cast<int>(px), static_cast<int>(py));
+                                if (cov > 0.0f) {
+                                    set_pixel_shader_cov(px, py, sample_paint(px, py), cov, false);
+                                }
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+            const int px0 = static_cast<int>(std::max(0LL, canvas_llfloor_clamped(ox0)));
+            const int px1 = static_cast<int>(std::min(static_cast<long long>(m_width) - 1,
+                                                      canvas_llceil_clamped(ox1) - 1));
+            const int py0 = static_cast<int>(std::max(0LL, canvas_llfloor_clamped(oy0)));
+            const int py1 = static_cast<int>(std::min(static_cast<long long>(m_height) - 1,
+                                                      canvas_llceil_clamped(oy1) - 1));
+            const bool inner_valid = (ix1 > ix0 + 2.0f && iy1 > iy0 + 2.0f);
+            const int in_x0 = inner_valid
+                ? static_cast<int>(std::max<long long>(px0, canvas_llceil_clamped(ix0))) : px1 + 1;
+            const int in_x1 = inner_valid
+                ? static_cast<int>(std::min<long long>(px1, canvas_llfloor_clamped(ix1) - 1)) : px0 - 1;
+            const int in_y0 = inner_valid
+                ? static_cast<int>(std::max<long long>(py0, canvas_llceil_clamped(iy0))) : py1 + 1;
+            const int in_y1 = inner_valid
+                ? static_cast<int>(std::min<long long>(py1, canvas_llfloor_clamped(iy1) - 1)) : py0 - 1;
+            for (int py = py0; py <= py1; ++py) {
+                const bool skip_inner = (py >= in_y0 && py <= in_y1 && in_x0 <= in_x1);
+                for (int px = px0; px <= px1; ++px) {
+                    if (skip_inner && px == in_x0) {
+                        px = in_x1;
+                        continue;
+                    }
+                    const float cov = eval_cov(px, py);
+                    if (cov > 0.0f) {
+                        set_pixel_shader_cov(px, py, sample_paint(px, py), cov, clip_handled);
+                    }
+                }
+            }
+            return;
+        }
+    }
 
     SubPath sp;
     sp.closed = true;
@@ -3832,6 +4626,7 @@ void CanvasRenderingContext2D::line_to(float x, float y) {
     if (m_paths.empty()) {
         m_paths.push_back({{p}, false});
     } else {
+        m_paths.back().is_circle = false;
         m_paths.back().points.push_back(p);
     }
 }
@@ -3985,7 +4780,22 @@ void CanvasRenderingContext2D::arc(
     float cx, float cy, float radius,
     float start_angle, float end_angle, bool anticlockwise
 ) {
+    const bool was_fresh = (m_paths.empty() || m_paths.back().points.empty());
     ellipse(cx, cy, radius, radius, 0.0f, start_angle, end_angle, anticlockwise);
+    if (!was_fresh || m_paths.empty()) return;
+    if (!is_finite_f(cx) || !is_finite_f(cy) || !is_finite_f(radius) ||
+        !is_finite_f(start_angle) || !is_finite_f(end_angle) || radius <= 0.0f) return;
+    if (std::abs(end_angle - start_angle) < kTwoPi - 1e-4f) return;
+    const float dot_ac_bd = m_ctm.a * m_ctm.c + m_ctm.b * m_ctm.d;
+    const float len_ab2 = m_ctm.a * m_ctm.a + m_ctm.b * m_ctm.b;
+    const float len_cd2 = m_ctm.c * m_ctm.c + m_ctm.d * m_ctm.d;
+    const float tol = 1e-4f * std::max(1.0f, len_ab2 + len_cd2);
+    if (std::abs(dot_ac_bd) > tol || std::abs(len_ab2 - len_cd2) > tol) return;
+    const float r_dev = radius * std::sqrt(len_ab2);
+    if (r_dev < 0.5f) return;
+    m_paths.back().is_circle = true;
+    m_paths.back().circle_center = m_ctm.map_point(cx, cy);
+    m_paths.back().circle_radius = r_dev;
 }
 
 void CanvasRenderingContext2D::arc_to(float x1, float y1, float x2, float y2, float radius) {
@@ -4044,13 +4854,23 @@ void CanvasRenderingContext2D::quadratic_curve_to(float cpx, float cpy, float x,
     Point p2 = m_ctm.map_point(x, y);
     Point p0 = cp;
     if (!m_paths.empty() && !m_paths.back().points.empty()) {
+        m_paths.back().is_circle = false;
         p0 = m_paths.back().points.back();
     } else {
         m_paths.push_back({{cp}, false});
     }
 
-    const float approx_len = std::hypot(cp.x - p0.x, cp.y - p0.y) + std::hypot(p2.x - cp.x, p2.y - cp.y);
-    const int steps = std::clamp(static_cast<int>(std::ceil(approx_len * 0.35f)), 8, 96);
+    const float accel_x = p0.x - 2.0f * cp.x + p2.x;
+    const float accel_y = p0.y - 2.0f * cp.y + p2.y;
+    const float accel_len = std::hypot(accel_x, accel_y);
+    int steps = 1;
+    if (accel_len > 1e-4f) {
+        // Wang's power-of-2 quadratic flattening formula (precision = 4, tolerance 0.25 px).
+        const int target = static_cast<int>(std::ceil(std::sqrt(2.0f * accel_len)));
+        while (steps < target && steps < 256) {
+            steps <<= 1;
+        }
+    }
     for (int s = 1; s <= steps; ++s) {
         const float t = static_cast<float>(s) / static_cast<float>(steps);
         const float inv = 1.0f - t;
@@ -4070,6 +4890,7 @@ void CanvasRenderingContext2D::bezier_curve_to(
     Point p3 = m_ctm.map_point(x, y);
     Point p0 = c1;
     if (!m_paths.empty() && !m_paths.back().points.empty()) {
+        m_paths.back().is_circle = false;
         p0 = m_paths.back().points.back();
     } else {
         m_paths.push_back({{c1}, false});
@@ -4100,9 +4921,12 @@ void CanvasRenderingContext2D::bezier_curve_to(
 // The chord count an arc is flattened to. Measured against Chromium: see the
 // note where `segments` is computed.
 
-constexpr int kSubScanlines = 16;
-constexpr float kSubShare = 1.0f / static_cast<float>(kSubScanlines);
-constexpr float kSubStep = 1.0f / static_cast<float>(kSubScanlines);
+// Chromium/Skia 4x MSAA sample pattern (D3D_int): 4 fixed sub-pixel points per
+// pixel at 1/16 grid coordinates [(6,2), (14,6), (2,10), (10,14)] / 16.
+constexpr int kMsaaSamples = 4;
+constexpr float kMsaaX[kMsaaSamples] = {0.375f, 0.875f, 0.125f, 0.625f};
+constexpr float kMsaaY[kMsaaSamples] = {0.125f, 0.375f, 0.625f, 0.875f};
+constexpr uint8_t kMsaaCovU8[kMsaaSamples + 1] = {0, 64, 128, 191, 255};
 
 namespace {
 
@@ -4144,52 +4968,39 @@ private:
     long long m_row = std::numeric_limits<long long>::min();
 };
 
-// One pixel row's coverage, built by the sub-scanlines. A pixel that a span
-// covers wholly is counted through a run (two ends in a difference array), so
-// the interior of a span costs nothing per sub-scanline; only the pixels at the
-// two ends of a span are summed. The sum is in the same units (multiples of
-// kSubShare), but it is grouped differently, so it can differ from the old
-// per-sub-scanline sum in the last bit of a float. The thirteenth round of the
-// phase note measured that this moves no line of the pages it was checked on.
-class RowCoverage {
+// One pixel row's 4x MSAA sample hit count via a difference array. Each
+// sub-scanline has one fixed x-offset `kMsaaX[sub]`, so a horizontal span
+// `[xl, xr)` hits the exact integer range of pixels `[first, last]` where
+// `xl <= px + sx < xr` in O(1).
+class RowMsaaHits {
 public:
-    explicit RowCoverage(int width)
-        : m_partial(static_cast<size_t>(width), 0.0f),
-          m_run(static_cast<size_t>(width) + 1, 0) {
-        min_x = width;
-        max_x = -1;
-    }
+    explicit RowMsaaHits(int width)
+        : min_x(width),
+          max_x(-1),
+          m_diff(static_cast<size_t>(width) + 1, 0),
+          m_width(width) {}
 
-    // Pixel `px` is covered `overlap` of its width by one sub-scanline.
-    void add_partial(long long px, float overlap) {
-        m_partial[static_cast<size_t>(px)] += overlap * kSubShare;
-        min_x = std::min(min_x, static_cast<int>(px));
-        max_x = std::max(max_x, static_cast<int>(px));
-    }
-
-    // Pixels [first, last] are covered wholly by one sub-scanline.
-    void add_run(long long first, long long last) {
+    void add_span(float lo, float hi, float sx) {
+        if (hi <= lo || m_width <= 0) return;
+        const long long first = std::max(0LL, static_cast<long long>(std::ceil(lo - sx)));
+        const long long last = std::min(static_cast<long long>(m_width) - 1,
+                                        static_cast<long long>(std::ceil(hi - sx)) - 1);
         if (first > last) return;
-        m_run[static_cast<size_t>(first)] += 1;
-        m_run[static_cast<size_t>(last) + 1] -= 1;
+        m_diff[static_cast<size_t>(first)] += 1;
+        m_diff[static_cast<size_t>(last) + 1] -= 1;
         min_x = std::min(min_x, static_cast<int>(first));
         max_x = std::max(max_x, static_cast<int>(last));
     }
 
-    // The coverage of pixel `px`, for px = min_x .. max_x in order, with the
-    // count of whole-pixel sub-scanlines so far carried in `count`. The row is
-    // emptied by `clear_row` once it is read.
-    float next_pixel(int px, int& count) {
-        count += m_run[static_cast<size_t>(px)];
-        m_run[static_cast<size_t>(px)] = 0;
-        const float cov = m_partial[static_cast<size_t>(px)] + static_cast<float>(count) * kSubShare;
-        m_partial[static_cast<size_t>(px)] = 0.0f;
-        return cov;
+    int next_pixel(int px, int& hits) {
+        hits += m_diff[static_cast<size_t>(px)];
+        m_diff[static_cast<size_t>(px)] = 0;
+        return hits;
     }
 
     void clear_row() {
-        if (min_x <= max_x) m_run[static_cast<size_t>(max_x) + 1] = 0;
-        min_x = static_cast<int>(m_partial.size());
+        if (min_x <= max_x) m_diff[static_cast<size_t>(max_x) + 1] = 0;
+        min_x = m_width;
         max_x = -1;
     }
 
@@ -4197,8 +5008,8 @@ public:
     int max_x;
 
 private:
-    std::vector<float> m_partial;
-    std::vector<int> m_run;
+    std::vector<int> m_diff;
+    int m_width;
 };
 
 } // namespace
@@ -4232,24 +5043,13 @@ void CanvasRenderingContext2D::rasterize_paths_to_mask(
         int dir;
     };
     std::vector<Crossing> crossings;
-    RowCoverage row(m_width);
+    RowMsaaHits row(m_width);
     RowEdgeCursor cursor(edges);
 
-    // A pixel's coverage is the **area** of it the shape covers, which is what a
-    // browser's rasteriser measures. Sampling a few scanlines instead puts a
-    // slanted edge on whole pixels -- the triangle `1,1 7,2 3,7` gives 0 where
-    // Chromium gives 0, 26 where it gives 0, 213 where it gives 191 -- and it
-    // cannot see a shape narrower than a quarter row at all.
-    //
-    // So each row is cut into `kSubScanlines` scanlines, and on each one every
-    // pixel the span touches is given the *length of span inside that pixel*,
-    // weighted by the scanline's own share of the row. That is the exact area
-    // under the polygon to the resolution of the sub-scanlines, horizontally
-    // exact and vertically within 1/kSubScanlines of a pixel.
-
     for (int y = start_y; y <= end_y; ++y) {
-        for (int sub = 0; sub < kSubScanlines; ++sub) {
-            const float sy = static_cast<float>(y) + (static_cast<float>(sub) + 0.5f) * kSubStep;
+        for (int sub = 0; sub < kMsaaSamples; ++sub) {
+            const float sy = static_cast<float>(y) + kMsaaY[sub];
+            const float sx = kMsaaX[sub];
             crossings.clear();
             for (const Edge* ep : cursor.row(y)) {
                 const Edge& e = *ep;
@@ -4266,22 +5066,7 @@ void CanvasRenderingContext2D::rasterize_paths_to_mask(
             auto accumulate_span = [&](float xl, float xr) {
                 xl = std::clamp(xl, 0.0f, static_cast<float>(m_width));
                 xr = std::clamp(xr, 0.0f, static_cast<float>(m_width));
-                if (xr <= xl) return;
-                const long long px_l = std::clamp(static_cast<long long>(std::floor(xl)), 0LL,
-                                                  static_cast<long long>(m_width) - 1);
-                const long long px_r = std::clamp(static_cast<long long>(std::floor(xr)), 0LL,
-                                                  static_cast<long long>(m_width) - 1);
-                const auto part = [&](long long px) {
-                    const float overlap = std::min(xr, static_cast<float>(px) + 1.0f) -
-                                          std::max(xl, static_cast<float>(px));
-                    if (overlap > 0.0f) row.add_partial(px, overlap);
-                };
-                part(px_l);
-                if (px_r != px_l) {
-                    part(px_r);
-                    // Between the two ends every pixel is covered wholly.
-                    row.add_run(px_l + 1, px_r - 1);
-                }
+                if (xr > xl) row.add_span(xl, xr, sx);
             };
 
             if (rule == FillRule::EvenOdd) {
@@ -4305,11 +5090,11 @@ void CanvasRenderingContext2D::rasterize_paths_to_mask(
 
         if (row.min_x <= row.max_x) {
             uint8_t* dst_row = out_mask.data() + static_cast<size_t>(y) * static_cast<size_t>(m_width);
-            int count = 0;
+            int hits = 0;
             for (int px = row.min_x; px <= row.max_x; ++px) {
-                const float cov = row.next_pixel(px, count);
-                if (cov > 0.0f) {
-                    dst_row[px] = static_cast<uint8_t>(std::clamp(std::lround(cov * 255.0f), 0l, 255l));
+                const int h = row.next_pixel(px, hits);
+                if (h > 0) {
+                    dst_row[px] = kMsaaCovU8[std::clamp(h, 0, kMsaaSamples)];
                 }
             }
         }
@@ -4327,6 +5112,38 @@ void CanvasRenderingContext2D::rasterize_paths(
 ) {
     if (!has_backing_store() || paths.empty()) return;
 
+    const SubPath* single_sp = nullptr;
+    size_t non_deg_count = 0;
+    for (const auto& sp : paths) {
+        if (sp.points.size() >= 3) {
+            single_sp = &sp;
+            ++non_deg_count;
+            if (non_deg_count > 1) break;
+        }
+    }
+    if (non_deg_count == 0) return;
+
+    if (non_deg_count == 1) {
+        if (single_sp->is_circle) {
+            if (fill_circle_shader(single_sp->circle_center.x, single_sp->circle_center.y,
+                                   single_sp->circle_radius, solid_color, gradient,
+                                   grad_inv_ctm, pattern)) {
+                return;
+            }
+        }
+        float rx0 = 0.0f, ry0 = 0.0f, rx1 = 0.0f, ry1 = 0.0f;
+        if (is_axis_aligned_rect_poly(single_sp->points, rx0, ry0, rx1, ry1)) {
+            fill_axis_aligned_rect_shader(rx0, ry0, rx1, ry1, solid_color, gradient,
+                                          grad_inv_ctm, pattern);
+            return;
+        }
+        if (is_parallelogram_rect(single_sp->points)) {
+            fill_quad_shader(single_sp->points.data(), false, 1.0f, solid_color, gradient,
+                             grad_inv_ctm, pattern);
+            return;
+        }
+    }
+
     std::vector<std::vector<Point>> polys;
     polys.reserve(paths.size());
     for (const auto& sp : paths) {
@@ -4342,20 +5159,11 @@ void CanvasRenderingContext2D::rasterize_paths(
     // Phase 693: a capture wants the primitive's pixels wherever they land,
     // not just where they meet the canvas — with an offset, even geometry a
     // hundred thousand pixels away casts a shadow back inside, and a blur or
-    // `drop-shadow` reads past the edge just the same. The scan runs over the
-    // geometry's rows ∩ (canvas ∪ every source band) as merged bounded
-    // intervals, and the spans below walk their canvas columns and each
-    // band's off-canvas columns separately, so a span between them cannot
-    // walk the gap, which is neither paintable nor a source. With no visible
-    // shadow and no neighbour-reading filter the intervals are the canvas
-    // rows alone — exactly what the scan always was.
+    // `drop-shadow` reads past the edge just the same.
     std::vector<std::pair<long long, long long>> row_iv;
     capture_axis_intervals(false, row_iv);
     std::vector<std::pair<long long, long long>> col_iv;
     capture_axis_intervals(true, col_iv);
-    // The off-canvas parts of the column intervals: the canvas part is taken
-    // by `row` below, and the parts left of 0 and right of the width feed
-    // the capture.
     std::vector<std::pair<long long, long long>> off_col_iv;
     const long long wll_rast = static_cast<long long>(m_width);
     for (const auto& iv : col_iv) {
@@ -4378,24 +5186,14 @@ void CanvasRenderingContext2D::rasterize_paths(
         int dir;
     };
     std::vector<Crossing> crossings;
-    RowCoverage row(m_width);
+    RowMsaaHits row(m_width);
     RowEdgeCursor cursor(edges);
-    // Coverage the spans accumulate **outside** the canvas during a capture,
-    // for the row being scanned: bounded by the region's width, flushed into
-    // the capture's off-canvas source buffer at the end of the row.
-    std::map<long long, float> row_off;
-    // A gradient is defined in user space and sampled through the inverse CTM.
-    // A pattern's tile is placed by the CTM composed with its own
-    // `setTransform` (Phase 764), so its sample point stays in device space
-    // and the composed inverse — the pattern's, then the CTM's — goes to the
-    // sampler, which takes both the tile point and the filter's footprint
-    // from it.
+    std::map<long long, int> row_off;
     const bool use_inv_ctm = (gradient != nullptr && !grad_inv_ctm.is_identity());
     const TransformMatrix2D pattern_placement = pattern
         ? pattern->transform.inverse().multiply(grad_inv_ctm) : TransformMatrix2D();
     const PatternFillSampler sampler(pattern.get(), pattern_placement,
         image_smoothing_enabled, image_smoothing_quality, m_width, m_height, m_capture_depth == 0);
-
 
     for (const auto& row_iv_r : row_iv) {
         const long long y_lo = std::max(row_iv_r.first, scan_lo);
@@ -4403,8 +5201,9 @@ void CanvasRenderingContext2D::rasterize_paths(
         for (long long y = y_lo; y <= y_hi; ++y) {
         row_off.clear();
 
-        for (int sub = 0; sub < kSubScanlines; ++sub) {
-            const float sy = static_cast<float>(y) + (static_cast<float>(sub) + 0.5f) * kSubStep;
+        for (int sub = 0; sub < kMsaaSamples; ++sub) {
+            const float sy = static_cast<float>(y) + kMsaaY[sub];
+            const float sx = kMsaaX[sub];
             crossings.clear();
             for (const Edge* ep : cursor.row(y)) {
                 const Edge& e = *ep;
@@ -4418,53 +5217,27 @@ void CanvasRenderingContext2D::rasterize_paths(
             std::sort(crossings.begin(), crossings.end(),
                       [](const Crossing& a, const Crossing& b) { return a.x < b.x; });
 
-            // The canvas part of a span: the pixels it covers wholly are a run, and
-            // only the two ends are summed (see RowCoverage).
-            const auto canvas_part = [&](float lo, float hi) {
-                const long long c_first = std::max(0LL, canvas_llfloor_clamped(lo));
-                const long long c_last = std::min(static_cast<long long>(m_width) - 1,
-                                                  canvas_llceil_clamped(hi) - 1);
-                if (c_first > c_last) return;
-                const auto part = [&](long long px) {
-                    const float overlap = std::min(hi, static_cast<float>(px) + 1.0f) -
-                                          std::max(lo, static_cast<float>(px));
-                    if (overlap > 0.0f) row.add_partial(px, overlap);
-                };
-                part(c_first);
-                if (c_last != c_first) {
-                    part(c_last);
-                    row.add_run(c_first + 1, c_last - 1);
-                }
-            };
-            // The off-canvas part, during a capture (see the comment above).
-            const auto off_part = [&](float lo, float hi) {
+            const auto off_part = [&](float lo, float hi, long long iv_first, long long iv_second) {
                 if (hi <= lo) return;
-                const long long c_first = canvas_llfloor_clamped(lo);
-                const long long c_last = canvas_llceil_clamped(hi) - 1;
+                const long long c_first = std::max(iv_first, canvas_llfloor_clamped(lo));
+                const long long c_last = std::min(iv_second - 1, canvas_llceil_clamped(hi) - 1);
                 for (long long px = c_first; px <= c_last; ++px) {
-                    if (px >= 0 && px < m_width) continue; // the canvas part took it
-                    const float overlap = std::min(hi, static_cast<float>(px) + 1.0f) -
-                                          std::max(lo, static_cast<float>(px));
-                    if (overlap > 0.0f) row_off[px] += overlap * kSubShare;
+                    if (px >= 0 && px < m_width) continue;
+                    const float x_sample = static_cast<float>(px) + sx;
+                    if (x_sample >= lo && x_sample < hi) {
+                        row_off[px] += 1;
+                    }
                 }
             };
-            // Per-column overlap of [xl, xr) with the pixel's own interval —
-            // the same quantity the original clamped arithmetic reconstructed
-            // by hand, but written so the span need not sit inside the canvas.
-            // The canvas columns (which the primitive needs whether or not a
-            // shadow or filter cares) and, during a capture, each source band's
-            // off-canvas columns (coverage there never landed on the bitmap, but
-            // it is what a shadow's blur and a filter consume). The gaps between
-            // are neither paintable nor a source, and skipping them is what keeps
-            // a span stretched across one from walking unbounded.
             auto accumulate_span = [&](float xl, float xr) {
                 if (!std::isfinite(xl) || !std::isfinite(xr) || xr <= xl) return;
                 const float lo = std::max(xl, 0.0f);
                 const float hi = std::min(xr, static_cast<float>(m_width));
-                if (hi > lo) canvas_part(lo, hi);
+                if (hi > lo) row.add_span(lo, hi, sx);
                 for (const auto& iv : off_col_iv) {
-                    off_part(std::max(xl, static_cast<float>(iv.first)),
-                             std::min(xr, static_cast<float>(iv.second)));
+                    const float olo = std::max(xl, static_cast<float>(iv.first));
+                    const float ohi = std::min(xr, static_cast<float>(iv.second));
+                    if (ohi > olo) off_part(olo, ohi, iv.first, iv.second);
                 }
             };
 
@@ -4488,22 +5261,11 @@ void CanvasRenderingContext2D::rasterize_paths(
         }
 
         if (row.min_x <= row.max_x) {
-            int count = 0;
+            int hits = 0;
             for (int px = row.min_x; px <= row.max_x; ++px) {
-                const float cov = row.next_pixel(px, count);
-                if (cov > 0.0f) {
-                    // A shape's coverage is quantised to the same sixteen levels
-                    // a clip's is -- not to area. Measured two ways: on a
-                    // shallow-slope triangle filled opaque white on black the
-                    // browser's channel, which *is* the coverage, takes only
-                    // 191, 128, 64 where the exact area is 198, 149, 43; and at
-                    // the tangent apex of a large arc the exact polygon covers
-                    // 98.7% of the pixel (byte 252) while the browser paints it
-                    // solid. `round_half_to_even(cov * 16) * 255 / 16` answers
-                    // both. It changes no line of the two differential pages.
-                    const double q16 = std::nearbyint(static_cast<double>(cov) * 16.0);
-                    const uint8_t cov_u8 = static_cast<uint8_t>(
-                        std::clamp(std::lround(q16 * 255.0 / 16.0), 0l, 255l));
+                const int h = row.next_pixel(px, hits);
+                if (h > 0) {
+                    const uint8_t cov_u8 = kMsaaCovU8[std::clamp(h, 0, kMsaaSamples)];
                     if (gradient || pattern) {
                         Point sample_pt(static_cast<float>(px) + 0.5f, static_cast<float>(y) + 0.5f);
                         Color c;
@@ -4523,13 +5285,8 @@ void CanvasRenderingContext2D::rasterize_paths(
 
         row.clear_row();
 
-        // Flush the row's off-canvas coverage — those pixels never landed on
-        // the bitmap, but they are the shadow's blur source all the same. The
-        // record folds the paint alpha, the coverage and the global alpha
-        // exactly as `set_pixel_safe` would have on-canvas, and refuses
-        // anything outside the region.
-        for (const auto& [px, cov_f] : row_off) {
-            const uint8_t cov_u8 = static_cast<uint8_t>(std::clamp(std::lround(cov_f * 255.0f), 0l, 255l));
+        for (const auto& [px, hits] : row_off) {
+            const uint8_t cov_u8 = kMsaaCovU8[std::clamp(hits, 0, kMsaaSamples)];
             if (cov_u8 == 0) continue;
             Color c = solid_color;
             if (gradient || pattern) {
@@ -4554,6 +5311,71 @@ void CanvasRenderingContext2D::stroke_paths(const std::vector<SubPath>& paths) {
     const float det = std::abs(m_ctm.determinant());
     const float ctm_scale = (det > 1e-6f) ? std::sqrt(det) : 1.0f;
     const float half_w = std::max(0.25f, line_width * ctm_scale * 0.5f);
+
+    if (line_dash.empty() && line_cap != "round") {
+        const SubPath* single_sp = nullptr;
+        size_t non_deg_count = 0;
+        for (const auto& sp : paths) {
+            if (sp.points.size() >= 2) {
+                single_sp = &sp;
+                ++non_deg_count;
+                if (non_deg_count > 1) break;
+            }
+        }
+        if (non_deg_count == 1 && single_sp->points.size() == 2 && !single_sp->closed) {
+            const float dot_ac_bd = m_ctm.a * m_ctm.c + m_ctm.b * m_ctm.d;
+            const float len_ab2 = m_ctm.a * m_ctm.a + m_ctm.b * m_ctm.b;
+            const float len_cd2 = m_ctm.c * m_ctm.c + m_ctm.d * m_ctm.d;
+            const float tol = 1e-4f * std::max(1.0f, len_ab2 + len_cd2);
+            if (std::abs(dot_ac_bd) <= tol && std::abs(len_ab2 - len_cd2) <= tol) {
+                Point a = single_sp->points[0];
+                Point b = single_sp->points[1];
+                const float dx = b.x - a.x;
+                const float dy = b.y - a.y;
+                const float len = std::hypot(dx, dy);
+                if (len >= 1e-5f) {
+                    const float full_w = line_width * ctm_scale;
+                    const float eff_hw = full_w * 0.5f;
+                    const float tx = dx / len;
+                    const float ty = dy / len;
+                    const float nx = -ty;
+                    const float ny = tx;
+                    if (line_cap == "square") {
+                        a.x -= tx * eff_hw;
+                        a.y -= ty * eff_hw;
+                        b.x += tx * eff_hw;
+                        b.y += ty * eff_hw;
+                    }
+                    ShadowCapture shadow_guard(this);
+                    if (std::abs(dy) < 1e-5f) {
+                        fill_axis_aligned_rect_shader(std::min(a.x, b.x), a.y - eff_hw,
+                                                      std::max(a.x, b.x), a.y + eff_hw,
+                                                      stroke_style, stroke_gradient,
+                                                      m_ctm.inverse(), stroke_pattern);
+                        return;
+                    }
+                    if (std::abs(dx) < 1e-5f) {
+                        fill_axis_aligned_rect_shader(a.x - eff_hw, std::min(a.y, b.y),
+                                                      a.x + eff_hw, std::max(a.y, b.y),
+                                                      stroke_style, stroke_gradient,
+                                                      m_ctm.inverse(), stroke_pattern);
+                        return;
+                    }
+                    const float bloat_hw = std::max(0.5f, eff_hw);
+                    const float scale = std::min(1.0f, full_w);
+                    const Point pts[4] = {
+                        Point(a.x + nx * bloat_hw, a.y + ny * bloat_hw),
+                        Point(b.x + nx * bloat_hw, b.y + ny * bloat_hw),
+                        Point(b.x - nx * bloat_hw, b.y - ny * bloat_hw),
+                        Point(a.x - nx * bloat_hw, a.y - ny * bloat_hw),
+                    };
+                    fill_quad_shader(pts, true, scale, stroke_style, stroke_gradient,
+                                     m_ctm.inverse(), stroke_pattern);
+                    return;
+                }
+            }
+        }
+    }
 
     // Optional dash splitting
     std::vector<SubPath> work_paths;
@@ -4870,29 +5692,56 @@ bool CanvasRenderingContext2D::is_point_in_path_object(float x, float y, const P
 
 void CanvasRenderingContext2D::clip(FillRule rule) {
     if (!has_backing_store()) return;
+
+    const SubPath* single_sp = nullptr;
+    size_t non_deg_count = 0;
+    for (const auto& sp : m_paths) {
+        if (sp.points.size() >= 3) {
+            single_sp = &sp;
+            ++non_deg_count;
+            if (non_deg_count > 1) break;
+        }
+    }
+    float rx0 = 0.0f, ry0 = 0.0f, rx1 = 0.0f, ry1 = 0.0f;
+    const bool is_rect = (non_deg_count == 1) &&
+                         is_axis_aligned_rect_poly(single_sp->points, rx0, ry0, rx1, ry1);
+
     std::vector<uint8_t> new_mask;
     rasterize_paths_to_mask(m_paths, rule, new_mask);
-    // A **clip** is quantised where a shape's own coverage is not. Measured on a
-    // black ground with an opaque shape inside the clip, an edge at a fraction f
-    // of a pixel reads `round(q * 255 / 16)` for `q = round_half_to_even((1-f) *
-    // 16)`: sixteen levels, and the bytes 32, 48, 64, 112 and 128 are each made
-    // by two quarter levels, which is the half-to-even tie-break and not area. A
-    // circle of radius 3 clipped rather than filled reads 32, 64, 112, 207 on
-    // its rim where its area is 29, 60, 110, 204 -- the whole of it quantised.
-    //
-    // The quantisation belongs here and not in `rasterize_paths_to_mask`, which
-    // is also the mask `clear_rect` walks: a cleared rectangle is area.
     for (auto& entry : new_mask) {
         const double q16 = std::nearbyint(static_cast<double>(entry) / 255.0 * 16.0);
         entry = static_cast<uint8_t>(std::clamp(std::lround(q16 * 255.0 / 16.0), 0l, 255l));
     }
     if (m_clip_mask.empty()) {
         m_clip_mask = std::move(new_mask);
+        if (is_rect) {
+            m_clip_is_single_rect = true;
+            m_clip_x0 = rx0;
+            m_clip_y0 = ry0;
+            m_clip_x1 = rx1;
+            m_clip_y1 = ry1;
+        } else {
+            m_clip_is_single_rect = false;
+            m_clip_x0 = m_clip_y0 = m_clip_x1 = m_clip_y1 = 0.0f;
+        }
     } else {
         for (size_t i = 0; i < m_clip_mask.size() && i < new_mask.size(); ++i) {
             m_clip_mask[i] = static_cast<uint8_t>(
                 (static_cast<uint32_t>(m_clip_mask[i]) * new_mask[i] + 127u) / 255u
             );
+        }
+        if (is_rect && m_clip_is_single_rect) {
+            m_clip_x0 = std::max(m_clip_x0, rx0);
+            m_clip_y0 = std::max(m_clip_y0, ry0);
+            m_clip_x1 = std::min(m_clip_x1, rx1);
+            m_clip_y1 = std::min(m_clip_y1, ry1);
+            if (m_clip_x0 >= m_clip_x1 || m_clip_y0 >= m_clip_y1) {
+                m_clip_is_single_rect = false;
+                m_clip_x0 = m_clip_y0 = m_clip_x1 = m_clip_y1 = 0.0f;
+            }
+        } else {
+            m_clip_is_single_rect = false;
+            m_clip_x0 = m_clip_y0 = m_clip_x1 = m_clip_y1 = 0.0f;
         }
     }
 }

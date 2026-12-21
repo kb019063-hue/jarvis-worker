@@ -45,12 +45,30 @@ suite `tests/suites/1248-orphans-and-widows-are-integers-with-a-floor.cpp`), fro
 
 46 of the 56 readings differed on `main`; none differ with the phase.
 
+**Phase 1259**
+([phase](../phases/1259-a-zoom-is-a-number-or-a-percentage.md),
+[finding](../findings/1259-the-zoom-slot-had-no-grammar.md), suite
+`tests/suites/1259-a-zoom-is-a-number-or-a-percentage.cpp`) takes the `zoom`
+item below: `zoom` is `<number [0,∞]> | <percentage [0,∞]> | normal` (CSS
+Viewport 1 §5.3) now — `zoom: red`, `zoom: -1`, `zoom: 1px` and `zoom: auto`
+are refused, `50%` reads `50%` and computes `0.5`, `normal` computes `1`,
+`0`/`0%`/`calc(-1)` compute `1`, and a `calc()` folds (`calc(1 + 0.5)` reads
+`calc(1.5)` and computes `1.5`, `calc(50% * 2)` reads `calc(100%)`), where a
+calculation of no type (`calc(1 + 50%)`) and one that makes a length are no
+zoom. 95 readings over four pages read whole in Chromium 158.0.0: 76 differed
+on `main`, 6 differ with the phase (a length divided by a length, `1e400`,
+`calc(1e400)` and `calc(1/0)` are refused here where the browser keeps them,
+and one number's formatting), and `zoom` still does not scale the box — the
+layout half is a row of its own.
+
 **Still open:**
 
-- `zoom` has the same shape: a `<number>` or a `<percentage>` with no grammar
-  entry, so `zoom: calc(1 + 0.5)` still reads back as written where Chromium 158
-  folds it to `calc(1.5)`. `zoom: 50%`, `zoom: -1` and `zoom: red` are worth
-  measuring first — the percentage half needs the number grammar `opacity` has.
+- `zoom`'s layout half: a box under `zoom: 2` is still its own size here (100 by
+  20 where Chromium paints 200 by 40). The declaration and the computed value
+  are mended (Phase 1259); nothing scales.
+- A length divided by a length (`zoom: calc(2px / 1em)`) is a number in both
+  references and is refused here, as `line-height` refuses it: the calculator
+  has no quotient of two lengths.
 - The other properties on this engine's initial-value list with no grammar
   entry (`counter-increment`, `quotes`, `will-change`, `contain`,
   `overflow-anchor`, `text-underline-position`, the `font-variant-*` family)

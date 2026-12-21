@@ -3666,6 +3666,156 @@
                   "describe": "on the left edge of the same box"
             }
       ]
+},
+{
+      "name": "border_corner_split_diagonal",
+      "title": "Where two border colours meet at a corner the square splits along the inner-to-outer diagonal",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  /* four colours, four corners (the probe of Finding 1262) */\n  #a { position: absolute; left: 20px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-left: 6px solid #2244aa;\n       border-bottom: 6px solid #00aa00; border-right: 6px solid #ffcc00;\n       background: #ffee88; }\n  /* right thinner than top: the diagonal leans with the widths */\n  #b { position: absolute; left: 140px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-right: 4px solid #2244aa;\n       border-bottom: 6px solid #cc2222; border-left: 6px solid #cc2222;\n       background: #ffee88; }\n  /* only top and right draw */\n  #e { position: absolute; left: 500px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-right: 6px solid #2244aa;\n       border-bottom-style: none; border-left-style: none;\n       background: #ffee88; }\n  /* #b and #e are measured as border boxes: their corners are where the\n     widths say they are, not 6px further out */\n  #b, #e { box-sizing: border-box; }\n</style></head>\n<body><div id=\"a\"></div><div id=\"b\"></div><div id=\"e\"></div></body></html>",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 20,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "the top-left corner square splits on the diagonal: this pixel is half top red and half left blue"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 25,
+                  "y": 25,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "the split runs to the inner corner where the two 6px bands end"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 21,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "above the diagonal the square is the top edge's colour"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 21,
+                  "colour": "#2244aa",
+                  "describe": "below it it is the left edge's"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 111,
+                  "y": 20,
+                  "colour": "#e67711",
+                  "tolerance": 4,
+                  "describe": "the top-right corner splits the same way, red against yellow"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 106,
+                  "y": 25,
+                  "colour": "#e67711",
+                  "tolerance": 4,
+                  "describe": "down the diagonal to the inner corner"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 106,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the top edge keeps its colour on its side of the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 111,
+                  "y": 25,
+                  "colour": "#ffcc00",
+                  "describe": "the right edge keeps yellow on its own"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 91,
+                  "colour": "#117755",
+                  "tolerance": 4,
+                  "describe": "the bottom-left corner splits green against blue"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 25,
+                  "y": 86,
+                  "colour": "#117755",
+                  "tolerance": 4,
+                  "describe": "the diagonal from the outer corner (20,92) to the inner (26,86)"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 90,
+                  "colour": "#2244aa",
+                  "describe": "the left edge's colour above-left of the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 21,
+                  "y": 91,
+                  "colour": "#00aa00",
+                  "describe": "the bottom edge's green below-right of it"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 219,
+                  "y": 20,
+                  "colour": "#8f2e53",
+                  "tolerance": 6,
+                  "describe": "with a 6px top and 4px right the diagonal leans with the width ratio, and this pixel carries the area each colour covers, not half"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 216,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the top edge owns the pixels on its side of that line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 219,
+                  "y": 25,
+                  "colour": "#2244aa",
+                  "describe": "and the right edge the ones on its side"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 579,
+                  "y": 20,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "a corner whose bottom and left edges draw nothing still splits top against right"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 574,
+                  "y": 25,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "down that diagonal to the inner corner"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 574,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the top edge's colour above the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 579,
+                  "y": 25,
+                  "colour": "#2244aa",
+                  "describe": "the right edge's below it"
+            }
+      ],
+      "note": "Phase 1326: CSS Backgrounds 3 \u00a75.1 divides a corner square where two borders of different colours meet along the diagonal from the inner corner to the outer corner, each side taking the colour of the edge it continues with the area it covers. Measured on Chromium 158.0.0: the four-colour probe's 126 corner pixels (72 after Phase 1302) are gone, the equal-width blends are exact, and the fractional pixels carry a tolerance of 4-6/255 for the two rasterizers rounding the same area differently."
 }
 ]
 }

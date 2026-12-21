@@ -1142,6 +1142,165 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                     bottom_color, bottom_style, /*dark_side=*/false,
                     right_color, right_style, /*dark_side=*/false,
                     tr.x + tr.width - r_out, tr.y + tr.height - r_out);
+            } else {
+                // CSS Backgrounds 3 §5.1: where two borders of different colours
+                // meet at a corner, the corner square is divided by the diagonal
+                // from the inner corner to the outer corner, and each side takes
+                // the colour of the edge it continues — anti-aliased along that
+                // diagonal (Chromium 158, finding 1326). The bands above have
+                // painted each square twice, the vertical one last; this pass
+                // repaints it from the two colours alone. Corners whose two
+                // edges carry the same `full` colour keep the bands' paint,
+                // which already agrees with Chromium there (the `groove`
+                // probe), and each edge that does not draw leaves its corner
+                // to the other one, as Chromium does.
+                auto split_corner = [&](int cx0, int cy0, int cx1, int cy1,
+                                        float ox, float oy, float ix, float iy,
+                                        Color h_full, BorderStyle h_style, float h_t,
+                                        bool h_outer_top, bool h_dark, Color v_full,
+                                        BorderStyle v_style, float v_t, bool v_outer_left,
+                                        bool v_dark) {
+                    if (cx1 <= cx0 || cy1 <= cy0) return;
+                    if (!border_style_draws(h_style) || !border_style_draws(v_style)) return;
+                    // The tones each band paints: `inset`/`outset` move the
+                    // whole band, `groove`/`ridge` split it into outer/inner
+                    // halves, the rest use the colour as given.
+                    const bool h_two_tone =
+                        h_style == BorderStyle::Groove || h_style == BorderStyle::Ridge;
+                    const bool v_two_tone =
+                        v_style == BorderStyle::Groove || v_style == BorderStyle::Ridge;
+                    const Color h_eff = edge_paint(h_dark, h_style, h_full).full;
+                    const Color v_eff = edge_paint(v_dark, v_style, v_full).full;
+                    // Same flat tone on both edges: the bands' paint already
+                    // agrees with Chromium there. `groove`/`ridge` split their
+                    // band into halves though, so equal bases still differ
+                    // per pixel and the diagonal has to place them.
+                    if (h_eff == v_eff && !h_two_tone && !v_two_tone) return;
+                    // Which half of the diagonal belongs to the vertical (side)
+                    // edge: the one holding its outer edge, tested at that
+                    // edge's midpoint.
+                    const float dx = ix - ox, dy = iy - oy;
+                    const float side_mid = v_outer_left
+                        ? dx * ((cy0 + cy1) * 0.5f - oy) - dy * (cx0 - ox)
+                        : dx * ((cy0 + cy1) * 0.5f - oy) - dy * (cx1 - ox);
+                    const float side_sign = side_mid >= 0.0f ? 1.0f : -1.0f;
+                    Color h_outer = h_eff, h_inner = h_eff;
+                    if (h_two_tone) {
+                        const auto p = edge_paint(h_dark, h_style, h_full);
+                        h_outer = p.outer;
+                        h_inner = p.inner;
+                    }
+                    Color v_outer = v_eff, v_inner = v_eff;
+                    if (v_two_tone) {
+                        const auto p = edge_paint(v_dark, v_style, v_full);
+                        v_outer = p.outer;
+                        v_inner = p.inner;
+                    }
+                    const float h_outer_px = std::max(1.0f, h_t / 2.0f);
+                    const float v_outer_px = std::max(1.0f, v_t / 2.0f);
+                    for (int py = cy0; py < cy1; ++py) {
+                        for (int px = cx0; px < cx1; ++px) {
+                            // The pixel square's area on the side edge's half of
+                            // the diagonal: clip the square to that half-plane
+                            // (Sutherland-Hodgman) and take the shoelace area.
+                            const float qx[4] = {float(px), float(px) + 1.0f,
+                                                 float(px) + 1.0f, float(px)};
+                            const float qy[4] = {float(py), float(py),
+                                                 float(py) + 1.0f, float(py) + 1.0f};
+                            float sx[8], sy[8];
+                            int n = 0;
+                            for (int i = 0; i < 4; ++i) {
+                                const int j = (i + 1) & 3;
+                                const float si = side_sign * (dx * (qy[i] - oy) - dy * (qx[i] - ox));
+                                const float sj = side_sign * (dx * (qy[j] - oy) - dy * (qx[j] - ox));
+                                if (si >= 0.0f) {
+                                    sx[n] = qx[i];
+                                    sy[n] = qy[i];
+                                    ++n;
+                                }
+                                if ((si >= 0.0f) != (sj >= 0.0f)) {
+                                    const float t = si / (si - sj);
+                                    sx[n] = qx[i] + t * (qx[j] - qx[i]);
+                                    sy[n] = qy[i] + t * (qy[j] - qy[i]);
+                                    ++n;
+                                }
+                            }
+                            float area = 0.0f;
+                            for (int i = 0; i < n; ++i) {
+                                const int j = (i + 1) % n;
+                                area += sx[i] * sy[j] - sx[j] * sy[i];
+                            }
+                            const float a = std::clamp(std::fabs(area) * 0.5f, 0.0f, 1.0f);
+                            if (a >= 1.0f) {
+                                // Fully the side edge's half: the bands' paint
+                                // (the side edge's, painted last) is already it.
+                                continue;
+                            }
+                            Color h = h_eff;
+                            if (h_two_tone) {
+                                const float d = h_outer_top ? (py + 0.5f - cy0)
+                                                            : (cy1 - (py + 0.5f));
+                                h = d <= h_outer_px ? h_outer : h_inner;
+                            }
+                            if (a <= 0.0f) {
+                                // Fully the horizontal edge's half: the bands
+                                // left the side edge's colour there, so the
+                                // horizontal's has to be put back.
+                                m_pixels[py * m_width + px] = h;
+                                continue;
+                            }
+                            Color v = v_eff;
+                            if (v_two_tone) {
+                                const float d = v_outer_left ? (px + 0.5f - cx0)
+                                                             : (cx1 - (px + 0.5f));
+                                v = d <= v_outer_px ? v_outer : v_inner;
+                            }
+                            // The side edge's colour over the horizontal's with
+                            // the side's diagonal coverage (opaque borders, the
+                            // measured case; translucent colours approximate by
+                            // treating each as its own flat colour).
+                            const float sa = a * (v.a / 255.0f);
+                            const float ia = 1.0f - sa;
+                            const auto mix = [&](uint8_t sv, uint8_t hv) {
+                                return static_cast<uint8_t>(std::lround(sa * sv + ia * hv));
+                            };
+                            const auto out_a = static_cast<uint8_t>(std::lround(
+                                255.0f * (sa + ia * (h.a / 255.0f))));
+                            m_pixels[py * m_width + px] =
+                                Color(mix(v.r, h.r), mix(v.g, h.g), mix(v.b, h.b), out_a);
+                        }
+                    }
+                };
+                // The four corner squares: where a band's rect meets an
+                // adjacent band's, from the outer corner of the box to the
+                // inner corner where the two band widths end.
+                // The four corner squares, where a band's rectangle meets an
+                // adjacent band's: from the box's outer corner to the inner
+                // corner where the two band widths end.
+                split_corner(x, y, x + left_t, y + top_t,
+                             float(x), float(y),
+                             float(x + left_t), float(y + top_t),
+                             top_color, top_style, float(top_t), /*h_outer_top=*/true,
+                             /*h_dark=*/true, left_color, left_style, float(left_t),
+                             /*v_outer_left=*/true, /*v_dark=*/true);
+                split_corner(x + w - right_t, y, x + w, y + top_t,
+                             float(x + w), float(y),
+                             float(x + w - right_t), float(y + top_t),
+                             top_color, top_style, float(top_t), /*h_outer_top=*/true,
+                             /*h_dark=*/true, right_color, right_style, float(right_t),
+                             /*v_outer_left=*/false, /*v_dark=*/false);
+                split_corner(x, y + h - bottom_t, x + left_t, y + h,
+                             float(x), float(y + h),
+                             float(x + left_t), float(y + h - bottom_t),
+                             bottom_color, bottom_style, float(bottom_t), /*h_outer_top=*/false,
+                             /*h_dark=*/false, left_color, left_style, float(left_t),
+                             /*v_outer_left=*/true, /*v_dark=*/true);
+                split_corner(x + w - right_t, y + h - bottom_t, x + w, y + h,
+                             float(x + w), float(y + h),
+                             float(x + w - right_t), float(y + h - bottom_t),
+                             bottom_color, bottom_style, float(bottom_t), /*h_outer_top=*/false,
+                             /*h_dark=*/false, right_color, right_style, float(right_t),
+                             /*v_outer_left=*/false, /*v_dark=*/false);
             }
             m_ring_mask = saved_mask;
 

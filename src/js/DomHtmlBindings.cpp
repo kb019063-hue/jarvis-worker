@@ -3265,6 +3265,12 @@ struct HtmlPaintMirrors : JsExotic {
             if (name == names[i]) author_defined[i] = true;
         return Definition::NotMine;
     }
+    bool is_author_defined_property(JsObject* self, const std::string& name) const override {
+        if (!self || !self->properties.count(name)) return false;
+        for (size_t i = 0; i < names.size(); ++i)
+            if (name == names[i]) return author_defined[i];
+        return false;
+    }
     SetResult set(JsObject* self, const std::string& name, const JsValue&) override {
         if (!self->properties.count(name)) {
             for (size_t i = 0; i < names.size(); ++i)
@@ -3433,6 +3439,12 @@ struct OffscreenPaintMirrors : JsExotic {
             if (name == names[i]) author_defined[i] = true;
         return Definition::NotMine;
     }
+    bool is_author_defined_property(JsObject* self, const std::string& name) const override {
+        if (!self || !self->properties.count(name)) return false;
+        for (size_t i = 0; i < names.size(); ++i)
+            if (name == names[i]) return author_defined[i];
+        return false;
+    }
     SetResult set(JsObject* self, const std::string& name, const JsValue&) override {
         // A deleted shadow followed by assignment is an engine mirror again.
         if (!self->properties.count(name)) {
@@ -3503,8 +3515,8 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
                     // converted here, so save() cannot call valueOf again.
                     const double width = js_to_number(own->second);
                     const float native = context->line_width;
-                    if (std::isfinite(width) && width > 0 && std::isfinite(native) &&
-                        native > 0 && static_cast<float>(width) == native)
+                    if (std::isfinite(width) && width >= 0 && std::isfinite(native) &&
+                        native >= 0 && static_cast<float>(width) == native)
                         frame[i] = num(native);
                 } else if (i == 3 && own->second.type == JsType::String) {
                     static const std::array<const char*, 26> operations = {

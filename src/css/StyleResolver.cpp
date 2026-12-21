@@ -1674,6 +1674,16 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
 
     ComputedStyle s;
     s.display = display;
+    // This style has no cascade: its border colour is not a `currentcolor`
+    // waiting for one, so the mask is zeroed — and the ring it carries is
+    // the parent's resolved one. `border-color` does not inherit, but this
+    // style's border width stays 0 (nothing here paints a border), and the
+    // pool interns by value: a text style that kept the initial black while
+    // the box it sits in resolved its `currentcolor` would split from that
+    // box in every intern (finding 1302, the `shared_computed_style`
+    // suite's count).
+    s.border_color_currentcolor = 0;
+    s.border_color = key->border_color;
     s.color = key->color;
     s.font_size = key->font_size;
     s.font_weight = key->font_weight;
@@ -5895,16 +5905,39 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.border_width.left = parse_length(val, 0.0f);
     } else if (prop == "border-color" || prop == "border-top-color" || prop == "border-right-color" ||
                prop == "border-bottom-color" || prop == "border-left-color") {
+        // `currentcolor` is the initial value of `border-color` (CSS
+        // Backgrounds 3 §2.1), and `initial`/`unset` are that value too: the
+        // keyword resolves against the cascade's final `color`, after every
+        // declaration has been read, in whatever order — so it is kept here
+        // as the keyword (a bit on `border_color_currentcolor`) and resolved
+        // in `resolve_style`'s final pass, not against the `color` this
+        // declaration happens to find. An edge no declaration coloured keeps
+        // its bit from the initial state and paints the used colour, where
+        // the engine painted the initial black (finding 1302).
+        const bool keyword =
+            val_lower == "currentcolor" || val_lower == "initial" || val_lower == "unset";
         Color parsed;
-        if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
+        if (keyword || Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
             // One value for `border-color` (the one-to-four split reached the
             // longhands through expand_shorthand first); a longhand colours
             // its own edge and leaves the other three as they are.
-            if (prop == "border-top-color") style.border_color.top = parsed;
-            else if (prop == "border-right-color") style.border_color.right = parsed;
-            else if (prop == "border-bottom-color") style.border_color.bottom = parsed;
-            else if (prop == "border-left-color") style.border_color.left = parsed;
-            else style.border_color = EdgeColors(parsed);
+            const bool all_four = prop == "border-color";
+            uint8_t bit = 0x0F;
+            if (prop == "border-top-color") bit = 0x01;
+            else if (prop == "border-right-color") bit = 0x02;
+            else if (prop == "border-bottom-color") bit = 0x04;
+            else if (prop == "border-left-color") bit = 0x08;
+            if (keyword) {
+                if (all_four) style.border_color_currentcolor = 0x0F;
+                else style.border_color_currentcolor |= bit;
+            } else {
+                style.border_color_currentcolor &= static_cast<uint8_t>(~bit);
+                if (prop == "border-top-color") style.border_color.top = parsed;
+                else if (prop == "border-right-color") style.border_color.right = parsed;
+                else if (prop == "border-bottom-color") style.border_color.bottom = parsed;
+                else if (prop == "border-left-color") style.border_color.left = parsed;
+                else style.border_color = EdgeColors(parsed);
+            }
         }
     } else if (prop == "border-style" || prop == "border-top-style" || prop == "border-right-style" ||
                prop == "border-bottom-style" || prop == "border-left-style") {
@@ -6995,6 +7028,25 @@ static bool inherits_from_a_slot(const Element& el) {
     return tag == "details" || tag == "marquee" || tag == "object";
 }
 
+// CSS Backgrounds 3 §2.1: `border-color`'s initial value is `currentcolor`,
+// and `currentcolor` resolves against the element's used `color` — the
+// cascade's final one, after every declaration has been read, in whatever
+// order (finding 1302: an edge no declaration coloured painted the initial
+// black where Chromium 158 painted the used colour). The cascade keeps the
+// keyword as a bit per edge on `border_color_currentcolor`; this paints it
+// against the final `color` and zeroes the mask, so a style the cascade has
+// finished holds no keyword — every later reader (paint, the collapsed-border
+// resolver, `getComputedStyle`) sees the resolved colour.
+static void resolve_currentcolor_borders(ComputedStyle& style) {
+    if (!style.border_color_currentcolor) return;
+    const uint8_t mask = style.border_color_currentcolor;
+    if (mask & 0x01) style.border_color.top = style.color;
+    if (mask & 0x02) style.border_color.right = style.color;
+    if (mask & 0x04) style.border_color.bottom = style.color;
+    if (mask & 0x08) style.border_color.left = style.color;
+    style.border_color_currentcolor = 0;
+}
+
 ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
                                                  const ComputedStyle& base,
                                                  const ComputedStyle* inherit_from) const {
@@ -7052,6 +7104,7 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     // where Chromium 158 leaves the word where it was
     // (docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md).
     if (pseudo.is_out_of_flow()) pseudo.float_type = FloatType::None;
+    resolve_currentcolor_borders(pseudo);
     return pseudo;
 }
 
@@ -7542,6 +7595,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
     if (style.has_transform && !style.transform_str.empty()) {
         style.transform_matrix = parse_transform_matrix(style.transform_str);
     }
+    resolve_currentcolor_borders(style);
     return style;
 }
 
@@ -8456,6 +8510,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     style.border_width = inline_base->border_width;
                     style.border_style = inline_base->border_style;
                     style.border_color = inline_base->border_color;
+                    // With it, which edges are still `currentcolor`: the
+                    // restored colours are the base's resolved ones, and a
+                    // bit left set would resolve them against this element's
+                    // own `color` in the final pass (finding 1302).
+                    style.border_color_currentcolor = inline_base->border_color_currentcolor;
                     style.border_collapse = inline_base->border_collapse;
                 } else {
                     for (const auto& hint : table_hints) apply_declaration(style, hint.property, hint.value);
@@ -8678,6 +8737,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
     }
 
+    resolve_currentcolor_borders(style);
     return style;
 }
 

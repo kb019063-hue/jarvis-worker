@@ -1,4 +1,5 @@
 #include "litebird/js/JsValue.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/DomBindings.hpp"
@@ -772,6 +773,21 @@ JsValue JsValue::make_symbol(std::string key, std::string description) {
     return v;
 }
 
+JsValue JsValue::make_bigint(std::shared_ptr<const BigIntData> data) {
+    JsValue v;
+    v.type = JsType::BigInt;
+    v.mutable_extra().payload = std::move(data);
+    return v;
+}
+
+const BigIntData* JsValue::big_int_value() const {
+    if (!m_extra) return nullptr;
+    if (auto digits = std::get_if<std::shared_ptr<const BigIntData>>(&m_extra->payload)) {
+        return digits->get();
+    }
+    return nullptr;
+}
+
 const void* JsValue::identity() const {
     if (type == JsType::Function || type == JsType::NativeFunction) {
         // The payload is shared by every copy of a function value and is never
@@ -803,6 +819,12 @@ bool strict_equals(const JsValue& a, const JsValue& b) {
             return a.string_val == b.string_val;
         case JsType::Symbol:
             return a.string_val == b.string_val;   // the unique key is the identity
+        case JsType::BigInt: {
+            // Mathematical equality, never identity: 1000n === 10n ** 3n.
+            const BigIntData* lhs = a.big_int_value();
+            const BigIntData* rhs = b.big_int_value();
+            return lhs && rhs && bigint_equal(*lhs, *rhs);
+        }
         case JsType::Object:
             // Reference identity, never structural equality.
             return a.object_val == b.object_val;
@@ -825,6 +847,9 @@ bool JsValue::is_truthy() const {
             return number_val != 0.0 && !std::isnan(number_val);
         case JsType::String:
             return !string_val.empty();
+        case JsType::BigInt:
+            // Truthy exactly when non-zero, like any other number.
+            return big_int_value() && !big_int_value()->is_zero();
         case JsType::Object:
         case JsType::Function:
         case JsType::NativeFunction:
@@ -1047,6 +1072,10 @@ std::string JsValue::to_string() const {
         case JsType::Boolean: return bool_val ? "true" : "false";
         case JsType::Number: return js_number_to_string(number_val);
         case JsType::String: return string_val.str();
+        case JsType::BigInt: {
+            const BigIntData* digits = big_int_value();
+            return digits ? bigint_to_string(*digits) : "0";
+        }
         case JsType::Symbol: {
             return "Symbol(" + symbol_description_text() + ")";
         }
@@ -1104,6 +1133,11 @@ std::string JsValue::to_string() const {
 
 std::string JsValue::inspect() const {
     if (type == JsType::Number && number_val == 0.0 && std::signbit(number_val)) return "-0";
+    if (type == JsType::BigInt) {
+        // Node's console prints a BigInt with the literal's `n` suffix.
+        const BigIntData* digits = big_int_value();
+        if (digits) return bigint_to_string(*digits) + "n";
+    }
     if (type == JsType::Object && object_val && object_val->is_array) {
         if (t_to_string_depth > 64) return "[...]";
         struct Depth { Depth() { ++t_to_string_depth; } ~Depth() { --t_to_string_depth; } } depth;
@@ -1129,6 +1163,13 @@ double JsValue::to_number() const {
         case JsType::Number: return number_val;
         case JsType::String: {
             try { return std::stod(string_val.str()); } catch (...) { return 0.0; }
+        }
+        case JsType::BigInt: {
+            // The nearest double, the way Number() converts one — host code
+            // never wants this to be NaN, and script arithmetic has its own
+            // js_to_number that throws for a BigInt.
+            const BigIntData* digits = big_int_value();
+            return digits ? bigint_to_double(*digits) : 0.0;
         }
         default: return 0.0;
     }
@@ -1358,6 +1399,7 @@ bool JsValue::has_property(const std::string& name) const {
         case JsType::Number: proto = intrinsics.number_proto; break;
         case JsType::Boolean: proto = intrinsics.boolean_proto; break;
         case JsType::Symbol: proto = intrinsics.symbol_proto; break;
+        case JsType::BigInt: proto = intrinsics.bigint_proto; break;
         default: proto = prototype_object(); break;
     }
     int guard = 0;
@@ -1840,10 +1882,13 @@ JsValue JsValue::get_property(const std::string& name) const {
         if (lookup_chain(JsIntrinsics::get().string_proto, name, *this, found)) return found;
         return JsValue::make_undefined();
     }
-    if (type == JsType::Number || type == JsType::Boolean || type == JsType::Symbol) {
+    if (type == JsType::Number || type == JsType::Boolean || type == JsType::Symbol ||
+        type == JsType::BigInt) {
         const auto& intrinsics = JsIntrinsics::get();
         JsObject* proto = type == JsType::Number ? intrinsics.number_proto
-                        : type == JsType::Boolean ? intrinsics.boolean_proto : intrinsics.symbol_proto;
+                        : type == JsType::Boolean ? intrinsics.boolean_proto
+                        : type == JsType::Symbol ? intrinsics.symbol_proto
+                                                 : intrinsics.bigint_proto;
         JsValue found;
         if (lookup_chain(proto, name, *this, found)) return found;
         return JsValue::make_undefined();
@@ -2188,6 +2233,7 @@ std::string set_refusal_object_name(const JsValue& value) {
             case JsType::Number: return "[object Number]";
             case JsType::Boolean: return "[object Boolean]";
             case JsType::Symbol: return "[object Symbol]";
+            case JsType::BigInt: return "[object BigInt]";
             default: return "[object Object]";
         }
     }
@@ -2332,6 +2378,7 @@ std::string set_refusal_type_name(const JsValue& value) {
         case JsType::String: return "string";
         case JsType::Boolean: return "boolean";
         case JsType::Symbol: return "symbol";
+        case JsType::BigInt: return "bigint";
         case JsType::Undefined: return "undefined";
         case JsType::Null: return "object";
         default: return value.is_function() ? "function" : "object";
@@ -2365,7 +2412,8 @@ SetRefusal refusal_of(const JsValue& receiver, const std::string& name) {
         // as `#<Object>` (a strict `undefined = 1`).
         out.named = JsValue();
         if (receiver.type == JsType::String || receiver.type == JsType::Number ||
-            receiver.type == JsType::Boolean || receiver.type == JsType::Symbol) {
+            receiver.type == JsType::Boolean || receiver.type == JsType::Symbol ||
+            receiver.type == JsType::BigInt) {
             // V8's kCreateOnPrimitive, and the two halves of it are different
             // sentences. A character or a `length` a primitive string already
             // has stays "Cannot assign to read only property '0' of string

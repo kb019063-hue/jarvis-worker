@@ -1,4 +1,5 @@
 #include "litebird/js/JsParser.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/JsOps.hpp"
 #include <algorithm>
@@ -2792,6 +2793,24 @@ std::unique_ptr<Expr> JsParser::parse_primary() {
     switch (token.type) {
         case JsTokenType::Number: {
             const JsToken& t = advance();
+            if (t.is_bigint) {
+                // The lexer has taken the `n` suffix; the digits are a
+                // StrIntegerLiteral with the suffix off. Nothing the lexer
+                // accepted fails this parse, and a throw here would be a
+                // runtime error during compilation — so it is a syntax error.
+                std::string text = t.text;
+                text.pop_back();
+                JsValue digits;
+                try {
+                    // Separators are legal here — the lexer has already
+                    // checked where they may stand — and nowhere else.
+                    digits = bigint_from_string(text, /*allow_separators=*/true);
+                } catch (const JsThrow&) {
+                    fail("Invalid or unexpected token");
+                }
+                result = std::make_unique<LiteralExpr>(digits);
+                break;
+            }
             if (is_strict() && t.is_legacy_octal) {
                 fail("Octal literals are not allowed in strict mode");
             }

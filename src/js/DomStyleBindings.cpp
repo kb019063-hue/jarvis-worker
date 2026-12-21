@@ -13170,11 +13170,20 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
                 if (end != head && std::string(end) == "px") parsed = true;
             }
             if (parsed) {
+                // The effective zoom rides on the element and is filled when
+                // its style is resolved; a computed read can come first
+                // (Virel's trial of this pull request, 21 December 2026).
+                if (auto document = element.owner_document()) document->ensure_layout();
                 const float zoom = element.effective_zoom();
                 double answer = own;
                 if (zoom > 0.0f) {
-                    const double used = std::floor(own * zoom);
-                    if (used >= 1.0) {
+                    // Whole pixels, truncated toward zero: `floor` for a
+                    // positive width, `ceil` for a negative one, so
+                    // `outline-offset: -2.5px` under `zoom: 0.5` reads
+                    // `-2px`.
+                    const double scaled = own * zoom;
+                    const double used = scaled >= 0.0 ? std::floor(scaled) : std::ceil(scaled);
+                    if (used >= 1.0 || used <= -1.0) {
                         answer = used / zoom;
                     } else if (own > 0.0 && name != "outline-offset") {
                         // A drawn width is at least one pixel wide -- `0.4px`

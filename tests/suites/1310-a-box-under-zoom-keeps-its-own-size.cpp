@@ -55,6 +55,18 @@ body { margin: 0; font: 16px/20px monospace; }
 #u::before { content: "x"; display: block; }
 /* 5: an outline nobody declared reads medium, floored by the zoom */
 #m { zoom: 1.5; width: 50px; height: 20px; }
+/* 6: an invalid zoom declaration does not undo the valid one before it */
+.nest { zoom: 2; width: 300px; }
+.nest > div { zoom: 0.5; width: 100px; height: 40px; }
+#d_neg { zoom: -1; }
+#d_px { zoom: 10px; }
+#d_bad { zoom: bogus; }
+/* 7: a negative offset truncates toward zero */
+#o1 { zoom: 0.5; width: 100px; height: 40px; outline-style: solid; outline-offset: -2.5px; outline-width: 3px; }
+#o2 { zoom: 0.5; width: 100px; height: 40px; outline-style: solid; outline-offset: -3px; outline-width: 3px; }
+/* 8: the computed border and outline asked before any layout has run */
+#a1 { zoom: 1.5; width: 100px; height: 40px; outline-style: solid; outline-width: 5px; }
+#b1 { zoom: 0.5; width: 100px; height: 40px; border-top-style: solid; border-top-width: 3px; }
 </style>
 <div id="z">z</div>
 <div id="h">h</div>
@@ -64,6 +76,11 @@ body { margin: 0; font: 16px/20px monospace; }
 <div id="f4">4</div>
 <div id="u">u</div>
 <div id="m">m</div>
+<div class="nest"><div id="d_neg">n</div><div id="d_px">p</div><div id="d_bad">b</div></div>
+<div id="o1">o</div>
+<div id="o2">o</div>
+<div id="a1">a</div>
+<div id="b1">b</div>
 )HTML";
 
     const char* const MEASURE = R"JS((function () {
@@ -71,8 +88,11 @@ body { margin: 0; font: 16px/20px monospace; }
   function cs(id, prop) { return getComputedStyle(document.getElementById(id)).getPropertyValue(prop); }
   function rect(id) { var r = document.getElementById(id).getBoundingClientRect();
     return r.width.toFixed(2) + 'x' + r.height.toFixed(2); }
-  var z = document.getElementById('z');
   var out = [];
+  // Asked first, before anything has forced a layout: the effective zoom
+  // rides on the element and must be there when the computed value reads it.
+  out.push('nolayout ow=' + cs('a1','outline-width') + ' bw=' + cs('b1','border-top-width'));
+  var z = document.getElementById('z');
   out.push('z rect=' + rect('z') + ' cw=' + cs('z','width') + ' off=' + z.offsetWidth + 'x' + z.offsetHeight +
       ' client=' + z.clientWidth + 'x' + z.clientHeight + ' ot=' + z.offsetTop + ' ol=' + z.offsetLeft +
       ' bw=' + cs('z','border-top-width') + ' ow=' + cs('z','outline-width') + ' oo=' + cs('z','outline-offset'));
@@ -86,10 +106,14 @@ body { margin: 0; font: 16px/20px monospace; }
   out.push('u bw=' + cs('u','border-top-width') +
       ' before=' + getComputedStyle(document.getElementById('u'), '::before').width);
   out.push('m ow=' + cs('m','outline-width'));
+  out.push('cascade d_neg rect=' + rect('d_neg') + ' cs.zoom=' + cs('d_neg','zoom') +
+      ' d_px rect=' + rect('d_px') + ' d_bad rect=' + rect('d_bad'));
+  out.push('offsets c=' + cs('o1','outline-offset') + ' d=' + cs('o2','outline-offset'));
   return out.join('\n');
 })())JS";
 
     const char* const EXPECTED[] = {
+        "nolayout ow=4.66667px bw=2px",
         "z rect=216.00x96.00 cw=100px off=108x48 client=108x46 ot=5 ol=7 bw=2px ow=3px oo=2px",
         "h rect=50.00x20.00 cw=100px ow=4px",
         "f1 rect=55.00x25.00 bw=2px ow=4px oo=4px pad=3px",
@@ -98,6 +122,8 @@ body { margin: 0; font: 16px/20px monospace; }
         "f4 rect=50.00x21.00 bw=2px",
         "u bw=0px before=80px",
         "m ow=2.66667px",
+        "cascade d_neg rect=100.00x40.00 cs.zoom=0.5 d_px rect=100.00x40.00 d_bad rect=100.00x40.00",
+        "offsets c=-2px d=-2px",
     };
 
     // A document that holds this page and nothing else: the page `TestPage`

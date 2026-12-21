@@ -6128,15 +6128,29 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             const char* text = value.c_str();
             char* end = nullptr;
             const double number = std::strtod(text, &end);
-            if (end == text || number <= 0.0 || !std::isfinite(number)) {
+            const bool numeric_end =
+                end != text && (*end == '\0' || std::isspace(static_cast<unsigned char>(*end)));
+            const bool percent_end =
+                end != text && *end == '%' && (end[1] == '\0' || std::isspace(static_cast<unsigned char>(end[1])));
+            if (end == text) {
+                // `bogus` and every other token that is not a number: not a
+                // declaration this branch applies. CssParser does not filter
+                // through the grammar table, so it reaches here, and writing
+                // `1` over the zoom the cascade already holds would let an
+                // invalid `zoom: -1` undo a valid `zoom: 0.5` before it
+                // (Virel's trial of this pull request, 21 December 2026).
+            } else if (number == 0.0 && (numeric_end || percent_end)) {
+                // A zoom of zero lays out as one (Phase 1259).
                 style.zoom = 1.0f;
-            } else if (*end == '%' && (end[1] == '\0' || std::isspace(static_cast<unsigned char>(end[1])))) {
+            } else if (number < 0.0 || !std::isfinite(number)) {
+                // A negative or unbounded number is no declaration either.
+            } else if (percent_end) {
                 style.zoom = static_cast<float>(number / 100.0);
-            } else if (*end == '\0' || std::isspace(static_cast<unsigned char>(*end))) {
+            } else if (numeric_end) {
                 style.zoom = static_cast<float>(number);
-            } else {
-                style.zoom = 1.0f;
             }
+            // A dimension (`10px`) or trailing junk is not a number, and the
+            // zoom the cascade holds stands.
         }
     } else if (prop == "direction") {
         // Inherited, so `inherit`/`unset` need no branch: the value copied

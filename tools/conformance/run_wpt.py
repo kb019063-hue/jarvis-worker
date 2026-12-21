@@ -344,6 +344,79 @@ def run_file(binary: str, suite: Path, page: Path, workdir: Path, timeout: float
     return result
 
 
+def self_test() -> int:
+    """What the page of a `.any.js` file is, on fixed texts; no engine, no suite.
+
+    The runner's own answers are the ones a `.any.js` test depends on and the
+    ones nothing else here can check: which files are tests, what the META
+    lines make of a page, and what is refused. Run it after changing any of
+    that."""
+    checks: list[tuple[str, bool, str]] = []
+    with tempfile.TemporaryDirectory(prefix="litebird-wpt-selftest-") as tmp:
+        suite = Path(tmp)
+        (suite / "resources").mkdir()
+        (suite / "resources" / "testharness.js").write_text("//harness\n", encoding="utf-8")
+        (suite / "encoding" / "resources").mkdir(parents=True)
+        (suite / "encoding" / "resources" / "encodings.js").write_text("//encodings\n", encoding="utf-8")
+        (suite / "common").mkdir()
+        (suite / "common" / "subset-tests.js").write_text("//subset\n", encoding="utf-8")
+        page = suite / "encoding" / "probe.any.js"
+        page.write_text("// META: global=window,dedicatedworker\n"
+                        "// META: script=resources/encodings.js\n"
+                        "// META: script=/common/subset-tests.js\n"
+                        "// META: title=Encoding API: probe\n"
+                        "test(() => { assert_equals(1, 1); }, 'one');\n", encoding="utf-8")
+
+        html, why = any_test_page(page, suite)
+        text = html.decode("utf-8") if html else ""
+        checks.append(("a .any.js file is a test file", is_test_file(page, suite), ""))
+        checks.append(("a file under resources/ is not", not is_test_file(suite / "encoding" / "resources" / "encodings.js", suite), ""))
+        checks.append(("the page includes the harness", '<script src="/resources/testharness.js"></script>' in text, why))
+        checks.append(("the page includes the reporter", '<script src="/resources/testharnessreport.js"></script>' in text, why))
+        checks.append(("a relative META script is from the file's directory",
+                       '<script src="/encoding/resources/encodings.js"></script>' in text, why))
+        checks.append(("an absolute META script is from the suite root",
+                       '<script src="/common/subset-tests.js"></script>' in text, why))
+        checks.append(("the title is the META title", "<title>Encoding API: probe</title>" in text, why))
+        checks.append(("the file's own text is the page's script", "assert_equals(1, 1)" in text, why))
+        checks.append(("no meta timeout unless asked", 'name="timeout"' not in text, why))
+
+        long_page = suite / "encoding" / "long.any.js"
+        long_page.write_text("// META: timeout=long\ntest(() => {}, 'one');\n", encoding="utf-8")
+        html, why = any_test_page(long_page, suite)
+        checks.append(("META: timeout=long asks the harness for it",
+                       html is not None and 'name="timeout" content="long"' in html.decode("utf-8"), why))
+
+        worker_page = suite / "encoding" / "worker.any.js"
+        worker_page.write_text("// META: global=worker\ntest(() => {}, 'one');\n", encoding="utf-8")
+        html, why = any_test_page(worker_page, suite)
+        checks.append(("a worker-only file is refused", html is None and "worker" in why, why))
+
+        variant_page = suite / "encoding" / "variant.any.js"
+        variant_page.write_text("// META: variant=?1-1000\ntest(() => {}, 'one');\n", encoding="utf-8")
+        html, why = any_test_page(variant_page, suite)
+        checks.append(("a file with variants is refused", html is None and "variant" in why, why))
+
+        staged = suite / "staged.html"
+        html, why = any_test_page(page, suite)
+        staged.write_bytes(html or b"")
+        inlined, uses_harness = inline_scripts(staged, suite)
+        inlined_text = inlined.decode("utf-8")
+        checks.append(("the harness is counted as used", uses_harness, ""))
+        checks.append(("the harness is put inline", "//harness" in inlined_text, ""))
+        checks.append(("the prerequisites are put inline",
+                       "//encodings" in inlined_text and "//subset" in inlined_text, ""))
+        checks.append(("the reporter replaces testharnessreport.js",
+                       "WPT-SUBTEST" in inlined_text and 'src="/resources/testharnessreport.js"' not in inlined_text, ""))
+        checks.append(("the test's own script is left alone", "assert_equals(1, 1)" in inlined_text, ""))
+
+    for name, ok, detail in checks:
+        print(f"{'ok  ' if ok else 'FAIL'}  {name}{'' if ok or not detail else ': ' + detail}")
+    failed = sum(1 for _, ok, _ in checks if not ok)
+    print(f"run_wpt --self-test: {len(checks) - failed}/{len(checks)} checks pass")
+    return 0 if failed == 0 else 1
+
+
 class Expectations:
     """The failures that are known: by name, and by pattern."""
 
@@ -395,7 +468,12 @@ def main() -> int:
     parser.add_argument("--min-pass", type=int, default=0)
     parser.add_argument("--json")
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--self-test", action="store_true",
+                        help="check what a .any.js test becomes, on fixed texts; no engine")
     args = parser.parse_args()
+
+    if args.self_test:
+        return self_test()
 
     suite = Path(args.suite).resolve()
     if not (suite / "resources" / "testharness.js").is_file():

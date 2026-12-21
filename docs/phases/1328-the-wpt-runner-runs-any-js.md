@@ -66,7 +66,21 @@ each and are the subject of the finding below; every one of them was measured
 on its own through the engine (a page run by `build/litebird`) rather than
 read off the test.
 
-The runner itself was checked against the upstream copy it claims: every new
+The runner's own step has an oracle of its own, `--self-test`, which needs no
+engine and no suite: it builds four small `.any.js` files in a temporary
+directory and asserts what the page is made of — which files are test files,
+the harness and the reporter, a `script=` relative to the file's directory and
+one from the suite root, the title, `timeout=long`, the file's own text as the
+script, the refusal of a worker-only global and of a variant — and then that
+`inline_scripts()` inlines the harness and the prerequisites, puts the reporter
+in place of `testharnessreport.js` and leaves the test's own script alone.
+
+```text
+$ python3 tools/conformance/run_wpt.py --self-test
+run_wpt --self-test: 17/17 checks pass
+```
+
+The runner was also checked against the upstream copy it claims: every new
 file's `git hash-object` equals the blob id `MANIFEST.txt` records, and
 `verify_copy()` — which runs before every `make wpt` — reports nothing.
 

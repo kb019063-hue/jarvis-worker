@@ -19,6 +19,7 @@ make wpt                                                   # the scoreboard
 python3 tools/conformance/run_wpt.py --show 20             # with the failures that are not listed
 python3 tools/conformance/run_wpt.py --filter XMLSerializer
 python3 tools/conformance/run_wpt.py --list-failures       # every failure, in the form of the list
+python3 tools/conformance/run_wpt.py --self-test           # what a .any.js test becomes, on fixed texts
 ```
 
 ## What is here

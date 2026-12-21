@@ -670,7 +670,13 @@ was when the last watch ended.
 | | | | |
 | **An open `dialog` is one pixel taller than the browser** ([task](docs/tasks/1070-an-open-dialog-is-one-pixel-taller-than-the-browser.md)) | | | |
 | | | | |
-| **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
+| ~~**A declaration list, parsed and serialised by three implementations**~~ **Done in Phase 1203** ([phase](docs/phases/1203-declaration-list-boundary-differential.md), [finding](docs/findings/1203-declaration-list-reference-divergences.md)) ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
+| | | | |
+| **Comments between margin shorthand components are treated as invalid** ([task](docs/tasks/1203-comment-separated-margin-shorthand.md)) | | | |
+| | | | |
+| **A custom-property block loses semicolon-delimited tokens** ([task](docs/tasks/1203-custom-property-block-boundary.md)) | | | |
+| | | | |
+| **A repeated custom property is serialized out of order** ([task](docs/tasks/1203-custom-property-duplicate-order.md)) | | | |
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
 | | | | |

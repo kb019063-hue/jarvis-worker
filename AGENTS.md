@@ -972,5 +972,5 @@ was when the last watch ended.
 | **The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
 | | | | |
-| **A cross-realm `RegExp` constructor is accepted by the legacy getters, where B.2.5.2 asks for this realm's `%RegExp%`: the six `this-cross-realm-constructor.js` tests fail with "Expected a TypeError to be thrown but no exception was thrown at all"** ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
+| ~~**A cross-realm `RegExp` constructor is accepted by the legacy getters**~~ **Closed in Phase 1290: Chromium 158 answers as the engine does** ([phase](docs/phases/1290-a-legacy-regexp-accessor-wants-this-realms-regexp.md)) ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
 | | | | |

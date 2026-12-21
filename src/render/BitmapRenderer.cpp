@@ -590,7 +590,8 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             /*width_class=*/5,
                             run.font_ligatures,
                             run.baseline_offset,
-                            run.script_context
+                            run.script_context,
+                            run.font_oblique_skew
                         );
                     }
                     std::vector<Color> group = std::move(m_pixels);
@@ -1166,7 +1167,8 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 /*width_class=*/5,
                 arg.font_ligatures,
                 arg.baseline_offset,
-                arg.script_context
+                arg.script_context,
+                arg.font_oblique_skew
             );
         } else if constexpr (std::is_same_v<T, DrawImageCommand>) {
             if (arg.image && arg.image->is_valid()) {

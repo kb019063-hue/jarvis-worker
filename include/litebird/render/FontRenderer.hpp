@@ -664,6 +664,13 @@ private:
 /// name contains `sans`, so that order is not a detail (finding 1208).
 std::vector<std::string> ordered_face_paths(std::vector<std::string> paths, std::size_t limit);
 
+/// How far a synthesised oblique leans when the style names no angle: 0.25 px
+/// of horizontal run per px of height above the baseline, which is
+/// tan(14 degrees) -- the angle CSS Fonts 4 gives an `oblique` that names none,
+/// and the one Chrome skews by. A `font-style: oblique 10deg` carries its own
+/// skew (`tan(10deg)` is 0.176) and the glyph cache keys on it (Phase 1331).
+inline constexpr float kSyntheticObliqueSkew = 0.25f;
+
 class FontRenderer {
 public:
     /// How many faces fallback will load at most, however many the host has.
@@ -1017,7 +1024,8 @@ public:
                                         bool visual_rtl = true,
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                                        uint32_t script_context = 0u) const;
+                                        uint32_t script_context = 0u,
+                                        float oblique_skew = kSyntheticObliqueSkew) const;
 
     /// `shape_text` for a caller that has a `font-family` list rather than an
     /// id -- the canvas does, because it parses its own `ctx.font`.
@@ -1026,7 +1034,8 @@ public:
                                         bool kerning = true, bool visual_rtl = true,
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                                        uint32_t script_context = 0u) const;
+                                        uint32_t script_context = 0u,
+                                        float oblique_skew = kSyntheticObliqueSkew) const;
 
     /// The `kern` adjustment between two shaped glyphs, in px. Zero across a
     /// face boundary: a pair split between two fonts is not a pair.
@@ -1035,7 +1044,8 @@ public:
     /// The bitmap for one shaped glyph. The cache key carries the glyph id and
     /// the face it came from rather than a codepoint, because a ligature has
     /// no codepoint and the face that has it need not be the family's own.
-    const GlyphBitmap& get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size, int font_weight);
+    const GlyphBitmap& get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size, int font_weight,
+                                        float oblique_skew = kSyntheticObliqueSkew);
 
 
     /// Draws anti-aliased UTF-8 text whose line-box top is `(top_x, top_y)`.
@@ -1060,7 +1070,8 @@ public:
         int width_class = 5,
         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
         float baseline_offset = -1.0f,
-        uint32_t script_context = 0u
+        uint32_t script_context = 0u,
+        float oblique_skew = kSyntheticObliqueSkew
     );
 
     /// The rasterized glyph, cached by (family, size, weight, width class,
@@ -1095,7 +1106,11 @@ private:
         const TrueTypeFont* face;
         uint32_t glyph;
         int family, pixels, weight, width_class;
-        bool shear, shaped;
+        /// The skew in thousandths of a px of run per px of height, 0 upright:
+        /// a 14deg oblique (250) and a 10deg one (176) are different bitmaps
+        /// of the same glyph, so a key that said only "slanted" would answer
+        /// one for the other (Phase 1331).
+        int skew_milli, shaped;
         bool operator==(const GlyphCacheKey&) const = default;
     };
     struct GlyphCacheHash {
@@ -1103,7 +1118,7 @@ private:
             std::size_t h = std::hash<const TrueTypeFont*>{}(key.face);
             const auto mix = [&h](std::size_t v) { h ^= v + 0x9e3779b9u + (h << 6) + (h >> 2); };
             mix(key.glyph); mix(static_cast<uint32_t>(key.family));
-            mix(key.pixels); mix(key.weight); mix(key.width_class); mix(key.shear); mix(key.shaped);
+            mix(key.pixels); mix(key.weight); mix(key.width_class); mix(key.skew_milli); mix(key.shaped);
             return h;
         }
     };

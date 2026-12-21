@@ -1,0 +1,314 @@
+// Phase 1331, finding 1331: `font-style: oblique <angle>` names its own slant.
+// Before this phase the property was three keywords and nothing else: the CSS
+// grammar took `oblique` and dropped everything after it, so `oblique 10deg`
+// was no value at all and the declaration never reached either cascade; the
+// cascade kept a `FontStyle` with no angle in it; and `FontRenderer` leaned
+// every synthesised oblique by a constant 0.25 px of run per px of height,
+// which is tan(14deg) and the angle a bare `oblique` should have.
+//
+// The oracle is Chromium 158.0.0, read through `tools/watch/chrome.sh` on the
+// pages this suite pins (`tests/computed/1331-oblique-angle.html`), and what
+// it answers is two rules, neither of them quite the standard's:
+//
+// - the [-90deg, 90deg] range CSS Fonts 4 §2.3 gives the angle is checked on
+//   the number as it was written, whatever its unit: `oblique 95grad` is
+//   refused (though 85.5deg) and `oblique 0.26turn` is taken (though 93.6deg);
+// - the computed value is the angle in degrees, clamped to the range and then
+//   truncated toward zero to a quarter of a degree -- `oblique 0.6rad` is
+//   `oblique 34.25deg`, `oblique 0.26turn` is `oblique 90deg`, and
+//   `oblique 0.1deg` is `normal`, because the grid reaches zero.
+//
+// The specified value keeps the unit as written and the number as CSSOM writes
+// it (`.5turn` reads `0.5turn`), and is `normal` for a zero angle.
+
+TEST(font_style_oblique_angle_names_its_own_slant) {
+    using namespace litebird;
+
+    // The reader behind `getComputedStyle`, and the one layout and paint use:
+    // both are asked the same pages, because a page whose text leans one way
+    // and whose computed style says another is the fault this phase is about.
+    auto js_value = [](const std::string& html, const std::string& id) -> std::string {
+        TestPage page;
+        page.js.load_page(html);
+        page.js.notify_document_loaded();
+        return page.js.eval("getComputedStyle(document.getElementById('" + id + "')).fontStyle").to_string();
+    };
+    auto js_inline = [](const std::string& html, const std::string& id) -> std::string {
+        TestPage page;
+        page.js.load_page(html);
+        page.js.notify_document_loaded();
+        return page.js.eval("document.getElementById('" + id + "').style.fontStyle").to_string();
+    };
+    auto cascade = [](const std::string& html, const std::string& id) -> ComputedStyle {
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800, 600);
+        std::function<std::shared_ptr<Element>(std::shared_ptr<Node>)> find =
+            [&](std::shared_ptr<Node> n) -> std::shared_ptr<Element> {
+            if (n->is_element()) {
+                auto e = std::static_pointer_cast<Element>(n);
+                if (e->get_attribute("id") == id) return e;
+            }
+            for (auto& c : n->children()) {
+                if (auto r = find(c)) return r;
+            }
+            return nullptr;
+        };
+        auto el = find(doc);
+        assert(el);
+        return resolver.resolve_style(el, nullptr);
+    };
+    // The angle the cascade kept, and the skew the painter leans by.
+    auto angle_of = [&](const std::string& rule, const std::string& id) -> double {
+        const std::string html = "<style>#" + id + "{" + rule + "}</style><div id=" + id + ">x</div>";
+        return cascade(html, id).font_style_oblique_deg;
+    };
+    auto stated_of = [&](const std::string& rule, const std::string& id) -> bool {
+        const std::string html = "<style>#" + id + "{" + rule + "}</style><div id=" + id + ">x</div>";
+        return cascade(html, id).font_style_oblique_stated;
+    };
+
+    // The two keywords and the bare `oblique`, in both readers.
+    {
+        const std::string html =
+            "<style>#a{font-style:oblique}#b{font-style:italic}#c{font-style:normal}"
+            "#d{font-style:oblique 10deg}</style>"
+            "<div id=a>a</div><div id=b>b</div><div id=c>c</div><div id=d>d</div>";
+        assert(js_value(html, "a") == "oblique");
+        assert(js_value(html, "b") == "italic");
+        assert(js_value(html, "c") == "normal");
+        assert(js_value(html, "d") == "oblique 10deg");
+        assert(cascade(html, "a").font_style == FontStyle::Oblique);
+        assert(!cascade(html, "a").font_style_oblique_stated);
+        assert(cascade(html, "d").font_style == FontStyle::Oblique);
+        assert(cascade(html, "d").font_style_oblique_stated);
+        assert(angle_of("font-style:oblique 10deg", "d") == 10.0);
+    }
+
+    // The computed value: the quarter-degree grid, truncated toward zero, in
+    // degrees whatever unit was written, and `normal` when the grid reaches
+    // zero. Each answer is Chromium 158's, read on the same page.
+    {
+        struct Case { const char* rule; const char* computed; };
+        const Case cases[] = {
+            {"font-style:oblique 0deg", "normal"},
+            {"font-style:oblique 0.1deg", "normal"},
+            {"font-style:oblique 0.24deg", "normal"},
+            {"font-style:oblique 0.25deg", "oblique 0.25deg"},
+            {"font-style:oblique 0.3deg", "oblique 0.25deg"},
+            {"font-style:oblique 0.6deg", "oblique 0.5deg"},
+            {"font-style:oblique 33.3deg", "oblique 33.25deg"},
+            {"font-style:oblique 33.1deg", "oblique 33deg"},
+            {"font-style:oblique -12.34deg", "oblique -12.25deg"},
+            {"font-style:oblique -0.3deg", "oblique -0.25deg"},
+            {"font-style:oblique -0.1deg", "normal"},
+            {"font-style:oblique 90deg", "oblique 90deg"},
+            {"font-style:oblique -90deg", "oblique -90deg"},
+            {"font-style:oblique 0.5rad", "oblique 28.5deg"},
+            {"font-style:oblique -0.25rad", "oblique -14.25deg"},
+            {"font-style:oblique 1rad", "oblique 57.25deg"},
+            {"font-style:oblique 0.6rad", "oblique 34.25deg"},
+            {"font-style:oblique 50grad", "oblique 45deg"},
+            {"font-style:oblique 89.9grad", "oblique 80.75deg"},
+            {"font-style:oblique 0.2turn", "oblique 72deg"},
+            {"font-style:oblique 0.25turn", "oblique 90deg"},
+            // 93.6deg, taken because the written number is 0.26, and clamped.
+            {"font-style:oblique 0.26turn", "oblique 90deg"},
+            // 180deg, 396deg and 360deg, taken for the same reason and clamped.
+            {"font-style:oblique 3.14159265rad", "oblique 90deg"},
+            {"font-style:oblique 1.1turn", "oblique 90deg"},
+            {"font-style:oblique 1turn", "oblique 90deg"},
+        };
+        for (const Case& c : cases) {
+            const std::string html = std::string("<style>#t{") + c.rule + "}</style><div id=t>x</div>";
+            const std::string got = js_value(html, "t");
+            if (got != c.computed) {
+                std::fprintf(stderr, "computed of `%s`: %s, wanted %s\n", c.rule, got.c_str(), c.computed);
+            }
+            assert(got == c.computed);
+        }
+    }
+
+    // What the property holds in the cascade is what the reader reads back: the
+    // clamped angle, in degrees, and no angle at all where the grid is zero.
+    {
+        // The cascade keeps the computed angle, not the written one: 28.65deg is
+        // `oblique 28.5deg` once the quarter-degree grid has truncated it, and
+        // the paint leans by `tan` of what the reader is told.
+        assert(angle_of("font-style:oblique 0.5rad", "t") == 28.5);
+        assert(angle_of("font-style:oblique 33.3deg", "t") == 33.25);
+        assert(angle_of("font-style:oblique 0.26turn", "t") == 90.0);
+        assert(angle_of("font-style:oblique -0.25rad", "t") == -14.25);
+        const ComputedStyle zero = cascade("<style>#t{font-style:oblique 0.1deg}</style><div id=t>x</div>", "t");
+        assert(zero.font_style == FontStyle::Normal);
+        assert(zero.oblique_skew() == 0.0f);
+    }
+
+    // What is not an angle: a bare number (even zero), a length, a second
+    // angle, a unit that is not an angle's, and a written number outside
+    // [-90, 90] whatever its unit. Both readers refuse each, and the cascade
+    // that reads the stylesheet is not told of it either.
+    {
+        const char* const refused[] = {
+            "oblique 0", "oblique 10", "oblique 10px", "oblique 10deg 20deg",
+            "oblique 91deg", "oblique -91deg", "oblique 95grad", "oblique 90.5grad",
+            "oblique 100grad", "oblique 10%", "oblique horn",
+        };
+        for (const char* rule : refused) {
+            const std::string decl = std::string("font-style:") + rule;
+            const std::string html = "<style>#t{" + decl + "}</style><div id=t>x</div>";
+            assert(js_value(html, "t") == "normal");
+            assert(cascade(html, "t").font_style == FontStyle::Normal);
+        }
+        // A page's own inline style refuses them too, and keeps the last good
+        // value rather than the refused one (Chromium 158's answer to both).
+        TestPage page;
+        page.js.load_page("<div id=t>x</div>");
+        page.js.notify_document_loaded();
+        assert(page.js.eval("const t=document.getElementById('t');"
+                            "t.style.fontStyle='oblique 10deg';"
+                            "t.style.fontStyle='oblique 95grad';"
+                            "t.style.fontStyle").to_string() == "oblique 10deg");
+    }
+
+    // The specified value: the unit as it was written, the number as CSSOM
+    // writes it, and `normal` for an angle of zero -- where the computed value
+    // is `normal` too, but for a different reason (the grid).
+    {
+        struct Case { const char* set; const char* specified; const char* computed; };
+        const Case cases[] = {
+            {"oblique 10deg", "oblique 10deg", "oblique 10deg"},
+            {"oblique 10.0deg", "oblique 10deg", "oblique 10deg"},
+            {"oblique +10deg", "oblique 10deg", "oblique 10deg"},
+            {"oblique 1e1deg", "oblique 10deg", "oblique 10deg"},
+            {"oblique 45DEG", "oblique 45deg", "oblique 45deg"},
+            {"oblique .5turn", "oblique 0.5turn", "oblique 90deg"},
+            {"oblique 5e-1turn", "oblique 0.5turn", "oblique 90deg"},
+            {"oblique 0deg", "normal", "normal"},
+            {"oblique -0deg", "normal", "normal"},
+            {"oblique 0grad", "normal", "normal"},
+            {"oblique 0.0001turn", "oblique 0.0001turn", "normal"},
+            {"oblique 1rad", "oblique 1rad", "oblique 57.25deg"},
+            {"oblique", "oblique", "oblique"},
+            {"italic", "italic", "italic"},
+        };
+        for (const Case& c : cases) {
+            TestPage page;
+            page.js.load_page("<div id=t>x</div>");
+            page.js.notify_document_loaded();
+            const std::string specified = page.js.eval(
+                "const t=document.getElementById('t');"
+                "t.style.fontStyle='" + std::string(c.set) + "';"
+                "t.style.fontStyle").to_string();
+            const std::string computed = page.js.eval(
+                "getComputedStyle(document.getElementById('t')).fontStyle").to_string();
+            if (specified != c.specified || computed != c.computed) {
+                std::fprintf(stderr, "`%s`: %s / %s, wanted %s / %s\n", c.set,
+                             specified.c_str(), computed.c_str(), c.specified, c.computed);
+            }
+            assert(specified == c.specified);
+            assert(computed == c.computed);
+        }
+    }
+
+    // The angle inherits with the property: a `<span>` in an `oblique 30deg`
+    // box leans by 30deg, and one that says `normal`, `unset` or `initial`
+    // leans by nothing. `inherit` takes the angle back.
+    {
+        const std::string html =
+            "<style>#p{font-style:oblique 30deg}</style><div id=p>"
+            "<span id=child>a</span>"
+            "<span id=childnormal style=\"font-style:normal\">a</span>"
+            "<span id=childinherit style=\"font-style:inherit\">a</span>"
+            "<span id=childunset style=\"font-style:unset\">a</span>"
+            "<span id=childinitial style=\"font-style:initial\">a</span></div>";
+        assert(js_value(html, "child") == "oblique 30deg");
+        assert(js_value(html, "childnormal") == "normal");
+        assert(js_value(html, "childinherit") == "oblique 30deg");
+        assert(js_value(html, "childunset") == "oblique 30deg");
+        assert(js_value(html, "childinitial") == "normal");
+        const ComputedStyle child = cascade(html, "child");
+        assert(child.font_style == FontStyle::Oblique);
+        assert(child.font_style_oblique_stated);
+        assert(child.font_style_oblique_deg == 30.0f);
+        // ... and the text style a line is laid out with carries it, or the box
+        // that holds the text leans one way and the computed style another.
+        assert(child.oblique_skew() == std::tan(30.0f * 3.14159265358979323846f / 180.0f));
+    }
+
+    // `font` takes the angle in a token of its own and expands to the same
+    // longhand -- and a later `font` with no slant in it resets the longhand to
+    // `normal`, angle and all.
+    {
+        assert(js_value("<style>#t{font: oblique 10deg 20px serif}</style><div id=t>x</div>", "t") ==
+               "oblique 10deg");
+        assert(js_value("<style>#t{font: oblique 20px serif}</style><div id=t>x</div>", "t") == "oblique");
+        assert(js_value("<style>#t{font-style:oblique 45deg;font:20px serif}</style><div id=t>x</div>", "t") ==
+               "normal");
+        const ComputedStyle reset =
+            cascade("<style>#t{font-style:oblique 45deg;font:20px serif}</style><div id=t>x</div>", "t");
+        assert(reset.font_style == FontStyle::Normal);
+        assert(reset.oblique_skew() == 0.0f);
+        assert(angle_of("font: oblique 10deg 20px serif", "t") == 10.0);
+    }
+
+    // The paint leans by the angle: the synthesised oblique is the glyph's rows
+    // shifted by `skew` px per px above the baseline, so a run at 45deg widens
+    // by the height of its ink and one at 14deg by a quarter of it, to the
+    // pixel `lround` gives. Measured on the rendered bitmap, not on the style:
+    // a slant nobody paints is the fault this phase began with.
+    {
+        struct Ink { int top; int bottom; int top_left; int bottom_left; };
+        auto paint = [](const std::string& rule) -> Ink {
+            auto d = HtmlParser::parse(
+                "<!doctype html><html><body style=\"margin:0;background:#fff\">"
+                "<div style=\"color:#000;font-family:sans-serif;font-size:100px;line-height:1;"
+                + rule + "\">H</div></body></html>");
+            StyleResolver sr = DocumentStyles::build_resolver(*d, nullptr, 400.0f, 200.0f);
+            auto r = LayoutTree::build(d, sr, 400.0f, 200.0f);
+            const DisplayList dl = DisplayList::build(r);
+            BitmapRenderer bmp(400, 200);
+            bmp.render(dl);
+            Ink ink{-1, -1, -1, -1};
+            for (int y = 0; y < 200; ++y) {
+                int first = -1;
+                for (int x = 0; x < 400; ++x) {
+                    if (bmp.get_pixel(x, y).r < 200) { first = x; break; }
+                }
+                if (first < 0) continue;
+                if (ink.top < 0) { ink.top = y; ink.top_left = first; }
+                ink.bottom = y;
+                ink.bottom_left = first;
+            }
+            return ink;
+        };
+        const Ink upright = paint("font-style:normal;");
+        const Ink plain = paint("font-style:oblique;");
+        const Ink ten = paint("font-style:oblique 10deg;");
+        const Ink forty_five = paint("font-style:oblique 45deg;");
+        const Ink italic = paint("font-style:italic;");
+
+        // An upright stem's left edge is a column; a slanted one's is a slope.
+        assert(upright.top_left == upright.bottom_left);
+        assert(plain.top_left > plain.bottom_left);
+        assert(italic.top_left > italic.bottom_left);
+        // The lean is `skew` px of run per px of height: fourteen degrees is a
+        // quarter (the constant the engine always used, so nothing that leans
+        // today leans differently), ten degrees is tan(10deg), forty-five is
+        // one for one. The shift is rounded to whole pixels, hence the
+        // allowance around each ratio.
+        const int plain_rows = plain.bottom - plain.top;
+        const int ten_rows = ten.bottom - ten.top;
+        const int steep_rows = forty_five.bottom - forty_five.top;
+        assert(plain_rows > 0 && ten_rows > 0 && steep_rows > 0);
+        const int plain_shift = plain.top_left - plain.bottom_left;
+        const int ten_shift = ten.top_left - ten.bottom_left;
+        const int steep_shift = forty_five.top_left - forty_five.bottom_left;
+        assert(plain_shift * 100 >= plain_rows * 24 && plain_shift * 100 <= plain_rows * 26);
+        assert(ten_shift * 100 >= ten_rows * 16 && ten_shift * 100 <= ten_rows * 19);
+        assert(steep_shift >= steep_rows - 1 && steep_shift <= steep_rows + 1);
+        assert(ten_shift < plain_shift && plain_shift < steep_shift);
+        // `italic` leans by the same default shear, because it is the same one:
+        // a page that names no angle is drawn exactly as it was before.
+        assert(italic.top_left - italic.bottom_left == plain_shift);
+    }
+}

@@ -8,6 +8,7 @@
 #include "litebird/render/ImageFilter.hpp"
 #include "litebird/render/FontRenderer.hpp"
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -319,6 +320,11 @@ enum class FontStyle : uint8_t {
     Italic,
     Oblique
 };
+
+/// How far an `oblique` that names no angle leans: CSS Fonts 4 §2.3 gives
+/// `font-style: oblique` (the bare keyword) 14deg, and Phase 1331 made the
+/// synthesised shear read the angle instead of a constant `tan(14deg)`.
+inline constexpr float kObliqueDefaultDegrees = 14.0f;
 
 /// CSS `font-kerning`: `auto | normal | none`.
 ///
@@ -705,6 +711,25 @@ struct ComputedStyle {
     /// exactly one line of text and slanted in the next. Ask Phase 74's
     /// `font-family` how that goes.
     FontStyle font_style{FontStyle::Normal};
+    /// `font-style: oblique <angle>` (CSS Fonts 4 §2.3): the angle the
+    /// synthesised oblique leans by, and whether a page named one at all -- a
+    /// bare `oblique` leans [`kObliqueDefaultDegrees`], while an `oblique
+    /// 10deg` that fell back to 14 would paint a slant nobody asked for.
+    /// Both inherit with `font_style`.
+    bool font_style_oblique_stated{false};
+    float font_style_oblique_deg{kObliqueDefaultDegrees};
+    /// How far the synthetic oblique leans: px of run per px of height above
+    /// the baseline. An `oblique` (and an `italic`) that names no angle leans
+    /// by `FontRenderer`'s own `tan(14deg)`, which is `0.25` and not the
+    /// `tan` of anything: it is the skew every slanted glyph in the engine was
+    /// drawn by before Phase 1331, and a page that names no angle still is.
+    /// A stated angle leans by its own `tan`. 0 when the text is upright.
+    float oblique_skew() const {
+        if (font_style == FontStyle::Normal) return 0.0f;
+        if (!font_style_oblique_stated) return kSyntheticObliqueSkew;
+        return std::tan(font_style_oblique_deg * 3.14159265358979323846f / 180.0f);
+    }
+
     /// `font-kerning`. Inherited, like the rest of the font group: `none` on a
     /// `<p>` means its `<span>`s are unkerned too, and a property that stopped
     /// at the element would leave the very children that hold the text kerning.

@@ -31,6 +31,8 @@ existing paths. No general tokenizer, layout or custom-property rewrite.
   base **122** differences, fixed **27**; **95 mended, LOST 0**, no standard
   exceptions or expectation-ledger edits.
 - `make -j2 test`: **1,160 suites + 114 cross-origin checks**, all pass.
+- Own isolated ASan/UBSan suite passes; full sanitizer/deep/fuzz is the
+  landing lot's CI.
 - Declaration/style-API/rule/computed/collection differential lanes pass
   unchanged ledgers with zero disagreements/unanswered/refusals. Plain
   conformance and tree/XML differential checks pass; phase has exact counts.

@@ -118,8 +118,17 @@ WPT 9,570/9,824 (only the 254 listed failures). `make diff-trees` passes four
 differences and 3,000 round trips with zero losses. No floor, expectation
 ledger or README suite-count edit.
 
-Full sanitizer/deep/fuzz validation remains the landing lot's CI. Only this
-phase's own isolated sanitizer suite is attempted locally.
+The own isolated sanitizer suite also passes with the same `d6d45ea` engine
+and test code (ASan/UBSan; exit 0):
+
+```
+make -j1 asan-suite SUITE=tests/suites/1315-a-margin-comment-separates-components.cpp
+one_suite: 1 suite(s) passed, each alone: a_margin_comment_separates_components
+```
+
+The earlier in-progress sanitizer build was stopped before the computed guard
+was added; no result was claimed for it. Full sanitizer/deep/fuzz validation
+remains the landing lot's CI, not a local full-suite run.
 
 ## Cost
 

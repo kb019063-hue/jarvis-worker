@@ -106,7 +106,9 @@ Four suites of earlier phases stated the old model and are updated to the
 browser's answers: `1100-mask-shorthand` (a layer that names no image declares
 `initial`, a position-only layer keeps its position, `cssText` is the
 shorthand alone, eight longhands listed), `1134-webkit-mask-is-the-other-name-
-of-mask` (eight longhands, and the seven that stand when one is removed),
-`1200-a-copy-made-from-the-attribute-reads-mask` (the attribute keeps the
-longhand it must, `cssText` and a rule's text do not), and no other suite
-changed.
+of-mask` (eight longhands, the seven that stand when one is removed, and a
+computed gradient's colours), `1200-a-copy-made-from-the-attribute-reads-mask`
+(the attribute keeps the longhand it must, `cssText` and a rule's text do
+not), and `244-a-function-is-a-grammar-too` (a layer keeps its position, size
+and mode, and `mask: border-box` still reads `none`). No other suite changed,
+and `./build/test_suite` passes whole.

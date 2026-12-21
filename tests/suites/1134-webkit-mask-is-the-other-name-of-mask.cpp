@@ -98,11 +98,12 @@ TEST(webkit_mask_is_the_other_name_of_mask) {
            "linear-gradient(red, blue) round");
 
     // What the rule computes is what a `mask` rule computes, and both names
-    // answer it.
+    // answer it -- the gradient's colours computed, as Chromium 158 computes
+    // them (`linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))`).
     assert(eval("getComputedStyle(document.getElementById('r')).getPropertyValue('-webkit-mask')") ==
-           "linear-gradient(red, blue) round");
+           "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255)) round");
     assert(eval("getComputedStyle(document.getElementById('r')).webkitMaskImage") ==
-           "linear-gradient(red, blue)");
+           "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))");
     assert(eval("''+getComputedStyle(document.getElementById('r')).maskRepeat") == "round");
     assert(eval("''+getComputedStyle(document.getElementById('s')).webkitMask") == "space");
     assert(eval("''+getComputedStyle(document.getElementById('s')).webkitMaskRepeat") == "space");

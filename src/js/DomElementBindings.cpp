@@ -595,22 +595,33 @@ void setup_element(Iface& I) {
     });
     // CSSOM View §7.2: `scrollWidth` and `scrollHeight` answer the element's
     // *scrolling area*, which is its scrollable overflow (Phase 1295).
-    E.getter("scrollWidth", [ensure_element_layout](Realm& r, Element& el) {
+    //
+    // Three rules, measured in Chromium 158 of 21 December 2026 on `div`s of
+    // known size, so that no font's metrics enter them:
+    //
+    //   The padding box is the floor: content that fits answers the box.
+    //   Content that overflows answers the content, and a *scroll container*
+    //   answers the content plus its trailing padding — the padding on the far
+    //   edge is part of the area it scrolls over. `overflow: visible` does not
+    //   add it: there is no scrolling area to hold it, and the browser answers
+    //   `205x60` for `padding: 5px` around a 200x10 child where
+    //   `overflow: hidden` answers `210x60` (the same pair for `padding-bottom`
+    //   is `100x100` and `100x105`).
+    //   Only the bottom-right extent counts, rounded to nearest.
+    auto scrolling_area = [](const Element& el, float pad, float content, float trailing) {
+        const bool scrolls = el.layout_clips();
+        if (content > pad) return std::lround(content + (scrolls ? trailing : 0.0f));
+        return std::lround(pad);
+    };
+    E.getter("scrollWidth", [ensure_element_layout, scrolling_area](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        const float pad = el.padding_box().width;
-        const float content = content_overflow(el).width;
-        // A box whose content fits answers its padding box; one whose content
-        // overflows answers the content plus its trailing padding, which is
-        // what the scrollable overflow rectangle is (Chromium 158, measured on
-        // 5 December 2026: `padding: 5px` around a 200px child is 210, and the
-        // same box with a child that fits is its own 110).
-        return num(std::lround(content > pad ? content + el.layout_padding().right : pad));
+        return num(scrolling_area(el, el.padding_box().width, content_overflow(el).width,
+                                  el.layout_padding().right));
     });
-    E.getter("scrollHeight", [ensure_element_layout](Realm& r, Element& el) {
+    E.getter("scrollHeight", [ensure_element_layout, scrolling_area](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        const float pad = el.padding_box().height;
-        const float content = content_overflow(el).height;
-        return num(std::lround(content > pad ? content + el.layout_padding().bottom : pad));
+        return num(scrolling_area(el, el.padding_box().height, content_overflow(el).height,
+                                  el.layout_padding().bottom));
     });
     // Nothing scrolls: the offsets stay zero whatever is assigned.
     E.accessor("scrollTop", [](Realm&, Element&) { return num(0); }, [](Realm&, Element&, const JsValue&) {});

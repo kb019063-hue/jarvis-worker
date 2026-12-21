@@ -60,6 +60,20 @@ bool is_grid_property(const std::string& property);
 /// this, so that they cannot answer differently.
 ContainerPrelude parse_container_prelude(std::string_view prelude);
 
+/// CSS Nesting: the selector list of a style rule nested in one whose selector
+/// list, as written, is `parent`. `&` is replaced by `:is(parent)`; a selector
+/// without `&` is a descendant of it. Empty when `prelude` is not a list.
+std::string resolve_nested_selector_list(std::string_view parent, std::string_view prelude);
+/// The `{` that opens a style rule nested at `from`: the first `{` before any
+/// `;` or `}`, outside brackets, strings and comments. npos when the next thing
+/// is a declaration, including a custom property whose value holds braces.
+std::size_t nested_rule_open_brace(std::string_view text, std::size_t from);
+/// The `}` that closes the block opened by the `{` at `open`, or npos.
+std::size_t matching_close_brace(std::string_view text, std::size_t open);
+/// The index just past the `;` that ends the declaration at `from`, outside
+/// brackets, braces and strings; the end of `text` when there is none.
+std::size_t declaration_end(std::string_view text, std::size_t from);
+
 class CssParser {
 public:
     static StyleSheet parse(std::string_view css);
@@ -123,6 +137,26 @@ private:
     bool m_backdrop_invalid{false};
     Declaration parse_declaration();
     Rule parse_rule();
+    /// Reads a rule's block: declarations, and nested style rules (CSS Nesting),
+    /// which go to `m_nested_rules` in source order, a parent before its own.
+    void parse_rule_body(Rule& rule);
+    /// True when the next thing in a block is a nested rule: a `{` comes before
+    /// any `;` or `}`, outside brackets and strings. A custom property's value
+    /// may hold braces and is not one.
+    bool nested_rule_follows() const;
+    /// The selector list of a nested rule, written against the enclosing
+    /// rule's: `&` is replaced by `:is(parent)`, and without `&` the child is
+    /// a descendant of it. Empty when the list is not one.
+    std::string resolve_nested_selectors(std::string_view prelude) const;
+    /// The rules nested in the block being read, taken by the caller after it.
+    std::vector<Rule> m_nested_rules;
+    /// The selector list of the rule whose block is being read, as written.
+    std::string m_parent_selector_text;
+    /// How many style rules a nested rule is inside. A block nested deeper than
+    /// kMaxNestedRuleDepth is skipped, not resolved: resolving every level copies
+    /// the whole parent selector, so n unclosed blocks cost O(n^2) or worse.
+    static constexpr int kMaxNestedRuleDepth = 64;
+    int m_nested_rule_depth{0};
     MediaQuery parse_media_query(std::string_view str);
     MediaQuery parse_single_media_query(std::string_view str);
     KeyframesRule parse_keyframes();

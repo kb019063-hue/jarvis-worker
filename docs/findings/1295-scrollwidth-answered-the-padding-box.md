@@ -48,19 +48,29 @@ so that no font enters the numbers:
 | 200x100 child, `overflow:hidden` | `200x100` |
 | a 150x70 float | `150x70` |
 | an absolutely positioned 40x30 at `left:140;top:60` | `180x90` |
-| `padding:5px` around a 200px child | `210x60` |
+| `padding:5px` around a 200px child, `overflow:hidden` | `210x60` |
+| the same, `overflow:visible` | `205x60` |
 | `padding:5px` with nothing inside | `110x60` |
-| `padding-bottom:5px`, a 100px child | `100x105` |
+| `padding-bottom:5px`, a 100px child, `overflow:hidden` | `100x105` |
+| the same, `overflow:visible` | `100x100` |
 | child at `margin-left:99.6px`, 10px wide | `110x50` |
 | child at `margin-left:99.4px`, 10px wide | `109x50` |
 | child at `margin-left:-30px` | `100x50` |
 | long unbroken word in a 100px box | `288x50` |
 
-Four rules are in the first ten rows (content at any `overflow`; the padding box
-as the floor and the trailing padding as the ceiling, applied only when the
-content overflows; bottom-right only; nearest integer). The eleventh row is the
-residue: the engine's text box is as wide as the line it was set in, not as its
-glyphs, so text does not contribute an extent yet.
+Four rules are in those rows: the box answers its content at any `overflow`
+value; the padding box is the floor; only a box with a scrolling area adds its
+trailing padding, so `overflow:visible` answers the content alone; only the
+bottom-right extent counts, rounded to nearest. The last row is the residue: the
+engine's text box is as wide as the line it was set in, not as its glyphs, so
+text does not contribute an extent yet.
+
+The `overflow:visible` half of the padding rule was wrong in this finding's
+first version: it generalised from probes that all happened to say
+`overflow:hidden`. The landing watch measured the pairs against Chromium
+`158.0.8127.0` on 21 December 2026 and sent the phase back with `p5`
+(`205x60`, not `210x60`) and `pb` (`100x100`, not `100x105`); the code, the
+suite and both documents now carry both halves of the pair.
 
 ## What it cost to be wrong
 

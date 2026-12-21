@@ -24,9 +24,12 @@ contents reach. On a page of sized `div`s — no text, so no font's metrics ente
 | the same with `overflow:hidden` | `200x100` | `100x50` | **`200x100`** |
 | a 150x70 float | `150x70` | `100x50` | **`150x70`** |
 | an absolutely positioned box at `left:140;top:60` of 40x30 | `180x90` | `100x50` | **`180x90`** |
-| `padding:5px` around a 200px child | `210x60` | `110x60` | **`210x60`** |
-| `padding:5px` with nothing in it | `110x60` | `110x60` | `110x60` |
-| `padding-bottom:5px`, a 100px child | `100x105` | `100x55` | **`100x105`** |
+| `padding:5px` around a 200px child, `overflow:hidden` | `210x60` | `110x60` | **`210x60`** |
+| the same with `overflow:visible` | `205x60` | `110x60` | **`205x60`** |
+| `padding:5px` with nothing in it, either `overflow` | `110x60` | `110x60` | `110x60` |
+| `padding-bottom:5px`, a 100px child, `overflow:hidden` | `100x105` | `100x55` | **`100x105`** |
+| the same with `overflow:visible` | `100x100` | `100x55` | **`100x100`** |
+| `padding-right:5px`, a 200px child, `overflow:hidden` / `visible` | `205` / `200` | `105` | **`205` / `200`** |
 | a child at `margin-left:99.6px` of 10px | `110x50` | `100x50` | **`110x50`** |
 | a child at `margin-left:99.4px` of 10px | `109x50` | `100x50` | **`109x50`** |
 | a child at `margin-left:-30px` | `100x50` | `100x50` | `100x50` |
@@ -36,10 +39,16 @@ Four rules fall out of those numbers, and the suite pins each one:
 - **The box answers its content at every `overflow` value**, `visible`
   included. It is not the scroll *container* that has a scrolling area, it is
   the box.
-- **The padding box is the floor, the trailing padding the ceiling.** Content
-  that fits answers the padding box; content that overflows answers the content
-  plus the padding on the far edge — but only then, which is why `padding:5px`
-  around a fitting child is `110x60` and not `115x65`.
+- **The padding box is the floor, and only a scroll container adds the trailing
+  padding.** Content that fits answers the padding box; content that overflows
+  answers the content, plus the padding on the far edge when the box has a
+  scrolling area to hold it — `overflow` other than `visible`. So
+  `padding:5px` around a 200x10 child is `210x60` under `overflow:hidden` and
+  `205x60` under `overflow:visible`, while a fitting child is `110x60` either
+  way. This rule cost a send-back: the first version generalised it from
+  `overflow:hidden` probes alone, and the landing watch measured the
+  `overflow:visible` half against Chromium `158.0.8127.0` (`p5` `205x60`, `pb`
+  `100x100`).
 - **Only the bottom-right extent counts.** Content past the top or the left edge
   cannot be scrolled to, so a negatively margined child adds nothing.
 - **Rounded to nearest, not up.** `109.4` is `109`; `109.6` is `110`.
@@ -56,8 +65,9 @@ ignores margins.
   element's descendants (an explicit stack, skipping a subtree whose element
   clips its content, since what overflows a scroll container is reachable by
   scrolling *it*) and keeps the largest `right`/`bottom` off the padding-box
-  origin. The two getters answer that extent, with the trailing padding added
-  when the content overflows.
+  origin. The two getters answer that extent: the padding box when it fits, the
+  content when it overflows, and the content plus the trailing padding when the
+  element is a scroll container.
 - `include/litebird/dom/Element.hpp` — one bit in the rare block,
   `layout_clips`, with `set_layout_clips()`/`layout_clips()`. Whether a box clips
   is its computed style's fact and the element does not carry its own, so the

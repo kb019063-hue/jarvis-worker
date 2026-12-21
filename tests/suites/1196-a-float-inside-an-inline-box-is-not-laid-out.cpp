@@ -404,7 +404,7 @@ TEST(a_float_inside_an_inline_box_is_not_laid_out) {
         const Color page(1, 2, 3, 255);
 
         auto render = [&](const std::string& css, const std::string& body) {
-            auto doc = HtmlParser::parse("<!doctype html><style>html,body{margin:0;background:rgb(1,2,3)" + css +
+            auto doc = HtmlParser::parse("<!doctype html><style>html,body{margin:0;background:rgb(1,2,3)}" + css +
                                          "</style>" + body);
             StyleResolver resolver = DocumentStyles::build_resolver(
                 *doc, nullptr, static_cast<float>(kW), static_cast<float>(kH));

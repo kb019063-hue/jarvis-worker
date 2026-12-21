@@ -5,9 +5,10 @@
 // overflow (CSS Overflow 3 §2.2) — the union of the padding box with the boxes
 // its descendants' contents reach — rounded to the nearest integer.
 //
-// Every number below was measured in Chromium 158 on the watch on 5 December
-// 2026, on a page of sized `div`s only, so the answers turn on geometry and not
-// on a font's metrics:
+// Every number below was measured in Chromium 158 on the watch, on a page of
+// sized `div`s only, so the answers turn on geometry and not on a font's
+// metrics — the shapes on 5 December 2026, and every `overflow` pair again on
+// 21 December, which is what separated `visible` from a scroll container:
 //
 //   A box answers its content at any `overflow` value, `visible` included: it
 //   is not the scroll *container* that has a scrolling area, it is the box.
@@ -16,8 +17,11 @@
 //   overflows it is reachable by scrolling *it*.
 //
 //   Content that fits answers the padding box. Content that overflows answers
-//   the content plus the trailing padding: `padding: 5px` around a 200px child
-//   is 210 wide, and the same box holding a child that fits is its own 110.
+//   the content, and a *scroll container* answers the content plus its
+//   trailing padding: `padding: 5px` around a 200px child is 210 under
+//   `overflow: hidden` and 205 under `overflow: visible`, whose box has no
+//   scrolling area to hold that padding. The same box holding a child that
+//   fits answers 110 either way.
 //
 //   Only the bottom-right extent counts — content past the top or the left edge
 //   is not reachable — and the answer is rounded to the nearest integer, not
@@ -47,11 +51,15 @@ TEST(a_box_answers_the_area_it_would_scroll) {
             "<div id=ab class=box style='overflow:hidden;position:relative'>",
             "<div style='position:absolute;top:60px;left:140px;height:30px;width:40px'></div></div>",
             "<div id=p5 class=box style='padding:5px'><div style='height:10px;width:200px'></div></div>",
+            "<div id=hp5 class=box style='padding:5px;overflow:hidden'><div style='height:10px;width:200px'></div></div>",
             "<div id=pl class=box style='padding-left:5px'><div style='height:10px;width:200px'></div></div>",
             "<div id=pr class=box style='padding-right:5px'><div style='height:10px;width:200px'></div></div>",
+            "<div id=hr class=box style='padding-right:5px;overflow:hidden'><div style='height:10px;width:200px'></div></div>",
             "<div id=pf class=box style='padding:5px'></div>",
+            "<div id=hpf class=box style='padding:5px;overflow:hidden'></div>",
             "<div id=pt class=box style='padding-top:5px'><div style='height:100px;width:10px'></div></div>",
             "<div id=pb class=box style='padding-bottom:5px'><div style='height:100px;width:10px'></div></div>",
+            "<div id=hb class=box style='padding-bottom:5px;overflow:hidden'><div style='height:100px;width:10px'></div></div>",
             "<div id=bd class=box style='overflow:hidden;padding:5px;border:2px solid'>",
             "<div style='height:100px;width:200px'></div></div>",
             "<div id=r4 class=box style='overflow:hidden'><div style='margin-left:99.4px;height:10px;width:10px'></div></div>",
@@ -79,12 +87,16 @@ TEST(a_box_answers_the_area_it_would_scroll) {
             check('fit', 100, 50, 100, 50, 'an empty box is its padding box');
             check('f', 150, 70, 100, 50, 'a float is content');
             check('ab', 180, 90, 100, 50, 'an absolutely positioned box is content');
-            check('p5', 210, 60, 110, 60, 'trailing padding joins overflowing content');
+            check('p5', 205, 60, 110, 60, 'a visible box adds no trailing padding');
+            check('hp5', 210, 60, 110, 60, 'a scroll container adds its trailing padding');
             check('pl', 205, 50, 105, 50, 'leading padding is where the extent starts');
-            check('pr', 205, 50, 105, 50, 'trailing padding alone is added');
+            check('pr', 200, 50, 105, 50, 'a visible box answers the content alone');
+            check('hr', 205, 50, 105, 50, 'a scroll container answers the content and its padding');
             check('pf', 110, 60, 110, 60, 'padding with nothing overflowing is the padding box');
+            check('hpf', 110, 60, 110, 60, 'the floor is the same for a scroll container');
             check('pt', 100, 105, 100, 55, 'a taller child overflows below');
-            check('pb', 100, 105, 100, 55, 'bottom padding joins it');
+            check('pb', 100, 100, 100, 55, 'a visible box adds no bottom padding');
+            check('hb', 100, 105, 100, 55, 'a scroll container does');
             check('bd', 210, 110, 110, 60, 'a border is not part of the extent');
             check('r4', 109, 50, 100, 50, '109.4 rounds to 109');
             check('r6', 110, 50, 100, 50, '109.6 rounds to 110');
@@ -101,7 +113,7 @@ TEST(a_box_answers_the_area_it_would_scroll) {
         } catch (err) {
             failures.push('threw: ' + err);
         }
-        if (checks !== 18) failures.push('only ' + checks + ' of 18 checks ran');
+        if (checks !== 22) failures.push('only ' + checks + ' of 18 checks ran');
         window.__failures = failures.join('; ');
     )JS");
     auto failures = page.js.eval("window.__failures").to_string();

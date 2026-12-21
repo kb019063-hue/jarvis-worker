@@ -8652,6 +8652,22 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         std::string prelude;
         bool opened = false;
         char prelude_quote = 0;
+        // In an @media prelude, a block or semicolon inside a component
+        // value belongs to that value, not to the enclosing at-rule. Only
+        // opt this reader in for @media; other rules have their own recovery.
+        std::size_t media_start = at;
+        for (;;) {
+            while (media_start < css.size() && is_ascii_space(css[media_start])) ++media_start;
+            if (media_start + 1 >= css.size() || css.compare(media_start, 2, "/*") != 0) break;
+            const auto end = css.find("*/", media_start + 2);
+            media_start = end == std::string::npos ? css.size() : end + 2;
+        }
+        const bool media_prelude = media_start + 6 <= css.size() &&
+            ascii_lower(css.substr(media_start, 6)) == "@media" &&
+            (media_start + 6 == css.size() || is_ascii_space(css[media_start + 6]) ||
+             css[media_start + 6] == '(' || css[media_start + 6] == '{' ||
+             css[media_start + 6] == ';' || css[media_start + 6] == '/');
+        std::vector<char> media_open;
         while (at < css.size()) {
             const char c = css[at];
             if (prelude_quote) {
@@ -8677,6 +8693,27 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 prelude.append(css, at, stop - at);
                 at = stop;
                 continue;
+            }
+            if (media_prelude) {
+                if (c == '\\' && at + 1 < css.size()) {
+                    prelude += css[at++];
+                    prelude += css[at++];
+                    continue;
+                }
+                if (c == '(' || c == '[' || (c == '{' && !media_open.empty())) {
+                    media_open.push_back(c);
+                    prelude += c;
+                    ++at;
+                    continue;
+                }
+                if (!media_open.empty()) {
+                    if ((c == ')' && media_open.back() == '(') ||
+                        (c == ']' && media_open.back() == '[') ||
+                        (c == '}' && media_open.back() == '{')) media_open.pop_back();
+                    prelude += c;
+                    ++at;
+                    continue;
+                }
             }
             if (c == '{') {
                 opened = true;

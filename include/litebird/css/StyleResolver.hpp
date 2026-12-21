@@ -52,6 +52,10 @@ enum class Display : uint8_t {
     /// context inside.
     InlineGrid,
     Table,
+    /// CSS Display 3 §2.1: `inline table` -- an inline-level table container
+    /// that participates in its parent's line as an atomic inline-level box
+    /// while laying out its children as a table formatting context.
+    InlineTable,
     TableRow,
     TableCell,
     TableRowGroup,
@@ -1046,9 +1050,11 @@ struct ComputedStyle {
     bool is_inline_block() const {
         return display == Display::InlineBlock ||
                (inline_outside && (display == Display::Flex || display == Display::Grid ||
-                                   display == Display::InlineFlex || display == Display::InlineGrid));
+                                   display == Display::InlineFlex || display == Display::InlineGrid ||
+                                   display == Display::Table || display == Display::InlineTable));
     }
-    bool is_table() const { return display == Display::Table; }
+    bool is_table() const { return display == Display::Table || display == Display::InlineTable; }
+    bool is_inline_table() const { return display == Display::InlineTable; }
     bool is_table_row() const { return display == Display::TableRow; }
     bool is_table_cell() const { return display == Display::TableCell; }
     bool is_table_caption() const { return display == Display::TableCaption; }
@@ -1062,7 +1068,8 @@ struct ComputedStyle {
     /// True for boxes that participate as block-level boxes in normal flow.
     bool is_block_level() const {
         if (inline_outside && (display == Display::Flex || display == Display::Grid ||
-                               display == Display::InlineFlex || display == Display::InlineGrid)) return false;
+                               display == Display::InlineFlex || display == Display::InlineGrid ||
+                               display == Display::Table || display == Display::InlineTable)) return false;
         return display == Display::Block || display == Display::ListItem ||
                display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
@@ -1077,13 +1084,13 @@ struct ComputedStyle {
     bool is_grid() const { return display == Display::Grid || display == Display::InlineGrid; }
     bool is_inline_flex() const { return display == Display::InlineFlex; }
     bool is_inline_grid() const { return display == Display::InlineGrid; }
-    /// An atomic inline-level box: `inline-block`, `inline flex` or `inline
-    /// grid` (CSS Display 3 §2.1). Whether a box takes part in its parent's
-    /// line as one unbreakable piece asks this, not the box type -- the same
-    /// reason as `is_block_level_box` in `LayoutTree.cpp`.
+    /// An atomic inline-level box: `inline-block`, `inline flex`, `inline grid`,
+    /// or `inline table` (CSS Display 3 §2.1). Whether a box takes part in its
+    /// parent's line as one unbreakable piece asks this, not the box type --
+    /// the same reason as `is_block_level_box` in `LayoutTree.cpp`.
     bool is_atomic_inline() const {
         return display == Display::InlineBlock || display == Display::InlineFlex ||
-               display == Display::InlineGrid;
+               display == Display::InlineGrid || display == Display::InlineTable;
     }
     bool is_none() const { return display == Display::None; }
     /// `display: contents` -- no box of its own, children spliced into the

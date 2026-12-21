@@ -292,11 +292,18 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         open_wrap(WrapKey{para_style.unicode_bidi, para_style.direction, nullptr}, 0);
     }
 
+    auto fragment_is_text_run = [](const InlineFragment& fragment) {
+        return fragment.is_text &&
+               !(fragment.text.empty() && fragment.box &&
+                 (fragment.box->style->is_atomic_inline() ||
+                  fragment.box->box_type == BoxType::ImageNode));
+    };
+
     std::vector<const LayoutBox*> inline_ancestors;
     std::vector<WrapKey> target_wraps;
     for (std::size_t f = 0; f < line.fragments.size(); ++f) {
         const InlineFragment& fragment = line.fragments[f];
-        if (fragment.is_text) {
+        if (fragment_is_text_run(fragment)) {
             decoded[f] = decode_utf8_with_offsets(fragment.text);
         } else {
             // CSS 2.1 asks for U+FFFC in place of a non-text inline: it is one
@@ -547,7 +554,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         if (run.fragment == kNoFragment) continue;
         if (!ordered_runs.empty()) {
             Run& prev = ordered_runs.back();
-            if (prev.fragment == run.fragment && line.fragments[prev.fragment].is_text &&
+            if (prev.fragment == run.fragment && fragment_is_text_run(line.fragments[prev.fragment]) &&
                 (prev.level % 2 == 1) && (run.level % 2 == 1) &&
                 run.last_char == prev.first_char) {
                 prev.first_char = run.first_char;
@@ -569,8 +576,9 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         const InlineFragment& source = line.fragments[run.fragment];
         const DecodedFragment& decoded_source = decoded[run.fragment];
         const bool whole = run.first_char == 0 && run.last_char == decoded_source.codepoints.size();
+        const bool source_is_text = fragment_is_text_run(source);
         InlineFragment piece = source;
-        if (source.is_text) {
+        if (source_is_text) {
             // A run is a slice of its fragment, so the piece must carry just
             // that slice. An even run is copied in logical order; an odd run
             // is written out backwards (that is L2 inside the run) with each
@@ -628,7 +636,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         } else {
             piece.is_rtl_visual = false;
         }
-        if (!source.is_text || (whole && !piece.is_rtl_visual)) {
+        if (!source_is_text || (whole && !piece.is_rtl_visual)) {
             run.width = source.rect.width;
         } else {
             const auto& style = *source.style;
@@ -976,6 +984,51 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     if (!border_override) dimensions.border = style->border_width;
 }
 
+namespace {
+
+/// Resolve the CSS 2.1 §10.3.3 horizontal block-level margin equation after
+/// the box's content width is known. Atomic inline-level boxes compute auto
+/// margins to zero per §10.3.9; floats use §10.3.5; out-of-flow boxes solve
+/// margins against insets in `resolve_out_of_flow_positions`; and flex/grid
+/// items follow their container's algorithm. For an in-flow block-level box,
+/// an over-constrained equation adjusts `margin.left` when the containing block
+/// is RTL and `margin.right` when it is LTR.
+void resolve_in_flow_horizontal_margins(LayoutBox& box, float containing_width) {
+    const ComputedStyle& s = *box.style;
+    if (s.is_atomic_inline() || s.is_out_of_flow() || s.is_floated()) return;
+    if (auto p = box.parent.lock()) {
+        if (p->box_type == BoxType::FlexNode || p->box_type == BoxType::GridNode) return;
+    }
+    const float h_padding_border =
+        box.dimensions.border.left + box.dimensions.border.right +
+        box.dimensions.padding.left + box.dimensions.padding.right;
+    float fixed_margins = 0.0f;
+    if (!s.margin_left_auto) fixed_margins += box.dimensions.margin.left;
+    if (!s.margin_right_auto) fixed_margins += box.dimensions.margin.right;
+    const float free_space = containing_width -
+        (box.dimensions.content.width + h_padding_border + fixed_margins);
+    const float remaining_h = std::max(0.0f, free_space);
+    if (s.margin_left_auto && s.margin_right_auto) {
+        box.dimensions.margin.left = remaining_h / 2.0f;
+        box.dimensions.margin.right = remaining_h / 2.0f;
+    } else if (s.margin_left_auto) {
+        box.dimensions.margin.left = remaining_h;
+    } else if (s.margin_right_auto) {
+        box.dimensions.margin.right = remaining_h;
+    } else if (free_space != 0.0f) {
+        const auto containing_block = box.parent.lock();
+        const bool containing_block_is_rtl =
+            containing_block && containing_block->style->direction == Direction::Rtl;
+        if (containing_block_is_rtl) {
+            box.dimensions.margin.left += free_space;
+        } else {
+            box.dimensions.margin.right += free_space;
+        }
+    }
+}
+
+} // namespace
+
 void LayoutBox::layout(float containing_width, float containing_height) {
     (void)containing_height;
     if (!needs_layout && !child_needs_layout) {
@@ -1002,9 +1055,11 @@ void LayoutBox::layout(float containing_width, float containing_height) {
     switch (box_type) {
         case BoxType::FlexNode:
             layout_flex(containing_width);
+            resolve_in_flow_horizontal_margins(*this, containing_width);
             break;
         case BoxType::GridNode:
             layout_grid(containing_width);
+            resolve_in_flow_horizontal_margins(*this, containing_width);
             break;
         case BoxType::BlockNode:
         case BoxType::AnonymousBlock:
@@ -1021,6 +1076,7 @@ void LayoutBox::layout(float containing_width, float containing_height) {
             break;
         case BoxType::TableNode:
             layout_table(containing_width);
+            resolve_in_flow_horizontal_margins(*this, containing_width);
             break;
         case BoxType::TableRowNode:
             layout_table_row(containing_width);
@@ -1368,37 +1424,8 @@ void LayoutBox::layout_block(float containing_width) {
     }
 
     // Resolve the horizontal block equation for in-flow block-level boxes
-    // (CSS 2.1 §10.3.3). Inline-block auto margins compute to zero per §10.3.9;
-    // floats use §10.3.5, and out-of-flow margins are solved against the insets
-    // in resolve_out_of_flow_positions rather than here. When all terms are
-    // specified and the equation is over-constrained, the containing block's
-    // direction decides which physical margin is adjusted.
-    if (!s.is_inline_block() && !s.is_out_of_flow() && !s.is_floated() &&
-        !parent_is_flex_or_grid) {
-        float fixed_margins = 0.0f;
-        if (!s.margin_left_auto) fixed_margins += dimensions.margin.left;
-        if (!s.margin_right_auto) fixed_margins += dimensions.margin.right;
-        const float free_space = containing_width -
-            (dimensions.content.width + h_padding_border + fixed_margins);
-        const float remaining_h = std::max(0.0f, free_space);
-        if (s.margin_left_auto && s.margin_right_auto) {
-            dimensions.margin.left = remaining_h / 2.0f;
-            dimensions.margin.right = remaining_h / 2.0f;
-        } else if (s.margin_left_auto) {
-            dimensions.margin.left = remaining_h;
-        } else if (s.margin_right_auto) {
-            dimensions.margin.right = remaining_h;
-        } else if (free_space != 0.0f) {
-            const auto containing_block = parent.lock();
-            const bool containing_block_is_rtl =
-                containing_block && containing_block->style->direction == Direction::Rtl;
-            if (containing_block_is_rtl) {
-                dimensions.margin.left += free_space;
-            } else {
-                dimensions.margin.right += free_space;
-            }
-        }
-    }
+    // (CSS 2.1 §10.3.3).
+    resolve_in_flow_horizontal_margins(*this, containing_width);
 
     // A definite height gives descendants a basis for percentage heights.
     const float definite_height =
@@ -2096,9 +2123,11 @@ void LayoutBox::layout_flex(float containing_width) {
     // Filter in-flow children
     std::vector<std::shared_ptr<LayoutBox>> in_flow;
     for (const auto& child : children) {
-        if (!child->style->is_out_of_flow()) {
-            in_flow.push_back(child);
+        if (child->style->is_out_of_flow()) {
+            if (child->static_offset_y < 0.0f) child->static_offset_y = 0.0f;
+            continue;
         }
+        in_flow.push_back(child);
     }
 
     if (in_flow.empty()) {
@@ -2488,7 +2517,13 @@ void LayoutBox::layout_flex(float containing_width) {
             }
         }
 
-        JustifyContent eff_justify = is_reverse ? flip_justify_for_reverse(s.justify_content) : s.justify_content;
+        // In CSS Flexbox §9, an RTL flex row reverses the visual main axis
+        // relative to `flex-direction` (`row` becomes right-to-left and
+        // `row-reverse` becomes left-to-right).
+        const bool is_row_visual_reverse = (is_reverse != (s.direction == Direction::Rtl));
+        JustifyContent eff_justify = is_row_visual_reverse
+            ? flip_justify_for_reverse(s.justify_content)
+            : s.justify_content;
         float max_y_extent = 0.0f;
 
         for (size_t idx = 0; idx < lines.size(); ++idx) {
@@ -2502,7 +2537,7 @@ void LayoutBox::layout_flex(float containing_width) {
             float gap_spacing = main_dist.gap;
 
             for (size_t j = 0; j < line.items.size(); ++j) {
-                size_t ii = is_reverse ? (line.items.size() - 1 - j) : j;
+                size_t ii = is_row_visual_reverse ? (line.items.size() - 1 - j) : j;
                 auto& child = line.items[ii];
                 const ComputedStyle& cs = *child->style;
                 float y_offset = 0.0f;
@@ -2683,6 +2718,8 @@ void LayoutBox::layout_flex(float containing_width) {
         }
 
         // Cross-axis (horizontal) line sizing and `align-content`.
+        const bool is_rtl_cross = (s.direction == Direction::Rtl);
+        const bool is_cross_reverse = (is_rtl_cross != is_wrap_reverse);
         float x_line_cursor = 0.0f;
         float eff_col_gap = col_gap;
         if (!is_multi_line) {
@@ -2698,8 +2735,13 @@ void LayoutBox::layout_flex(float containing_width) {
                 float extra = remaining_cross / static_cast<float>(line_cross.size());
                 for (float& w : line_cross) w += extra;
             } else {
+                AlignContent eff_align_content = s.align_content;
+                if (is_cross_reverse) {
+                    if (eff_align_content == AlignContent::FlexStart) eff_align_content = AlignContent::FlexEnd;
+                    else if (eff_align_content == AlignContent::FlexEnd) eff_align_content = AlignContent::FlexStart;
+                }
                 AxisDistribution cross_dist = distribute_align_content(
-                    s.align_content, remaining_cross, line_cross.size(), col_gap);
+                    eff_align_content, remaining_cross, line_cross.size(), col_gap);
                 x_line_cursor = cross_dist.start;
                 eff_col_gap = cross_dist.gap;
             }
@@ -2709,7 +2751,7 @@ void LayoutBox::layout_flex(float containing_width) {
         float max_y_extent = 0.0f;
 
         for (size_t idx = 0; idx < lines.size(); ++idx) {
-            size_t li = is_wrap_reverse ? (lines.size() - 1 - idx) : idx;
+            size_t li = is_cross_reverse ? (lines.size() - 1 - idx) : idx;
             auto& line = lines[li];
             float lw = line_cross[li];
 
@@ -2746,12 +2788,12 @@ void LayoutBox::layout_flex(float containing_width) {
                         x_offset = (lw - child->dimensions.margin_box().width) / 2.0f;
                         break;
                     case AlignItems::FlexEnd:
-                        x_offset = lw - child->dimensions.margin_box().width;
+                        x_offset = is_rtl_cross ? 0.0f : (lw - child->dimensions.margin_box().width);
                         break;
                     case AlignItems::Stretch:
                     case AlignItems::FlexStart:
                     default:
-                        x_offset = 0.0f;
+                        x_offset = is_rtl_cross ? (lw - child->dimensions.margin_box().width) : 0.0f;
                         break;
                 }
 
@@ -2847,9 +2889,11 @@ void LayoutBox::layout_grid(float containing_width) {
     // Filter in-flow children
     std::vector<std::shared_ptr<LayoutBox>> in_flow;
     for (const auto& child : children) {
-        if (!child->style->is_out_of_flow()) {
-            in_flow.push_back(child);
+        if (child->style->is_out_of_flow()) {
+            if (child->static_offset_y < 0.0f) child->static_offset_y = 0.0f;
+            continue;
         }
+        in_flow.push_back(child);
     }
 
     if (in_flow.empty()) {
@@ -3206,13 +3250,16 @@ void LayoutBox::layout_grid(float containing_width) {
         for (size_t c = 0; c < num_cols; ++c)
             if (tracks[c].max_px < 0.0f && tracks[c].max_fr <= 0.0f) col_widths[c] += extra;
     }
+    const bool rtl = (s.direction == Direction::Rtl);
+    const JustifyContent eff_col_justify = rtl ? flip_justify_for_reverse(s.justify_content) : s.justify_content;
     float total_cols_w = 0.0f;
     for (float w : col_widths) total_cols_w += w;
     AxisDistribution col_dist = distribute_justify(
-        s.justify_content, dimensions.content.width - (total_cols_w + total_gaps), num_cols, col_gap);
+        eff_col_justify, dimensions.content.width - (total_cols_w + total_gaps), num_cols, col_gap);
     std::vector<float> col_x(num_cols, 0.0f);
     float cur_x = col_dist.start;
-    for (size_t c = 0; c < num_cols; ++c) {
+    for (size_t idx = 0; idx < num_cols; ++idx) {
+        const size_t c = rtl ? (num_cols - 1 - idx) : idx;
         col_x[c] = cur_x;
         cur_x += col_widths[c] + col_dist.gap;
     }
@@ -3226,7 +3273,10 @@ void LayoutBox::layout_grid(float containing_width) {
     for (size_t i = 0; i < in_flow.size(); ++i) {
         size_t cs = std::min(placements[i].c_start, num_cols - 1);
         size_t ce = std::min(placements[i].c_end, num_cols);
-        float item_w = (ce > cs) ? (col_x[ce - 1] + col_widths[ce - 1] - col_x[cs]) : col_widths[cs];
+        float item_w = (ce > cs)
+            ? (rtl ? (col_x[cs] + col_widths[cs] - col_x[ce - 1])
+                   : (col_x[ce - 1] + col_widths[ce - 1] - col_x[cs]))
+            : col_widths[cs];
 
         // A share of **height** on a grid item is a share of the item's grid
         // **area**, and the area is not known until the rows are — so the
@@ -3343,7 +3393,11 @@ void LayoutBox::layout_grid(float containing_width) {
         auto& child = in_flow[i];
         const ComputedStyle& item_cs = *child->style;
 
-        float area_w = (ce > cs) ? (col_x[ce - 1] + col_widths[ce - 1] - col_x[cs]) : col_widths[cs];
+        float area_x = (ce > cs && rtl) ? col_x[ce - 1] : col_x[cs];
+        float area_w = (ce > cs)
+            ? (rtl ? (col_x[cs] + col_widths[cs] - col_x[ce - 1])
+                   : (col_x[ce - 1] + col_widths[ce - 1] - col_x[cs]))
+            : col_widths[cs];
         float area_h = (re > rs) ? (row_y[re - 1] + row_heights[re - 1] - row_y[rs]) : row_heights[rs];
 
         // Inline-axis alignment: `justify-self` overrides `justify-items`.
@@ -3371,11 +3425,11 @@ void LayoutBox::layout_grid(float containing_width) {
                 x_offset = (area_w - child->dimensions.margin_box().width) / 2.0f;
                 break;
             case AlignItems::FlexEnd:
-                x_offset = area_w - child->dimensions.margin_box().width;
+                x_offset = rtl ? 0.0f : (area_w - child->dimensions.margin_box().width);
                 break;
             case AlignItems::FlexStart:
             default:
-                x_offset = 0.0f;
+                x_offset = rtl ? (area_w - child->dimensions.margin_box().width) : 0.0f;
                 break;
         }
 
@@ -3438,7 +3492,7 @@ void LayoutBox::layout_grid(float containing_width) {
                 break;
         }
 
-        float new_x = dimensions.content.x + col_x[cs] + x_offset +
+        float new_x = dimensions.content.x + area_x + x_offset +
                       child->dimensions.margin.left + child->dimensions.border.left + child->dimensions.padding.left;
         float new_y = dimensions.content.y + row_y[rs] + y_offset +
                       child->dimensions.margin.top + child->dimensions.border.top + child->dimensions.padding.top;
@@ -4450,8 +4504,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         // A flex or grid box with no line of its own in flow is aligned by the
         // baseline of its own first line of text (CSS Flexbox §8.5, synthesized
         // from the box's own font when no item has a baseline), not its bottom
-        // edge: an empty one sits as the browser has it (Phase 1158).
-        if (box.style->display != Display::InlineBlock) {
+        // edge: an empty one sits as the browser has it (Phase 1158). An
+        // `inline-table` with no line keeps its bottom margin edge (CSS 2.1
+        // §10.8.1), like `inline-block`.
+        if (box.style->is_inline_flex() || box.style->is_inline_grid()) {
             return d.margin.top + d.border.top + d.padding.top + text_baseline(*box.style);
         }
         return d.margin_box().height;
@@ -5473,6 +5529,9 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                         d.content.width;
                 } else if (writing_mode == "vertical-lr") {
                     x = cb.x + margin_left + d.border.left + d.padding.left;
+                } else if (static_parent->style->direction == Direction::Rtl) {
+                    x = (static_parent->dimensions.content.x + static_parent->dimensions.content.width) -
+                        margin_right - d.border.right - d.padding.right - d.content.width;
                 } else {
                     x = static_parent->dimensions.content.x + margin_left +
                         d.border.left + d.padding.left;

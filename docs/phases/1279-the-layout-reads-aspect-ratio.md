@@ -113,6 +113,10 @@ the one entry every path crosses.
 - A table cell's children are laid with the default (definite) bit: a
   percentage chain through a content-sized cell was not part of the row and
   was not measured.
+- The height→width transfer reads the specified `height` before the
+  max/min clamps: `height: 200px; max-height: 100px; aspect-ratio: 2/1`
+  answers 400 wide here and 200 in Chromium 158, which clamps first
+  (Junco's `mm_maxh_xfer`, pre-existing-shaped; the pair was not mended).
 
 ## Files
 

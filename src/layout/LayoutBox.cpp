@@ -1247,6 +1247,17 @@ float transferred_content_height(float width_box, float h_padding_border,
                                                            : ratio_h);
 }
 
+// The specified `height` in content-box terms: with `box-sizing:
+// border-box` the specification already is the border box, and the ratio
+// below answers on it (Chromium 158: `box-sizing: border-box; height:
+// 100px; padding: 10px; border: 5px; aspect-ratio: 2/1` is 200 wide, not
+// 260 — row 155's `bs_bb_h`).
+float content_height_of(float specified, float v_padding_border, BoxSizing sizing) {
+    return (sizing == BoxSizing::BorderBox)
+               ? std::max(0.0f, specified - v_padding_border)
+               : specified;
+}
+
 // The width `aspect-ratio` transfers to a box whose height is settled, in
 // content-box terms (the mirror of the above).
 float transferred_content_width(float height_box, float h_padding_border,
@@ -1424,7 +1435,8 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic) {
         float rd = 1.0f;
         if (preferred_ratio(s, rn, rd)) {
             const float tw = transferred_content_width(
-                s.height, h_padding_border, v_padding_border, rn, rd, s.box_sizing);
+                content_height_of(s.height, v_padding_border, s.box_sizing), h_padding_border, v_padding_border,
+                rn, rd, s.box_sizing);
             if (s.is_inline_block()) {
                 dimensions.content.width = std::max(dimensions.content.width, tw);
             } else {
@@ -4272,7 +4284,8 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             float rd = 1.0f;
             if (preferred_ratio(s, rn, rd)) {
                 const float tw = transferred_content_width(
-                    s.height, h_padding_border, v_padding_border, rn, rd, s.box_sizing);
+                    content_height_of(s.height, v_padding_border, s.box_sizing), h_padding_border, v_padding_border,
+                    rn, rd, s.box_sizing);
                 if (s.is_inline_block()) {
                     // The fill above is a placeholder for an `inline-block`
                     // the line sizes (§10.3.9): measure it here the way the
@@ -5316,8 +5329,8 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 }();
                 if (!pflex) {
                     const float tw = transferred_content_width(
-                        s.height, h_padding_border, v_padding_border, rn, rd,
-                        s.box_sizing);
+                        content_height_of(s.height, v_padding_border, s.box_sizing), h_padding_border,
+                        v_padding_border, rn, rd, s.box_sizing);
                     dimensions.content.width =
                         std::max(dimensions.content.width, tw);
                 }

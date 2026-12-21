@@ -4841,7 +4841,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         split_calc_percentage(val, m_em_base, m_root_font_size, deferred_pixels, deferred_percent)) {
         deferred = true;
     }
-    if (!deferred && val.find('(') != std::string::npos) {
+    // `aspect-ratio`'s sides are numbers, not lengths: `resolve_calc_functions`
+    // would write `calc(8 * 2)` as `16.000000px`, which no number parse takes,
+    // and the ratio would never reach layout (Junco's `syn_calc`, row 155).
+    // The property's own branch evaluates the calculation instead.
+    if (!deferred && val.find('(') != std::string::npos && prop != "aspect-ratio") {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -5595,7 +5599,15 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 // an earlier declaration in the cascade set.
                 if (saw_auto) reset();
             } else {
-                const std::size_t slash = body.find('/');
+                // The first `/` outside any brackets: `calc(4/2)` is one
+                // number, not a ratio of two halves that do not parse.
+                std::size_t slash = std::string::npos;
+                int depth = 0;
+                for (std::size_t i = 0; i < body.size(); ++i) {
+                    if (body[i] == '(') ++depth;
+                    else if (body[i] == ')') --depth;
+                    else if (body[i] == '/' && depth == 0) { slash = i; break; }
+                }
                 double num = 0.0;
                 double den = 1.0;
                 const std::string num_text = body.substr(0, slash);

@@ -742,7 +742,7 @@ was when the last watch ended.
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
-| ~~**BigInt exists: a literal, the constructor, arithmetic and conversions**~~ **Done in Phase 1292** ([phase](docs/phases/1292-bigint-exists.md), [finding](docs/findings/1292-the-bigint-ceiling-is-two-to-the-thirty.md)) ([task](docs/tasks/1292-bigint-exists.md)) | | | |
+| **BigInt** ([task](docs/tasks/1292-bigint-exists.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |

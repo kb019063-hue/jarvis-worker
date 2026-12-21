@@ -905,7 +905,7 @@ The marker's lack of perturbation does not prove its absolute baseline.
 Within this fixture only, overriding the margin by itself reduces engine line
 height by 2px, overshooting Chromium's 20px by 1px; overriding alignment
 alone increases it by 4px. Combining the two yields 23px, not the browser's
-20px, and visibly changes the engine text command's vertical position.
+20px, and changes the engine text command's vertical position.
 The data therefore rejects a standalone UA-margin or alignment change as a
 complete geometry fix. It does not identify all contributors (select internal
 baseline, height, box model, strut and actual paint remain separate), does not

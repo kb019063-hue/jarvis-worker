@@ -43,19 +43,53 @@ run's twenty-one that this task's suite does not reach.
 
 ## Files
 
-`src/js/JsLexer.cpp`, `src/js/JsParser.cpp`, `src/js/JsOps.cpp`,
-`src/js/JsValue.cpp`, `src/js/Heap.cpp`, `src/js/BuiltinsBigInt.cpp`
-(new), `include/litebird/js/…` as the value shape needs,
-`tests/suites/1292-bigint-exists.cpp`, this file, and the row of
-`AGENTS.md`.
+`include/litebird/js/BigInt.hpp`, `src/js/BigInt.cpp`,
+`src/js/BuiltinsBigInt.cpp` (the three new ones), `src/js/JsLexer.cpp`,
+`src/js/JsLexer.hpp`, `src/js/JsParser.cpp`, `src/js/JsEval.cpp`,
+`src/js/JsValue.cpp`, `include/litebird/js/JsValue.hpp`,
+`src/js/JsOps.cpp`, `include/litebird/js/JsOps.hpp`,
+`include/litebird/js/JsBuiltins.hpp`, `include/litebird/js/Heap.hpp`,
+`src/js/BuiltinsObject.cpp`, `src/js/BuiltinsCollections.cpp`,
+`src/js/BuiltinsJson.cpp`, `src/js/BuiltinsNumber.cpp`, `Makefile`,
+`tests/suites/1292-bigint-exists.cpp`,
+`tests/js-conformance/bigint.dat`, this file, the row of `AGENTS.md`,
+and `ROADMAP.md` row 8.
 
 ## Described in
 
 Phase 1292 / finding 1292 of this pull request's number
-(`docs/phases/1292-….md`, `docs/findings/1292-….md`).
+(`docs/phases/1292-bigint-exists.md`,
+`docs/findings/1292-the-bigint-ceiling-is-two-to-the-thirty.md`).
+
+## Results
+
+- Suite `tests/suites/1292-bigint-exists.cpp`: green, five blocks
+  (literals/arithmetic, comparison/conversion, prototype/constructor,
+  syntax/keys/wrappers, ceiling/GC).
+- Corpus `tests/js-conformance/bigint.dat`: 45 cases, **45/45 under
+  Node** (`--reference "node -e"`) and **45/45 under Litebird**;
+  `make js-conformance` **1201/1203** — including the two BigInt cases
+  the corpus already held, which this phase fixes; the two remaining
+  failures are the pre-existing Proxy and `Symbol.iterator` cases.
+- Differential harness against Node v22.22.3: ~215 assertions of values,
+  error names and messages, own-key order — byte-identical.
+- test262 two-binary difference against the branch point b449249
+  (`built-ins language annexB`, test262 at 2e58f87d8350): **39463 →
+  39791, 328 gained, 0 lost** — 68 of them all of `built-ins/BigInt`.
+  The first reading lost ten `order-of-evaluation.js` tests to a
+  ToPrimitive-before-ToNumber reordering in `apply_binary`; the order is
+  the standard's now (ToNumeric the left operand completely before the
+  right is touched) and the ten are back.
+- `make test` all 1139 suites green; conformance 1973/1973, dom 678/678,
+  url 1188/1188, xml 1718/1718, wpt 9570/9824 (0 unlisted), diff-trees
+  and diff-xml clean; `make metrics` and `make check-numbers` pass.
+- ASan suite and `make fuzz`: recorded on the pull request.
 
 ## Note
 
-Sized M on the ROADMAP (row 8, "Language tier 1"). Oracle: test262's own
-BigInt directories through `tools/conformance/run_test262.py` as a
-two-binary difference, plus `make js-conformance` and the suite.
+Sized M on the ROADMAP (row 8, "Language tier 1"). Oracle: Node v22.22.3
+for semantics and messages, plus test262's `built-ins/BigInt` through
+`tools/conformance/run_test262.py` as a two-binary difference, `make
+js-conformance`, and the suite. The `new BigInt` refusal keeps the
+engine's wording (Phase 621's open item); its corpus case was dropped
+rather than bend a Node expectation.

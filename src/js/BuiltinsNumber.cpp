@@ -1,6 +1,7 @@
 // Number, Math and the numeric global functions.
 
 #include "litebird/js/JsBuiltins.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
 #include <algorithm>
 #include <array>
@@ -420,7 +421,15 @@ void install_number_builtins(JsIntrinsics& realm) {
 
     // ---- Number -----------------------------------------------------------
     JsValue number_ctor = js_make_native("Number", 1, [](Args args) {
-        JsValue number = JsValue::make_number(args.empty() ? 0.0 : js_to_number(args[0]));
+        JsValue number;
+        if (!args.empty() && args[0].is_bigint()) {
+            // Number(bigint) narrows the exact digits — nearest double,
+            // ties to even, ±Infinity past the range (§20.1.2.18) — where
+            // js_to_number would refuse the conversion outright.
+            number = JsValue::make_number(bigint_to_double(*args[0].big_int_value()));
+        } else {
+            number = JsValue::make_number(args.empty() ? 0.0 : js_to_number(args[0]));
+        }
         // `new Number(5)` is an object that wraps the number; `Number(5)` converts.
         return JsValue::current_is_construct() ? js_to_object(number) : number;
     });

@@ -33,6 +33,7 @@ void install_array_builtins(JsIntrinsics& realm);       // Array, Array.prototyp
 void install_iterator_builtins(JsIntrinsics& realm);    // Iterator, Iterator.from, %IteratorPrototype% helpers
 void install_string_builtins(JsIntrinsics& realm);      // String, String.prototype
 void install_number_builtins(JsIntrinsics& realm);      // Number, Math, parseInt and friends
+void install_bigint_builtins(JsIntrinsics& realm);      // BigInt, BigInt.prototype, asIntN/asUintN
 void install_collection_builtins(JsIntrinsics& realm);  // Map, Set, WeakMap, WeakSet
 
 /// What a `Map` or a `Set` holds, in insertion order, for a structured clone:

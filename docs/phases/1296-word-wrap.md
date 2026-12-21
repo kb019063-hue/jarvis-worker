@@ -46,9 +46,12 @@ used here; no priority list-order disagreement or standard exception is hidden.
 
 ## Verification
 
-Base: `2b9a8acdf182137ea7c04eea8f82d01a7221969d`; fixed measurements: implementation
-commit `ef036f3ba` (the same alias entry throughout). References: jsdom 31.0.0
-and Chromium 158.0.0.
+Base: `2b9a8acdf182137ea7c04eea8f82d01a7221969d`; initial fixed measurements:
+implementation commit `ef036f3ba` (the same alias entry throughout).
+After merging main `0434ed303` (Phase 1289's calc work) as `f4aab27ca`, the
+browser/jsdom probes, full plain checks and focused sanitizer suite were
+repeated and passed. The browser trial's baseline stays the saved `2b9a8ac`
+binary. References: jsdom 31.0.0 and Chromium 158.0.0.
 
 ```
 python3 tools/conformance/compare_with_jsdom.py \
@@ -76,9 +79,9 @@ Temporarily restoring only `src/js/DomStyleBindings.cpp` from the base makes
 that new suite fail on its first alias parse assertion (signal 6, make status
 2). Restoring the fixed file and rebuilding makes it pass again.
 
-`make -j2 test`: **all 1,151 engine suites pass**, plus **114 cross-origin
-checks, zero failures**. This includes the previous duplicate-order suite and
-existing priority/prefixed-alias regressions.
+`make -j2 test`: **all 1,152 engine suites pass** after the main merge (1,151
+before it), plus **114 cross-origin checks, zero failures**. This includes the
+previous duplicate-order suite and existing priority/prefixed-alias regressions.
 
 Existing differential lanes pass unchanged ledgers, each with zero
 disagreements, unanswered questions and refusals:

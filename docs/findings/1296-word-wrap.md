@@ -19,7 +19,8 @@ names are unchanged. The renderer is untouched.
 
 - The dedicated suite fails at its first alias parse assertion with the base
   implementation and passes with the alias entry restored.
-- `make -j2 test`: **1,151 suites plus 114 cross-origin checks**, all pass.
+- `make -j2 test`: **1,152 suites plus 114 cross-origin checks**, all pass
+  after merging main `0434ed303` (1,151 suites before that merge).
 - `tests/computed/1296-word-wrap-alias.{html,js}`: **77 snapshots**, jsdom
   31.0.0 and Chromium 158.0.0 agree on all; **73 mended, LOST 0**, zero remaining
   differences from either reference. The phase gives replay commands.

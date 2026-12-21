@@ -1,9 +1,28 @@
 # A cross-realm `RegExp` constructor is the `%RegExp%` the legacy getters check for
 
-**Six tests of B.2.5.2's legacy accessors now run, and all six fail: the
+~~**Six tests of B.2.5.2's legacy accessors now run, and all six fail: the
 getters of this realm accept a `RegExp` constructor of another realm as their
 receiver, where the standard asks for this realm's `%RegExp%` and nothing
-else.**
+else.**~~ **Done in Phase 1306**
+([phase](../phases/1306-the-legacy-regexp-statics-refuse-a-receiver-not-this-realms-regexp.md),
+[finding](../findings/1306-the-legacy-accessors-took-any-receiver.md)):
+the receiver rule — `SameValue(R, %RegExp%)`, R the this value — is asked by
+all twenty accessors, getter and setter alike, through one wrapper in
+`install_regexp_builtins` (`src/js/BuiltinsRegExp.cpp`; the accessors have
+moved and been renamed since this task was written, and the helper stands in
+one place among them). The receiver family was wider than this row's six: the
+`not-regexp-constructor` and `subclass-constructor` siblings were failing too
+by the time the row was taken, and the focused directory went 1/24 → 19/24,
+eighteen receiver tests gained, none lost. The brand is the constructor's
+payload address, retained as nothing. One deliberate deviation, measured:
+Chromium 158.0.0 and Node v22.22.3 answer the stored string for every
+receiver; the standard and test262 ask the throw, and the row took the
+standard's side — `tests/suites/1077-the-legacy-regexp-statics-and-compile.cpp`
+reads the throw on its `unbranded` and `no-argument` lines now, and the five
+prop-desc failures (test262's inert-setter demand, which Node refuses) stay
+out of scope. `tests/suites/1306-a-cross-realm-regexp-is-not-this-realm-s-regexp.cpp`
+holds the law in one realm and across an iframe realm. Nothing of this row is
+left.
 
 They were invisible until Phase 1254 gave the test262 runner its `$262`
 object: each of the six needs `$262.createRealm()`, and until then the runner
@@ -34,8 +53,9 @@ two: `this-not-regexp-constructor.js` and `this-subclass-constructor.js` pass
 in both the engine and Node v22.22.3, so the getters do refuse what is not a
 `RegExp` constructor at all; they accept one from the wrong realm.
 
-**Still open:** all of it — the receiver test is an identity test against this
-realm's `%RegExp%`, and the six places it is asked are one helper.
+**Nothing is still open.** The receiver test is an identity test against this
+realm's `%RegExp%`, asked in one place by the twenty accessors, and the six
+places it is asked were one helper before they were one wrapper.
 
 ## Files
 

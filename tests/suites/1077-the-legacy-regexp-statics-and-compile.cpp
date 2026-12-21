@@ -5,10 +5,14 @@
 //
 // Every answer below was measured on Node v22.22.3 first (the probe is the
 // suite's own script, run under `node` and under `litebird --run-js`, the two
-// outputs diffed): the engine answers these twenty-seven lines byte for byte as
-// Node does. Where V8 disagrees with itself — the getters are not branded in
-// Node, and test262's `esid: pending` files say they should be — the engine
-// follows Node, and the finding says why.
+// outputs diffed). Where V8 disagrees with itself, the engine followed Node
+// once — the getters were not branded — and the row of Phase 1306 reversed
+// that one decision: the receiver of every legacy accessor must be this
+// realm's `%RegExp%` (B.2.5.2's SameValue step, which test262 asks for and
+// Node refuses), so the `unbranded` line below reads the throw now, and the
+// other lines still answer as Node answers them. Chromium 158 answers the
+// stored string for any receiver, as Node does; the throw is the standard's
+// law, taken on purpose (finding 1306).
 TEST(the_legacy_regexp_statics_and_compile) {
     using namespace litebird;
 
@@ -56,7 +60,14 @@ TEST(the_legacy_regexp_statics_and_compile) {
             RegExp.input = 5;         line('to-string', RegExp.input);
             RegExp.input = undefined; line('undefined', RegExp.input);
             line('inert', R(function () { RegExp.lastMatch = Symbol('s'); return RegExp.lastMatch; }));
+            // The receiver of every legacy accessor is this realm's RegExp
+            // constructor (Phase 1306): a plain object throws before the
+            // reader is reached. Node answers the stored string here, and
+            // the row took the standard's side.
             line('unbranded', R(function () { return d1.get.call({}); }));
+            // The setter is branded too (Phase 1306): a plain call's this —
+            // the global object, not the constructor — throws before the
+            // value is stored. Node stored it and answered "undefined".
             line('no-argument', R(function () { din.set(); return RegExp.input; }));
             var re = /a/g;
             re.lastIndex = 2;
@@ -100,8 +111,8 @@ TEST(the_legacy_regexp_statics_and_compile) {
         "to-string=5\n"
         "undefined=undefined\n"
         "inert=a\n"
-        "unbranded=a\n"
-        "no-argument=undefined\n"
+        "unbranded=THROW:TypeError\n"
+        "no-argument=THROW:TypeError\n"
         "compile-returns-receiver=true\n"
         "compile-state=b,false,0,true\n"
         "compile-from=b,true,false\n"

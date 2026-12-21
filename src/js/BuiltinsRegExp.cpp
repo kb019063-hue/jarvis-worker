@@ -3317,14 +3317,20 @@ void install_regexp_builtins(JsIntrinsics& realm) {
     // difference; the attributes are the same for all twenty, `{ enumerable:
     // false, configurable: true }`, and the getters take no arguments.
     //
-    // The **getters are not branded** and the **setters are inert**: Node
-    // v22.22.3 answers `getInput.call({})` and `getInput.call(otherRealm)` with
-    // the stored string, and its setters coerce nothing at all (a Symbol, which
-    // ToString refuses, is accepted). test262's own `this-not-regexp-constructor`
-    // and `this-subclass-constructor` cases disagree with Node on both counts
-    // and so fail here for the same reason they fail there — see the finding.
-    // Only `input`/`$_` have a reaching setter; the other eighteen take the
-    // value and drop it, which is what "inert" means below.
+    // The **getters and setters are branded**: B.2.5.2's
+    // `GetLegacyRegExpStaticProperty` step 2 and its set twin ask
+    // `SameValue(C, this value)` and throw a `TypeError` when it is false, C
+    // being the constructor the accessor sits on — this realm's `%RegExp%`.
+    // A subclass of it, a RegExp instance, `RegExp.prototype`, a plain
+    // object, a primitive, and a `RegExp` built in another realm all throw,
+    // which is what test262's `this-*` cases ask for and Node v22.22.3 does
+    // not answer (its getters are unbranded; Phase 1077 followed Node there
+    // and the row of Phase 1306 reversed the receiver half of that decision,
+    // where the six cross-realm tests of the suite named it). The
+    // **setters are inert** still: only `input`/`$_` have a reaching setter
+    // and the other eighteen take the value and drop it, which is what
+    // "inert" means below — test262's prop-desc cases want them absent
+    // instead, and that disagreement stays Node's side, as 1077 decided.
     {
         auto statics = JsIntrinsics::get().legacy;
         // §22.2.7.2's readers. Each answers against the `[[RegExpInput]]` and
@@ -3388,13 +3394,43 @@ void install_regexp_builtins(JsIntrinsics& realm) {
         };
         auto no_set = [](Args) { return JsValue::make_undefined(); };
 
-        auto accessor = [&regexp_ctor](const char* name, JsValue::NativeFn getter, JsValue::NativeFn setter) {
+        // The receiver rule, one wrapper for every accessor, getter and
+        // setter alike: the receiver must be this realm's `RegExp`
+        // constructor, and anything else throws before the reader or writer
+        // is reached. `current_this()` is what the call handed over — the
+        // sloppy default object, a primitive this, or whatever `call` or
+        // `Reflect.get` carried.
+        auto checked = [&regexp_ctor](const char* what, int length, JsValue::NativeFn inner) -> JsValue {
+            const std::string label = what;
+            // The constructor is identified by its payload, and by nothing
+            // the collector has to be told about: a `JsValue` kept inside a
+            // std::function's captures is invisible to the collector, reads
+            // as a reference nothing in the heap accounts for, and roots
+            // what it points at for ever — a realm that died kept its whole
+            // RegExp web alive under it (this is why `Function.prototype.bind`
+            // keeps its target in Extra::captured instead). A payload address
+            // is one native's identity and no handle, so copies of the
+            // constructor answer it and everything else in every realm
+            // refuses it, with nothing retained.
+            const void* ctor_payload = regexp_ctor.payload_identity();
+            JsValue fn = js_make_native(what, length, [inner, label, ctor_payload](Args args) -> JsValue {
+                if (JsValue::current_this().payload_identity() != ctor_payload) {
+                    js_throw_type_error(label +
+                                        ": the receiver must be this realm's RegExp constructor");
+                }
+                return inner(args);
+            });
+            if (JsObject* cell = fn.function_cell()) cell->not_constructor = true;
+            return fn;
+        };
+
+        auto accessor = [&regexp_ctor, &checked](const char* name, JsValue::NativeFn getter, JsValue::NativeFn setter) {
             const std::string get_name = accessor_name("get", name);
             const std::string set_name = accessor_name("set", name);
             regexp_ctor.define_accessor(
                 name,
-                make_non_constructor_native(get_name.c_str(), 0, std::move(getter)),
-                make_non_constructor_native(set_name.c_str(), 1, std::move(setter)),
+                checked(get_name.c_str(), 0, std::move(getter)),
+                checked(set_name.c_str(), 1, std::move(setter)),
                 PropertyMap::Configurable | PropertyMap::Accessor);
         };
 
@@ -3413,6 +3449,8 @@ void install_regexp_builtins(JsIntrinsics& realm) {
         accessor("$'", right_context, no_set);
         for (int i = 1; i <= 9; ++i) {
             const std::string name = "$" + std::to_string(i);
+            const std::string get_label = "get " + name;
+            const std::string set_label = "set " + name;
             accessor(name.c_str(), span(i, 0), no_set);
         }
     }

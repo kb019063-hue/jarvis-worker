@@ -49,6 +49,7 @@ behaviour is asserted in `tests/test_suite.cpp` instead. Known so far:
 | `<p>`, `<div>` and other content inside `<select>` | Kept, since the "in select" parsing mode was removed (html5lib's tests agree) | Dropped |
 | A promise callback queued before a mutation is observed | Runs before the observer's callback (one microtask queue, in order) | Runs after it |
 | `getComputedStyle(document.body).marginTop` | `8px` | `0px` |
+| An `auto` horizontal margin read back | The used length (`0px` for a full-width `div`, the split for a centred one) | `auto` |
 | `line-height: 200%`, computed | A length, here and where it is inherited | `200%` |
 | `word-spacing` | A length | `normal` |
 | Computed shorthands: `border`, `outline`, `text-decoration`, `list-style`, `flex-flow`, `border-spacing`, `box-shadow` | Whole: `0px none rgb(0, 0, 0)`, `none solid rgb(0, 0, 0)`, `outside none disc`, `row nowrap`, `0px 0px`, `none` | Parts left out, or `currentcolor none` |
@@ -65,7 +66,9 @@ departure from jsdom. It is asserted in
 
 The first five rows are asserted in `dom_follows_the_standard_where_jsdom_does_not`,
 the computed style in `computed_style_answers_for_every_property`, the last
-two in `ranges_follow_the_tree`.
+two in `ranges_follow_the_tree`, and the auto margin's used length in
+`a_picture_with_auto_margins_is_centred_wherever_it_is_laid_out` (Phase 1291,
+where `style.dat`'s `margin-left: auto` question was taken out of its case).
 
 XML documents and the serializer (`xml_dom_follows_the_standard_where_jsdom_does_not`):
 

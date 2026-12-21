@@ -156,6 +156,18 @@ public:
         rare().used_insets = {left, top, right, bottom};
         rare().has_used_insets = true;
     }
+    // The margins the layout resolved: `auto` margins solved to the lengths it
+    // split the free space into (row 825, Phase 1291), for CSSOM's resolved
+    // value.
+    bool used_margins(std::array<float, 4>& out) const {
+        if (!m_rare || !m_rare->has_used_margins) return false;
+        out = m_rare->used_margins;
+        return true;
+    }
+    void set_used_margins(float left, float top, float right, float bottom) {
+        rare().used_margins = {left, top, right, bottom};
+        rare().has_used_margins = true;
+    }
     /// The text of this element's `::before` (`which` 0) or `::after`
     /// (`which` 1) box as the layout evaluated it. `false` when the layout
     /// made no box with text in it, or has not run since the element changed.
@@ -193,6 +205,7 @@ public:
             m_rare->layout_border = EdgeSizes();
             m_rare->layout_padding = EdgeSizes();
             m_rare->has_used_insets = false;
+            m_rare->has_used_margins = false;
         }
         clear_generated_text();
     }
@@ -587,6 +600,8 @@ public:
         /// four are kept rather than only the two that were written.
         std::array<float, 4> used_insets{};
         bool has_used_insets{false};
+        std::array<float, 4> used_margins{};
+        bool has_used_margins{false};
         /// The text the layout put in this element's `::before` (0) and
         /// `::after` (1) boxes, as it evaluated the `content` list: counters
         /// against the counter state of the place the box stands in, the quote

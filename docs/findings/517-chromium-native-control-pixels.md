@@ -868,3 +868,70 @@ PYTHONPATH=build/python-deps python3 "$H/select_baseline_paint_check.py" build/l
 
 The paint-check negative controls include an alpha-only pixel change, empty
 ink, fractional/out-of-bounds crops and missing/duplicate paragraph boxes.
+
+## Select line-height: orthogonal author overrides
+
+On baseline `0434ed30339456dbc8a303346063aa2f182a1345`, a separate static
+control uses the #1266 blank-option label/select pair (and the same zero-sized
+marker/no-marker pairs). Four variants independently leave the author style
+alone, specify `margin-top:0`, specify `vertical-align:baseline`, or specify
+both. A fifth pair contains the label alone. The unchanged UA sheet on this
+baseline declares `margin-top:2px` and `vertical-align:middle` for `select`;
+Chromium 131 reported `0px` and `baseline` as its computed defaults in the
+previous control. These are **diagnostic author overrides**, not proposed
+production settings or a margin sweep. The page is not the frozen H3 modal;
+it has no dialog centering, focus ring, upstream interaction, or modal layout.
+
+Two runs per engine yielded identical observations at 800×600. All markers
+were zero-sized and left the paragraph, label and select DOM rectangles
+unchanged within their pair. Exact paragraph heights and DOM marker bottoms,
+relative to the paragraph top, were:
+
+| Author override | Chromium height | Engine height | Chromium marker bottom | Engine marker bottom |
+|---|---:|---:|---:|---:|
+| none | 20 | 21 | 15 | 15 |
+| `margin-top:0` | 20 | 19 | 15 | 15 |
+| `vertical-align:baseline` | 20 | 25 | 15 | 21 |
+| both | 20 | 23 | 15 | 19 |
+| text only | 19 | 19 | 15 | 15 |
+
+The engine's display list independently gives the label `Favorite` command's
+**text-box top** at 0/0/6/4/0px below its paragraph top for those five rows,
+and both members of every pair agree. The DOM label rectangle instead reports
+1/0/9/6/0px; as in #1266, it must not be treated as a paint position. DrawText's
+top is not itself a font baseline; no Chromium paint command is compared.
+The marker's lack of perturbation does not prove its absolute baseline.
+
+Within this fixture only, overriding the margin by itself reduces engine line
+height by 2px, overshooting Chromium's 20px by 1px; overriding alignment
+alone increases it by 4px. Combining the two yields 23px, not the browser's
+20px, and visibly changes the engine text command's vertical position.
+The data therefore rejects a standalone UA-margin or alignment change as a
+complete geometry fix. It does not identify all contributors (select internal
+baseline, height, box model, strut and actual paint remain separate), does not
+prove causality for H3 or select behavior generally, and does not justify
+changing renderer constants. No production files or frozen reference images
+were changed; exact full-RGBA H3 equality remains unmet.
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+# Install the pinned browser and libraries using the earlier recipe.
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/select_line_reference.cjs" > build/select-line-reference.txt
+make -j2 all
+build/litebird --run-script "$H/select_line_observe.js" "$H/select_line_probe.html" \
+  > build/select-line-engine.txt
+python3 "$H/test_select_line_compare.py"
+python3 "$H/test_select_line_paint.py"
+python3 "$H/select_line_paint.py" build/litebird
+# Expected exit 1: exact geometry differences; 2 means malformed input or a perturbing marker.
+python3 "$H/select_line_compare.py" build/select-line-reference.txt build/select-line-engine.txt
+```
+
+The comparator requires every reading exactly once, finite numeric values and
+unchanged paired rectangles; its tests include one-coordinate differences,
+nonzero markers, altered pairs, duplicates, missing keys, NaN and booleans.
+The text-command reader requires exactly ten correctly coloured, positioned
+labels and all paragraph boxes; its tests reject missing/duplicate boxes and
+wrong text, colour or x position. These are layer-specific diagnostics, **not**
+a replacement for the strict RGBA integration gate.

@@ -198,3 +198,33 @@ for (var replacement in replacements) {
  previous.setProperty('margin', replacements[replacement], 'important');
  OUT('replace:' + replacement + ' => ' + snapshot(previous, 'margin'));
 }
+// A different expansion path feeds computed reads. Reject a CSS-wide keyword
+// as one side there too, not only in the inline collection's expansion.
+var computedInputs = {
+ mixedInitial: '10px/*c*/initial', mixedInherit: 'inherit/**/20px',
+ mixedUnset: '10px/**/unset', mixedRevert: '10px/**/revert-layer',
+ plainInvalid: '10px initial', valid: '10px/**/20px',
+ keyword: '/*c*/initial', priority: '10px/*a*/!important',
+ commentBang: '10px/*!important*/20px',
+ escapedDimension: '\\31 0px/*c*/20px', escapedNumber: '\\31/*c*/2px'
+};
+for (var computedLabel in computedInputs) {
+ for (var computedIndex = 0; computedIndex < 5; computedIndex++) {
+  var computedDoor = ['cssText', 'attribute', 'rule', 'setProperty', 'idl'][computedIndex];
+  var computedElement = document.createElement('div'), computedHost = null;
+  computedElement.className = 'margin-computed'; document.body.appendChild(computedElement);
+  var computedValue = computedInputs[computedLabel];
+  if (computedDoor === 'cssText') computedElement.style.cssText = 'margin:' + computedValue;
+  else if (computedDoor === 'attribute') computedElement.setAttribute('style', 'margin:' + computedValue);
+  else if (computedDoor === 'rule') {
+   computedHost = document.createElement('style');
+   computedHost.textContent = '.margin-computed {margin:' + computedValue + '}';
+   document.head.appendChild(computedHost);
+  } else if (computedDoor === 'setProperty') computedElement.style.setProperty('margin', computedValue);
+  else computedElement.style.margin = computedValue;
+  var computedStyle = getComputedStyle(computedElement);
+  OUT('computed:' + computedLabel + ':' + computedDoor + ' => ' +
+    [computedStyle.marginTop, computedStyle.marginRight, computedStyle.marginBottom, computedStyle.marginLeft].join(' / '));
+  if (computedHost) computedHost.remove(); computedElement.remove();
+ }
+}

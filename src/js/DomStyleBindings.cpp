@@ -7204,6 +7204,7 @@ private:
                 for (std::size_t i = 0; i < parts.size(); ++i) {
                     std::string normalized;
                     if (!normalize_value(shorthand.longhands[0], parts[i], normalized, false, true)) return false;
+                    if (shorthand.name == "margin" && parts.size() > 1 && is_global_keyword(normalized)) return false;
                     sides.push_back(normalized);
                 }
                 const std::string& top = sides[0];

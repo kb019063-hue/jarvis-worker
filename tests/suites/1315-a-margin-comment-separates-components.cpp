@@ -187,4 +187,36 @@ function snapshot(s, property) {
     // own token-stream path (the dedicated fixture also asks their comments).
     assert(run("var s = document.createElement('div').style; s.content = '\"a/**/b\"';"
         "return s.content;") == "\"a/**/b\"");
+    // The computed cascade uses a separate FourSides expansion. In
+    // particular, 10px/*c*/initial must not acquire a 10px computed margin
+    // after the inline collection has correctly rejected the declaration.
+    struct ComputedCase { std::string source, parsed, written; };
+    const ComputedCase computed[] = {
+        {"\"10px/*c*/initial\"", "0px / 0px / 0px / 0px", "0px / 0px / 0px / 0px"},
+        {"\"inherit/**/20px\"", "0px / 0px / 0px / 0px", "0px / 0px / 0px / 0px"},
+        {"\"10px/**/unset\"", "0px / 0px / 0px / 0px", "0px / 0px / 0px / 0px"},
+        {"\"10px/**/revert-layer\"", "0px / 0px / 0px / 0px", "0px / 0px / 0px / 0px"},
+        {"\"10px initial\"", "0px / 0px / 0px / 0px", "0px / 0px / 0px / 0px"},
+        {"\"10px/**/20px\"", "10px / 20px / 10px / 20px", "10px / 20px / 10px / 20px"},
+        {"\"/*c*/initial\"", "0px / 0px / 0px / 0px", "0px / 0px / 0px / 0px"},
+        {"\"10px/*a*/!important\"", "10px / 10px / 10px / 10px", "0px / 0px / 0px / 0px"},
+        {"\"10px/*!important*/20px\"", "10px / 20px / 10px / 20px", "10px / 20px / 10px / 20px"},
+        {"\"\\\\31 0px/*c*/20px\"", "0px / 0px / 0px / 0px", "0px / 0px / 0px / 0px"},
+        {"\"\\\\31/*c*/2px\"", "0px / 0px / 0px / 0px", "0px / 0px / 0px / 0px"},
+    };
+    for (const auto& row : computed) {
+        for (const std::string door : {"cssText", "attribute", "rule", "setProperty", "idl"}) {
+            const std::string expected = door == "setProperty" || door == "idl" ? row.written : row.parsed;
+            assert(run("var value = " + row.source + ", door = '" + door + "';"
+                "var e = document.createElement('div'), host; e.className = 'margin-computed';"
+                "document.body.appendChild(e);"
+                "if (door === 'cssText') e.style.cssText = 'margin:' + value;"
+                "else if (door === 'attribute') e.setAttribute('style', 'margin:' + value);"
+                "else if (door === 'rule') { host = document.createElement('style');"
+                "host.textContent = '.margin-computed {margin:' + value + '}'; document.head.appendChild(host); }"
+                "else if (door === 'setProperty') e.style.setProperty('margin', value); else e.style.margin = value;"
+                "var s = getComputedStyle(e); var result = [s.marginTop, s.marginRight, s.marginBottom, s.marginLeft].join(' / ');"
+                "if (host) host.remove(); e.remove(); return result;") == expected);
+        }
+    }
 }

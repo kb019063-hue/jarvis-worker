@@ -52,8 +52,11 @@ run's twenty-one that this task's suite does not reach.
 `src/js/BuiltinsObject.cpp`, `src/js/BuiltinsCollections.cpp`,
 `src/js/BuiltinsJson.cpp`, `src/js/BuiltinsNumber.cpp`, `Makefile`,
 `tests/suites/1292-bigint-exists.cpp`,
-`tests/js-conformance/bigint.dat`, this file, the row of `AGENTS.md`,
-and `ROADMAP.md` row 8.
+`tests/js-conformance/bigint.dat`, this file, and `ROADMAP.md` row 8.
+(No row of `AGENTS.md`: at landing the file had ten bytes of its
+80,000-byte budget left and main's own commit of the day had said
+"AGENTS.md has no room for their rows" — the task's text is here, and
+the pull request's body names the file.)
 
 ## Described in
 

@@ -2550,7 +2550,12 @@ void reset_module_graph(Realm& realm, JsInterpreter* interpreter) {
             ctx.mode = RequestMode::Cors;
 
             std::string resolved_url;
-            if (!resolve_module_specifier_url(specifier, referrer_base, resolved_url)) {
+            // The document's import map resolves the specifier first
+            // (tools/importmap); `referrer_base` is the importing
+            // module's URL, which is what a scope matches against.
+            const ImportMap* dyn_map = &r->document->import_map();
+            if (!resolve_module_specifier_url(specifier, referrer_base, resolved_url,
+                                              dyn_map)) {
                 return Promise::make_rejected(js_make_error(
                     JsErrorKind::TypeError,
                     "Failed to resolve module specifier '" + specifier +
@@ -2775,10 +2780,32 @@ ScriptElementKind classify_script_element(const Element& script) {
     const std::string* type = script.attribute("type");
     // HTML §4.12.1.1 step 11: `type` is compared to `"module"` ASCII
     // case-insensitively without stripping surrounding whitespace.
+    if (type && !type->empty() && ascii_lower(*type) == "importmap") {
+        // An import map is not a script that runs: it is parsed into the
+        // document's specifier table (same ASCII-lowercase comparison as
+        // the `module` branch, without stripping surrounding whitespace).
+        return ScriptElementKind::ImportMap;
+    }
     if (type && !type->empty() && ascii_lower(*type) == "module") {
         return ScriptElementKind::Module;
     }
     return ScriptElementKind::Unsupported;
+}
+
+void register_import_map(Realm& realm, Document& document, std::string_view text) {
+    if (document.has_import_map()) return;
+    // The map's addresses resolve against the document's base URL: the
+    // `<base>`-aware one, or the address the document came from — with
+    // srcdoc/blank falling to the inherited origin, as requests do.
+    std::string base_url = document.url();
+    if ((base_url == "about:srcdoc" || base_url == "about:blank") &&
+        !document.inherited_origin_url().empty() && !document.has_opaque_origin()) {
+        base_url = document.inherited_origin_url();
+    }
+    Url base;
+    if (document_base_url(realm, document, base)) base_url = base.href();
+    ImportMap map;
+    if (parse_import_map(text, base_url, map)) document.set_import_map(std::move(map));
 }
 
 ResourceRequestContext make_module_request_context(Realm& realm, const Document& document, const Element& script) {
@@ -2935,6 +2962,20 @@ void run_inserted_script(Realm& realm, Element& script) {
     if (!slot(object, "runnable")) return;          // from markup, or it has run already
     const ScriptElementKind kind = classify_script_element(script);
     if (kind == ScriptElementKind::Unsupported) return;
+
+    if (kind == ScriptElementKind::ImportMap) {
+        // The map is inline text — a `src` map is not fetched — and, like
+        // an inline module, may still be given text and register then.
+        std::string source;
+        for (const auto& child : script.children()) {
+            if (child->is_text()) source += character_data(*child);
+        }
+        if (source.empty()) return;
+        clear_slot(object, "runnable");
+        if (document_of(realm, script) != realm.document) return;
+        register_import_map(realm, *realm.document, source);
+        return;
+    }
 
     if (kind == ScriptElementKind::Module) {
         // HTML §4.12.1.1: `nomodule` is ignored on module scripts; dynamically

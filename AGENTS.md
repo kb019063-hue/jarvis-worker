@@ -683,7 +683,7 @@ was when the last watch ended.
 | | | | |
 | **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
 | | | | |
-| **`word-wrap` and `overflow-wrap` occupy separate declaration slots** ([task](docs/tasks/1278-word-wrap-and-overflow-wrap-have-separate-slots.md)) | | | |
+| ~~**`word-wrap` alias**~~ **Done in Phase 1296** ([phase](docs/phases/1296-word-wrap.md), [finding](docs/findings/1296-word-wrap.md)) ([task](docs/tasks/1278-word-wrap-and-overflow-wrap-have-separate-slots.md)) | | | |
 | | | | |
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |

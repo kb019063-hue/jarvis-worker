@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Local TLS identity, chain and date oracle; ephemeral certificates, no public network or CA changes.
+"""Local TLS identity, path, purpose, name-constraint and revocation oracle.
+Ephemeral certificates; no public network or CA changes.
 
 Every fixture is a loopback TLS server with a certificate made in a temporary
 directory, and every decision is made twice: by Python's verifying `ssl`

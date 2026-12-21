@@ -14,22 +14,19 @@ where the browser reads the split (`80px` for a `div` of 40px in a block of
 200px).
 
 `layout_flex` now splits positive free space between the line's auto main
-margins on both axes and ignores `justify-content` when it does (§9.5); the
-absolute solve writes its margins into the box; and each resolve — the block
-child's solve in its parent's placement, the block equation (§10.3.3), the
-flex distribution, and `resolve_out_of_flow_positions` — stores what it
-solved through `Element::set_used_margins`, from which
-`used_auto_margin_of_box` reads the used length for any box. Row 92's
-controls hold: an inline-level box's and a float's auto margin still read
-`0px`, and the block picture is still centred. The suite
-(`tests/suites/1291-a-picture-with-auto-margins-is-centred-wherever-it-is-laid-out.cpp`)
-holds the four flex cases (including the row's 120), the column split, the
-two absolute cases, the two block-`div` cases and the three controls; the
-trial over fourteen readings reads `mended 11, LOST 0` against Chromium 158.
+margins on both axes and, per Box Alignment 3 §3.1, the cross axis's —
+`align-self`, stretch included, is ignored beside them. The absolute solve
+writes its margins into the box, and every resolve stores what it solved
+through `Element::set_used_margins`; `used_auto_margin_of_box` answers from
+it for any box and any side, keeping row 92's controls (a picture or an
+atomic inline reports `0px`) and the keyword for a plain inline `span`, which
+is what Chromium 158 reads there (Virel's trial of the first head caught
+this). A flex item is centred, a block `div` reads `80px`, and the twenty
+shapes read as Chromium 158 does: the trial reads `mended 16, LOST 0`
+(`tests/suites/1291-a-picture-with-auto-margins-is-centred-wherever-it-is-laid-out.cpp`).
 
-Open from this row still, and not asserted: a column-flex item's vertical
-margins read back as the keyword (only the horizontal resolved value is
-wired), and a picture whose cross size the line stretches takes its other
-size from the ratio before any margin is split — Chromium widens it to the
-line (its height follows the ratio) where the engine keeps the picture's
-own, a sizing question of its own.
+Open still from the sizing side: a picture whose cross size the line
+stretches with no auto margin beside it takes its other size from the ratio
+before any margin is split — Chromium widens it to the line (its height
+follows the ratio) where the engine keeps the picture's own, a sizing
+question of its own.

@@ -4,12 +4,14 @@
 and `naturalHeight`, and the picture's centring already hold against Chromium 158 (the table below is out of
 date on those). Phase 1227 makes an inline picture's computed `width` and `height` its used size, and an
 image's `auto` horizontal margin read back as the length (80px in a block, 0px inline or floated). **Status,
-Phase 1291 (finding 1291):** what that left is done — a flex item's `auto` margins split the line's free
-space (the item is centred where it sat at `x=0`; the row's 80px picture reads 120 as the browser has it), an
-absolutely positioned picture's §10.3.7 margins are solved and stored, and a used `auto` margin reads back as
-its length for any box: a block `div` has `80px` where it read `auto`. Still open, and not asserted: the
-vertical read-back, and a picture whose cross size the line stretches takes its other size from the ratio
-before any margin is split. The 1,060-picture page below was not regenerated. Phases:
+Phase 1291 (finding 1291):** what that left is done — a flex item's `auto` margins split the line's
+free space and its cross axis's (the item is centred where it sat at `x=0`; the row's 80px picture reads 120
+as the browser has it), an absolutely positioned picture's §10.3.7 margins are solved and stored, and a used
+`auto` margin reads back as its length for any box and any side: a block `div` has `80px` where it read
+`auto` (its vertical one `0px`), and a plain inline `span`'s keeps the keyword as Chromium reads it. Still
+open, and not asserted: a picture whose cross size the line stretches with no auto margin beside it takes
+its other size from the ratio before any margin is split. The 1,060-picture page below was not regenerated.
+Phases:
 docs/phases/1227-an-image-given-one-dimension-takes-the-other-from-its-picture.md,
 docs/phases/1291-the-auto-margins-of-a-flex-item-and-an-absolute-box-are-never-split.md.
 

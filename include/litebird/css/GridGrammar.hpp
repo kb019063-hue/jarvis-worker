@@ -1363,12 +1363,16 @@ struct GridStaticCalc {
 };
 
 // The calc-family function name at the head of a token, if it is a single
-// such token ("calc(", "min(", "max(", "clamp("). Empty otherwise.
+// such token ("calc(", "min(", "max(", "clamp(", "abs(", "sign("). Empty
+// otherwise. Every math function stands wherever a number or a length may
+// (CSS Values 4 §10.1), and Chromium 158 takes `width: abs(-4em)` as it takes
+// `width: calc(4em)` (Phase 1289).
 inline std::string grid_calc_family(const std::string& w) {
     const std::size_t paren = w.find('(');
     if (paren == std::string::npos || w.size() < paren + 2 || w.back() != ')') return {};
     const std::string name = grid_lower(w.substr(0, paren));
-    if (name == "calc" || name == "min" || name == "max" || name == "clamp") return name;
+    if (name == "calc" || name == "min" || name == "max" || name == "clamp" || name == "abs" ||
+        name == "sign") return name;
     return {};
 }
 

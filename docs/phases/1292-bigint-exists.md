@@ -139,8 +139,10 @@ taking the machine's memory.
   `make conformance` 1973/1973; `make dom-conformance` 678/678; `make
   url-conformance` 1188/1188; `make xml-conformance` 1718/1718; `make
   wpt` 9570/9824 (0 unlisted); `make diff-trees` 0 differ (three seeds);
-  `make diff-xml` 3000/3000; `make fuzz` and the sanitizer suite run on
-  the pull request's head.
+  `make diff-xml` 3000/3000; `make fuzz` all seven parts clean against
+  the sanitizer build; `make -j2 asan-suite
+  SUITE=tests/suites/1292-bigint-exists.cpp` — `bigint_exists` passes
+  alone under AddressSanitizer and UBSan.
 
 ## Still open
 

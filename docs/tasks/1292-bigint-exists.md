@@ -83,7 +83,9 @@ Phase 1292 / finding 1292 of this pull request's number
 - `make test` all 1139 suites green; conformance 1973/1973, dom 678/678,
   url 1188/1188, xml 1718/1718, wpt 9570/9824 (0 unlisted), diff-trees
   and diff-xml clean; `make metrics` and `make check-numbers` pass.
-- ASan suite and `make fuzz`: recorded on the pull request.
+- ASan: `make -j2 asan-suite SUITE=tests/suites/1292-bigint-exists.cpp`
+  — `bigint_exists` passes alone under AddressSanitizer and UBSan.
+  `make fuzz` (all seven parts, against the sanitizer build): clean.
 
 ## Note
 

@@ -12,6 +12,14 @@ domparsing/XMLSerializer-serializeToString.html	Check if "ns1" is generated even
 domparsing/innerhtml-05.xhtml	innerHTML in XHTML	test-checks-parent-global
 domparsing/xml-serialization.xhtml	DocumentType: 'QUOTATION MARK' (U+0022)	serializer-not-well-formed
 domparsing/xml-serialization.xhtml	DocumentType: 'APOSTROPHE' (U+0027) and 'QUOTATION MARK' (U+0022)	serializer-not-well-formed
+# The encoding suite's script tests (the .any.js pages, which the runner makes a page of)
+encoding/encodeInto-tail-unmodified.any.js	(harness)	too-slow-for-the-runner
+encoding/textdecoder-arguments.any.js	TextDecoder decode() with array buffer detached during arg conversion	argument-conversion-order
+encoding/textdecoder-eof.any.js	TextDecoder end-of-queue handling using stream: true	streaming-reprocess
+encoding/textdecoder-mistakes.any.js	EUC-JP JIS0212 state after a fatal streaming error	euc-jp-restore
+encoding/textdecoder-mistakes.any.js	stream: utf-8	streaming-reprocess
+encoding/textdecoder-mistakes.any.js	stream: gbk	gbk-streaming
+encoding/textdecoder-mistakes.any.js	fatal stream: iso-2022-jp	iso-2022-jp-state-after-fatal
 # CSS Grid and Flexbox parsing (the css-grid and css-flexbox parsing suites)
 css/css-grid/parsing/grid-template-columns-computed-implicit-track.html	Property grid-template-columns value '100% [a] repeat(1, [b] 200% [c]) [d] 300%' computes to '10px 1px [a b] 2px [c d] 3px'	grid-resolved-tracks
 css/css-grid/parsing/grid-template-columns-computed-implicit-track.html	Property grid-template-columns value '100% [a] repeat(auto-fill, [b] 200% [c]) [d] 300%' computes to '10px 1px [a b] 2px [c d] 3px'	grid-resolved-tracks

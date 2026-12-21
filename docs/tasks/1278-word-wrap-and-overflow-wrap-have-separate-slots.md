@@ -16,10 +16,20 @@ Engine: `overflow-wrap,color,word-wrap,height / overflow-wrap: normal; color: re
 The same difference occurs through `setAttribute('style', text)` and a style rule's declaration block.
 Phase 1278 changes completed parse ordering, not property-name aliasing, so this remains open.
 
-**Still open:** canonicalize the legacy alias to the same declaration slot as `overflow-wrap`,
-covering parse and script-property doors without collapsing unrelated prefixed properties. Measure
-`wordWrap`/`overflowWrap`, `getPropertyValue`, `setProperty`, `removeProperty`, index order and
-priority, and computed-style behavior, before changing alias tables.
+**Resolved in Phase 1296** ([phase](../phases/1296-word-wrap.md),
+[finding](../findings/1296-word-wrap.md)): `word-wrap` now maps to `overflow-wrap` in the existing
+CSSOM property-name canonicalizer. Both names use one stored declaration, the same value grammar,
+priority and script-property access. Parsed duplicates occupy their winning position; direct
+script replacements keep their slot. Removal through either name returns the same value and
+removes the same entry. Computed and inherited reads through either spelling agree.
+
+The committed 77-snapshot fixture covers twelve inputs at three parse doors, script writes and
+removals, rule mutation/reparse, custom/prefixed controls and computed/inherited reads. Chromium
+158.0.0 and jsdom 31.0.0 agree on all 77; the base has 73 differences and Phase 1296 has none.
+The dedicated suite fails on the base implementation and passes with the alias entry.
+
+**Still open:** nothing in this alias task. Phase 1278's separate priority-list-order and
+pending-shorthand-index questions remain in their original task; they are not aliasing changes.
 
 ## Files
 

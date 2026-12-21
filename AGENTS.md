@@ -683,7 +683,7 @@ was when the last watch ended.
 | | | | |
 | **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
 | | | | |
-| **`word-wrap` and `overflow-wrap` occupy separate declaration slots** ([task](docs/tasks/1278-word-wrap-and-overflow-wrap-have-separate-slots.md)) | | | |
+| ~~**`word-wrap` alias**~~ **Done in Phase 1296** ([phase](docs/phases/1296-word-wrap.md), [finding](docs/findings/1296-word-wrap.md)) ([task](docs/tasks/1278-word-wrap-and-overflow-wrap-have-separate-slots.md)) | | | |
 | | | | |
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
@@ -799,8 +799,6 @@ was when the last watch ended.
 | | | | |
 | **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
 | | | | |
-| ~~**Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel**~~ **Done in Phase 1092** ([phase](docs/phases/1092-compose-in-premultiplied-space.md), [finding](docs/findings/1092-composite-operations-were-not-premultiplied.md), the row struck by [#1092](https://github.com/kb019063-hue/jarvis-worker/pull/1092)) ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
-| | | | |
 | **The tree a rule comes from, after Phase 909: `:host-context()` is painted over the document's rule, an inline `!important` over the tree's, a host inside a shadow tree is not styled by its own tree, a `::slotted()` rule paints nothing, and `:host(.c) span` loses to `span`** ([task](docs/tasks/999-the-tree-a-rule-comes-from-what-phase-909-left.md)) | | | |
 | | | | |
 | **What is painted and what `getComputedStyle` says disagree about cascade layers, `revert-layer` and `revert`: each is right where the other is wrong** ([task](docs/tasks/999-what-is-painted-and-what-getcomputedstyle-says-disagree-about-layers.md)) | | [phase 1218](docs/phases/1218-getcomputedstyle-ranks-a-rule-by-its-layer.md) | Both cascades rank by layer and read `revert-layer` and `revert` since Phase 1218, ten of the row's eleven rows agreeing with Chromium 158; a paused animation's value still differs in both |
@@ -823,11 +821,11 @@ was when the last watch ended.
 | | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
 | | | | |
-| **The used size of an image is read back for an inline picture, and an auto margin of an image reads back as its length; still open: the auto margins of a flex-item or absolutely positioned picture (a flex item with auto margins is also laid out at `x=0` where the browser centres it), and the auto margins of a block `div`** ([task](docs/tasks/the-used-size-of-an-image-is-read-back-for-an-inline.md)) | | | |
+| ~~**The used size of an image is read back for an inline picture, and an auto margin of an image reads back as its length; still open: the auto margins of a flex-item or absolutely positioned picture (a flex item with auto margins is also laid out at `x=0` where the browser centres it), and the auto margins of a block `div`**~~ #1291 ([task](docs/tasks/the-used-size-of-an-image-is-read-back-for-an-inline.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
-| ~~**In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does**~~ #1304 ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md))||||
+| ~~**In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does**~~ **Done in Phase 1304** ([phase](docs/phases/1304-rtl-tables-flex-grid-abspos-and-logical-margins.md), [finding](docs/findings/1304-rtl-tables-flex-grid-abspos-and-logical-margins.md)) ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
 | | | | |
 | **A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
 | | | | |

@@ -1359,6 +1359,9 @@ std::size_t ComputedStyle::hash() const {
     // `font-kerning` measure to different widths, so they must not share a
     // cached style any more than they may share a cache of measured text.
     hash_combine(h, static_cast<std::size_t>(font_kerning));
+    // `font-stretch` is part of the key for the same reason: two boxes that
+    // differ only in the width they asked for measure to different widths.
+    hash_combine(h, hash_float(font_stretch));
     hash_combine(h, static_cast<std::size_t>(ligature_flags()));
     if (!font_family.empty()) hash_combine(h, std::hash<std::string>{}(font_family));
     hash_combine(h, hash_float(line_height));
@@ -1685,6 +1688,7 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // said it was.
     s.font_style = key->font_style;
     s.font_kerning = key->font_kerning;
+    s.font_stretch = key->font_stretch;
     s.font_variant_ligatures = key->font_variant_ligatures;
     s.font_feature_lig_enable = key->font_feature_lig_enable;
     s.font_feature_lig_disable = key->font_feature_lig_disable;
@@ -3920,13 +3924,14 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             // cascade handles `revert` separately because it needs the UA tier.
             for (const char* name : {"font-size", "line-height", "font-family", "font-weight",
                                      "font-style", "font-kerning", "font-variant-ligatures",
-                                     "font-feature-settings"}) {
+                                     "font-stretch", "font-feature-settings"}) {
                 out.emplace_back(name, whole);
             }
             return true;
         }
         std::string family;
         bool saw_size = false;
+        bool saw_stretch = false;
         for (const auto& token : split_tokens(trim(val))) {
             std::string lowered;
             for (char c : token) lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
@@ -3945,6 +3950,19 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             else if (lowered == "italic") out.emplace_back("font-style", "italic");
             else if (lowered == "oblique") out.emplace_back("font-style", "oblique");
             else if (lowered == "small-caps") continue;
+            // CSS Fonts 4 §2.2's `font` shorthand may name a width keyword
+            // before the size: `font: condensed 12px serif`. It reset
+            // `font-stretch` to normal and could not set it, so the keyword
+            // was read as the beginning of the family list and the element was
+            // given a family called "condensed". `normal` is the initial value
+            // of both weight and stretch, and the reset below covers it.
+            else if (lowered == "ultra-condensed" || lowered == "extra-condensed" ||
+                     lowered == "condensed" || lowered == "semi-condensed" ||
+                     lowered == "semi-expanded" || lowered == "expanded" ||
+                     lowered == "extra-expanded" || lowered == "ultra-expanded") {
+                out.emplace_back("font-stretch", lowered);
+                saw_stretch = true;
+            }
             else {
                 std::string size_part = token;
                 std::string lh_part;
@@ -3980,6 +3998,10 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         // inheritance would do if the shorthand were only a bag of longhands.
         out.emplace_back("font-kerning", "auto");
         out.emplace_back("font-variant-ligatures", "normal");
+        // ... and to `normal` only when the shorthand did not name a width
+        // itself: the reset is emitted last, so a named keyword put before the
+        // size has to keep the reset off.
+        if (!saw_stretch) out.emplace_back("font-stretch", "normal");
         return true;
     }
 
@@ -6052,6 +6074,37 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.font_feature_lig_disable = dis;
             }
         }
+    } else if (prop == "font-stretch") {
+        // CSS Fonts 4 §2.2: nine keywords, or a percentage in 50%..200%.
+        // Inherited, so `inherit` and `unset` are the parent's value; the
+        // computed value is the percentage, which is what this keeps, and what
+        // `font_width_class()` turns into the width class the font layer
+        // matches on. Until Phase 1322 this property was on the list of known
+        // properties with no branch here at all: accepted, inherited, answered
+        // by `getComputedStyle`, and read by nothing -- every run of text was
+        // measured and drawn at the normal width whatever the page asked for.
+        static const std::unordered_map<std::string, float> s_stretch_percent = {
+            {"ultra-condensed", 50.0f}, {"extra-condensed", 62.5f}, {"condensed", 75.0f},
+            {"semi-condensed", 87.5f},  {"normal", 100.0f},         {"semi-expanded", 112.5f},
+            {"expanded", 125.0f},       {"extra-expanded", 150.0f}, {"ultra-expanded", 200.0f},
+        };
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_stretch = m_inherit_parent ? m_inherit_parent->font_stretch : 100.0f;
+        } else if (val_lower == "initial") {
+            style.font_stretch = 100.0f;
+        } else if (const auto found = s_stretch_percent.find(val_lower); found != s_stretch_percent.end()) {
+            style.font_stretch = found->second;
+        } else if (val_lower.size() >= 2 && val_lower.ends_with('%')) {
+            const std::string number = val_lower.substr(0, val_lower.size() - 1);
+            char* end = nullptr;
+            const double percent = std::strtod(number.c_str(), &end);
+            // Out of the grammar is not a value the element can have: 30% and
+            // 300% are dropped and the inherited value stands, as a browser
+            // does, rather than being clamped into looking valid.
+            if (end != number.c_str() && *end == '\0' && percent >= 50.0 && percent <= 200.0) {
+                style.font_stretch = static_cast<float>(percent);
+            }
+        }
     } else if (prop == "font-family") {
         // Stored as written. `font-family` was on the list of known properties
         // for a long time and nothing ever read the value back — it is read
@@ -7618,6 +7671,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_weight = parent_style->font_weight;
         style.font_style = parent_style->font_style;
         style.font_kerning = parent_style->font_kerning;
+        style.font_stretch = parent_style->font_stretch;
         style.font_variant_ligatures = parent_style->font_variant_ligatures;
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
@@ -7968,6 +8022,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const float inherited_font_size = style.font_size;
     const std::string inherited_font_family = style.font_family;
     const FontKerning inherited_font_kerning = style.font_kerning;
+    const float inherited_font_stretch = style.font_stretch;
     const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
     const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
     const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
@@ -8424,6 +8479,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     else if (longhand == "color-scheme") style.dark_color_scheme = inherited_dark_color_scheme;
                     else if (longhand == "font-family") style.font_family = inherited_font_family;
                     else if (longhand == "font-kerning") style.font_kerning = inherited_font_kerning;
+                    else if (longhand == "font-stretch") style.font_stretch = inherited_font_stretch;
                     else if (longhand == "font-variant-ligatures") style.font_variant_ligatures = inherited_font_variant_ligatures;
                     else if (longhand == "font-feature-settings") {
                         style.font_feature_lig_enable = inherited_font_feature_lig_enable;
@@ -8470,7 +8526,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             const std::string value = resolve_font_value(declaration->value);
             if (is_font_revert(value)) {
                 for (const char* name : {"line-height", "font-family", "font-weight", "font-style",
-                                         "font-kerning", "font-variant-ligatures", "font-feature-settings"}) {
+                                         "font-kerning", "font-variant-ligatures", "font-stretch",
+                                         "font-feature-settings"}) {
                     revert_font_longhand(name);
                 }
                 reapply_font_size_after(declaration);
@@ -8540,7 +8597,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             if (keyword == "revert" &&
                 (prop == "line-height" || prop == "font-family" || prop == "font-weight" ||
                  prop == "font-style" || prop == "font-kerning" || prop == "font-variant-ligatures" ||
-                 prop == "font-feature-settings")) {
+                 prop == "font-stretch" || prop == "font-feature-settings")) {
                 revert_font_longhand(prop.c_str());
                 continue;
             }

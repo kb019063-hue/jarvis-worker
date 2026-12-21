@@ -694,6 +694,47 @@ struct ComputedStyle {
     /// exactly one line of text and slanted in the next. Ask Phase 74's
     /// `font-family` how that goes.
     FontStyle font_style{FontStyle::Normal};
+    /// CSS `font-stretch`, as the percentage CSS Fonts 4 §2.2 makes its
+    /// computed value: `100` is `normal`, `condensed` is `75`, and a page may
+    /// write a percentage no keyword names. Inherited, like the rest of the
+    /// font group, because a face is chosen per run of text and a `<span>`
+    /// inside a condensed `<p>` is condensed too.
+    ///
+    /// It was a computed value with nothing behind it until Phase 1322: the
+    /// keyword parsed, inherited, reset by the `font` shorthand and answered
+    /// `getComputedStyle` -- and the face the page asked for was never asked
+    /// for, because layout measured every run at the normal width. The
+    /// percentage is kept rather than the width class because it is what the
+    /// cascade computed and what `font-stretch` inherits; `font_width_class`
+    /// turns it into the `OS/2.usWidthClass` rung the font layer matches on.
+    float font_stretch{100.0f};
+
+    /// The `OS/2.usWidthClass` rung (1..9, 5 normal) this `font-stretch` asks
+    /// for. Nearest rung wins; a value between two rungs that is exactly
+    /// halfway goes to the narrower one below 100% and the wider one above,
+    /// which is the direction CSS Fonts 4 §5.2 searches in and the direction
+    /// `pick_face` searches in.
+    int font_width_class() const {
+        static constexpr float kRungs[9] = {50.0f,  62.5f, 75.0f,  87.5f, 100.0f,
+                                            112.5f, 125.0f, 150.0f, 200.0f};
+        // A value between two rungs is a tie only when it is exactly halfway
+        // (the keywords never are; `font-stretch: 68.75%` is). Above 100% the
+        // wider rung takes it, below 100% the narrower one.
+        const bool prefer_wider = font_stretch > 100.0f;
+        int best = 5;
+        float best_distance = -1.0f;
+        for (int i = 0; i < 9; ++i) {
+            const float distance = std::fabs(font_stretch - kRungs[i]);
+            const bool closer = best_distance < 0.0f || distance < best_distance ||
+                                (prefer_wider && distance == best_distance);
+            if (closer) {
+                best_distance = distance;
+                best = i + 1;
+            }
+        }
+        return best;
+    }
+
     /// `font-kerning`. Inherited, like the rest of the font group: `none` on a
     /// `<p>` means its `<span>`s are unkerned too, and a property that stopped
     /// at the element would leave the very children that hold the text kerning.
@@ -832,7 +873,8 @@ struct ComputedStyle {
         // 125 (Phase 1198; the row of `docs/tasks/1070-an-open-dialog-…`).
         return FontRenderer::instance().normal_line_height(font_size, font_weight,
                                                            font_family,
-                                                           font_style != FontStyle::Normal);
+                                                           font_style != FontStyle::Normal,
+                                                           font_width_class());
     }
 
     /// The percentage-free part of a `calc()` length that also carries a

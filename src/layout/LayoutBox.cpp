@@ -636,7 +636,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 piece.text,
                 style.font_size, style.font_weight, style.font_family,
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
-                5, true, piece.is_rtl_visual, style.ligature_flags(),
+                style.font_width_class(), true, piece.is_rtl_visual, style.ligature_flags(),
                 piece.script_context);
         }
         if (keep_fragment_width) {
@@ -687,7 +687,8 @@ static float measure_text_word_for_bidi(const std::string& word,
     const uint8_t ligs = es.ligature_flags();
     const float whole_w = font_renderer.measure_text(word, es.font_size, es.font_weight,
                                                      es.font_family, italic, kerning,
-                                                     5, true, false, ligs, script_context);
+                                                     es.font_width_class(), true, false, ligs,
+                                                     script_context);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
         if (c >= 0x80) {
@@ -3611,7 +3612,7 @@ void LayoutBox::layout_text(float containing_width) {
     // both about. Measured and painted with the same flag, from the same style.
     const bool kerning = s.kerning_enabled();
     const uint8_t ligs = s.ligature_flags();
-    const float space_advance = font_renderer.measure_text(" ", s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
+    const float space_advance = font_renderer.measure_text(" ", s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs);
     float line_h = s.effective_line_height();
 
     if (containing_width <= 0.0f) containing_width = 800.0f;
@@ -3624,7 +3625,7 @@ void LayoutBox::layout_text(float containing_width) {
     float max_w = 0.0f;
 
     while (ss >> word) {
-        const float word_w = font_renderer.measure_text(word, s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
+        const float word_w = font_renderer.measure_text(word, s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs);
         const float space_w = current_line.empty() ? 0.0f : space_advance;
 
         if (!current_line.empty() && (current_w + space_w + word_w) > containing_width) {
@@ -3649,7 +3650,7 @@ void LayoutBox::layout_text(float containing_width) {
 
     if (lines.empty()) {
         lines.push_back(text);
-        max_w = font_renderer.measure_text(text, s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
+        max_w = font_renderer.measure_text(text, s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs);
     }
 
     dimensions.content.width = max_w;
@@ -3791,7 +3792,7 @@ static void collect_items(
         const float space_w = font_renderer.measure_text(" ", es.font_size, es.font_weight,
                                                          es.font_family,
                                                          es.font_style != FontStyle::Normal,
-                                                         kerning);
+                                                         kerning, es.font_width_class());
         const float line_h = es.effective_line_height();
         const WhiteSpace ws = es.white_space;
         const bool preserve_newlines = (ws == WhiteSpace::Pre || ws == WhiteSpace::PreWrap ||
@@ -4520,7 +4521,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         // agree about where the baseline is.
         return FontRenderer::instance().css_baseline_offset(
             font_size, text_style.font_weight, text_style.font_family,
-            text_style.font_style != FontStyle::Normal, 5,
+            text_style.font_style != FontStyle::Normal, text_style.font_width_class(),
             text_style.effective_line_height());
     };
 
@@ -5711,8 +5712,8 @@ void LayoutBox::resolve_list_markers(const std::shared_ptr<LayoutBox>& root) {
             marker.text = shown;
             const float marker_w = FontRenderer::instance().measure_text(
                 shown, ms.font_size, ms.font_weight, ms.font_family,
-                ms.font_style != FontStyle::Normal, ms.kerning_enabled(), 5,
-                true, false, ms.ligature_flags());
+                ms.font_style != FontStyle::Normal, ms.kerning_enabled(),
+                ms.font_width_class(), true, false, ms.ligature_flags());
             // The first line box of the principal box: its own, or the first
             // in-flow line of its first block descendants (an `li` whose
             // content is a `<p>` puts the marker on that paragraph's first

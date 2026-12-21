@@ -1485,6 +1485,10 @@ void LayoutBox::layout_block(float containing_width) {
         // flex item re-laid at a new width).
         const std::shared_ptr<const ComputedStyle> cs_keep_alive = child->style;
         const ComputedStyle& cs = *cs_keep_alive;
+        // The marker box of a `list-item` is out of the flow (CSS Lists 3):
+        // it neither joins the runs of this block nor ends them, and
+        // `resolve_list_markers` places it after the layout.
+        if (child->is_marker) continue;
         if (!cs.is_floated()) relayout_inline_run();
         if (cs.is_out_of_flow()) {
             // CSS 2.1 §10.6.4: before handing this box to the out-of-flow pass,
@@ -3592,6 +3596,10 @@ static void collect_items(
     if (!box) return;
     if (stack_is_exhausted()) return;   // inline boxes nested too deeply to follow
     if (box->style->is_out_of_flow()) return;
+    // A `list-item`'s marker box is outside the principal box (CSS Lists 3):
+    // it is no part of any line its parent lays out, wherever this collection
+    // runs. `resolve_list_markers` gives it its place after the layout.
+    if (box->is_marker) return;
     if (box->style->is_floated()) {
         // A float of the box that has the lines is placed by step 2b, which
         // walks that box's own children. A float inside an inline box is in the
@@ -5458,6 +5466,96 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
     for (const auto& child : root->children) {
         pass(child, root_pos);
     }
+}
+
+void LayoutBox::resolve_list_markers(const std::shared_ptr<LayoutBox>& root) {
+    if (!root) return;
+    // The list-item counter: reset by an `ol`, incremented by an `li`
+    // (CSS Lists 3 §4; the numbering Chromium's own sheet reaches the
+    // same way). The box tree is walked in the order the boxes were built,
+    // which is document order, so a counter here is the number the item
+    // shows. `display: none` items make no box and take no number, the way
+    // a box tree that is only what renders has always counted.
+    std::vector<int> counters;
+    std::function<void(const std::shared_ptr<LayoutBox>&)> pass =
+        [&](const std::shared_ptr<LayoutBox>& box) {
+        if (!box) return;
+        if (stack_is_exhausted()) return;
+        bool pushed = false;
+        if (box->node && box->node->is_element() &&
+            box->node->as_element()->tag_name() == "ol") {
+            counters.push_back(0);
+            pushed = true;
+        }
+        if (box->node && box->node->is_element() &&
+            box->node->as_element()->tag_name() == "li" && !counters.empty()) {
+            counters.back()++;
+        }
+        for (auto& child : box->children) {
+            if (!child->is_marker) continue;
+            // The principal box is this box; the marker hangs outside its
+            // border edge, on its first line box (CSS Lists 3 §6.2). Chromium
+            // 158, `body { margin: 0; font: 16px/20px monospace }` and a
+            // `ul` with the sheet's 40px padding: the bullet's advance box
+            // ends where the `li`'s border box begins, at x = 40, and the
+            // text of the item starts where the `li`'s content box begins;
+            // an `li` with its own `padding-left` moves its text and not
+            // the bullet.
+            LayoutBox& marker = *child;
+            const ComputedStyle& ms = *marker.style;
+            std::string shown;
+            switch (ms.list_style_type) {
+                case ListStyleType::Disc:   shown = "\u2022 "; break;
+                case ListStyleType::Circle: shown = "\u25E6 "; break;
+                case ListStyleType::Square: shown = "\u25AA "; break;
+                case ListStyleType::Decimal:
+                    shown = counters.empty() ? "1. "
+                                             : std::to_string(counters.back()) + ". ";
+                    break;
+                default:
+                    // `none` made no box; an unrecognised keyword is not this
+                    // change's to draw.
+                    continue;
+            }
+            marker.text = shown;
+            const float marker_w = FontRenderer::instance().measure_text(
+                shown, ms.font_size, ms.font_weight, ms.font_family,
+                ms.font_style != FontStyle::Normal, ms.kerning_enabled(), 5,
+                true, false, ms.ligature_flags());
+            // The first line box of the principal box: its own, or the first
+            // in-flow line of its first block descendants (an `li` whose
+            // content is a `<p>` puts the marker on that paragraph's first
+            // line). No line box at all -- an empty item -- puts it at the
+            // item's content top, at the item's own line height.
+            const LayoutBox* line_holder = box.get();
+            const LineBox* line = nullptr;
+            std::function<const LineBox*(const LayoutBox&)> first_line =
+                [&](const LayoutBox& b) -> const LineBox* {
+                if (!b.line_boxes.empty()) return &b.line_boxes.front();
+                if (stack_is_exhausted()) return nullptr;
+                for (const auto& ch : b.children) {
+                    if (!ch || ch->is_marker || !ch->style) continue;
+                    if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+                    if (auto found = first_line(*ch)) return found;
+                }
+                return nullptr;
+            };
+            line = first_line(*box.get());
+            const float line_h = ms.effective_line_height();
+            const float marker_y = line ? line->rect.y
+                                        : box->dimensions.content.y;
+            const float marker_h = line ? line->rect.height : line_h;
+            const float marker_x =
+                box->dimensions.border_box().x - marker_w;
+            marker.dimensions.content = Rect(marker_x, marker_y, marker_w, marker_h);
+        }
+        for (auto& child : box->children) {
+            if (child->is_marker) continue;
+            pass(child);
+        }
+        if (pushed) counters.pop_back();
+    };
+    pass(root);
 }
 
 namespace {

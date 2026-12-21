@@ -16,9 +16,9 @@ resize and bounds. Immutable buffers use the existing setter refusal.
 ## Verification
 
 - `tests/dom/1327-dataview-bigint.{html,js}` and `tools/watch/try.sh`: Chromium
-  158, **51 readings**, 39 differing on main and 2 with the change, **37 mended,
+  158, **211 readings**, 199 differing on main and 2 with the change, **197 mended,
   LOST 0**. Includes endianness, boundaries, wrapping, conversion, brands,
-  detached/resized buffers, and the two controls for the existing bug below.
+  detached/resized buffers, 160 seeded large-integer/byte-order readings, and the two controls for the existing bug below.
 - `python3 tools/conformance/run_test262.py --jobs 2 --binary before=... --binary now=build/litebird built-ins/DataView`:
   **463 → 501 / 560**, 38 gained, 0 lost, including tests that had passed
   only because the method was absent and threw a TypeError.

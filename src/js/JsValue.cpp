@@ -1198,7 +1198,12 @@ bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValu
                 setter->call_with_this(receiver, {value});
                 return true;
             }
-            if (!(it->flags & PropertyMap::Writable)) return false;
+            // A frozen object keeps its property map's `writable` bits as
+            // they were and answers `writable: false` from the bit on the
+            // object, so the walk asks that bit too: without it a frozen
+            // property on the prototype let the receiver grow an own one,
+            // where §10.1.9.1 step 2.b.i refuses the write (Phase 1268).
+            if (!(it->flags & PropertyMap::Writable) || obj->frozen) return false;
             break;
         }
         if (obj->exotic && obj->exotic->has(obj, name)) {
@@ -2927,7 +2932,11 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         // A setter inherited from a prototype (a class `set x(v)`) runs instead
         // of creating an own property, and a non-writable data property refuses
         // the write (the prototypes.dat case: `o = Object.create(p)` where
-        // `p` has `ro` as `{value:1}` should not create `o.ro`).
+        // `p` has `ro` as `{value:1}` should not create `o.ro`). A frozen
+        // prototype is non-writable too, and keeps its `writable` bits as they
+        // were: `Object.freeze({ x: 1 })` leaves the map's bit set and answers
+        // `writable: false` from the object, so the walk asks both bits
+        // (Phase 1268).
         int guard = 0;
         for (JsObject* proto = obj->prototype; proto && guard < kMaxPrototypeChain; proto = proto->prototype, ++guard) {
             if (proto->exotic && proto->exotic->blocks_prototype(proto, name)) {
@@ -2939,12 +2948,30 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 break;
             }
             auto pit = proto->properties.find(name);
-            if (pit == proto->properties.end()) continue;
+            if (pit == proto->properties.end()) {
+                // An array keeps its elements beside the property map, and the
+                // `length` of a frozen one may not be in the map either: the
+                // walk has to see both, or a frozen array on the prototype lets
+                // the receiver grow an own index or `length` (Phase 1268). A
+                // hole is no property, and a writable element or length lets
+                // the receiver shadow it, as a plain data property does.
+                if (proto->is_array) {
+                    std::size_t index = 0;
+                    const bool element =
+                        parse_array_index(name, index) && index < proto->array_elements.size() &&
+                        !(proto->array_holes && proto->array_holes->empty_slot(index));
+                    if (element || name == "length") {
+                        if (proto->frozen) return false;
+                        break;
+                    }
+                }
+                continue;
+            }
             if (pit->flags & PropertyMap::Accessor) {
                 if (pit->setter && pit->setter->is_function()) { pit->setter->call_with_this(*this, {val}); return true; }
                 return false;
             }
-            if (!(pit->flags & PropertyMap::Writable)) return false;
+            if (!(pit->flags & PropertyMap::Writable) || proto->frozen) return false;
             break;
         }
 
@@ -2988,7 +3015,7 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 if (pit->setter && pit->setter->is_function()) { pit->setter->call_with_this(*this, {val}); return true; }
                 return false;
             }
-            if (!(pit->flags & PropertyMap::Writable)) return false;
+            if (!(pit->flags & PropertyMap::Writable) || proto->frozen) return false;
             break;
         }
     }

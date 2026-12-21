@@ -779,7 +779,7 @@ void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
     }
     const bool native_button_chrome = native_button &&
         s.background_color == Color(239, 239, 239) &&
-        s.border_color == Color(118, 118, 118) &&
+        s.border_color == EdgeColors(Color(118, 118, 118)) &&
         s.border_style == EdgeStyles(BorderStyle::Solid) &&
         s.border_radius == 2.0f && !style_has_gradient_image &&
         border.top == 2.0f && border.right == 2.0f &&
@@ -1067,7 +1067,8 @@ if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left
     DrawBorderCommand cmd;
     cmd.rect = box->dimensions.border_box();
     cmd.width = native_button_chrome ? EdgeSizes(1.0f) : bw;
-    cmd.color = s.border_color;
+    cmd.color = s.border_color.top;
+    if (!s.border_color.is_uniform()) cmd.edge_colors = s.border_color;
     cmd.border_radius = s.border_radius;
     cmd.styles = s.border_style;
     if (box->border_override) {
@@ -1252,6 +1253,31 @@ if (!box->line_boxes.empty()) {
             }
         };
     paint_inline_floats(box);
+    // CSS Lists 3: the marker boxes of this box's `list-item` children stand
+    // outside the principal box, so no line fragment carries them -- the
+    // lines paint the in-flow runs and nothing else. Each marker is a text
+    // box `resolve_list_markers` measured and placed, drawn here the way a
+    // fragment's text draws, from the marker's own style (the item's font
+    // and colour are what it inherits).
+    for (const auto& child : box->children) {
+        if (!child || !child->is_marker || !child->style->is_visible()) continue;
+        if (child->text.empty()) continue;
+        const ComputedStyle& ms = *child->style;
+        DrawTextCommand cmd;
+        cmd.position = Point(child->dimensions.content.x, child->dimensions.content.y);
+        cmd.baseline_offset = FontRenderer::instance().css_baseline_offset(
+            ms.font_size > 0.0f ? ms.font_size : 16.0f, ms.font_weight, ms.font_family,
+            ms.font_style != FontStyle::Normal, 5, ms.effective_line_height());
+        cmd.text = child->text;
+        cmd.color = ms.color;
+        cmd.font_size = ms.font_size;
+        cmd.font_weight = ms.font_weight;
+        cmd.font_family = ms.font_family;
+        cmd.font_italic = ms.font_style != FontStyle::Normal;
+        cmd.font_kerning = ms.kerning_enabled();
+        cmd.font_ligatures = ms.ligature_flags();
+        list.add(std::move(cmd));
+    }
     // Block decorations propagate to in-flow descendants even though
     // text-decoration is not inherited. This line-box owner and its in-flow
     // block ancestors share one ordered list, so collect it once rather than
@@ -1729,7 +1755,8 @@ if (!box->line_boxes.empty()) {
                 DrawBorderCommand b_cmd;
                 b_cmd.rect = frag.rect;
                 b_cmd.width = fbw;
-                b_cmd.color = fs.border_color;
+                b_cmd.color = fs.border_color.top;
+                if (!fs.border_color.is_uniform()) b_cmd.edge_colors = fs.border_color;
                 b_cmd.border_radius = fs.border_radius;
                 b_cmd.styles = fs.border_style;
                 list.add(b_cmd);

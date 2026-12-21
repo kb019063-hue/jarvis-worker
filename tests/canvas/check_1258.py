@@ -70,8 +70,8 @@ def main():
         print(f'{label}: {count} readings, {mended} mended, {len(lost)} LOST, {len(wrong)} wrong', flush=True)
         assert not lost and (not exact or not wrong), (label, lost, wrong)
         if label == 'other-paths':
-            # Phase 1258 repairs quadraticCurveTo; arc remains a control.
-            assert set(wrong) == {'html saved arc'}
+            # Phase 1272 repairs arc; both former HTML path controls now match.
+            assert not wrong
     nav = run(['node', 'tests/canvas/1258-navigation.cjs'], env)
     expected = ['html navigation => false,false', 'off navigation => true,true']
     assert nav.splitlines() == expected, nav

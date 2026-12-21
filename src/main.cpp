@@ -53,15 +53,15 @@ void print_banner() {
 /// own (finding 1049): one animation frame, so a page that animates is painted
 /// at the same frame on a slow machine and a fast one -- and a frame is every
 /// callback a page asked for before it, not one callback. Everything else is
-/// main's own 100,000 callbacks (400,000 here, so that a page that ends is
-/// never cut) and the wall limit. Which limit ended the settle is said, because
-/// it means different things: a frame is a page that animates and was painted
-/// where it got to, the count is a page that never yields, and the wall limit
-/// is a page that never got that far.
-/// The old 400,000-callback ceiling cut a finite 500,001-turn MessageChannel
-/// chain that Chromium completed in about 3 seconds. Allow that page to finish
-/// while retaining a deterministic backstop for work that never goes idle;
-/// the independent wall limit still bounds a slow stream of callbacks.
+/// subject to a callback ceiling and the wall limit. A hard count cannot tell a
+/// finite long chain from an endless one: Phase 1192 raised the old 400,000 cap
+/// to 750,000, but a finite 800,001-turn MessageChannel chain was still cut at
+/// that value. Phase 1261 raises the cap to 1,000,000. A higher count lets more
+/// finite work finish, but lets endless work run longer; the wall-time bound
+/// remains independent. Which limit ended the settle is said, because it means
+/// different things: a frame is a page that animates and was painted where it
+/// got to, the count is a page that never yields, and the wall limit is a page
+/// that never got that far.
 constexpr size_t kSettleCallbacks = litebird::kPageSettleCallbackLimit;
 
 void run_page_loop(litebird::EventLoop& loop, std::chrono::milliseconds budget, int wall_limit_seconds,
@@ -101,7 +101,7 @@ void print_help(const char* prog) {
     std::cout << "  --virtual-time-budget=MS  Let the page's timers run for MS of virtual time\n";
     std::cout << "                         before it is rendered (default 16: one frame). A page\n";
     std::cout << "                         that never ends is painted after one counted frame (every\n";
-    std::cout << "                         callback asked for it), or after 750,000 callbacks; one\n";
+    std::cout << "                         callback asked for it), or after 1,000,000 callbacks; one\n";
     std::cout << "                         line on standard error says which\n";
     std::cout << "  --dump-css             Dump parsed CSS stylesheets & rules\n";
     std::cout << "  --dump-layout          Dump computed Layout Box tree\n";

@@ -139,6 +139,76 @@ class TheSuiteItself(unittest.TestCase):
                              "%s ran without its harness" % name)
 
 
+
+class TheHostObject(unittest.TestCase):
+    """`$262` is the host's half of the suite, and it is the runner's to give.
+
+    test262 asks the host, through one global object, for the four things a
+    language cannot describe about itself — the global object, a second realm,
+    a detached buffer and a collection. The runner gave none of it, so 485 of
+    the 498 tests that name `$262` failed here for the runner's reason and not
+    the engine's; with it, 140 pass and none of the 2 that passed is lost.
+    What is given is what the engine answers, and nothing else.
+    """
+
+    def test_the_members_the_engine_answers_are_defined(self):
+        for member in ("global", "evalScript", "detachArrayBuffer", "gc", "createRealm"):
+            self.assertIn(member + ":", run_test262.HOST_HOOKS,
+                          "$262.%s is not given to the tests" % member)
+
+    def test_the_members_the_engine_has_not_are_not_defined(self):
+        # A member that answers nothing is worse than an absent one: a test
+        # that asks for `$262.agent` must fail, and say so.
+        for member in ("agent:", "IsHTMLDDA:"):
+            self.assertNotIn(member, run_test262.HOST_HOOKS,
+                             "$262.%s pretends to be something the engine has not" % member)
+
+    def _suite(self, directory):
+        suite = run_test262.Suite(Path(directory))
+        (suite.root / "harness").mkdir()
+        for name in ("assert.js", "sta.js"):
+            (suite.root / "harness" / name).write_text("// %s\n" % name)
+        return suite
+
+    def test_a_test_that_asks_the_host_is_given_it_first(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = self._suite(directory)
+            code = suite.script("var answer = $262.global === this;",
+                                {"flags": [], "includes": [], "negative": {}})
+            self.assertIn("detachArrayBuffer", code, "the test was handed no host object")
+            self.assertLess(code.index("detachArrayBuffer"),
+                            code.index("var answer = $262.global === this;"),
+                            "the host object came after the test's own text")
+
+    def test_a_test_that_does_not_ask_does_not_pay_for_it(self):
+        # 47,967 scripts are one argument each, and the host object is ~700
+        # bytes: `language/identifiers/start-unicode-10.0.0-escaped.js` went
+        # from pass to skip when every test carried it.
+        with tempfile.TemporaryDirectory() as directory:
+            suite = self._suite(directory)
+            code = suite.script("var answer = 1;", {"flags": [], "includes": [], "negative": {}})
+            self.assertNotIn("$262", code, "a test that never asks was given the host object")
+
+    def test_an_included_harness_that_asks_is_enough(self):
+        # `detachArrayBuffer.js` and `atomicsHelper.js` ask on the test's
+        # behalf, so the test's own text need not name `$262`.
+        with tempfile.TemporaryDirectory() as directory:
+            suite = self._suite(directory)
+            (suite.root / "harness" / "detachArrayBuffer.js").write_text(
+                "function detachBuffer(b) { $262.detachArrayBuffer(b); }\n")
+            code = suite.script("var answer = 1;",
+                                {"flags": [], "includes": ["detachArrayBuffer.js"], "negative": {}})
+            self.assertIn("detachArrayBuffer: function", code,
+                          "a test whose harness asks was handed no host object")
+
+    def test_a_raw_test_is_read_as_it_stands(self):
+        # `raw` means the harness is not added, `$262` included.
+        with tempfile.TemporaryDirectory() as directory:
+            suite = run_test262.Suite(Path(directory))
+            code = suite.script("var answer = 1;", {"flags": ["raw"], "includes": [], "negative": {}})
+            self.assertEqual(code, "var answer = 1;")
+
+
 def main() -> int:
     unittest.main(argv=[sys.argv[0], "-v"], exit=False)
     return 0

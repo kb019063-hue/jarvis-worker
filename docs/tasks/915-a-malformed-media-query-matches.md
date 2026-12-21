@@ -24,8 +24,25 @@ The serialisation of a query that does parse is not canonical either:
 as written where `(min-width: 100px)`, `(aspect-ratio: 4/3)` as written
 where `(aspect-ratio: 4 / 3)`.
 
-**Still open:** every line of the table but the one for comparison, the two
-sheets, and the serialisation.
+**Mended in Phase 1234** (`docs/phases/1234-a-media-query-that-does-not-parse-is-not-all.md`):
+every line of the table but the one for comparison — the two sheets
+(`media="screen and"` applies no longer, as `getComputedStyle` reads it and
+as painted) and the serialisation (`SCREEN` reads `screen`,
+`all and (min-width: 100px)` reads `(min-width: 100px)`, `(aspect-ratio: 4/3)`
+reads `(aspect-ratio: 4 / 3)`, `not`, `only` and the other refusals read
+`not all`, and `screen, , print` reads `screen, not all, print`). The one
+evaluator the object model had moves beside the parser, and every reader asks
+it; the probe `tools/computed/1234-media-query-grammar-probe.py` grades 545 of
+548 answers against Chromium 158.
+
+Nothing of the row stays open. The one deviation is a decision, not a
+remaining piece of work: a `calc()` value is serialised as written — the
+browser re-serialises the calc's own operands (`calc(100px + 2em)` reads
+`calc(2em + 100px)`), and that engine is not this one's to ask; the answers
+are the same either way (the phase doc carries it). And the `not all` hole
+of a list is an item that counts, the way the lot of #1244 measured it
+(`screen,,print` holds three, the middle one `not all`), which the one
+canonicaliser serves.
 
 How it was seen:
 
@@ -39,7 +56,10 @@ build/litebird --run-script /tmp/bad.js /tmp/bad.html     # true three times and
 
 `src/css/CssParser.cpp` (`parse_single_media_query` and the list around
 it: what is left over after a query is read, and a keyword where a type is
-wanted), the serialiser of a `MediaList`, a suite of its own.
+wanted), the serialiser of a `MediaList`, a suite of its own. Phase 1234
+also moved the evaluator (`src/css/CssParser.cpp`,
+`src/js/DomBindings.cpp`, `src/js/DomStyleBindings.cpp`,
+`src/js/DomWindowBindings.cpp`, `include/litebird/css/StyleSheet.hpp`).
 
 ## Described in
 

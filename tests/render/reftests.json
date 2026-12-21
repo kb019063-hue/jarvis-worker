@@ -3354,6 +3354,235 @@
         }
       ],
       "note": "Phase 1210: Chromium keeps the 6px table side whole where the 2px interior row border meets it (2x2x6 = 24 pixels the border used to take); the narrower band is clipped at the wider one, and the landing session measured this on its own browser."
+    },
+    {
+      "name": "per_edge_border_colours_paint_their_own_edge",
+      "title": "Four border colours on one box each paint their own edge, and a longhand colours its edge only",
+      "html": "<!doctype html><html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  #a { position: absolute; left: 20px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-left: 6px solid #2244aa;\n       border-bottom: 6px solid #00aa00; border-right: 6px solid #ffcc00;\n       background: #ffee88; }\n  #b { position: absolute; left: 140px; top: 20px; width: 80px; height: 60px;\n       border: 6px solid #cc2222; border-left-color: #2244aa;\n       background: #ffee88; }\n</style></head>\n<body><div id=\"a\"></div><div id=\"b\"></div></body></html>\n",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 22,
+          "colour": "#cc2222",
+          "describe": "the top edge keeps the colour its own declaration gave"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 50,
+          "colour": "#2244aa",
+          "describe": "the left edge keeps its own colour down the side"
+        },
+        {
+          "kind": "pixel",
+          "x": 108,
+          "y": 50,
+          "colour": "#ffcc00",
+          "describe": "the right edge keeps its own colour down the side"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 88,
+          "colour": "#00aa00",
+          "describe": "the bottom edge keeps the colour its own declaration gave"
+        },
+        {
+          "kind": "pixel",
+          "x": 180,
+          "y": 22,
+          "colour": "#cc2222",
+          "describe": "the shorthand's colour paints the top"
+        },
+        {
+          "kind": "pixel",
+          "x": 142,
+          "y": 50,
+          "colour": "#2244aa",
+          "describe": "the left longhand colours the left edge only"
+        }
+      ],
+      "note": "Phase 1262: one colour field let the last declaration written paint all four edges (the whole box yellow, then blue); Chromium keeps the four apart. The corner squares where two colours meet are a separate open question: the bitmap rasterizer splits them squarely where Chromium draws the diagonal, so no corner pixel is asserted here."
     }
+  ,
+{
+      "name": "collapsed_table_row_corner_and_local_segment_ends",
+      "title": "A row's four perimeter bands: the top keeps the corner at equal width, and each end meets the crossing band local to its own segment",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  table { border-collapse: collapse; margin: 16px; border: 3px solid #000000; }\n  td { width: 40px; height: 24px; padding: 0; border: 2px solid #888888; background: #ffee88; }\n  tr.r0 { border-top: 6px solid #cc2222; border-left: 6px solid #2244aa; }\n  tr.r1 { border-bottom: 6px solid #00aa00; border-right: 6px solid #ffcc00; }\n</style></head>\n<body>\n<table>\n  <tr class=\"r0\"><td></td><td></td></tr>\n  <tr class=\"r1\"><td></td><td></td></tr>\n</table>\n</body></html>\n",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 18,
+                  "y": 18,
+                  "colour": "#cc2222",
+                  "describe": "the red top band keeps the top-left corner over the blue left band (equal width, equal origin, the horizontal runs through)"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 18,
+                  "y": 24,
+                  "colour": "#2244aa",
+                  "describe": "the blue left band begins below the top band"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 108,
+                  "y": 18,
+                  "colour": "#cc2222",
+                  "describe": "the red top band ends at the right line's 3px local band, painted through x=108"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 109,
+                  "y": 18,
+                  "colour": "#ffffff",
+                  "describe": "x=109 stays unpainted: the top band did not extend over the 6px band further down the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 106,
+                  "y": 45,
+                  "colour": "#000000",
+                  "describe": "row 0's black side runs above the interior line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 106,
+                  "y": 46,
+                  "colour": "#ffcc00",
+                  "describe": "the yellow right band starts at y=46, running through the grey interior line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 103,
+                  "y": 46,
+                  "colour": "#888888",
+                  "describe": "the grey interior band survives to x=103, clipped at the yellow"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 104,
+                  "y": 46,
+                  "colour": "#ffcc00",
+                  "describe": "the yellow owns x=104 onward on the interior line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 16,
+                  "y": 72,
+                  "colour": "#ffffff",
+                  "describe": "the green bottom band does not reach x=16: the left line's band at this row is 3px"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 18,
+                  "y": 72,
+                  "colour": "#00aa00",
+                  "describe": "the green bottom band starts at x=18"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 16,
+                  "y": 46,
+                  "colour": "#2244aa",
+                  "describe": "the blue left band runs through the interior line to y=47"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 18,
+                  "y": 48,
+                  "colour": "#000000",
+                  "describe": "row 1's black side begins at y=48"
+            }
+      ],
+      "note": "Phase 1283: Chromium measures each band end over the perpendicular band standing at that segment, not over the widest band on the line, and at an equal-width equal-origin corner the horizontal band runs through. Measured on Chromium 158.0.0 through the shot probe."
+},
+{
+      "name": "collapsed_table_interior_column_top_segment_meets_the_line",
+      "title": "An interior column's 6px top segment starts at the crossing band's far edge and the 3px interior band begins under it",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  table { border-collapse: collapse; margin: 20px; }\n  td { width: 40px; height: 30px; padding: 0; background: #ffee88; }\n  .a { border-top: 2px solid #cc2222; border-bottom: 2px solid #cc2222; }\n  .b { border-top: 6px solid #0000ff; border-bottom: 6px solid #0000ff;\n       border-left: 3px solid #00aa00; }\n  .c { border-top: 6px solid #0000ff; border-bottom: 6px solid #0000ff;\n       border-left: 3px solid #00aa00; }\n</style></head>\n<body>\n<table>\n  <tr><td class=\"a\"></td><td class=\"b\"></td></tr>\n  <tr><td class=\"a\"></td><td class=\"c\"></td></tr>\n</table>\n</body></html>\n",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 59,
+                  "y": 20,
+                  "colour": "#ffffff",
+                  "describe": "nothing left of the interior line at the top: the 2px red segment paints only y=22..23"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 60,
+                  "y": 20,
+                  "colour": "#0000ff",
+                  "describe": "the blue top segment starts at x=60, the interior band's far edge from its own side"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 30,
+                  "y": 23,
+                  "colour": "#cc2222",
+                  "describe": "the first column's 2px red top segment"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 30,
+                  "y": 24,
+                  "colour": "#ffee88",
+                  "describe": "the cell background below it"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 61,
+                  "y": 25,
+                  "colour": "#0000ff",
+                  "describe": "the blue covers the interior line's rows above y=26"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 61,
+                  "y": 26,
+                  "colour": "#00aa00",
+                  "describe": "the green interior band begins at y=26, under the blue it crosses"
+            }
+      ],
+      "note": "Phase 1283: the band's start reaches over the crossing only where it is the wider one; the wider crossing trims it back through the clip pass. Measured on Chromium 158.0.0."
+},
+{
+      "name": "collapsed_table_adjacent_top_segments_divide_at_the_crossing",
+      "title": "Two adjacent 6px top segments divide at the 2px crossing band's far edge",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  table { border-collapse: collapse; margin: 20px; }\n  td { width: 40px; height: 30px; padding: 0; background: #ffee88;\n       border-top: 6px solid #cc2222; }\n  td:last-child { border-top: 6px solid #0000ff; border-left: 2px solid #00aa00; }\n</style></head>\n<body>\n<table>\n  <tr><td></td><td></td></tr>\n  <tr><td></td><td></td></tr>\n</table>\n</body></html>\n",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 50,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the red top segment runs from the left edge"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 61,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the red segment paints through x=61"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 62,
+                  "y": 20,
+                  "colour": "#0000ff",
+                  "describe": "the blue segment begins at x=62, where the red one ends"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 61,
+                  "y": 26,
+                  "colour": "#00aa00",
+                  "describe": "the 2px green interior line below the segments"
+            }
+      ],
+      "note": "Phase 1283: the segments of one line meet at the crossing band's far edge from the left segment's side, so no overlap and no gap. Measured on Chromium 158.0.0."
+}
   ]
 }

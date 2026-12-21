@@ -553,11 +553,27 @@ struct SelectorParser {
         skip_space();
         if (peek() == '*' && peek(1) == '|' && peek(2) != '=') {
             pos += 2;
-            out.any_namespace = true;
+            out.namespace_form = AttributeNamespaceForm::any;
+            if (!read_identifier(out.name)) return false;
         } else if (peek() == '|' && peek(1) != '=') {
             ++pos;
+            out.namespace_form = AttributeNamespaceForm::uri;
+            if (!read_identifier(out.name)) return false;
+        } else {
+            std::string name;
+            if (!read_identifier(name)) return false;
+            if (peek() == '|' && peek(1) != '=') {
+                ++pos;
+                if (!namespaces) return false;
+                const auto found = namespaces->prefixes.find(name);
+                if (found == namespaces->prefixes.end()) return false;
+                out.namespace_form = AttributeNamespaceForm::uri;
+                out.namespace_uri = found->second;
+                if (!read_identifier(out.name)) return false;
+            } else {
+                out.name = std::move(name);
+            }
         }
-        if (!read_identifier(out.name)) return false;
         out.name_lower = ascii_lower(out.name);
         skip_space();
         if (peek() == ']') { ++pos; return true; }
@@ -1166,13 +1182,16 @@ std::string serialize_selector_text_impl(std::string_view text, const SelectorNa
 
         SelectorParser p{text, i + 1};
         p.skip_space();
-        const std::size_t name_start = p.pos;
+        std::size_t name_start = p.pos;
         std::string name;
         if (p.peek() == '*' && p.peek(1) == '|') {
             p.pos += 2;
             if (!p.read_identifier(name)) { ++i; continue; }
         } else if (p.peek() == '|' && p.peek(1) != '=') {
             ++p.pos;
+            // CSSOM serializes an explicitly empty namespace prefix like an
+            // unprefixed no-namespace attribute name.
+            name_start = p.pos;
             if (!p.read_identifier(name)) { ++i; continue; }
         } else {
             if (!p.read_identifier(name)) { ++i; continue; }
@@ -1354,7 +1373,7 @@ bool match_attribute(const Element& element, const AttributePart& part) {
     // flag — HTML 4.16.2 folds the values of its own list of names, and the
     // `s` flag folds none of them. The rule is asked once, here.
     const bool fold = attribute_value_folds(element, part.name_lower, part.ignore_case, part.case_sensitive);
-    if (part.any_namespace) {
+    if (part.namespace_form == AttributeNamespaceForm::any) {
         // Any attribute with this local name: what is after the prefix when
         // the attribute has a namespace, and the whole name when it has none.
         for (const auto& attribute : element.attributes()) {
@@ -1363,6 +1382,14 @@ bool match_attribute(const Element& element, const AttributePart& part) {
             // An attribute with a namespace is compared as written (HTML
             // 4.16.2): the folding is for the plain names of the list.
             if (same_name && match_attribute_value(part, attribute.value, !attribute.has_namespace() && fold)) return true;
+        }
+        return false;
+    }
+    if (!part.namespace_uri.empty()) {
+        for (const auto& attribute : element.attributes()) {
+            if (attribute.namespace_uri() == part.namespace_uri && attribute.local_name() == wanted) {
+                return match_attribute_value(part, attribute.value, false);
+            }
         }
         return false;
     }

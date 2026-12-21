@@ -1328,6 +1328,15 @@ std::size_t ComputedStyle::hash() const {
     hash_edges(h, calc_parts.margin);
     hash_edges(h, calc_parts.padding);
     hash_edges(h, calc_parts.inset);
+    // A `min()`/`max()`/`clamp()` kept whole for layout: the same reason as
+    // the length parts above -- two styles that differ only in one must not
+    // land in the same bucket.
+    if (calc_parts.deferred) {
+        hash_combine(h, 1u);
+        for (const auto& text : calc_parts.deferred->expr) {
+            hash_combine(h, std::hash<std::string>{}(text));
+        }
+    }
     hash_edges(h, border_width);
     hash_combine(h, static_cast<std::size_t>(border_style.top));
     hash_combine(h, static_cast<std::size_t>(border_style.right));
@@ -2916,31 +2925,115 @@ static bool defers_its_percentage(std::string_view prop) {
     return false;
 }
 
+/// The slot of `CalcParts::Deferred` a property's kept expression goes in, or
+/// `kCount` for a property that keeps none. The name is the physical one: the
+/// caller passes the `side` a logical property was resolved to.
+static ComputedStyle::CalcParts::Deferred::Slot deferred_slot(const std::string& name) {
+    using Slot = ComputedStyle::CalcParts::Deferred::Slot;
+    if (name == "width") return Slot::kWidth;
+    if (name == "height") return Slot::kHeight;
+    if (name == "min-width") return Slot::kMinWidth;
+    if (name == "max-width") return Slot::kMaxWidth;
+    if (name == "min-height") return Slot::kMinHeight;
+    if (name == "max-height") return Slot::kMaxHeight;
+    if (name == "margin-top") return Slot::kMarginTop;
+    if (name == "margin-right") return Slot::kMarginRight;
+    if (name == "margin-bottom") return Slot::kMarginBottom;
+    if (name == "margin-left") return Slot::kMarginLeft;
+    if (name == "padding-top") return Slot::kPaddingTop;
+    if (name == "padding-right") return Slot::kPaddingRight;
+    if (name == "padding-bottom") return Slot::kPaddingBottom;
+    if (name == "padding-left") return Slot::kPaddingLeft;
+    if (name == "top") return Slot::kInsetTop;
+    if (name == "right") return Slot::kInsetRight;
+    if (name == "bottom") return Slot::kInsetBottom;
+    if (name == "left") return Slot::kInsetLeft;
+    if (name == "text-indent") return Slot::kTextIndent;
+    return Slot::kCount;
+}
+
+// Whether a calculation mentions a percentage at all. A `min()` of two
+// lengths beside a `%` in a unit this evaluator does not know is not a basis
+// question, and the cascade's own `resolve_calc_functions` still answers it.
+static bool calc_has_percentage(const litebird::CalcNode& node) {
+    if (node.kind == litebird::CalcNode::Dimension && node.unit == "%") return true;
+    for (const auto& child : node.children) {
+        if (calc_has_percentage(child)) return true;
+    }
+    return false;
+}
+
+/// Rewrites the font-relative units of a kept expression into the pixels they
+/// stand for on the element being cascaded: `em` is its own font size, `rem`
+/// the root element's. Both are known here, at the only place the cascade sees
+/// them; layout, which answers the expression, has only the box and its
+/// containing block.
+static void resolve_font_units(litebird::CalcNode& node, float em, float rem) {
+    if (node.kind == litebird::CalcNode::Dimension) {
+        if (node.unit == "em") {
+            node.number *= em;
+            node.unit = "px";
+        } else if (node.unit == "rem") {
+            node.number *= rem;
+            node.unit = "px";
+        }
+        return;
+    }
+    for (auto& child : node.children) resolve_font_units(child, em, rem);
+}
+
 /// Splits a math function that carries a percentage into the length part it
 /// already knows and the share it is waiting on a containing block for
 /// (CSS Values 4 §10.1: `calc(50% + 2px)` is both at once). `em` and `rem` are
 /// what those two units mean here.
 ///
-/// False -- and the caller then answers the value the way it always has -- for
-/// anything that cannot be split without a basis this does not have: no math
-/// function, no percentage in it, a unit nothing here resolves (a viewport
-/// unit, a font metric), or a `min()`/`max()`/`clamp()` comparing a percentage
-/// against a length, which needs the basis before it can compare at all.
+/// A `min()`/`max()`/`clamp()` comparing a percentage against a length has no
+/// such split -- the comparison needs the basis -- so `deferred` comes back
+/// holding the expression's canonical text and the two numbers are zero; the
+/// caller keeps it and layout answers it. False, and the caller answers the
+/// value the way it always has, for anything else this cannot resolve without
+/// a basis it does not have: no math function, no percentage in it, or a unit
+/// nothing here resolves (a viewport unit, a font metric).
 static bool split_calc_percentage(std::string_view value, float em, float rem,
-                                  float& pixels, float& percent) {
+                                  float& pixels, float& percent, std::string& deferred) {
     litebird::CalcNode node;
     if (!litebird::calc_parse(std::string(value), node)) return false;
     litebird::CalcContext ctx;
     ctx.em = em;
     ctx.rem = rem;
     litebird::CalcTriple triple;
+    if (litebird::calc_eval(node, ctx, triple) && triple.dimension) {
+        // A calculation with no percentage left in it is a length, and a
+        // length is the cascade's to answer -- `resolve_calc_functions` does
+        // it, and does it for every property, not only these.
+        if (triple.percent == 0.0) return false;
+        pixels = static_cast<float>(triple.px);
+        percent = static_cast<float>(triple.percent);
+        return true;
+    }
+    // A `min()`, `max()` or `clamp()` comparing a percentage against a length
+    // is the one thing this split cannot do: the comparison is of magnitudes
+    // and a percentage is not one until it has the containing block to be a
+    // share of (CSS Values 4 §10.1). Give the evaluator a basis -- any basis
+    // -- and it resolves; that is the test for "this is a basis question".
+    // Anything else that fails here (a viewport unit, a font metric) is left
+    // to `resolve_calc_functions`, which has the viewport.
+    if (!calc_has_percentage(node)) return false;
+    ctx.percent_basis = 100.0;
     if (!litebird::calc_eval(node, ctx, triple) || !triple.dimension) return false;
-    // A calculation with no percentage left in it is a length, and a length is
-    // the cascade's to answer -- `resolve_calc_functions` does it, and does it
-    // for every property, not only these.
-    if (triple.percent == 0.0) return false;
-    pixels = static_cast<float>(triple.px);
-    percent = static_cast<float>(triple.percent);
+    // The kept expression is answered at layout, against a containing block
+    // the cascade does not have -- but `em` and `rem` are not of the block:
+    // they are the element's own font size and the root's, both of which the
+    // cascade has just settled. Rewrite them to the pixels they stand for
+    // before the text is stored, or `width: min(50%, 10em)` is compared
+    // against 16px wherever the box is laid out (the element's 25px font
+    // made Chromium's 250 where the engine answered 160).
+    litebird::CalcNode kept = node;
+    resolve_font_units(kept, em, rem);
+    deferred = litebird::calc_detail::serialize_root(kept);
+    if (deferred.empty()) return false;
+    pixels = 0.0f;
+    percent = 0.0f;
     return true;
 }
 
@@ -4834,11 +4927,22 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     bool deferred = false;
     float deferred_pixels = 0.0f;
     float deferred_percent = -1.0f;
+    std::string deferred_expr;
     if (val.find('(') != std::string::npos && defers_its_percentage(prop) &&
-        split_calc_percentage(val, m_em_base, m_root_font_size, deferred_pixels, deferred_percent)) {
+        split_calc_percentage(val, m_em_base, m_root_font_size, deferred_pixels, deferred_percent,
+                              deferred_expr)) {
         deferred = true;
     }
-    if (!deferred && val.find('(') != std::string::npos) {
+    // A deferred `width`, `min-width` or `max-width` keeps the cascade's
+    // viewport answer in the style as well as the expression: the table
+    // algorithm reads a cell child's width to size its column *before* layout
+    // resolves it, and an `auto` there collapses the column (a `<td>` with
+    // `<div style="width:min(50%,400px)">` was 12 wide where Chromium makes
+    // the column 400). Layout overwrites the field with the containing block's
+    // answer, so the box is still measured against its block.
+    const bool deferred_keeps_viewport =
+        deferred && (prop == "width" || prop == "min-width" || prop == "max-width");
+    if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos) {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -5532,6 +5636,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *pixels = -1.0f;
             *percent = deferred_percent;
             *calc_static = deferred_pixels;
+            if (!deferred_expr.empty()) {
+                // A `min()`/`max()`/`clamp()` of a percentage and a length:
+                // the comparison is layout's, so the expression is kept whole
+                // and no share is carried (CSS Values 4 §10.1). A width keeps
+                // the viewport answer the cascade just computed as a fallback
+                // for the intrinsic sizing that reads the style before layout;
+                // `resolve_percentages` overwrites it with the block's answer.
+                *percent = kNoPercent;
+                if (deferred_keeps_viewport) *pixels = parse_length(val, -1.0f);
+                style.calc_parts.set_deferred(deferred_slot(prop), std::move(deferred_expr));
+            }
         } else {
             const bool pct = is_percentage_value(val);
             const float length = parse_length(val, -1.0f);
@@ -5579,6 +5694,14 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 px = 0.0f;
                 percent = deferred_percent;
                 calc_static = deferred_pixels;
+                if (!deferred_expr.empty()) {
+                    // The comparison is layout's, so the expression is kept
+                    // whole. `used_insets` adds `inset_percent` straight into
+                    // the answer and has no `kNoPercent` case, so the share is
+                    // zero here and the whole answer is the length part.
+                    percent = 0.0f;
+                    style.calc_parts.set_deferred(deferred_slot(side), deferred_expr);
+                }
                 return;
             }
             const float number = parse_length(val, 0.0f);
@@ -5669,6 +5792,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 *percent = deferred_percent;   // the share is layout's
                 *pixels = 0.0f;
                 *calc_static = deferred_pixels;
+                if (!deferred_expr.empty()) {
+                    // The comparison is layout's, so the expression is kept
+                    // whole and no share is carried (CSS Values 4 §10.1).
+                    *percent = kNoPercent;
+                    style.calc_parts.set_deferred(deferred_slot(side), deferred_expr);
+                }
             } else if (is_percentage_value(val)) {
                 *percent = parse_length(val, 0.0f);   // resolved by layout
                 *pixels = 0.0f;
@@ -5707,6 +5836,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *percent = deferred_percent;   // the share is layout's
             *pixels = 0.0f;
             *calc_static = deferred_pixels;
+            if (!deferred_expr.empty()) {
+                // The comparison is layout's, so the expression is kept whole
+                // and no share is carried (CSS Values 4 §10.1).
+                *percent = kNoPercent;
+                style.calc_parts.set_deferred(deferred_slot(side), deferred_expr);
+            }
         } else if (is_percentage_value(val)) {
             *percent = non_negative_share(parse_length(val, 0.0f));   // resolved by layout
             *pixels = 0.0f;
@@ -6085,6 +6220,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.text_indent = 0.0f;
                 style.text_indent_percent = deferred_percent;
                 style.text_indent_calc = deferred_pixels;
+                if (!deferred_expr.empty()) {
+                    // The comparison is layout's, so the expression is kept
+                    // whole and no share is carried (CSS Values 4 §10.1).
+                    style.text_indent_percent = kNoPercent;
+                    style.calc_parts.set_deferred(deferred_slot("text-indent"), deferred_expr);
+                }
             } else if (is_percentage_value(val)) {
                 style.text_indent = 0.0f;
                 style.text_indent_percent = parse_length(val, 0.0f);

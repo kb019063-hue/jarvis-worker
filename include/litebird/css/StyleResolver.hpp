@@ -7,6 +7,7 @@
 #include "litebird/css/StyleSheet.hpp"
 #include "litebird/render/ImageFilter.hpp"
 #include "litebird/render/FontRenderer.hpp"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -859,10 +860,59 @@ struct ComputedStyle {
         EdgeSizes padding{};
         EdgeSizes inset{};
 
+        // A `min()`, `max()` or `clamp()` that compares a percentage against a
+        // length: the comparison is a magnitude comparison, and a percentage
+        // is not a magnitude until it has the containing block to be a share
+        // of (CSS Values 4 §10.1). The cascade has no such block, so the
+        // expression is kept whole here -- its canonical text -- and
+        // `LayoutBox::resolve_percentages` answers it where the block is
+        // named. One record for the whole style, empty (and usually null) for
+        // a style with no such value, so the common style carries only the
+        // pointer and the `calc()` length parts above stay the whole cost of
+        // the ordinary case.
+        struct Deferred {
+            enum Slot : std::size_t {
+                kWidth, kHeight, kMinWidth, kMaxWidth, kMinHeight, kMaxHeight,
+                kMarginTop, kMarginRight, kMarginBottom, kMarginLeft,
+                kPaddingTop, kPaddingRight, kPaddingBottom, kPaddingLeft,
+                kInsetTop, kInsetRight, kInsetBottom, kInsetLeft,
+                kTextIndent, kCount
+            };
+            std::array<std::string, kCount> expr{};
+
+            bool empty() const {
+                for (const auto& text : expr) {
+                    if (!text.empty()) return false;
+                }
+                return true;
+            }
+            bool operator==(const Deferred& other) const = default;
+        };
+        std::shared_ptr<const Deferred> deferred;
+
+        // Copy-on-write: a style is built by one declaration at a time, and
+        // the record is shared between the styles that inherit it.
+        void set_deferred(Deferred::Slot slot, std::string text) {
+            auto record = std::make_shared<Deferred>();
+            if (deferred) *record = *deferred;
+            record->expr[slot] = std::move(text);
+            deferred = record;
+        }
+
         // Part of the style's identity: two boxes whose `calc()` length parts
         // differ must not share one cached style, and the pool compares with
         // this (the hash below is a key, not a proof).
-        bool operator==(const CalcParts& other) const = default;
+        bool operator==(const CalcParts& other) const {
+            if (width != other.width || height != other.height || min_width != other.min_width ||
+                max_width != other.max_width || min_height != other.min_height ||
+                max_height != other.max_height || margin != other.margin || padding != other.padding ||
+                inset != other.inset) {
+                return false;
+            }
+            if (deferred.get() == other.deferred.get()) return true;
+            if (!deferred || !other.deferred) return false;
+            return *deferred == *other.deferred;
+        }
     };
     CalcParts calc_parts{};
 
@@ -873,7 +923,8 @@ struct ComputedStyle {
                margin_percent.top != kNoPercent || margin_percent.right != kNoPercent ||
                margin_percent.bottom != kNoPercent || margin_percent.left != kNoPercent ||
                padding_percent.top != kNoPercent || padding_percent.right != kNoPercent ||
-               padding_percent.bottom != kNoPercent || padding_percent.left != kNoPercent;
+               padding_percent.bottom != kNoPercent || padding_percent.left != kNoPercent ||
+               (calc_parts.deferred && !calc_parts.deferred->empty());
     }
 
     // Floats and clearance (CSS 2.1, sections 9.5 and 9.5.2)

@@ -518,14 +518,11 @@ python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take
   engine's real-time limit of 10 seconds, which says so on standard error:
   look for that line before you call it chance.
 - **Whoever changes CI or writes a suite**: a suite must not need a suite
-  before it. A suite that measures time gives itself room in the sanitizer
-  build (`#if defined(__SANITIZE_ADDRESS__)`), and a check that measures
-  time is given the machine to itself once before it fails. A new check of
-  the sanitizer build goes into the part of `make asan-core` it belongs
-  with, and `tools/ci/check_ci_parts.py` fails a part that no job runs. What
-  a run takes depends on the machine by a factor of two: read
-  `python3 tools/ci/run_report.py N --times` for several runs before you
-  change anything.
+  before it; one that measures time gives itself room in the sanitizer
+  build (`#if defined(__SANITIZE_ADDRESS__)`) and the machine to itself
+  once before it fails; a new check goes into the part of `make asan-core`
+  it belongs with, which `tools/ci/check_ci_parts.py` fails when no job
+  runs it. A run's time varies twofold: read `run_report.py N --times`.
 
 - **A test with a date written into it fails for everybody on the day the
   clock passes it**: give the tool its "now" from the test.
@@ -585,9 +582,9 @@ python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take
   `origin` has everything and the pull request lists it. That is the
   sandbox, not lost work: `git rev-parse HEAD` against
   `git ls-remote origin refs/heads/BRANCH` says so before you redo
-  anything. Nothing reads your tree before it merges — `check_pr.py merge
-  N` asks GitHub, which knows only the pushed commit — so a tree that
-  does not hold what CI tested signs nothing.
+  anything. Nothing reads your tree before it merges (`check_pr.py merge
+  N` asks GitHub), so a tree that does not hold what CI tested signs
+  nothing.
 - **The clone is shallow: `git fetch --unshallow origin` before a merge, a
   `git merge-base` or a `git log`.** "refusing to merge unrelated
   histories", or a commit of `main` that "is not an ancestor", is that and
@@ -769,7 +766,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`**~~ **Done in Phase 1187** ([phase](docs/phases/1187-the-rows-that-were-already-done.md), [finding](docs/findings/1187-the-board-offered-finished-work.md)) ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) — done in [Phase 1131](docs/phases/1131-reflect-ownkeys-lists-the-symbol-keys-of-a-native-function.md): the list asked the property cell for the symbols, and a native function keeps its properties loose until a cell is made, so the five constructors listed no symbol key at all | | | |
 | | | | |
-| **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
+| ~~**What the DOM corpus cannot ask**~~ **Done in Phase 1270** ([phase](docs/phases/1270-a-min-max-clamp-percentage-compares-against-the-containing-block.md), [finding](docs/findings/1270-the-comparison-was-made-against-the-viewport.md)) ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |

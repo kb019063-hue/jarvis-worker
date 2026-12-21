@@ -1,0 +1,91 @@
+<!DOCTYPE html><html><head></head><body></body><script>
+        document.body.setAttribute('style', 'margin:0;width:800px');
+        document.documentElement.setAttribute('style', 'margin:0');
+        function el(tag, attrs, text) {
+            var e = document.createElement(tag);
+            for (var k in attrs) e.setAttribute(k, attrs[k]);
+            if (text !== undefined) e.textContent = text;
+            return e;
+        }
+        function rule(s) { document.head.appendChild(el('style', {}, s)); }
+        var store = {};
+        function measure(name, build) {
+            var w = el('div', { style: 'width:800px;position:relative;display:flow-root' });
+            var host = build(w);
+            w.appendChild(host);
+            document.body.appendChild(w);
+            var r = host.getBoundingClientRect();
+            store[name] = Math.round(r.width) + 'x' + Math.round(r.height) + '@' + Math.round(r.y);
+        }
+        measure('clearfix', function (w) {
+            rule('.x0::after { content: ""; display: block; clear: both }');
+            var h = el('div', { class: 'x0' });
+            h.appendChild(el('div', { style: 'float:left;width:50px;height:40px' }));
+            return h;
+        });
+        measure('block-before', function (w) {
+            rule('.a1::before { content: "x"; display: block }');
+            var h = el('div', { class: 'a1' });
+            h.appendChild(el('div', {}, 'one'));
+            return h;
+        });
+        measure('block-after-hw', function (w) {
+            rule('.a2::after { content: "y"; display: block; height: 30px; width: 50px }');
+            var h = el('div', { class: 'a2' });
+            h.appendChild(el('div', {}, 'one'));
+            return h;
+        });
+        measure('block-before-h', function (w) {
+            rule('.a3::before { content: ""; display: block; height: 20px }');
+            var h = el('div', { class: 'a3' });
+            h.appendChild(el('div', {}, 'one'));
+            return h;
+        });
+        measure('block-before-m', function (w) {
+            rule('.a4::before { content: "m"; display: block; margin: 10px 0; text-align: right }');
+            var h = el('div', { class: 'a4' });
+            h.appendChild(el('div', {}, 'one'));
+            return h;
+        });
+        measure('list-item', function (w) {
+            rule('.a5::before { content: "li"; display: list-item }');
+            var h = el('div', { class: 'a5' });
+            h.appendChild(el('div', {}, 'one'));
+            return h;
+        });
+        measure('table', function (w) {
+            rule('.a6::before { content: "tb"; display: table }');
+            var h = el('div', { class: 'a6' });
+            h.appendChild(el('div', {}, 'one'));
+            return h;
+        });
+        measure('inline-block', function (w) {
+            rule('.a7::before { content: "ib"; display: inline-block; width: 40px; height: 20px }');
+            return el('div', { class: 'a7' });
+        });
+        measure('flexhost', function (w) {
+            rule('.a8::before { content: "1" } .a8::after { content: "3" }');
+            return el('div', { class: 'a8', style: 'display:flex' });
+        });
+        rule('.a9::after { content: "ab"; position: absolute; right: 0; top: 0 }');
+        rule('.b1::before { content: "fl"; float: right }');
+        var abs = el('div', { class: 'a9' });
+        abs.appendChild(el('div', {}, 'one'));
+        var absr = el('div', { style: 'width:800px;position:relative;display:flow-root' });
+        absr.appendChild(abs);
+        document.body.appendChild(absr);
+        var flr = el('div', { style: 'width:800px;position:relative;display:flow-root' });
+        flr.appendChild(el('div', { class: 'b1' }));
+        flr.appendChild(el('div', {}, 'one'));
+        document.body.appendChild(flr);
+        function rect(id) {
+            var b = document.getElementById(id).getBoundingClientRect();
+            return Math.round(b.x) + ',' + Math.round(b.y) + ',' + Math.round(b.width) + ',' + Math.round(b.height);
+        }
+        function rectOf(e) {
+            var b = e.getBoundingClientRect();
+            return Math.round(b.x) + ',' + Math.round(b.y) + ',' + Math.round(b.width) + ',' + Math.round(b.height);
+        }
+    
+var o = document.createElement('pre'); o.setAttribute('style','margin:0'); document.body.appendChild(o);
+o.textContent = getComputedStyle(document.querySelector('.b1'), '::before').width + ' / ' + getComputedStyle(document.querySelector('.b1'), '::before').height;</script></html>

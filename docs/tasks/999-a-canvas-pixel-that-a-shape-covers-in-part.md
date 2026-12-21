@@ -31,7 +31,21 @@ covered pixel when it is composited.
 `src/render/Canvas2D.cpp` is also what #975 changes: this row is not to be
 in work beside it.
 
-**Still open:** the coverage of a pixel that a rectangle, a path, a stroke
-or a clip touches in part, as the browser reads it back; the page's 450
-questions are in the landing session's note of 9 December in #975, group D
-of its script.
+## Done in Phase 1260
+
+Closed in [Phase 1260](../phases/1260-canvas-subpixel-coverage-and-aa.md)
+([finding 1260](../findings/1260-canvas-edge-coverage-and-shader-blending.md)).
+Analytic shader-AA rect/quad/circle coverage, Direct3D/Skia 4× MSAA subpixel
+offsets, distinct shader coverage blending (`compose_shader_pixel`), single-rect
+continuous clip tracking, partial-coverage `clearRect`, closing `closePath()`
+vertices, and `(px + 0.5, py + 0.5)` gradient sampling cut `h.js` mismatches
+against Chromium 158 from `748 / 2,197` to `113 / 2,197` (`mended 635, LOST 0`),
+`ag.js` from `220 / 1,232` to `44 / 1,232` (`mended 176, LOST 0`), `coverage.js`
+from `88 / 128` to `16 / 128` cells (`0 LOST`), `control.js` to `11 / 11`, and
+`fillrect.js` to `10 / 10`.
+
+**Still open:** the remaining 113 / 2,197 lines in `docs/probe-975/h.js`
+(unpremultiplied hardware 4× MSAA vs A8 mask blending on `H clip triangle`,
+`H clip rect ... then triangle`, `H quadratic`, `H triangle*`, and 10
+single-LSB rounding points) and the `11/16` vs `9/16` 4-sample offset delta in
+`docs/probe-975/coverage.js`.

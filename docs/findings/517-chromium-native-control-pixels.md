@@ -781,3 +781,90 @@ Exact/negative tests include an RGBA-byte change, wrong dimensions, an
 out-of-tile mask and explicit lost-pixel accounting; the reused browser check
 verifies the version and custom companion face, not canvas font resolution
 directly. Strict full-RGBA H3 equality remains unmet.
+
+## Standalone select baseline controls
+
+A **separate**, static page reduces the H3 paragraph to the same label and
+blank-option select, beside an otherwise identical paragraph with a zero-size
+baseline-aligned inline-block marker appended immediately after the select.
+There are text-only and non-empty selected-option pairs as controls. This is
+not the frozen modal: focus, modal centering, upstream scripts, and dialog
+layout are absent. It cannot establish the H3 pixel cause. No renderer or
+frozen reference was changed.
+
+On baseline `aaa30ff72636cf440bbd431040d009a020de0646`, at 800×600,
+Chromium 131.0.6778.0 and the engine each produced two identical runs. Within
+each renderer the marker left each measured paragraph, label and select
+rectangle unchanged, and its DOM rectangle was zero-sized. Relative to the
+paragraph top, blank **and** filled controls measured:
+
+| Observation | Chromium | Engine |
+|---|---:|---:|
+| paragraph height | 20 | 21 |
+| label top / height | 0 / 19 | 1 / 19 |
+| select top / height | 1 / 19 | 2 / 19 |
+| marker bottom (relative to paragraph top) | 15 | 15.0390625 |
+
+The text-only paragraph was 19px high with its label at top 0 in both.
+Chromium's select computed `vertical-align`, `margin-top`, `height`,
+`line-height`, `font-size` were `baseline`, `0px`, `19px`, `normal`,
+`13.3333px`; the engine's script API returned `baseline`, `0px`, `15px`,
+`normal`, `16px`. These are **computed-style API readings**, not proof that
+paint/layout used those values. The engine marker reports 15.0390625 for all
+three cases even though the label moves by 1px in the select cases; marker
+non-perturbation alone does not prove the engine reports its visual baseline
+correctly. That inconsistency needs an independent engine baseline/paint
+cross-check before any baseline-cause claim or fix. In particular, the
+observation does not prove that a missing blank-select line box causes the
+height discrepancy: the filled select also differs.
+
+The geometry comparator enforces exact numeric/style equality and rejects
+missing, malformed or duplicate observations and perturbing/nonzero-size
+markers. It is not a pixel comparator and is expected to exit 1 on the current
+pair. It must not replace the strict full-RGBA H3 gate.
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+# Install the pinned browser and libraries using the earlier recipe.
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/select_baseline_reference.cjs" > build/select-reference.txt
+make -j2 all
+build/litebird --run-script "$H/select_baseline_observe.js" \
+  "$H/select_baseline_probe.html" > build/select-engine.txt
+python3 "$H/test_select_baseline_compare.py"
+# Expected exit 1: current observations differ.
+python3 "$H/select_baseline_compare.py" build/select-reference.txt build/select-engine.txt
+```
+
+### Paint cross-check of the marker question
+
+An independent check renders the same page with the actual bitmap renderer,
+reads paragraph origins from `--dump-layout`, and compares the entire 129×19
+RGBA label crop at the same paragraph-relative location. That crop ends
+before the select. All six label crops (blank/filled/text-only, with and
+without marker) were **exactly equal**, zero differing pixels against the
+text-only control. Their label ink is nonempty; viewport, crop boundaries,
+paragraph geometry, and unique rows are checked. This is same-engine pixel
+comparison, not Chromium equality. It shows that in these controls the
+script-reported 1px label-top difference did **not** move the actual label
+pixels relative to the paragraph.
+
+The engine display list also reports each `Favorite` text command at its
+paragraph's top (absolute y 16, 53, 90, 125, 160, 197), rather than 1px below
+it in the select cases. A DrawText position is the top of its text box, not
+itself the baseline; all six labels have the same styling. The marker DOM
+rectangle thus agrees with the unchanged painted label position in this
+sample, while the label's script rectangle does not. This validates the
+*relative paint observation* only, not the marker's absolute baseline against
+a browser oracle, and does not decide the cause of the 21px line or its H3
+impact. It is a reason not to infer a 1px text-paint shift from the DOM label
+rectangle alone.
+
+```sh
+python3 -m pip install --target build/python-deps Pillow
+PYTHONPATH=build/python-deps python3 "$H/test_select_baseline_paint_check.py"
+PYTHONPATH=build/python-deps python3 "$H/select_baseline_paint_check.py" build/litebird
+```
+
+The paint-check negative controls include an alpha-only pixel change, empty
+ink, fractional/out-of-bounds crops and missing/duplicate paragraph boxes.

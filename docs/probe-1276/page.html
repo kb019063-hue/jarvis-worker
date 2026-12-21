@@ -1,0 +1,22 @@
+<!DOCTYPE html><html><body><pre id="o">PENDING</pre>
+<div style="display:flex" id="nav1"><span id="s1">logo</span></div>
+<div style="display:flex"><div style="display:flex" id="nav2"><span id="s2">logo</span></div><div style="height:40px">tall</div></div>
+<div style="display:flex"><div style="display:flex" id="nav3"><a id="a1">one</a><a id="a2">two</a></div></div>
+<div style="display:flex"><div style="display:flex" id="nav4"><b id="b1">bold</b><i id="i1">it</i><em id="e1">em</em></div></div>
+<div style="display:inline-flex" id="nav5"><span id="s5">inline</span></div>
+<div style="display:grid" id="g1"><span id="gs">gridspan</span></div>
+<script>
+function r(id) { var e = document.getElementById(id); var b = e.getBoundingClientRect();
+  return Math.round(b.left*10)/10 + ' ' + Math.round(b.top*10)/10 + ' ' + Math.round(b.width*10)/10 + ' ' + Math.round(b.height*10)/10; }
+function o(id) { var e = document.getElementById(id); return e.offsetWidth + 'x' + e.offsetHeight + '+' + e.offsetLeft + '+' + e.offsetTop; }
+var out = [
+ 's1 rect=' + r('s1'), 's1 off=' + o('s1'), 's1 display=' + getComputedStyle(document.getElementById('s1')).display,
+ 's1 rects=' + document.getElementById('s1').getClientRects().length,
+ 's2 rect=' + r('s2'), 's2 display=' + getComputedStyle(document.getElementById('s2')).display,
+ 'a1 rect=' + r('a1'), 'a2 rect=' + r('a2'),
+ 'b1 rect=' + r('b1'), 'i1 rect=' + r('i1'), 'e1 rect=' + r('e1'),
+ 's5 rect=' + r('s5'), 's5 display=' + getComputedStyle(document.getElementById('s5')).display,
+ 'gs rect=' + r('gs'), 'gs display=' + getComputedStyle(document.getElementById('gs')).display
+];
+document.getElementById('o').textContent = out.join('\n');
+</script></body></html>

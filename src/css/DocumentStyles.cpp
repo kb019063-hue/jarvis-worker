@@ -447,17 +447,25 @@ bool load_css_resource(
         return false;
     }
 
-    // Cross-origin stylesheets loaded in no-cors mode must not adopt non-CSS
-    // error HTML/JSON responses if a MIME type was explicitly non-CSS on 2xx
-    // cross-origin (CSS2.1 / HTML CSS-scary-data protection).
-    if (resp.cross_origin && !resp.content_type.empty()) {
+    // What Chromium 158 refuses to apply as a stylesheet, measured case by
+    // case in tools/nosniff/matrix.py: a response whose Content-Type is
+    // present and is not `text/css` never applies, whatever the origin --
+    // this used to be asked of cross-origin responses only (CSS2.1's
+    // CSS-scary-data) -- and under X-Content-Type-Options: nosniff one with
+    // no Content-Type at all does not apply either. `text/css` applies with
+    // or without the header, and a missing Content-Type without the header
+    // applies. A refusal caches as a failure, as a 404's does.
+    if (!resp.content_type.empty()) {
         MimeType mime;
-        if (MimeType::parse(resp.content_type, mime)) {
-            if (!(mime.type == "text" && mime.subtype == "css")) {
-                if (cache) cache->by_url[resolved_key] = StyleSheetCache::Entry{false, {}, {}, {}, {}, {}};
-                return false;
-            }
+        const bool is_css = MimeType::parse(resp.content_type, mime) &&
+                            mime.type == "text" && mime.subtype == "css";
+        if (!is_css) {
+            if (cache) cache->by_url[resolved_key] = StyleSheetCache::Entry{false, {}, {}, {}, {}, {}};
+            return false;
         }
+    } else if (ResourceLoader::has_nosniff(resp)) {
+        if (cache) cache->by_url[resolved_key] = StyleSheetCache::Entry{false, {}, {}, {}, {}, {}};
+        return false;
     }
 
     std::string chosen_charset;

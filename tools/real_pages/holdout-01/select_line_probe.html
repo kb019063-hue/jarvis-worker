@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Select line height: orthogonal author overrides</title>
+<style>.marker {display:inline-block;width:0;height:0;margin:0;padding:0;border:0;vertical-align:baseline}</style>
+<p id="default-control"><label id="default-control-label" for="default-control-select">Favorite animal:</label> <select id="default-control-select"><option></option><option>Brine shrimp</option><option>Red panda</option><option>Spider monkey</option></select></p>
+<p id="default-marker"><label id="default-marker-label" for="default-marker-select">Favorite animal:</label> <select id="default-marker-select"><option></option><option>Brine shrimp</option><option>Red panda</option><option>Spider monkey</option></select><span class="marker" id="default-baseline"></span></p>
+<p id="margin-control"><label id="margin-control-label" for="margin-control-select">Favorite animal:</label> <select id="margin-control-select" style="margin-top:0"><option></option><option>Brine shrimp</option><option>Red panda</option><option>Spider monkey</option></select></p>
+<p id="margin-marker"><label id="margin-marker-label" for="margin-marker-select">Favorite animal:</label> <select id="margin-marker-select" style="margin-top:0"><option></option><option>Brine shrimp</option><option>Red panda</option><option>Spider monkey</option></select><span class="marker" id="margin-baseline"></span></p>
+<p id="align-control"><label id="align-control-label" for="align-control-select">Favorite animal:</label> <select id="align-control-select" style="vertical-align:baseline"><option></option><option>Brine shrimp</option><option>Red panda</option><option>Spider monkey</option></select></p>
+<p id="align-marker"><label id="align-marker-label" for="align-marker-select">Favorite animal:</label> <select id="align-marker-select" style="vertical-align:baseline"><option></option><option>Brine shrimp</option><option>Red panda</option><option>Spider monkey</option></select><span class="marker" id="align-baseline"></span></p>
+<p id="both-control"><label id="both-control-label" for="both-control-select">Favorite animal:</label> <select id="both-control-select" style="margin-top:0;vertical-align:baseline"><option></option><option>Brine shrimp</option><option>Red panda</option><option>Spider monkey</option></select></p>
+<p id="both-marker"><label id="both-marker-label" for="both-marker-select">Favorite animal:</label> <select id="both-marker-select" style="margin-top:0;vertical-align:baseline"><option></option><option>Brine shrimp</option><option>Red panda</option><option>Spider monkey</option></select><span class="marker" id="both-baseline"></span></p>
+<p id="text-control"><label id="text-control-label">Favorite animal:</label></p>
+<p id="text-marker"><label id="text-marker-label">Favorite animal:</label><span class="marker" id="text-baseline"></span></p>

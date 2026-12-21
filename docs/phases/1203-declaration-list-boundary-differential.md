@@ -11,4 +11,4 @@ Verification:
 - `python3 tools/computed/diff_declarations.py --count 400 --seed 3` — 400 cases, 11,764 graded, 331 excluded, 0 disagreements, 0 unanswered, 0 refusals.
 - `python3 tools/computed/diff_declarations.py --count 1000 --seed 2` — 1,000 cases, 29,563 graded, 847 excluded, 0 disagreements, 0 unanswered, 0 refusals.
 
-The three engine causes found are carried as separate open tasks under the originating task row: comment-separated margin shorthand, semicolon recovery in custom-property blocks, and ordering when a custom property is repeated after another declaration. The oracle-only disagreement remains documented in the originating task and is not an engine debt.
+The three engine causes found are recorded as separate rows in the originating task's write-up: comment-separated margin shorthand, semicolon recovery in custom-property blocks, and ordering when a custom property is repeated after another declaration. The oracle-only disagreement remains documented there and is not an engine debt.

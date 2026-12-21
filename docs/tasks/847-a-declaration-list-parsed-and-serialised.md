@@ -4,13 +4,21 @@
 
 A probe run before the pull request was opened, over 25 declaration lists, found jsdom 31.0.0 and Chromium 158.0.0 agreeing on **49 of 50** answers — down to `width: calc(10px + 2em)` coming back `calc(2em + 10px)`, `background: url(a.png)` coming back `url("a.png")`, `margin: 1px 2px 3px 4px 5px` being refused whole, `margin: 1px 2px 3px` expanding to four longhands, a duplicate keeping the last declaration and its `!important`, and `color: red !important junk` being refused. Two implementations agreeing on that text is what makes the text an expectation.
 
-**What Phase 1203 did** ([phase](docs/phases/1203-declaration-list-boundary-differential.md), [finding](docs/findings/1203-declaration-list-reference-divergences.md)): expanded the corpus with declaration-boundary and custom-property token-stream cases; diagnosed three reference-agreed engine divergences and one oracle disagreement; kept the ledger empty and recorded the three engine causes as separate follow-up tasks. The vocabulary has 126 lists. The 400-case seed-3 run graded 11,764 answers with 331 exclusions and zero engine disagreements; the 1,000-case seed-2 run graded 29,563 answers with 847 exclusions and zero engine disagreements. The 200-case seed-1 baseline also passed with zero disagreements.
+**What Phase 1203 did** ([phase](docs/phases/1203-declaration-list-boundary-differential.md), [finding](docs/findings/1203-declaration-list-reference-divergences.md)): expanded the corpus with declaration-boundary and custom-property token-stream cases; diagnosed three reference-agreed engine divergences and one oracle disagreement; kept the ledger empty. The vocabulary has 126 lists. The 400-case seed-3 run graded 11,764 answers with 331 exclusions and zero engine disagreements; the 1,000-case seed-2 run graded 29,563 answers with 847 exclusions and zero engine disagreements. The 200-case seed-1 baseline also passed with zero disagreements.
 
-**Still open:** the three engine defects documented in [comment-separated margin shorthand](docs/tasks/1203-comment-separated-margin-shorthand.md), [custom-property block boundary](docs/tasks/1203-custom-property-block-boundary.md), and [custom-property duplicate ordering](docs/tasks/1203-custom-property-duplicate-order.md). The oracle-only disagreement on `--x: red !important junk` remains ungraded because jsdom and Chromium differ. These cases are held out of the zero-debt corpus until the engine fixes are independently claimed and verified; the empty ledger is not being used to conceal the known divergences.
+**Still open:** the three engine causes below, each recorded as its own row. These examples are held out of the zero-debt corpus until fixes can be independently claimed and verified. The ledger remains empty; known mismatches are not disguised as regressions or omitted from this write-up.
+
+| Cause | Minimal input | References | Litebird |
+|---|---|---|---|
+| Comment-separated margin shorthand | `margin: 1px/**/2px/**/3px/**/4px` | Accepts four-value margin | Rejects declaration |
+| Custom-property block boundary | `--x: { a: b; c: d }` | Keeps token stream intact | Serializes a different value |
+| Repeated custom-property order | `--x: red; color: var(--x); --x: blue` | Emits `color` before `--x` | Emits `--x` before `color` |
+
+The oracle-only disagreement on `--x: red !important junk` remains ungraded because jsdom and Chromium differ.
 
 ## Files
 
-`tools/computed/declarations.py`, `tools/computed/diff_declarations.py`, `tests/computed/declaration-ledger.txt`, `AGENTS.md`, `docs/phases/1203-declaration-list-boundary-differential.md`, `docs/findings/1203-declaration-list-reference-divergences.md`, `docs/tasks/1203-comment-separated-margin-shorthand.md`, `docs/tasks/1203-custom-property-block-boundary.md`, `docs/tasks/1203-custom-property-duplicate-order.md`
+`tools/computed/declarations.py`, `tools/computed/diff_declarations.py`, `tests/computed/declaration-ledger.txt`, `docs/phases/1203-declaration-list-boundary-differential.md`, `docs/findings/1203-declaration-list-reference-divergences.md`
 
 ## Described in
 

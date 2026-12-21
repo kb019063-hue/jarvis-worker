@@ -133,13 +133,16 @@ const std::unordered_set<std::string>& known_properties() {
 }
 
 std::string canonical_css_property(const std::string& lower) {
-    // Where a prefixed name is an alias for a base property, the base's name
+    // Where a legacy name is an alias for a base property, the base's name
     // is what is stored and what the base's grammar is checked against. The
     // four `-webkit-` names that are properties of their own —
     // `-webkit-text-fill-color`, `-webkit-box-orient`, `-webkit-line-clamp`
     // and `-webkit-tap-highlight-color` — are not here (Phase 962, finding
     // 962; the table of what routes and what keeps its prefix is the finding's).
     static const std::unordered_map<std::string, std::string> s_aliases = {
+        // CSS Text's legacy alias shares storage, validation and CSSOM reads
+        // with overflow-wrap, including the wordWrap script property.
+        {"word-wrap", "overflow-wrap"},
         {"-webkit-transform", "transform"},
         {"-webkit-transition", "transition"},
         {"-webkit-transition-delay", "transition-delay"},

@@ -377,19 +377,16 @@ the same time will both have changed them. So:
 
 ### The numbers are generated, not copied
 
-A pull request that moved a score or a corpus refreshes the published
-figures with `make metrics`: every live figure in `README.md` and
-`ROADMAP.md` carries a marker that names it, and is rewritten from
-`docs/metrics.json` and from the tree. `make check-numbers` fails when a
-marked figure disagrees. It never lowers a floor: a floor that would go down
-is a regression, and is reported instead. A number without a marker is
-history, and is left alone. The suite count is the landing session's
-(`make metrics-suites`). `XML_FLOOR` and the two ASan floors are a person's
-to correct, and `docs/metrics.json` says why.
+Score/corpus: `make metrics` rewrites marked `README.md`/`ROADMAP.md` figures
+from `docs/metrics.json` and the tree; `make check-numbers` verifies them and
+never lowers floors. Unmarked figures are history. Landing refreshes suite
+counts (`make metrics-suites`). People maintain `XML_FLOOR` and both ASan
+floors; see `docs/metrics.json`.
 
-A figure that is derived stays derived. `unit_suites` is in the ledger with a
-`"derived"` marker, not a number, because `tools/ci/check_numbers.py` counts it
-from the tree and lists it in `LANDING_SESSIONS`. 
+A figure that is derived stays derived. `unit_suites` stays marked `"derived"`
+in the ledger, not a number: `tools/ci/check_numbers.py` counts it from the
+tree and lists it in `LANDING_SESSIONS`. Never copy a count; suite additions
+make it stale.
 
 ## What "done" means
 
@@ -868,7 +865,7 @@ was when the last watch ended.
 | | | | |
 | ~~**The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th**~~ **Done in Phase 1230** ([phase](docs/phases/1230-a-document-reads-all-its-stylesheets.md), [finding](docs/findings/1230-the-256th-sheet-was-the-last-one-read.md)) ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
 | | | | |
-| **An inline generated box takes no padding, border or margin: it is laid out as its text alone** ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
+| ~~**An inline generated box takes no padding, border or margin: it is laid out as its text alone**~~ **Done in Phase 1172** ([phase](docs/phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](docs/findings/1172-an-inline-pseudo-was-only-a-text-run.md)) ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
 | ~~**A generated box's text is not joined to the text after it when a line breaks**~~ **Done in Phase 1240** ([phase](docs/phases/1240-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md), [finding](docs/findings/1240-generated-boxs-text-is-not-joined-to-the-text-after-it.md)) ([task](docs/tasks/1106-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md)) | | | |
 | | | | |

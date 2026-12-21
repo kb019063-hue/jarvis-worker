@@ -15,11 +15,23 @@ namespace litebird {
 
 namespace {
 
-/// Longest unbreakable word in a text box, in pixels. Use the same font and
+struct WordWidthSummary {
+    float first{0.0f};
+    float last{0.0f};
+    float widest{0.0f};
+    bool starts_with_space{false};
+    bool ends_with_space{false};
+    bool one_word{false};
+};
+
+/// Widths of the unbreakable words in a text box, using the same font and
 /// shaping options as max_content_width: bytes are not glyphs, and even ASCII
 /// glyphs in the same face need not have the same advance.
-float longest_word_width(const std::string& text, const ComputedStyle& style) {
-    float widest = 0.0f;
+WordWidthSummary summarize_words(const std::string& text, const ComputedStyle& style) {
+    WordWidthSummary summary;
+    summary.starts_with_space = !text.empty() && std::isspace(static_cast<unsigned char>(text.front()));
+    summary.ends_with_space = !text.empty() && std::isspace(static_cast<unsigned char>(text.back()));
+    std::size_t word_count = 0;
     uint32_t active_strong_script = 0u;
     FontRenderer& font = FontRenderer::instance();
     auto measure_word = [&](std::string_view word) {
@@ -28,10 +40,14 @@ float longest_word_width(const std::string& text, const ComputedStyle& style) {
         const uint32_t ctx = active_strong_script != 0u
             ? active_strong_script
             : (first_s != 0u ? 0u : FontRenderer::kDfltScriptTag);
-        widest = std::max(widest, font.measure_text(
+        const float width = font.measure_text(
             word, style.font_size, style.font_weight, style.font_family,
             style.font_style != FontStyle::Normal, style.kerning_enabled(), 5,
-            true, false, style.ligature_flags(), ctx));
+            true, false, style.ligature_flags(), ctx);
+        if (word_count == 0) summary.first = width;
+        summary.last = width;
+        summary.widest = std::max(summary.widest, width);
+        ++word_count;
         if (last_s != 0u) active_strong_script = last_s;
     };
     std::size_t start = 0;
@@ -56,7 +72,12 @@ float longest_word_width(const std::string& text, const ComputedStyle& style) {
         }
     }
     measure_word(std::string_view(text).substr(start));
-    return widest;
+    summary.one_word = word_count == 1;
+    return summary;
+}
+
+float longest_word_width(const std::string& text, const ComputedStyle& style) {
+    return summarize_words(text, style).widest;
 }
 
 float scaled_border(float value, float scale) {
@@ -753,6 +774,8 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     }
 
     float widest = 0.0f;
+    float pending_inline_edges = 0.0f;
+    float last_word_width = 0.0f;
     float inline_float_floor = 0.0f;   // the widest float inside an inline box of this box
     bool has_inline_text = false;
 
@@ -775,17 +798,47 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     // Out-of-flow children contribute nothing to intrinsic sizes; an atomic
     // inline (inline-block, inline flex, inline grid or image) can wrap beside
     // the next atomic inline, so it raises the floor by `max`, not by `+` the
-    // way an unspaced inline run does.
+    // way an unspaced inline run does. An empty inline box has no text word of
+    // its own, but its horizontal edges join the adjacent word: a generated
+    // `::before` with `margin: 0 5px` before `host` adds 10px to that line's
+    // min-content width.
     for (const auto& child : box.children) {
         if (!child || child->style->is_out_of_flow()) continue;
         if (child->box_type == BoxType::TextNode) {
             has_inline_text = true;
-            widest = std::max(widest, longest_word_width(child->text, *child->style));
+            const WordWidthSummary words = summarize_words(child->text, *child->style);
+            if (words.first > 0.0f) {
+                if (words.starts_with_space) {
+                    widest = std::max(widest, pending_inline_edges);
+                    widest = std::max(widest, words.widest);
+                    last_word_width = words.ends_with_space ? 0.0f : words.last;
+                } else {
+                    widest = std::max(widest, pending_inline_edges + words.first);
+                    widest = std::max(widest, words.widest);
+                    last_word_width = words.one_word ? words.last + pending_inline_edges
+                                                     : (words.ends_with_space ? 0.0f : words.last);
+                }
+                pending_inline_edges = 0.0f;
+            }
         } else if (child->style->is_atomic_inline() || child->box_type == BoxType::ImageNode) {
             has_inline_text = true;
             const float base = definite_width(*child->style) ? max_content_width(*child, 0.0f)
                                                              : min_content_width(*child, 0.0f);
             widest = std::max(widest, base + child->style->margin.left + child->style->margin.right);
+            pending_inline_edges = 0.0f;
+            last_word_width = 0.0f;
+        } else if (child->box_type == BoxType::InlineNode && child->children.empty() &&
+                   !(child->node && child->node->is_element() &&
+                     child->node->as_element()->tag_name() == "br")) {
+            has_inline_text = true;
+            const float margin = child->style->margin.left + child->style->margin.right;
+            const float inline_edges = min_content_width(*child, 0.0f) + margin;
+            if (last_word_width > 0.0f) {
+                last_word_width += inline_edges;
+                widest = std::max(widest, last_word_width);
+            } else {
+                pending_inline_edges += inline_edges;
+            }
         } else if (child->style->is_floated() && box.box_type == BoxType::InlineNode) {
             // A float inside an inline box is a floor of its own and not an
             // addition to the words beside it: Chromium 158 gives `<div
@@ -798,9 +851,12 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
         } else if (!child->style->is_block_level()) {
             has_inline_text = true;
             widest += min_content_width(*child, 0.0f);
+            pending_inline_edges = 0.0f;
+            last_word_width = 0.0f;
         }
     }
 
+    widest = std::max(widest, pending_inline_edges);
     // The floor of the floats inside inline boxes is a maximum beside the
     // words, not a part of their sum.
     widest = std::max(widest, inline_float_floor);

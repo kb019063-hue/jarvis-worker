@@ -1,36 +1,19 @@
 # An inline generated box takes no padding, border or margin: it is laid out as its text alone
 
-**Still open:** `<div style="display:inline-block">host</div>` with
-`#h::before { content: "x"; display: inline; padding: 4px; border: 1px solid #000 }`
-is `48.16px` wide in the engine and `58.17px` in Chromium 158.0.8127.0; with
-`content: ""` `38.53px` against `48.53px`, and with `margin: 0 5px` beside that
-padding and border `38.53px` against `58.53px` — the `10px` of padding and
-border, and the margins, are nowhere in the line, which is as wide as the text
-alone. A real `<span style="padding:4px;border:1px solid #000"></span>` in the
-same host is counted (`48.53px` in both), and `getComputedStyle(h, "::before")`
-answers `inline`, `auto`, `auto`, `4px` and `1px` in both. Measured on 11
-December 2026 on this pull request's head and on `main`, in
-`font: 16px/20px monospace`. In a flex or grid container the box is blockified
-into an item, which has its padding and border, since the fourth change of
-Phase 990; what is open is the inline box of a block or inline-block host, and
-an inline box with no text in it, which is not generated at all there.
+**Work in progress in Phase 1172** ([phase](../phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](../findings/1172-an-inline-pseudo-was-only-a-text-run.md)): an inline `::before` or `::after` in an ordinary block or inline-block host is represented as an `InlineNode` with an optional text child, rather than a bare text run. Padding, border, and inline advance are fixed. After the landing watch reported an empty generated inline with `margin: 0 5px` between text as 0px rather than 10px, a local Chromium 158 reproduction found the empty inline owner's `getBoundingClientRect()` omitted the margin-only generated fragments (0px vs 10px); the geometry synchronizer now includes those positive fragments. The focused case passes locally; the landing watch must remeasure before the report is cleared. The flex/grid blockification path is unchanged.
+
+The focused suite checks Chromium 158's widths in 16px/20px monospace: 58.17px for text with 4px padding and a 1px border, 48.53px for empty content with those edges, 58.53px with an additional 5px horizontal margin, and 48.53px for a real empty `<span>` control. The baseline returned 48.16px, 38.53px and 38.53px for the generated cases. The focused suite and the generated-box flow, background-picture and empty positioned/floated-box suites pass.
+
+**Still open:** nothing in the horizontal edge cases measured here. Inline generated boxes in flex/grid containers remain on their existing blockification path.
 
 ## Files
 
-`src/layout/LayoutTree.cpp` (`generated_box`, the inline branch),
-`src/layout/LayoutBox.cpp` (`layout_inline_formatting_context`,
-`collect_items`: where an inline box's edges reach the line), `tests/suites/`
+`src/layout/LayoutTree.cpp`, `tests/suites/1172-an-inline-generated-box-takes-its-edges.cpp`
 
 ## Described in
 
-CSS 2.1 §9.2.2 and §10.3.1 (the horizontal margins, borders and padding of a
-non-replaced inline box are respected); CSS Pseudo-Elements 4 §4.1;
-`docs/phases/990-a-block-level-generated-box-is-in-the-elements-flow.md`, §4
+CSS 2.1 §9.2.2 and §10.3.1; CSS Pseudo-Elements 4 §4.1; [Phase 1172](../phases/1172-inline-generated-boxes-take-inline-edges.md).
 
 ## Note
 
-Found on the widened page of 11 December, where the landing session's box
-`content '' padding 4 border 1` is `10px` short in every host that shrinks to
-fit. The inline branch is the text box of Phase 215, which has no edges: start
-from what an `InlineNode` with a padding does in `collect_items` that a
-`TextNode` with the same style does not.
+`make suite SUITE=tests/suites/1172-an-inline-generated-box-takes-its-edges.cpp` runs the regression suite.

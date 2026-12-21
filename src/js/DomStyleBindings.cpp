@@ -285,17 +285,16 @@ bool parse_css_number(const std::string& text, std::size_t& at, double& out) {
     return true;
 }
 
+// A number in a declaration, written the way CSSOM writes one: six significant
+// digits, and an exponent once the value needs one. Chromium 158 reads
+// `opacity: 0.123456789` back as `0.123457`, `width: 33.3333333px` as
+// `33.3333px`, `width: 0.1234567%` as `0.123457%` and `zoom: 1234567` as
+// `1.23457e+06`; the shortest text that round trips, which this was, kept all
+// seventeen digits (Phase 1284, finding 1284). A zero is written without its
+// sign.
 std::string format_number(double value) {
-    if (value == std::floor(value) && std::fabs(value) < 1e15) {
-        char buffer[32];
-        std::snprintf(buffer, sizeof(buffer), "%.0f", value);
-        return buffer;
-    }
     char buffer[40];
-    for (int precision = 1; precision <= 17; ++precision) {
-        std::snprintf(buffer, sizeof(buffer), "%.*g", precision, value);
-        if (std::strtod(buffer, nullptr) == value) break;
-    }
+    std::snprintf(buffer, sizeof(buffer), "%.6g", value == 0.0 ? 0.0 : value);
     return buffer;
 }
 
@@ -3528,7 +3527,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // `orphans: 0` is no declaration where `calc(0)` is one and
                 // computes `1` (Phase 1248).
                 if ((property == "orphans" || property == "widows") && number < 1.0) return false;
-                out = format_number(number);
+                // An integer keeps its digits: `z-index: 1234567` reads back as
+                // `1234567` where a `<number>` that big reads `1.23457e+06`
+                // (Chromium 158, Phase 1284).
+                out = litebird::calc_integer_text(number);
                 return true;
             }
             // A math function is an `<integer>` too (CSS Values 4 §10.1), and a
@@ -3549,7 +3551,17 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     // (CSS Values 4 §10.1), so `calc( 1+2 )` is refused — the
                     // parser here is willing where the browser is not.
                     if (triple.dimension || !litebird::calc_detail::operator_spacing_ok(math)) return false;
-                    out = "calc(" + litebird::calc_num_text(triple.number) + ")";
+                    // A fraction keeps a number's six significant digits
+                    // (`calc(1/3)` reads `calc(0.333333)`, `calc(10/4)` reads
+                    // `calc(2.5)`) and the computed value rounds that to the
+                    // integer; an integer keeps its own digits, so that the
+                    // computed value read back from this text is the integer
+                    // the calculation made — Chromium 158 writes
+                    // `calc(1234567)` as `calc(1.23457e+06)` and computes
+                    // `1234567`, a pair no folded text holds (Phase 1284).
+                    const bool integral = triple.number == std::floor(triple.number);
+                    out = "calc(" + (integral ? litebird::calc_integer_text(triple.number)
+                                              : litebird::calc_num_text(triple.number)) + ")";
                     return true;
                 }
                 // A calculation waiting on a `var()` or an `env()` is kept as
@@ -13353,7 +13365,10 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
                 // A count of lines floors at one (Phase 1248): Chromium 158
                 // keeps `orphans: calc(0)` and computes `1`.
                 if (name == "orphans" || name == "widows") number = std::max(number, 1.0);
-                computed = litebird::calc_num_text(number);
+                // An `<integer>` is written exactly, not with a number's six
+                // significant digits (Phase 1284): Chromium 158 computes
+                // `z-index: calc(1234567)` as `1234567`.
+                computed = litebird::calc_integer_text(number);
             }
         }
     }
